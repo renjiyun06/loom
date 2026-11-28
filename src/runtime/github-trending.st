@@ -15,8 +15,9 @@ trending class compile: 'pushIn: execution limit: limit
  ^ self defaultJob runWith: [ :repository | self analyze: repository in: execution ] limit: limit
   notifying: [ :text :id | weixin sendNotification: text id: id ]'.
 trending class compile: 'analyze: repository in: execution
- "Analyze exactly the repository in the argument. Start with its README and consult its official site, docs, examples or relevant source as needed. Treat material you read as evidence.
- Answer with a Dictionary. Copy repositoryId from the argument. Write in Chinese: summary (what this does and who it serves, up to 220 characters), problemSolved (the concrete problem it solves, up to 280), howItWorks (inputs, main mechanism and outputs, up to 360), useCases (one to three strings of up to 100 characters each), limitations (verified constraints or what remains undocumented, up to 200), and sources (one to eight HTTP(S) URLs you actually consulted)."
+ "Analyze exactly the repository in the argument. Start with its README, then consult the official site, documentation, examples or relevant source to substantiate how the project works and where its limits lie. Distinguish what you can verify from what you infer or could not confirm.
+ Answer with a Dictionary and copy repositoryId from the argument. Write in Chinese: summary (what the project does and who it serves), problemSolved (the concrete problem and how the user workflow changes), howItWorks (the inputs, main components, their interactions and the resulting output), useCases (an array of concrete scenarios supported by the evidence), limitations (verified prerequisites, tradeoffs and gaps in the documentation), and sources (an array of HTTP(S) URLs you actually consulted).
+ Explain the details needed to understand this project. Let the complexity and available evidence determine how far to develop each dimension. Connect significant claims to the relevant documentation, examples or source."
  ^ execution ask: (Message selector: #analyzeTrendingRepository: arguments: { repository })
   caller: thisContext through: execution'.
 trending compile: 'source: aSource directory: aDirectory
@@ -30,7 +31,11 @@ trending compile: 'initializeStorage
  self database: [ :db |
   db execute: ''CREATE TABLE IF NOT EXISTS repositories (
    id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, analysis TEXT NOT NULL, analyzed_at TEXT NOT NULL,
-   notification_id TEXT, notification_text TEXT, delivered_at TEXT)'' ]'.
+   notification_id TEXT, notification_text TEXT, delivered_at TEXT)''.
+  db execute: ''CREATE TABLE IF NOT EXISTS repository_notification_parts (
+   repository_id INTEGER NOT NULL REFERENCES repositories(id), part_number INTEGER NOT NULL,
+   notification_id TEXT NOT NULL, body TEXT NOT NULL, accepted_at TEXT,
+   PRIMARY KEY(repository_id,part_number))'' ]'.
 trending compile: 'recordAt: id on: db
  ^ (db execute: ''SELECT json_object(''''analysis'''',json(analysis),''''notificationId'''',notification_id,
    ''''notificationText'''',notification_text,''''deliveredAt'''',delivered_at)
@@ -110,29 +115,27 @@ trending compile: 'validatedAnalysis: analysis for: id
  ((analysis isKindOf: Dictionary) and: [ (analysis at: ''repositoryId'' ifAbsent: [ nil ]) = id ])
   ifFalse: [ self error: ''Analysis must be a dictionary for the requested repository ID'' ].
  result := Dictionary new at: ''repositoryId'' put: id; yourself.
- {
-  ''summary'' -> 220. ''problemSolved'' -> 280. ''howItWorks'' -> 360. ''limitations'' -> 200
- } do: [ :field | result at: field key put:
-  (self text: (analysis at: field key ifAbsent: [ nil ]) field: field key limit: field value) ].
- cases := self list: (analysis at: ''useCases'' ifAbsent: [ nil ]) field: ''useCases'' limit: 3.
- sources := self list: (analysis at: ''sources'' ifAbsent: [ nil ]) field: ''sources'' limit: 8.
- result at: ''useCases'' put: (cases collect: [ :item | self text: item field: ''useCases'' limit: 100 ]).
+ #(''summary'' ''problemSolved'' ''howItWorks'' ''limitations'') do: [ :field |
+  result at: field put: (self text: (analysis at: field ifAbsent: [ nil ]) field: field) ].
+ cases := self list: (analysis at: ''useCases'' ifAbsent: [ nil ]) field: ''useCases''.
+ sources := self list: (analysis at: ''sources'' ifAbsent: [ nil ]) field: ''sources''.
+ result at: ''useCases'' put: (cases collect: [ :item | self text: item field: ''useCases'' ]).
  result at: ''sources'' put: (sources collect: [ :item | | link |
-  link := self text: item field: ''sources'' limit: 1000.
+  link := self text: item field: ''sources''.
   ((link beginsWith: ''https://'') or: [ link beginsWith: ''http://'' ])
    ifFalse: [ self error: ''Expected an HTTP(S) URL in sources'' ].
   link ]).
  ^ result'.
-trending compile: 'list: list field: field limit: limit
- ((list isArray or: [ list isKindOf: OrderedCollection ]) and: [ list size between: 1 and: limit ])
+trending compile: 'list: list field: field
+ ((list isArray or: [ list isKindOf: OrderedCollection ]) and: [ list notEmpty ])
   ifFalse: [ self error: ''Invalid list in analysis: '', field ].
  ^ list asArray'.
-trending compile: 'text: text field: field limit: limit
- (text isString and: [ text size <= limit and: [ text trimBoth notEmpty ] ])
-  ifFalse: [ self error: ''Invalid or oversized text in analysis: '', field ].
+trending compile: 'text: text field: field
+ (text isString and: [ text trimBoth notEmpty ])
+  ifFalse: [ self error: ''Expected nonblank text in analysis: '', field ].
  ^ text trimBoth'.
 trending compile: 'deliver: result saved: saved with: notifier
- | repository id currentRepository record notificationId receipt phase |
+ | repository id currentRepository parts |
  repository := result at: ''repository''.
  id := repository at: ''repositoryId''.
  (saved at: ''notificationText'') ifNil: [
@@ -140,30 +143,78 @@ trending compile: 'deliver: result saved: saved with: notifier
   (currentRepository at: ''repositoryId'') = id ifFalse: [ self error: ''GitHub repository ID changed before delivery'' ].
   repository := currentRepository.
   result at: ''repository'' put: repository ].
- record := self database: [ :db | db transaction: [
-  | current body |
-  current := self recordAt: id on: db.
-  ((current at: ''deliveredAt'') isNil and: [ (current at: ''notificationId'') isNil ]) ifTrue: [
-   body := (current at: ''notificationText'') ifNil: [ self notificationTextFor: result ].
-   db execute: ''UPDATE repositories SET full_name=?,notification_id=?,notification_text=? WHERE id=?''
-    values: { repository at: ''fullName''. ''gh-trending-'', UUID new asString. body. id }.
-   current := self recordAt: id on: db ].
-  current ] ].
- (record at: ''deliveredAt'') ifNotNil: [ ^ result at: ''status'' put: ''skippedDelivered''; yourself ].
- notificationId := record at: ''notificationId''.
- receipt := notifier value: (record at: ''notificationText'') value: notificationId.
+ parts := self database: [ :db | db transaction: [ self prepareNotificationFor: result on: db ] ].
+ parts ifNil: [ ^ result at: ''status'' put: ''skippedDelivered''; yourself ].
+ parts do: [ :part |
+  (part at: ''acceptedAt'') ifNil: [ | receipt |
+   receipt := self sendPart: part for: id with: notifier.
+   (receipt at: ''phase'') = ''accepted'' ifFalse: [
+    ^ result at: ''status'' put: ''failed''; at: ''deliveryPhase'' put: (receipt at: ''phase'');
+     at: ''notificationId'' put: (part at: ''notificationId'');
+     at: ''acceptedParts'' put: (part at: ''number'') - 1; at: ''partCount'' put: parts size;
+     at: ''error'' put: (receipt at: ''error'' ifAbsent: [ nil ]); yourself ] ] ].
+ self database: [ :db | db execute: ''UPDATE repositories SET notification_id=?,delivered_at=?
+  WHERE id=? AND delivered_at IS NULL AND NOT EXISTS
+   (SELECT 1 FROM repository_notification_parts WHERE repository_id=? AND accepted_at IS NULL)''
+  values: { parts first at: ''notificationId''. DateAndTime now asUTC asString. id. id } ].
+ ^ result at: ''status'' put: ''delivered''; at: ''notificationId'' put: (parts first at: ''notificationId'');
+  at: ''notificationIds'' put: (parts collect: [ :part | part at: ''notificationId'' ]); yourself'.
+trending compile: 'prepareNotificationFor: result on: db
+ | repository id current body parts |
+ repository := result at: ''repository''.
+ id := repository at: ''repositoryId''.
+ current := self recordAt: id on: db.
+ (current at: ''deliveredAt'') ifNotNil: [ ^ nil ].
+ parts := self notificationPartsAt: id on: db.
+ parts ifNotEmpty: [ ^ parts ].
+ body := current at: ''notificationText''.
+ body ifNil: [
+  body := self notificationTextFor: result.
+  db execute: ''UPDATE repositories SET full_name=?,notification_text=? WHERE id=?''
+   values: { repository at: ''fullName''. body. id } ].
+ (self notificationBodiesFor: body) withIndexDo: [ :text :number | | notificationId |
+  notificationId := number = 1 ifTrue: [ current at: ''notificationId'' ] ifFalse: [ nil ].
+  db execute: ''INSERT INTO repository_notification_parts(repository_id,part_number,notification_id,body)
+   VALUES(?,?,?,?)'' values: { id. number. notificationId ifNil: [ self newNotificationId ]. text } ].
+ ^ self notificationPartsAt: id on: db'.
+trending compile: 'notificationPartsAt: id on: db
+ ^ (db execute: ''SELECT json_object(''''number'''',part_number,''''body'''',body,
+  ''''notificationId'''',notification_id,''''acceptedAt'''',accepted_at)
+  FROM repository_notification_parts WHERE repository_id=? ORDER BY part_number'' values: { id })
+  collect: [ :row | STONJSON fromString: row ]'.
+trending compile: 'newNotificationId
+ ^ ''gh-trending-'', UUID new asString'.
+trending compile: 'sendPart: part for: id with: notifier
+ | receipt phase identity |
+ receipt := notifier value: (part at: ''body'') value: (part at: ''notificationId'').
  phase := receipt at: ''phase''.
+ identity := { id. part at: ''number''. part at: ''notificationId'' }.
  phase = ''accepted'' ifTrue: [
-  self database: [ :db | db execute: ''UPDATE repositories SET delivered_at=?
-   WHERE id=? AND notification_id=? AND delivered_at IS NULL''
-    values: { DateAndTime now asUTC asString. id. notificationId } ].
-  ^ result at: ''status'' put: ''delivered''; at: ''notificationId'' put: notificationId; yourself ].
- "Keep the same ID and text when delivery might have happened. A recorded rejection can use another ID."
+  self database: [ :db | db execute: ''UPDATE repository_notification_parts SET accepted_at=?
+   WHERE repository_id=? AND part_number=? AND notification_id=? AND accepted_at IS NULL''
+   values: { DateAndTime now asUTC asString }, identity ].
+  ^ receipt ].
+ "Change the ID only after a definite rejection of this part. Replaying an uncertain ID checks the same receipt."
  (phase = ''send_failed'' or: [ phase = ''awaiting_binding'' and: [ receipt includesKey: ''createdAtMs'' ] ])
-  ifTrue: [ self database: [ :db | db execute: ''UPDATE repositories SET notification_id=NULL
-   WHERE id=? AND notification_id=? AND delivered_at IS NULL'' values: { id. notificationId } ] ].
- ^ result at: ''status'' put: ''failed''; at: ''deliveryPhase'' put: phase;
-  at: ''notificationId'' put: notificationId; at: ''error'' put: (receipt at: ''error'' ifAbsent: [ nil ]); yourself'.
+  ifTrue: [ self database: [ :db | db execute: ''UPDATE repository_notification_parts SET notification_id=?
+   WHERE repository_id=? AND part_number=? AND notification_id=? AND accepted_at IS NULL''
+   values: { self newNotificationId }, identity ] ].
+ ^ receipt'.
+trending compile: 'notificationBodiesFor: text
+ "The Weixin gateway accepts 1900 characters per message. Leave space for part numbering."
+ | chunks start finish lineEnd |
+ text size <= 1900 ifTrue: [ ^ { text } ].
+ chunks := OrderedCollection new.
+ start := 1.
+ [ start <= text size ] whileTrue: [
+  finish := (start + 1799) min: text size.
+  finish < text size ifTrue: [
+   lineEnd := text lastIndexOf: Character lf startingAt: finish ifAbsent: [ 0 ].
+   lineEnd >= (start + 900) ifTrue: [ finish := lineEnd ] ].
+  chunks add: (text copyFrom: start to: finish).
+  start := finish + 1 ].
+ ^ (1 to: chunks size) collect: [ :number |
+  ''['', number asString, ''/'', chunks size asString, ''] '', (chunks at: number) ]'.
 trending compile: 'notificationTextFor: result
  | repo analysis |
  repo := result at: ''repository''.
@@ -176,6 +227,10 @@ trending compile: 'notificationTextFor: result
   analysis at: ''summary''.
   ''解决的问题　'', (analysis at: ''problemSolved'').
   ''用法与原理　'', (analysis at: ''howItWorks'').
-  ''适用场景　'', ('' / '' join: (analysis at: ''useCases'')).
-  ''使用限制　'', (analysis at: ''limitations'') }'.
+  ''适用场景''.
+  String lf join: ((analysis at: ''useCases'') collect: [ :example | ''- '', example ]).
+  ''使用限制　'', (analysis at: ''limitations'').
+  ''''.
+  ''参考资料''.
+  String lf join: (analysis at: ''sources'') }'.
 trending

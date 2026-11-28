@@ -18,7 +18,7 @@ running := transport activeCalls collect: [ :each | each at: ''requestId'' ].
 host compile: 'runningStateFor: record pending: pending
  | current queued |
 current := transport activeForClient: (record at: ''clientKey'').
-queued := (pending at: (record at: ''clientKey'') ifAbsent: [ #() ]) asArray.
+queued := (pending at: (record at: ''clientKey'') ifAbsent: [ Array new ]) asArray.
 record at: ''queued'' put: queued.
 (current isNil or: [ current at: ''releasedAfterSilence'' ifAbsent: [ false ] ]) ifTrue: [
  ^ record at: ''call'' put: nil; at: ''runState'' put: (queued ifEmpty: [ ''idle'' ] ifNotEmpty: [ ''queued'' ]); yourself ].
@@ -35,6 +35,8 @@ sessionId := request at: ''sessionId'' ifAbsent: [ nil ].
 pending := self pendingCalls.
 kind = ''list'' ifTrue: [ ^ registry sessions collect: [ :item | self runningStateFor: item pending: pending ] ].
 kind = ''register'' ifTrue: [ ^ self runningStateFor: (registry register: sessionId) pending: pending ].
+kind = ''describe'' ifTrue: [
+ ^ self runningStateFor: (registry describe: sessionId as: (request at: ''description'')) pending: pending ].
 record := registry session: sessionId.
 record ifNil: [ self error: ''Loom session does not exist: '', sessionId ].
 record := self runningStateFor: record pending: pending.

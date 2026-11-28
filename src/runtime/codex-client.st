@@ -99,7 +99,6 @@ clientClass compile: 'assertIndependentProcess
  (Processor activeProcess == LoomMailboxProcess or: [ host notNil and: [ host isToolProcess ] ]) ifTrue: [
   self error: ''Call LoomCodex from an independent GT Process, not from the runtime tool callback'' ]'.
 Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'object-invocation.st') contents.
-Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'loom-sessions.st') contents.
 client := existing ifNil: [ clientClass new ].
 client timeoutSeconds: nil.
 Smalltalk globals at: #LoomCodex put: client.

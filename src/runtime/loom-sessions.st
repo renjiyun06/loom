@@ -19,6 +19,9 @@ manager class compile: 'normalizedId: identifier
 manager class compile: 'list ^ self command: ''list'' for: nil'.
 manager class compile: 'show: id ^ self command: ''show'' for: (self normalizedId: id)'.
 manager class compile: 'register: id ^ self command: ''register'' for: (self normalizedId: id)'.
+manager class compile: 'describe: id as: description
+ ^ self command: ''describe'' for: (self normalizedId: id)
+  fields: (Dictionary new at: ''description'' put: description; yourself)'.
 manager class compile: 'recover: identifier request: requestId
  ^ self command: ''recover'' for: (self normalizedId: identifier) request: requestId'.
 manager class compile: 'rotate: identifier
@@ -33,6 +36,8 @@ manager class compile: 'rotate: identifier
 manager class compile: 'command: action for: sessionId
  ^ self command: action for: sessionId request: nil'.
 manager class compile: 'command: action for: sessionId request: requestId
+ ^ self command: action for: sessionId fields: (Dictionary new at: ''requestId'' put: requestId; yourself)'.
+manager class compile: 'command: action for: sessionId fields: fields
  | state instance name temporary responseFile deadline response |
  state := STONJSON fromString: (LoomIPC / ''runtime-status.json'') contents.
  instance := state at: ''sessionControl'' ifAbsent: [ nil ].
@@ -42,9 +47,8 @@ manager class compile: 'command: action for: sessionId request: requestId
  temporary := LoomIPC / ''session-requests'' / (name, ''.tmp'').
  responseFile := LoomIPC / ''session-responses'' / (name, ''.json'').
  temporary writeStreamDo: [ :stream |
-  stream nextPutAll: (STONJSON toString: (Dictionary new
-   at: ''instance'' put: instance; at: ''action'' put: action; at: ''sessionId'' put: sessionId;
-   at: ''requestId'' put: requestId; yourself)) ].
+  stream nextPutAll: (STONJSON toString: (fields copy
+   at: ''instance'' put: instance; at: ''action'' put: action; at: ''sessionId'' put: sessionId; yourself)) ].
  temporary renameTo: responseFile basename.
  deadline := DateAndTime now + 10 seconds.
  [ responseFile exists ] whileFalse: [

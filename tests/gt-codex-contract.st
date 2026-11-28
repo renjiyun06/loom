@@ -103,6 +103,54 @@ verify value: (registry reset: request) = receipt value: 'replaying a completed 
 binding := registry initializeDefault: 'old-thread'.
 verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation') = 1 ])
  value: 'reset survives old image state'.
+[ | directory store legacy firstThread secondThread target key description edited listed reopened |
+ directory := base / 'session-descriptions'.
+ store := LMNativeSessionRegistry new initializeAt: directory; yourself.
+ store initializeDefault: 'description-main-thread'.
+ target := 'Description-project'.
+ legacy := store register: target.
+ key := legacy at: 'clientKey'.
+ firstThread := UUID new asString.
+ store beginCreate: key request: firstThread.
+ store bind: 'description-old-thread' key: key request: firstThread.
+ store database: [ :db | db transaction: [
+  db execute: 'CREATE TABLE loom_sessions_v9(id TEXT PRIMARY KEY,client_key TEXT NOT NULL UNIQUE REFERENCES bindings(client_key),created_at TEXT NOT NULL)'.
+  db execute: 'INSERT INTO loom_sessions_v9 SELECT id,client_key,created_at FROM loom_sessions'.
+  db execute: 'DROP TABLE loom_sessions'.
+  db execute: 'ALTER TABLE loom_sessions_v9 RENAME TO loom_sessions'.
+  db execute: 'PRAGMA user_version=9' ] ].
+ store := LMNativeSessionRegistry new initializeAt: directory; yourself.
+ edited := store session: target.
+ verify value: ((edited at: 'description') isNil and: [
+  (edited at: 'clientKey') = key and: [ (edited at: 'createdAt') = (legacy at: 'createdAt') and: [
+   (edited at: 'threadId') = 'description-old-thread' ] ] ])
+  value: 'migration gives a legacy session a nullable description and preserves its identity and binding'.
+ verify value: ((store register: 'Description-new') at: 'description') isNil
+  value: 'newly registered sessions start without a description'.
+ store describe: target as: '初稿'.
+ description := '项目 A 的调研与验证', String lf, '交付调研笔记。'.
+ edited := store describe: target as: description.
+ listed := store sessions detect: [ :session | (session at: 'id') = target ].
+ verify value: ((edited at: 'description') = description and: [
+  (listed at: 'description') = description and: [ ((store register: target) at: 'description') = description ] ])
+  value: 'the edited description appears in listings and survives registering the same session again'.
+ verify value: (((store session: 'main') at: 'description') isNil)
+  value: 'editing a named session leaves the description of main alone'.
+ store reset: (Dictionary new at: 'id' put: UUID new asString; at: 'action' put: 'newConversation';
+  at: 'clientKey' put: key; yourself).
+ secondThread := UUID new asString.
+ store beginCreate: key request: secondThread.
+ store bind: 'description-new-thread' key: key request: secondThread.
+ reopened := LMNativeSessionRegistry new initializeAt: directory; yourself.
+ edited := reopened session: target.
+ verify value: ((edited at: 'threadId') = 'description-new-thread' and: [ (edited at: 'description') = description ])
+  value: 'the description remains with the Loom session after native-thread rotation and reopening'.
+ verify value: ((reopened describe: target as: nil) at: 'description') isNil
+  value: 'a session description can be cleared'.
+ store := LMNativeSessionRegistry new initializeAt: directory; yourself.
+ verify value: (((store session: target) at: 'description') isNil)
+  value: 'clearing the description persists across reopen'
+] value.
 [ | usage reopened account snapshot |
  usage := LMCodexUsage new initializeWith: nil registry: registry; yourself.
  usage acceptTokenUsage: (STONJSON fromString:

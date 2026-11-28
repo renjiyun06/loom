@@ -36,12 +36,12 @@ create ifTrue: [
    ''PRAGMA user_version=1'') do: [ :sql | db execute: sql ].
  db execute: ''INSERT INTO meta VALUES (?,?)'' values: {''installation_id''. UUID new asString} ].
 version := (db execute: ''PRAGMA user_version'') first asNumber.
-(#(1 2 3 4 5 6 7 8 9) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
+(#(1 2 3 4 5 6 7 8 9 10) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
 version < 2 ifTrue: [
  db execute: ''CREATE TABLE calls(request_id TEXT PRIMARY KEY,state TEXT NOT NULL,request_json TEXT NOT NULL,result_json TEXT)'' ].
 version < 3 ifTrue: [
  db execute: ''CREATE TABLE loom_sessions(id TEXT PRIMARY KEY,client_key TEXT NOT NULL UNIQUE REFERENCES bindings(client_key),created_at TEXT NOT NULL)''.
- db execute: ''INSERT INTO loom_sessions SELECT ''''conversation'''',client_key,COALESCE((SELECT created_at FROM events WHERE client_key=''''default'''' AND event=''''initialize'''' ORDER BY id LIMIT 1),updated_at) FROM bindings WHERE client_key=''''default'''''' ].
+ db execute: ''INSERT INTO loom_sessions(id,client_key,created_at) SELECT ''''conversation'''',client_key,COALESCE((SELECT created_at FROM events WHERE client_key=''''default'''' AND event=''''initialize'''' ORDER BY id LIMIT 1),updated_at) FROM bindings WHERE client_key=''''default'''''' ].
 version < 4 ifTrue: [
  db execute: ''UPDATE loom_sessions SET id=''''main'''' WHERE id=''''conversation'''' AND client_key=''''default''''''.
  db execute: ''PRAGMA user_version=4'' ].
@@ -69,7 +69,11 @@ version < 8 ifTrue: [
  db execute: ''PRAGMA user_version=8'' ].
 version < 9 ifTrue: [
  db execute: ''CREATE TABLE IF NOT EXISTS thread_settings(thread_id TEXT PRIMARY KEY, settings_json TEXT NOT NULL)''.
- db execute: ''PRAGMA user_version=9'' ]'.
+ db execute: ''PRAGMA user_version=9'' ].
+version < 10 ifTrue: [
+ ((db execute: ''SELECT name FROM pragma_table_info(''''loom_sessions'''')'') includes: ''description'') ifFalse: [
+  db execute: ''ALTER TABLE loom_sessions ADD COLUMN description TEXT'' ].
+ db execute: ''PRAGMA user_version=10'' ]'.
 registry compile: 'upgradeActivityTracking
  self database: [ :db |
   db transaction: [ self upgrade: db create: false ].
@@ -115,7 +119,7 @@ registry compile: 'initializeDefault: legacy
    self error: ''Default conversation binding disappeared; refusing replacement'' ].
   self addBinding: ''default'' thread: legacy on: db.
   db execute: ''INSERT INTO meta VALUES (''''default_initialized'''',''''1'''')''.
-  db execute: ''INSERT INTO loom_sessions VALUES (?,?,?)'' values: {''main''. ''default''. self now}.
+  db execute: ''INSERT INTO loom_sessions(id,client_key,created_at) VALUES (?,?,?)'' values: {''main''. ''default''. self now}.
   self binding: ''default'' on: db ] ] ]'.
 registry compile: 'log: key event: event generation: generation thread: threadId request: requestId on: db
  db execute: ''INSERT INTO events(client_key,event,generation,thread_id,request_id,created_at) VALUES (?,?,?,?,?,?)'' values:
@@ -125,7 +129,7 @@ registry compile: 'sessionIdFor: key
 registry compile: 'session: id on: db
  | data binding threads |
 self validateSession: id.
-data := self record: ''SELECT json_object(''''id'''',id,''''clientKey'''',client_key,''''createdAt'''',created_at) FROM loom_sessions WHERE id=?'' values: {id} on: db.
+data := self record: ''SELECT json_object(''''id'''',id,''''clientKey'''',client_key,''''createdAt'''',created_at,''''description'''',description) FROM loom_sessions WHERE id=?'' values: {id} on: db.
 data ifNil: [ ^ nil ].
 binding := self binding: (data at: ''clientKey'') on: db.
 binding keysAndValuesDo: [ :key :value | data at: key put: value ].
@@ -138,6 +142,15 @@ threads := (db execute: ''SELECT json_object(''''generation'''',generation,''''t
 ^ data at: ''threads'' put: threads; yourself'.
 registry compile: 'session: id
  ^ self database: [ :db | self session: id on: db ]'.
+registry compile: 'describe: id as: description
+ | text |
+ self validateSession: id.
+ (description isNil or: [ description isString ]) ifFalse: [ self error: ''会话说明必须为文字'' ].
+ text := description ifNotNil: [ description trimBoth ifEmpty: [ nil ] ifNotEmpty: [ description ] ].
+ (text notNil and: [ text includes: (Character value: 0) ]) ifTrue: [ self error: ''会话说明包含无效字符'' ].
+ ^ self database: [ :db | db transaction: [
+  db execute: ''UPDATE loom_sessions SET description=? WHERE id=?'' values: { text. id }.
+  (self session: id on: db) ifNil: [ self error: ''找不到 Loom 会话：'', id ] ] ]'.
 registry compile: 'threadSettingsAt: thread
  ^ self database: [ :db |
   self record: ''SELECT settings_json FROM thread_settings WHERE thread_id=?'' values: { thread } on: db ]'.
@@ -161,7 +174,7 @@ registry compile: 'register: id
   id = ''main'' ifTrue: [ self error: ''Default conversation binding is missing'' ].
   key := ''loom.'', id.
   self ensureClient: key on: db.
-  db execute: ''INSERT INTO loom_sessions VALUES (?,?,?)'' values: {id. key. self now}.
+  db execute: ''INSERT INTO loom_sessions(id,client_key,created_at) VALUES (?,?,?)'' values: {id. key. self now}.
   self session: id on: db ] ] ]'.
 registry compile: 'beginCreate: key request: id
  self database: [ :db | db transaction: [

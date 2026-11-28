@@ -212,6 +212,12 @@ try {
     };
     const scopedSession = 'settings-override-fixture';
     const scopedThread = await turnSettings(scopedSession, 'settings-initial-thread', defaults);
+    const description = '验证会话配置\n记录线程切换结果';
+    const described = await gt(`LoomSessions describe: '${scopedSession}' as: ('验证会话配置', String lf, '记录线程切换结果')`,
+      'describe-session');
+    assert.equal(described.description, description);
+    const listed = await gt('LoomSessions list', 'list-session-descriptions');
+    assert.equal(listed.find(session => session.id === scopedSession).description, description);
     const values = JSON.stringify({...override, threadId: scopedThread});
     const configure = await submitModel(`(LoomSessions session: '${scopedSession}') configure: (STONJSON fromString: '${values}')`,
       'settings-thread-override');
@@ -220,7 +226,9 @@ try {
     assert.notEqual(await turnSettings('settings-independent-fixture', 'settings-independent-thread', defaults), scopedThread);
     const rotated = await gt(`LoomSessions rotate: '${scopedSession}'`, 'settings-rotate-thread');
     assert.equal(rotated.threadId, null);
+    assert.equal(rotated.description, description);
     assert.notEqual(await turnSettings(scopedSession, 'settings-replacement-thread', defaults), scopedThread);
+    assert.equal((await gt(`LoomSessions describe: '${scopedSession}' as: '  '`, 'clear-session-description')).description, null);
 
     await gt("LoomApplications load: 'weixin.st'. true", 'load-weixin');
     const weixinReply = await submitModel("LMGtWeixin new answer: (Dictionary new at: 'id' put: 'fixture-id'; at: 'text' put: '微信'; yourself)",

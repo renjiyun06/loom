@@ -32,7 +32,7 @@ ui compile: 'restoreIn: targetWorld
  self tab ifNotNil: [ self build. self startPolling ].
  ^ self'.
 ui compile: 'build
- | root toolbar body previous |
+ | root toolbar body previous detailContainer descriptionPane |
  previous := identifier ifNil: [ '''' ] ifNotNil: [ identifier text asString ].
  root := BrVerticalPane new id: #loomSessionManager; matchParent; background: Color white;
   padding: (BlInsets all: 18); yourself.
@@ -53,9 +53,15 @@ ui compile: 'build
  body layout cellSpacing: 18.
  list := BrVerticalPane new hMatchParent; vFitContent; yourself.
  detail := BrVerticalPane new hMatchParent; vFitContent; yourself.
+ descriptionPane := BrVerticalPane new hMatchParent; vFitContent; yourself.
+ descriptionPane layout cellSpacing: 5.
+ detail userData at: #descriptionPane put: descriptionPane.
+ detailContainer := BrVerticalPane new hMatchParent; vFitContent; yourself.
+ detailContainer layout cellSpacing: 8.
+ detailContainer addChildren: { descriptionPane. detail }.
  body addChildren: {
   (self scroll: list) id: #loomSessionList; hExact: 235; yourself.
-  (self scroll: detail) id: #loomSessionDetail; hMatchParent; yourself }.
+  (self scroll: detailContainer) id: #loomSessionDetail; hMatchParent; yourself }.
  root addChildren: { toolbar. body }.
  space root removeChildren; addChild: root.
  self render'.
@@ -102,12 +108,15 @@ ui compile: 'rowFor: record
   LMChatStyle label: state size: 12 }.
  ^ line'.
 ui compile: 'renderDetail
- | record actions history running queued |
+ | record actions history running queued descriptionPane |
+ descriptionPane := detail userData at: #descriptionPane ifAbsent: [ ^ self ].
  detail removeChildren.
- records ifNil: [ ^ self ].
- record := records detect: [ :item | (item at: ''id'') = selected ] ifNone: [ nil ].
- record ifNil: [ ^ self ].
- detail addChild: (LMChatStyle label: selected size: 17).
+ record := records ifNotNil: [ records detect: [ :item | (item at: ''id'') = selected ] ifNone: [ nil ] ].
+ record ifNil: [
+  descriptionPane removeChildren.
+  descriptionPane userData removeKey: #descriptionDraft ifAbsent: [ ].
+  ^ self ].
+ self renderDescriptionFor: record in: descriptionPane.
  running := record at: ''runState''.
  detail addChild: (LMChatStyle label: (self labelForState: running) size: 13).
  (record at: ''call'') ifNotNil: [ :call |
@@ -136,6 +145,32 @@ ui compile: 'renderDetail
   detail addChild: (LMChatStyle label: ((entry at: ''current'') ifTrue: [ ''当前'' ] ifFalse: [ ''历史'' ]),
    ''  '', (entry at: ''threadId'') size: 13).
   detail addChild: (LMChatStyle label: (entry at: ''startedAt'') size: 12) ]'.
+ui compile: 'renderDescriptionFor: record in: pane
+ | id text draft previous editor toolbar save |
+ id := record at: ''id''.
+ text := (record at: ''description'' ifAbsent: [ nil ]) ifNil: [ '''' ].
+ draft := pane userData at: #descriptionDraft ifAbsent: [ nil ].
+ (draft notNil and: [ (draft at: #id) = id ]) ifTrue: [
+  previous := draft at: #text.
+  editor := draft at: #editor.
+  "Status polling refreshes a clean editor without interrupting a draft."
+  (previous ~= text and: [ editor text asString = previous ]) ifTrue: [ editor text: text ].
+  draft at: #text put: text.
+  ^ self ].
+ pane removeChildren.
+ editor := (LMChatStyle editor: 13) id: #loomSessionDescription; beEditable; vExact: 85;
+  padding: (BlInsets all: 7); border: (BlBorder paint: (Color gray: 0.82) width: 1);
+  text: text; yourself.
+ toolbar := BrHorizontalPane new hMatchParent; vFitContent; alignCenterLeft; yourself.
+ save := (LMChatStyle button: ''保存说明'' action: [ self saveDescription: editor text asString for: id ])
+  id: #loomSaveSessionDescription; yourself.
+ toolbar addChildren: { (LMChatStyle label: ''会话说明'' size: 13) hMatchParent; yourself. save }.
+ pane addChildren: { LMChatStyle label: id size: 17. toolbar. editor }.
+ pane userData at: #descriptionDraft put: (Dictionary new at: #id put: id; at: #text put: text; at: #editor put: editor; yourself)'.
+ui compile: 'saveDescription: text for: id
+ | description |
+ description := text trimBoth isEmpty ifTrue: [ nil ] ifFalse: [ text ].
+ self run: [ LoomSessions describe: id as: description ] completed: [ notice text: id, '' 的会话说明已保存'' ]'.
 ui compile: 'labelForState: state
  | index |
  index := #(''idle'' ''queued'' ''running'') indexOf: state ifAbsent: [ 1 ].

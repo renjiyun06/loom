@@ -109,6 +109,7 @@ applications class compile: 'install
  self initializeWeixin.
  self initializeScheduler.
  self attempt: ''github-trending'' during: [ self installGitHubTrending ].
+ self attempt: ''zhihu-recommendations'' during: [ self installZhihuRecommendations ].
  gui ifTrue: [
   self attempt: ''session-view'' during: [ self load: ''loom-session-ui.st'' ].
   self attempt: ''activity-view'' during: [ self load: ''loom-activity-ui.st'' ] ].
@@ -116,6 +117,9 @@ applications class compile: 'install
 applications class compile: 'installGitHubTrending
  self load: ''github-trending-source.st''.
  self load: ''github-trending.st'''.
+applications class compile: 'installZhihuRecommendations
+ self load: ''zhihu-recommendations-source.st''.
+ self load: ''zhihu-recommendations.st'''.
 applications class compile: 'initializeScheduler
  self attempt: ''scheduler'' during: [
   | scheduler |

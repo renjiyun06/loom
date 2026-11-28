@@ -5,7 +5,7 @@ previous ifNotNil: [
  #(initialize pageOf:focus: pageOf:focus:session: requestPageOf:focus:session: readPage) do: [ :selector |
   (previous includesSelector: selector) ifTrue: [ previous removeSelector: selector ] ] ].
 cls := (Object << #LMActivityReader
- slots: #(registry explicitRegistry channel selection loadedLimit first revision older published replyKey replyText);
+ slots: #(registry explicitRegistry channel selection loadedLimit first revision older published replyKey replyText projectionVersion);
  package: 'Loom-Conversation') install.
 cls compile: 'channel: value channel := value'.
 cls compile: 'registry: value explicitRegistry := value'.
@@ -23,8 +23,10 @@ cls compile: 'pageOf: limit session: sessionId
  | source snapshot batch items previous managed |
  source := self registry.
  managed := channel = ''overview''.
- (published isNil or: [ selection ~= sessionId or: [ limit < loadedLimit ] ]) ifTrue: [
+ "Readers can survive a hot reload with a cached page from the previous projection."
+ (published isNil or: [ projectionVersion ~= 1 or: [ selection ~= sessionId or: [ limit < loadedLimit ] ] ]) ifTrue: [
   snapshot := source activitySummariesBefore: nil limit: limit session: sessionId managedOnly: managed.
+  projectionVersion := 1.
   selection := sessionId.
   revision := snapshot at: ''revision''.
   older := snapshot at: ''older''.

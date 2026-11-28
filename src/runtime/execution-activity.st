@@ -56,12 +56,42 @@ activity class compile: 'actionFor: source
 activity class compile: 'titleFor: run
  | phase action |
  phase := run at: ''phase''. action := run at: ''action''.
- phase = ''subrequest'' ifTrue: [ ^ action, '' · 等待答复'' ].
  phase = ''failed'' ifTrue: [ ^ action, ''失败'' ].
  phase = ''cancelled'' ifTrue: [ ^ action, '' · 已取消'' ].
  phase = ''unknown'' ifTrue: [ ^ action, '' · 结束状态未记录'' ].
  (phase = ''done'' and: [ action = ''保存检查点'' and: [ run includesKey: ''checkpointId'' ] ]) ifTrue: [ ^ ''检查点已保存'' ].
  ^ action'.
+activity class compile: 'eventTitleFor: phase
+ ^ phase caseOf: {
+  [ ''subrequest'' ] -> [ ''子请求已发出'' ].
+  [ ''answered'' ] -> [ ''子请求已答复'' ].
+  [ ''done'' ] -> [ ''业务执行完成'' ].
+  [ ''failed'' ] -> [ ''业务执行失败'' ].
+  [ ''cancelled'' ] -> [ ''业务执行已取消'' ] } otherwise: [ nil ]'.
+activity class compile: 'eventSummaryFor: event session: session origin: origin
+ | phase payload selector from to |
+ phase := event at: ''phase''.
+ (phase = ''subrequest'' or: [ phase = ''answered'' ]) ifFalse: [
+  payload := (event at: ''outcome'' ifAbsent: [ nil ]) ifNil: [ '''' ].
+  ^ payload ifEmpty: [ ''执行编号　'', (event at: ''executionId'') ] ].
+ payload := event at: (phase = ''subrequest'' ifTrue: [ ''question'' ] ifFalse: [ ''answer'' ]) ifAbsent: [ nil ].
+ selector := (event at: ''selector'' ifAbsent: [ nil ]) ifNil: [ ''子请求'' ].
+ to := session ifNil: [ ''会话未记录'' ].
+ from := origin ifNil: [ to ].
+ ^ (phase = ''subrequest''
+  ifTrue: [ from, '' 向 '', to, '' 提问'' ]
+  ifFalse: [ to, '' 答复 '', from ]), ''　'', selector,
+  (payload ifNil: [ '''' ] ifNotNil: [ ''　'', payload ])'.
+activity class compile: 'eventDetailFor: event session: session origin: origin
+ ^ String streamContents: [ :out |
+  out nextPutAll: (self eventSummaryFor: event session: session origin: origin); lf.
+  out nextPutAll: ''时间　''; nextPutAll: (self localTime: (event at: ''at'' ifAbsent: [ '''' ])); lf.
+  out nextPutAll: ''执行编号　''; nextPutAll: (event at: ''executionId'').
+  (event at: ''requestId'' ifAbsent: [ nil ]) ifNotNil: [ :request |
+   out lf; nextPutAll: ''问题编号　''; nextPutAll: request ].
+  (event at: ''originExecutionId'' ifAbsent: [ nil ]) ifNotNil: [ :id |
+   id = (event at: ''executionId'') ifFalse: [
+    out lf; nextPutAll: ''提问方执行编号　''; nextPutAll: id ] ] ]'.
 activity class compile: 'localTime: timestamp
  | local |
  local := [ (DateAndTime fromString: timestamp) asLocal ] on: Error do: [ :ignored | ^ timestamp ].

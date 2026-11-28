@@ -173,11 +173,13 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   at: 'status' put: 'completed'; at: 'durationMs' put: 1250; yourself); forceLayout.
  check value: ((row instVarNamed: 'title') text asString = '执行 Smalltalk' and: [
   (row instVarNamed: 'duration') text asString = '1.25 秒' ]) value: 'elapsed seconds replace the running label in the same row'.
- entry := entry copy at: 'executionPhase' put: 'subrequest'; at: 'title' put: '核对回执 · 等待答复';
+ entry := entry copy at: 'executionPhase' put: 'subrequest'; at: 'title' put: '核对回执';
   at: 'status' put: 'pending'; at: 'text' put: '正在等待答复'; yourself.
  row descriptor: entry; forceLayout.
- check value: ((row instVarNamed: 'preview') visibility = BlVisibility visible)
-  value: 'the waiting question is visible before completion'.
+ check value: ((row instVarNamed: 'title') text asString = '核对回执' and: [
+  (row instVarNamed: 'duration') text asString = '等待答复' and: [
+   (row instVarNamed: 'preview') visibility = BlVisibility gone ] ])
+  value: 'the original activity shows waiting in its status while the question has its own row'.
  entry := entry copy at: 'executionPhase' put: 'done'; at: 'title' put: '核对回执 · 已完成';
   at: 'status' put: 'completed'; at: 'text' put: '结果　已核对'; at: 'result' put: '已核对'; yourself.
  row descriptor: entry; forceLayout.

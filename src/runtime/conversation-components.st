@@ -971,7 +971,9 @@ cls compile: 'updateSummary
  label := self isInterrupted ifTrue: [ ''中断'' ] ifFalse: [ self isFailed ifTrue: [
   statusColor := Color r: 0.67 g: 0.19 b: 0.21.
   ''失败'' ] ifFalse: [
-  self isRunning ifTrue: [ ''执行中'' ] ifFalse: [
+  self isRunning ifTrue: [
+   (descriptor at: ''executionPhase'' ifAbsent: [ nil ]) = ''subrequest''
+    ifTrue: [ ''等待答复'' ] ifFalse: [ ''执行中'' ] ] ifFalse: [
    (descriptor at: ''durationMs'' ifAbsent: [ nil ]) ifNil: [ '''' ] ifNotNil: [ :ms |
     ((ms / 1000) asFloat asString withoutSuffix: ''.0''), '' 秒'' ] ] ] ].
  duration aptitude foreground: statusColor.
@@ -988,7 +990,7 @@ cls compile: 'fitSummary
  width := self width - self padding left - self padding right.
  parts := self isTool ifTrue: [
   phase := descriptor at: ''executionPhase'' ifAbsent: [ nil ].
-  { self actionTitle. (phase notNil and: [ (#(''started'' ''done'') includes: phase) not ])
+  { self actionTitle. (phase notNil and: [ (#(''started'' ''done'' ''subrequest'' ''answered'') includes: phase) not ])
     ifTrue: [ descriptor at: ''text'' ] ifFalse: [ '''' ] } ] ifFalse: [
   (descriptor at: ''type'') = ''agentMessage''
    ifTrue: [ self progressParts ] ifFalse: [ { self actionTitle. descriptor at: ''text'' } ] ].

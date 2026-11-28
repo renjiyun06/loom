@@ -389,4 +389,65 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
    value: 'one answer resumes the original program and returns the same joke'
  ] ensure: [ scope close ]
 ] value.
+[ | history client call scope initial revision waiting pending reply visible selected rawIds reopened eventRows eventReader |
+ history := LMNativeSessionRegistry new initializeAt: base / 'business-event-history'; yourself.
+ client := (history register: 'Activity-events') at: 'clientKey'.
+ call := UUID new asString.
+ history beginCall: (Dictionary new at: 'id' put: call; at: 'clientKey' put: client;
+  at: 'action' put: 'ask'; yourself).
+ scope := LMBusinessScope new client: client call: call parent: nil
+  events: [ :request :event | history recordBusinessEvent: event call: request ]; yourself.
+ eventRows := [ :rows | rows select: [ :row |
+  (row at: 'visible') = 1 and: [ (row at: 'type') = 'loomActivity' and: [
+   #('subrequest' 'answered' 'done' 'failed' 'cancelled') includes: (row at: 'phase') ] ] ] ].
+ [
+  initial := scope evaluate: [ :run | 2 + 2 ].
+  eventReader := LMActivityReader new registry: history; channel: 'overview'; yourself.
+  eventReader pageOf: 20 session: 'Activity-events'.
+  revision := history revision.
+  waiting := scope evaluate: [ :run | | decision |
+   decision := run ask: (Message selector: #review: arguments: { 'fixture event question' })
+    caller: thisContext through: run.
+   'fixture execution finished with ', decision ].
+  pending := eventRows value: (history activityChangesAfter: revision from: nil session: 'Activity-events' managedOnly: true) second.
+  verify value: (pending size = 1 and: [
+   (pending first at: 'phase') = 'subrequest' and: [ (pending first at: 'visible') = 1 ] ])
+   value: 'a new question appears as its own activity in the incremental feed'.
+  verify value: (((eventRows value: ((eventReader pageOf: 20 session: 'Activity-events') at: 'items')) first at: 'id') = (pending first at: 'id'))
+   value: 'the shared activity reader appends the question to a previously loaded page'.
+  revision := history revision.
+  reply := scope evaluate: [ :run | run answer: (waiting at: 'requestId') with: 'fixture event answer' ].
+  verify value: ((reply at: 'kind') = 'completed') value: 'the original execution completes after answering'.
+  selected := eventRows value: (history activityChangesAfter: revision from: (pending first at: 'seq')
+   session: 'Activity-events' managedOnly: true) second.
+  verify value: ((selected collect: [ :row | row at: 'phase' ]) asArray = #('answered' 'done') and: [
+   selected allSatisfy: [ :row | (row at: 'visible') = 1 ] ])
+   value: 'answer and business completion append two independent visible activities'.
+ ] ensure: [ scope close ].
+ visible := eventRows value: ((history activitySummariesBefore: nil limit: 20 session: 'Activity-events' managedOnly: true) at: 'items').
+ verify value: ((visible collect: [ :row | row at: 'phase' ]) asArray = #('subrequest' 'answered' 'done'))
+  value: 'the timeline keeps chronological business events and omits ordinary evaluation completions'.
+ verify value: (visible allSatisfy: [ :row |
+  (row at: 'executionId') = (waiting at: 'executionId') and: [
+   (row at: 'executionId') ~= (initial at: 'executionId') and: [
+    (row at: 'title') notEmpty and: [ (row at: 'text') notEmpty ] ] ] ])
+  value: 'all event rows identify the original execution and have readable labels'.
+ verify value: ((visible first at: 'requestId') = (waiting at: 'requestId') and: [
+  (visible second at: 'requestId') = (waiting at: 'requestId') ])
+  value: 'the question and answer retain the same request identifier'.
+ rawIds := (visible collect: [ :row | { row at: 'id'. row at: 'seq' } ]) asArray.
+ verify value: (rawIds asSet size = 3 and: [
+  (visible first at: 'id') = (pending first at: 'id') ])
+  value: 'each event owns a stable row identity and sequence number'.
+ visible with: #('fixture event question' 'fixture event answer' 'fixture execution finished')
+  do: [ :row :phrase | | view details |
+   view := LMConversationActivityView new descriptor: row; yourself.
+   details := (history activityDetailAt: (row at: 'seq')) at: 'data'.
+   verify value: (view hasDetails and: [ (view detailTextFrom: details mode: #text) includesSubstring: phrase ])
+    value: 'opening the activity details shows the corresponding question, answer, or result' ].
+ reopened := LMNativeSessionRegistry new initializeAt: base / 'business-event-history'; yourself.
+ visible := eventRows value: ((reopened activitySummariesBefore: nil limit: 20 session: 'Activity-events' managedOnly: true) at: 'items').
+ verify value: (((visible collect: [ :row | { row at: 'id'. row at: 'seq' } ]) asArray) = rawIds)
+  value: 'the separate activity rows keep their identifiers and order after reopening'
+] value.
 'GT Codex contract passed'

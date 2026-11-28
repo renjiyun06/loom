@@ -287,19 +287,42 @@ registry compile: 'completeToolActivity: id call: call result: result
   at: ''result'' put: (self masked: result).
  self putActivity: row call: call item: id on: db ]'.
 registry compile: 'activityScopeFor: session managedOnly: managed
- session ifNotNil: [ ^ { '' AND s.id=?''. { session } } ].
+ session ifNotNil: [ ^ { '' AND (s.id=? OR (s.id IS NOT NULL
+  AND a.visible=0 AND json_extract(a.data,''''$.type'''')=''''loomActivity''''
+  AND '', self activityOriginSession, ''=?))''. { session. session } } ].
  ^ { managed ifTrue: [ '' AND s.id IS NOT NULL'' ] ifFalse: [ '''' ]. #() }'.
+registry compile: 'activityOriginSession
+ ^ ''(SELECT origin.id FROM loom_sessions origin
+  WHERE origin.client_key=json_extract(a.data,''''$.originClientKey''''))'''.
+registry compile: 'activityVisibility
+ "Existing event rows keep their original sequence numbers. Only runs with a question get an extra terminal row."
+ ^ ''(a.visible=1 OR (json_extract(a.data,''''$.type'''')=''''loomActivity''''
+  AND json_extract(a.data,''''$.executionId'''') IS NOT NULL
+  AND (json_extract(a.data,''''$.phase'''') IN (''''subrequest'''',''''answered'''')
+   OR (json_extract(a.data,''''$.phase'''') IN (''''done'''',''''failed'''',''''cancelled'''')
+    AND EXISTS (SELECT 1 FROM loom_activities run
+     WHERE json_extract(run.data,''''$.execution.id'''')=json_extract(a.data,''''$.executionId'''')
+      AND json_extract(run.data,''''$.execution.questions[0].requestId'''') IS NOT NULL)))))'''.
 registry compile: 'activitySummariesWhere: where values: args on: db
  | sql |
  sql := ''SELECT json_object(
-  ''''seq'''',a.seq,''''revision'''',a.change_revision,''''visible'''',a.visible,
+  ''''seq'''',a.seq,''''revision'''',a.change_revision,''''visible'''',CASE WHEN '', self activityVisibility, '' THEN 1 ELSE 0 END,
   ''''id'''',a.call_id||''''/''''||a.item_id,''''sessionId'''',s.id,
   ''''type'''',json_extract(a.data,''''$.type''''),
   ''''phase'''',json_extract(a.data,''''$.phase''''),
+  ''''executionId'''',json_extract(a.data,''''$.executionId''''),
+  ''''requestId'''',json_extract(a.data,''''$.requestId''''),
+  ''''selector'''',json_extract(a.data,''''$.selector''''),
+  ''''question'''',json_extract(a.data,''''$.question''''),
+  ''''answer'''',json_extract(a.data,''''$.answer''''),
+  ''''outcome'''',json_extract(a.data,''''$.outcome''''),
+  ''''originSessionId'''','', self activityOriginSession, '',
   ''''executionPhase'''',json_extract(a.data,''''$.execution.phase''''),
   ''''status'''',coalesce(json_extract(a.data,''''$.execution.status''''),json_extract(a.data,''''$.status'''')),
   ''''at'''',json_extract(a.data,''''$.at''''),
-  ''''title'''',substr(coalesce(json_extract(a.data,''''$.execution.title''''),json_extract(a.data,''''$.title'''')),1,160),
+  ''''title'''',substr(coalesce(CASE WHEN json_extract(a.data,''''$.execution.phase'''')=''''subrequest''''
+   THEN json_extract(a.data,''''$.execution.action'''') END,
+   json_extract(a.data,''''$.execution.title''''),json_extract(a.data,''''$.title'''')),1,160),
   ''''tool'''',COALESCE(json_extract(a.data,''''$.tool''''),''''''''),
   ''''durationMs'''',coalesce(json_extract(a.data,''''$.execution.durationMs''''),json_extract(a.data,''''$.durationMs'''')),
   ''''success'''',CASE WHEN json_extract(a.data,''''$.execution.id'''') IS NULL THEN json_extract(a.data,''''$.success'''')
@@ -308,14 +331,23 @@ registry compile: 'activitySummariesWhere: where values: args on: db
   ''''codePreview'''',CASE WHEN json_extract(a.data,''''$.tool'''') IN (''''runtime_eval'''',''''pharo_eval'''')
    THEN substr(json_extract(a.data,''''$.arguments.code''''),1,320) END)''.
  ^ (db execute: sql, self activitySource, '' WHERE '', where values: args) collect: [ :line |
-  | item |
+  | item title |
   item := STONJSON fromString: line.
   (item at: ''success'') ifNotNil: [ :value | item at: ''success'' put: value ~= 0 ].
+  ((item at: ''visible'') = 1 and: [ (item at: ''type'') = ''loomActivity'' and: [
+   (item at: ''executionId'') notNil ] ]) ifTrue: [
+    title := LMExecutionActivity eventTitleFor: (item at: ''phase'').
+    title ifNotNil: [
+     item at: ''title'' put: title;
+      at: ''text'' put: (LMExecutionActivity clip: (LMExecutionActivity eventSummaryFor: item
+       session: (item at: ''sessionId'') origin: (item at: ''originSessionId''))).
+     (item at: ''phase'') = ''failed'' ifTrue: [ item at: ''status'' put: ''failed'' ].
+     (item at: ''phase'') = ''cancelled'' ifTrue: [ item at: ''status'' put: ''interrupted'' ] ] ].
   item ]'.
 registry compile: 'activitySummariesBefore: sequence limit: limit session: session managedOnly: managed
  | scope |
  scope := self activityScopeFor: session managedOnly: managed.
- ^ self activitySummariesBefore: sequence limit: limit where: ''a.visible=1'', scope first values: scope second'.
+ ^ self activitySummariesBefore: sequence limit: limit where: self activityVisibility, scope first values: scope second'.
 registry compile: 'activitySummariesForCall: requestId before: sequence limit: limit
  ^ self activitySummariesBefore: sequence limit: limit where: ''a.call_id=?'' values: { requestId }'.
 registry compile: 'activitySummariesBefore: sequence limit: limit where: where values: values
@@ -338,14 +370,20 @@ registry compile: 'activityChangesAfter: previous from: first session: session m
   { revision. rows } ]'.
 registry compile: 'activityDetailAt: sequence
  ^ self database: [ :db |
-  | entry row call |
+  | entry row call session origin |
   entry := self record: ''SELECT json_object(''''revision'''',change_revision,''''data'''',json(data),''''callId'''',call_id)
    FROM loom_activities WHERE seq=?'' values: { sequence } on: db.
   entry ifNotNil: [
    call := entry removeKey: ''callId''.
    row := entry at: ''data''.
    (row at: ''phase'' ifAbsent: [ nil ]) = ''callRecovery'' ifTrue: [
-    row at: ''text'' put: (self recoveryDetailFor: call summary: (row at: ''text'') on: db) ] ].
+    row at: ''text'' put: (self recoveryDetailFor: call summary: (row at: ''text'') on: db) ].
+   ((row at: ''type'') = ''loomActivity'' and: [ (row includesKey: ''executionId'') and: [
+    (LMExecutionActivity eventTitleFor: (row at: ''phase'')) notNil ] ]) ifTrue: [
+     session := self executionSession: (row at: ''clientKey'' ifAbsent: [ nil ]) call: call on: db.
+     origin := (row at: ''originClientKey'' ifAbsent: [ nil ]) ifNotNil: [ :key |
+      self executionSession: key call: nil on: db ].
+     row at: ''text'' put: (LMExecutionActivity eventDetailFor: row session: session origin: origin) ] ].
   entry ]'.
 registry compile: 'recoveryDetailFor: call summary: summary on: db
  | rows |

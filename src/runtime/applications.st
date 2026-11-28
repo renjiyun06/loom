@@ -108,10 +108,14 @@ applications class compile: 'install
  self initializeMail.
  self initializeWeixin.
  self initializeScheduler.
+ self attempt: ''github-trending'' during: [ self installGitHubTrending ].
  gui ifTrue: [
   self attempt: ''session-view'' during: [ self load: ''loom-session-ui.st'' ].
   self attempt: ''activity-view'' during: [ self load: ''loom-activity-ui.st'' ] ].
  ^ self statuses copy'.
+applications class compile: 'installGitHubTrending
+ self load: ''github-trending-source.st''.
+ self load: ''github-trending.st'''.
 applications class compile: 'initializeScheduler
  self attempt: ''scheduler'' during: [
   | scheduler |

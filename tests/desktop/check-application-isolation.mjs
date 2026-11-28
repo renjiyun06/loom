@@ -142,10 +142,43 @@ try {
   const description = '隔离测试会话';
   const described = await gt(`LoomSessions describe: 'isolation-check' as: '${description}'`, 'describe-independent-session');
   assert.equal(described.description, description);
+  await waitForApplication('projects', 'ready');
+  const projectGuide = 'Guide for the alpha project fixture.';
+  for (const name of ['alpha', 'beta']) fs.mkdirSync(path.join(fixture, 'projects', name), {recursive: true});
+  fs.writeFileSync(path.join(fixture, 'projects', 'alpha', 'GUIDE.md'), projectGuide);
+  assert.equal(await gt(`| alpha beta |
+   alpha := LMProject id: 'fixture-alpha' name: '项目 Alpha'
+    rootDirectory: ExperimentRoot / 'projects' / 'alpha' guide: 'GUIDE.md' sessionIds: #('isolation-check').
+   beta := LMProject id: 'fixture-beta' name: '项目 Beta'
+    rootDirectory: ExperimentRoot / 'projects' / 'beta' guide: nil sessionIds: #('isolation-check').
+   LoomProjects register: beta.
+   LoomProjects register: alpha.
+   Smalltalk globals at: #LoomTestProjectsAnchor put: { LoomProjects. alpha }.
+   true`, 'register-project-fixtures'), true);
+
+  const inspectProjects = `| contexts projects alpha beta |
+   contexts := #('conversation' 'mail' 'weixin') collect: [ :source |
+    LoomApplications replyContextFor: (Dictionary new at: 'id' put: 'fixture-project-request'; yourself) from: source ].
+   projects := contexts first projects.
+   alpha := projects projectAt: #'fixture-alpha'.
+   beta := projects projectAt: 'fixture-beta'.
+   { contexts allSatisfy: [ :context | context projects == LoomProjects ].
+    alpha == (LoomProjects projectAt: 'fixture-alpha').
+    projects projectAt: 'missing-project'.
+    projects list collect: #id.
+    (projects projectsForSession: 'isolation-check') collect: #id.
+    alpha name. beta name. alpha sessionIds. beta sessionIds.
+    alpha rootDirectory = (ExperimentRoot / 'projects' / 'alpha').
+    beta rootDirectory = (ExperimentRoot / 'projects' / 'beta').
+    alpha guide contents. beta guide }`;
+  const expectedProjects = [true, true, null, ['fixture-alpha', 'fixture-beta'], ['fixture-alpha', 'fixture-beta'],
+    '项目 Alpha', '项目 Beta', ['isolation-check'], ['isolation-check'], true, true, projectGuide, null];
+  assert.deepEqual(await gt(inspectProjects, 'project-reply-context'), expectedProjects);
 
   const createdAt = '2026-11-22T04:45:00.000Z';
   fs.writeFileSync(input, JSON.stringify({id, sequence: 1, text: "旧记录'内容", createdAt}));
   fs.writeFileSync(path.join(legacy, 'replies', id + '.json'), JSON.stringify({id, ok: true, text: 'old reply'}));
+  fs.appendFileSync(path.join(fixture, 'src/runtime/project-registry.st'), "\n.\nLMProject compile: 'reloadFixtureProjectMarker ^ true'.\n");
   await gt('Smalltalk globals at: #LoomTestReload put: LoomApplications reload. true', 'reload-application');
   const reloadDeadline = Date.now() + 30000;
   while (!(await gt('LoomTestReload isTerminated', 'reload-progress'))) {
@@ -155,6 +188,11 @@ try {
   await waitForApplication('conversation', 'ready');
   await waitForApplication('voice', 'ready');
   await waitForApplication('conversation-view', 'ready');
+  assert.deepEqual(await gt(`{
+    LMProject includesSelector: #reloadFixtureProjectMarker.
+    LoomProjects == LoomTestProjectsAnchor first.
+    (LoomProjects projectAt: #'fixture-alpha') == LoomTestProjectsAnchor second
+   }`, 'project-registry-identity-after-reload'), [true, true, true]);
   const sameCore = read(sessionFile);
   assert.deepEqual([sameCore.pid, sameCore.enginePid, sameCore.codexPid], [core.pid, core.enginePid, core.codexPid]);
   assert.equal(sameCore.status, 'ready');
@@ -610,6 +648,8 @@ try {
   await waitForApplication('conversation', 'ready');
   await waitForApplication('voice', 'ready');
   await waitForApplication('scheduler', 'ready');
+  await waitForApplication('projects', 'ready');
+  assert.deepEqual(await gt(inspectProjects, 'project-registry-after-image-restart'), expectedProjects);
   assert.equal(await gt('LoomScheduler isRunning and: [ LoomScheduler tasks isEmpty ]', 'restored-empty-scheduler'), true);
   assert.equal(await gt('LMConversation includesSelector: #restartFixtureMarker', 'conversation-source-after-restart'), true);
   const restored = await gt(`{

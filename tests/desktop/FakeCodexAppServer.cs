@@ -30,7 +30,9 @@ selector = #fixtureBusiness: ifTrue: [
      {first. (LoomCodex session: loomSessionId) fixtureOpinion: 'two'} ].
    [ 'A' ] -> [ {'A'. (LoomCodex session: 'debate-b') fixtureBusiness: 'B'} ].
    [ 'B' ] -> [ {'B'. (LoomCodex session: 'debate-c') fixtureBusiness: 'C'} ].
-   [ 'C' ] -> [ {'C'. (LoomCodex session: 'debate-a') fixtureOpinion: 'rollback'} ] }) ] ifFalse: [
+   [ 'C' ] -> [ {'C'. (LoomCodex session: 'debate-a') fixtureOpinion: 'rollback'} ].
+   [ 'joke-main' ] -> [ (LoomCodex session: 'joke-fixture') fixtureBusiness: 'joke-named' ].
+   [ 'joke-named' ] -> [ LoomJoke runIn: loomRun ] }) ] ifFalse: [
 (#(fixtureRecovery: fixtureCommitted: fixtureInterrupted: fixtureHandoff: fixtureHandoff:usingContext: fixtureHeldResult: fixtureSilentResult: fixtureNetworkResult: recover:after:) includes: selector) ifTrue: [
   selector caseOf: {
     [ #fixtureRecovery: ] -> [ 'fail-before-return' ].
@@ -169,6 +171,13 @@ true ] ]";
         var value = (Dictionary<string,object>)Json.DeserializeObject((string)output["text"]);
         if (Object.Equals(value["kind"],"subrequest")) {
             var requestId=Guid.Parse((string)value["requestId"]).ToString();
+            if (Object.Equals(value["selector"],"ask:")) {
+                Tool("business-"+(++toolSerial),"| sub | sub := loomRun request: '"+requestId+"'. "+
+                    "(sub caller receiver == LoomJoke and: [sub message arguments first = '\u8bf7\u8bb2\u4e00\u4e2a\u7b11\u8bdd\u3002']) "+
+                    "ifFalse: [self error: 'wrong joke subrequest']. "+
+                    "loomRun answer: '"+requestId+"' with: ('fixture joke from ', loomSessionId)");
+                return;
+            }
             string source="| sub word | sub := loomRun request: '"+requestId+"'. "+
                 "(sub message selector = #fixtureOpinion: and: [sub caller notNil]) ifFalse: [self error: 'wrong subrequest']. "+
                 "word := sub message arguments first. "+

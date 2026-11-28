@@ -452,12 +452,12 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
 ] value.
 [ | scope phases waiting reply joke inspection |
  phases := OrderedCollection new.
- scope := LMBusinessScope new client: 'joke-fixture' call: 'joke-call' parent: nil
+ scope := LMBusinessScope new client: 'default' call: 'joke-main-call' parent: nil
   events: [ :call :event | phases add: (event at: 'phase') ]; yourself.
  [
   waiting := scope evaluate: [ :run | LoomJoke runIn: run ].
   verify value: ((waiting at: 'kind') = 'subrequest' and: [ (waiting at: 'originExecutionId') = (waiting at: 'executionId') ])
-   value: 'the joke program asks the session that called it'.
+   value: 'the joke program called from main asks main'.
   inspection := scope evaluate: [ :run | | question |
    question := run request: (waiting at: 'requestId').
    {question message selector asString. question message arguments first. question caller method = (LoomJoke class >> #runIn:)} ].
@@ -468,6 +468,38 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
    scope result == joke and: [ (phases occurrencesOf: 'subrequest') = 1 and: [ (phases occurrencesOf: 'answered') = 1 ] ] ] ])
    value: 'one answer resumes the original program and returns the same joke'
  ] ensure: [ scope close ]
+] value.
+[ | mainScope childScope mainEvents childEvents waiting childReply reply asked answered route joke |
+ mainEvents := OrderedCollection new.
+ childEvents := OrderedCollection new.
+ mainScope := LMBusinessScope new client: 'default' call: 'joke-main-parent' parent: nil
+  events: [ :call :event | mainEvents add: event ]; yourself.
+ [
+  waiting := mainScope evaluate: [ :main |
+   childScope := LMBusinessScope new client: 'loom.session-check' call: 'joke-child' parent: main
+    events: [ :call :event | childEvents add: event ]; yourself.
+   childReply := childScope evaluate: [ :child | LoomJoke runIn: child ].
+   childReply at: 'value' ].
+  verify value: ((waiting at: 'kind') = 'subrequest' and: [
+   (waiting at: 'originExecutionId') = (childEvents first at: 'executionId') ])
+   value: 'the joke program in session-check yields its question to the waiting main execution'.
+  asked := mainEvents detect: [ :event | (event at: 'phase') = 'subrequest' ].
+  route := [ :event | { event at: 'clientKey'. event at: 'originClientKey'.
+   event at: 'executionId'. event at: 'originExecutionId'. event at: 'requestId' } ].
+  verify value: (route value: asked) = {'default'. 'loom.session-check'. waiting at: 'executionId'.
+   waiting at: 'originExecutionId'. waiting at: 'requestId'}
+   value: 'the child remains the question origin and main is the destination'.
+  joke := '这条笑话由主会话答复。'.
+  reply := mainScope evaluate: [ :main | main answer: (waiting at: 'requestId') with: joke ].
+  answered := mainEvents detect: [ :event | (event at: 'phase') = 'answered' ].
+  verify value: ((route value: answered) = (route value: asked) and: [ (answered at: 'answer') = joke ])
+   value: 'main answers the same cross-session request'.
+  verify value: ((childReply at: 'kind') = 'completed' and: [
+   (childReply at: 'executionId') = (waiting at: 'originExecutionId') and: [
+    (reply at: 'kind') = 'completed' and: [ (reply at: 'executionId') = (waiting at: 'executionId') and: [
+     childScope result == joke and: [ mainScope result = joke ] ] ] ] ])
+   value: 'the child program receives the original object and returns identical text to main'
+ ] ensure: [ mainScope close. childScope ifNotNil: [ childScope close ] ]
 ] value.
 [ | history client call scope initial revision waiting pending reply visible selected rawIds reopened eventRows eventReader |
  history := LMNativeSessionRegistry new initializeAt: base / 'business-event-history'; yourself.

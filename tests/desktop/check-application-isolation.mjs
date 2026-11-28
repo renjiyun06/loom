@@ -296,6 +296,18 @@ try {
     assert.match(executionDetail[1], /debate-c 向 debate-a 提问/);
     assert.match(executionDetail[1], /debate-a 答复　rollback-followup-answered/);
     assert.match(executionDetail[1], /执行编号/);
+    const joke = await submitModel("LoomCodex fixtureBusiness: 'joke-main'", 'cross-session-joke');
+    assert.deepEqual(await joke(), {ok: true, value: 'fixture joke from main'});
+    const jokeEvents = (await gt(`LoomNativeCodexHost registry database: [ :db |
+      (db execute: 'SELECT data FROM loom_activities
+        WHERE json_extract(data, ''$.originClientKey'') = ? ORDER BY seq' values: { 'loom.joke-fixture' }) asArray ]`,
+      'cross-session-joke-activities')).map(row => JSON.parse(row));
+    assert.deepEqual(jokeEvents.map(row => [row.phase, row.clientKey, row.selector]),
+      [['subrequest', 'default', 'ask:'], ['answered', 'default', 'ask:']]);
+    assert.equal(jokeEvents[0].requestId, jokeEvents[1].requestId);
+    assert.equal(jokeEvents[0].question, '请讲一个笑话。');
+    assert.equal(jokeEvents[1].answer, 'fixture joke from main');
+
     const recovery = await submitModel(`| session original result receipt |
       session := LoomSessions session: 'recovery-fixture'.
       original := Object new.

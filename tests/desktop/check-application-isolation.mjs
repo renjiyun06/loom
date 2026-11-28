@@ -236,7 +236,17 @@ try {
   const audio = await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-voice-recovery.st') contents",
     'native-voice-recovery', 60000);
   assert.equal(audio, 'GT voice recovery passed');
-  let thread, uncertain;
+  const sessionConversation = "(LoomSessionConversations between: #main and: #'isolation-check')";
+  const rememberedText = `Remember detail ${randomUUID()}`;
+  const firstInternalReply = `Remembered ${rememberedText}`;
+  const conversationHistory = async label => {
+    const messages = await gt(`${sessionConversation} messages collect: [ :entry |
+     { entry at: 'sequence'. entry at: 'sender'. entry at: 'text'. entry at: 'replyTo'.
+      (entry at: 'sentAt') ifNotNil: [ :sentAt | sentAt asString ] } ]`, label);
+    for (const entry of messages) assert.ok(typeof entry[4] === 'string' && entry[4].length > 0);
+    return messages;
+  };
+  let thread, uncertain, savedConversationHistory;
   if (mockCodex) {
     const nativeContract = await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-codex-contract.st') contents",
       'native-codex-contract');
@@ -306,6 +316,21 @@ try {
       ['agentMessage', 'final_answer', 'Unpublished draft'],
       ['dynamicToolCall', null, '结果　{argument = 活对象，session = isolation-check}'],
       ['agentMessage', 'final_answer', 'object callback completed'],
+    ]);
+    await waitForApplication('session-conversations', 'ready');
+    assert.deepEqual(await gt(`| context conversation |
+     context := LoomApplications replyContextFor: (Dictionary new at: 'id' put: 'internal-context'; yourself)
+      from: 'conversation'.
+     conversation := ${sessionConversation}.
+     { context sessionConversations == LoomSessionConversations.
+      (context sessionConversations between: #'isolation-check' and: #main) == conversation.
+      conversation messages isEmpty }`, 'internal-conversation-identity'), [true, true, true]);
+    const firstSend = await submitModel(`${sessionConversation} send: '${rememberedText}' from: #main`, 'first-internal-message');
+    assert.deepEqual(await firstSend(), {ok: true, value: firstInternalReply});
+    savedConversationHistory = await conversationHistory('internal-history-before-restart');
+    assert.deepEqual(savedConversationHistory.map(entry => entry.slice(0, 4)), [
+      [1, 'main', rememberedText, null],
+      [2, 'isolation-check', firstInternalReply, 1],
     ]);
     for (const [scenario,expected] of [
       ['direct',null], ['self',['one-answered','two-answered']], ['A',['A',['B',['C','rollback-followup-answered']]]],
@@ -705,6 +730,18 @@ try {
     const resumed = await submitModel("(LoomSessions session: 'isolation-check') ask: '会话续接'", 'resumed-model-call');
     assert.deepEqual(await resumed(), {ok: true, value: '会话续接 回执'});
     assert.equal((await gt("LoomSessions show: 'isolation-check'", 'resumed-binding')).threadId, thread);
+    await waitForApplication('session-conversations', 'ready');
+    assert.deepEqual(await conversationHistory('internal-history-after-restart'), savedConversationHistory);
+    const followupText = 'Recall the previous reply.';
+    const secondInternalReply = `Earlier reply: ${firstInternalReply}`;
+    const secondSend = await submitModel(`${sessionConversation} send: '${followupText}' from: #main`, 'followup-internal-message');
+    assert.deepEqual(await secondSend(), {ok: true, value: secondInternalReply});
+    const continuedHistory = await conversationHistory('internal-history-after-followup');
+    assert.deepEqual(continuedHistory.slice(0, 2), savedConversationHistory);
+    assert.deepEqual(continuedHistory.slice(2).map(entry => entry.slice(0, 4)), [
+      [3, 'main', followupText, null],
+      [4, 'isolation-check', secondInternalReply, 3],
+    ]);
     assert.deepEqual(await gt(`| context registry |
      context := LoomApplications replyContextFor: (Dictionary new at: 'id' put: 'restart-context'; yourself)
       from: 'conversation'.

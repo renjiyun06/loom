@@ -21,7 +21,20 @@ public static class FakeCodexAppServer {
 | selector input prompt action staged gate deadline result attempts previous original entries tool context activities |
 selector := loomMessage selector.
 input := loomMessage arguments first.
-selector = #fixtureBusiness: ifTrue: [
+ selector = #replyToSessionMessage:usingConversation: ifTrue: [
+  loomSessionId = 'isolation-check' ifFalse: [ self error: 'wrong internal conversation recipient' ].
+  prompt := input at: 'text'.
+  entries := loomMessage arguments second messages.
+  ((input at: 'sender') = 'main' and: [ entries last = input ])
+   ifFalse: [ self error: 'the inbound message is missing from the conversation' ].
+  (prompt beginsWith: 'Remember detail ')
+   ifTrue: [ loomReturn value: 'Remembered ', prompt ]
+   ifFalse: [
+    prompt = 'Recall the previous reply.' ifFalse: [ self error: 'unexpected internal conversation prompt' ].
+    previous := entries detect: [ :entry | (entry at: 'replyTo') = 1 and: [ (entry at: 'sender') = loomSessionId ] ].
+    loomReturn value: 'Earlier reply: ', (previous at: 'text') ].
+  true
+ ] ifFalse: [ selector = #fixtureBusiness: ifTrue: [
  loomReturn value: (input caseOf: {
    [ 'direct' ] -> [ nil ].
    [ 'inspect' ] -> [ (LMBusinessDisplayFixture new client: (LoomCodex session: loomSessionId); yourself) printString ].
@@ -131,7 +144,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
           ] ifFalse: [ loomReturn value: (input at: 'text'), ' reply' ]
         ] ifFalse: [
           loomReturn value: (Dictionary new at: 'session' put: loomSessionId; at: 'argument' put: input; yourself) ] ] ] ].
-true ] ]";
+ true ] ] ]";
 
     static void Send(object value) {
         Console.WriteLine(Json.Serialize(value));

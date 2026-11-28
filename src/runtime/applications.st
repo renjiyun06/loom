@@ -3,7 +3,7 @@
 replyContext := (Object << #LMReplyContext
  slots: #(source messageId threadId prompt mail weixin conversation activities);
  package: 'Loom-Application') install.
-replyContext comment: 'The current message and the live sources of its context. Each available history source provides databaseFile for custom read-only queries. Use projects for project records. Optional sources that have not been loaded are nil.'.
+replyContext comment: 'The current message and the live sources of its context. Each available history source provides databaseFile for custom read-only queries. Use projects for project records and sessionConversations for conversations between Loom sessions. Optional sources that have not been loaded are nil.'.
 replyContext compile: 'source: aSource message: aMessage
  source := aSource.
  messageId := aMessage at: ''id''.
@@ -23,6 +23,7 @@ replyContext compile: 'weixin ^ weixin'.
 replyContext compile: 'conversation ^ conversation'.
 replyContext compile: 'activities ^ activities'.
 replyContext compile: 'projects ^ Smalltalk globals at: #LoomProjects ifAbsent: [ nil ]'.
+replyContext compile: 'sessionConversations ^ Smalltalk globals at: #LoomSessionConversations ifAbsent: [ nil ]'.
 applications := (Object << #LoomApplications slots: #(); package: 'Loom-Application') install.
 applications class compile: 'load: name
  | file loader |
@@ -88,6 +89,7 @@ applications class compile: 'install
  self attempt: ''desktop-ime'' during: [ self load: ''windows-ime.st'' ].
  self attempt: ''platform-tools'' during: [ self load: ''platform-tools.st'' ].
  self attempt: ''projects'' during: [ self load: ''project-registry.st'' ].
+ self attempt: ''session-conversations'' during: [ self load: ''session-conversations.st'' ].
  modelLoaded := self attempt: ''conversation-model'' during: [
   self load: ''joke.st''.
   self load: ''conversation-db.st''.

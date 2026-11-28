@@ -82,8 +82,7 @@ applications class compile: 'reload
    self statuses at: name put: (Dictionary new at: ''phase'' put: ''starting''; yourself) ] ].
  ^ [ self start ] fork'.
 applications class compile: 'install
- | gui modelLoaded |
- gui := Smalltalk globals at: #LoomGuiEnabled ifAbsent: [ false ].
+ | modelLoaded |
  self attempt: ''desktop-renderer'' during: [ self load: ''desktop-compat.st'' ].
  self attempt: ''desktop-ime'' during: [ self load: ''windows-ime.st'' ].
  self attempt: ''platform-tools'' during: [ self load: ''platform-tools.st'' ].
@@ -110,8 +109,6 @@ applications class compile: 'install
  self initializeScheduler.
  self attempt: ''github-trending'' during: [ self installGitHubTrending ].
  self attempt: ''zhihu-recommendations'' during: [ self installZhihuRecommendations ].
- gui ifTrue: [
-  self attempt: ''activity-view'' during: [ self load: ''loom-activity-ui.st'' ] ].
  ^ self statuses copy'.
 applications class compile: 'installGitHubTrending
  self load: ''github-trending-source.st''.
@@ -169,23 +166,25 @@ applications class compile: 'initializeWeixin
 applications class compile: 'restoreIn: world
  self dismissRestoredShutdownPromptIn: world.
  self attempt: ''desktop-toolbar'' during: [
-  self removeSessionManager.
+  self removeRetiredDesktopViews.
   (world instVarNamed: #worldElement) updateToolbarActions ].
  self attempt: ''conversation-window'' during: [
-  (Smalltalk globals at: #LoomConversationWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restore ] ].
- self attempt: ''activity-window'' during: [
-  (Smalltalk globals at: #LoomActivityOverviewWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restoreIn: world ] ]'.
-applications class compile: 'removeSessionManager
- "Remove the retired desktop tab when loading an image saved with it open."
- (GtWorldElement includesSelector: #loomSessionsActionFor:) ifTrue: [
-  GtWorldElement removeSelector: #loomSessionsActionFor: ].
- (Smalltalk globals at: #LoomSessionManagerWindow ifAbsent: [ nil ]) ifNotNil: [ :view |
-  (view instVarNamed: #poller) ifNotNil: #terminate.
-  view tab ifNotNil: [ :tab | (view instVarNamed: #world) tabGroup viewModel removeTab: tab ].
-  Smalltalk globals removeKey: #LoomSessionManagerWindow ].
- (Smalltalk globals at: #LMSessionManagerUI ifAbsent: [ nil ]) ifNotNil: #removeFromSystem.
- self statuses removeKey: ''session-view'' ifAbsent: [ ].
- self statuses removeKey: ''session-window'' ifAbsent: [ ]'.
+  (Smalltalk globals at: #LoomConversationWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restore ] ]'.
+applications class compile: 'removeRetiredDesktopViews
+ "Close retired standalone tabs restored from older images."
+ #(loomSessionsActionFor: loomActivityOverviewActionFor:) do: [ :selector |
+  (GtWorldElement includesSelector: selector) ifTrue: [ GtWorldElement removeSelector: selector ] ].
+ #(LoomSessionManagerWindow LoomActivityOverviewWindow) do: [ :key |
+  (Smalltalk globals at: key ifAbsent: [ nil ]) ifNotNil: [ :view |
+   (view instVarNamed: #poller) ifNotNil: #terminate.
+   view tab ifNotNil: [ :tab | (view instVarNamed: #world) tabGroup viewModel removeTab: tab ].
+   Smalltalk globals removeKey: key ] ].
+ #(LMSessionManagerUI LMActivityOverviewUI LMActivityOverviewRow) do: [ :key |
+  (Smalltalk globals at: key ifAbsent: [ nil ]) ifNotNil: #removeFromSystem ].
+ #(''session-view'' ''session-window'' ''activity-view'' ''activity-window'') do: [ :name |
+  self statuses removeKey: name ifAbsent: [ ] ]'.
+(applications class includesSelector: #removeSessionManager) ifTrue: [
+ applications class removeSelector: #removeSessionManager ].
 applications class compile: 'dismissRestoredShutdownPromptIn: world
  | contents |
  contents := world instVarNamed: #worldElement.

@@ -24,18 +24,28 @@ async function ui(code) {
  throw Error('UI action did not finish');
 }
 async function desktopEntries() {
- const entries=await run(`| world ids |
+ const entries=await run(`| world ids sidebar toolbar tabTitles |
   world := LoomConversationWindow hostWorld.
   ids := OrderedCollection new.
   world root withAllChildrenBreadthFirstDo: [ :element | ids add: element id asString ].
+  sidebar := LoomConversationWindow instVarNamed: #activityPane.
+  toolbar := sidebar ifNotNil: [ sidebar childNamed: #loomActivityToolbar ].
+  tabTitles := world tabGroup tabs collect: [ :tab |
+   (tab model respondsTo: #title) ifTrue: [ tab model title asString ] ifFalse: [ '' ] ].
   Dictionary new
    at: 'conversation' put: (ids occurrencesOf: '#loomConversationEntry');
-   at: 'activity' put: (ids occurrencesOf: '#loomActivityOverviewEntry');
+   at: 'activityOverview' put: (ids occurrencesOf: '#loomActivityOverviewEntry');
+   at: 'activityOverviewTabs' put: (tabTitles occurrencesOf: '运行活动');
    at: 'sessionManager' put: (ids occurrencesOf: '#loomSessionManagerEntry');
-   at: 'sessionManagerTabs' put: (world tabGroup tabs count: [ :tab |
-    (tab model respondsTo: #title) and: [ tab model title asString = '会话管理' ] ]);
+   at: 'sessionManagerTabs' put: (tabTitles occurrencesOf: '会话管理');
+   at: 'conversationActivitySidebar' put: (toolbar notNil and: [
+    ((LoomConversationWindow instVarNamed: #bodyPane) children includes: sidebar) and: [
+     (toolbar childNamed: #loomCodexSettings) notNil ] ]);
    yourself`);
- assert.deepEqual(entries,{conversation:1,activity:1,sessionManager:0,sessionManagerTabs:0});
+ assert.deepEqual(entries,{
+  conversation:1,activityOverview:0,activityOverviewTabs:0,sessionManager:0,sessionManagerTabs:0,
+  conversationActivitySidebar:true
+ });
  return entries;
 }
 const resultFile=path.join(root,'tests/results/conversation-tab.json');

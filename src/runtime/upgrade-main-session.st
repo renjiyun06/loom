@@ -1,7 +1,5 @@
 "Upgrade the built-in session without reinstalling the saved conversation or its UI."
 | source |
-(Smalltalk globals at: #LoomActivityOverviewWindow ifAbsent: [ nil ]) ifNotNil: [ :view |
- (view instVarNamed: #selected) = 'conversation' ifTrue: [ view instVarNamed: #selected put: LoomSessions mainId ] ].
 source := (LMConversation >> #initialize) sourceCode.
 (source includesSubstring: 'client := LoomCodex.') ifTrue: [
  LMConversation compile: (source copyReplaceAll: 'client := LoomCodex.' with: 'client := LoomCodex session: #main.') ].

@@ -1,11 +1,10 @@
-"Offline coverage for Trending analysis storage and Weixin notification retries."
-| directory sourceClass source alpha beta metadata job analyst attempts deliveries verify preview firstSend retry final
-  mechanism cases links detailedAnalyst stored multipart partial firstPart waitingPart resumedParts resumed sentText |
+"Offline coverage for Trending selection, analysis storage, and legacy library compatibility."
+| directory sourceClass source alpha beta metadata job analyst attempts verify preview cached
+  legacyDirectory legacyJob legacyAnalysis legacyResult mechanism cases links detailedAnalyst stored |
 directory := FileLocator temp / ('loom-github-trending-test-', UUID new asString).
 verify := [ :condition :message | condition ifFalse: [ self error: message ] ].
 sourceClass := Dictionary newAnonymousSubclass.
 sourceClass compile: 'repositoryNames
- (self at: ''offline'' ifAbsent: [ false ]) ifTrue: [ self error: ''Fixture GitHub outage'' ].
  ^ self at: ''names'''.
 sourceClass compile: 'repositoryNamed: aName
  ^ ((self at: ''metadata'') at: aName) copy'.
@@ -20,7 +19,7 @@ beta := Dictionary new
 metadata := Dictionary new at: 'example/alpha' put: alpha;
  at: 'former/alpha' put: alpha; at: 'example/beta' put: beta; yourself.
 source := sourceClass new
- at: 'names' put: #('example/alpha' 'example/alpha' 'former/alpha' 'example/beta');
+ at: 'names' put: #('example/alpha' 'EXAMPLE/ALPHA' 'former/alpha' 'example/beta');
  at: 'metadata' put: metadata; yourself.
 attempts := OrderedCollection new.
 analyst := [ :repository |
@@ -37,7 +36,7 @@ analyst := [ :repository |
   at: 'sources' put: { repository at: 'url' }; yourself ].
 
 job := LoomGitHubTrending new source: source directory: directory; yourself.
-preview := job runWith: analyst limit: 2 notifying: nil.
+preview := job runWith: analyst limit: 2.
 verify value: ((preview at: 'candidateCount') = 3) value: 'Repeated names must merge before resolving IDs'.
 verify value: (attempts asSet = #(101 202) asSet and: [ attempts size = 2 ])
  value: 'The analyst must receive each distinct repository exactly once'.
@@ -47,45 +46,42 @@ verify value: ((preview at: 'repositories') size = 2 and: [
    ((item at: 'analysis') at: 'repositoryId') = ((item at: 'repository') at: 'repositoryId') ] ] ])
  value: 'Preview must return the analysis for each repository'.
 
-job := LoomGitHubTrending new source: source directory: directory; yourself.
-job database: [ :db | db execute: 'UPDATE repositories SET notification_id=?,notification_text=? WHERE id=?'
- values: #('gh-trending-legacy-alpha' 'example/alpha frozen legacy notification' 101) ].
-deliveries := Dictionary new.
-firstSend := job runWith: analyst limit: 2 notifying: [ :body :id |
- deliveries at: body put: id.
- Dictionary new at: 'id' put: id; at: 'phase' put:
-  ((body includesSubstring: 'example/alpha') ifTrue: [ 'missing_context' ] ifFalse: [ 'send_failed' ]); yourself ].
-verify value: ((firstSend at: 'repositories') size = 2 and: [
- (firstSend at: 'repositories') allSatisfy: [ :item | (item at: 'status') = 'failed' ] ])
- value: 'A nonaccepted Weixin receipt must leave the notification eligible for retry'.
-verify value: (attempts size = 2 and: [ deliveries size = 2 ])
- value: 'A new job instance must reuse the stored analyses and create a per-project notification'.
-verify value: ((deliveries at: 'example/alpha frozen legacy notification') = 'gh-trending-legacy-alpha')
- value: 'A pending single-message notification must preserve the ID and body recorded before the upgrade'.
-
 alpha at: 'stars' put: 999.
-beta at: 'forks' put: 40.
-source at: 'offline' put: true.
 job := LoomGitHubTrending new source: source directory: directory; yourself.
-retry := job runWith: analyst limit: 2 notifying: [ :body :id |
- | previous |
- previous := deliveries removeKey: body ifAbsent: [ self error: 'Retry changed the notification text' ].
- verify value: ((body includesSubstring: 'example/alpha') = (previous = id))
-  value: 'Keep the ID for a missing context and rotate it only after a definitive rejection'.
- Dictionary new at: 'id' put: id; at: 'phase' put: 'accepted';
-  at: 'serverReplyId' put: 'fixture-message'; yourself ].
-verify value: ((retry at: 'sourceError') = 'Fixture GitHub outage')
- value: 'Retry stored notifications during a GitHub outage and expose the fetch failure'.
-verify value: (deliveries isEmpty and: [ (retry at: 'repositories') size = 2 and: [
- (retry at: 'repositories') allSatisfy: [ :item | (item at: 'status') = 'delivered' ] ] ])
- value: 'Accepted retries must mark both repositories delivered'.
+cached := job runWith: analyst limit: 1.
+verify value: ((cached at: 'repositories') size = 1 and: [
+ (((cached at: 'repositories') first at: 'repository') at: 'stars') = 999 and: [
+  ((cached at: 'repositories') first at: 'analysis') = ((preview at: 'repositories') first at: 'analysis') and: [
+   attempts size = 2 ] ] ])
+ value: 'A new job must respect the limit and pair the current metadata with the stored analysis'.
 
-source at: 'offline' put: false.
-job := LoomGitHubTrending new source: source directory: directory; yourself.
-final := job runWith: analyst limit: 2 notifying: [ :body :id | self error: 'A delivered repository was sent again' ].
-verify value: ((final at: 'skippedDelivered') = 2 and: [
- (final at: 'repositories') isEmpty and: [ attempts size = 2 ] ])
- value: 'Later runs must exclude delivered repositories from analysis and notification'.
+legacyDirectory := FileLocator temp / ('loom-github-trending-legacy-test-', UUID new asString).
+legacyDirectory ensureCreateDirectory.
+legacyJob := LoomGitHubTrending new source: source directory: legacyDirectory; yourself.
+legacyAnalysis := (preview at: 'repositories') first at: 'analysis'.
+legacyJob database: [ :db |
+ db execute: 'CREATE TABLE repositories (
+  id INTEGER PRIMARY KEY, full_name TEXT NOT NULL, analysis TEXT NOT NULL, analyzed_at TEXT NOT NULL,
+  notification_id TEXT, notification_text TEXT, delivered_at TEXT)'.
+ db execute: 'CREATE TABLE repository_notification_parts (
+  repository_id INTEGER NOT NULL REFERENCES repositories(id), part_number INTEGER NOT NULL,
+  notification_id TEXT NOT NULL, body TEXT NOT NULL, accepted_at TEXT,
+  PRIMARY KEY(repository_id,part_number))'.
+ db execute: 'INSERT INTO repositories (id,full_name,analysis,analyzed_at,notification_id,delivered_at) VALUES(?,?,?,?,?,?)'
+  values: { 101. 'example/alpha'. STONJSON toString: legacyAnalysis. 'saved'. 'legacy-notice'. 'accepted' }.
+ db execute: 'INSERT INTO repository_notification_parts
+  (repository_id,part_number,notification_id,body,accepted_at) VALUES(?,?,?,?,?)'
+  values: #(101 1 'legacy-notice' 'frozen text' 'accepted') ].
+legacyResult := legacyJob runWith: analyst limit: nil.
+verify value: ((legacyResult at: 'repositories') size = 2 and: [
+ ((legacyResult at: 'repositories') first at: 'analysis') = legacyAnalysis and: [
+  ((legacyResult at: 'repositories') first at: 'status') = 'preview' and: [
+   (attempts occurrencesOf: 101) = 1 ] ] ])
+ value: 'A repository from an earlier database must still appear with its stored analysis'.
+verify value: (legacyJob database: [ :db |
+ (db execute: 'SELECT delivered_at FROM repositories WHERE id=101') first = 'accepted' and: [
+  (db execute: 'SELECT body FROM repository_notification_parts WHERE repository_id=101') first = 'frozen text' ] ])
+ value: 'Opening the library does not modify historical receipt data'.
 
 metadata at: 'example/gamma' put: (beta copy
  at: 'repositoryId' put: 303; at: 'fullName' put: 'example/gamma';
@@ -102,7 +98,7 @@ links := (1 to: 10) collect: [ :index | 'https://github.com/example/gamma#sectio
 detailedAnalyst := [ :repository |
  (analyst value: repository) at: 'howItWorks' put: mechanism;
   at: 'useCases' put: cases asArray; at: 'sources' put: links asArray; yourself ].
-preview := job runWith: detailedAnalyst limit: 1 notifying: nil.
+preview := job runWith: detailedAnalyst limit: 1.
 stored := (preview at: 'repositories') first at: 'analysis'.
 verify value: ((stored at: 'howItWorks') = mechanism and: [
  (stored at: 'useCases') asArray = cases asArray and: [
@@ -110,40 +106,8 @@ verify value: ((stored at: 'howItWorks') = mechanism and: [
  value: 'Store the full analysis, including indentation, long use cases and all sources'.
 
 job := LoomGitHubTrending new source: source directory: directory; yourself.
-multipart := OrderedCollection new.
-partial := job runWith: detailedAnalyst limit: 1 notifying: [ :body :id |
- multipart add: { body. id }.
- Dictionary new at: 'id' put: id; at: 'phase' put:
-  (multipart size = 1 ifTrue: [ 'accepted' ] ifFalse: [ 'delivery_unknown' ]); yourself ].
-verify value: (((partial at: 'repositories') first at: 'status') = 'failed')
- value: 'A partially accepted notification cannot mark the repository delivered'.
-verify value: (multipart size = 2) value: 'Pause at the first part without an accepted receipt'.
-firstPart := multipart first.
-waitingPart := multipart second.
-verify value: ((firstPart first includesSubstring: '[1/') and: [
- waitingPart first includesSubstring: '[2/' ])
- value: 'Long notifications must show their part numbers'.
-
-source at: 'offline' put: true.
-job := LoomGitHubTrending new source: source directory: directory; yourself.
-resumedParts := OrderedCollection new.
-resumed := job runWith: detailedAnalyst limit: 1 notifying: [ :body :id |
- resumedParts add: { body. id }.
- Dictionary new at: 'id' put: id; at: 'phase' put: 'accepted'; yourself ].
-verify value: (resumedParts notEmpty and: [ resumedParts first = waitingPart ])
- value: 'Retry the unconfirmed part with its original text and notification ID'.
-verify value: ((resumedParts noneSatisfy: [ :part | part second = firstPart second ]) and: [
- (resumedParts anySatisfy: [ :part | part first includesSubstring: '结果末尾标记' ]) and: [
-  (({ firstPart }, resumedParts asArray) allSatisfy: [ :part | part first size <= 1900 ]) ] ])
- value: 'Send every remaining part within the Weixin limit and skip accepted parts'.
-sentText := String lf join: (({ firstPart }, resumedParts asArray) collect: #first).
-verify value: ((sentText occurrencesOf: $~) = 2100 and: [ (sentText occurrencesOf: $^) = 2200 ])
- value: 'Do not truncate or duplicate any of the analysis when splitting the notification'.
-verify value: (((resumed at: 'repositories') first at: 'status') = 'delivered')
- value: 'Mark the repository delivered after the retry receives every receipt'.
-source at: 'offline' put: false.
-final := job runWith: detailedAnalyst limit: 1 notifying: [ :body :id | self error: 'Resent a delivered report' ].
-verify value: ((final at: 'skippedDelivered') = 1 and: [
- (final at: 'repositories') isEmpty and: [ (attempts occurrencesOf: 303) = 1 ] ])
- value: 'Do not analyze or send a completed multipart report again'.
+cached := job runWith: detailedAnalyst limit: nil.
+verify value: (((cached at: 'repositories') first at: 'analysis') = stored and: [
+ (attempts occurrencesOf: 303) = 1 ])
+ value: 'Reopen and reuse the full stored analysis'.
 'GT GitHub Trending contract passed'

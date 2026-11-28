@@ -23,6 +23,21 @@ async function ui(code) {
  }
  throw Error('UI action did not finish');
 }
+async function desktopEntries() {
+ const entries=await run(`| world ids |
+  world := LoomConversationWindow hostWorld.
+  ids := OrderedCollection new.
+  world root withAllChildrenBreadthFirstDo: [ :element | ids add: element id asString ].
+  Dictionary new
+   at: 'conversation' put: (ids occurrencesOf: '#loomConversationEntry');
+   at: 'activity' put: (ids occurrencesOf: '#loomActivityOverviewEntry');
+   at: 'sessionManager' put: (ids occurrencesOf: '#loomSessionManagerEntry');
+   at: 'sessionManagerTabs' put: (world tabGroup tabs count: [ :tab |
+    (tab model respondsTo: #title) and: [ tab model title asString = '会话管理' ] ]);
+   yourself`);
+ assert.deepEqual(entries,{conversation:1,activity:1,sessionManager:0,sessionManagerTabs:0});
+ return entries;
+}
 const resultFile=path.join(root,'tests/results/conversation-tab.json');
 if(process.argv.includes('--after-restart')) {
  const retained=await run(`{
@@ -36,7 +51,7 @@ if(process.argv.includes('--after-restart')) {
   (GtWorld allOpenWorlds select: [ :w | w host isKindOf: BlWinitHost ]) size = 1 }`);
  assert.ok(retained.every(value=>value===true),JSON.stringify(retained));
  const evidence=JSON.parse(fs.readFileSync(resultFile,'utf8'));
- evidence.restart={checkedAt:new Date().toISOString(),retained};
+ evidence.restart={checkedAt:new Date().toISOString(),retained,desktopEntries:await desktopEntries()};
  fs.writeFileSync(resultFile,JSON.stringify(evidence,null,2));
  await run('Smalltalk globals removeKey: #LoomTabTestBefore ifAbsent: []. Smalltalk globals removeKey: #LoomTabTestReceipt ifAbsent: []. true');
  console.log(JSON.stringify(evidence,null,2));
@@ -72,7 +87,7 @@ if(process.argv.includes('--after-restart')) {
   LoomCodex threadId = (LoomTabTestBefore at: 'thread').
   LoomConversation records size = (LoomTabTestBefore at: 'messages') }`);
  assert.ok(reopened.every(value=>value===true),JSON.stringify(reopened));
- const evidence={checkedAt:new Date().toISOString(),opened,closed,reopened,noModelTurnSent:true};
+ const evidence={checkedAt:new Date().toISOString(),opened,closed,reopened,desktopEntries:await desktopEntries(),noModelTurnSent:true};
  fs.writeFileSync(resultFile,JSON.stringify(evidence,null,2));
  console.log(JSON.stringify(evidence,null,2));
 }

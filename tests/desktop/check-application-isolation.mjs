@@ -139,6 +139,9 @@ try {
   assert.match(text, /对话存储不可用/);
   const named = await gt("LoomSessions register: 'isolation-check'", 'independent-session');
   assert.equal(named.id, 'isolation-check');
+  const description = '隔离测试会话';
+  const described = await gt(`LoomSessions describe: 'isolation-check' as: '${description}'`, 'describe-independent-session');
+  assert.equal(described.description, description);
 
   const createdAt = '2026-11-22T04:45:00.000Z';
   fs.writeFileSync(input, JSON.stringify({id, sequence: 1, text: "旧记录'内容", createdAt}));
@@ -571,6 +574,22 @@ try {
 
   const migrationReceipt = path.join(fixture, 'state/sessions/codex-home-migrated.json');
   fs.writeFileSync(migrationReceipt, '{"threads":1}');
+  // Simulate a checkpoint from the desktop build that still had the session manager open.
+  assert.equal(await gt(`| world presentation viewClass view |
+   world := GtWorld new.
+   presentation := BlSpace new title: '会话管理'; yourself.
+   viewClass := (Object << #LMSessionManagerUI slots: #(world space poller); package: 'Loom-Tests') install.
+   viewClass compile: 'tab ^ world tabGroup tabs detect: [ :entry | entry model == space ] ifNone: [ nil ]'.
+   view := viewClass new.
+   view instVarNamed: #world put: world.
+   view instVarNamed: #space put: presentation.
+   view instVarNamed: #poller put: [ Semaphore new wait ] fork.
+   Smalltalk globals at: #LoomSessionManagerWindow put: view.
+   GtWorldElement compile: 'loomSessionsActionFor: action
+    <gtWorldAction>
+    ^ action explicit priority: 36; stencil: [ BlElement new id: #loomSessionManagerEntry; yourself ]'.
+   world showSpace: presentation.
+   view tab notNil`, 'save-legacy-session-manager'), true);
   fs.writeFileSync(path.join(ipc, 'stop.json'), '{}');
   await stoppedAfter(true);
   const sealed = new CheckpointStorage(fixture).verify();
@@ -593,11 +612,15 @@ try {
    LoomConversation records size.
    ((LMVoice index at: 'jobs') anySatisfy: [ :job | (job at: 'title') = 'offline.wav' ]).
    (LoomSessions show: 'isolation-check') at: 'id'.
+   (LoomSessions show: 'isolation-check') at: 'description'.
    LMConversation comment includesSubstring: 'conversation program'
   }`, 'restored-applications');
-  assert.deepEqual(restored, [2, true, 'isolation-check', true]);
-  const recoveredTabs = await gt(`| world contents tabs before after freshPrompt |
-   world := GtWorld new.
+  assert.deepEqual(restored, [2, true, 'isolation-check', description, true]);
+  const recoveredTabs = await gt(`| legacyView legacyTab legacyPoller world contents tabs before after freshPrompt |
+   legacyView := Smalltalk globals at: #LoomSessionManagerWindow.
+   legacyTab := legacyView tab.
+   legacyPoller := legacyView instVarNamed: #poller.
+   world := legacyView instVarNamed: #world.
    contents := world instVarNamed: #worldElement.
    tabs := contents childNamed: #'gt-world--tabs'.
    contents userData at: #loomDesktopSession put: 'previous-runtime'.
@@ -608,9 +631,14 @@ try {
    contents showShutdownPrompt.
    LoomApplications restoreIn: world.
    freshPrompt := contents childWithId: GtWorldShutdownPromptId ifFound: [ :prompt | true ] ifNone: [ false ].
-   { before. after. world tabGroup == tabs. freshPrompt }
+   { before. after. world tabGroup == tabs. freshPrompt.
+     legacyTab notNil and: [ (world tabGroup tabs includes: legacyTab) not ].
+     legacyPoller isTerminated.
+     (GtWorldElement includesSelector: #loomSessionsActionFor:) not.
+     (Smalltalk globals includesKey: #LoomSessionManagerWindow) not.
+     (Smalltalk globals includesKey: #LMSessionManagerUI) not }
   `, 'tabs-behind-restored-shutdown-prompt');
-  assert.deepEqual(recoveredTabs, [true, true, true, true]);
+  assert.deepEqual(recoveredTabs, Array(9).fill(true));
   fs.appendFileSync(path.join(fixture, 'src/runtime/conversation-db.st'), ".\nLMConversationStore compile: 'reloadFixtureMarker ^ 7'.\n");
   await gt(`| changes |
    changes := SourceFiles changesFileStream.

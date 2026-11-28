@@ -111,7 +111,6 @@ applications class compile: 'install
  self attempt: ''github-trending'' during: [ self installGitHubTrending ].
  self attempt: ''zhihu-recommendations'' during: [ self installZhihuRecommendations ].
  gui ifTrue: [
-  self attempt: ''session-view'' during: [ self load: ''loom-session-ui.st'' ].
   self attempt: ''activity-view'' during: [ self load: ''loom-activity-ui.st'' ] ].
  ^ self statuses copy'.
 applications class compile: 'installGitHubTrending
@@ -169,13 +168,24 @@ applications class compile: 'initializeWeixin
    Smalltalk globals at: #LoomGtWeixin put: manager ] ]'.
 applications class compile: 'restoreIn: world
  self dismissRestoredShutdownPromptIn: world.
- self attempt: ''desktop-toolbar'' during: [ (world instVarNamed: #worldElement) updateToolbarActions ].
+ self attempt: ''desktop-toolbar'' during: [
+  self removeSessionManager.
+  (world instVarNamed: #worldElement) updateToolbarActions ].
  self attempt: ''conversation-window'' during: [
   (Smalltalk globals at: #LoomConversationWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restore ] ].
- self attempt: ''session-window'' during: [
-  (Smalltalk globals at: #LoomSessionManagerWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restoreIn: world ] ].
  self attempt: ''activity-window'' during: [
   (Smalltalk globals at: #LoomActivityOverviewWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restoreIn: world ] ]'.
+applications class compile: 'removeSessionManager
+ "Remove the retired desktop tab when loading an image saved with it open."
+ (GtWorldElement includesSelector: #loomSessionsActionFor:) ifTrue: [
+  GtWorldElement removeSelector: #loomSessionsActionFor: ].
+ (Smalltalk globals at: #LoomSessionManagerWindow ifAbsent: [ nil ]) ifNotNil: [ :view |
+  (view instVarNamed: #poller) ifNotNil: #terminate.
+  view tab ifNotNil: [ :tab | (view instVarNamed: #world) tabGroup viewModel removeTab: tab ].
+  Smalltalk globals removeKey: #LoomSessionManagerWindow ].
+ (Smalltalk globals at: #LMSessionManagerUI ifAbsent: [ nil ]) ifNotNil: #removeFromSystem.
+ self statuses removeKey: ''session-view'' ifAbsent: [ ].
+ self statuses removeKey: ''session-window'' ifAbsent: [ ]'.
 applications class compile: 'dismissRestoredShutdownPromptIn: world
  | contents |
  contents := world instVarNamed: #worldElement.

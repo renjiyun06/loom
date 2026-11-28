@@ -1,15 +1,33 @@
 answer: message
- "The arguments are the user message and an LMReplyContext. Its prompt is the prepared text. Its history objects provide databaseFile for custom read-only queries when earlier records are relevant. For audio, the message text is the corrected transcript. For files, resolve attachmentIds using context conversation attachment: and fileForAttachment:.
+ "The first two arguments are the user message and an LMReplyContext. Its prompt is the prepared text. Its history objects provide databaseFile for custom read-only queries when earlier records are relevant. For files, resolve attachmentIds using context conversation attachment: and fileForAttachment:.
+ For correctAndReplyTo:usingContext:publishCorrection:, first correct the raw speech in the message text using conversation context. Fix plausible recognition errors, punctuation and segmentation, preserving intent, quantities and negation. Publish the corrected String immediately with loomMessage arguments third value: correctedString. Use the String returned by that block as the user's message and carry out the request in this same turn. Use loomReturn only for the final reply.
  When the user asks to hear a joke, evaluate LoomJoke runIn: loomRun. Answer its subrequest with a joke that fits the user's request. Use the joke returned by the resumed program as the reply text.
  Return a GT Dictionary with text (the complete user-facing reply) and browserAction. Use 'none' if you did not use a browser, 'keep' if the browser may still be needed or the user is using it, and 'close' if you used it and confirmed it can be closed. Loom will handle the close in a separate call."
- | session input context correction send reply |
+ | session input context audio correction publish reply |
  session := LoomCodex session: #main.
- input := message.
- (message at: 'kind' ifAbsent: [ nil ]) = 'audio' ifTrue: [
-  correction := self correctRecording: message using: session.
-  input := message copy at: 'text' put: (correction at: 'text'); yourself ].
+ audio := (message at: 'kind' ifAbsent: [ nil ]) = 'audio'.
+ input := audio ifTrue: [ message copy ] ifFalse: [ message ].
+ audio ifTrue: [
+  correction := self speechCorrectionAt: (input at: 'id').
+  correction ifNotNil: [
+   (correction at: 'ok') ifFalse: [ self error: (correction at: 'error') ].
+   input at: 'text' put: (correction at: 'text') ] ].
  context := (LoomApplications replyContextFor: input from: 'conversation')
   prompt: (self preparePrompt: input); yourself.
- send := [ session replyTo: input usingContext: context ].
- reply := correction ifNil: [ send value ] ifNotNil: [ session requireThread: (correction at: 'threadId') during: send ].
- ^ reply
+ audio ifFalse: [ ^ session replyTo: input usingContext: context ].
+ correction ifNotNil: [ ^ session requireThread: (correction at: 'threadId') during: [
+  session replyTo: input usingContext: context ] ].
+ publish := [ :text | | saved |
+  saved := self publishTranscript: text for: (input at: 'id') thread: (LMBusinessProcess value
+   ifNil: [ session threadId ] ifNotNil: [ :run | run threadId ]).
+  input at: 'text' put: saved.
+  context prompt: (self preparePrompt: input).
+  saved ].
+ ^ [
+  reply := session correctAndReplyTo: input usingContext: context publishCorrection: publish.
+  (self speechCorrectionAt: (input at: 'id')) ifNil: [ self error: '语音回复缺少纠正后的文字' ].
+  reply
+ ] on: Error do: [ :error |
+  self recordSpeechCorrection: (Dictionary new at: 'ok' put: false; at: 'error' put: error messageText; yourself)
+   for: (input at: 'id').
+  error pass ]

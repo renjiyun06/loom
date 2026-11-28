@@ -88,7 +88,23 @@ selector = #closeBrowserUsedFor: ifTrue: [
       result at: 'ok' put: false; at: 'error' put: 'fixture could not close browser' ].
     loomReturn value: result
 ] ifFalse: [
-    selector = #correctSpeechTranscript: ifTrue: [ loomReturn value: input, ' corrected' ] ifFalse: [
+    selector = #correctAndReplyTo:usingContext:publishCorrection: ifTrue: [
+      context := loomMessage arguments second.
+      prompt := input at: 'text'.
+      ((input at: 'kind') = 'audio' and: [ context prompt = prompt ]) ifFalse: [ self error: 'missing raw transcript' ].
+      LMPlatformTools writeJSON: (input at: 'id') to: ExperimentRoot / 'voice-turn-started.json'.
+      gate := ExperimentRoot / 'voice-correction-release'.
+      deadline := DateAndTime now + 30 seconds.
+      [ gate exists or: [ DateAndTime now >= deadline ] ] whileFalse: [ (Delay forMilliseconds: 50) wait ].
+      gate exists ifFalse: [ self error: 'speech correction gate timed out' ].
+      prompt := loomMessage arguments third value: (prompt, ' corrected').
+      ((input at: 'text') = prompt and: [ context prompt = prompt ]) ifFalse: [ self error: 'missing corrected input' ].
+      gate := ExperimentRoot / 'voice-reply-release'.
+      deadline := DateAndTime now + 30 seconds.
+      [ gate exists or: [ DateAndTime now >= deadline ] ] whileFalse: [ (Delay forMilliseconds: 50) wait ].
+      gate exists ifFalse: [ self error: 'speech reply gate timed out' ].
+      loomReturn value: (Dictionary new at: 'text' put: prompt, ' reply'; at: 'browserAction' put: 'none'; yourself)
+    ] ifFalse: [
       selector = #replyTo:usingContext: ifTrue: [
         context := loomMessage arguments second.
         (context source = 'conversation' and: [ context messageId = (input at: 'id') and: [

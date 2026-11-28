@@ -58,39 +58,48 @@ test('GT sends one tagged transcript message with its original ID and keeps audi
  assert.deepEqual(result,{ok:true,value:[true,true,true,'recognizer error','message-1','audio','synthetic result',true,true]});
 });
 
-test('GT stores a speech correction once and carries the same thread into its reply',async()=>{
+test('GT publishes a speech correction inside the reply turn and reuses its receipt on recovery',async()=>{
  const directory=path.join(root,'tests/results','speech-correction-'+randomUUID());
  fs.mkdirSync(directory,{recursive:true});
  const literal="'"+directory.replaceAll("'","''")+"'";
- const source=String.raw`| conversationClass sessionClass conversation result input session |
+ const source=String.raw`| conversationClass sessionClass conversation input first replay missing late |
   conversationClass := LMConversation newAnonymousSubclass.
   conversationClass compile: 'directory ^ ', ${literal} storeString, ' asFileReference'.
   conversationClass compile: ((LMConversation >> #answer:) sourceCode
-   copyReplaceAll: 'session := LoomCodex session: #main.' with: 'session := self probeSession.').
+   copyReplaceAll: 'session := LoomCodex session: #main.' with: 'session := client.').
   sessionClass := Object newAnonymousSubclass.
   sessionClass compile: 'requireThread: expected during: operation
-   expected ifNotNil: [ expected = ''same-thread'' ifFalse: [ self error: ''Thread mismatch'' ] ].
+   expected = ''same-thread'' ifFalse: [ self error: ''Thread mismatch'' ].
    ^ operation value'.
-  sessionClass compile: 'correctSpeechTranscript: text
-   text = ''ROM'' ifFalse: [ self error: ''Expected original transcript'' ].
-   ^ ''Loom'''.
-  sessionClass compile: 'lastResponse ^ Dictionary new at: ''threadId'' put: ''same-thread''; yourself'.
+  sessionClass compile: 'threadId ^ ''same-thread'''.
+  sessionClass compile: 'correctAndReplyTo: message usingContext: context publishCorrection: publish
+   ((message at: ''text'') = ''ROM'' and: [ context prompt = ''ROM'' ])
+    ifFalse: [ self error: ''Expected original speech'' ].
+   (message at: ''id'') = ''missing'' ifTrue: [ ^ ''premature reply'' ].
+   publish value: '' Loom ''.
+   (message at: ''id'') = ''late'' ifTrue: [ self error: ''reply failed'' ].
+   (publish value: ''replacement'') = ''Loom'' ifFalse: [ self error: ''Correction overwritten'' ].
+   ((message at: ''text'') = ''Loom'' and: [ context prompt = ''Loom'' ])
+    ifFalse: [ self error: ''Correction unavailable in the same turn'' ].
+   ^ ''same-turn reply'''.
   sessionClass compile: 'replyTo: message usingContext: context
-   ((message at: ''kind'') = ''audio'' and: [ (message at: ''text'') = ''Loom'' and: [ context = ''Loom'' ] ])
+   ((message at: ''kind'') = ''audio'' and: [ (message at: ''text'') = ''Loom'' and: [ context prompt = ''Loom'' ] ])
     ifFalse: [ self error: ''Corrected audio message was not delivered'' ].
-   ^ ''done'''.
-  session := sessionClass new.
-  conversationClass compile: 'probeSession ^ Smalltalk globals at: #LoomSpeechTestSession'.
-  Smalltalk globals at: #LoomSpeechTestSession put: session.
-  [ conversation := conversationClass new.
-   input := Dictionary new at: 'id' put: 'fixture'; at: 'kind' put: 'audio'; at: 'text' put: 'ROM'; yourself.
-   result := conversation answer: input.
-   sessionClass compile: 'correctSpeechTranscript: text self error: ''Correction was called twice'''.
-   { result. (conversation speechCorrectionAt: 'fixture') at: 'text'.
-     conversation answer: input. input at: 'text' }
-  ] ensure: [ Smalltalk globals removeKey: #LoomSpeechTestSession ]`;
+   ^ ''saved reply'''.
+  conversation := conversationClass new.
+  conversation instVarNamed: #client put: sessionClass new.
+  input := Dictionary new at: 'id' put: 'fixture'; at: 'kind' put: 'audio'; at: 'text' put: 'ROM'; yourself.
+  first := conversation answer: input.
+  replay := conversation answer: input.
+  input at: 'id' put: 'missing'.
+  missing := [ conversation answer: input ] on: Error do: [ :error | error messageText ].
+  input at: 'id' put: 'late'.
+  late := [ conversation answer: input ] on: Error do: [ :error | error messageText ].
+  { first. (conversation speechCorrectionAt: 'fixture') at: 'text'. replay. input at: 'text'.
+    missing. (conversation speechCorrectionAt: 'missing') at: 'ok'.
+    late. (conversation speechCorrectionAt: 'late') at: 'text' }`;
  const result=await evaluate(source,'speech-correction-chain');
- assert.deepEqual(result,{ok:true,value:['done','Loom','done','ROM']});
+ assert.deepEqual(result,{ok:true,value:['same-turn reply','Loom','saved reply','ROM','语音回复缺少纠正后的文字',false,'reply failed','Loom']});
 });
 
 test('runtime_eval exposes the native invocation roots and returns the very same GT object',async()=>{

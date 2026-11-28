@@ -637,6 +637,16 @@ try {
      { job at: 'id'. LoomConversation submitAudio: (job at: 'id') text: '' }`,
     'submit-untranscribed-recording-after-restart');
     assert.equal(await gt('LoomConversation nextInput isNil', 'pending-audio-waits-for-transcription'), true);
+    const voiceUi = () => gt(`| messages user assistant |
+      messages := LoomTestEchoView collectUpdate at: 'messages'.
+      user := messages detect: [ :row | (row at: 'id') = '${messageId}-user' ].
+      assistant := messages detect: [ :row | (row at: 'id') = '${messageId}-assistant' ] ifNone: [ nil ].
+      { (user at: 'audio') at: 'status'. user at: 'text'. assistant ifNotNil: [ assistant at: 'pending' ] }`, 'voice-ui');
+    const mainObjectCalls = () => gt(`LoomNativeCodexHost registry database: [ :db |
+      (db execute: 'SELECT COUNT(*) FROM calls WHERE json_extract(request_json,''$.clientKey'')=''default''
+       AND json_extract(request_json,''$.objectInvocation'')=1') first asInteger ]`, 'main-object-calls');
+    const callsBeforeVoice = await mainObjectCalls();
+    assert.deepEqual(await voiceUi(), ['正在转录…', '', null]);
     await gt(`| manager job |
      manager := Smalltalk globals at: #LoomGtVoice.
      job := manager job: '${audioId}'.
@@ -644,6 +654,12 @@ try {
      manager save: job.
      LoomConversation start.
      true`, 'complete-fixture-transcription');
+    assert.equal(await until('speech turn begins', () => read(path.join(fixture, 'voice-turn-started.json'))), messageId);
+    assert.deepEqual(await voiceUi(), ['正在纠正…', '', null]);
+    fs.writeFileSync(path.join(fixture, 'voice-correction-release'), '');
+    await until('corrected text before reply', () => read(path.join(fixture, 'state/conversation/corrections', messageId + '.json')));
+    assert.deepEqual(await voiceUi(), ['', 'voice fixture corrected', true]);
+    fs.writeFileSync(path.join(fixture, 'voice-reply-release'), '');
     const voiceDeadline = Date.now() + 30000;
     for (;;) {
       const result = await gt(`| record reply correction |
@@ -657,6 +673,7 @@ try {
       'read-corrected-voice-reply');
       if (result) {
         assert.deepEqual(result, [true, 'voice fixture corrected reply', [true, 'voice fixture corrected', true]]);
+        assert.equal(await mainObjectCalls(), callsBeforeVoice + 1);
         break;
       }
       if (Date.now() >= voiceDeadline) throw Error('The restored conversation did not correct and answer the recording');

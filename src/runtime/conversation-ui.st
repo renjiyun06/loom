@@ -502,12 +502,12 @@ ui compile: 'saveRuntime
   ] on: Error do: [ :error | self defer: [ errorText := error messageText. self refresh ] ]
  ] fork'.
 ui compile: 'showCodexSettings
- | file options overlay panel close |
+ | host options overlay panel close |
  (activityPane userData includesKey: #codexSettings) ifTrue: [ ^ self ].
- file := LoomIPC / ''codex-options.json''.
- file exists ifFalse: [
+ host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [
   status text: ''Codex 配置正在加载…''. ^ self ].
- options := STONJSON fromString: file contents.
+ options := [ host settingsForClient: LoomCodex clientKey ]
+  on: Error do: [ :error | status text: error messageText. ^ self ].
  overlay := BlElement new id: #loomCodexSettingsOverlay; layout: BlFrameLayout new;
   background: (Color black alpha: 0.18);
   constraintsDo: [ :c | c horizontal matchParent. c vertical matchParent ]; yourself.
@@ -527,11 +527,13 @@ ui compile: 'showCodexSettings
  overlay addChild: panel. activityPane addChild: overlay.
  activityPane userData at: #codexSettings put: overlay'.
 ui compile: 'renderCodexSettings: options in: panel close: close
- | values models model heading modelField effortField fastSwitch notice footer save redraw openField toggle modelLabel effortLabel |
+ | values models model threadId editable heading modelField effortField fastSwitch notice footer save redraw openField toggle modelLabel effortLabel |
  panel removeChildren.
  panel userData at: #configurationDraft put: options.
  values := options at: ''current''.
  models := options at: ''models''.
+ threadId := options at: ''threadId''.
+ editable := threadId notNil.
  model := models detect: [ :entry | (entry at: ''id'') = (values at: ''model'') ].
  redraw := [ self renderCodexSettings: options in: panel close: close ].
  openField := panel userData at: #openSettingsMenu ifAbsent: [ nil ].
@@ -539,13 +541,13 @@ ui compile: 'renderCodexSettings: options in: panel close: close
   panel userData at: #openSettingsMenu put: (openField = field ifTrue: [ nil ] ifFalse: [ field ]).
   redraw value ].
  heading := BrHorizontalPane new hMatchParent; vFitContent; alignCenterLeft; yourself.
- heading addChild: ((self label: (''设置'' asRopedText bold; yourself) size: 15) hMatchParent; yourself).
+ heading addChild: ((self label: ((editable ifTrue: [ ''当前 Codex 会话设置'' ] ifFalse: [ ''新 Codex 会话默认设置'' ]) asRopedText bold; yourself) size: 15) hMatchParent; yourself).
  heading addChild: (LMChatStyle replyAction: #closeSettings icon: ''x'' action: close).
  panel addChild: heading.
  modelLabel := [ :entry | entry at: ''label'' ].
  modelField := self settingsTrigger: (modelLabel value: model) expanded: openField = #model
   action: [ toggle value: #model ].
- modelField id: #codexModelOptions.
+ modelField id: #codexModelOptions; enabled: editable.
  panel addChild: (self settingsRow: ''模型'' control: modelField).
  openField = #model ifTrue: [
   panel addChild: (self settingsMenu: models selected: model label: modelLabel change: [ :entry |
@@ -556,7 +558,7 @@ ui compile: 'renderCodexSettings: options in: panel close: close
  effortLabel := [ :effort | effort capitalized ].
  effortField := self settingsTrigger: (effortLabel value: (values at: ''effort'')) expanded: openField = #effort
   action: [ toggle value: #effort ].
- effortField id: #codexEffortOptions.
+ effortField id: #codexEffortOptions; enabled: editable.
  panel addChild: (self settingsRow: ''思考强度'' control: effortField).
  openField = #effort ifTrue: [
   panel addChild: (self settingsMenu: (model at: ''efforts'') selected: (values at: ''effort'')
@@ -564,16 +566,21 @@ ui compile: 'renderCodexSettings: options in: panel close: close
  fastSwitch := self settingsSwitch: (values at: ''fast'') action: [
   (activityPane userData at: #codexSettingPending ifAbsent: [ false ]) ifFalse: [
    values at: ''fast'' put: (values at: ''fast'') not. redraw value ] ].
- fastSwitch id: #codexFast; enabled: (model at: ''fast'').
+ fastSwitch id: #codexFast; enabled: (editable and: [ model at: ''fast'' ]).
  panel addChild: (self settingsRow: ''Fast'' control: fastSwitch).
- notice := self label: ''设置在下一次调用时生效。'' size: 12.
+ notice := self label: (editable
+  ifTrue: [ ''仅对当前 Codex 会话生效。'' ]
+  ifFalse: [ ''首轮结束后可调整当前会话设置。'' ]) size: 12.
  panel addChild: notice.
  footer := BrHorizontalPane new hMatchParent; vFitContent; alignCenterLeft; yourself.
  footer layout cellSpacing: 8.
  footer addChild: (BrHorizontalPane new hMatchParent; vExact: 1; yourself).
  save := LMChatStyle button: ''保存设置'' action: [
-  self runCodexSetting: [ LoomCodex configure: values copy ] notice: notice completed: ''设置已保存。'' transient: false ].
- save id: #codexSave.
+  | configuration |
+  configuration := values copy at: ''threadId'' put: threadId; yourself.
+  self runCodexSetting: [ LoomCodex configure: configuration ]
+   notice: notice completed: ''已保存，下次调用生效。'' transient: false ].
+ save id: #codexSave; enabled: editable.
  footer addChild: save. panel addChild: footer'.
 ui compile: 'settingsRow: caption control: control
  | row |

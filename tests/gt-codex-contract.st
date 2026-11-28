@@ -1,5 +1,5 @@
 "Native session registry, activity, and settings checks. The test root is disposable."
-| base registry request receipt binding file settings verify page older protected requestId data roster
+| base registry request receipt binding verify page older protected requestId data roster
   reader previous change sequence detail savedText progress restored answer |
 base := ExperimentRoot / 'codex-contract'.
 verify := [ :condition :message | condition ifFalse: [ self error: message ] ].
@@ -120,13 +120,93 @@ verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation
  usage resetAccount.
  verify value: (account ~~ (usage instVarNamed: 'account') and: [ (usage threadSnapshot: 'fixture-thread') notNil ])
   value: 'changing accounts clears quota without replacing thread usage' ] value.
-file := base / 'codex.json'.
-LMPlatformTools writeJSON: (STONJSON fromString: '{"model":"fixture","effort":"medium","fast":false}') to: file.
-settings := LMNativeCodexSettings new initializeAt: file;
- models: (STONJSON fromString: '[{"model":"fixture","displayName":"Fixture","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}],"serviceTiers":[{"id":"priority"}]}]'); yourself.
-settings save: (STONJSON fromString: '{"model":"fixture","effort":"high","fast":true}').
-verify value: ((settings turnParams at: 'effort') = 'high' and: [ (settings turnParams at: 'serviceTier') = 'priority' ])
- value: 'settings select the requested effort and tier'.
+[ | directory store file settings catalog defaults updatedDefaults override owner other ownerKey otherKey
+    bindThread effective requestFor options settingsView panel original interrupted retry |
+ directory := base / 'thread-settings-registry'.
+ store := LMNativeSessionRegistry new initializeAt: directory; yourself.
+ store initializeDefault: 'legacy-settings-thread'.
+ store database: [ :db |
+  db execute: 'DROP TABLE thread_settings'.
+  db execute: 'PRAGMA user_version=8' ].
+ store := LMNativeSessionRegistry new initializeAt: directory; yourself.
+ file := base / 'codex.json'.
+ defaults := STONJSON fromString: '{"model":"fixture","effort":"medium","fast":false}'.
+ updatedDefaults := STONJSON fromString: '{"model":"fixture","effort":"high","fast":false}'.
+ override := STONJSON fromString: '{"model":"fixture-alternate","effort":"high","fast":true}'.
+ catalog := STONJSON fromString: '[{"model":"fixture","displayName":"Fixture","supportedReasoningEfforts":[{"reasoningEffort":"medium"},{"reasoningEffort":"high"}]},
+  {"model":"fixture-alternate","displayName":"Fixture alternate","supportedReasoningEfforts":[{"reasoningEffort":"high"}],"serviceTiers":[{"id":"priority"}]}]'.
+ LMPlatformTools writeJSON: defaults to: file.
+ settings := LMNativeCodexSettings new initializeAt: file; registry: store; models: catalog; yourself.
+ effective := [ :thread | | params |
+  params := settings turnParamsForThread: thread.
+  { params at: 'model'. params at: 'effort'. params at: 'serviceTier' } ].
+ verify value: (((store session: 'main') at: 'threadId') = 'legacy-settings-thread' and: [
+  (effective value: 'legacy-settings-thread') = #('fixture' 'medium' 'default') ])
+  value: 'a pre-upgrade thread retains its binding and uses the installation defaults'.
+
+ owner := store register: 'Settings-owner'.
+ other := store register: 'Settings-other'.
+ ownerKey := owner at: 'clientKey'.
+ otherKey := other at: 'clientKey'.
+ verify value: ([ settings save: override forClient: ownerKey thread: nil. false ] on: Error do: [ :error | true ])
+  value: 'settings cannot be stored against an unbound Loom session'.
+ bindThread := [ :key :thread | | id |
+  id := UUID new asString.
+  store beginCreate: key request: id.
+  store bind: thread key: key request: id ].
+ bindThread value: ownerKey value: 'owner-settings-thread'.
+ bindThread value: otherKey value: 'other-settings-thread'.
+ settings save: override forClient: ownerKey thread: 'owner-settings-thread'.
+ options := settings optionsForThread: 'owner-settings-thread'.
+ verify value: ((options at: 'threadId') = 'owner-settings-thread' and: [
+  (options at: 'current') = override and: [ (options at: 'models') isNotEmpty ] ])
+  value: 'the settings panel receives the selected native thread and its current values'.
+ settingsView := LMConversationUI new.
+ panel := BrVerticalPane new.
+ settingsView renderCodexSettings: options in: panel close: [ ].
+ verify value: ((panel childNamed: #codexSave) states isEnabled)
+  value: 'the settings panel allows edits once a native thread is bound'.
+ verify value: ((effective value: 'owner-settings-thread') = #('fixture-alternate' 'high' 'priority') and: [
+  (effective value: 'other-settings-thread') = #('fixture' 'medium' 'default') and: [ settings current = defaults ] ])
+  value: 'a thread override selects the requested model, effort and tier for that thread alone'.
+ verify value: ([ settings save: override forClient: otherKey thread: 'owner-settings-thread'. false ]
+  on: Error do: [ :error | true ]) value: 'a settings save checks the selected client as well as the native thread'.
+
+ store := LMNativeSessionRegistry new initializeAt: directory; yourself.
+ settings := LMNativeCodexSettings new initializeAt: file; registry: store; models: catalog; yourself.
+ verify value: ((effective value: 'owner-settings-thread') = #('fixture-alternate' 'high' 'priority') and: [
+  (store threadSettingsAt: 'owner-settings-thread') notNil ]) value: 'thread settings survive reopening the registry'.
+ settings save: updatedDefaults.
+ verify value: (((settings optionsForThread: nil) at: 'current') = updatedDefaults and: [
+  (effective value: 'owner-settings-thread') = #('fixture-alternate' 'high' 'priority') ])
+  value: 'changing global defaults preserves a configured thread'.
+ settingsView renderCodexSettings: (settings optionsForThread: nil) in: panel close: [ ].
+ verify value: (#(#codexModelOptions #codexEffortOptions #codexFast #codexSave) allSatisfy: [ :id |
+  (panel childNamed: id) states isDisabled ]) value: 'the unbound settings panel shows read-only defaults'.
+
+ requestFor := [ :action | Dictionary new at: 'id' put: UUID new asString;
+  at: 'action' put: action; at: 'clientKey' put: ownerKey; yourself ].
+ store reset: (requestFor value: 'newConversation').
+ bindThread value: ownerKey value: 'rotated-settings-thread'.
+ verify value: ([ settings save: override forClient: ownerKey thread: 'owner-settings-thread'. false ]
+  on: Error do: [ :error | true ]) value: 'saving a panel opened before rotation cannot overwrite the replacement'.
+ verify value: ((effective value: 'rotated-settings-thread') = #('fixture' 'high' 'default'))
+  value: 'rotation gives the same Loom session a new thread with the current defaults'.
+
+ settings save: override forClient: ownerKey thread: 'rotated-settings-thread'.
+ original := (requestFor value: 'ask') at: 'objectInvocation' put: true; yourself.
+ store beginCall: original.
+ interrupted := STONJSON fromString: '{"ok":false,"needsRecovery":true,"replaceCodexSession":true,
+  "turnStatus":"interrupted","threadId":"rotated-settings-thread","error":"fixture interruption"}'.
+ store completeCall: (original at: 'id') result: interrupted.
+ retry := (requestFor value: 'ask') at: 'objectInvocation' put: true;
+  at: 'originalRequestId' put: (original at: 'id'); at: 'replacesRequestId' put: (original at: 'id'); yourself.
+ store beginCall: retry.
+ store beginCreate: ownerKey request: (retry at: 'id').
+ store bind: 'recovered-settings-thread' key: ownerKey request: (retry at: 'id').
+ verify value: ((effective value: 'recovered-settings-thread') = #('fixture' 'high' 'default'))
+  value: 'recovery starts a replacement thread using defaults even when the interrupted thread had an override'
+] value.
 protected := base / 'missing-registry'.
 LMPlatformTools writeJSON: (Dictionary new at: 'installationId' put: 'stale'; yourself) to: protected / 'registry.json'.
 verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on: Error do: [ :error | true ])

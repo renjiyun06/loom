@@ -200,6 +200,28 @@ try {
     const nativeContract = await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-codex-contract.st') contents",
       'native-codex-contract');
     assert.equal(nativeContract, 'GT Codex contract passed');
+    const defaults = read(path.join(fixture, 'config/codex.json'));
+    const override = {model: 'offline', effort: defaults.effort === 'medium' ? 'high' : 'medium', fast: !defaults.fast};
+    const turnSettings = async (sessionId, label, expected) => {
+      const run = await submitModel(`(LoomSessions session: '${sessionId}') ask: 'fixture-turn-settings'`, label);
+      const result = await run();
+      assert.equal(result.ok, true, JSON.stringify(result));
+      const {threadId, ...params} = JSON.parse(result.value);
+      assert.deepEqual(params, {model: expected.model, effort: expected.effort, serviceTier: expected.fast ? 'priority' : 'default'});
+      return threadId;
+    };
+    const scopedSession = 'settings-override-fixture';
+    const scopedThread = await turnSettings(scopedSession, 'settings-initial-thread', defaults);
+    const values = JSON.stringify({...override, threadId: scopedThread});
+    const configure = await submitModel(`(LoomSessions session: '${scopedSession}') configure: (STONJSON fromString: '${values}')`,
+      'settings-thread-override');
+    assert.deepEqual(await configure(), {ok: true, value: ''});
+    assert.equal(await turnSettings(scopedSession, 'settings-overridden-turn', override), scopedThread);
+    assert.notEqual(await turnSettings('settings-independent-fixture', 'settings-independent-thread', defaults), scopedThread);
+    const rotated = await gt(`LoomSessions rotate: '${scopedSession}'`, 'settings-rotate-thread');
+    assert.equal(rotated.threadId, null);
+    assert.notEqual(await turnSettings(scopedSession, 'settings-replacement-thread', defaults), scopedThread);
+
     await gt("LoomApplications load: 'weixin.st'. true", 'load-weixin');
     const weixinReply = await submitModel("LMGtWeixin new answer: (Dictionary new at: 'id' put: 'fixture-id'; at: 'text' put: '微信'; yourself)",
       'weixin-main-session');

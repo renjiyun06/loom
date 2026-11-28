@@ -1,16 +1,23 @@
 "Model settings owned by Loom."
 | settings |
-settings := (Object << #LMNativeCodexSettings slots: #(#file #catalog); package: 'Loom-Codex') install.
+settings := (Object << #LMNativeCodexSettings slots: #(#file #catalog #registry); package: 'Loom-Codex') install.
 (settings includesSelector: #initializeAt:cache:) ifTrue: [ settings removeSelector: #initializeAt:cache: ].
 settings compile: 'initializeAt: configuration
  file := configuration. catalog := #()'.
+settings compile: 'registry: sessionRegistry
+ registry := sessionRegistry'.
 settings compile: 'models: models
  catalog := models'.
 settings compile: 'current
  ^ STONJSON fromString: file contents'.
+settings compile: 'currentForThread: thread
+ ^ (thread ifNotNil: [ registry threadSettingsAt: thread ]) ifNil: [ self current ]'.
 settings compile: 'options
- | current models |
-current := self current.
+ ^ self optionsWithCurrent: self current'.
+settings compile: 'optionsForThread: thread
+ ^ (self optionsWithCurrent: (self currentForThread: thread)) at: ''threadId'' put: thread; yourself'.
+settings compile: 'optionsWithCurrent: current
+ | models |
 models := (catalog reject: [ :model | model at: ''hidden'' ifAbsent: [ false ] ]) collect: [ :model |
  | tiers efforts |
  tiers := model at: ''serviceTiers'' ifAbsent: [ #() ].
@@ -25,19 +32,30 @@ models := (catalog reject: [ :model | model at: ''hidden'' ifAbsent: [ false ] ]
   at: ''fast'' put: (current at: ''fast''); yourself }, models ].
 ^ Dictionary new at: ''models'' put: models; at: ''current'' put: current; yourself'.
 settings compile: 'save: value
+ LMPlatformTools writeJSON: (self validated: value against: self current) to: file.
+ ^ self options'.
+settings compile: 'save: value forClient: key thread: thread
+ | selected |
+ selected := self validated: value against: (self currentForThread: thread).
+ registry saveThreadSettings: selected forClient: key thread: thread.
+ ^ self optionsForThread: thread'.
+settings compile: 'validated: value against: current
  | model fast |
 fast := value at: ''fast'' ifAbsent: [ nil ].
-model := ((self options at: ''models'') detect: [ :entry | (entry at: ''id'') = (value at: ''model'' ifAbsent: [ nil ]) ] ifNone: [ nil ]).
+model := ((self optionsWithCurrent: current) at: ''models'')
+ detect: [ :entry | (entry at: ''id'') = (value at: ''model'' ifAbsent: [ nil ]) ] ifNone: [ nil ].
 (model notNil and: [ (fast = true or: [ fast = false ]) and: [
  ((model at: ''efforts'') includes: (value at: ''effort'' ifAbsent: [ nil ])) and: [
   fast not or: [ model at: ''fast'' ] ] ] ])
  ifFalse: [ self error: ''此模型、思考强度与 Fast 的组合不可用'' ].
-LMPlatformTools writeJSON: (Dictionary new at: ''model'' put: (value at: ''model'');
- at: ''effort'' put: (value at: ''effort''); at: ''fast'' put: fast; yourself) to: file.
-^ self options'.
+^ Dictionary new at: ''model'' put: (value at: ''model'');
+ at: ''effort'' put: (value at: ''effort''); at: ''fast'' put: fast; yourself'.
 settings compile: 'turnParams
- | current model effort fast |
-current := self current.
+ ^ self turnParamsFrom: self current'.
+settings compile: 'turnParamsForThread: thread
+ ^ self turnParamsFrom: (self currentForThread: thread)'.
+settings compile: 'turnParamsFrom: current
+ | model effort fast |
 model := current at: ''model''.
 effort := current at: ''effort''.
 fast := current at: ''fast''.

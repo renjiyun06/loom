@@ -427,7 +427,7 @@ self registerTurn: current.
  result := [
   | thread turn params |
   thread := self openThreadFor: current request: request in: workspace.
-  params := settings copy at: ''threadId'' put: thread;
+  params := (settings turnParamsForThread: thread) at: ''threadId'' put: thread;
    at: ''input'' put: {Dictionary new at: ''type'' put: ''text''; at: ''text'' put: (request at: ''prompt'');
     at: ''text_elements'' put: #(); yourself}; yourself.
   self rpc: ''turn/start'' params: params.
@@ -438,7 +438,7 @@ self registerTurn: current.
    (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) ifFalse: [ (Delay forMilliseconds: 25) wait ] ].
   (current at: ''releasedAfterSilence'' ifAbsent: [ false ])
    ifTrue: [ self finishSilentTurn: current ]
-   ifFalse: [ self finishTurn: turn active: current model: (settings at: ''model'' ifAbsent: [ models at: thread ifAbsent: [ nil ] ]) ]
+   ifFalse: [ self finishTurn: turn active: current model: (params at: ''model'' ifAbsent: [ models at: thread ifAbsent: [ nil ] ]) ]
  ] on: Error do: [ :error |
   [ self interruptDuring: current ] on: Error do: [ :ignored | nil ].
   (self receiptFrom: current) at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ].

@@ -29,10 +29,11 @@ registry recoverActivities.
 registry recoveredCalls do: [ :entry | self reply: entry value for: entry key ].
 transport := LMNativeCodexTransport new.
 identity := transport start: options registry: registry.
-settings := LMNativeCodexSettings new initializeAt: (ExperimentRoot / ''config'' / ''codex.json''); yourself.
+settings := LMNativeCodexSettings new
+ initializeAt: (ExperimentRoot / ''config'' / ''codex.json''); registry: registry; yourself.
 settings models: ([ transport modelCatalog ] on: Error do: [ :error | #() ]).
 status at: ''codexPid'' put: transport pid; at: ''appServer'' put: (identity at: ''userAgent'' ifAbsent: [ nil ]).
-LMPlatformTools writeJSON: settings options to: LoomIPC / ''codex-options.json''.
+LMPlatformTools writeJSON: (settings optionsForThread: nil) to: LoomIPC / ''codex-options.json''.
 self publishStatus: ''ready''.
 self restoreWaitingCallers.
 worker := [ self runRequests ] fork.
@@ -60,6 +61,11 @@ host compile: 'isCurrent
 host compile: 'isToolProcess
  ^ transport notNil and: [ transport isToolProcess ]'.
 host compile: 'registry ^ registry'.
+host compile: 'settingsForClient: key
+ | thread |
+ thread := registry database: [ :db |
+  (registry binding: key on: db) ifNotNil: [ :binding | binding at: ''threadId'' ] ].
+ ^ settings optionsForThread: thread'.
 host compile: 'usageForMain
  | thread current usage |
  usage := transport usage.
@@ -131,7 +137,10 @@ id := request at: ''id''.
 action := request at: ''action''.
 key := request at: ''clientKey''.
 action = ''configure'' ifTrue: [
- LMPlatformTools writeJSON: (settings save: (STONJSON fromString: (request at: ''prompt''))) to: LoomIPC / ''codex-options.json''.
+ | values thread |
+ values := STONJSON fromString: (request at: ''prompt'').
+ thread := values at: ''threadId'' ifAbsent: [ request at: ''threadId'' ifAbsent: [ nil ] ].
+ settings save: values forClient: key thread: thread.
  ^ Dictionary new at: ''id'' put: id; at: ''ok'' put: true; at: ''text'' put: ''''; yourself ].
 action = ''newConversation'' ifTrue: [ ^ registry reset: request ].
 action = ''status'' ifTrue: [
@@ -139,7 +148,7 @@ action = ''status'' ifTrue: [
 previous := registry callResult: id.
 previous ifNotNil: [ ^ previous ].
 registry beginCall: request.
-result := [ transport ask: request settings: settings turnParams workspace: (options at: ''workspace'') fullName ]
+result := [ transport ask: request settings: settings workspace: (options at: ''workspace'') fullName ]
  on: Error do: [ :error | self failed: error messageText request: id ].
 self isCurrent ifTrue: [ registry completeCall: id result: result ].
 ^ result'.

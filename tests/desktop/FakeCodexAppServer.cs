@@ -237,7 +237,8 @@ true ] ]";
                 case "model/list":
                     Reply(id,new { data=new[] { new { model="offline", displayName="Offline fixture",
                         defaultReasoningEffort="medium",
-                        supportedReasoningEfforts=new[] { new { reasoningEffort="medium" } } } } }); break;
+                        supportedReasoningEfforts=new[] { new { reasoningEffort="medium" }, new { reasoningEffort="high" } },
+                        serviceTiers=new[] { new { id="priority" } } } } }); break;
                 case "thread/start":
                     threadId="fixture-"+Guid.NewGuid().ToString("D");
                     Reply(id,new { thread=new { id=threadId }, model="offline" }); break;
@@ -262,7 +263,10 @@ true ] ]";
                     Event("item/started",new {threadId,turnId,item=new {id="progress-"+turnId,type="agentMessage",phase="commentary",text="Starting"}});
                     Event("item/agentMessage/delta",new {threadId,turnId,itemId="progress-"+turnId,delta=" offline"});
                     if(text=="mock-active") break;
-                    if(text=="Loom \u8c03\u7528\u4e86\u4f60\u3002") {
+                    if (text=="fixture-turn-settings") {
+                        Finish(Json.Serialize(new {threadId,model=args["model"],effort=args["effort"],
+                            serviceTier=args["serviceTier"]}),"completed");
+                    } else if(text=="Loom \u8c03\u7528\u4e86\u4f60\u3002") {
                         Event("item/started",new {threadId,turnId,item=new {id="draft-"+turnId,type="agentMessage",phase="final_answer",text="Unpublished draft"}});
                         Tool("tool-"+turnId,ObjectInvocationCode);
                     } else Finish(text+" \u56de\u6267","completed");

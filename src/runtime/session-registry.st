@@ -36,7 +36,7 @@ create ifTrue: [
    ''PRAGMA user_version=1'') do: [ :sql | db execute: sql ].
  db execute: ''INSERT INTO meta VALUES (?,?)'' values: {''installation_id''. UUID new asString} ].
 version := (db execute: ''PRAGMA user_version'') first asNumber.
-(#(1 2 3 4 5 6 7 8) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
+(#(1 2 3 4 5 6 7 8 9) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
 version < 2 ifTrue: [
  db execute: ''CREATE TABLE calls(request_id TEXT PRIMARY KEY,state TEXT NOT NULL,request_json TEXT NOT NULL,result_json TEXT)'' ].
 version < 3 ifTrue: [
@@ -66,7 +66,10 @@ version < 7 ifTrue: [
  db execute: ''PRAGMA user_version=7'' ].
 version < 8 ifTrue: [
  self upgradeExecutionActivitiesOn: db.
- db execute: ''PRAGMA user_version=8'' ]'.
+ db execute: ''PRAGMA user_version=8'' ].
+version < 9 ifTrue: [
+ db execute: ''CREATE TABLE IF NOT EXISTS thread_settings(thread_id TEXT PRIMARY KEY, settings_json TEXT NOT NULL)''.
+ db execute: ''PRAGMA user_version=9'' ]'.
 registry compile: 'upgradeActivityTracking
  self database: [ :db |
   db transaction: [ self upgrade: db create: false ].
@@ -135,6 +138,20 @@ threads := (db execute: ''SELECT json_object(''''generation'''',generation,''''t
 ^ data at: ''threads'' put: threads; yourself'.
 registry compile: 'session: id
  ^ self database: [ :db | self session: id on: db ]'.
+registry compile: 'threadSettingsAt: thread
+ ^ self database: [ :db |
+  self record: ''SELECT settings_json FROM thread_settings WHERE thread_id=?'' values: { thread } on: db ]'.
+registry compile: 'saveThreadSettings: value forClient: key thread: thread
+ ^ self database: [ :db | db transaction: [
+  | binding |
+  binding := self binding: key on: db.
+  (thread isString and: [ thread isNotEmpty and: [ binding notNil and: [
+   (binding at: ''threadId'') = thread ] ] ]) ifFalse: [
+    self error: ''当前 Codex 会话已切换或尚未建立，请重新打开设置'' ].
+  db execute: ''INSERT INTO thread_settings(thread_id,settings_json) VALUES (?,?)
+   ON CONFLICT(thread_id) DO UPDATE SET settings_json=excluded.settings_json''
+   values: { thread. STONJSON toString: value }.
+  value ] ]'.
 registry compile: 'sessions
  ^ self database: [ :db |
  (db execute: ''SELECT id FROM loom_sessions ORDER BY (id=''''main'''') DESC, id'') collect: [ :id | self session: id on: db ] ]'.

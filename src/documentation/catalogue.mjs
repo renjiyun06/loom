@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const entry=path.resolve(import.meta.dirname,'../../workspace');
+const entry=path.resolve(import.meta.dirname,'../../state/wiki');
 const start='<!-- DOCUMENT-CATALOGUE:START -->';
 const end='<!-- DOCUMENT-CATALOGUE:END -->';
 const fields=['id','title','summary','updated'];
@@ -41,7 +41,9 @@ function checkLinks(doc){
   const target=match[1];
   if(target.startsWith('#')||/^[a-z]+:/i.test(target))continue;
   const relative=decodeURIComponent(target.split('#')[0]);
-  if(relative&&!fs.existsSync(path.resolve(path.dirname(doc.file),relative)))throw Error(`${doc.file}: broken link ${target}`);
+  if(!relative)continue;
+  const file=path.resolve(path.dirname(doc.file),relative);
+  if(!fs.existsSync(file)&&!fs.existsSync(file+'.md'))throw Error(`${doc.file}: broken link ${target}`);
  }
 }
 export function catalogue(args=process.argv.slice(2)){
@@ -51,19 +53,19 @@ export function catalogue(args=process.argv.slice(2)){
  for(let i=0;i<args.length;i++){
   if(args[i]==='--touch'){
    const name=args[++i];
-   if(!name||path.basename(name)!==name||!(name==='AGENTS.md'||/^\d{2}-.+\.md$/.test(name)))throw Error('--touch needs an entry document filename');
+   if(!name||path.basename(name)!==name||!(name==='Home.md'||/^\d{2}-.+\.md$/.test(name)))throw Error('--touch needs a wiki document filename');
    touched.push(name);
   }else if(!['--check','--touch-all'].includes(args[i]))throw Error('Unknown argument: '+args[i]);
  }
  if(check&&(touchAll||touched.length))throw Error('--check cannot modify files');
  const names=fs.readdirSync(entry).filter(name=>/^\d{2}-.+\.md$/.test(name)).sort();
  if(!names.length)throw Error('No numbered entry documents found');
- const agentsFile=path.join(entry,'AGENTS.md');
- if(touchAll){const time=stamp();for(const file of [agentsFile,...names.map(name=>path.join(entry,name))])touch(file,time);}
+ const homeFile=path.join(entry,'Home.md');
+ if(touchAll){const time=stamp();for(const file of [homeFile,...names.map(name=>path.join(entry,name))])touch(file,time);}
  else for(const name of touched)touch(path.join(entry,name),stamp());
  const docs=names.map(name=>read(path.join(entry,name)));
- const agents=read(agentsFile);
- const ids=new Set([agents.meta.id]);const numbers=new Set();
+ const home=read(homeFile);
+ const ids=new Set([home.meta.id]);const numbers=new Set();
  for(const doc of docs){
   if(ids.has(doc.meta.id))throw Error('Duplicate id: '+doc.meta.id);ids.add(doc.meta.id);
   const name=path.basename(doc.file);const number=name.slice(0,2);
@@ -76,18 +78,18 @@ export function catalogue(args=process.argv.slice(2)){
   `- 标识：\`${doc.meta.id}\``,
   `- 简介：${doc.meta.summary}`,
   `- 更新：\`${doc.meta.updated}\``,
-  `- 正文：[${path.basename(doc.file)}](${path.basename(doc.file)})`,''
+  `- 正文：[${path.basename(doc.file)}](${path.basename(doc.file,'.md')})`,''
  ]),end].join('\n');
- const first=agents.content.indexOf(start);const last=agents.content.indexOf(end);
- if(first<0||last<first||agents.content.indexOf(start,first+start.length)>=0||agents.content.indexOf(end,last+end.length)>=0)throw Error('AGENTS.md needs exactly one catalogue marker pair');
- let expected=agents.content.slice(0,first)+generated+agents.content.slice(last+end.length);
- const changed=expected!==agents.content;
- if(check&&changed)throw Error('AGENTS.md catalogue differs from document metadata; refresh it');
+ const first=home.content.indexOf(start);const last=home.content.indexOf(end);
+ if(first<0||last<first||home.content.indexOf(start,first+start.length)>=0||home.content.indexOf(end,last+end.length)>=0)throw Error('Home.md needs exactly one catalogue marker pair');
+ let expected=home.content.slice(0,first)+generated+home.content.slice(last+end.length);
+ const changed=expected!==home.content;
+ if(check&&changed)throw Error('Home.md catalogue differs from document metadata; refresh it');
  if(!check&&changed){
   expected=expected.replace(/^updated:.*$/m,'updated: '+JSON.stringify(stamp()));
-  fs.writeFileSync(agentsFile,expected);
+  fs.writeFileSync(homeFile,expected);
  }
- checkLinks(read(agentsFile));
+ checkLinks(read(homeFile));
  return {mode:check?'check':'refresh',documents:docs.length,fields,updatedFormat:'YYYY-MM-DDTHH:mm:ss+08:00',catalogueChanged:!check&&changed};
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){

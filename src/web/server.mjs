@@ -92,6 +92,10 @@ async function reapResult(file) {
 const liveBridge = {
   state: () => gt(`LMWebConversation stateWithLimit: ${historyPageSize}`),
   history: before => gt(`LMWebConversation pageWithLimit: ${historyPageSize} before: ${before}`),
+  toolbarStatus: () => gt('LMWebConversation toolbarStatus'),
+  settings: () => gt('LMWebConversation settings'),
+  saveSettings: values => gt(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
+  newConversation: () => gt('LMWebConversation newConversation', 15_000),
   submit: (text, files) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)}`, 30_000),
   submitAudio: (file, text) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)}`, 90_000),
   attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
@@ -109,6 +113,22 @@ async function bodyOf(request, limit) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, size);
+}
+
+async function settingsFrom(request) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '')) {
+    throw new WebError(415, '设置请求必须使用 JSON。');
+  }
+  const bytes = await bodyOf(request, 4096);
+  let settings;
+  try { settings = JSON.parse(bytes); }
+  catch { throw new WebError(400, '设置请求无效。'); }
+  const {threadId, model, effort, fast} = settings ?? {};
+  if (![threadId, model, effort].every(value => typeof value === 'string' && value.length <= 128 && value.trim()) ||
+      typeof fast !== 'boolean') {
+    throw new WebError(400, '请提供会话、模型、思考强度和 Fast 设置。');
+  }
+  return {threadId, model, effort, fast};
 }
 
 function fileName(name) {
@@ -353,6 +373,15 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       const page = await bridge.history(before);
       respond(response, 200, publicRequest ? withAssetUrls(page, session) : page);
+    } else if (method === 'GET' && url.pathname === '/api/toolbar') {
+      respond(response, 200, await bridge.toolbarStatus());
+    } else if (method === 'GET' && url.pathname === '/api/settings') {
+      respond(response, 200, await bridge.settings());
+    } else if (method === 'POST' && url.pathname === '/api/settings') {
+      respond(response, 200, await bridge.saveSettings(await settingsFrom(request)));
+    } else if (method === 'POST' && url.pathname === '/api/new-conversation') {
+      if ((await bodyOf(request, 4096)).length) throw new WebError(400, '新会话请求无需发送内容。');
+      respond(response, 200, await bridge.newConversation());
     } else if (method === 'POST' && url.pathname === '/api/messages') {
       const id = await stageMessage(request, requestOrigin, bridge);
       fetchedAt = 0;

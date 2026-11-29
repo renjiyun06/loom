@@ -141,7 +141,120 @@ input:focus, textarea:focus { outline: none; }
 }
 :root[data-visual-viewport] .entry { overflow-y: auto; overscroll-behavior: contain; }
 
-.chat { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
+.chat { display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.chat-toolbar { border-bottom: 1px solid var(--line); background: var(--surface); }
+.toolbar-inner {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .55rem;
+  width: min(100%, var(--inner-width));
+  margin-inline: auto;
+  padding: .2rem 1.1rem;
+}
+.toolbar-status, .toolbar-model-status, .toolbar-usage, .toolbar-actions {
+  display: flex;
+  align-items: center;
+}
+.toolbar-status {
+  flex-wrap: wrap;
+  gap: .12rem .7rem;
+  min-width: 0;
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.3;
+}
+.toolbar-model-status, .toolbar-usage { gap: .55rem; white-space: nowrap; }
+.toolbar-model-status { min-width: 0; max-width: 100%; }
+.toolbar-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.toolbar-model, .toolbar-usage strong, #toolbarFast[data-enabled="true"] { color: var(--ink); font-weight: 650; }
+.toolbar-usage { font-variant-numeric: tabular-nums; }
+.toolbar-icon { width: 2rem; min-height: 2rem; padding: 0; }
+.toolbar-icon svg {
+  width: 1.05rem;
+  height: 1.05rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.toolbar-notice {
+  position: absolute;
+  z-index: 2;
+  inset: calc(100% + .35rem) 1.1rem auto auto;
+  max-width: calc(100% - 2.2rem);
+  margin: 0;
+  padding: .3rem .55rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: var(--surface);
+  box-shadow: 0 .15rem .55rem #29292912;
+  font-size: .8rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.settings-dialog {
+  width: min(23rem, calc(100% - 1.25rem));
+  max-height: calc(100dvh - 1.25rem);
+  padding: .85rem 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 .45rem 1.75rem #29292918;
+}
+.settings-dialog::backdrop { background: #18181830; }
+.settings-dialog form { display: grid; gap: .75rem; }
+.settings-heading, .settings-actions { display: flex; align-items: center; justify-content: space-between; }
+.settings-heading h2 { margin: 0; font-size: 1.05rem; }
+.settings-dialog fieldset {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .6rem .8rem;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.settings-dialog select {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: .3rem .45rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+.settings-dialog :is(select, input):disabled { opacity: .6; }
+.settings-dialog input[type="checkbox"] {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  width: 2.25rem;
+  height: 1.3rem;
+  margin: 0;
+  padding: .17rem;
+  border-radius: 1rem;
+  background: #a7a7a7;
+  cursor: pointer;
+}
+.settings-dialog input[type="checkbox"]::after {
+  content: "";
+  width: .96rem;
+  height: .96rem;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.settings-dialog input[type="checkbox"]:checked { background: var(--accent); }
+.settings-dialog input[type="checkbox"]:checked::after { justify-self: end; }
+.settings-dialog input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); }
+.settings-note, .settings-error { margin: 0; font-size: .8rem; }
+.settings-note { color: var(--muted); }
+.settings-actions { justify-content: flex-end; }
 .message-scroll { overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; overflow-anchor: none; }
 .message-scroll:focus-visible { outline-offset: -3px; }
 .history {
@@ -314,6 +427,9 @@ a.attachment-label:hover { background: var(--active); text-decoration: underline
 @media (max-width: 52rem) {
   .primary, .quiet { min-height: 2.75rem; }
   .entry input { min-height: 2.75rem; }
+  .toolbar-inner { padding-inline: max(.65rem, env(safe-area-inset-left)) max(.65rem, env(safe-area-inset-right)); }
+  .toolbar-icon { width: 2.4rem; min-height: 2.5rem; }
+  .settings-dialog select { min-height: 2.5rem; font-size: 1rem; }
   .composer textarea { min-height: 2.75rem; }
   .composer-actions { padding-inline-start: .15rem; }
   .composer-hint[data-state="shortcut"] { display: none; }
@@ -325,6 +441,13 @@ a.attachment-label:hover { background: var(--active); text-decoration: underline
   .send { width: 2.75rem; }
   .message-scroll { scrollbar-gutter: auto; }
   .history, .composer-wrap { padding-inline: max(.65rem, env(safe-area-inset-left)) max(.65rem, env(safe-area-inset-right)); }
+}
+
+@media (max-width: 34rem) {
+  .toolbar-inner { gap: .4rem; }
+  .toolbar-status { flex-direction: column; align-items: flex-start; }
+  .toolbar-model-status, .toolbar-usage { gap: .4rem; }
+  .toolbar-icon { width: 2.2rem; }
 }
 
 @media (max-width: 24rem) {

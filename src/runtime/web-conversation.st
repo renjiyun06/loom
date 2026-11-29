@@ -6,6 +6,65 @@ web class compile: 'conversation
 web class compile: 'store
  self conversation waitForStorage.
  ^ Smalltalk globals at: #LoomConversationStore'.
+web class compile: 'codexHost
+ | host |
+ host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ self error: ''Codex 配置正在加载。'' ].
+ host isStopping ifTrue: [ self error: ''Loom 正在退出。'' ].
+ ^ host'.
+web class compile: 'settings
+ ^ self codexHost settingsForClient: LoomCodex clientKey'.
+web class compile: 'toolbarStatus
+ | options current model usage contextPercent weekly |
+ options := self settings.
+ current := options at: ''current''.
+ model := (options at: ''models'') detect: [ :entry | (entry at: ''id'') = (current at: ''model'') ].
+ usage := self codexHost usageForMain.
+ contextPercent := (usage at: ''context'' ifAbsent: [ nil ]) ifNotNil: [ :context | | recent window |
+  recent := context at: ''recent'' ifAbsent: [ nil ].
+  window := context at: ''window'' ifAbsent: [ nil ].
+  (recent isNumber and: [ window isNumber and: [ window > 0 ] ])
+   ifTrue: [ self percentage: 100 * recent / window ] ].
+ weekly := (usage at: ''weekly'' ifAbsent: [ nil ]) ifNotNil: [ :limit |
+  self percentage: (limit at: ''usedPercent'' ifAbsent: [ nil ]) ].
+ ^ Dictionary new
+  at: ''current'' put: current;
+  at: ''modelLabel'' put: (model at: ''label'');
+  at: ''contextPercent'' put: contextPercent;
+  at: ''weeklyPercent'' put: weekly;
+  at: ''canRotate'' put: ((options at: ''threadId'') notNil and: [ self conversation isIdleForWebRotation ]);
+  yourself'.
+web class compile: 'percentage: value
+ ^ value isNumber ifTrue: [ ((value max: 0) min: 100) rounded ]'.
+web class compile: 'saveSettings: values
+ | host thread |
+ values isDictionary ifFalse: [ self error: ''Codex 设置格式无效。'' ].
+ thread := values at: ''threadId'' ifAbsent: [ nil ].
+ (thread isString and: [ thread isNotEmpty ]) ifFalse: [ self error: ''当前 Codex 会话尚未建立。'' ].
+ host := self codexHost.
+ "Reuse the native configure handler. It validates the combination and active thread in the settings store."
+ host performRequest: (Dictionary new
+  at: ''id'' put: UUID new asString; at: ''action'' put: ''configure'';
+  at: ''clientKey'' put: LoomCodex clientKey; at: ''prompt'' put: (STONJSON toString: values);
+  yourself).
+ ^ self settings'.
+web class compile: 'newConversation
+ self conversation rotateWebCodexConversation.
+ ^ self toolbarStatus'.
+LMConversation compile: 'isIdleForWebRotation
+ | jobs |
+ (self isProcessing or: [ LoomCodex activeRequestId notNil ]) ifTrue: [ ^ false ].
+ ^ (self pendingInputs anySatisfy: [ :input | | audioId job |
+  audioId := input at: ''audioId'' ifAbsent: [ nil ].
+  audioId ifNil: [ true ] ifNotNil: [
+   jobs ifNil: [ jobs := LMVoice jobsById: LMVoice index ].
+   job := jobs at: audioId ifAbsent: [ nil ].
+   job notNil and: [
+    (#(''draft'' ''queued'' ''preparing'' ''uploading'' ''processing'') includes: (job at: ''state''))
+     or: [ (LMVoice transcribedText: job) isNotEmpty ] ] ] ]) not'.
+LMConversation compile: 'rotateWebCodexConversation
+ ^ mutex critical: [
+  self isIdleForWebRotation ifFalse: [ self error: ''请等当前消息处理完毕后再新开会话。'' ].
+  ((LMWebConversation settings at: ''threadId'') notNil) ifTrue: [ LoomSessions rotate: #main ] ]'.
 web class compile: 'recordsWithLimit: limit
  ^ self recordsWithLimit: limit before: nil'.
 web class compile: 'recordsWithLimit: limit before: before

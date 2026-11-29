@@ -46,6 +46,31 @@
 
     <div class="shell" id="shell" hidden>
       <main class="chat" id="chat" aria-label="主会话">
+        <header class="chat-toolbar" aria-label="会话顶栏">
+          <div class="toolbar-inner">
+            <img class="app-logo toolbar-logo" src="/icons/icon-192.png" alt="Loom" width="26" height="26">
+            <div class="toolbar-status">
+              <div class="toolbar-model-status" aria-label="模型设置">
+                <strong class="toolbar-model" id="toolbarModel">—</strong>
+                <span id="toolbarEffort" title="思考强度">—</span>
+                <span id="toolbarFast">Fast —</span>
+              </div>
+              <div class="toolbar-usage" aria-label="用量">
+                <span title="上下文占用率">上下文 <strong id="toolbarContext">—</strong></span>
+                <span title="本周用量占比">周用量 <strong id="toolbarWeekly">—</strong></span>
+              </div>
+            </div>
+            <div class="toolbar-actions">
+              <button class="quiet toolbar-icon" type="button" id="openSettings" aria-label="会话设置" title="会话设置">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.67 4.14a2.34 2.34 0 0 1 4.66 0 2.34 2.34 0 0 0 3.32 1.91 2.34 2.34 0 0 1 2.33 4.03 2.34 2.34 0 0 0 0 3.84 2.34 2.34 0 0 1-2.33 4.03 2.34 2.34 0 0 0-3.32 1.91 2.34 2.34 0 0 1-4.66 0 2.34 2.34 0 0 0-3.32-1.91 2.34 2.34 0 0 1-2.33-4.03 2.34 2.34 0 0 0 0-3.84 2.34 2.34 0 0 1 2.33-4.03 2.34 2.34 0 0 0 3.32-1.91Z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+              <button class="quiet toolbar-icon" type="button" id="newConversation" aria-label="新开会话" title="新开会话" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.83a2 2 0 0 0-1.42.59l-2.2 2.2a.71.71 0 0 1-1.21-.5V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2zM12 8v6m-3-3h6"/></svg>
+              </button>
+            </div>
+            <p class="toolbar-notice" id="toolbarNotice" role="status" hidden></p>
+          </div>
+        </header>
         <div class="message-scroll" id="messageScroll" tabindex="0" aria-label="聊天记录">
           <div class="history">
             <button class="quiet load-history" type="button" id="loadHistory" hidden>加载更早的消息</button>
@@ -98,6 +123,29 @@
         </div>
       </main>
     </div>
+    <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
+      <form id="settingsForm" method="post">
+        <div class="settings-heading">
+          <h2 id="settingsTitle">会话设置</h2>
+          <button class="quiet toolbar-icon" type="button" id="closeSettings" aria-label="关闭设置" title="关闭设置">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <fieldset id="settingsFields" aria-label="模型参数" disabled>
+          <label for="settingsModel">模型</label>
+          <select id="settingsModel" required></select>
+          <label for="settingsEffort">思考强度</label>
+          <select id="settingsEffort" required></select>
+          <label for="settingsFast">Fast 模式</label>
+          <input id="settingsFast" type="checkbox" role="switch">
+        </fieldset>
+        <p class="settings-note" id="settingsNote" role="status" hidden></p>
+        <p class="error settings-error" id="settingsError" role="alert" hidden></p>
+        <div class="settings-actions">
+          <button class="primary" type="submit" id="saveSettings" disabled>保存设置</button>
+        </div>
+      </form>
+    </dialog>
     <template id="attachmentImageIcon">
       <svg class="attachment-icon" viewBox="0 0 24 24" aria-hidden="true">
         <rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>

@@ -36,11 +36,32 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const page = {messages: [{id: 'old', sequence: 3, audio: {id: 'recording'}, attachments: [{id: 'contract'}]}],
     nextBefore: null};
   const historyCalls = [];
+  const defaultModel = {model: 'fixture-model', effort: 'medium', fast: false};
+  const models = [{id: 'fixture-model', label: 'Fixture Model', efforts: ['medium', 'high'], defaultEffort: 'medium', fast: true}];
+  let settings = {models, current: defaultModel, threadId: 'fixture-thread'};
+  let contextPercent = 35;
+  let switches = 0;
+  const saved = [];
+  const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
+    weeklyPercent: 20, canRotate: settings.threadId !== null});
   const bridge = {
     state: () => state,
     history: before => { historyCalls.push(before); return page; },
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: () => null,
+    toolbarStatus,
+    settings: () => settings,
+    saveSettings: ({threadId, ...current}) => {
+      saved.push({threadId, ...current});
+      settings = {...settings, current};
+      return settings;
+    },
+    newConversation: () => {
+      switches++;
+      settings = {models, current: defaultModel, threadId: null};
+      contextPercent = null;
+      return toolbarStatus();
+    },
   };
   const freshHandler = () => createHandler({origin: lan, publicOrigin, username, passwordSalt, passwordHash, loginSessions}, bridge);
   let handler = freshHandler();
@@ -97,6 +118,51 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(lan, '/api/state', {headers: {Authorization}})).status, 401);
   assert.equal((await request(lan, '/api/state', {headers: {Cookie: `__Host-loom-web=${token}`}})).status, 401);
   assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization: `Bearer ${lanToken}`}})).status, 401);
+
+  await t.test('toolbar and session settings use the authenticated origin and reflect changes', async () => {
+    const auth = {Authorization, Origin: publicOrigin};
+    const json = {...auth, 'Content-Type': 'application/json; charset=utf-8'};
+    const configured = {threadId: 'fixture-thread', model: 'fixture-model', effort: 'high', fast: true};
+    const read = (pathname, headers = auth) => request(publicOrigin, pathname, {headers});
+    const save = (body, headers = json) => request(publicOrigin, '/api/settings', {method: 'POST', headers, body});
+    const rotate = (headers = auth, body) => request(publicOrigin, '/api/new-conversation', {method: 'POST', headers, body});
+
+    assert.equal((await read('/api/toolbar', {Cookie})).status, 401);
+    assert.equal((await read('/api/settings', {})).status, 401);
+    assert.equal((await save(JSON.stringify(configured), {Origin: publicOrigin})).status, 401);
+    assert.equal((await save(JSON.stringify(configured), {...json, Origin: otherPort})).status, 403);
+    assert.equal((await rotate({Authorization, Origin: publicOrigin, 'Sec-Fetch-Site': 'cross-site'})).status, 403);
+    assert.equal((await rotate({Origin: publicOrigin})).status, 401);
+    assert.equal((await rotate(auth, '{}')).status, 400);
+    assert.equal((await save(JSON.stringify(configured), auth)).status, 415);
+    for (const malformed of ['{', '{}', JSON.stringify({...configured, threadId: null}), JSON.stringify({...configured, fast: 'true'})]) {
+      assert.equal((await save(malformed)).status, 400);
+    }
+    assert.equal((await save(JSON.stringify({...configured, ignored: 'x'.repeat(4096)}))).status, 413);
+    assert.deepEqual(saved, []);
+    assert.equal(switches, 0);
+
+    const lanToolbar = await request(lan, '/api/toolbar', {headers: {Cookie}});
+    assert.equal(lanToolbar.status, 200);
+    assert.deepEqual(JSON.parse(lanToolbar.body), toolbarStatus());
+    assert.deepEqual(JSON.parse((await read('/api/settings')).body), settings);
+
+    const updated = await save(JSON.stringify({...configured, extra: 'ignored'}));
+    assert.equal(updated.status, 200);
+    assert.deepEqual(saved, [configured]);
+    assert.deepEqual(JSON.parse(updated.body), settings);
+    const toolbar = JSON.parse((await read('/api/toolbar')).body);
+    assert.equal(toolbar.current.effort, 'high');
+    assert.equal(toolbar.current.fast, true);
+    assert.equal(toolbar.contextPercent, 35);
+    assert.equal(toolbar.weeklyPercent, 20);
+
+    const rotated = await rotate();
+    assert.equal(rotated.status, 200);
+    assert.equal(switches, 1);
+    assert.deepEqual(JSON.parse(rotated.body), {...toolbarStatus(), canRotate: false, contextPercent: null});
+    assert.equal(JSON.parse((await read('/api/settings')).body).threadId, null);
+  });
 
   const publicState = await request(publicOrigin, '/api/state', {headers: {Authorization}});
   assert.equal(publicState.status, 200);

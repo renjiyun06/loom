@@ -17,6 +17,14 @@ const recordingStrip = $("recordingStrip");
 const cancelRecordingButton = $("cancelRecording");
 const toggleRecordingButton = $("toggleRecording");
 const confirmRecordingButton = $("confirmRecording");
+const openSettingsButton = $("openSettings");
+const newConversationButton = $("newConversation");
+const settingsDialog = $("settingsDialog");
+const settingsFields = $("settingsFields");
+const settingsModel = $("settingsModel");
+const settingsEffort = $("settingsEffort");
+const settingsFast = $("settingsFast");
+const saveSettingsButton = $("saveSettings");
 const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
   Array.from({ length: 12 }, () => wave.appendChild(document.createElement("span"))));
 const composerHint = $("composerHint");
@@ -52,6 +60,13 @@ let historyFailed = false;
 let latestSequence;
 let files = [];
 let recording;
+let toolbarStatus;
+let toolbarRead;
+let nextToolbarRead = 0;
+let toolbarAction;
+let toolbarNoticeTimer;
+let settingsOptions;
+let settingsRead;
 let publicToken;
 if (publicSession) {
   try { publicToken = window.localStorage.getItem(storageKey); } catch {}
@@ -110,6 +125,199 @@ async function api(path, { failure, ...options } = {}) {
   return data;
 }
 
+function effortLabel(effort) {
+  return effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "—";
+}
+
+function percentLabel(value) {
+  return Number.isFinite(value) ? `${Math.round(value)}%` : "—";
+}
+
+function renderToolbar() {
+  const current = toolbarStatus?.current;
+  const model = toolbarStatus?.modelLabel || current?.model || "—";
+  setText($("toolbarModel"), model);
+  $("toolbarModel").title = model;
+  const effort = effortLabel(current?.effort);
+  setText($("toolbarEffort"), effort);
+  $("toolbarEffort").title = `思考强度 ${effort}`;
+  setText($("toolbarFast"), `Fast ${current?.fast === true ? "开" : current?.fast === false ? "关" : "—"}`);
+  $("toolbarFast").dataset.enabled = String(current?.fast === true);
+  setText($("toolbarContext"), percentLabel(toolbarStatus?.contextPercent));
+  setText($("toolbarWeekly"), percentLabel(toolbarStatus?.weeklyPercent));
+  updateToolbarControls();
+}
+
+function showToolbarNotice(text = "", duration = 0) {
+  window.clearTimeout(toolbarNoticeTimer);
+  showError("toolbarNotice", text);
+  if (duration) toolbarNoticeTimer = window.setTimeout(() => showError("toolbarNotice"), duration);
+}
+
+function stopToolbarRead() {
+  toolbarRead?.abort();
+  toolbarRead = undefined;
+}
+
+async function refreshToolbar(force = false) {
+  if (!authenticated || toolbarAction || toolbarRead || (!force && Date.now() < nextToolbarRead)) return;
+  const request = new AbortController();
+  toolbarRead = request;
+  nextToolbarRead = Date.now() + 5000;
+  const timeout = window.setTimeout(() => request.abort(), 8000);
+  try {
+    const status = await api("toolbar", { signal: request.signal });
+    if (request !== toolbarRead || !status?.current) return;
+    toolbarStatus = status;
+    renderToolbar();
+  } catch (error) {
+    if (request === toolbarRead && error.status === 401) leaveChat(signInExpired);
+  } finally {
+    window.clearTimeout(timeout);
+    if (request === toolbarRead) toolbarRead = undefined;
+  }
+}
+
+function fillSelect(select, options, value) {
+  select.replaceChildren(...options.map(({ value, label }) => {
+    const option = element("option", "", label);
+    option.value = value;
+    return option;
+  }));
+  select.value = value;
+}
+
+function selectedSettingsModel() {
+  return settingsOptions?.models.find((model) => model.id === settingsModel.value);
+}
+
+function renderEffortOptions(effort) {
+  const model = selectedSettingsModel();
+  const levels = model?.efforts ?? [];
+  const selected = levels.includes(effort) ? effort : model?.defaultEffort || levels[0];
+  fillSelect(settingsEffort, levels.map((value) => ({ value, label: effortLabel(value) })), selected ?? "");
+  settingsFast.disabled = model?.fast !== true;
+  if (settingsFast.disabled) settingsFast.checked = false;
+}
+
+function updateToolbarControls() {
+  openSettingsButton.disabled = !authenticated || Boolean(toolbarAction);
+  newConversationButton.disabled = !toolbarStatus || offline || !canSendMessage() || toolbarStatus.canRotate === false;
+  setButtonLabel(newConversationButton, toolbarAction === "new" ? "正在开启新会话…" : "新开会话");
+  if (!settingsDialog.open) return;
+  const saving = toolbarAction === "settings";
+  settingsFields.disabled = !settingsOptions?.threadId || saving;
+  $("closeSettings").disabled = saving;
+  saveSettingsButton.disabled = settingsFields.disabled || offline || !canSendMessage() ||
+    !settingsModel.value || !settingsEffort.value;
+  setText(saveSettingsButton, saving ? "正在保存…" : "保存设置");
+}
+
+async function showSettings() {
+  if (settingsDialog.open || !authenticated) return;
+  settingsOptions = undefined;
+  settingsModel.replaceChildren();
+  settingsEffort.replaceChildren();
+  settingsFast.checked = false;
+  showError("settingsError");
+  showError("settingsNote", "正在读取设置…");
+  settingsDialog.showModal();
+  updateToolbarControls();
+  const request = new AbortController();
+  settingsRead = request;
+  const timeout = window.setTimeout(() => request.abort(), 8000);
+  try {
+    const data = await api("settings", { signal: request.signal });
+    if (settingsRead !== request || !settingsDialog.open) return;
+    if (!data?.current || !Array.isArray(data.models)) throw new Error("Loom 返回了无法读取的设置。");
+    settingsOptions = data;
+    fillSelect(settingsModel, data.models.map((model) => ({ value: model.id, label: model.label || model.id })), data.current.model);
+    settingsFast.checked = data.current.fast === true;
+    renderEffortOptions(data.current.effort);
+    showError("settingsNote", data.threadId ? "" : "首轮结束后可调整当前会话设置。");
+    updateToolbarControls();
+  } catch (error) {
+    if (settingsRead !== request || !settingsDialog.open) return;
+    if (error.status === 401) leaveChat(signInExpired);
+    else {
+      showError("settingsNote");
+      showError("settingsError", error.name === "AbortError" ? "读取设置超时，请重新打开设置。" : error.message);
+    }
+  } finally {
+    window.clearTimeout(timeout);
+    if (settingsRead === request) settingsRead = undefined;
+  }
+}
+
+async function changeConversation(action, values) {
+  const editing = action === "settings";
+  if (editing ? saveSettingsButton.disabled : newConversationButton.disabled) return;
+  const generation = session;
+  const options = { method: "POST" };
+  if (editing) {
+    options.headers = { "Content-Type": "application/json" };
+    options.body = JSON.stringify(values);
+  }
+  toolbarAction = action;
+  stopToolbarRead();
+  showToolbarNotice(editing ? "" : "正在开启新会话…");
+  showError("settingsError");
+  updateComposer();
+  try {
+    const result = await api(editing ? "settings" : "new-conversation", options);
+    if (generation !== session) return;
+    if (editing) {
+      if (result?.current) {
+        const model = result.models?.find((model) => model.id === result.current.model);
+        toolbarStatus = { ...toolbarStatus, current: result.current, modelLabel: model?.label };
+      }
+      settingsDialog.close();
+      showToolbarNotice("设置已保存，下次调用生效。", 3000);
+    } else {
+      if (result?.current) toolbarStatus = result;
+      showToolbarNotice("下一条消息将开启新会话。", 3500);
+    }
+    renderToolbar();
+  } catch (error) {
+    if (generation !== session) return;
+    if (error.status === 401) leaveChat(signInExpired);
+    else if (editing) showError("settingsError", error.message);
+    else showToolbarNotice(error.message, 5000);
+  } finally {
+    if (generation === session) {
+      toolbarAction = undefined;
+      updateComposer();
+      refreshToolbar(true);
+    }
+  }
+}
+
+openSettingsButton.addEventListener("click", showSettings);
+newConversationButton.addEventListener("click", () => changeConversation("new"));
+$("closeSettings").addEventListener("click", () => settingsDialog.close());
+settingsDialog.addEventListener("cancel", (event) => {
+  if (toolbarAction === "settings") event.preventDefault();
+});
+settingsDialog.addEventListener("close", () => {
+  settingsRead?.abort();
+  settingsRead = undefined;
+  settingsOptions = undefined;
+});
+settingsModel.addEventListener("change", () => {
+  renderEffortOptions(settingsEffort.value);
+  updateToolbarControls();
+});
+$("settingsForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!settingsOptions) return;
+  changeConversation("settings", {
+    threadId: settingsOptions.threadId,
+    model: settingsModel.value,
+    effort: settingsEffort.value,
+    fast: settingsFast.checked,
+  });
+});
+
 function stopPolling() {
   window.clearTimeout(pollTimer);
   poll?.abort();
@@ -120,6 +328,12 @@ function leaveChat(message = "") {
   setPublicToken();
   session += 1;
   stopPolling();
+  stopToolbarRead();
+  toolbarAction = undefined;
+  toolbarStatus = undefined;
+  nextToolbarRead = 0;
+  if (settingsDialog.open) settingsDialog.close();
+  showToolbarNotice();
   historyRequest?.abort();
   historyRequest = undefined;
   historyBefore = undefined;
@@ -149,6 +363,7 @@ function leaveChat(message = "") {
   updateHistoryButton();
   following = true;
   $("jumpButton").hidden = true;
+  renderToolbar();
   renderDraftFiles();
 }
 
@@ -177,6 +392,7 @@ async function refreshState() {
     }
     if (generation !== session || request !== poll) return;
     const opening = !authenticated;
+    const wasBusy = busy;
     if (opening) historyBefore = state.nextBefore;
     authenticated = true;
     busy = Boolean(state.busy);
@@ -190,6 +406,7 @@ async function refreshState() {
     if (following) scrollToLatest();
     else updateFollowing();
     updateComposer();
+    refreshToolbar(wasBusy !== busy);
     if (opening) resizeComposer();
     await refreshHistoryMedia(request);
   } catch (error) {
@@ -551,7 +768,7 @@ async function refreshHistoryMedia(request) {
 }
 
 function canSendMessage() {
-  return authenticated && !busy && !sending && !["starting", "finishing"].includes(recording?.phase);
+  return authenticated && !busy && !sending && !toolbarAction && !["starting", "finishing"].includes(recording?.phase);
 }
 
 function setButtonLabel(button, label) {
@@ -584,6 +801,7 @@ function updateComposer() {
   $("attachButton").disabled = textLocked;
   messageInput.readOnly = textLocked;
   for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = textLocked;
+  updateToolbarControls();
 }
 
 function resizeComposer() {

@@ -16,16 +16,31 @@
   <body>
     <main class="entry" id="entry">
       <div class="entry-card">
-        <p class="wordmark"><img class="app-logo" src="/icons/icon-192.png" alt="" width="24" height="24">Loom</p>
-        <h1>主会话</h1>
+        <div class="entry-heading">
+          <img class="app-logo" src="/icons/icon-192.png" alt="" width="48" height="48">
+          <div>
+            <p class="wordmark">Loom</p>
+            <h1>登录主会话</h1>
+          </div>
+        </div>
         <p id="entryStatus" role="status">正在连接…</p>
+        <p class="error entry-error" id="entryError" role="alert" hidden></p>
         <form id="loginForm" method="post" hidden>
-          <label for="password">访问密钥</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <div class="entry-field">
+            <label for="username">登录名</label>
+            <input id="username" name="username" value="loom" autocomplete="username" autocapitalize="none" spellcheck="false" enterkeyhint="next" required>
+          </div>
+          <div class="entry-field">
+            <label for="password">密码</label>
+            <div class="password-field">
+              <input id="password" name="password" type="password" autocomplete="current-password" enterkeyhint="go" required>
+              <button class="quiet password-toggle" type="button" id="passwordToggle" aria-label="显示密码" aria-controls="password">显示</button>
+            </div>
+          </div>
           <button class="primary" type="submit" id="loginButton">登录</button>
+          <p class="entry-duration">登录状态保留 30 天</p>
         </form>
-        <p class="error" id="entryError" role="alert" hidden></p>
-        <button class="quiet" type="button" id="retryButton" hidden>重新连接</button>
+        <button class="quiet entry-retry" type="button" id="retryButton" hidden>重新连接</button>
       </div>
     </main>
 

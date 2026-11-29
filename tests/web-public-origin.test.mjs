@@ -1,29 +1,33 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
+import {createHash, scryptSync} from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import {root} from '../src/tools/paths.mjs';
 import {createHandler} from '../src/web/server.mjs';
-import {TrustedDevices} from '../src/web/trusted-devices.mjs';
+import {LoginSessions, sessionLifetime} from '../src/web/login-sessions.mjs';
 
 const lan = 'https://192.168.1.3:8443';
 const publicOrigin = 'https://8.134.166.10:10443';
 const otherPort = 'https://8.134.166.10:10088';
+const username = 'loom';
 const password = 'web-public-test-password';
-const passwordHash = createHash('sha256').update(password).digest('hex');
+const salt = Buffer.alloc(16, 5);
+const passwordSalt = salt.toString('hex');
+const passwordHash = scryptSync(password, salt, 32).toString('hex');
+const digest = token => createHash('sha256').update(token).digest('hex');
 
 test('public and LAN sessions remain isolated and signed media is scoped and revocable', async t => {
   const audioDir = path.join(root, 'state', 'audio');
   await fs.mkdir(audioDir, {recursive: true});
   const fixture = await fs.mkdtemp(path.join(audioDir, 'web-origin-test-'));
   const file = path.join(fixture, 'recording.wav');
-  const deviceFile = path.join(fixture, 'trusted-devices.sqlite');
-  let trustedDevices = new TrustedDevices(deviceFile);
+  const sessionFile = path.join(fixture, 'login-sessions.sqlite');
+  let loginSessions = new LoginSessions(sessionFile);
   t.after(async () => {
-    trustedDevices.close();
-    for (const entry of [file, deviceFile]) await fs.unlink(entry).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    loginSessions.close();
+    for (const entry of [file, sessionFile]) await fs.unlink(entry).catch(error => { if (error.code !== 'ENOENT') throw error; });
     await fs.rmdir(fixture);
   });
   await fs.writeFile(file, '0123456789');
@@ -34,7 +38,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: () => null,
   };
-  const freshHandler = () => createHandler({origin: lan, publicOrigin, passwordHash, trustedDevices}, bridge);
+  const freshHandler = () => createHandler({origin: lan, publicOrigin, username, passwordSalt, passwordHash, loginSessions}, bridge);
   let handler = freshHandler();
   const server = http.createServer((request, response) => handler(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -54,8 +58,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       req.end(body);
     });
   }
-  function login(origin, headerOrigin = origin) {
-    return request(origin, '/api/login', {method: 'POST', headers: {Origin: headerOrigin}, body: JSON.stringify({password})});
+  function login(origin, headerOrigin = origin, fields = {username, password}) {
+    return request(origin, '/api/login', {method: 'POST', headers: {Origin: headerOrigin}, body: JSON.stringify(fields)});
   }
 
   assert.match((await request(publicOrigin, '/')).body, /data-public-session="true"/);
@@ -63,19 +67,32 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(otherPort, '/')).status, 421);
   assert.equal((await login(publicOrigin, otherPort)).status, 403);
   assert.equal((await login(publicOrigin, '')).status, 403);
+  assert.equal((await login(publicOrigin, publicOrigin, {password})).status, 401);
+  assert.equal((await login(publicOrigin, publicOrigin, {invite: 'x'.repeat(43)})).status, 401);
+  assert.equal((await login(publicOrigin, publicOrigin, {username: 'other', password})).status, 401);
+  assert.equal((await login(publicOrigin, publicOrigin, {username, password: 'wrong'})).status, 401);
 
+  const start = Date.now();
   const lanLogin = await login(lan);
   assert.equal(lanLogin.status, 200);
   assert.equal(JSON.parse(lanLogin.body).token, undefined);
-  const Cookie = lanLogin.headers['set-cookie'][0].split(';')[0];
+  const cookieHeader = lanLogin.headers['set-cookie'][0];
+  assert.match(cookieHeader, /; Path=\/; Max-Age=2592000; Secure; HttpOnly; SameSite=Strict$/);
+  const Cookie = cookieHeader.split(';')[0];
+  const lanToken = Cookie.split('=')[1];
   const publicLogin = await login(publicOrigin);
   assert.equal(publicLogin.status, 200);
   assert.equal(publicLogin.headers['set-cookie'], undefined);
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  const stored = loginSessions.db.prepare('SELECT digest, origin, expires FROM sessions ORDER BY origin').all();
+  assert.deepEqual(stored.map(row => [row.origin, row.digest]), [[lan, digest(lanToken)], [publicOrigin, digest(token)]]);
+  assert(stored.every(row => row.expires >= start + sessionLifetime * 1000 && row.expires <= Date.now() + sessionLifetime * 1000));
   assert.equal((await request(publicOrigin, '/api/state', {headers: {Cookie}})).status, 401);
   assert.equal((await request(lan, '/api/state', {headers: {Authorization}})).status, 401);
+  assert.equal((await request(lan, '/api/state', {headers: {Cookie: `__Host-loom-web=${token}`}})).status, 401);
+  assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization: `Bearer ${lanToken}`}})).status, 401);
 
   const publicState = await request(publicOrigin, '/api/state', {headers: {Authorization}});
   assert.equal(publicState.status, 200);
@@ -94,44 +111,30 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(publicOrigin, message.audio.url, {headers: {'Sec-Fetch-Site': 'same-site'}})).status, 401);
   assert.equal((await request(publicOrigin, message.audio.url, {headers: {Origin: otherPort}})).status, 401);
   assert.equal((await request(lan, message.audio.url)).status, 401);
-  assert.equal((await request(publicOrigin, '/api/logout', {method: 'POST', headers: {Authorization, Origin: publicOrigin}})).status, 200);
+
+  loginSessions.close();
+  loginSessions = new LoginSessions(sessionFile);
+  handler = freshHandler();
+  const restoredState = await request(publicOrigin, '/api/state', {headers: {Authorization}});
+  assert.equal(restoredState.status, 200);
+  assert.equal((await request(lan, '/api/state', {headers: {Cookie}})).status, 200);
+  const restoredAudio = JSON.parse(restoredState.body).messages[0].audio.url;
   assert.equal((await request(publicOrigin, message.audio.url)).status, 401);
+  assert.equal((await request(publicOrigin, restoredAudio)).status, 200);
+  assert.equal((await request(publicOrigin, '/api/logout', {method: 'POST', headers: {Authorization, Origin: publicOrigin}})).status, 200);
+  assert.equal((await request(publicOrigin, restoredAudio)).status, 401);
+  handler = freshHandler();
   assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization}})).status, 401);
 
-  const invite = trustedDevices.issue(publicOrigin);
-  const enroll = (origin, token) => request(origin, '/api/login', {
-    method: 'POST', headers: {Origin: origin}, body: JSON.stringify({invite: token}),
-  });
-  assert.equal((await enroll(lan, invite)).status, 401);
-  assert.equal((await enroll(publicOrigin, trustedDevices.issue(otherPort))).status, 401);
-  const attempts = await Promise.all([enroll(publicOrigin, invite), enroll(publicOrigin, invite)]);
-  assert.deepEqual(attempts.map(response => response.status).sort(), [200, 401]);
-  const enrollment = JSON.parse(attempts.find(response => response.status === 200).body);
-  assert.equal(enrollment.remember, true);
-  assert.notEqual(enrollment.token, invite);
-  const remembered = {Authorization: `Bearer ${enrollment.token}`};
-  trustedDevices.close();
-  trustedDevices = new TrustedDevices(deviceFile);
+  const expired = loginSessions.issue(publicOrigin);
+  loginSessions.db.prepare('UPDATE sessions SET expires = ? WHERE digest = ?').run(Date.now(), digest(expired));
+  assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization: `Bearer ${expired}`}})).status, 401);
+  const lanLogout = await request(lan, '/api/logout', {method: 'POST', headers: {Cookie, Origin: lan}});
+  assert.equal(lanLogout.status, 200);
+  assert.match(lanLogout.headers['set-cookie'][0], /; Max-Age=0;/);
   handler = freshHandler();
-  assert.equal((await request(publicOrigin, '/api/state', {headers: remembered})).status, 200);
-  assert.equal((await request(lan, '/api/state', {headers: remembered})).status, 401);
-  assert.equal((await request(publicOrigin, '/api/logout', {
-    method: 'POST', headers: {...remembered, Origin: publicOrigin},
-  })).status, 200);
-  handler = freshHandler();
-  assert.equal((await request(publicOrigin, '/api/state', {headers: remembered})).status, 401);
+  assert.equal((await request(lan, '/api/state', {headers: {Cookie}})).status, 401);
 
-  const rememberInInstalledApp = value => request(publicOrigin, '/api/login', {
-    method: 'POST', headers: {Origin: publicOrigin},
-    body: JSON.stringify({password: value, remember: true}),
-  });
-  assert.equal((await rememberInInstalledApp('incorrect')).status, 401);
-  const installedLogin = await rememberInInstalledApp(password);
-  assert.equal(installedLogin.status, 200);
-  const installedSession = JSON.parse(installedLogin.body);
-  assert.equal(installedSession.remember, true);
-  handler = freshHandler();
-  const installedHeaders = {Authorization: `Bearer ${installedSession.token}`};
-  assert.equal((await request(publicOrigin, '/api/state', {headers: installedHeaders})).status, 200);
-  assert.equal((await request(lan, '/api/state', {headers: installedHeaders})).status, 401);
+  const attempts = await Promise.all(Array.from({length: 9}, () => login(lan, lan, {username, password: 'wrong'})));
+  assert.deepEqual(attempts.map(response => response.status).sort(), [...Array(8).fill(401), 429]);
 });

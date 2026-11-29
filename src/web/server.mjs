@@ -5,8 +5,9 @@ import https from 'node:https';
 import {isIPv4} from 'node:net';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
+import {promisify} from 'node:util';
 import {paths, root} from '../tools/paths.mjs';
-import {deviceDatabase, TrustedDevices} from './trusted-devices.mjs';
+import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -24,7 +25,9 @@ const audioContentTypes = new Map([
 const uploadRoot = path.join(root, 'state', 'web', 'uploads');
 const maxUpload = 128 * 1024 * 1024;
 const cookieName = '__Host-loom-web';
-const sessionLifetime = 7 * 86400;
+const sessionToken = /^[A-Za-z0-9_-]{43}$/;
+const scrypt = promisify(crypto.scrypt);
+const nameDigest = name => crypto.createHash('sha256').update(name).digest();
 const assetWindow = 15 * 60 * 1000;
 const assetRoute = /^\/api\/(attachment|audio)\/([A-Za-z0-9_-]{1,96})$/;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -204,15 +207,20 @@ function respond(response, status, value) {
   response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}).end(JSON.stringify(value));
 }
 
-export function createHandler({origin, publicOrigin, passwordHash, trustedDevices}, bridge = liveBridge) {
+export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions}, bridge = liveBridge) {
+  if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
+      typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
+      typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
+    throw new Error('Loom Web 登录配置无效');
+  }
   const expected = Buffer.from(passwordHash, 'hex');
-  if (!/^[0-9a-f]{64}$/i.test(passwordHash)) throw new Error('Loom Web 登录配置无效');
+  const salt = Buffer.from(passwordSalt, 'hex');
+  const expectedUser = nameDigest(username);
   const host = new URL(origin).host;
   const publicUrl = publicOrigin === undefined ? undefined : new URL(publicOrigin);
   if (publicUrl && (publicUrl.protocol !== 'https:' || publicUrl.origin !== publicOrigin || publicUrl.host === host)) {
     throw new Error('Loom Web 公网入口需要独立且完整的 HTTPS 源');
   }
-  const sessions = new Map();
   const assetSessions = new Map();
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
@@ -220,31 +228,16 @@ export function createHandler({origin, publicOrigin, passwordHash, trustedDevice
   let pendingState;
   let fetchedAt = 0;
 
-  function revoke(session) {
-    sessions.delete(session.token);
-    assetSessions.delete(session.assetId);
-  }
-
-  function register(session, publicRequest) {
-    if (publicRequest) {
-      session.assetId = crypto.randomBytes(16).toString('base64url');
-      assetSessions.set(session.assetId, session);
-    }
-    sessions.set(session.token, session);
-    return session;
-  }
-
-  function authorized(request, publicRequest) {
+  function authorized(request, publicRequest, requestOrigin) {
     const token = publicRequest ? /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization)?.[1] :
       (request.headers.cookie || '').split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))?.split('=')[1];
-    let session = sessions.get(token);
-    if (!session && publicRequest && token && trustedDevices) {
-      const expires = trustedDevices.expiry(token, publicOrigin);
-      if (expires) session = register({token, expires, remembered: true}, true);
-    }
-    if (!session) return undefined;
-    if (session.expires <= Date.now()) { revoke(session); return undefined; }
-    return !!session.assetId === publicRequest ? session : undefined;
+    if (!sessionToken.test(token)) return undefined;
+    const expires = loginSessions.expiry(token, requestOrigin);
+    if (!expires) return undefined;
+    const assetId = publicRequest
+      ? crypto.createHmac('sha256', assetSecret).update(`session:${token}`).digest('base64url').slice(0, 22)
+      : undefined;
+    return {token, expires, assetId};
   }
 
   function assetSignature(assetId, expires, pathname) {
@@ -255,7 +248,10 @@ export function createHandler({origin, publicOrigin, passwordHash, trustedDevice
   // Share only a short-lived capability for the particular file, never the session token.
   function withAssetUrls(state, session) {
     if (!Array.isArray(state?.messages)) return state;
-    const expires = Math.min(session.expires, (Math.floor(Date.now() / assetWindow) + 2) * assetWindow);
+    const now = Date.now();
+    for (const [id, entry] of assetSessions) if (entry.expires <= now) assetSessions.delete(id);
+    assetSessions.set(session.assetId, session);
+    const expires = Math.min(session.expires, (Math.floor(now / assetWindow) + 2) * assetWindow);
     function view(item, kind) {
       if (!item?.id) return item;
       const pathname = `/api/${kind}/${encodeURIComponent(item.id)}`;
@@ -277,7 +273,8 @@ export function createHandler({origin, publicOrigin, passwordHash, trustedDevice
     const session = assetSessions.get(assetId);
     const now = Date.now();
     if (!session || session.expires <= now || Number(expires) <= now || Number(expires) > session.expires) return false;
-    return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(assetSignature(assetId, expires, url.pathname)));
+    return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(assetSignature(assetId, expires, url.pathname))) &&
+      Boolean(loginSessions.expiry(session.token, publicOrigin));
   }
 
   async function route(request, response) {
@@ -308,39 +305,33 @@ export function createHandler({origin, publicOrigin, passwordHash, trustedDevice
       for (const [address, attempt] of attempts) if (attempt.until <= now) attempts.delete(address);
       const attempt = attempts.get(ip) || {count: 0, until: now + 60_000};
       if (attempt.count >= (publicRequest ? 24 : 8)) throw new WebError(429, '登录尝试过多，请稍后重试。');
+      attempt.count++;
+      attempts.set(ip, attempt);
       let value;
       try { value = JSON.parse(await bodyOf(request, 4096)); }
       catch (error) { if (error instanceof WebError) throw error; throw new WebError(400, '登录请求无效。'); }
-      const usingInvite = value?.invite !== undefined;
-      const token = crypto.randomBytes(32).toString('base64url');
-      const inviteExpiry = usingInvite && publicRequest && trustedDevices && typeof value.invite === 'string' &&
-        /^[A-Za-z0-9_-]{43}$/.test(value.invite) ? trustedDevices.exchange(value.invite, publicOrigin, token) : undefined;
-      const password = value?.password;
-      const actual = crypto.createHash('sha256').update(typeof password === 'string' ? password : '').digest();
-      if (usingInvite ? !inviteExpiry : !crypto.timingSafeEqual(actual, expected)) {
-        attempt.count++;
-        attempts.set(ip, attempt);
-        throw new WebError(401, usingInvite ? '授权链接无效、已使用或已过期。' : '访问密钥不正确。');
-      }
-      const deviceExpiry = inviteExpiry ?? (publicRequest && value?.remember === true && trustedDevices
-        ? trustedDevices.remember(token, publicOrigin) : undefined);
-      attempts.delete(ip);
-      for (const session of sessions.values()) if (session.expires <= now) revoke(session);
-      register({token, expires: deviceExpiry ?? now + sessionLifetime * 1000, remembered: !!deviceExpiry}, publicRequest);
+      const candidateUser = typeof value?.username === 'string' ? value.username : '';
+      const candidatePassword = typeof value?.password === 'string' ? value.password : '';
+      const actual = await scrypt(candidatePassword, salt, expected.length);
+      const matchesPassword = crypto.timingSafeEqual(actual, expected);
+      const matchesUser = crypto.timingSafeEqual(nameDigest(candidateUser), expectedUser);
+      if (!matchesPassword || !matchesUser) throw new WebError(401, '登录名或密码不正确。');
+      if (attempts.get(ip) === attempt) attempts.delete(ip);
+      const token = loginSessions.issue(requestOrigin);
       if (!publicRequest) {
         response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; Max-Age=${sessionLifetime}; Secure; HttpOnly; SameSite=Strict`);
       }
-      respond(response, 200, publicRequest ? {ok: true, token, ...(deviceExpiry ? {remember: true} : {})} : {ok: true});
+      respond(response, 200, publicRequest ? {ok: true, token} : {ok: true});
       return;
     }
 
     if (!url.pathname.startsWith('/api/')) throw new WebError(404, '找不到这个页面。');
     const file = ['GET', 'HEAD'].includes(method) ? assetRoute.exec(url.pathname) : null;
-    const session = authorized(request, publicRequest);
+    const session = authorized(request, publicRequest, requestOrigin);
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     if (method === 'POST' && url.pathname === '/api/logout') {
-      if (session.remembered) trustedDevices.revoke(session.token, publicOrigin);
-      revoke(session);
+      loginSessions.revoke(session.token, requestOrigin);
+      assetSessions.delete(session.assetId);
       if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && url.pathname === '/api/state') {
@@ -386,15 +377,16 @@ export async function start(config) {
   }
   const origin = `https://${listenAddress}${port === 443 ? '' : `:${port}`}`;
   const [cert, key] = await Promise.all([fs.readFile(path.resolve(root, certificate)), fs.readFile(path.resolve(root, privateKey))]);
-  const trustedDevices = config.publicOrigin ? new TrustedDevices(deviceDatabase) : undefined;
+  await fs.mkdir(path.dirname(sessionDatabase), {recursive: true});
+  const loginSessions = new LoginSessions(sessionDatabase);
   try {
     const server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
-      createHandler({...config, origin, trustedDevices}));
-    if (trustedDevices) server.once('close', () => trustedDevices.close());
+      createHandler({...config, origin, loginSessions}));
+    server.once('close', () => loginSessions.close());
     await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
     return server;
   } catch (error) {
-    trustedDevices?.close();
+    loginSessions.close();
     throw error;
   }
 }

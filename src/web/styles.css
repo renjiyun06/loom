@@ -71,33 +71,51 @@ a { color: var(--accent); text-underline-offset: .15em; }
   place-items: center;
   padding-block: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-bottom));
   padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
+  background: var(--sidebar);
 }
 
 .entry-card {
-  width: min(100%, 22rem);
-  padding: clamp(1rem, 5vw, 1.5rem);
+  width: min(100%, 23rem);
+  padding: clamp(1.15rem, 6vw, 1.9rem);
   border: 1px solid var(--line);
-  border-radius: .5rem;
+  border-radius: .85rem;
   background: var(--surface);
+  box-shadow: 0 .45rem 1.75rem #2929290b;
 }
 
-.entry .wordmark { margin: 0 0 .6rem; color: var(--accent); }
-.entry h1 { margin: 0; font-size: 1.35rem; line-height: 1.2; }
-.entry [role="status"] { margin: .4rem 0 0; color: var(--muted); }
-.entry form { display: grid; gap: .45rem; margin-top: .9rem; }
+.entry-heading { display: flex; align-items: center; gap: .8rem; }
+.entry-heading .app-logo { border-radius: .6rem; }
+.entry .wordmark { margin: 0 0 .25rem; color: var(--muted); font-size: .875rem; }
+.entry h1 { margin: 0; font-size: 1.35rem; line-height: 1.25; }
+.entry [role="status"] { margin: .85rem 0 0; color: var(--muted); }
+.entry form { display: grid; gap: .85rem; margin-top: 1.35rem; }
+.entry-field { display: grid; gap: .3rem; }
 .entry label { font-size: .875rem; font-weight: 650; }
 .entry input {
   width: 100%;
-  min-height: 2.25rem;
+  min-width: 0;
+  min-height: 2.75rem;
   border: 1px solid var(--line);
-  border-radius: .35rem;
-  padding: .3rem .55rem;
+  border-radius: .5rem;
+  padding: .45rem .7rem;
   color: var(--ink);
   background: var(--background);
   font-size: max(16px, 1rem);
 }
-.entry .primary { margin-top: .25rem; }
-.entry .quiet { margin-top: .55rem; border-color: var(--line); }
+.password-field { position: relative; }
+.password-field input { padding-inline-end: 3.75rem; }
+.password-toggle {
+  position: absolute;
+  inset: 0 0 0 auto;
+  min-width: 3.4rem;
+  padding-inline: .45rem;
+  border-radius: 0 .5rem .5rem 0;
+}
+.password-toggle:focus-visible { outline-offset: -3px; }
+.entry .primary { min-height: 2.75rem; border-radius: .5rem; }
+.entry-error { margin: .85rem 0 0; }
+.entry-duration { margin: 0; color: var(--muted); font-size: .78rem; text-align: center; }
+.entry-retry { min-height: 2.75rem; margin-top: .85rem; border-color: var(--line); }
 
 .shell {
   display: grid;

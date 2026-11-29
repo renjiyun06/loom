@@ -9,7 +9,8 @@ $loomRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $configPath = Join-Path $loomRoot 'config/web.local.json'
 $statePath = Join-Path $loomRoot 'state/web'
 $tlsPath = Join-Path $statePath 'tls'
-$loginPath = Join-Path $statePath 'initial-login.txt'
+$loginPath = Join-Path $statePath 'login-password.txt'
+$username = 'loom'
 $rootKey = Join-Path $tlsPath 'loom-web-ca.key'
 $rootCertificate = Join-Path $tlsPath 'loom-web-ca.pem'
 $phoneCertificate = Join-Path $tlsPath 'loom-web-ca.cer'
@@ -65,6 +66,36 @@ function New-RandomBytes {
     $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
     try { $rng.GetBytes($bytes) } finally { $rng.Dispose() }
     return ,$bytes
+}
+
+function Get-LoginPasswordHash {
+    param([string] $File, [string] $Salt)
+    $runtimePath = Join-Path $loomRoot 'config/runtime.json'
+    $node = if (Test-Path -LiteralPath $runtimePath) {
+        $runtime = [System.IO.File]::ReadAllText($runtimePath) | ConvertFrom-Json
+        $configured = $runtime.paths.nodeExecutable
+        if ($configured) {
+            if ([System.IO.Path]::IsPathRooted($configured)) { $configured }
+            else { Join-Path $loomRoot $configured }
+        }
+    }
+    if (-not $node -or -not (Test-Path -LiteralPath $node -PathType Leaf)) {
+        $node = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    }
+    if (-not $node) { throw 'Node.js is required to set up Loom Web login.' }
+
+    $script = @'
+import {readFileSync} from 'node:fs';
+import {scryptSync} from 'node:crypto';
+const [file, salt] = process.argv.slice(2);
+const password = readFileSync(file, 'utf8').trim();
+console.log(scryptSync(password, Buffer.from(salt, 'hex'), 32).toString('hex'));
+'@
+    $hash = $script | & $node --input-type=module - $File $Salt
+    if ($LASTEXITCODE -ne 0 -or $hash -cnotmatch '^[0-9a-f]{64}$') {
+        throw 'Could not hash the Loom Web password.'
+    }
+    return $hash
 }
 
 # Protect credentials and the CA signing key from other ordinary Windows users.
@@ -167,8 +198,12 @@ authorityKeyIdentifier = keyid
         Publish-File $newServerCertificate $serverCertificate
     }
 
-    if ($previous) {
-        if ($previous.passwordHash -notmatch '^[0-9a-fA-F]{64}$') { throw 'Existing web configuration has an invalid password hash.' }
+    if ($previous -and ($previous.username -or $previous.passwordSalt)) {
+        if ($previous.username -cne $username -or $previous.passwordSalt -notmatch '^[0-9a-fA-F]{32}$' -or
+            $previous.passwordHash -notmatch '^[0-9a-fA-F]{64}$') {
+            throw 'Existing Loom Web login settings are invalid.'
+        }
+        $passwordSalt = $previous.passwordSalt.ToLowerInvariant()
         $passwordHash = $previous.passwordHash.ToLowerInvariant()
     } else {
         if ([System.IO.File]::Exists($loginPath)) {
@@ -176,18 +211,19 @@ authorityKeyIdentifier = keyid
             if ($password -notmatch '^[A-Za-z0-9_-]{32}$') { throw 'The existing initial login file has an invalid password.' }
         } else {
             $password = [Convert]::ToBase64String((New-RandomBytes 24)).Replace('+', '-').Replace('/', '_')
-            $stagedLogin = Join-Path $staging 'initial-login.txt'
+            $stagedLogin = Join-Path $staging 'login-password.txt'
             [System.IO.File]::WriteAllText($stagedLogin, $password + "`r`n", $utf8)
             Publish-File $stagedLogin $loginPath
         }
-        $sha = [System.Security.Cryptography.SHA256]::Create()
-        try { $digest = $sha.ComputeHash($utf8.GetBytes($password)) } finally { $sha.Dispose() }
-        $passwordHash = [BitConverter]::ToString($digest).Replace('-', '').ToLowerInvariant()
+        $passwordSalt = [BitConverter]::ToString((New-RandomBytes 16)).Replace('-', '').ToLowerInvariant()
+        $passwordHash = Get-LoginPasswordHash $loginPath $passwordSalt
     }
 
     $settings = [ordered] @{
         listenAddress = $ListenAddress
         port = $Port
+        username = $username
+        passwordSalt = $passwordSalt
         passwordHash = $passwordHash
         certificate = 'state/web/tls/server.pem'
         privateKey = 'state/web/tls/server.key'
@@ -202,7 +238,7 @@ authorityKeyIdentifier = keyid
         Publish-File $stagedConfig $configPath
     }
     Write-Output "Web HTTPS setup complete. Client CA certificate: $phoneCertificate"
-    if (Test-Path -LiteralPath $loginPath) { Write-Output "Initial login password file: $loginPath" }
+    if (Test-Path -LiteralPath $loginPath) { Write-Output "Login password file: $loginPath" }
 } finally {
     try {
         if ([System.IO.Directory]::Exists($staging)) {

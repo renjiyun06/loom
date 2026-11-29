@@ -33,7 +33,6 @@ let authenticated = false;
 let busy = false;
 let offline = false;
 let sending = false;
-let signingOut = false;
 let poll;
 let pollTimer;
 let following = true;
@@ -105,7 +104,7 @@ function stopPolling() {
   poll = undefined;
 }
 
-function leaveChat(message = "", focusPassword = false) {
+function leaveChat(message = "") {
   setPublicToken();
   session += 1;
   stopPolling();
@@ -115,7 +114,6 @@ function leaveChat(message = "", focusPassword = false) {
   busy = false;
   offline = false;
   sending = false;
-  signingOut = false;
   files = [];
   clearVoice();
   messageInput.value = "";
@@ -126,7 +124,6 @@ function leaveChat(message = "", focusPassword = false) {
   $("shell").hidden = true;
   $("entry").hidden = false;
   $("retryButton").hidden = true;
-  $("logoutButton").disabled = false;
   loginForm.hidden = false;
   showEntryStatus(message);
   showError("entryError");
@@ -136,18 +133,17 @@ function leaveChat(message = "", focusPassword = false) {
   following = true;
   $("jumpButton").hidden = true;
   renderDraftFiles();
-  if (focusPassword) passwordInput.focus();
 }
 
 function schedulePoll() {
   window.clearTimeout(pollTimer);
-  if (authenticated && !signingOut) {
+  if (authenticated) {
     pollTimer = window.setTimeout(refreshState, document.hidden ? 5000 : 1250);
   }
 }
 
 async function refreshState() {
-  if (poll || signingOut) return;
+  if (poll) return;
   const generation = session;
   const request = new AbortController();
   poll = request;
@@ -219,28 +215,6 @@ loginForm.addEventListener("submit", async (event) => {
     window.clearTimeout(timeout);
     loginButton.disabled = false;
     setText(loginButton, "登录");
-  }
-});
-
-$("logoutButton").addEventListener("click", async () => {
-  if (signingOut) return;
-  signingOut = true;
-  $("logoutButton").disabled = true;
-  updateComposer();
-  stopPolling();
-  try {
-    await api("logout", { method: "POST", failure: "退出失败，请重试。" });
-    leaveChat("已退出。", true);
-  } catch (error) {
-    if (error.status === 401) {
-      leaveChat("已退出。", true);
-    } else {
-      signingOut = false;
-      $("logoutButton").disabled = false;
-      updateComposer();
-      showError("composerError", error.message);
-      refreshState();
-    }
   }
 });
 
@@ -459,9 +433,13 @@ function renderMessages(messages) {
 
 function updateComposer() {
   const hasDraft = messageInput.value.trim() || files.length || voice;
-  const locked = sending || signingOut;
+  const locked = sending;
   sendButton.disabled = !authenticated || !hasDraft || busy || locked || Boolean(capture) || startingCapture;
-  setText(sendButton, sending ? "发送中…" : "发送");
+  const sendLabel = sending ? "发送中…" : "发送";
+  if (sendButton.title !== sendLabel) {
+    sendButton.setAttribute("aria-label", sendLabel);
+    sendButton.title = sendLabel;
+  }
   recordButton.hidden = Boolean(capture);
   recordButton.disabled = locked || Boolean(capture) || startingCapture || Boolean(voice);
   const recordLabel = startingCapture ? "等待麦克风…" : canRecord ? "开始录音" : "选择语音文件";
@@ -572,7 +550,7 @@ async function startCapture() {
     $("audioInput").click();
     return;
   }
-  if (capture || startingCapture || voice || sending || signingOut) return;
+  if (capture || startingCapture || voice || sending) return;
   const generation = session;
   let stream;
   startingCapture = true;
@@ -580,7 +558,7 @@ async function startCapture() {
   updateComposer();
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (generation !== session || signingOut) {
+    if (generation !== session) {
       releaseStream(stream);
       return;
     }

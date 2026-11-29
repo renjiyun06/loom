@@ -14,6 +14,7 @@ const sendButton = $("sendButton");
 const recordButton = $("recordButton");
 const composerHint = $("composerHint");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
+const touchLayout = window.matchMedia("(any-pointer: coarse)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const publicSession = document.documentElement.dataset.publicSession === "true";
 const storageKey = "loom-web-session";
@@ -790,17 +791,58 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", () => stopCapture(true));
 
-function sizeToViewport() {
-  const viewport = window.visualViewport;
-  if (viewport?.scale === 1 && mobileLayout.matches) {
-    $("shell").style.setProperty("--visible-height", `${viewport.height}px`);
-  } else {
-    $("shell").style.removeProperty("--visible-height");
-  }
+const visualViewport = window.visualViewport;
+let viewportFrame = 0;
+let focusViewportTimer;
+
+function revealLoginField() {
+  const entry = $("entry");
+  const field = document.activeElement;
+  if (entry.hidden || !field?.matches(".entry input")) return;
+  const bounds = entry.getBoundingClientRect();
+  const input = field.getBoundingClientRect();
+  const padding = 8;
+  if (input.bottom > bounds.bottom - padding) entry.scrollTop += input.bottom - bounds.bottom + padding;
+  else if (input.top < bounds.top + padding) entry.scrollTop += input.top - bounds.top - padding;
 }
 
-window.visualViewport?.addEventListener("resize", sizeToViewport);
-mobileLayout.addEventListener("change", sizeToViewport);
+function sizeToViewport() {
+  viewportFrame = 0;
+  const root = document.documentElement;
+  const followingViewport = visualViewport && Math.abs(visualViewport.scale - 1) < .01 &&
+    visualViewport.height > 0 && (mobileLayout.matches || touchLayout.matches);
+  root.toggleAttribute("data-visual-viewport", Boolean(followingViewport));
+  if (!followingViewport) return;
+
+  // The app is positioned in page coordinates. The keyboard can pan the
+  // visual viewport while also reducing its height.
+  const top = Math.max(0, visualViewport.pageTop ?? window.scrollY + visualViewport.offsetTop);
+  root.style.setProperty("--visible-top", `${top}px`);
+  root.style.setProperty("--visible-height", `${visualViewport.height}px`);
+  revealLoginField();
+}
+
+function scheduleViewportLayout() {
+  if (!viewportFrame) viewportFrame = window.requestAnimationFrame(sizeToViewport);
+}
+
+function settleViewportAfterFocus(event) {
+  if (!event.target.matches("textarea, input:not([type=file])")) return;
+  scheduleViewportLayout();
+  window.clearTimeout(focusViewportTimer);
+  // Some iOS releases publish the final pan later in the keyboard transition.
+  focusViewportTimer = window.setTimeout(scheduleViewportLayout, 300);
+}
+
+visualViewport?.addEventListener("resize", scheduleViewportLayout);
+visualViewport?.addEventListener("scroll", scheduleViewportLayout);
+window.addEventListener("scroll", scheduleViewportLayout, { passive: true });
+window.addEventListener("resize", scheduleViewportLayout);
+window.addEventListener("pageshow", scheduleViewportLayout);
+mobileLayout.addEventListener("change", scheduleViewportLayout);
+touchLayout.addEventListener("change", scheduleViewportLayout);
+document.addEventListener("focusin", settleViewportAfterFocus);
+document.addEventListener("focusout", settleViewportAfterFocus);
 setActivityPanel(false);
 sizeToViewport();
 updateComposer();

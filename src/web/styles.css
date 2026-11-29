@@ -67,17 +67,20 @@ input:focus, textarea:focus { outline: none; }
 .app-logo { display: block; flex: none; border-radius: .25rem; }
 
 .entry {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   min-height: 100vh;
   min-height: 100dvh;
-  place-items: center;
   padding-block: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-bottom));
   padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
   background: var(--sidebar);
 }
 
 .entry-card {
+  flex: none;
   width: min(100%, 23rem);
+  margin-block: auto;
   padding: clamp(1.15rem, 6vw, 1.9rem);
   border: 1px solid var(--line);
   border-radius: .85rem;
@@ -124,8 +127,18 @@ input:focus, textarea:focus { outline: none; }
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100vh;
-  height: var(--visible-height, 100dvh);
+  height: 100dvh;
 }
+
+:root[data-visual-viewport] { overflow: hidden; }
+:root[data-visual-viewport] :is(.entry, .shell) {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--visible-top);
+  height: var(--visible-height);
+  min-height: 0;
+}
+:root[data-visual-viewport] .entry { overflow-y: auto; overscroll-behavior: contain; }
 
 .topbar {
   display: flex;
@@ -250,6 +263,10 @@ input:focus, textarea:focus { outline: none; }
   line-height: 1.45;
 }
 .composer textarea::placeholder { color: var(--muted); }
+:root[data-visual-viewport] .composer textarea {
+  min-height: 2.75rem;
+  max-height: clamp(2.75rem, calc(var(--visible-height) * .24), 10rem);
+}
 .composer-actions, .tool-buttons { display: flex; align-items: center; gap: .2rem; }
 .composer-actions { padding: 0 .15rem .15rem .45rem; }
 .composer-hint { margin: 0; color: var(--muted); font-size: .75rem; }

@@ -30,6 +30,7 @@ const uploadLimit = 128 * 1024 * 1024;
 const messageNodes = new Map();
 const mediaNodes = new Set();
 const mediaRefreshInterval = 10 * 60_000;
+const imageExtension = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|svg|tiff?|webp)$/i;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const voiceLabels = new Map(Object.entries({
   queued: "等待转录", preparing: "正在准备音频", uploading: "正在上传音频",
@@ -390,6 +391,27 @@ function renderAnswer(target, text) {
   target.replaceChildren(fragment);
 }
 
+function attachmentChip(file, onRemove) {
+  const name = file.name || "下载附件";
+  const icon = $(imageExtension.test(name.trimEnd()) ? "attachmentImageIcon" : "attachmentFileIcon");
+  const item = element("li", "attachment-chip");
+  const label = element(onRemove ? "span" : "a", "attachment-label");
+  label.title = name;
+  label.append(icon.content.cloneNode(true), element("span", "attachment-name", name));
+  item.append(label);
+  if (onRemove) {
+    const remove = element("button", "quiet attachment-remove", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `移除附件 ${name}`);
+    remove.addEventListener("click", onRemove);
+    item.append(remove);
+  } else {
+    label.href = file.url || `/api/attachment/${encodeURIComponent(file.id)}`;
+    label.download = file.name || "";
+  }
+  return item;
+}
+
 function newMessage() {
   const row = element("li", "message");
   const time = element("time", "message-time");
@@ -403,10 +425,10 @@ function newMessage() {
   const voiceStatus = element("p");
   audio.append(player, voiceStatus);
   const content = element("div", "message-text");
-  const attachments = element("ul", "message-attachments");
+  const attachments = element("ul", "attachment-list message-attachments");
   attachments.setAttribute("aria-label", "附件");
   const pending = element("p", "message-pending", "工作中");
-  body.append(audio, content, attachments, pending);
+  body.append(audio, attachments, content, pending);
   row.append(body, time);
   return { row, time, audio, player, voiceStatus, content, attachments, pending };
 }
@@ -436,14 +458,7 @@ function updateMessage(node, data) {
   const attachments = Array.isArray(data.attachments) ? data.attachments : [];
   const attachmentSignature = JSON.stringify(attachments);
   if (node.attachmentSignature !== attachmentSignature) {
-    node.attachments.replaceChildren(...attachments.filter((file) => file.id).map((file) => {
-      const item = element("li");
-      const link = element("a", "", file.name || "下载附件");
-      link.href = file.url || `/api/attachment/${encodeURIComponent(file.id)}`;
-      link.download = file.name || "";
-      item.append(link);
-      return item;
-    }));
+    node.attachments.replaceChildren(...attachments.filter((file) => file.id).map((file) => attachmentChip(file)));
     node.attachments.hidden = !node.attachments.childElementCount;
     node.attachmentSignature = attachmentSignature;
   }
@@ -582,21 +597,11 @@ function resizeComposer() {
 function renderDraftFiles() {
   const area = $("draftFiles");
   area.hidden = files.length === 0;
-  area.replaceChildren(...files.map((file) => {
-    const chip = element("div", "file-chip");
-    const name = element("span", "", file.name);
-    name.title = file.name;
-    const remove = element("button", "quiet", "×");
-    remove.type = "button";
-    remove.setAttribute("aria-label", `移除附件 ${file.name}`);
-    remove.addEventListener("click", () => {
-      files = files.filter((item) => item !== file);
-      renderDraftFiles();
-      $("attachButton").focus();
-    });
-    chip.append(name, remove);
-    return chip;
-  }));
+  area.replaceChildren(...files.map((file) => attachmentChip(file, () => {
+    files = files.filter((item) => item !== file);
+    renderDraftFiles();
+    $("attachButton").focus();
+  })));
   updateComposer();
 }
 

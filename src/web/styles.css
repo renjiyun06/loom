@@ -182,15 +182,12 @@ input:focus, textarea:focus { outline: none; }
 .message-text pre { overflow: auto; padding: .4rem .55rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--sidebar); }
 .message-text code { padding: .07em .25em; border-radius: .25rem; background: var(--sidebar); font-size: .9em; }
 .message-text pre code { padding: 0; white-space: pre; overflow-wrap: normal; }
-.message-attachments { display: flex; flex-wrap: wrap; gap: .3rem; padding: 0; margin: .4rem 0 0; list-style: none; }
-.message-attachments:first-child, .message-text[hidden] + .message-attachments { margin-top: 0; }
-.message-attachments a { display: inline-block; border: 1px solid var(--line); border-radius: .35rem; padding: .1rem .4rem; background: var(--surface); font-size: .875rem; }
 .message-voice { width: min(18rem, 62vw); max-width: 100%; }
 .message-voice audio { display: block; width: 100%; height: 2.75rem; }
 .message-voice p { margin: 0; color: var(--muted); font-size: .8rem; }
 .message-voice p:not([hidden]) { margin-top: .15rem; }
-.message-voice + .message-text:not([hidden]) { margin-top: .3rem; }
-.message-voice[hidden] + .message-text { margin-top: 0; }
+.message-voice:not([hidden]) + .message-attachments:not([hidden]),
+.message-body > :is(.message-voice, .message-attachments):not([hidden]) ~ .message-text:not([hidden]) { margin-top: .35rem; }
 .message-pending { margin: .35rem 0 0; color: var(--muted); font-size: .8rem; }
 
 .chat-bottom { background: var(--background); }
@@ -255,21 +252,43 @@ input:focus, textarea:focus { outline: none; }
 }
 .send { margin-inline-start: auto; border-radius: .3rem; background: #eee; }
 .send:hover:enabled { background: #e6e6e6; }
-.draft-files { display: flex; flex-wrap: wrap; gap: .3rem; padding: .1rem .15rem 0; }
-.file-chip {
+.attachment-list { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.draft-files { padding: .1rem .15rem 0; }
+.attachment-chip {
   display: inline-flex;
   align-items: center;
-  gap: .2rem;
   min-width: 0;
-  max-width: min(100%, 17rem);
-  padding-inline-start: .45rem;
+  max-width: min(100%, 18rem);
   border: 1px solid var(--line);
   border-radius: .35rem;
-  color: var(--muted);
-  font-size: .8rem;
+  background: var(--surface);
 }
-.file-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file-chip .quiet { padding-inline: .45rem; }
+.attachment-label {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  min-width: 0;
+  min-height: 1.75rem;
+  padding: .2rem .45rem;
+  border-radius: .3rem;
+  color: var(--ink);
+  font-size: .8125rem;
+  text-decoration: none;
+}
+a.attachment-label:hover { background: var(--active); text-decoration: underline; }
+.attachment-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-icon {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  color: var(--muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.attachment-chip .attachment-remove { align-self: stretch; flex: none; min-height: 0; padding-inline: .5rem; }
 .recording {
   display: flex;
   align-items: center;
@@ -299,6 +318,8 @@ input:focus, textarea:focus { outline: none; }
   .composer-actions { padding-inline-start: .15rem; }
   .composer-hint[data-state="shortcut"] { display: none; }
   .composer-icon { width: 2.5rem; }
+  .attachment-label { min-height: 2.25rem; }
+  .attachment-remove { min-width: 2rem; }
   .recording { height: 44px; }
   .recording .composer-icon { width: 32px; min-height: 42px; }
   .send { width: 2.75rem; }

@@ -45,75 +45,59 @@
     </main>
 
     <div class="shell" id="shell" hidden>
-      <div class="layout">
-        <main class="chat" id="chat" aria-label="主会话">
-          <div class="message-scroll" id="messageScroll" tabindex="0" aria-label="聊天记录">
-            <div class="history">
-              <div id="emptyChat" class="empty-chat">
-                <h2>开始聊天</h2>
-                <p>发条消息，或录一段语音。</p>
+      <main class="chat" id="chat" aria-label="主会话">
+        <div class="message-scroll" id="messageScroll" tabindex="0" aria-label="聊天记录">
+          <div class="history">
+            <div id="emptyChat" class="empty-chat">
+              <h2>开始聊天</h2>
+              <p>发条消息，或录一段语音。</p>
+            </div>
+            <ol class="message-list" id="messageList" aria-label="消息"></ol>
+          </div>
+        </div>
+        <div class="chat-bottom">
+          <div class="composer-wrap">
+            <button class="quiet jump" type="button" id="jumpButton" hidden>回到最新消息 ↓</button>
+            <p class="error composer-error" id="composerError" role="alert" hidden></p>
+            <form class="composer" id="composer" method="post" aria-label="撰写消息">
+              <div class="draft-files" id="draftFiles" hidden></div>
+              <div class="voice-draft" id="voiceDraft" hidden>
+                <span>语音</span>
+                <audio controls preload="metadata" id="draftPlayer" aria-label="预听录音"></audio>
+                <button class="quiet" type="button" id="removeRecording">移除</button>
               </div>
-              <ol class="message-list" id="messageList" aria-label="消息"></ol>
-            </div>
-          </div>
-          <div class="chat-bottom">
-            <div class="composer-wrap">
-              <button class="quiet jump" type="button" id="jumpButton" hidden>回到最新消息 ↓</button>
-              <p class="error composer-error" id="composerError" role="alert" hidden></p>
-              <form class="composer" id="composer" method="post" aria-label="撰写消息">
-                <div class="draft-files" id="draftFiles" hidden></div>
-                <div class="voice-draft" id="voiceDraft" hidden>
-                  <span>语音</span>
-                  <audio controls preload="metadata" id="draftPlayer" aria-label="预听录音"></audio>
-                  <button class="quiet" type="button" id="removeRecording">移除</button>
-                </div>
-                <textarea id="messageInput" name="text" rows="2" placeholder="描述你想做的事…" aria-label="输入消息"></textarea>
-                <div class="composer-actions">
-                  <button class="quiet activity-toggle" type="button" id="activityToggle" aria-controls="activityPanel" aria-expanded="false">活动</button>
-                  <p class="composer-hint" id="composerHint" data-state="shortcut" role="status">Enter 发送 · Shift Enter 换行</p>
-                  <div class="tool-buttons" role="group" aria-label="消息操作">
-                    <div class="recording" id="recording" role="group" aria-label="录音中" hidden>
-                      <button class="quiet composer-icon" type="button" id="cancelRecording" aria-label="取消录音" title="取消录音">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
-                      </button>
-                      <div class="recording-info">
-                        <span class="recording-dot" aria-hidden="true"></span>
-                        <span class="recording-time" id="recordingTime" aria-label="录音时长">0:00</span>
-                      </div>
-                      <button class="quiet composer-icon" type="button" id="stopRecording" aria-label="停止并预听录音" title="停止并预听录音">
-                        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
-                      </button>
+              <textarea id="messageInput" name="text" rows="2" placeholder="描述你想做的事…" aria-label="输入消息"></textarea>
+              <div class="composer-actions">
+                <button class="quiet composer-logout" type="button" id="logoutButton">退出</button>
+                <p class="composer-hint" id="composerHint" data-state="shortcut" role="status">Enter 发送 · Shift Enter 换行</p>
+                <div class="tool-buttons" role="group" aria-label="消息操作">
+                  <div class="recording" id="recording" role="group" aria-label="录音中" hidden>
+                    <button class="quiet composer-icon" type="button" id="cancelRecording" aria-label="取消录音" title="取消录音">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+                    </button>
+                    <div class="recording-info">
+                      <span class="recording-dot" aria-hidden="true"></span>
+                      <span class="recording-time" id="recordingTime" aria-label="录音时长">0:00</span>
                     </div>
-                    <button class="quiet composer-icon" type="button" id="recordButton" aria-label="开始录音" title="开始录音">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19v3m7-12v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>
+                    <button class="quiet composer-icon" type="button" id="stopRecording" aria-label="停止并预听录音" title="停止并预听录音">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
                     </button>
-                    <input type="file" id="audioInput" accept="audio/*,.m4a,.webm,.ogg" hidden>
-                    <input type="file" id="fileInput" multiple hidden>
-                    <button class="quiet composer-icon" type="button" id="attachButton" aria-label="添加附件" title="添加附件">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 1 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.38 8.55a6 6 0 1 0 8.486 8.486l8.379-8.55"/></svg>
-                    </button>
-                    <button class="primary send" id="sendButton" type="submit" disabled>发送</button>
                   </div>
+                  <button class="quiet composer-icon" type="button" id="recordButton" aria-label="开始录音" title="开始录音">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19v3m7-12v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>
+                  </button>
+                  <input type="file" id="audioInput" accept="audio/*,.m4a,.webm,.ogg" hidden>
+                  <input type="file" id="fileInput" multiple hidden>
+                  <button class="quiet composer-icon" type="button" id="attachButton" aria-label="添加附件" title="添加附件">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 1 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.38 8.55a6 6 0 1 0 8.486 8.486l8.379-8.55"/></svg>
+                  </button>
+                  <button class="primary send" id="sendButton" type="submit" disabled>发送</button>
                 </div>
-              </form>
-            </div>
+              </div>
+            </form>
           </div>
-        </main>
-
-        <button class="activity-backdrop" type="button" id="activityBackdrop" aria-label="关闭活动面板" tabindex="-1" hidden></button>
-        <aside class="activity-panel" id="activityPanel" aria-labelledby="activityTitle">
-          <div class="activity-heading">
-            <h2 id="activityTitle">活动</h2>
-            <div class="activity-actions">
-              <button class="quiet" type="button" id="logoutButton">退出</button>
-              <button class="quiet activity-close" type="button" id="activityClose">关闭</button>
-            </div>
-          </div>
-          <p class="connection" id="connection" role="status" data-state="ready">已连接</p>
-          <p id="emptyActivity" class="empty-activity">暂无活动</p>
-          <ul class="activity-list" id="activityList"></ul>
-        </aside>
-      </div>
+        </div>
+      </main>
     </div>
   </body>
 </html>

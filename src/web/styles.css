@@ -141,21 +141,6 @@ input:focus, textarea:focus { outline: none; }
 }
 :root[data-visual-viewport] .entry { overflow-y: auto; overscroll-behavior: contain; }
 
-.connection {
-  display: flex;
-  align-items: center;
-  gap: .35rem;
-  margin: 0 0 .5rem;
-  color: var(--muted);
-  font-size: .775rem;
-  white-space: nowrap;
-}
-.connection::before { box-sizing: border-box; width: .45rem; height: .45rem; border: 1px solid var(--accent); border-radius: 50%; background: var(--accent); content: ""; }
-.connection[data-state="working"]::before { background: transparent; }
-.connection[data-state="offline"]::before { background: transparent; border-radius: 0; transform: rotate(45deg); }
-.activity-toggle, .activity-close, .activity-backdrop { display: none; }
-
-.layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 20vw); min-height: 0; position: relative; }
 .chat { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 .message-scroll { overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
 .message-scroll:focus-visible { outline-offset: -3px; }
@@ -173,8 +158,7 @@ input:focus, textarea:focus { outline: none; }
 .message-list { display: grid; align-content: start; gap: .8rem; margin: 0; padding: 0; list-style: none; }
 .message { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .message[data-role="user"] { align-items: flex-end; }
-.message-meta { display: flex; align-items: center; gap: .4rem; margin-bottom: .18rem; color: var(--muted); font-size: .75rem; }
-.message-author { color: var(--ink); font-weight: 650; }
+.message-time { margin-top: .18rem; color: var(--muted); font-size: .75rem; }
 .message-body {
   min-width: 0;
   max-width: 100%;
@@ -256,6 +240,7 @@ input:focus, textarea:focus { outline: none; }
 .composer-actions, .tool-buttons { display: flex; align-items: center; gap: .2rem; }
 .composer-actions { flex-wrap: wrap; padding: 0 .15rem .15rem .45rem; }
 .composer-hint { margin: 0; color: var(--muted); font-size: .75rem; }
+.composer-logout { padding-inline: .45rem; }
 .tool-buttons { margin-inline-start: auto; flex: none; }
 .composer-icon { width: 1.75rem; min-height: 1.75rem; padding: 0; color: var(--accent); }
 .composer-icon svg {
@@ -307,24 +292,6 @@ input:focus, textarea:focus { outline: none; }
 .voice-draft span { flex: 0 0 auto; }
 .voice-draft audio { flex: 1 1 auto; min-width: 0; }
 
-.activity-panel {
-  min-width: 0;
-  padding: .75rem .7rem;
-  overflow: auto;
-  overscroll-behavior: contain;
-  background: var(--sidebar);
-  border-inline-start: 1px solid var(--line);
-}
-.activity-heading { display: flex; justify-content: space-between; align-items: center; gap: .4rem; margin-bottom: .4rem; }
-.activity-heading h2 { margin: 0; font-size: .9375rem; }
-.activity-actions { display: flex; align-items: center; gap: .2rem; }
-.empty-activity { margin: .5rem 0; color: var(--muted); font-size: .875rem; }
-.activity-list { display: grid; gap: .35rem; margin: 0; padding: 0; list-style: none; }
-.activity-item { padding: .4rem .5rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--surface); overflow-wrap: anywhere; }
-.activity-item strong { display: block; font-size: .875rem; }
-.activity-item p { margin: .15rem 0 0; color: var(--muted); white-space: pre-wrap; font-size: .8rem; }
-.activity-item .activity-state { color: var(--accent); }
-
 @media (max-width: 52rem) {
   .primary, .quiet { min-height: 2.75rem; }
   .entry input { min-height: 2.75rem; }
@@ -332,17 +299,6 @@ input:focus, textarea:focus { outline: none; }
   .composer-actions { padding-inline-start: .15rem; }
   .composer-hint[data-state="shortcut"] { display: none; }
   .composer-icon { width: 2.75rem; }
-  .activity-toggle, .activity-close { display: inline-flex; }
-  .activity-toggle { padding-inline: .45rem; }
-  .layout { grid-template-columns: minmax(0, 1fr); }
   .message-scroll { scrollbar-gutter: auto; }
   .history, .composer-wrap { padding-inline: max(.65rem, env(safe-area-inset-left)) max(.65rem, env(safe-area-inset-right)); }
-  .activity-backdrop { display: block; position: absolute; inset: 0; z-index: 2; border: 0; background: rgb(0 0 0 / 18%); }
-  .activity-panel {
-    position: absolute;
-    z-index: 3;
-    inset: 0 0 0 auto;
-    width: min(23rem, 87%);
-    padding: .6rem max(.6rem, env(safe-area-inset-right)) max(.6rem, env(safe-area-inset-bottom)) .6rem;
-  }
 }

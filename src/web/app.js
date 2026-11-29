@@ -28,21 +28,15 @@ const voiceLabels = new Map(Object.entries({
   corrected: "", completed: "", failed: "转录失败", correctionFailed: "纠正失败",
   unknown: "转录结果待核对", missing: "找不到原音",
 }));
-const activityLabels = new Map(Object.entries({
-  inProgress: "执行中", completed: "已完成", pending: "等待执行", recovering: "正在恢复",
-  failed: "失败", interrupted: "已中断", declined: "已拒绝",
-}));
-
 let session = 0;
 let authenticated = false;
 let busy = false;
+let offline = false;
 let sending = false;
 let signingOut = false;
 let poll;
 let pollTimer;
 let following = true;
-let activityOpen = false;
-let activitySignature = "";
 let files = [];
 let voice;
 let capture;
@@ -105,11 +99,6 @@ async function api(path, { failure, ...options } = {}) {
   return data;
 }
 
-function connection(state, label) {
-  $("connection").dataset.state = state;
-  setText($("connection"), label);
-}
-
 function stopPolling() {
   window.clearTimeout(pollTimer);
   poll?.abort();
@@ -124,11 +113,11 @@ function leaveChat(message = "", focusPassword = false) {
   startingCapture = false;
   authenticated = false;
   busy = false;
+  offline = false;
   sending = false;
   signingOut = false;
   files = [];
   clearVoice();
-  setActivityPanel(false);
   messageInput.value = "";
   $("fileInput").value = "";
   $("audioInput").value = "";
@@ -142,8 +131,6 @@ function leaveChat(message = "", focusPassword = false) {
   showEntryStatus(message);
   showError("entryError");
   showError("composerError");
-  activitySignature = "";
-  $("activityList").replaceChildren();
   messageList.replaceChildren();
   messageNodes.clear();
   following = true;
@@ -168,17 +155,16 @@ async function refreshState() {
   try {
     const state = await api("state", { signal: request.signal });
     if (generation !== session || request !== poll) return;
-    if (!state || !Array.isArray(state.messages) || !Array.isArray(state.activities)) {
+    if (!state || !Array.isArray(state.messages)) {
       throw new Error("Loom 返回了无法读取的会话状态。");
     }
     const opening = !authenticated;
     authenticated = true;
     busy = Boolean(state.busy);
+    offline = false;
     $("shell").hidden = false;
     $("entry").hidden = true;
-    connection(busy ? "working" : "ready", busy ? "Loom 处理中" : "已连接");
     renderMessages(state.messages);
-    renderActivities(state.activities);
     updateComposer();
     if (opening) resizeComposer();
   } catch (error) {
@@ -186,7 +172,8 @@ async function refreshState() {
     if (error.status === 401) {
       leaveChat(authenticated || publicToken ? signInExpired : "");
     } else if (authenticated) {
-      connection("offline", "连接中断，正在重试");
+      offline = true;
+      updateComposer();
     } else {
       showEntryStatus("暂时无法连接 Loom。");
       showError("entryError", error.name === "AbortError" ? "连接超时。" : error.message);
@@ -359,10 +346,8 @@ function renderAnswer(target, text) {
 
 function newMessage() {
   const row = element("li", "message");
-  const meta = element("div", "message-meta");
-  const author = element("span", "message-author");
-  const time = element("time");
-  meta.append(author, time);
+  const time = element("time", "message-time");
+  time.hidden = true;
   const body = element("div", "message-body");
   const audio = element("div", "message-voice");
   const player = element("audio");
@@ -374,23 +359,24 @@ function newMessage() {
   const content = element("div", "message-text");
   const attachments = element("ul", "message-attachments");
   attachments.setAttribute("aria-label", "附件");
-  const pending = element("p", "message-pending", "Loom 正在回复…");
+  const pending = element("p", "message-pending", "正在回复…");
   body.append(audio, content, attachments, pending);
-  row.append(meta, body);
-  return { row, author, time, audio, player, voiceStatus, content, attachments, pending };
+  row.append(body, time);
+  return { row, time, audio, player, voiceStatus, content, attachments, pending };
 }
 
 function updateMessage(node, data) {
   const user = data.role === "user";
-  const author = user ? "你" : "Loom";
   node.row.dataset.role = data.role;
-  setText(node.author, author);
   if (node.at !== data.at) {
     const date = new Date(data.at || NaN);
     node.time.hidden = !Number.isFinite(date.getTime());
     if (!node.time.hidden) {
       node.time.dateTime = date.toISOString();
       setText(node.time, timeFormat.format(date));
+    } else {
+      node.time.removeAttribute("datetime");
+      setText(node.time, "");
     }
     node.at = data.at;
   }
@@ -471,40 +457,6 @@ function renderMessages(messages) {
   else updateFollowing();
 }
 
-function renderActivities(activities) {
-  const signature = JSON.stringify(activities);
-  if (activitySignature === signature) return;
-  activitySignature = signature;
-  $("emptyActivity").hidden = activities.length > 0;
-  $("activityList").replaceChildren(...activities.map((activity) => {
-    const item = element("li", "activity-item");
-    item.append(element("strong", "", activity.title || "活动"));
-    if (activity.status) {
-      item.append(element("p", "activity-state", activityLabels.get(activity.status) || activity.status));
-    }
-    if (activity.text) item.append(element("p", "", activity.text));
-    return item;
-  }));
-}
-
-function setActivityPanel(open, restoreFocus = false) {
-  activityOpen = mobileLayout.matches && open;
-  const panel = $("activityPanel");
-  panel.hidden = mobileLayout.matches && !activityOpen;
-  $("activityBackdrop").hidden = !activityOpen;
-  $("activityToggle").setAttribute("aria-expanded", String(activityOpen));
-  $("chat").inert = activityOpen;
-  if (activityOpen) {
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-modal", "true");
-    $("activityClose").focus();
-  } else {
-    panel.removeAttribute("role");
-    panel.removeAttribute("aria-modal");
-    if (restoreFocus) $("activityToggle").focus();
-  }
-}
-
 function updateComposer() {
   const hasDraft = messageInput.value.trim() || files.length || voice;
   const locked = sending || signingOut;
@@ -518,8 +470,9 @@ function updateComposer() {
     recordButton.title = recordLabel;
   }
   const waiting = startingCapture && !capture;
-  composerHint.dataset.state = waiting ? "microphone" : "shortcut";
-  setText(composerHint, waiting ? "等待麦克风…" : "Enter 发送 · Shift Enter 换行");
+  const status = offline ? "连接中断，正在重试" : waiting ? "等待麦克风…" : busy ? "处理中…" : "";
+  composerHint.dataset.state = status ? "status" : "shortcut";
+  setText(composerHint, status || "Enter 发送 · Shift Enter 换行");
   $("attachButton").disabled = locked;
   $("removeRecording").disabled = locked;
   messageInput.readOnly = locked;
@@ -699,7 +652,6 @@ composer.addEventListener("submit", async (event) => {
     resizeComposer();
     scrollToLatest();
     busy = true;
-    connection("working", "Loom 处理中");
   } catch (error) {
     if (generation !== session) return;
     if (error.status === 401) {
@@ -772,21 +724,6 @@ $("jumpButton").addEventListener("click", () => {
   scrollToLatest();
   messageScroll.focus({ preventScroll: true });
 });
-$("activityToggle").addEventListener("click", () => setActivityPanel(true));
-$("activityClose").addEventListener("click", () => setActivityPanel(false, true));
-$("activityBackdrop").addEventListener("click", () => setActivityPanel(false, true));
-document.addEventListener("keydown", (event) => {
-  if (activityOpen && event.key === "Escape") setActivityPanel(false, true);
-  if (activityOpen && event.key === "Tab") {
-    const last = $("activityClose");
-    const first = $("logoutButton").disabled ? last : $("logoutButton");
-    if (!$("activityPanel").contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    }
-  }
-});
-mobileLayout.addEventListener("change", () => setActivityPanel(false));
 messageScroll.addEventListener("scroll", updateFollowing, { passive: true });
 new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageScroll);
 document.addEventListener("visibilitychange", () => {
@@ -846,7 +783,6 @@ mobileLayout.addEventListener("change", scheduleViewportLayout);
 touchLayout.addEventListener("change", scheduleViewportLayout);
 document.addEventListener("focusin", settleViewportAfterFocus);
 document.addEventListener("focusout", settleViewportAfterFocus);
-setActivityPanel(false);
 sizeToViewport();
 updateComposer();
 refreshState();

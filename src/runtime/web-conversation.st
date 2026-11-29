@@ -18,10 +18,8 @@ web class compile: 'recordsWithLimit: limit
    LEFT JOIN replies r ON r.id=m.id ORDER BY m.sequence'' values: { limit })
    collect: [ :row | STONJSON fromString: row ] ]'.
 web class compile: 'stateWithLimit: limit
- | conversation host registry current rows jobs messages busy count |
+ | conversation current rows jobs messages busy count |
  conversation := self conversation.
- host := Smalltalk globals at: #LoomNativeCodexHost.
- registry := host registry.
  count := limit isInteger ifTrue: [ (limit max: 1) min: 200 ] ifFalse: [ 50 ].
  rows := self recordsWithLimit: count.
  current := conversation instVarNamed: #currentId.
@@ -56,7 +54,7 @@ web class compile: 'stateWithLimit: limit
      at: ''ok'' put: (reply at: ''ok'' ifAbsent: [ true ]); yourself) ] ].
  busy := conversation isProcessing or: [ conversation nextInput notNil ].
  ^ Dictionary new at: ''messages'' put: messages asArray copy;
-  at: ''activities'' put: (self activitiesFrom: registry) copy; at: ''busy'' put: busy; yourself'.
+  at: ''activities'' put: (Array new: 0); at: ''busy'' put: busy; yourself'.
 web class compile: 'addAudio: job id: id correction: correction awaitingReply: awaiting to: entry
  | state reason transcript original caption audio |
  state := job ifNil: [ ''missing'' ] ifNotNil: [ job at: ''state'' ].
@@ -79,29 +77,6 @@ web class compile: 'addAudio: job id: id correction: correction awaitingReply: a
   at: ''error'' put: reason; at: ''playable'' put: original notNil; yourself.
  entry at: ''audio'' put: audio.
  ^ audio'.
-web class compile: 'activitiesFrom: registry
- | page |
- page := registry activitySummariesBefore: nil limit: 40 session: LoomSessions mainId managedOnly: true.
- ^ ((page at: ''items'') reject: [ :row |
-  (row at: ''type'') = ''agentMessage'' and: [ (row at: ''phase'') ~= ''commentary'' ] ])
-   collect: [ :row | self activitySummary: row ]'.
-web class compile: 'activitySummary: row
- | type title |
- "Expose public progress and operation labels. Detailed tool inputs, results, and code stay in GT."
- type := row at: ''type''.
- title := type caseOf: {
-  [ ''agentMessage'' ] -> [ ''进展'' ].
-  [ ''reasoning'' ] -> [ ''思考'' ].
-  [ ''contextCompaction'' ] -> [ ''压缩上下文'' ].
-  [ ''plan'' ] -> [ ''计划'' ].
-  [ ''commandExecution'' ] -> [ ''执行命令'' ].
-  [ ''fileChange'' ] -> [ ''编辑文件'' ].
-  [ ''webSearch'' ] -> [ ''查询资料'' ].
-  [ ''loomActivity'' ] -> [ (row at: ''title'') ifNil: [ ''Loom 活动'' ] ] }
-  otherwise: [ ''使用工具'' ].
- ^ Dictionary new at: ''id'' put: (row at: ''id''); at: ''title'' put: title;
-  at: ''text'' put: (type = ''agentMessage'' ifTrue: [ row at: ''text'' ] ifFalse: [ '''' ]);
-  at: ''status'' put: (row at: ''status''); at: ''at'' put: (row at: ''at''); yourself'.
 web class compile: 'submitText: text files: paths
  ^ self conversation submit: text files: paths'.
 web class compile: 'submitAudioFile: path text: text

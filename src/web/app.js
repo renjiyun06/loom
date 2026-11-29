@@ -141,10 +141,10 @@ function renderToolbar() {
   const effort = effortLabel(current?.effort);
   setText($("toolbarEffort"), effort);
   $("toolbarEffort").title = `思考强度 ${effort}`;
-  setText($("toolbarFast"), `Fast ${current?.fast === true ? "开" : current?.fast === false ? "关" : "—"}`);
-  $("toolbarFast").dataset.enabled = String(current?.fast === true);
+  $("toolbarFast").hidden = current?.fast !== true;
   setText($("toolbarContext"), percentLabel(toolbarStatus?.contextPercent));
-  setText($("toolbarWeekly"), percentLabel(toolbarStatus?.weeklyPercent));
+  const weeklyUsed = toolbarStatus?.weeklyPercent;
+  setText($("toolbarWeekly"), percentLabel(Number.isFinite(weeklyUsed) ? 100 - weeklyUsed : null));
   updateToolbarControls();
 }
 

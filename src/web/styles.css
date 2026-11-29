@@ -168,7 +168,7 @@ input:focus, textarea:focus { outline: none; }
 .toolbar-model-status, .toolbar-usage { gap: .55rem; white-space: nowrap; }
 .toolbar-model-status { min-width: 0; max-width: 100%; }
 .toolbar-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.toolbar-model, .toolbar-usage strong, #toolbarFast[data-enabled="true"] { color: var(--ink); font-weight: 650; }
+.toolbar-status strong { color: var(--ink); font-weight: 650; }
 .toolbar-usage { font-variant-numeric: tabular-nums; }
 .toolbar-icon { width: 2rem; min-height: 2rem; padding: 0; }
 .toolbar-icon svg {
@@ -209,6 +209,7 @@ input:focus, textarea:focus { outline: none; }
 .settings-dialog form { display: grid; gap: .75rem; }
 .settings-heading, .settings-actions { display: flex; align-items: center; justify-content: space-between; }
 .settings-heading h2 { margin: 0; font-size: 1.05rem; }
+.settings-heading h2:focus { outline: none; }
 .settings-dialog fieldset {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -229,6 +230,7 @@ input:focus, textarea:focus { outline: none; }
   color: var(--ink);
   font: inherit;
 }
+.settings-dialog select:focus { outline: none; border-color: #888; }
 .settings-dialog :is(select, input):disabled { opacity: .6; }
 .settings-dialog input[type="checkbox"] {
   appearance: none;

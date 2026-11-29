@@ -45,18 +45,6 @@
     </main>
 
     <div class="shell" id="shell" hidden>
-      <header class="topbar" id="topbar">
-        <div class="identity">
-          <span class="wordmark"><img class="app-logo" src="/icons/icon-192.png" alt="" width="20" height="20">Loom</span>
-          <h1>主会话</h1>
-        </div>
-        <div class="top-actions">
-          <p class="connection" id="connection" role="status" data-state="ready">已连接</p>
-          <button class="quiet activity-toggle" type="button" id="activityToggle" aria-controls="activityPanel" aria-expanded="false">活动</button>
-          <button class="quiet" type="button" id="logoutButton">退出</button>
-        </div>
-      </header>
-
       <div class="layout">
         <main class="chat" id="chat" aria-label="主会话">
           <div class="message-scroll" id="messageScroll" tabindex="0" aria-label="聊天记录">
@@ -81,6 +69,7 @@
                 </div>
                 <textarea id="messageInput" name="text" rows="2" placeholder="描述你想做的事…" aria-label="输入消息"></textarea>
                 <div class="composer-actions">
+                  <button class="quiet activity-toggle" type="button" id="activityToggle" aria-controls="activityPanel" aria-expanded="false">活动</button>
                   <p class="composer-hint" id="composerHint" data-state="shortcut" role="status">Enter 发送 · Shift Enter 换行</p>
                   <div class="tool-buttons" role="group" aria-label="消息操作">
                     <div class="recording" id="recording" role="group" aria-label="录音中" hidden>
@@ -115,8 +104,12 @@
         <aside class="activity-panel" id="activityPanel" aria-labelledby="activityTitle">
           <div class="activity-heading">
             <h2 id="activityTitle">活动</h2>
-            <button class="quiet activity-close" type="button" id="activityClose">关闭</button>
+            <div class="activity-actions">
+              <button class="quiet" type="button" id="logoutButton">退出</button>
+              <button class="quiet activity-close" type="button" id="activityClose">关闭</button>
+            </div>
           </div>
+          <p class="connection" id="connection" role="status" data-state="ready">已连接</p>
           <p id="emptyActivity" class="empty-activity">暂无活动</p>
           <ul class="activity-list" id="activityList"></ul>
         </aside>

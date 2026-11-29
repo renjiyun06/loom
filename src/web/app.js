@@ -494,7 +494,6 @@ function setActivityPanel(open, restoreFocus = false) {
   $("activityBackdrop").hidden = !activityOpen;
   $("activityToggle").setAttribute("aria-expanded", String(activityOpen));
   $("chat").inert = activityOpen;
-  $("topbar").inert = activityOpen;
   if (activityOpen) {
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-modal", "true");
@@ -779,8 +778,12 @@ $("activityBackdrop").addEventListener("click", () => setActivityPanel(false, tr
 document.addEventListener("keydown", (event) => {
   if (activityOpen && event.key === "Escape") setActivityPanel(false, true);
   if (activityOpen && event.key === "Tab") {
-    event.preventDefault();
-    $("activityClose").focus();
+    const last = $("activityClose");
+    const first = $("logoutButton").disabled ? last : $("logoutButton");
+    if (!$("activityPanel").contains(document.activeElement) || document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
   }
 });
 mobileLayout.addEventListener("change", () => setActivityPanel(false));

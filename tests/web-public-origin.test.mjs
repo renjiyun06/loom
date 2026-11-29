@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {root} from '../src/tools/paths.mjs';
 import {createHandler} from '../src/web/server.mjs';
+import {TrustedDevices} from '../src/web/trusted-devices.mjs';
 
 const lan = 'https://192.168.1.3:8443';
 const publicOrigin = 'https://8.134.166.10:10443';
@@ -18,19 +19,24 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   await fs.mkdir(audioDir, {recursive: true});
   const fixture = await fs.mkdtemp(path.join(audioDir, 'web-origin-test-'));
   const file = path.join(fixture, 'recording.wav');
+  const deviceFile = path.join(fixture, 'trusted-devices.sqlite');
+  let trustedDevices = new TrustedDevices(deviceFile);
   t.after(async () => {
-    await fs.unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    trustedDevices.close();
+    for (const entry of [file, deviceFile]) await fs.unlink(entry).catch(error => { if (error.code !== 'ENOENT') throw error; });
     await fs.rmdir(fixture);
   });
   await fs.writeFile(file, '0123456789');
 
   const state = {messages: [{id: 'msg', audio: {id: 'recording'}, attachments: [{id: 'contract'}]}], activities: []};
-  const handler = createHandler({origin: lan, publicOrigin, passwordHash}, {
+  const bridge = {
     state: () => state,
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: () => null,
-  });
-  const server = http.createServer(handler);
+  };
+  const freshHandler = () => createHandler({origin: lan, publicOrigin, passwordHash, trustedDevices}, bridge);
+  let handler = freshHandler();
+  const server = http.createServer((request, response) => handler(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
 
@@ -91,4 +97,27 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(publicOrigin, '/api/logout', {method: 'POST', headers: {Authorization, Origin: publicOrigin}})).status, 200);
   assert.equal((await request(publicOrigin, message.audio.url)).status, 401);
   assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization}})).status, 401);
+
+  const invite = trustedDevices.issue(publicOrigin);
+  const enroll = (origin, token) => request(origin, '/api/login', {
+    method: 'POST', headers: {Origin: origin}, body: JSON.stringify({invite: token}),
+  });
+  assert.equal((await enroll(lan, invite)).status, 401);
+  assert.equal((await enroll(publicOrigin, trustedDevices.issue(otherPort))).status, 401);
+  const attempts = await Promise.all([enroll(publicOrigin, invite), enroll(publicOrigin, invite)]);
+  assert.deepEqual(attempts.map(response => response.status).sort(), [200, 401]);
+  const enrollment = JSON.parse(attempts.find(response => response.status === 200).body);
+  assert.equal(enrollment.remember, true);
+  assert.notEqual(enrollment.token, invite);
+  const remembered = {Authorization: `Bearer ${enrollment.token}`};
+  trustedDevices.close();
+  trustedDevices = new TrustedDevices(deviceFile);
+  handler = freshHandler();
+  assert.equal((await request(publicOrigin, '/api/state', {headers: remembered})).status, 200);
+  assert.equal((await request(lan, '/api/state', {headers: remembered})).status, 401);
+  assert.equal((await request(publicOrigin, '/api/logout', {
+    method: 'POST', headers: {...remembered, Origin: publicOrigin},
+  })).status, 200);
+  handler = freshHandler();
+  assert.equal((await request(publicOrigin, '/api/state', {headers: remembered})).status, 401);
 });

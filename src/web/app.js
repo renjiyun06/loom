@@ -12,6 +12,9 @@ const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const publicSession = document.documentElement.dataset.publicSession === "true";
 const storageKey = "loom-web-session";
+const signInHint = publicSession
+  ? "打开微信里收到的授权链接，或输入访问密钥。"
+  : "输入访问密钥以打开 Loom 主会话。";
 const uploadLimit = 128 * 1024 * 1024;
 const messageNodes = new Map();
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -41,17 +44,41 @@ let voice;
 let capture;
 let startingCapture = false;
 let publicToken;
+let publicTokenRemembered = false;
 if (publicSession) {
-  try { publicToken = window.sessionStorage.getItem(storageKey); } catch {}
+  try { publicToken = window.localStorage.getItem(storageKey); } catch {}
+  publicTokenRemembered = Boolean(publicToken);
+  if (!publicToken) {
+    try { publicToken = window.sessionStorage.getItem(storageKey); } catch {}
+  }
 }
 
-function rememberPublicToken(token) {
+function rememberPublicToken(token, remember = false) {
   if (!publicSession) return;
+  const previous = publicToken;
   publicToken = token;
+  publicTokenRemembered = false;
+  try { window.sessionStorage.removeItem(storageKey); } catch {}
   try {
-    if (token) window.sessionStorage.setItem(storageKey, token);
-    else window.sessionStorage.removeItem(storageKey);
+    const storage = window.localStorage;
+    if (storage.getItem(storageKey) === previous) storage.removeItem(storageKey);
   } catch {}
+  if (!token) return;
+  if (remember) {
+    try {
+      window.localStorage.setItem(storageKey, token);
+      publicTokenRemembered = true;
+      return;
+    } catch {}
+  }
+  try { window.sessionStorage.setItem(storageKey, token); } catch {}
+}
+
+function takeDeviceInvite() {
+  if (!publicSession || !window.location.hash.startsWith("#device=")) return;
+  const { hash, pathname, search } = window.location;
+  window.history.replaceState(window.history.state, "", pathname + search);
+  return hash.slice("#device=".length);
 }
 
 function element(tag, className, value) {
@@ -117,7 +144,7 @@ function leaveChat(message = "", focusPassword = false) {
   $("retryButton").hidden = true;
   $("logoutButton").disabled = false;
   loginForm.hidden = false;
-  setText($("entryStatus"), message || "输入访问密钥以打开 Loom 主会话。");
+  setText($("entryStatus"), message || signInHint);
   showError("entryError");
   showError("composerError");
   activitySignature = "";
@@ -162,7 +189,7 @@ async function refreshState() {
   } catch (error) {
     if (generation !== session || request !== poll) return;
     if (error.status === 401) {
-      leaveChat(authenticated ? "登录已过期，请重新输入访问密钥。" : "");
+      leaveChat(authenticated ? `登录已过期。${signInHint}` : "");
     } else if (authenticated) {
       connection("offline", "连接中断，正在重试");
     } else {
@@ -177,6 +204,37 @@ async function refreshState() {
       schedulePoll();
     }
   }
+}
+
+async function openChat(deviceInvite = takeDeviceInvite()) {
+  if (deviceInvite === undefined) return refreshState();
+  if (publicTokenRemembered) {
+    await refreshState();
+    if (authenticated || publicToken) return;
+  }
+  loginForm.hidden = true;
+  setText($("entryStatus"), "正在授权此浏览器…");
+  let message = "授权链接已失效。请在微信获取新链接，或输入访问密钥。";
+  if (/^[A-Za-z0-9_-]{43}$/.test(deviceInvite)) {
+    try {
+      const result = await api("login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invite: deviceInvite }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (typeof result?.token !== "string" || result.remember !== true) throw new Error();
+      rememberPublicToken(result.token, true);
+      return refreshState();
+    } catch (error) {
+      if (error.status !== 401) message = `授权失败。${signInHint}`;
+    }
+  }
+  if (publicToken) {
+    await refreshState();
+    if (authenticated || publicToken) return;
+  }
+  leaveChat(message);
 }
 
 loginForm.addEventListener("submit", async (event) => {
@@ -194,7 +252,7 @@ loginForm.addEventListener("submit", async (event) => {
       failure: "无法登录，请检查访问密钥。",
     });
     if (publicSession && typeof result?.token !== "string") throw new Error("Loom 返回了无效的登录凭据。");
-    rememberPublicToken(result?.token);
+    rememberPublicToken(result?.token, result?.remember === true);
     $("password").value = "";
     stopPolling();
     await refreshState();
@@ -666,7 +724,7 @@ composer.addEventListener("submit", async (event) => {
   } catch (error) {
     if (generation !== session) return;
     if (error.status === 401) {
-      leaveChat("登录已过期，请重新输入访问密钥。");
+      leaveChat(`登录已过期。${signInHint}`);
     } else {
       showError("composerError", error.message);
     }
@@ -764,8 +822,14 @@ function sizeToViewport() {
 
 window.visualViewport?.addEventListener("resize", sizeToViewport);
 mobileLayout.addEventListener("change", sizeToViewport);
+window.addEventListener("hashchange", () => {
+  const invite = takeDeviceInvite();
+  if (invite === undefined) return;
+  stopPolling();
+  openChat(invite);
+});
 
 setActivityPanel(false);
 sizeToViewport();
 updateComposer();
-refreshState();
+openChat();

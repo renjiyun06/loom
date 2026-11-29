@@ -66,13 +66,27 @@ service compile: 'meter
  Dictionary new at: ''audioId'' put: (active at: ''id'');
   at: ''state'' put: (active at: ''state''); at: ''levels'' put: (active at: ''levels'') asArray; yourself ]'.
 service compile: 'probe: file
- | output seconds |
+ | output metadata duration seconds |
 output := LMPlatformTools run: media / ''ffprobe.exe''
- arguments: #(''-v'' ''error'' ''-show_entries'' ''format=duration'' ''-of'' ''json''), {file fullName} timeout: 20.
-seconds := ((STONJSON fromString: output) at: ''format'') at: ''duration''.
-seconds := seconds asNumber.
+ arguments: #(''-v'' ''error'' ''-protocol_whitelist'' ''file,pipe'' ''-select_streams'' ''a:0''
+  ''-show_entries'' ''stream=index:format=duration'' ''-of'' ''json''), {file fullName} timeout: 20.
+metadata := STONJSON fromString: output.
+(metadata at: ''streams'' ifAbsent: [ #() ]) ifEmpty: [ self error: ''文件中没有可用的音轨。'' ].
+duration := (metadata at: ''format'' ifAbsent: [ Dictionary new ]) at: ''duration'' ifAbsent: [ nil ].
+seconds := (duration isNil or: [ duration = ''N/A'' ]) ifTrue: [ 0 ] ifFalse: [ duration asNumber ].
+seconds <= 0 ifTrue: [ seconds := self decodedDuration: file ].
 (seconds > 0 and: [ seconds <= 18000 ]) ifFalse: [ self error: ''音频为空或超过5小时。'' ].
 ^ seconds'.
+service compile: 'decodedDuration: file
+ | output prefix timestamp |
+ "Browser recordings can omit the container duration. Count decoded audio on a continuous timeline."
+output := LMPlatformTools run: media / ''ffmpeg.exe''
+ arguments: #(''-nostdin'' ''-v'' ''error'' ''-nostats'' ''-progress'' ''pipe:1'' ''-protocol_whitelist'' ''file,pipe'' ''-i''),
+  {file fullName}, #(''-map'' ''0:a:0'' ''-af'' ''asetpts=N/SR/TB'' ''-t'' ''18001'' ''-f'' ''null'' ''NUL'') timeout: 60.
+prefix := ''out_time_us=''.
+timestamp := output lines reversed detect: [ :line |
+ (line beginsWith: prefix) and: [ line ~= (prefix, ''N/A'') ] ] ifNone: [ ^ 0 ].
+^ (timestamp allButFirst: prefix size) asNumber / 1000000.0'.
 service compile: 'convert: job named: name format: format
  | target source temporary |
 target := self fileFor: job named: name.

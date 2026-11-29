@@ -68,4 +68,17 @@ id := (LMVoice await: (LMVoice request: 'import' options: (Dictionary new at: 'f
 verify value: (id at: 'ok') value: 'GT imports an actual WAV using FFprobe'.
 verify value: (((LMVoice job: (id at: 'audioId')) at: 'duration') closeTo: 0.1)
  value: 'native audio import preserves the duration'.
+step value: 'GT live WebM import'.
+testAudio := root / 'live.webm'.
+LMPlatformTools run: ExperimentRoot / 'runtime' / 'media' / 'ffmpeg.exe'
+ arguments: #('-nostdin' '-v' 'error' '-f' 'lavfi' '-i' 'sine=frequency=440:sample_rate=48000'
+  '-t' '0.63' '-c:a' 'libopus' '-f' 'webm' '-live' '1'), {testAudio fullName} timeout: 15.
+out := LMPlatformTools run: ExperimentRoot / 'runtime' / 'media' / 'ffprobe.exe'
+ arguments: #('-v' 'error' '-show_entries' 'format=duration' '-of' 'json'), {testAudio fullName} timeout: 15.
+verify value: (((STONJSON fromString: out) at: 'format') includesKey: 'duration') not
+ value: 'the live WebM fixture has no container duration'.
+id := LMVoice await: (LMVoice request: 'import' options: (Dictionary new at: 'file' put: testAudio fullName; yourself)).
+verify value: (id at: 'ok') value: 'GT imports WebM without container duration'.
+verify value: ((((LMVoice job: (id at: 'audioId')) at: 'duration') - 0.63) abs < 0.02)
+ value: 'GT measures decoded duration for the browser-style recording'.
 'GT voice recovery passed'

@@ -10,6 +10,8 @@ const sendButton = $("sendButton");
 const recordButton = $("recordButton");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+const publicSession = document.documentElement.dataset.publicSession === "true";
+const storageKey = "loom-web-session";
 const uploadLimit = 128 * 1024 * 1024;
 const messageNodes = new Map();
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -38,6 +40,19 @@ let files = [];
 let voice;
 let capture;
 let startingCapture = false;
+let publicToken;
+if (publicSession) {
+  try { publicToken = window.sessionStorage.getItem(storageKey); } catch {}
+}
+
+function rememberPublicToken(token) {
+  if (!publicSession) return;
+  publicToken = token;
+  try {
+    if (token) window.sessionStorage.setItem(storageKey, token);
+    else window.sessionStorage.removeItem(storageKey);
+  } catch {}
+}
 
 function element(tag, className, value) {
   const node = document.createElement(tag);
@@ -58,7 +73,8 @@ function showError(id, value = "") {
 }
 
 async function api(path, { failure, ...options } = {}) {
-  const response = await fetch(`/api/${path}`, { credentials: "same-origin", cache: "no-store", ...options });
+  if (publicToken) options.headers = { ...options.headers, Authorization: `Bearer ${publicToken}` };
+  const response = await fetch(`/api/${path}`, { credentials: publicSession ? "omit" : "same-origin", cache: "no-store", ...options });
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const error = new Error(data?.error || failure || "Loom 请求失败，请稍后重试。");
@@ -80,6 +96,7 @@ function stopPolling() {
 }
 
 function leaveChat(message = "", focusPassword = false) {
+  rememberPublicToken();
   session += 1;
   stopPolling();
   stopCapture(true);
@@ -170,12 +187,14 @@ loginForm.addEventListener("submit", async (event) => {
   showError("entryError");
   $("retryButton").hidden = true;
   try {
-    await api("login", {
+    const result = await api("login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ password: $("password").value }),
       failure: "无法登录，请检查访问密钥。",
     });
+    if (publicSession && typeof result?.token !== "string") throw new Error("Loom 返回了无效的登录凭据。");
+    rememberPublicToken(result?.token);
     $("password").value = "";
     stopPolling();
     await refreshState();
@@ -358,7 +377,7 @@ function updateMessage(node, data) {
     node.attachments.replaceChildren(...attachments.filter((file) => file.id).map((file) => {
       const item = element("li");
       const link = element("a", "", file.name || "下载附件");
-      link.href = `/api/attachment/${encodeURIComponent(file.id)}`;
+      link.href = file.url || `/api/attachment/${encodeURIComponent(file.id)}`;
       link.download = file.name || "";
       item.append(link);
       return item;
@@ -367,14 +386,25 @@ function updateMessage(node, data) {
     node.attachmentSignature = attachmentSignature;
   }
   const audio = data.audio;
-  const source = audio?.id && audio.playable !== false ? `/api/audio/${encodeURIComponent(audio.id)}` : "";
-  if (node.audioSource !== source) {
-    if (source) node.player.src = source;
+  const source = audio?.id && audio.playable !== false ? audio.url || `/api/audio/${encodeURIComponent(audio.id)}` : "";
+  const replacesAudio = node.audioId !== audio?.id;
+  // A refreshed public download link must not interrupt audio already playing.
+  if (node.audioSource !== source && (!source || replacesAudio || node.player.paused || node.player.error)) {
+    if (source) {
+      const position = replacesAudio ? 0 : node.player.currentTime;
+      node.player.src = source;
+      if (position > 0) {
+        node.player.addEventListener("loadedmetadata", () => {
+          if (node.audioSource === source) node.player.currentTime = Math.min(position, node.player.duration || position);
+        }, { once: true });
+      }
+    }
     else if (node.player.hasAttribute("src")) {
       node.player.removeAttribute("src");
       node.player.load();
     }
     node.audioSource = source;
+    node.audioId = audio?.id;
   }
   const voiceStatus = audio?.error || (audio && voiceLabels.get(audio.state)) || "";
   node.player.hidden = !source;

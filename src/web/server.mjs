@@ -20,6 +20,8 @@ const uploadRoot = path.join(root, 'state', 'web', 'uploads');
 const maxUpload = 128 * 1024 * 1024;
 const cookieName = '__Host-loom-web';
 const sessionLifetime = 7 * 86400;
+const assetWindow = 15 * 60 * 1000;
+const assetRoute = /^\/api\/(attachment|audio)\/([A-Za-z0-9_-]{1,96})$/;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const smalltalkString = value => `'${value.replaceAll("'", "''")}'`;
 const smalltalkJson = value => `(STONJSON fromString: ${smalltalkString(JSON.stringify(value))})`;
@@ -197,44 +199,97 @@ function respond(response, status, value) {
   response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}).end(JSON.stringify(value));
 }
 
-export function createHandler({origin, passwordHash}, bridge = liveBridge) {
+export function createHandler({origin, publicOrigin, passwordHash}, bridge = liveBridge) {
   const expected = Buffer.from(passwordHash, 'hex');
   if (!/^[0-9a-f]{64}$/i.test(passwordHash)) throw new Error('Loom Web 登录配置无效');
   const host = new URL(origin).host;
+  const publicUrl = publicOrigin === undefined ? undefined : new URL(publicOrigin);
+  if (publicUrl && (publicUrl.protocol !== 'https:' || publicUrl.origin !== publicOrigin || publicUrl.host === host)) {
+    throw new Error('Loom Web 公网入口需要独立且完整的 HTTPS 源');
+  }
   const sessions = new Map();
+  const assetSessions = new Map();
+  const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
   let cachedState;
   let pendingState;
   let fetchedAt = 0;
 
-  function authorized(cookie = '') {
-    const token = cookie.split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))?.split('=')[1];
-    const expires = sessions.get(token);
-    if (expires > Date.now()) return token;
-    sessions.delete(token);
-    return undefined;
+  function revoke(session) {
+    sessions.delete(session.token);
+    assetSessions.delete(session.assetId);
+  }
+
+  function authorized(request, publicRequest) {
+    const token = publicRequest ? /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization)?.[1] :
+      (request.headers.cookie || '').split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))?.split('=')[1];
+    const session = sessions.get(token);
+    if (!session) return undefined;
+    if (session.expires <= Date.now()) { revoke(session); return undefined; }
+    return !!session.assetId === publicRequest ? session : undefined;
+  }
+
+  function assetSignature(assetId, expires, pathname) {
+    return crypto.createHmac('sha256', assetSecret).update(`${assetId}:${expires}:${pathname}`).digest('base64url');
+  }
+
+  // Native audio controls and download links cannot send an Authorization header.
+  // Share only a short-lived capability for the particular file, never the session token.
+  function withAssetUrls(state, session) {
+    if (!Array.isArray(state?.messages)) return state;
+    const expires = Math.min(session.expires, (Math.floor(Date.now() / assetWindow) + 2) * assetWindow);
+    function view(item, kind) {
+      if (!item?.id) return item;
+      const pathname = `/api/${kind}/${encodeURIComponent(item.id)}`;
+      const signature = assetSignature(session.assetId, expires, pathname);
+      return {...item, url: `${pathname}?media=${session.assetId}.${expires}.${signature}`};
+    }
+    return {...state, messages: state.messages.map(message => ({...message,
+      ...(Array.isArray(message.attachments) ? {attachments: message.attachments.map(item => view(item, 'attachment'))} : {}),
+      ...(message.audio ? {audio: view(message.audio, 'audio')} : {}),
+    }))};
+  }
+
+  function authorizedAsset(request, url) {
+    if (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin') return false;
+    if (request.headers.origin && request.headers.origin !== publicOrigin) return false;
+    const ticket = /^([A-Za-z0-9_-]{22})\.(\d{1,15})\.([A-Za-z0-9_-]{43})$/.exec(url.searchParams.get('media'));
+    if (!ticket) return false;
+    const [, assetId, expires, signature] = ticket;
+    const session = assetSessions.get(assetId);
+    const now = Date.now();
+    if (!session || session.expires <= now || Number(expires) <= now || Number(expires) > session.expires) return false;
+    return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(assetSignature(assetId, expires, url.pathname)));
   }
 
   async function route(request, response) {
-    if (request.headers.host !== host) throw new WebError(421, '请从 Loom 的局域网地址打开。');
-    const url = new URL(request.url, origin);
+    const publicRequest = !!publicUrl && request.headers.host === publicUrl.host;
+    if (!publicRequest && request.headers.host !== host) throw new WebError(421, '请从已配置的 Loom 网页地址打开。');
+    const requestOrigin = publicRequest ? publicOrigin : origin;
+    const url = new URL(request.url, requestOrigin);
+    if (url.origin !== requestOrigin) throw new WebError(421, '请从已配置的 Loom 网页地址打开。');
     const method = request.method;
     if (method === 'POST' && (request.headers['sec-fetch-site'] === 'cross-site' ||
-        (request.headers.origin && request.headers.origin !== origin))) throw new WebError(403, '请求来源不匹配。');
+        ((publicRequest || request.headers.origin) && request.headers.origin !== requestOrigin))) {
+      throw new WebError(403, '请求来源不匹配。');
+    }
 
     if (method === 'GET' && assets.has(url.pathname)) {
       const [name, type] = assets.get(url.pathname);
-      const content = await fs.readFile(path.join(import.meta.dirname, name));
+      let content = await fs.readFile(path.join(import.meta.dirname, name));
+      if (publicRequest && name === 'index.html') {
+        content = content.toString('utf8').replace('<html ', '<html data-public-session="true" ');
+      }
       response.writeHead(200, {'Content-Type': type}).end(content);
       return;
     }
 
     if (method === 'POST' && url.pathname === '/api/login') {
-      const ip = request.socket.remoteAddress;
+      const ip = `${requestOrigin}:${request.socket.remoteAddress}`;
       const now = Date.now();
       for (const [address, attempt] of attempts) if (attempt.until <= now) attempts.delete(address);
       const attempt = attempts.get(ip) || {count: 0, until: now + 60_000};
-      if (attempt.count >= 8) throw new WebError(429, '登录尝试过多，请稍后重试。');
+      if (attempt.count >= (publicRequest ? 24 : 8)) throw new WebError(429, '登录尝试过多，请稍后重试。');
       let value;
       try { value = JSON.parse(await bodyOf(request, 4096)); }
       catch (error) { if (error instanceof WebError) throw error; throw new WebError(400, '登录请求无效。'); }
@@ -246,20 +301,27 @@ export function createHandler({origin, passwordHash}, bridge = liveBridge) {
         throw new WebError(401, '访问密钥不正确。');
       }
       attempts.delete(ip);
-      for (const [token, expires] of sessions) if (expires <= now) sessions.delete(token);
+      for (const session of sessions.values()) if (session.expires <= now) revoke(session);
       const token = crypto.randomBytes(32).toString('base64url');
-      sessions.set(token, now + sessionLifetime * 1000);
-      response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; Max-Age=${sessionLifetime}; Secure; HttpOnly; SameSite=Strict`);
-      respond(response, 200, {ok: true});
+      const session = {token, expires: now + sessionLifetime * 1000};
+      if (publicRequest) {
+        session.assetId = crypto.randomBytes(16).toString('base64url');
+        assetSessions.set(session.assetId, session);
+      } else {
+        response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; Max-Age=${sessionLifetime}; Secure; HttpOnly; SameSite=Strict`);
+      }
+      sessions.set(token, session);
+      respond(response, 200, publicRequest ? {ok: true, token} : {ok: true});
       return;
     }
 
     if (!url.pathname.startsWith('/api/')) throw new WebError(404, '找不到这个页面。');
-    const token = authorized(request.headers.cookie);
-    if (!token) throw new WebError(401, '请先登录。');
+    const file = ['GET', 'HEAD'].includes(method) ? assetRoute.exec(url.pathname) : null;
+    const session = authorized(request, publicRequest);
+    if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     if (method === 'POST' && url.pathname === '/api/logout') {
-      sessions.delete(token);
-      response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
+      revoke(session);
+      if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && url.pathname === '/api/state') {
       if (!cachedState || Date.now() - fetchedAt > 700) {
@@ -269,16 +331,15 @@ export function createHandler({origin, passwordHash}, bridge = liveBridge) {
         }).finally(() => { pendingState = undefined; });
         await pendingState;
       }
-      respond(response, 200, cachedState);
+      respond(response, 200, publicRequest ? withAssetUrls(cachedState, session) : cachedState);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
-      const id = await stageMessage(request, origin, bridge);
+      const id = await stageMessage(request, requestOrigin, bridge);
       fetchedAt = 0;
       respond(response, 201, {id});
     } else {
-      const resource = /^\/api\/(attachment|audio)\/([A-Za-z0-9_-]{1,96})$/.exec(url.pathname);
-      if (!resource || !['GET', 'HEAD'].includes(method)) throw new WebError(404, '找不到这个内容。');
-      const audio = resource[1] === 'audio';
-      await serveFile(request, response, await (audio ? bridge.audio(resource[2]) : bridge.attachment(resource[2])), audio);
+      if (!file) throw new WebError(404, '找不到这个内容。');
+      const audio = file[1] === 'audio';
+      await serveFile(request, response, await (audio ? bridge.audio(file[2]) : bridge.attachment(file[2])), audio);
     }
   }
 
@@ -286,6 +347,7 @@ export function createHandler({origin, passwordHash}, bridge = liveBridge) {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     response.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
     response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     route(request, response).catch(error => {

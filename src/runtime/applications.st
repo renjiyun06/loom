@@ -58,6 +58,7 @@ applications class compile: 'resetAfterRuntimeRestart
  (Smalltalk globals removeKey: #LoomGtVoice ifAbsent: [ nil ]) ifNotNil: #retire.
  (Smalltalk globals removeKey: #LoomGtMail ifAbsent: [ nil ]) ifNotNil: #retire.
  (Smalltalk globals removeKey: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #retire.
+ (Smalltalk globals removeKey: #LoomWebTunnel ifAbsent: [ nil ]) ifNotNil: #retire.
  Smalltalk globals removeKey: #LoomWebProcess ifAbsent: [ ].
  (Smalltalk globals at: #LMVoice ifAbsent: [ nil ]) ifNotNil: [ :voice |
   (voice respondsTo: #retireRequests) ifTrue: [ voice retireRequests ] ].
@@ -66,6 +67,7 @@ applications class compile: 'resetAfterRuntimeRestart
  Smalltalk globals at: #LoomApplicationLoadMutex put: Mutex new.
  Smalltalk globals at: #LoomApplicationSession put: LoomRuntimeSessionId'.
 applications class compile: 'prepareShutdown
+ self stopWebTunnel.
  self stopWeb.
  (Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtMail ifAbsent: [ nil ]) ifNotNil: #close.
@@ -112,6 +114,7 @@ applications class compile: 'install
    ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LoomConversation start ] ]
   ifFalse: [ self statuses at: ''conversation'' put: (self statusFor: ''conversation-model'') ].
  self initializeWeb.
+ self initializeWebTunnel.
  self initializeMail.
  self initializeWeixin.
  self initializeScheduler.
@@ -148,6 +151,28 @@ applications class compile: 'stopWeb
  mutex critical: [
   (Smalltalk globals removeKey: #LoomWebProcess ifAbsent: [ nil ]) ifNotNil: [ :child |
    [ child isTerminated ifFalse: [ child terminate ] ] on: Error do: [ :ignored | nil ] ] ]'.
+applications class compile: 'webListenerReady
+ | process |
+ ((self statusFor: ''web'') at: ''phase'') = ''ready'' ifFalse: [ ^ false ].
+ process := Smalltalk globals at: #LoomWebProcess ifAbsent: [ nil ].
+ ^ process notNil and: [ process isTerminated not ]'.
+applications class compile: 'initializeWebTunnel
+ | config mutex tunnel |
+ config := ExperimentRoot / ''state'' / ''web'' / ''frp'' / ''frpc.toml''.
+ mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].
+ mutex critical: [
+  config isFile ifFalse: [
+   self stopWebTunnel.
+   ^ self statuses at: ''web-tunnel'' put: (Dictionary new at: ''phase'' put: ''disabled''; yourself) ].
+  tunnel := Smalltalk globals at: #LoomWebTunnel ifAbsentPut: [
+   (self attempt: ''web-tunnel'' during: [ self load: ''web-tunnel.st'' ]) ifFalse: [ ^ self ].
+   (Smalltalk globals at: #LMWebTunnel) new config: config ].
+  tunnel start ]'.
+applications class compile: 'stopWebTunnel
+ | mutex |
+ mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].
+ mutex critical: [
+  (Smalltalk globals removeKey: #LoomWebTunnel ifAbsent: [ nil ]) ifNotNil: #close ]'.
 applications class compile: 'installGitHubTrending
  self load: ''github-trending-source.st''.
  self load: ''github-trending.st'''.

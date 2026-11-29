@@ -1,0 +1,18 @@
+bindAddr = "0.0.0.0"
+bindPort = 17001
+proxyBindAddr = "127.0.0.1"
+allowPorts = [{ single = 18443 }]
+maxPortsPerClient = 1
+detailedErrorsToClient = false
+
+auth.method = "token"
+auth.tokenSource.type = "file"
+auth.tokenSource.file.path = "/etc/loom-frp/token"
+
+transport.tls.force = true
+transport.tls.certFile = "/etc/loom-frp/tls/server.pem"
+transport.tls.keyFile = "/etc/loom-frp/tls/server.key"
+transport.tls.trustedCaFile = "/etc/loom-frp/tls/ca.pem"
+
+log.to = "console"
+log.disablePrintColor = true

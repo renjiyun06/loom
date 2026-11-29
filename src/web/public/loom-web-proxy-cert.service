@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the Loom proxy's public certificate
+After=loom-web-proxy.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/loom-frp/reload-proxy-cert.sh
+TimeoutStartSec=30s

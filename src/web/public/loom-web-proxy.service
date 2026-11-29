@@ -1,0 +1,30 @@
+[Unit]
+Description=Loom public HTTPS proxy
+After=network.target loom-frps.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/sbin/nginx -t -p /var/lib/loom-web-proxy/ -c /etc/loom-web-proxy/nginx.conf
+ExecStart=/usr/sbin/nginx -p /var/lib/loom-web-proxy/ -c /etc/loom-web-proxy/nginx.conf -g 'daemon off;'
+ExecReload=/usr/sbin/nginx -t -p /var/lib/loom-web-proxy/ -c /etc/loom-web-proxy/nginx.conf
+ExecReload=/bin/kill -s HUP $MAINPID
+KillSignal=SIGQUIT
+KillMode=mixed
+TimeoutStopSec=20s
+Restart=on-failure
+RestartSec=5s
+RuntimeDirectory=loom-web-proxy
+StateDirectory=loom-web-proxy
+LogsDirectory=loom-web-proxy
+# nginx 1.18 can open its compiled-in error log before reading nginx.conf.
+BindPaths=/var/log/loom-web-proxy:/var/log/nginx
+ReadWritePaths=/var/log/nginx
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

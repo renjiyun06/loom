@@ -192,6 +192,9 @@ authorityKeyIdentifier = keyid
         certificate = 'state/web/tls/server.pem'
         privateKey = 'state/web/tls/server.key'
     }
+    if ($previous -and $previous.publicOrigin) {
+        $settings.publicOrigin = $previous.publicOrigin
+    }
     $settingsJson = ($settings | ConvertTo-Json) + "`r`n"
     if (-not [System.IO.File]::Exists($configPath) -or [System.IO.File]::ReadAllText($configPath) -cne $settingsJson) {
         $stagedConfig = Join-Path $staging 'web.local.json'

@@ -1,0 +1,22 @@
+[Unit]
+Description=Loom FRP server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=loom-frps
+Group=loom-frps
+WorkingDirectory=/opt/loom-frp/v0.72.0
+ExecStartPre=/opt/loom-frp/v0.72.0/frps verify -c /etc/loom-frp/frps.toml
+ExecStart=/opt/loom-frp/v0.72.0/frps -c /etc/loom-frp/frps.toml
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

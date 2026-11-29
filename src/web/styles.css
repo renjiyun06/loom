@@ -142,7 +142,7 @@ input:focus, textarea:focus { outline: none; }
 :root[data-visual-viewport] .entry { overflow-y: auto; overscroll-behavior: contain; }
 
 .chat { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
-.message-scroll { overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; }
+.message-scroll { overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain; overflow-anchor: none; }
 .message-scroll:focus-visible { outline-offset: -3px; }
 .history {
   display: flex;
@@ -155,6 +155,7 @@ input:focus, textarea:focus { outline: none; }
 .empty-chat { margin: auto; padding: .8rem 0; text-align: center; }
 .empty-chat h2 { margin: 0; font-size: 1.125rem; }
 .empty-chat p { margin: .25rem 0 0; color: var(--muted); }
+.load-history { align-self: center; margin-bottom: .5rem; }
 .message-list { display: grid; align-content: start; gap: .8rem; margin: 0; padding: 0; list-style: none; }
 .message { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .message[data-role="user"] { align-items: flex-end; }
@@ -240,7 +241,7 @@ input:focus, textarea:focus { outline: none; }
 .composer-actions, .tool-buttons { display: flex; align-items: center; gap: .2rem; }
 .composer-actions { flex-wrap: wrap; padding: 0 .15rem .15rem .45rem; }
 .composer-hint { margin: 0; color: var(--muted); font-size: .75rem; }
-.tool-buttons { flex: none; }
+.tool-buttons { flex: none; gap: 0; }
 .composer-icon, .send { width: 1.75rem; min-height: 1.75rem; padding: 0; }
 .composer-icon, .send { color: var(--accent); }
 .composer-icon svg, .send svg {
@@ -252,7 +253,8 @@ input:focus, textarea:focus { outline: none; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.send { margin-inline-start: auto; border-radius: .3rem; }
+.send { margin-inline-start: auto; border-radius: .3rem; background: #eee; }
+.send:hover:enabled { background: #e6e6e6; }
 .draft-files { display: flex; flex-wrap: wrap; gap: .3rem; padding: .1rem .15rem 0; }
 .file-chip {
   display: inline-flex;
@@ -298,7 +300,8 @@ input:focus, textarea:focus { outline: none; }
   .composer textarea { min-height: 2.75rem; }
   .composer-actions { padding-inline-start: .15rem; }
   .composer-hint[data-state="shortcut"] { display: none; }
-  .composer-icon, .send { width: 2.75rem; }
+  .composer-icon { width: 2.5rem; }
+  .send { width: 2.75rem; }
   .message-scroll { scrollbar-gutter: auto; }
   .history, .composer-wrap { padding-inline: max(.65rem, env(safe-area-inset-left)) max(.65rem, env(safe-area-inset-right)); }
 }

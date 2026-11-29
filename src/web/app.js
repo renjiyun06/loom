@@ -3,6 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const messageScroll = $("messageScroll");
 const messageList = $("messageList");
+const historyButton = $("loadHistory");
 const loginForm = $("loginForm");
 const loginButton = $("loginButton");
 const usernameInput = $("username");
@@ -21,6 +22,8 @@ const storageKey = "loom-web-session";
 const signInExpired = "登录已过期，请重新登录。";
 const uploadLimit = 128 * 1024 * 1024;
 const messageNodes = new Map();
+const mediaNodes = new Set();
+const mediaRefreshInterval = 10 * 60_000;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const voiceLabels = new Map(Object.entries({
   queued: "等待转录", preparing: "正在准备音频", uploading: "正在上传音频",
@@ -36,6 +39,10 @@ let sending = false;
 let poll;
 let pollTimer;
 let following = true;
+let historyBefore;
+let historyRequest;
+let historyFailed = false;
+let latestSequence;
 let files = [];
 let voice;
 let capture;
@@ -108,6 +115,11 @@ function leaveChat(message = "") {
   setPublicToken();
   session += 1;
   stopPolling();
+  historyRequest?.abort();
+  historyRequest = undefined;
+  historyBefore = undefined;
+  historyFailed = false;
+  latestSequence = undefined;
   stopCapture(true);
   startingCapture = false;
   authenticated = false;
@@ -130,6 +142,8 @@ function leaveChat(message = "") {
   showError("composerError");
   messageList.replaceChildren();
   messageNodes.clear();
+  mediaNodes.clear();
+  updateHistoryButton();
   following = true;
   $("jumpButton").hidden = true;
   renderDraftFiles();
@@ -149,20 +163,32 @@ async function refreshState() {
   poll = request;
   const timeout = window.setTimeout(() => request.abort(), 12000);
   try {
-    const state = await api("state", { signal: request.signal });
-    if (generation !== session || request !== poll) return;
-    if (!state || !Array.isArray(state.messages)) {
-      throw new Error("Loom 返回了无法读取的会话状态。");
+    const state = await readMessagePage("state", request.signal);
+    const missing = [];
+    let before = state.nextBefore;
+    // A backgrounded tab may miss more than one page of incoming messages.
+    while (latestSequence !== undefined && before > latestSequence + 1) {
+      const page = await readMessagePage(`history?before=${before}`, request.signal);
+      missing.push(page.messages);
+      before = page.nextBefore;
     }
+    if (generation !== session || request !== poll) return;
     const opening = !authenticated;
+    if (opening) historyBefore = state.nextBefore;
     authenticated = true;
     busy = Boolean(state.busy);
     offline = false;
     $("shell").hidden = false;
     $("entry").hidden = true;
-    renderMessages(state.messages);
+    for (const messages of missing.reverse()) renderMessagePage(messages);
+    renderMessagePage(state.messages);
+    latestSequence = state.messages.at(-1)?.sequence;
+    updateHistoryButton();
+    if (following) scrollToLatest();
+    else updateFollowing();
     updateComposer();
     if (opening) resizeComposer();
+    await refreshHistoryMedia(request);
   } catch (error) {
     if (generation !== session || request !== poll) return;
     if (error.status === 401) {
@@ -180,6 +206,50 @@ async function refreshState() {
     if (request === poll) {
       poll = undefined;
       schedulePoll();
+    }
+  }
+}
+
+async function readMessagePage(path, signal) {
+  const page = await api(path, { signal });
+  if (!Array.isArray(page?.messages)) throw new Error("Loom 返回了无法读取的消息记录。");
+  return page;
+}
+
+function updateHistoryButton() {
+  historyButton.hidden = historyBefore == null;
+  historyButton.disabled = Boolean(historyRequest);
+  setText(historyButton, historyRequest ? "正在加载…" : historyFailed ? "重试加载更早的消息" : "加载更早的消息");
+}
+
+async function loadOlderMessages() {
+  if (!authenticated || historyBefore == null || historyRequest) return;
+  const request = new AbortController();
+  historyRequest = request;
+  const before = historyBefore;
+  const timeout = window.setTimeout(() => request.abort(), 12000);
+  historyFailed = false;
+  updateHistoryButton();
+  try {
+    const page = await readMessagePage(`history?before=${before}`, request.signal);
+    if (request !== historyRequest) return;
+    const anchor = messageList.firstElementChild;
+    const anchorTop = anchor?.getBoundingClientRect().top;
+    renderMessagePage(page.messages);
+    historyBefore = page.nextBefore;
+    updateHistoryButton();
+    // Keep the former first row at the same position as history is prepended.
+    if (anchor) messageScroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+    updateFollowing();
+  } catch (error) {
+    if (request !== historyRequest) return;
+    if (error.status === 401) leaveChat(signInExpired);
+    else historyFailed = true;
+  } finally {
+    window.clearTimeout(timeout);
+    if (request === historyRequest) {
+      historyRequest = undefined;
+      updateHistoryButton();
     }
   }
 }
@@ -376,6 +446,12 @@ function updateMessage(node, data) {
     node.attachmentSignature = attachmentSignature;
   }
   const audio = data.audio;
+  if (publicSession && (audio?.url || attachments.some((file) => file.url))) {
+    mediaNodes.add(node);
+    node.refreshMediaAt = Date.now() + mediaRefreshInterval;
+  } else {
+    mediaNodes.delete(node);
+  }
   const source = audio?.id && audio.playable !== false ? audio.url || `/api/audio/${encodeURIComponent(audio.id)}` : "";
   const replacesAudio = node.audioId !== audio?.id;
   // A refreshed public download link must not interrupt audio already playing.
@@ -404,31 +480,57 @@ function updateMessage(node, data) {
   node.pending.hidden = !data.pending;
 }
 
-function renderMessages(messages) {
-  $("emptyChat").hidden = messages.length > 0;
-  const seen = new Set();
-  let previous;
+function removeMessage(row) {
+  mediaNodes.delete(messageNodes.get(row.dataset.id));
+  messageNodes.delete(row.dataset.id);
+  const next = row.nextElementSibling;
+  row.remove();
+  return next;
+}
+
+function renderMessagePage(messages) {
+  if (!messages.length) return;
+  const first = messages[0];
+  let current = messageNodes.get(first.id)?.row ?? null;
+  if (!current && first.sequence <= Number(messageList.lastElementChild?.dataset.sequence)) {
+    current = Array.from(messageList.children).find((row) => Number(row.dataset.sequence) >= first.sequence) ?? null;
+  }
   for (const message of messages) {
-    if (!message.id || seen.has(message.id)) continue;
-    seen.add(message.id);
+    while (current && Number(current.dataset.sequence) < message.sequence) current = removeMessage(current);
     let node = messageNodes.get(message.id);
     if (!node) {
       node = newMessage();
+      node.row.dataset.id = message.id;
+      node.row.dataset.sequence = message.sequence;
       messageNodes.set(message.id, node);
     }
     updateMessage(node, message);
-    const expected = previous ? previous.nextElementSibling : messageList.firstElementChild;
-    if (expected !== node.row) messageList.insertBefore(node.row, expected);
-    previous = node.row;
+    if (current === node.row) current = current.nextElementSibling;
+    else messageList.insertBefore(node.row, current);
   }
-  for (const [id, node] of messageNodes) {
-    if (!seen.has(id)) {
-      node.row.remove();
-      messageNodes.delete(id);
+  while (current && Number(current.dataset.sequence) <= messages.at(-1).sequence) current = removeMessage(current);
+  $("emptyChat").hidden = true;
+}
+
+async function refreshHistoryMedia(request) {
+  // The current page is refreshed by polling. Older public links also expire.
+  if (document.hidden) return;
+  const now = Date.now();
+  for (const node of mediaNodes) {
+    if (node.refreshMediaAt > now) continue;
+    try {
+      const before = Number(node.row.dataset.sequence) + 1;
+      const page = await readMessagePage(`history?before=${before}`, request.signal);
+      if (request !== poll) return;
+      for (const message of page.messages) {
+        const existing = messageNodes.get(message.id);
+        if (existing) updateMessage(existing, message);
+      }
+    } catch {
+      node.refreshMediaAt = now + 30_000;
     }
+    break;
   }
-  if (following) scrollToLatest();
-  else updateFollowing();
 }
 
 function updateComposer() {
@@ -698,11 +800,15 @@ $("removeRecording").addEventListener("click", () => {
   recordButton.focus();
 });
 $("retryButton").addEventListener("click", refreshState);
+historyButton.addEventListener("click", loadOlderMessages);
 $("jumpButton").addEventListener("click", () => {
   scrollToLatest();
   messageScroll.focus({ preventScroll: true });
 });
-messageScroll.addEventListener("scroll", updateFollowing, { passive: true });
+messageScroll.addEventListener("scroll", () => {
+  updateFollowing();
+  if (!following && !historyFailed && messageScroll.scrollTop < 96) loadOlderMessages();
+}, { passive: true });
 new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageScroll);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && authenticated) refreshState();

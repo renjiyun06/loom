@@ -30,6 +30,7 @@ const scrypt = promisify(crypto.scrypt);
 const nameDigest = name => crypto.createHash('sha256').update(name).digest();
 const assetWindow = 15 * 60 * 1000;
 const assetRoute = /^\/api\/(attachment|audio)\/([A-Za-z0-9_-]{1,96})$/;
+const historyPageSize = 30;
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const smalltalkString = value => `'${value.replaceAll("'", "''")}'`;
 const smalltalkJson = value => `(STONJSON fromString: ${smalltalkString(JSON.stringify(value))})`;
@@ -89,7 +90,8 @@ async function reapResult(file) {
 }
 
 const liveBridge = {
-  state: () => gt('LMWebConversation stateWithLimit: 100'),
+  state: () => gt(`LMWebConversation stateWithLimit: ${historyPageSize}`),
+  history: before => gt(`LMWebConversation pageWithLimit: ${historyPageSize} before: ${before}`),
   submit: (text, files) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)}`, 30_000),
   submitAudio: (file, text) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)}`, 90_000),
   attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
@@ -343,6 +345,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         await pendingState;
       }
       respond(response, 200, publicRequest ? withAssetUrls(cachedState, session) : cachedState);
+    } else if (method === 'GET' && url.pathname === '/api/history') {
+      const cursor = url.searchParams.get('before');
+      const before = Number(cursor);
+      if (!/^[1-9][0-9]*$/.test(cursor) || !Number.isSafeInteger(before)) {
+        throw new WebError(400, '历史消息位置无效。');
+      }
+      const page = await bridge.history(before);
+      respond(response, 200, publicRequest ? withAssetUrls(page, session) : page);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
       const id = await stageMessage(request, requestOrigin, bridge);
       fetchedAt = 0;

@@ -33,8 +33,12 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   await fs.writeFile(file, '0123456789');
 
   const state = {messages: [{id: 'msg', audio: {id: 'recording'}, attachments: [{id: 'contract'}]}], activities: []};
+  const page = {messages: [{id: 'old', sequence: 3, audio: {id: 'recording'}, attachments: [{id: 'contract'}]}],
+    nextBefore: null};
+  const historyCalls = [];
   const bridge = {
     state: () => state,
+    history: before => { historyCalls.push(before); return page; },
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: () => null,
   };
@@ -102,6 +106,23 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.ok(!message.audio.url.includes(token));
   const lanState = await request(lan, '/api/state', {headers: {Cookie}});
   assert.deepEqual(JSON.parse(lanState.body), state);
+
+  assert.equal((await request(publicOrigin, '/api/history?before=4', {headers: {Cookie}})).status, 401);
+  assert.equal((await request(lan, '/api/history?before=4', {headers: {Authorization}})).status, 401);
+  for (const query of ['', '?before=0', '?before=1.5', '?before=9007199254740992']) {
+    assert.equal((await request(publicOrigin, `/api/history${query}`, {headers: {Authorization}})).status, 400);
+  }
+  const publicHistory = await request(publicOrigin, '/api/history?before=4', {headers: {Authorization}});
+  assert.equal(publicHistory.status, 200);
+  const {messages: [oldMessage], nextBefore} = JSON.parse(publicHistory.body);
+  assert.equal(nextBefore, null);
+  assert.equal(oldMessage.sequence, 3);
+  assert.match(oldMessage.attachments[0].url, /^\/api\/attachment\/contract\?media=/);
+  assert.equal((await request(publicOrigin, oldMessage.audio.url)).status, 200);
+  const lanHistory = await request(lan, '/api/history?before=4', {headers: {Cookie}});
+  assert.equal(lanHistory.status, 200);
+  assert.deepEqual(JSON.parse(lanHistory.body), page);
+  assert.deepEqual(historyCalls, [4, 4]);
 
   const range = await request(publicOrigin, message.audio.url, {headers: {Range: 'bytes=2-4'}});
   assert.equal(range.status, 206);

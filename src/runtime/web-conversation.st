@@ -7,29 +7,54 @@ web class compile: 'store
  self conversation waitForStorage.
  ^ Smalltalk globals at: #LoomConversationStore'.
 web class compile: 'recordsWithLimit: limit
+ ^ self recordsWithLimit: limit before: nil'.
+web class compile: 'recordsWithLimit: limit before: before
+ | selection parameters |
+ before
+  ifNil: [
+   selection := ''SELECT id, sequence, data FROM messages ORDER BY sequence DESC LIMIT ?''.
+   parameters := { limit } ]
+  ifNotNil: [
+   selection := ''SELECT id, sequence, data FROM messages WHERE sequence < ? ORDER BY sequence DESC LIMIT ?''.
+   parameters := { before. limit } ].
  ^ self store database: [ :db |
   (db execute: ''SELECT json_object(
-    ''''message'''', json(m.data), ''''reply'''', json(r.data),
+    ''''sequence'''', m.sequence, ''''message'''', json(m.data), ''''reply'''', json(r.data),
     ''''attachments'''', json((SELECT json_group_array(json(attachment)) FROM (
      SELECT json_object(''''id'''',a.id,''''name'''',json_extract(a.data,''''$.name'''')) AS attachment
      FROM json_each(m.data,''''$.attachmentIds'''') AS ids
      JOIN attachments a ON a.id=ids.value AND a.message_id=m.id ORDER BY ids.key))))
-   FROM (SELECT id, sequence, data FROM messages ORDER BY sequence DESC LIMIT ?) AS m
-   LEFT JOIN replies r ON r.id=m.id ORDER BY m.sequence'' values: { limit })
+   FROM ('', selection, '') AS m
+   LEFT JOIN replies r ON r.id=m.id ORDER BY m.sequence'' values: parameters)
    collect: [ :row | STONJSON fromString: row ] ]'.
 web class compile: 'stateWithLimit: limit
- | conversation current rows jobs messages busy count |
+ | conversation page |
+ page := self pageWithLimit: limit before: nil.
  conversation := self conversation.
+ ^ page at: ''activities'' put: (Array new: 0);
+  at: ''busy'' put: (conversation isProcessing or: [ conversation nextInput notNil ]); yourself'.
+web class compile: 'pageWithLimit: limit before: before
+ | rows count nextBefore |
  count := limit isInteger ifTrue: [ (limit max: 1) min: 200 ] ifFalse: [ 50 ].
- rows := self recordsWithLimit: count.
+ rows := self recordsWithLimit: count + 1 before: before.
+ rows size > count ifTrue: [
+  rows := rows allButFirst.
+  nextBefore := rows first at: ''sequence'' ].
+ ^ Dictionary new at: ''messages'' put: (self messagesFromRecords: rows);
+  at: ''nextBefore'' put: nextBefore; yourself'.
+web class compile: 'messagesFromRecords: rows
+ | conversation current jobs messages |
+ conversation := self conversation.
  current := conversation instVarNamed: #currentId.
  messages := OrderedCollection new.
- rows do: [ :row | | message id user reply audioId attachments showPending |
+ rows do: [ :row | | message id sequence user reply audioId attachments showPending |
   message := row at: ''message''.
   id := message at: ''id''.
+  sequence := row at: ''sequence''.
   reply := row at: ''reply''.
   attachments := (row at: ''attachments'') ifEmpty: [ Array new: 0 ].
   user := Dictionary new at: ''id'' put: id, ''-user''; at: ''role'' put: ''user'';
+   at: ''sequence'' put: sequence;
    at: ''text'' put: (message at: ''text'' ifAbsent: [ '''' ]);
    at: ''at'' put: (message at: ''createdAt'' ifAbsent: [ nil ]);
    at: ''attachments'' put: attachments; yourself.
@@ -45,16 +70,16 @@ web class compile: 'stateWithLimit: limit
    ifNil: [
     showPending ifTrue: [
      messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
+      at: ''sequence'' put: sequence;
       at: ''text'' put: '''';
       at: ''at'' put: nil; at: ''pending'' put: true; yourself) ] ]
    ifNotNil: [
     messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
+     at: ''sequence'' put: sequence;
      at: ''text'' put: (reply at: ''text'' ifAbsent: [ '''' ]);
      at: ''at'' put: (reply at: ''completedAt'' ifAbsent: [ nil ]);
      at: ''ok'' put: (reply at: ''ok'' ifAbsent: [ true ]); yourself) ] ].
- busy := conversation isProcessing or: [ conversation nextInput notNil ].
- ^ Dictionary new at: ''messages'' put: messages asArray copy;
-  at: ''activities'' put: (Array new: 0); at: ''busy'' put: busy; yourself'.
+ ^ messages asArray'.
 web class compile: 'addAudio: job id: id correction: correction awaitingReply: awaiting to: entry
  | state reason transcript original caption audio |
  state := job ifNil: [ ''missing'' ] ifNotNil: [ job at: ''state'' ].

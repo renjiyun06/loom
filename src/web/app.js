@@ -8,6 +8,7 @@ const composer = $("composer");
 const messageInput = $("messageInput");
 const sendButton = $("sendButton");
 const recordButton = $("recordButton");
+const composerHint = $("composerHint");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const publicSession = document.documentElement.dataset.publicSession === "true";
@@ -539,9 +540,17 @@ function updateComposer() {
   const hasDraft = messageInput.value.trim() || files.length || voice;
   const locked = sending || signingOut;
   sendButton.disabled = !authenticated || !hasDraft || busy || locked || Boolean(capture) || startingCapture;
-  setText(sendButton.firstChild, sending ? "发送中… " : "发送 ");
+  setText(sendButton, sending ? "发送中…" : "发送");
+  recordButton.hidden = Boolean(capture);
   recordButton.disabled = locked || Boolean(capture) || startingCapture || Boolean(voice);
-  setText(recordButton, startingCapture ? "等待麦克风…" : canRecord ? "录音" : "语音文件");
+  const recordLabel = startingCapture ? "等待麦克风…" : canRecord ? "开始录音" : "选择语音文件";
+  if (recordButton.title !== recordLabel) {
+    recordButton.setAttribute("aria-label", recordLabel);
+    recordButton.title = recordLabel;
+  }
+  const waiting = startingCapture && !capture;
+  composerHint.dataset.state = waiting ? "microphone" : "shortcut";
+  setText(composerHint, waiting ? "等待麦克风…" : "Enter 发送 · Shift Enter 换行");
   $("attachButton").disabled = locked;
   $("removeRecording").disabled = locked;
   messageInput.readOnly = locked;

@@ -217,7 +217,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
 .composer textarea {
   display: block;
   width: 100%;
-  min-height: 2.75rem;
+  min-height: 3.875rem;
   max-height: min(24vh, 10rem);
   padding: .35rem .45rem 0;
   resize: none;
@@ -231,9 +231,20 @@ a { color: var(--accent); text-underline-offset: .15em; }
 .composer textarea::placeholder { color: var(--muted); }
 .composer textarea:focus-visible { outline-offset: -2px; }
 .composer-actions, .tool-buttons { display: flex; align-items: center; gap: .2rem; }
-.composer-actions { justify-content: space-between; }
-.plus { font-size: 1.05rem; }
-.send { padding-inline: .65rem; }
+.composer-actions { padding: 0 .15rem .15rem .45rem; }
+.composer-hint { margin: 0; color: var(--muted); font-size: .75rem; }
+.tool-buttons { margin-inline-start: auto; flex: none; }
+.composer-icon { width: 1.75rem; min-height: 1.75rem; padding: 0; color: var(--accent); }
+.composer-icon svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.send { min-width: 3.125rem; min-height: 1.75rem; padding: 0 .55rem; border-radius: .3rem; }
 .draft-files { display: flex; flex-wrap: wrap; gap: .3rem; padding: .1rem .15rem 0; }
 .file-chip {
   display: inline-flex;
@@ -249,7 +260,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
 }
 .file-chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-chip .quiet { padding-inline: .45rem; }
-.recording, .voice-draft {
+.voice-draft {
   display: flex;
   align-items: center;
   gap: .3rem;
@@ -260,8 +271,15 @@ a { color: var(--accent); text-underline-offset: .15em; }
   color: var(--muted);
   font-size: .875rem;
 }
-.recording-info { display: flex; align-items: center; gap: .45rem; margin-inline-end: auto; white-space: nowrap; }
-.recording-dot { width: .5rem; height: .5rem; margin-inline-start: .15rem; border-radius: 50%; background: var(--accent); }
+.recording {
+  display: flex;
+  align-items: center;
+  gap: .15rem;
+  border: 1px solid var(--line);
+  border-radius: .3rem;
+}
+.recording-info { display: flex; align-items: center; gap: .3rem; color: var(--muted); font-size: .75rem; white-space: nowrap; }
+.recording-dot { width: .375rem; height: .375rem; border-radius: 50%; background: var(--accent); }
 .recording-time { font-variant-numeric: tabular-nums; }
 .voice-draft span { flex: 0 0 auto; }
 .voice-draft audio { flex: 1 1 auto; min-width: 0; }
@@ -286,6 +304,9 @@ a { color: var(--accent); text-underline-offset: .15em; }
 @media (max-width: 52rem) {
   .primary, .quiet { min-height: 2.75rem; }
   .entry input { min-height: 2.75rem; }
+  .composer textarea { min-height: 2.75rem; }
+  .composer-hint[data-state="shortcut"] { display: none; }
+  .composer-icon { width: 2.75rem; }
   .topbar { padding-inline: max(.5rem, env(safe-area-inset-left)) max(.5rem, env(safe-area-inset-right)); }
   .top-actions, .identity { gap: .35rem; }
   .identity h1 { padding-inline-start: .35rem; }

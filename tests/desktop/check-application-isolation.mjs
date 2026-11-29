@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {spawn,execFileSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
 import {root} from '../../src/tools/paths.mjs';
 import {evaluate} from '../../src/tools/runtime-client.mjs';
 import {CheckpointStorage} from '../../src/tools/checkpoint-storage.mjs';
@@ -237,10 +238,28 @@ try {
     'native-voice-recovery', 60000);
   assert.equal(audio, 'GT voice recovery passed');
   const sessionConversation = "(LoomSessionConversations between: #main and: #'isolation-check')";
+  const legacyConversation = "(LoomSessionConversations between: #main and: #'legacy-history-fixture')";
+  const legacyMessages = [
+    {sequence: 1, sender: 'main', text: 'Legacy question', replyTo: null, sentAt: '2026-11-01T09:00:00Z'},
+    {sequence: 2, sender: 'legacy-history-fixture', text: 'Legacy answer', replyTo: 1, sentAt: '2026-11-01T09:01:00Z'},
+  ];
+  const seedLegacyHistory = `${legacyConversation} instVarNamed: #history put:
+    (STONJSON fromString: '${JSON.stringify(legacyMessages)}') asOrderedCollection.`;
+  const messageFields = ({sequence, sender, text, replyTo, sentAt}) => [sequence, sender, text, replyTo, sentAt];
+  const storedConversationHistory = (first, second) => {
+    const database = new DatabaseSync(path.join(fixture, 'state', 'sessions', 'sessions.sqlite'), {readOnly: true});
+    try {
+      return database.prepare(`SELECT sequence, data FROM session_messages
+        WHERE first_session_id=? AND second_session_id=? ORDER BY sequence`).all(first, second)
+        .map(row => messageFields({...JSON.parse(row.data), sequence: row.sequence}));
+    } finally {
+      database.close();
+    }
+  };
   const rememberedText = `Remember detail ${randomUUID()}`;
   const firstInternalReply = `Remembered ${rememberedText}`;
-  const conversationHistory = async label => {
-    const messages = await gt(`${sessionConversation} messages collect: [ :entry |
+  const conversationHistory = async (label, conversation = sessionConversation) => {
+    const messages = await gt(`${conversation} messages collect: [ :entry |
      { entry at: 'sequence'. entry at: 'sender'. entry at: 'text'. entry at: 'replyTo'.
       (entry at: 'sentAt') ifNotNil: [ :sentAt | sentAt asString ] } ]`, label);
     for (const entry of messages) assert.ok(typeof entry[4] === 'string' && entry[4].length > 0);
@@ -332,6 +351,13 @@ try {
       [1, 'main', rememberedText, null],
       [2, 'isolation-check', firstInternalReply, 1],
     ]);
+    assert.deepEqual(storedConversationHistory('isolation-check', 'main'), savedConversationHistory);
+    await gt(`| reply |
+     reply := ${sessionConversation} messages last.
+     reply removeKey: 'sequence'.
+     LoomNativeCodexHost registry appendSessionMessage: reply between: 'isolation-check' and: 'main'.
+     true`, 'retry-persisted-internal-reply');
+    assert.deepEqual(storedConversationHistory('isolation-check', 'main'), savedConversationHistory);
     for (const [scenario,expected] of [
       ['direct',null], ['self',['one-answered','two-answered']], ['A',['A',['B',['C','rollback-followup-answered']]]],
       ['inspect','inner-answered'],
@@ -637,6 +663,9 @@ try {
 
   const migrationReceipt = path.join(fixture, 'state/sessions/codex-home-migrated.json');
   fs.writeFileSync(migrationReceipt, '{"threads":1}');
+  await waitForApplication('session-conversations', 'ready');
+  await gt(`LoomSessions register: 'legacy-history-fixture'. ${seedLegacyHistory} true`, 'save-legacy-image-conversation');
+  assert.deepEqual(storedConversationHistory('legacy-history-fixture', 'main'), []);
   // Simulate a checkpoint with both of the retired desktop tabs open.
   const retiredViews = `#(
    (LMSessionManagerUI LoomSessionManagerWindow '会话管理' loomSessionsActionFor: loomSessionManagerEntry)
@@ -666,6 +695,7 @@ try {
   // Reload the conversation source without changing the voice source.
   fs.appendFileSync(path.join(fixture, 'src/runtime/conversation.st'),
     ".\nLMConversation compile: 'restartFixtureMarker ^ true'.\n");
+  fs.appendFileSync(path.join(fixture, 'src/runtime/session-conversations.st'), '\n"Reload the legacy conversation migration."\n');
   await start(core.pid);
   assert.deepEqual(read(migrationReceipt), {threads: 1});
   assert.deepEqual(await gt('{ LoomIPC fullName. LMCodexClient package name asString }', 'restored-runtime-bindings'),
@@ -674,6 +704,14 @@ try {
   await waitForApplication('voice', 'ready');
   await waitForApplication('scheduler', 'ready');
   await waitForApplication('projects', 'ready');
+  await waitForApplication('session-conversations', 'ready');
+  const expectedLegacyHistory = legacyMessages.map(messageFields);
+  assert.equal(await gt(`(${legacyConversation} instVarNamed: #history) isNil`, 'legacy-image-history-cleared'), true);
+  assert.deepEqual(await conversationHistory('legacy-history-after-restart', legacyConversation), expectedLegacyHistory);
+  assert.deepEqual(storedConversationHistory('legacy-history-fixture', 'main'), expectedLegacyHistory);
+  assert.equal(await gt(`${seedLegacyHistory} LoomSessionConversations migrateHistories.
+   (${legacyConversation} instVarNamed: #history) isNil`, 'retry-legacy-image-conversation-migration'), true);
+  assert.deepEqual(storedConversationHistory('legacy-history-fixture', 'main'), expectedLegacyHistory);
   assert.deepEqual(await gt(inspectProjects, 'project-registry-after-image-restart'), expectedProjects);
   assert.equal(await gt('LoomScheduler isRunning and: [ LoomScheduler tasks isEmpty ]', 'restored-empty-scheduler'), true);
   assert.equal(await gt('LMConversation includesSelector: #restartFixtureMarker', 'conversation-source-after-restart'), true);
@@ -730,13 +768,14 @@ try {
     const resumed = await submitModel("(LoomSessions session: 'isolation-check') ask: '会话续接'", 'resumed-model-call');
     assert.deepEqual(await resumed(), {ok: true, value: '会话续接 回执'});
     assert.equal((await gt("LoomSessions show: 'isolation-check'", 'resumed-binding')).threadId, thread);
-    await waitForApplication('session-conversations', 'ready');
     assert.deepEqual(await conversationHistory('internal-history-after-restart'), savedConversationHistory);
+    assert.deepEqual(storedConversationHistory('isolation-check', 'main'), savedConversationHistory);
     const followupText = 'Recall the previous reply.';
     const secondInternalReply = `Earlier reply: ${firstInternalReply}`;
     const secondSend = await submitModel(`${sessionConversation} send: '${followupText}' from: #main`, 'followup-internal-message');
     assert.deepEqual(await secondSend(), {ok: true, value: secondInternalReply});
     const continuedHistory = await conversationHistory('internal-history-after-followup');
+    assert.deepEqual(storedConversationHistory('isolation-check', 'main'), continuedHistory);
     assert.deepEqual(continuedHistory.slice(0, 2), savedConversationHistory);
     assert.deepEqual(continuedHistory.slice(2).map(entry => entry.slice(0, 4)), [
       [3, 'main', followupText, null],

@@ -1,18 +1,26 @@
-"Conversations between named Loom sessions, retained in the image."
+"Conversations between named Loom sessions, with histories in the session database."
 | conversation registry |
 conversation := (Object << #LMSessionConversation
  slots: #(firstSessionId secondSessionId history historyLock sendLock);
  package: 'Loom-Application') install.
-conversation comment: 'A conversation keeps the messages between two stable Loom session IDs in order. Each entry has a sequence, sender ID, original text, optional reply-to sequence and UTC sent time. The conversation belongs to the two Loom sessions and survives changes of their underlying Codex threads.'.
+conversation comment: 'A conversation reads the messages between two stable Loom session IDs from the session database. Each entry has a sequence, sender ID, original text, optional reply-to sequence and UTC sent time. The legacy history slots hold messages from an older image until their database import commits.'.
 conversation compile: 'initializeFirst: firstId second: secondId
  firstSessionId := firstId copy.
  secondSessionId := secondId copy.
- history := OrderedCollection new.
- historyLock := Mutex new.
  sendLock := Mutex new.
  ^ self'.
+conversation compile: 'store
+ ^ (Smalltalk globals at: #LoomNativeCodexHost) registry'.
+conversation compile: 'migrateHistory
+ history ifNil: [ ^ self ].
+ historyLock ifNil: [ historyLock := Mutex new ].
+ historyLock critical: [
+  history ifNotNil: [
+   self store importSessionMessages: history between: firstSessionId and: secondSessionId.
+   history := nil ] ]'.
 conversation compile: 'messages
- ^ historyLock critical: [ (history collect: [ :each | self snapshotOf: each ]) asArray ]'.
+ self migrateHistory.
+ ^ self store sessionMessagesBetween: firstSessionId and: secondSessionId'.
 conversation compile: 'snapshotOf: entry
  | snapshot |
  snapshot := Dictionary new.
@@ -20,12 +28,11 @@ conversation compile: 'snapshotOf: entry
   snapshot at: key put: (value isString ifTrue: [ value copy ] ifFalse: [ value ]) ].
  ^ snapshot'.
 conversation compile: 'append: text from: sender replyingTo: sequence
- ^ historyLock critical: [ | entry |
-  entry := Dictionary new at: ''sequence'' put: history size + 1;
-   at: ''sender'' put: sender copy; at: ''text'' put: text copy;
-   at: ''replyTo'' put: sequence; at: ''sentAt'' put: DateAndTime now asUTC asString; yourself.
-  history add: entry.
-  entry ]'.
+ | entry |
+ self migrateHistory.
+ entry := Dictionary new at: ''sender'' put: sender copy; at: ''text'' put: text copy;
+  at: ''replyTo'' put: sequence; at: ''sentAt'' put: DateAndTime now asUTC asString; yourself.
+ ^ self store appendSessionMessage: entry between: firstSessionId and: secondSessionId'.
 conversation compile: 'send: text from: identifier
  "Send from an independent GT process. Keep an outgoing entry even if delivery fails."
  | sender receiver client |
@@ -40,11 +47,10 @@ conversation compile: 'send: text from: identifier
   reply := [
    self deliver: (self snapshotOf: outgoing) to: client
   ] on: Error do: [ :error |
-   historyLock critical: [ outgoing at: ''error'' put: error messageText ].
+   self store recordSessionMessageError: error messageText at: (outgoing at: ''sequence'')
+    between: firstSessionId and: secondSessionId.
    error pass ].
-  self append: reply from: receiver replyingTo: (outgoing at: ''sequence'').
-  LMExecution checkpoint.
-  reply ]'.
+  (self append: reply from: receiver replyingTo: (outgoing at: ''sequence'')) at: ''text'' ]'.
 conversation compile: 'deliver: entry to: client
  "For replyToSessionMessage:usingConversation:, the first argument is the incoming message Dictionary. Read its sender and text. The second argument is the live Loom conversation. Read its messages to recover relevant earlier messages and replies, even on a new Codex thread. Reply to this incoming message in the conversation and return the reply text as a nonempty Smalltalk String through loomReturn. The caller will save and deliver your reply."
  | reply |
@@ -58,6 +64,8 @@ registry compile: 'initialize
  super initialize.
  conversations := Dictionary new.
  mutex := Mutex new'.
+registry compile: 'migrateHistories
+ (mutex critical: [ conversations values asArray ]) do: #migrateHistory'.
 registry compile: 'between: first and: second
  | firstId secondId key |
  firstId := LoomSessions normalizedId: first.
@@ -67,5 +75,5 @@ registry compile: 'between: first and: second
  ^ mutex critical: [ conversations at: key ifAbsentPut: [
   LMSessionConversation new initializeFirst: key first second: key second ] ]'.
 
-Smalltalk globals at: #LoomSessionConversations ifAbsentPut: [ registry new ].
+(Smalltalk globals at: #LoomSessionConversations ifAbsentPut: [ registry new ]) migrateHistories.
 'Loom session conversations installed'

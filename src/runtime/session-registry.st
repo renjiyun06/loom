@@ -36,7 +36,7 @@ create ifTrue: [
    ''PRAGMA user_version=1'') do: [ :sql | db execute: sql ].
  db execute: ''INSERT INTO meta VALUES (?,?)'' values: {''installation_id''. UUID new asString} ].
 version := (db execute: ''PRAGMA user_version'') first asNumber.
-(#(1 2 3 4 5 6 7 8 9 10) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
+(#(1 2 3 4 5 6 7 8 9 10 11) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
 version < 2 ifTrue: [
  db execute: ''CREATE TABLE calls(request_id TEXT PRIMARY KEY,state TEXT NOT NULL,request_json TEXT NOT NULL,result_json TEXT)'' ].
 version < 3 ifTrue: [
@@ -73,7 +73,12 @@ version < 9 ifTrue: [
 version < 10 ifTrue: [
  ((db execute: ''SELECT name FROM pragma_table_info(''''loom_sessions'''')'') includes: ''description'') ifFalse: [
   db execute: ''ALTER TABLE loom_sessions ADD COLUMN description TEXT'' ].
- db execute: ''PRAGMA user_version=10'' ]'.
+ db execute: ''PRAGMA user_version=10'' ].
+version < 11 ifTrue: [
+ db execute: ''CREATE TABLE IF NOT EXISTS session_messages(
+  first_session_id TEXT NOT NULL, second_session_id TEXT NOT NULL, sequence INTEGER NOT NULL, data TEXT NOT NULL,
+  PRIMARY KEY(first_session_id,second_session_id,sequence))''.
+ db execute: ''PRAGMA user_version=11'' ]'.
 registry compile: 'upgradeActivityTracking
  self database: [ :db |
   db transaction: [ self upgrade: db create: false ].
@@ -151,6 +156,44 @@ registry compile: 'describe: id as: description
  ^ self database: [ :db | db transaction: [
   db execute: ''UPDATE loom_sessions SET description=? WHERE id=?'' values: { text. id }.
   (self session: id on: db) ifNil: [ self error: ''找不到 Loom 会话：'', id ] ] ]'.
+registry compile: 'sessionMessagesBetween: first and: second
+ ^ self database: [ :db |
+  (db execute: ''SELECT data FROM session_messages WHERE first_session_id=? AND second_session_id=? ORDER BY sequence''
+   values: { first. second }) collect: [ :json | STONJSON fromString: json ] ]'.
+registry compile: 'insertSessionMessage: entry between: first and: second on: db
+ db execute: ''INSERT INTO session_messages(first_session_id,second_session_id,sequence,data) VALUES (?,?,?,?)''
+  values: { first. second. entry at: ''sequence''. STONJSON toString: entry }.
+ ^ entry'.
+registry compile: 'appendSessionMessage: entry between: first and: second
+ ^ self database: [ :db | db transaction: [
+  | replyTo previous |
+  replyTo := entry at: ''replyTo'' ifAbsent: [ nil ].
+  previous := replyTo ifNotNil: [
+   self record: ''SELECT data FROM session_messages WHERE first_session_id=? AND second_session_id=?
+    AND json_extract(data,''''$.replyTo'''')=CAST(? AS INTEGER) ORDER BY sequence LIMIT 1''
+    values: { first. second. replyTo } on: db ].
+  previous ifNil: [ | next |
+   next := (self one: ''SELECT COALESCE(MAX(sequence),0)+1 FROM session_messages
+    WHERE first_session_id=? AND second_session_id=?'' values: { first. second } on: db) asInteger.
+   self insertSessionMessage: (entry copy at: ''sequence'' put: next; yourself)
+    between: first and: second on: db ] ] ]'.
+registry compile: 'importSessionMessages: entries between: first and: second
+ ^ self database: [ :db | db transaction: [
+  entries do: [ :entry | | sequence previous |
+   sequence := entry at: ''sequence''.
+   previous := self record: ''SELECT data FROM session_messages
+    WHERE first_session_id=? AND second_session_id=? AND sequence=?'' values: { first. second. sequence } on: db.
+   previous
+    ifNil: [ self insertSessionMessage: entry between: first and: second on: db ]
+    ifNotNil: [
+     (#(''sender'' ''text'' ''replyTo'' ''sentAt'') allSatisfy: [ :key |
+      (previous at: key ifAbsent: [ nil ]) = (entry at: key ifAbsent: [ nil ]) ])
+       ifFalse: [ self error: ''会话消息迁移冲突：'', first, '' / '', second, '' #'', sequence asString ] ] ] ] ]'.
+registry compile: 'recordSessionMessageError: reason at: sequence between: first and: second
+ ^ self database: [ :db |
+  db execute: ''UPDATE session_messages SET data=json_set(data,''''$.error'''',json(?))
+   WHERE first_session_id=? AND second_session_id=? AND sequence=?''
+   values: { STONJSON toString: reason. first. second. sequence } ]'.
 registry compile: 'threadSettingsAt: thread
  ^ self database: [ :db |
   self record: ''SELECT settings_json FROM thread_settings WHERE thread_id=?'' values: { thread } on: db ]'.

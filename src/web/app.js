@@ -403,7 +403,7 @@ function newMessage() {
   const content = element("div", "message-text");
   const attachments = element("ul", "message-attachments");
   attachments.setAttribute("aria-label", "附件");
-  const pending = element("p", "message-pending", "正在回复…");
+  const pending = element("p", "message-pending", "工作中");
   body.append(audio, content, attachments, pending);
   row.append(body, time);
   return { row, time, audio, player, voiceStatus, content, attachments, pending };
@@ -550,7 +550,7 @@ function updateComposer() {
     recordButton.title = recordLabel;
   }
   const waiting = startingCapture && !capture;
-  const status = offline ? "连接中断，正在重试" : waiting ? "等待麦克风…" : busy ? "处理中…" : "";
+  const status = offline ? "连接中断，正在重试" : waiting ? "等待麦克风…" : "";
   composerHint.dataset.state = status ? "status" : "shortcut";
   setText(composerHint, status || "Enter 发送 · Shift Enter 换行");
   $("attachButton").disabled = locked;

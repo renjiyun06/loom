@@ -13,6 +13,12 @@ const composer = $("composer");
 const messageInput = $("messageInput");
 const sendButton = $("sendButton");
 const recordButton = $("recordButton");
+const recordingStrip = $("recordingStrip");
+const cancelRecordingButton = $("cancelRecording");
+const toggleRecordingButton = $("toggleRecording");
+const confirmRecordingButton = $("confirmRecording");
+const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
+  Array.from({ length: 12 }, () => wave.appendChild(document.createElement("span"))));
 const composerHint = $("composerHint");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const touchLayout = window.matchMedia("(any-pointer: coarse)");
@@ -44,9 +50,7 @@ let historyRequest;
 let historyFailed = false;
 let latestSequence;
 let files = [];
-let voice;
-let capture;
-let startingCapture = false;
+let recording;
 let publicToken;
 if (publicSession) {
   try { publicToken = window.localStorage.getItem(storageKey); } catch {}
@@ -120,14 +124,12 @@ function leaveChat(message = "") {
   historyBefore = undefined;
   historyFailed = false;
   latestSequence = undefined;
-  stopCapture(true);
-  startingCapture = false;
+  clearRecording();
   authenticated = false;
   busy = false;
   offline = false;
   sending = false;
   files = [];
-  clearVoice();
   messageInput.value = "";
   $("fileInput").value = "";
   $("audioInput").value = "";
@@ -533,30 +535,40 @@ async function refreshHistoryMedia(request) {
   }
 }
 
+function canSendMessage() {
+  return authenticated && !busy && !sending && !["starting", "finishing"].includes(recording?.phase);
+}
+
+function setButtonLabel(button, label) {
+  if (button.title === label) return;
+  button.title = label;
+  button.setAttribute("aria-label", label);
+}
+
 function updateComposer() {
-  const hasDraft = messageInput.value.trim() || files.length || voice;
-  const locked = sending;
-  sendButton.disabled = !authenticated || !hasDraft || busy || locked || Boolean(capture) || startingCapture;
-  const sendLabel = sending ? "发送中…" : "发送";
-  if (sendButton.title !== sendLabel) {
-    sendButton.setAttribute("aria-label", sendLabel);
-    sendButton.title = sendLabel;
-  }
-  recordButton.hidden = Boolean(capture);
-  recordButton.disabled = locked || Boolean(capture) || startingCapture || Boolean(voice);
-  const recordLabel = startingCapture ? "等待麦克风…" : canRecord ? "开始录音" : "选择语音文件";
-  if (recordButton.title !== recordLabel) {
-    recordButton.setAttribute("aria-label", recordLabel);
-    recordButton.title = recordLabel;
-  }
-  const waiting = startingCapture && !capture;
-  const status = offline ? "连接中断，正在重试" : waiting ? "等待麦克风…" : "";
+  const phase = recording?.phase;
+  const textLocked = sending === "message";
+  const voiceLocked = phase === "starting" || phase === "finishing" || sending === "voice";
+  const paused = phase === "paused";
+  const canSend = canSendMessage();
+  sendButton.disabled = !canSend || !(messageInput.value.trim() || files.length);
+  setButtonLabel(sendButton, textLocked ? "发送中…" : "发送");
+  recordButton.hidden = Boolean(recording);
+  recordingStrip.hidden = !recording;
+  recordingStrip.setAttribute("aria-busy", String(voiceLocked));
+  setButtonLabel(recordButton, canRecord ? "开始录音" : "选择语音文件");
+  cancelRecordingButton.disabled = !recording || voiceLocked;
+  toggleRecordingButton.disabled = phase !== "recording" && !paused;
+  confirmRecordingButton.disabled = !recording || !canSend;
+  setButtonLabel(toggleRecordingButton, paused ? "继续录音" : "暂停录音");
+  $("pauseIcon").toggleAttribute("hidden", paused);
+  $("resumeIcon").toggleAttribute("hidden", !paused);
+  const status = offline ? "连接中断，正在重试" : "";
   composerHint.dataset.state = status ? "status" : "shortcut";
   setText(composerHint, status || "Enter 发送 · Shift Enter 换行");
-  $("attachButton").disabled = locked;
-  $("removeRecording").disabled = locked;
-  messageInput.readOnly = locked;
-  for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = locked;
+  $("attachButton").disabled = textLocked;
+  messageInput.readOnly = textLocked;
+  for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = textLocked;
 }
 
 function resizeComposer() {
@@ -588,63 +600,85 @@ function renderDraftFiles() {
   updateComposer();
 }
 
-function clearVoice() {
-  if (!voice) return;
-  const player = $("draftPlayer");
-  player.removeAttribute("src");
-  player.load();
-  URL.revokeObjectURL(voice.url);
-  voice = undefined;
-  $("voiceDraft").hidden = true;
-  updateComposer();
-}
-
-function setVoice(file) {
-  if (file.size >= uploadLimit) {
-    showError("composerError", "语音文件须小于 128 MB。");
-    return;
-  }
-  clearVoice();
-  voice = { file, url: URL.createObjectURL(file) };
-  $("draftPlayer").src = voice.url;
-  $("voiceDraft").hidden = false;
-  updateComposer();
-}
-
 function releaseStream(stream) {
   stream?.getTracks().forEach((track) => track.stop());
 }
 
-function resetCapture(recording) {
-  releaseStream(recording.stream);
-  window.clearInterval(recording.timer);
-  if (capture !== recording) return;
-  capture = undefined;
-  $("recording").hidden = true;
+function releaseRecordingDevices(draft) {
+  window.clearInterval(draft.meterTimer);
+  releaseStream(draft.stream);
+  if (draft.audioContext && draft.audioContext.state !== "closed") draft.audioContext.close().catch(() => {});
+  draft.stream = undefined;
+  draft.audioContext = undefined;
+}
+
+function clearRecording() {
+  const draft = recording;
+  if (!draft) return;
+  const restoreFocus = recordingStrip.contains(document.activeElement) ||
+    (draft.restoreFocus && document.activeElement === document.body);
+  recording = undefined;
+  try {
+    if (draft.recorder && draft.recorder.state !== "inactive") draft.recorder.stop();
+  } catch {}
+  releaseRecordingDevices(draft);
   updateComposer();
+  if (restoreFocus) recordButton.focus({ preventScroll: true });
 }
 
-function stopCapture(discard = false) {
-  if (!capture) return;
-  const recording = capture;
-  recording.discard = discard;
-  if (recording.recorder.state !== "inactive") recording.recorder.stop();
-  if (discard) resetCapture(recording);
-  else $("stopRecording").disabled = true;
+function drawWaveform(levels) {
+  const offset = waveBars.length - levels.length;
+  for (const [index, bar] of waveBars.entries()) {
+    bar.style.height = `${Math.round(3 + (levels[index - offset] ?? 0) * .17)}px`;
+  }
 }
 
-function tickRecording(recording) {
-  const elapsed = Math.floor((performance.now() - recording.startedAt) / 1000);
-  const minutes = Math.floor(elapsed / 60);
-  const seconds = String(elapsed % 60).padStart(2, "0");
-  setText($("recordingTime"), `${minutes}:${seconds}`);
+function startMeter(draft) {
+  const context = draft.audioContext;
+  if (!context) return;
+  try {
+    const analyser = context.createAnalyser();
+    context.createMediaStreamSource(draft.stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    const levels = [];
+    draft.meterTimer = window.setInterval(() => {
+      if (draft.phase !== "recording" || context.state !== "running") return;
+      analyser.getFloatTimeDomainData(samples);
+      let energy = 0;
+      for (const sample of samples) energy += sample * sample;
+      levels.push(Math.min(100, Math.round(300 * Math.sqrt(energy / samples.length))));
+      if (levels.length > waveBars.length) levels.shift();
+      drawWaveform(levels);
+    }, 50);
+  } catch {
+    context.close().catch(() => {});
+    draft.audioContext = undefined;
+  }
 }
 
-async function startCapture() {
-  if (files.length) {
-    showError("composerError", "请先发送或移除附件，再录制语音。");
+function finishRecording(draft, chunks, type) {
+  releaseRecordingDevices(draft);
+  if (recording !== draft) return;
+  draft.recorder = undefined;
+  const confirmed = draft.phase === "finishing";
+  const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+  const file = new File(chunks, `录音.${extension}`, { type });
+  if (!file.size || file.size >= uploadLimit) {
+    clearRecording();
+    showError("composerError", file.size ? "语音文件须小于 128 MB。" : "录音为空，请重试。");
     return;
   }
+  draft.file = file;
+  draft.phase = "draft";
+  if (confirmed && canSendMessage()) submitMessage(file);
+  else {
+    showError("composerError", confirmed ? "请等当前消息处理完成后再发送录音。" : "录音已结束，已录制的部分可以发送。");
+    updateComposer();
+  }
+}
+
+async function startRecording() {
+  if (!authenticated || recording) return;
   if (!canRecord) {
     showError("composerError", window.isSecureContext
       ? "这个浏览器不支持直接录音，可以选择已有的语音文件。"
@@ -652,84 +686,115 @@ async function startCapture() {
     $("audioInput").click();
     return;
   }
-  if (capture || startingCapture || voice || sending) return;
-  const generation = session;
-  let stream;
-  startingCapture = true;
+  const restoreFocus = document.activeElement === recordButton;
+  const draft = { phase: "starting", restoreFocus };
+  recording = draft;
+  drawWaveform([]);
   showError("composerError");
   updateComposer();
+  // Resume Web Audio while the click can still grant permission to use it on iOS.
+  const AudioContext = window.AudioContext ?? window.webkitAudioContext;
+  if (AudioContext) {
+    try {
+      draft.audioContext = new AudioContext();
+      draft.audioContext.resume().catch(() => {});
+    } catch {}
+  }
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    if (generation !== session) {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (recording !== draft) {
       releaseStream(stream);
       return;
     }
+    draft.stream = stream;
     const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"]
       .find((type) => MediaRecorder.isTypeSupported?.(type));
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     const chunks = [];
-    const recording = { recorder, stream, startedAt: performance.now(), discard: false };
-    capture = recording;
+    draft.recorder = recorder;
     recorder.addEventListener("dataavailable", (event) => {
       if (event.data.size) chunks.push(event.data);
     });
     recorder.addEventListener("error", () => {
-      if (capture !== recording) return;
-      recording.discard = true;
-      resetCapture(recording);
-      if (generation === session) showError("composerError", "录音中断，请重试。");
+      if (recording !== draft) return;
+      clearRecording();
+      showError("composerError", "录音中断，请重试。");
     });
     recorder.addEventListener("stop", () => {
-      resetCapture(recording);
-      if (recording.discard || generation !== session) return;
-      if (!chunks.length) {
-        showError("composerError", "录音为空，请重试。");
-        return;
-      }
-      const type = chunks[0].type || recorder.mimeType || mimeType || "audio/webm";
-      const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
-      setVoice(new File(chunks, `录音.${extension}`, { type }));
+      const type = chunks[0]?.type || recorder.mimeType || mimeType || "audio/webm";
+      finishRecording(draft, chunks, type);
     });
     recorder.start();
-    $("stopRecording").disabled = false;
-    $("recording").hidden = false;
-    tickRecording(recording);
-    recording.timer = window.setInterval(() => tickRecording(recording), 250);
-    if (document.activeElement === recordButton) $("stopRecording").focus();
+    draft.phase = "recording";
+    startMeter(draft);
+    updateComposer();
+    if (restoreFocus && document.activeElement === document.body) toggleRecordingButton.focus({ preventScroll: true });
   } catch (error) {
-    if (capture && capture.stream === stream) resetCapture(capture);
-    else releaseStream(stream);
-    if (generation === session) {
-      const permission = error.name === "NotAllowedError" || error.name === "SecurityError";
-      showError("composerError", permission ? "请在浏览器中允许访问麦克风，然后重试。" : "无法启动录音，请检查麦克风后重试。");
-    }
-  } finally {
-    if (generation === session) {
-      startingCapture = false;
-      updateComposer();
-    }
+    if (recording !== draft) return;
+    clearRecording();
+    const permission = error.name === "NotAllowedError" || error.name === "SecurityError";
+    showError("composerError", permission ? "请在浏览器中允许访问麦克风，然后重试。" : "无法启动录音，请检查麦克风后重试。");
   }
 }
 
-composer.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (sendButton.disabled) return;
+function toggleRecording() {
+  if (toggleRecordingButton.disabled) return;
+  try {
+    if (recording.phase === "paused") {
+      recording.recorder.resume();
+      recording.phase = "recording";
+    } else {
+      recording.recorder.pause();
+      recording.phase = "paused";
+    }
+    showError("composerError");
+    updateComposer();
+  } catch {
+    showError("composerError", "无法暂停或继续录音，请重试。");
+  }
+}
+
+function confirmRecording() {
+  if (confirmRecordingButton.disabled) return;
+  const draft = recording;
+  draft.restoreFocus = document.activeElement === confirmRecordingButton;
+  if (draft.file) {
+    submitMessage(draft.file);
+    return;
+  }
+  const previous = draft.phase;
+  draft.phase = "finishing";
+  updateComposer();
+  try {
+    draft.recorder.stop();
+  } catch {
+    draft.phase = previous;
+    showError("composerError", "无法结束录音，请重试。");
+    updateComposer();
+  }
+}
+
+async function submitMessage(audio) {
+  if (!canSendMessage()) return;
   const generation = session;
   const form = new FormData();
-  form.append("text", messageInput.value.trim());
-  for (const file of files) form.append("files", file);
-  if (voice) form.append("audio", voice.file);
-  sending = true;
+  form.append("text", audio ? "" : messageInput.value.trim());
+  if (audio) form.append("audio", audio);
+  else for (const file of files) form.append("files", file);
+  sending = audio ? "voice" : "message";
   updateComposer();
   showError("composerError");
   try {
     await api("messages", { method: "POST", body: form, failure: "消息发送失败，请重试。" });
     if (generation !== session) return;
-    messageInput.value = "";
-    files = [];
-    clearVoice();
-    renderDraftFiles();
-    resizeComposer();
+    if (audio) {
+      if (recording?.file === audio) clearRecording();
+    } else {
+      messageInput.value = "";
+      files = [];
+      renderDraftFiles();
+      resizeComposer();
+    }
     scrollToLatest();
     busy = true;
   } catch (error) {
@@ -747,6 +812,11 @@ composer.addEventListener("submit", async (event) => {
       refreshState();
     }
   }
+}
+
+composer.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!sendButton.disabled) submitMessage();
 });
 
 messageInput.addEventListener("input", () => {
@@ -764,10 +834,6 @@ messageInput.addEventListener("keydown", (event) => {
 });
 
 $("attachButton").addEventListener("click", () => {
-  if (capture || startingCapture || voice) {
-    showError("composerError", "请先发送或移除录音，再添加附件。");
-    return;
-  }
   $("fileInput").click();
 });
 $("fileInput").addEventListener("change", (event) => {
@@ -784,20 +850,23 @@ $("fileInput").addEventListener("change", (event) => {
 $("audioInput").addEventListener("change", (event) => {
   const [file] = event.target.files;
   event.target.value = "";
-  if (file) {
-    showError("composerError");
-    setVoice(file);
+  if (!file || recording || !authenticated) return;
+  if (!file.size || file.size >= uploadLimit) {
+    showError("composerError", file.size ? "语音文件须小于 128 MB。" : "语音文件为空。");
+    return;
   }
+  recording = { phase: "draft", file, restoreFocus: document.activeElement === recordButton };
+  drawWaveform([]);
+  showError("composerError");
+  updateComposer();
+  if (!confirmRecordingButton.disabled && document.activeElement === document.body) confirmRecordingButton.focus({ preventScroll: true });
 });
-recordButton.addEventListener("click", startCapture);
-$("stopRecording").addEventListener("click", () => stopCapture());
-$("cancelRecording").addEventListener("click", () => {
-  stopCapture(true);
-  recordButton.focus();
-});
-$("removeRecording").addEventListener("click", () => {
-  clearVoice();
-  recordButton.focus();
+recordButton.addEventListener("click", startRecording);
+toggleRecordingButton.addEventListener("click", toggleRecording);
+confirmRecordingButton.addEventListener("click", confirmRecording);
+cancelRecordingButton.addEventListener("click", () => {
+  clearRecording();
+  showError("composerError");
 });
 $("retryButton").addEventListener("click", refreshState);
 historyButton.addEventListener("click", loadOlderMessages);
@@ -813,7 +882,7 @@ new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageSc
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && authenticated) refreshState();
 });
-window.addEventListener("pagehide", () => stopCapture(true));
+window.addEventListener("pagehide", clearRecording);
 
 const visualViewport = window.visualViewport;
 let viewportFrame = 0;

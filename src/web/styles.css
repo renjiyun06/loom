@@ -240,9 +240,9 @@ input:focus, textarea:focus { outline: none; }
 .composer-actions, .tool-buttons { display: flex; align-items: center; gap: .2rem; }
 .composer-actions { flex-wrap: wrap; padding: 0 .15rem .15rem .45rem; }
 .composer-hint { margin: 0; color: var(--muted); font-size: .75rem; }
-.tool-buttons { margin-inline-start: auto; flex: none; }
+.tool-buttons { flex: none; }
 .composer-icon, .send { width: 1.75rem; min-height: 1.75rem; padding: 0; }
-.composer-icon { color: var(--accent); }
+.composer-icon, .send { color: var(--accent); }
 .composer-icon svg, .send svg {
   width: 1rem;
   height: 1rem;
@@ -252,7 +252,7 @@ input:focus, textarea:focus { outline: none; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.send { border-radius: .3rem; }
+.send { margin-inline-start: auto; border-radius: .3rem; }
 .draft-files { display: flex; flex-wrap: wrap; gap: .3rem; padding: .1rem .15rem 0; }
 .file-chip {
   display: inline-flex;

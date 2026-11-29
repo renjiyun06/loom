@@ -246,11 +246,13 @@ loginForm.addEventListener("submit", async (event) => {
   loginButton.disabled = true;
   showError("entryError");
   $("retryButton").hidden = true;
+  const password = $("password").value;
+  const oneTimeKey = publicSession ? /^loom-([A-Za-z0-9_-]{43})$/.exec(password.trim()) : null;
   try {
     const result = await api("login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: $("password").value, remember: publicSession && installedApp }),
+      body: JSON.stringify(oneTimeKey ? { invite: oneTimeKey[1] } : { password, remember: publicSession && installedApp }),
       failure: "无法登录，请检查访问密钥。",
     });
     if (publicSession && typeof result?.token !== "string") throw new Error("Loom 返回了无效的登录凭据。");
@@ -259,7 +261,7 @@ loginForm.addEventListener("submit", async (event) => {
     stopPolling();
     await refreshState();
   } catch (error) {
-    showError("entryError", error.message);
+    showError("entryError", oneTimeKey && error.status === 401 ? "一次性访问密钥无效、已使用或已过期。" : error.message);
   } finally {
     loginButton.disabled = false;
   }

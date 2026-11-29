@@ -1,0 +1,741 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const messageScroll = $("messageScroll");
+const messageList = $("messageList");
+const loginForm = $("loginForm");
+const composer = $("composer");
+const messageInput = $("messageInput");
+const sendButton = $("sendButton");
+const recordButton = $("recordButton");
+const mobileLayout = window.matchMedia("(max-width: 52rem)");
+const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
+const uploadLimit = 128 * 1024 * 1024;
+const messageNodes = new Map();
+const timeFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const voiceLabels = new Map(Object.entries({
+  queued: "等待转录", preparing: "正在准备音频", uploading: "正在上传音频",
+  processing: "正在转录", transcribing: "正在转录", correcting: "正在纠正转录",
+  corrected: "", completed: "", failed: "转录失败", correctionFailed: "纠正失败",
+  unknown: "转录结果待核对", missing: "找不到原音",
+}));
+const activityLabels = new Map(Object.entries({
+  inProgress: "执行中", completed: "已完成", pending: "等待执行", recovering: "正在恢复",
+  failed: "失败", interrupted: "已中断", declined: "已拒绝",
+}));
+
+let session = 0;
+let authenticated = false;
+let busy = false;
+let sending = false;
+let signingOut = false;
+let poll;
+let pollTimer;
+let following = true;
+let activityOpen = false;
+let activitySignature = "";
+let files = [];
+let voice;
+let capture;
+let startingCapture = false;
+
+function element(tag, className, value) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (value) node.textContent = value;
+  return node;
+}
+
+function setText(node, value) {
+  const text = value == null ? "" : String(value);
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function showError(id, value = "") {
+  const node = $(id);
+  setText(node, value);
+  node.hidden = !value;
+}
+
+async function api(path, { failure, ...options } = {}) {
+  const response = await fetch(`/api/${path}`, { credentials: "same-origin", cache: "no-store", ...options });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(data?.error || failure || "Loom 请求失败，请稍后重试。");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function connection(state, label) {
+  $("connection").dataset.state = state;
+  setText($("connection"), label);
+}
+
+function stopPolling() {
+  window.clearTimeout(pollTimer);
+  poll?.abort();
+  poll = undefined;
+}
+
+function leaveChat(message = "", focusPassword = false) {
+  session += 1;
+  stopPolling();
+  stopCapture(true);
+  startingCapture = false;
+  authenticated = false;
+  busy = false;
+  sending = false;
+  signingOut = false;
+  files = [];
+  clearVoice();
+  setActivityPanel(false);
+  messageInput.value = "";
+  $("fileInput").value = "";
+  $("audioInput").value = "";
+  $("password").value = "";
+  $("shell").hidden = true;
+  $("entry").hidden = false;
+  $("retryButton").hidden = true;
+  $("logoutButton").disabled = false;
+  loginForm.hidden = false;
+  setText($("entryStatus"), message || "输入访问密钥以打开 Loom 主会话。");
+  showError("entryError");
+  showError("composerError");
+  activitySignature = "";
+  $("activityList").replaceChildren();
+  messageList.replaceChildren();
+  messageNodes.clear();
+  following = true;
+  $("jumpButton").hidden = true;
+  renderDraftFiles();
+  if (focusPassword) $("password").focus();
+}
+
+function schedulePoll() {
+  window.clearTimeout(pollTimer);
+  if (authenticated && !signingOut) {
+    pollTimer = window.setTimeout(refreshState, document.hidden ? 5000 : 1250);
+  }
+}
+
+async function refreshState() {
+  if (poll || signingOut) return;
+  const generation = session;
+  const request = new AbortController();
+  poll = request;
+  const timeout = window.setTimeout(() => request.abort(), 12000);
+  try {
+    const state = await api("state", { signal: request.signal });
+    if (generation !== session || request !== poll) return;
+    if (!state || !Array.isArray(state.messages) || !Array.isArray(state.activities)) {
+      throw new Error("Loom 返回了无法读取的会话状态。");
+    }
+    const opening = !authenticated;
+    authenticated = true;
+    busy = Boolean(state.busy);
+    $("shell").hidden = false;
+    $("entry").hidden = true;
+    connection(busy ? "working" : "ready", busy ? "Loom 处理中" : "已连接");
+    renderMessages(state.messages);
+    renderActivities(state.activities);
+    updateComposer();
+    if (opening) resizeComposer();
+  } catch (error) {
+    if (generation !== session || request !== poll) return;
+    if (error.status === 401) {
+      leaveChat(authenticated ? "登录已过期，请重新输入访问密钥。" : "");
+    } else if (authenticated) {
+      connection("offline", "连接中断，正在重试");
+    } else {
+      setText($("entryStatus"), "暂时无法连接 Loom。");
+      showError("entryError", error.name === "AbortError" ? "连接超时。" : error.message);
+      $("retryButton").hidden = false;
+    }
+  } finally {
+    window.clearTimeout(timeout);
+    if (request === poll) {
+      poll = undefined;
+      schedulePoll();
+    }
+  }
+}
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const loginButton = $("loginButton");
+  if (loginButton.disabled) return;
+  loginButton.disabled = true;
+  showError("entryError");
+  $("retryButton").hidden = true;
+  try {
+    await api("login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: $("password").value }),
+      failure: "无法登录，请检查访问密钥。",
+    });
+    $("password").value = "";
+    stopPolling();
+    await refreshState();
+  } catch (error) {
+    showError("entryError", error.message);
+  } finally {
+    loginButton.disabled = false;
+  }
+});
+
+$("logoutButton").addEventListener("click", async () => {
+  if (signingOut) return;
+  signingOut = true;
+  $("logoutButton").disabled = true;
+  updateComposer();
+  stopPolling();
+  try {
+    await api("logout", { method: "POST", failure: "退出失败，请重试。" });
+    leaveChat("已退出。", true);
+  } catch (error) {
+    if (error.status === 401) {
+      leaveChat("已退出。", true);
+    } else {
+      signingOut = false;
+      $("logoutButton").disabled = false;
+      updateComposer();
+      showError("composerError", error.message);
+      refreshState();
+    }
+  }
+});
+
+function scrollToLatest() {
+  following = true;
+  messageScroll.scrollTop = messageScroll.scrollHeight;
+  $("jumpButton").hidden = true;
+}
+
+function updateFollowing() {
+  following = messageScroll.scrollHeight - messageScroll.scrollTop - messageScroll.clientHeight < 64;
+  $("jumpButton").hidden = following;
+}
+
+function attachInline(parent, text) {
+  const inline = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
+  let previous = 0;
+  for (const match of text.matchAll(inline)) {
+    const literal = match[0];
+    parent.append(text.slice(previous, match.index));
+    if (literal.startsWith("`")) {
+      parent.append(element("code", "", literal.slice(1, -1)));
+    } else if (literal.startsWith("**")) {
+      parent.append(element("strong", "", literal.slice(2, -2)));
+    } else {
+      const split = literal.lastIndexOf("](");
+      const link = element("a", "", literal.slice(1, split));
+      link.href = literal.slice(split + 2, -1);
+      if (link.hostname && ["https:", "http:"].includes(link.protocol)) {
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        parent.append(link);
+      } else {
+        parent.append(literal);
+      }
+    }
+    previous = match.index + literal.length;
+  }
+  parent.append(text.slice(previous));
+}
+
+function renderAnswer(target, text) {
+  const fragment = document.createDocumentFragment();
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  let paragraph = [];
+  let list;
+  let code;
+  const flushParagraph = () => {
+    if (!paragraph.length) return;
+    const node = element("p");
+    attachInline(node, paragraph.join("\n"));
+    fragment.append(node);
+    paragraph = [];
+  };
+  for (const line of lines) {
+    if (line.startsWith("```")) {
+      flushParagraph();
+      list = undefined;
+      if (code) {
+        code = undefined;
+      } else {
+        code = element("code");
+        const pre = element("pre");
+        pre.append(code);
+        fragment.append(pre);
+      }
+      continue;
+    }
+    if (code) {
+      code.append(`${line}\n`);
+      continue;
+    }
+    const listItem = /^(?:([-+*])|(\d+)\.)\s+(.*)$/.exec(line);
+    if (listItem) {
+      flushParagraph();
+      const type = listItem[2] ? "ol" : "ul";
+      if (!list || list.localName !== type) {
+        list = element(type);
+        if (listItem[2]) list.start = Number(listItem[2]);
+        fragment.append(list);
+      }
+      const item = element("li");
+      attachInline(item, listItem[3]);
+      list.append(item);
+      continue;
+    }
+    list = undefined;
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading) {
+      flushParagraph();
+      const node = element(`h${Math.min(heading[1].length + 1, 6)}`);
+      attachInline(node, heading[2]);
+      fragment.append(node);
+    } else if (!line.trim()) {
+      flushParagraph();
+    } else {
+      paragraph.push(line);
+    }
+  }
+  flushParagraph();
+  target.replaceChildren(fragment);
+}
+
+function newMessage() {
+  const row = element("li", "message");
+  const meta = element("div", "message-meta");
+  const author = element("span", "message-author");
+  const time = element("time");
+  meta.append(author, time);
+  const body = element("div", "message-body");
+  const audio = element("div", "message-voice");
+  const player = element("audio");
+  player.controls = true;
+  player.preload = "none";
+  player.setAttribute("aria-label", "播放原始录音");
+  const voiceStatus = element("p");
+  audio.append(player, voiceStatus);
+  const content = element("div", "message-text");
+  const attachments = element("ul", "message-attachments");
+  attachments.setAttribute("aria-label", "附件");
+  const pending = element("p", "message-pending", "Loom 正在回复…");
+  body.append(audio, content, attachments, pending);
+  row.append(meta, body);
+  return { row, author, time, audio, player, voiceStatus, content, attachments, pending };
+}
+
+function updateMessage(node, data) {
+  const user = data.role === "user";
+  const author = user ? "你" : "Loom";
+  node.row.dataset.role = data.role;
+  setText(node.author, author);
+  if (node.at !== data.at) {
+    const date = new Date(data.at || NaN);
+    node.time.hidden = !Number.isFinite(date.getTime());
+    if (!node.time.hidden) {
+      node.time.dateTime = date.toISOString();
+      setText(node.time, timeFormat.format(date));
+    }
+    node.at = data.at;
+  }
+  const text = data.text || "";
+  if (node.text !== text) {
+    if (user) setText(node.content, text);
+    else renderAnswer(node.content, text);
+    node.content.hidden = !text;
+    node.text = text;
+  }
+  const attachments = Array.isArray(data.attachments) ? data.attachments : [];
+  const attachmentSignature = JSON.stringify(attachments);
+  if (node.attachmentSignature !== attachmentSignature) {
+    node.attachments.replaceChildren(...attachments.filter((file) => file.id).map((file) => {
+      const item = element("li");
+      const link = element("a", "", file.name || "下载附件");
+      link.href = `/api/attachment/${encodeURIComponent(file.id)}`;
+      link.download = file.name || "";
+      item.append(link);
+      return item;
+    }));
+    node.attachments.hidden = !node.attachments.childElementCount;
+    node.attachmentSignature = attachmentSignature;
+  }
+  const audio = data.audio;
+  const source = audio?.id && audio.playable !== false ? `/api/audio/${encodeURIComponent(audio.id)}` : "";
+  if (node.audioSource !== source) {
+    if (source) node.player.src = source;
+    else if (node.player.hasAttribute("src")) {
+      node.player.removeAttribute("src");
+      node.player.load();
+    }
+    node.audioSource = source;
+  }
+  const voiceStatus = audio?.error || (audio && voiceLabels.get(audio.state)) || "";
+  node.player.hidden = !source;
+  setText(node.voiceStatus, voiceStatus);
+  node.voiceStatus.hidden = !voiceStatus;
+  node.audio.hidden = !source && !voiceStatus;
+  node.pending.hidden = !data.pending;
+}
+
+function renderMessages(messages) {
+  $("emptyChat").hidden = messages.length > 0;
+  const seen = new Set();
+  let previous;
+  for (const message of messages) {
+    if (!message.id || seen.has(message.id)) continue;
+    seen.add(message.id);
+    let node = messageNodes.get(message.id);
+    if (!node) {
+      node = newMessage();
+      messageNodes.set(message.id, node);
+    }
+    updateMessage(node, message);
+    const expected = previous ? previous.nextElementSibling : messageList.firstElementChild;
+    if (expected !== node.row) messageList.insertBefore(node.row, expected);
+    previous = node.row;
+  }
+  for (const [id, node] of messageNodes) {
+    if (!seen.has(id)) {
+      node.row.remove();
+      messageNodes.delete(id);
+    }
+  }
+  if (following) scrollToLatest();
+  else updateFollowing();
+}
+
+function renderActivities(activities) {
+  const signature = JSON.stringify(activities);
+  if (activitySignature === signature) return;
+  activitySignature = signature;
+  $("emptyActivity").hidden = activities.length > 0;
+  $("activityList").replaceChildren(...activities.map((activity) => {
+    const item = element("li", "activity-item");
+    item.append(element("strong", "", activity.title || "活动"));
+    if (activity.status) {
+      item.append(element("p", "activity-state", activityLabels.get(activity.status) || activity.status));
+    }
+    if (activity.text) item.append(element("p", "", activity.text));
+    return item;
+  }));
+}
+
+function setActivityPanel(open, restoreFocus = false) {
+  activityOpen = mobileLayout.matches && open;
+  const panel = $("activityPanel");
+  panel.hidden = mobileLayout.matches && !activityOpen;
+  $("activityBackdrop").hidden = !activityOpen;
+  $("activityToggle").setAttribute("aria-expanded", String(activityOpen));
+  $("chat").inert = activityOpen;
+  $("topbar").inert = activityOpen;
+  if (activityOpen) {
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-modal", "true");
+    $("activityClose").focus();
+  } else {
+    panel.removeAttribute("role");
+    panel.removeAttribute("aria-modal");
+    if (restoreFocus) $("activityToggle").focus();
+  }
+}
+
+function updateComposer() {
+  const hasDraft = messageInput.value.trim() || files.length || voice;
+  const locked = sending || signingOut;
+  sendButton.disabled = !authenticated || !hasDraft || busy || locked || Boolean(capture) || startingCapture;
+  setText(sendButton.firstChild, sending ? "发送中… " : "发送 ");
+  recordButton.disabled = locked || Boolean(capture) || startingCapture || Boolean(voice);
+  setText(recordButton, startingCapture ? "等待麦克风…" : canRecord ? "录音" : "语音文件");
+  $("attachButton").disabled = locked;
+  $("removeRecording").disabled = locked;
+  messageInput.readOnly = locked;
+  for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = locked;
+}
+
+function resizeComposer() {
+  messageInput.style.height = "";
+  if (messageInput.scrollHeight > messageInput.clientHeight) {
+    messageInput.style.height = `${messageInput.scrollHeight}px`;
+  }
+  if (following) scrollToLatest();
+}
+
+function renderDraftFiles() {
+  const area = $("draftFiles");
+  area.hidden = files.length === 0;
+  area.replaceChildren(...files.map((file) => {
+    const chip = element("div", "file-chip");
+    const name = element("span", "", file.name);
+    name.title = file.name;
+    const remove = element("button", "quiet", "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `移除附件 ${file.name}`);
+    remove.addEventListener("click", () => {
+      files = files.filter((item) => item !== file);
+      renderDraftFiles();
+      $("attachButton").focus();
+    });
+    chip.append(name, remove);
+    return chip;
+  }));
+  updateComposer();
+}
+
+function clearVoice() {
+  if (!voice) return;
+  const player = $("draftPlayer");
+  player.removeAttribute("src");
+  player.load();
+  URL.revokeObjectURL(voice.url);
+  voice = undefined;
+  $("voiceDraft").hidden = true;
+  updateComposer();
+}
+
+function setVoice(file) {
+  if (file.size >= uploadLimit) {
+    showError("composerError", "语音文件须小于 128 MB。");
+    return;
+  }
+  clearVoice();
+  voice = { file, url: URL.createObjectURL(file) };
+  $("draftPlayer").src = voice.url;
+  $("voiceDraft").hidden = false;
+  updateComposer();
+}
+
+function releaseStream(stream) {
+  stream?.getTracks().forEach((track) => track.stop());
+}
+
+function resetCapture(recording) {
+  releaseStream(recording.stream);
+  window.clearInterval(recording.timer);
+  if (capture !== recording) return;
+  capture = undefined;
+  $("recording").hidden = true;
+  updateComposer();
+}
+
+function stopCapture(discard = false) {
+  if (!capture) return;
+  const recording = capture;
+  recording.discard = discard;
+  if (recording.recorder.state !== "inactive") recording.recorder.stop();
+  if (discard) resetCapture(recording);
+  else $("stopRecording").disabled = true;
+}
+
+function tickRecording(recording) {
+  const elapsed = Math.floor((performance.now() - recording.startedAt) / 1000);
+  const minutes = Math.floor(elapsed / 60);
+  const seconds = String(elapsed % 60).padStart(2, "0");
+  setText($("recordingTime"), `${minutes}:${seconds}`);
+}
+
+async function startCapture() {
+  if (files.length) {
+    showError("composerError", "请先发送或移除附件，再录制语音。");
+    return;
+  }
+  if (!canRecord) {
+    showError("composerError", window.isSecureContext
+      ? "这个浏览器不支持直接录音，可以选择已有的语音文件。"
+      : "浏览器录音需要安全的 HTTPS 连接，也可以选择已有的语音文件。");
+    $("audioInput").click();
+    return;
+  }
+  if (capture || startingCapture || voice || sending || signingOut) return;
+  const generation = session;
+  let stream;
+  startingCapture = true;
+  showError("composerError");
+  updateComposer();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (generation !== session || signingOut) {
+      releaseStream(stream);
+      return;
+    }
+    const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"]
+      .find((type) => MediaRecorder.isTypeSupported?.(type));
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const chunks = [];
+    const recording = { recorder, stream, startedAt: performance.now(), discard: false };
+    capture = recording;
+    recorder.addEventListener("dataavailable", (event) => {
+      if (event.data.size) chunks.push(event.data);
+    });
+    recorder.addEventListener("error", () => {
+      if (capture !== recording) return;
+      recording.discard = true;
+      resetCapture(recording);
+      if (generation === session) showError("composerError", "录音中断，请重试。");
+    });
+    recorder.addEventListener("stop", () => {
+      resetCapture(recording);
+      if (recording.discard || generation !== session) return;
+      if (!chunks.length) {
+        showError("composerError", "录音为空，请重试。");
+        return;
+      }
+      const type = chunks[0].type || recorder.mimeType || mimeType || "audio/webm";
+      const extension = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+      setVoice(new File(chunks, `录音.${extension}`, { type }));
+    });
+    recorder.start();
+    $("stopRecording").disabled = false;
+    $("recording").hidden = false;
+    tickRecording(recording);
+    recording.timer = window.setInterval(() => tickRecording(recording), 250);
+    if (document.activeElement === recordButton) $("stopRecording").focus();
+  } catch (error) {
+    if (capture && capture.stream === stream) resetCapture(capture);
+    else releaseStream(stream);
+    if (generation === session) {
+      const permission = error.name === "NotAllowedError" || error.name === "SecurityError";
+      showError("composerError", permission ? "请在浏览器中允许访问麦克风，然后重试。" : "无法启动录音，请检查麦克风后重试。");
+    }
+  } finally {
+    if (generation === session) {
+      startingCapture = false;
+      updateComposer();
+    }
+  }
+}
+
+composer.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (sendButton.disabled) return;
+  const generation = session;
+  const form = new FormData();
+  form.append("text", messageInput.value.trim());
+  for (const file of files) form.append("files", file);
+  if (voice) form.append("audio", voice.file);
+  sending = true;
+  updateComposer();
+  showError("composerError");
+  try {
+    await api("messages", { method: "POST", body: form, failure: "消息发送失败，请重试。" });
+    if (generation !== session) return;
+    messageInput.value = "";
+    files = [];
+    clearVoice();
+    renderDraftFiles();
+    resizeComposer();
+    scrollToLatest();
+    busy = true;
+    connection("working", "Loom 处理中");
+  } catch (error) {
+    if (generation !== session) return;
+    if (error.status === 401) {
+      leaveChat("登录已过期，请重新输入访问密钥。");
+    } else {
+      showError("composerError", error.message);
+    }
+  } finally {
+    if (generation === session) {
+      sending = false;
+      updateComposer();
+      stopPolling();
+      refreshState();
+    }
+  }
+});
+
+messageInput.addEventListener("input", () => {
+  resizeComposer();
+  updateComposer();
+});
+
+messageInput.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !mobileLayout.matches) {
+    if (!sendButton.disabled) {
+      event.preventDefault();
+      composer.requestSubmit();
+    }
+  }
+});
+
+$("attachButton").addEventListener("click", () => {
+  if (capture || startingCapture || voice) {
+    showError("composerError", "请先发送或移除录音，再添加附件。");
+    return;
+  }
+  $("fileInput").click();
+});
+$("fileInput").addEventListener("change", (event) => {
+  const selection = [...event.target.files];
+  event.target.value = "";
+  if ([...files, ...selection].reduce((total, file) => total + file.size, 0) >= uploadLimit) {
+    showError("composerError", "单条消息的附件总大小须小于 128 MB。");
+    return;
+  }
+  files.push(...selection);
+  showError("composerError");
+  renderDraftFiles();
+});
+$("audioInput").addEventListener("change", (event) => {
+  const [file] = event.target.files;
+  event.target.value = "";
+  if (file) {
+    showError("composerError");
+    setVoice(file);
+  }
+});
+recordButton.addEventListener("click", startCapture);
+$("stopRecording").addEventListener("click", () => stopCapture());
+$("cancelRecording").addEventListener("click", () => {
+  stopCapture(true);
+  recordButton.focus();
+});
+$("removeRecording").addEventListener("click", () => {
+  clearVoice();
+  recordButton.focus();
+});
+$("retryButton").addEventListener("click", refreshState);
+$("jumpButton").addEventListener("click", () => {
+  scrollToLatest();
+  messageScroll.focus({ preventScroll: true });
+});
+$("activityToggle").addEventListener("click", () => setActivityPanel(true));
+$("activityClose").addEventListener("click", () => setActivityPanel(false, true));
+$("activityBackdrop").addEventListener("click", () => setActivityPanel(false, true));
+document.addEventListener("keydown", (event) => {
+  if (activityOpen && event.key === "Escape") setActivityPanel(false, true);
+  if (activityOpen && event.key === "Tab") {
+    event.preventDefault();
+    $("activityClose").focus();
+  }
+});
+mobileLayout.addEventListener("change", () => setActivityPanel(false));
+messageScroll.addEventListener("scroll", updateFollowing, { passive: true });
+new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageScroll);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && authenticated) refreshState();
+});
+window.addEventListener("pagehide", () => stopCapture(true));
+
+function sizeToViewport() {
+  const viewport = window.visualViewport;
+  if (viewport?.scale === 1 && mobileLayout.matches) {
+    $("shell").style.setProperty("--visible-height", `${viewport.height}px`);
+  } else {
+    $("shell").style.removeProperty("--visible-height");
+  }
+}
+
+window.visualViewport?.addEventListener("resize", sizeToViewport);
+mobileLayout.addEventListener("change", sizeToViewport);
+
+setActivityPanel(false);
+sizeToViewport();
+updateComposer();
+refreshState();

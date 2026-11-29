@@ -58,6 +58,7 @@ applications class compile: 'resetAfterRuntimeRestart
  (Smalltalk globals removeKey: #LoomGtVoice ifAbsent: [ nil ]) ifNotNil: #retire.
  (Smalltalk globals removeKey: #LoomGtMail ifAbsent: [ nil ]) ifNotNil: #retire.
  (Smalltalk globals removeKey: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #retire.
+ Smalltalk globals removeKey: #LoomWebProcess ifAbsent: [ ].
  (Smalltalk globals at: #LMVoice ifAbsent: [ nil ]) ifNotNil: [ :voice |
   (voice respondsTo: #retireRequests) ifTrue: [ voice retireRequests ] ].
  Smalltalk globals removeKey: #LoomConversationStore ifAbsent: [ ].
@@ -65,6 +66,7 @@ applications class compile: 'resetAfterRuntimeRestart
  Smalltalk globals at: #LoomApplicationLoadMutex put: Mutex new.
  Smalltalk globals at: #LoomApplicationSession put: LoomRuntimeSessionId'.
 applications class compile: 'prepareShutdown
+ self stopWeb.
  (Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtMail ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #close.
@@ -100,6 +102,7 @@ applications class compile: 'install
   ifTrue: [
    self attempt: ''conversation'' during: [ self initializeConversationStorage ].
    self attempt: ''voice'' during: [ self initializeVoice ].
+   self attempt: ''web-conversation'' during: [ self load: ''web-conversation.st'' ].
    self attempt: ''conversation-view'' during: [
     self load: ''conversation-stream.st''.
     self load: ''activity-timeline.st''.
@@ -108,12 +111,43 @@ applications class compile: 'install
     self load: ''conversation-ui.st'' ].
    ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LoomConversation start ] ]
   ifFalse: [ self statuses at: ''conversation'' put: (self statusFor: ''conversation-model'') ].
+ self initializeWeb.
  self initializeMail.
  self initializeWeixin.
  self initializeScheduler.
  self attempt: ''github-trending'' during: [ self installGitHubTrending ].
  self attempt: ''zhihu-recommendations'' during: [ self installZhihuRecommendations ].
  ^ self statuses copy'.
+applications class compile: 'initializeWeb
+ | config mutex |
+ config := ExperimentRoot / ''config'' / ''web.local.json''.
+ mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].
+ ^ mutex critical: [
+  config exists ifFalse: [
+   self stopWeb.
+   ^ self statuses at: ''web'' put: (Dictionary new at: ''phase'' put: ''disabled''; yourself) ].
+  self attempt: ''web'' during: [ | child runtime node script |
+   ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifFalse: [
+    self error: ''对话存储尚未就绪，无法启动网页对话'' ].
+   ((self statusFor: ''web-conversation'') at: ''phase'') = ''ready'' ifFalse: [
+    self error: ''网页对话接口尚未就绪'' ].
+   child := Smalltalk globals at: #LoomWebProcess ifAbsent: [ nil ].
+   (child isNil or: [ child isTerminated ]) ifTrue: [
+    runtime := STONJSON fromString: (ExperimentRoot / ''config'' / ''runtime.json'') contents.
+    node := ExperimentRoot resolve: ((runtime at: ''paths'') at: ''nodeExecutable'').
+    script := ExperimentRoot / ''src'' / ''web'' / ''server.mjs''.
+    child := (LMPlatformTools builderFor: node arguments: { script fullName })
+     workingDirectory: ExperimentRoot fullName; nullStdin; nullStdout; nullStderr; spawn.
+    child terminateOnShutdown.
+    (Delay forMilliseconds: 500) wait.
+    child isTerminated ifTrue: [ self error: ''网页对话服务启动时已退出'' ].
+    Smalltalk globals at: #LoomWebProcess put: child ] ] ]'.
+applications class compile: 'stopWeb
+ | mutex |
+ mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].
+ mutex critical: [
+  (Smalltalk globals removeKey: #LoomWebProcess ifAbsent: [ nil ]) ifNotNil: [ :child |
+   [ child isTerminated ifFalse: [ child terminate ] ] on: Error do: [ :ignored | nil ] ] ]'.
 applications class compile: 'installGitHubTrending
  self load: ''github-trending-source.st''.
  self load: ''github-trending.st'''.

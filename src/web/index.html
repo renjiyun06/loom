@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="theme-color" content="#f8f9f6">
+    <title>Loom 主会话</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/app.js" defer></script>
+  </head>
+  <body>
+    <main class="entry" id="entry">
+      <div class="entry-card">
+        <p class="wordmark">Loom</p>
+        <h1>主会话</h1>
+        <p id="entryStatus" role="status">正在连接…</p>
+        <form id="loginForm" method="post" hidden>
+          <label for="password">访问密钥</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button class="primary" type="submit" id="loginButton">登录</button>
+        </form>
+        <p class="error" id="entryError" role="alert" hidden></p>
+        <button class="quiet" type="button" id="retryButton" hidden>重新连接</button>
+      </div>
+    </main>
+
+    <div class="shell" id="shell" hidden>
+      <header class="topbar" id="topbar">
+        <div class="identity">
+          <span class="wordmark">Loom</span>
+          <h1>主会话</h1>
+        </div>
+        <div class="top-actions">
+          <p class="connection" id="connection" role="status" data-state="ready">已连接</p>
+          <button class="quiet activity-toggle" type="button" id="activityToggle" aria-controls="activityPanel" aria-expanded="false">活动</button>
+          <button class="quiet" type="button" id="logoutButton">退出</button>
+        </div>
+      </header>
+
+      <div class="layout">
+        <main class="chat" id="chat" aria-label="主会话">
+          <div class="message-scroll" id="messageScroll" tabindex="0" aria-label="聊天记录">
+            <div class="history">
+              <div id="emptyChat" class="empty-chat">
+                <h2>开始聊天</h2>
+                <p>发条消息，或录一段语音。</p>
+              </div>
+              <ol class="message-list" id="messageList" aria-label="消息"></ol>
+            </div>
+          </div>
+          <div class="chat-bottom">
+            <div class="composer-wrap">
+              <button class="quiet jump" type="button" id="jumpButton" hidden>回到最新消息 ↓</button>
+              <p class="error composer-error" id="composerError" role="alert" hidden></p>
+              <form class="composer" id="composer" method="post" aria-label="撰写消息">
+                <div class="draft-files" id="draftFiles" hidden></div>
+                <div class="recording" id="recording" hidden>
+                  <div class="recording-info">
+                    <span class="recording-dot" aria-hidden="true"></span>
+                    <span>录音中</span>
+                    <span class="recording-time" id="recordingTime" aria-label="录音时长">0:00</span>
+                  </div>
+                  <button class="quiet" type="button" id="cancelRecording">取消</button>
+                  <button class="quiet selected" type="button" id="stopRecording">停止</button>
+                </div>
+                <div class="voice-draft" id="voiceDraft" hidden>
+                  <span>语音</span>
+                  <audio controls preload="metadata" id="draftPlayer" aria-label="预听录音"></audio>
+                  <button class="quiet" type="button" id="removeRecording">移除</button>
+                </div>
+                <textarea id="messageInput" name="text" rows="2" placeholder="输入消息…" aria-label="输入消息"></textarea>
+                <div class="composer-actions">
+                  <div class="tool-buttons">
+                    <input type="file" id="fileInput" multiple hidden>
+                    <button class="quiet" type="button" id="attachButton"><span class="plus" aria-hidden="true">+</span> 附件</button>
+                    <button class="quiet" type="button" id="recordButton">录音</button>
+                    <input type="file" id="audioInput" accept="audio/*,.m4a,.webm,.ogg" hidden>
+                  </div>
+                  <button class="primary send" id="sendButton" type="submit" disabled>发送 <span aria-hidden="true">↑</span></button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </main>
+
+        <button class="activity-backdrop" type="button" id="activityBackdrop" aria-label="关闭活动面板" tabindex="-1" hidden></button>
+        <aside class="activity-panel" id="activityPanel" aria-labelledby="activityTitle">
+          <div class="activity-heading">
+            <h2 id="activityTitle">活动</h2>
+            <button class="quiet activity-close" type="button" id="activityClose">关闭</button>
+          </div>
+          <p id="emptyActivity" class="empty-activity">暂无活动</p>
+          <ul class="activity-list" id="activityList"></ul>
+        </aside>
+      </div>
+    </div>
+  </body>
+</html>

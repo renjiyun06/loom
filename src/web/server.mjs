@@ -1,0 +1,314 @@
+import crypto from 'node:crypto';
+import {createReadStream} from 'node:fs';
+import fs from 'node:fs/promises';
+import https from 'node:https';
+import {isIPv4} from 'node:net';
+import path from 'node:path';
+import {pipeline} from 'node:stream/promises';
+import {paths, root} from '../tools/paths.mjs';
+
+const assets = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+]);
+const audioContentTypes = new Map([
+  ['.wav', 'audio/wav'], ['.webm', 'audio/webm'], ['.m4a', 'audio/mp4'],
+  ['.mp4', 'audio/mp4'], ['.ogg', 'audio/ogg'], ['.mp3', 'audio/mpeg'], ['.flac', 'audio/flac'],
+]);
+const uploadRoot = path.join(root, 'state', 'web', 'uploads');
+const maxUpload = 128 * 1024 * 1024;
+const cookieName = '__Host-loom-web';
+const sessionLifetime = 7 * 86400;
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const smalltalkString = value => `'${value.replaceAll("'", "''")}'`;
+const smalltalkJson = value => `(STONJSON fromString: ${smalltalkString(JSON.stringify(value))})`;
+
+class WebError extends Error {
+  constructor(status, message, uncertain = false) {
+    super(message);
+    this.status = status;
+    this.uncertain = uncertain;
+  }
+}
+
+export async function readJson(file) {
+  return JSON.parse((await fs.readFile(file, 'utf8')).replace(/^\uFEFF/, ''));
+}
+
+// The web server uses only the fixed selectors below. These short-lived mailbox
+// files do not go through the developer command archive.
+async function gt(code, timeout = 6000) {
+  const ready = await readJson(path.join(paths.ipc, 'runtime-status.json')).catch(() => null);
+  if (ready?.status !== 'ready') throw new WebError(503, 'Loom 尚未就绪，请稍后重试。');
+  const id = `${Date.now()}-web-${crypto.randomUUID()}`;
+  const inbox = path.join(paths.ipc, 'mailbox');
+  const pending = path.join(inbox, `${id}.tmp`);
+  const command = path.join(inbox, `${id}.st`);
+  const result = path.join(paths.ipc, 'results', `${id}.json`);
+  await fs.writeFile(pending, code, {flag: 'wx'});
+  await fs.rename(pending, command).catch(async error => {
+    await fs.unlink(pending).catch(() => {});
+    throw error;
+  });
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    let response;
+    try { response = await readJson(result); }
+    catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      await delay(50);
+      continue;
+    }
+    await fs.unlink(result).catch(() => {});
+    if (!response.ok) throw new WebError(409, String(response.message || 'Loom 暂时无法处理。').slice(0, 240));
+    return response.value;
+  }
+  // An outstanding submit may still be using its staged files.
+  reapResult(result).catch(() => {});
+  throw new WebError(504, 'Loom 处理超时，请先刷新对话核对是否完成。', true);
+}
+
+async function reapResult(file) {
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    try { await fs.unlink(file); return; }
+    catch (error) { if (error.code !== 'ENOENT') return; }
+    await delay(2000);
+  }
+}
+
+const liveBridge = {
+  state: () => gt('LMWebConversation stateWithLimit: 100'),
+  submit: (text, files) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)}`, 30_000),
+  submitAudio: (file, text) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)}`, 90_000),
+  attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
+  audio: id => gt(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
+};
+
+async function bodyOf(request, limit) {
+  if (Number(request.headers['content-length']) > limit) throw new WebError(413, '上传内容太大。');
+  const chunks = [];
+  let size = 0;
+  // Keep the socket usable for the error response when rejecting the body.
+  for await (const chunk of request.iterator({destroyOnReturn: false})) {
+    size += chunk.length;
+    if (size > limit) throw new WebError(413, '上传内容太大。');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, size);
+}
+
+function fileName(name) {
+  const sanitized = path.win32.basename(name).replace(/[\x00-\x1f<>:"/\\|?*]/g, '_')
+    .trim().slice(0, 140).replace(/[. ]+$/, '');
+  if (!sanitized) return '附件';
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(sanitized) ? `_${sanitized}` : sanitized;
+}
+
+async function stageMessage(request, origin, bridge) {
+  const type = request.headers['content-type'] || '';
+  if (!type.startsWith('multipart/form-data;')) throw new WebError(415, '需要使用网页发送消息。');
+  const bytes = await bodyOf(request, maxUpload);
+  let form;
+  try { form = await new Request(origin, {method: 'POST', headers: {'content-type': type}, body: bytes}).formData(); }
+  catch { throw new WebError(400, '消息上传格式有误。'); }
+  const text = form.get('text') ?? '';
+  const files = form.getAll('files');
+  const recordings = form.getAll('audio');
+  if (typeof text !== 'string' || recordings.length > 1 || (recordings.length && files.length) ||
+      [...files, ...recordings].some(file => typeof file?.arrayBuffer !== 'function') ||
+      ![...files, ...recordings].every(file => file.size > 0)) {
+    throw new WebError(400, '请发送文字和附件，或单独发送一段录音。');
+  }
+  if (!text.trim() && !files.length && !recordings.length) throw new WebError(400, '请输入消息。');
+  if (!files.length && !recordings.length) return bridge.submit(text, []);
+
+  await fs.mkdir(uploadRoot, {recursive: true});
+  const directory = await fs.mkdtemp(path.join(uploadRoot, 'message-'));
+  const staged = [];
+  const subdirectories = [];
+  let retain = false;
+  try {
+    for (const [index, file] of [...files, ...recordings].entries()) {
+      const folder = path.join(directory, String(index));
+      await fs.mkdir(folder);
+      subdirectories.push(folder);
+      const target = path.join(folder, fileName(file.name));
+      staged.push(target);
+      await fs.writeFile(target, Buffer.from(await file.arrayBuffer()), {flag: 'wx'});
+    }
+    return await (recordings.length ? bridge.submitAudio(staged[0], text) : bridge.submit(text, staged));
+  } catch (error) {
+    retain = error.uncertain === true;
+    throw error;
+  } finally {
+    if (!retain) {
+      await Promise.all(staged.map(file => fs.unlink(file).catch(() => {})));
+      await Promise.all(subdirectories.map(folder => fs.rmdir(folder).catch(() => {})));
+      await fs.rmdir(directory).catch(() => {});
+    }
+  }
+}
+
+function inside(directory, target) {
+  const relative = path.relative(directory, target);
+  return relative && !relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative);
+}
+
+function downloadName(name) {
+  return encodeURIComponent(String(name).toWellFormed()).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`);
+}
+
+async function serveFile(request, response, info, audio) {
+  if (!info || typeof info.path !== 'string') throw new WebError(404, '文件不可用。');
+  const base = audio ? path.join(root, 'state', 'audio') : path.join(root, 'state', 'conversation');
+  const [resolvedBase, resolvedPath] = await Promise.all([fs.realpath(base), fs.realpath(info.path)])
+    .catch(() => { throw new WebError(404, '文件不可用。'); });
+  if (!inside(resolvedBase, resolvedPath)) throw new WebError(404, '文件不可用。');
+  const file = await fs.stat(resolvedPath);
+  if (!file.isFile()) throw new WebError(404, '文件不可用。');
+  const type = audio && audioContentTypes.get(path.extname(resolvedPath).toLowerCase());
+  response.setHeader('Content-Type', type || 'application/octet-stream');
+  if (!type) response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${downloadName(info.name || path.basename(resolvedPath))}`);
+  let start = 0;
+  let end = file.size - 1;
+  const range = audio && request.headers.range;
+  if (audio) response.setHeader('Accept-Ranges', 'bytes');
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match?.[1]) {
+      start = Number(match[1]);
+      if (match[2]) end = Math.min(Number(match[2]), end);
+    } else if (match?.[2]) start = Math.max(0, file.size - Number(match[2]));
+    if (!match || !match[1] && !match[2] || !Number.isSafeInteger(start) || start > end) {
+      response.setHeader('Content-Range', `bytes */${file.size}`);
+      response.writeHead(416).end();
+      return;
+    }
+    response.setHeader('Content-Range', `bytes ${start}-${end}/${file.size}`);
+  }
+  response.writeHead(range ? 206 : 200, {'Content-Length': end - start + 1});
+  if (request.method === 'HEAD' || file.size === 0) { response.end(); return; }
+  await pipeline(createReadStream(resolvedPath, {start, end}), response);
+}
+
+function respond(response, status, value) {
+  response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}).end(JSON.stringify(value));
+}
+
+export function createHandler({origin, passwordHash}, bridge = liveBridge) {
+  const expected = Buffer.from(passwordHash, 'hex');
+  if (!/^[0-9a-f]{64}$/i.test(passwordHash)) throw new Error('Loom Web 登录配置无效');
+  const host = new URL(origin).host;
+  const sessions = new Map();
+  const attempts = new Map();
+  let cachedState;
+  let pendingState;
+  let fetchedAt = 0;
+
+  function authorized(cookie = '') {
+    const token = cookie.split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))?.split('=')[1];
+    const expires = sessions.get(token);
+    if (expires > Date.now()) return token;
+    sessions.delete(token);
+    return undefined;
+  }
+
+  async function route(request, response) {
+    if (request.headers.host !== host) throw new WebError(421, '请从 Loom 的局域网地址打开。');
+    const url = new URL(request.url, origin);
+    const method = request.method;
+    if (method === 'POST' && (request.headers['sec-fetch-site'] === 'cross-site' ||
+        (request.headers.origin && request.headers.origin !== origin))) throw new WebError(403, '请求来源不匹配。');
+
+    if (method === 'GET' && assets.has(url.pathname)) {
+      const [name, type] = assets.get(url.pathname);
+      const content = await fs.readFile(path.join(import.meta.dirname, name));
+      response.writeHead(200, {'Content-Type': type}).end(content);
+      return;
+    }
+
+    if (method === 'POST' && url.pathname === '/api/login') {
+      const ip = request.socket.remoteAddress;
+      const now = Date.now();
+      for (const [address, attempt] of attempts) if (attempt.until <= now) attempts.delete(address);
+      const attempt = attempts.get(ip) || {count: 0, until: now + 60_000};
+      if (attempt.count >= 8) throw new WebError(429, '登录尝试过多，请稍后重试。');
+      let value;
+      try { value = JSON.parse(await bodyOf(request, 4096)); }
+      catch (error) { if (error instanceof WebError) throw error; throw new WebError(400, '登录请求无效。'); }
+      const password = value?.password;
+      const actual = crypto.createHash('sha256').update(typeof password === 'string' ? password : '').digest();
+      if (!crypto.timingSafeEqual(actual, expected)) {
+        attempt.count++;
+        attempts.set(ip, attempt);
+        throw new WebError(401, '访问密钥不正确。');
+      }
+      attempts.delete(ip);
+      for (const [token, expires] of sessions) if (expires <= now) sessions.delete(token);
+      const token = crypto.randomBytes(32).toString('base64url');
+      sessions.set(token, now + sessionLifetime * 1000);
+      response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; Max-Age=${sessionLifetime}; Secure; HttpOnly; SameSite=Strict`);
+      respond(response, 200, {ok: true});
+      return;
+    }
+
+    if (!url.pathname.startsWith('/api/')) throw new WebError(404, '找不到这个页面。');
+    const token = authorized(request.headers.cookie);
+    if (!token) throw new WebError(401, '请先登录。');
+    if (method === 'POST' && url.pathname === '/api/logout') {
+      sessions.delete(token);
+      response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
+      respond(response, 200, {ok: true});
+    } else if (method === 'GET' && url.pathname === '/api/state') {
+      if (!cachedState || Date.now() - fetchedAt > 700) {
+        pendingState ??= Promise.resolve().then(() => bridge.state()).then(value => {
+          cachedState = value;
+          fetchedAt = Date.now();
+        }).finally(() => { pendingState = undefined; });
+        await pendingState;
+      }
+      respond(response, 200, cachedState);
+    } else if (method === 'POST' && url.pathname === '/api/messages') {
+      const id = await stageMessage(request, origin, bridge);
+      fetchedAt = 0;
+      respond(response, 201, {id});
+    } else {
+      const resource = /^\/api\/(attachment|audio)\/([A-Za-z0-9_-]{1,96})$/.exec(url.pathname);
+      if (!resource || !['GET', 'HEAD'].includes(method)) throw new WebError(404, '找不到这个内容。');
+      const audio = resource[1] === 'audio';
+      await serveFile(request, response, await (audio ? bridge.audio(resource[2]) : bridge.attachment(resource[2])), audio);
+    }
+  }
+
+  return (request, response) => {
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    response.setHeader('Referrer-Policy', 'no-referrer');
+    response.setHeader('Permissions-Policy', 'microphone=(self), camera=(), geolocation=()');
+    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    route(request, response).catch(error => {
+      if (response.headersSent) { response.destroy(); return; }
+      if (!request.complete) request.resume();
+      respond(response, error.status ?? 500, {error: error instanceof WebError ? error.message : 'Loom 网页服务暂时无法处理。'});
+    });
+  };
+}
+
+export async function start(config) {
+  const {listenAddress, port, certificate, privateKey} = config;
+  if (!isIPv4(listenAddress) || !/^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(listenAddress) ||
+      !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Loom Web 需要本机或局域网 IPv4 地址及有效端口');
+  }
+  const origin = `https://${listenAddress}${port === 443 ? '' : `:${port}`}`;
+  const [cert, key] = await Promise.all([fs.readFile(path.resolve(root, certificate)), fs.readFile(path.resolve(root, privateKey))]);
+  const server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000}, createHandler({...config, origin}));
+  await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
+  return server;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.join(import.meta.dirname, 'server.mjs')) {
+  await start(await readJson(path.join(root, 'config', 'web.local.json')));
+}

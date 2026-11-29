@@ -820,13 +820,35 @@ try {
        (item at: 'seq') > ${activityBeforeEcho} and: [ (item at: 'type') = 'dynamicToolCall' ] ] }`,
     'live-activity-after-restored-echo');
     assert.deepEqual(resumedActivity, [true, true, true]);
-    const [audioId, messageId] = await gt(`| manager job |
+    const browserRecording = path.join(fixture, 'browser-recording.webm');
+    execFileSync(path.join(fixture, 'runtime/media/ffmpeg.exe'), [
+      '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=0.35',
+      '-c:a', 'libopus', browserRecording,
+    ], {windowsHide: true});
+    const [audioId, messageId] = await gt(`| manager message record job |
      manager := Smalltalk globals at: #LoomGtVoice.
-     job := manager makeJob: 'Voice restart fixture' original: 'original.wav'.
-     job at: 'state' put: 'processing'; at: 'nextPoll' put: 9999999999999.
-     manager save: job.
-     { job at: 'id'. LoomConversation submitAudio: (job at: 'id') text: '' }`,
-    'submit-untranscribed-recording-after-restart');
+     (manager instVarNamed: #poller) terminate.
+     [ message := LMWebConversation submitAudioFile: (ExperimentRoot / 'browser-recording.webm') fullName text: ''.
+       record := LoomConversation records detect: [ :item | (item at: 'id') = message ].
+       job := manager job: (record at: 'audioId').
+       job at: 'state' put: 'processing'; at: 'nextPoll' put: 9999999999999.
+       manager save: job ] ensure: [ manager start ].
+     { job at: 'id'. message }`,
+    'submit-browser-compatible-recording-after-restart', 60000);
+    const originalAudio = await gt(`LMWebConversation audioInfo: '${audioId}'`, 'web-audio-original');
+    assert.equal(originalAudio.name, 'original.webm');
+    assert.deepEqual(fs.readFileSync(originalAudio.path), fs.readFileSync(browserRecording));
+    const webMessagePair = async (id, label) => {
+      const {messages, busy} = await gt('LMWebConversation stateWithLimit: 100', label);
+      return {busy, user: messages.find(row => row.id === id + '-user'),
+        assistant: messages.find(row => row.id === id + '-assistant')};
+    };
+    const voiceWeb = async (label) => {
+      const {user, assistant} = await webMessagePair(messageId, label);
+      assert.equal(user.audio.id, audioId);
+      assert.equal(user.audio.playable, true);
+      return [user.audio.state, user.text, assistant?.text ?? null, assistant?.pending ?? false];
+    };
     assert.equal(await gt('LoomConversation nextInput isNil', 'pending-audio-waits-for-transcription'), true);
     const voiceUi = () => gt(`| messages user assistant |
       messages := LoomTestEchoView collectUpdate at: 'messages'.
@@ -838,6 +860,7 @@ try {
        AND json_extract(request_json,''$.objectInvocation'')=1') first asInteger ]`, 'main-object-calls');
     const callsBeforeVoice = await mainObjectCalls();
     assert.deepEqual(await voiceUi(), ['正在转录…', '', null]);
+    assert.deepEqual(await voiceWeb('web-audio-processing'), ['processing', '', null, false]);
     await gt(`| manager job |
      manager := Smalltalk globals at: #LoomGtVoice.
      job := manager job: '${audioId}'.
@@ -847,9 +870,11 @@ try {
      true`, 'complete-fixture-transcription');
     assert.equal(await until('speech turn begins', () => read(path.join(fixture, 'voice-turn-started.json'))), messageId);
     assert.deepEqual(await voiceUi(), ['正在纠正…', '', null]);
+    assert.deepEqual(await voiceWeb('web-audio-correcting'), ['correcting', '', null, false]);
     fs.writeFileSync(path.join(fixture, 'voice-correction-release'), '');
     await until('corrected text before reply', () => read(path.join(fixture, 'state/conversation/corrections', messageId + '.json')));
     assert.deepEqual(await voiceUi(), ['', 'voice fixture corrected', true]);
+    assert.deepEqual(await voiceWeb('web-audio-corrected'), ['corrected', 'voice fixture corrected', '', true]);
     fs.writeFileSync(path.join(fixture, 'voice-reply-release'), '');
     const voiceDeadline = Date.now() + 30000;
     for (;;) {
@@ -865,6 +890,8 @@ try {
       if (result) {
         assert.deepEqual(result, [true, 'voice fixture corrected reply', [true, 'voice fixture corrected', true]]);
         assert.equal(await mainObjectCalls(), callsBeforeVoice + 1);
+        assert.deepEqual(await voiceWeb('web-audio-final'),
+          ['corrected', 'voice fixture corrected', 'voice fixture corrected reply', false]);
         break;
       }
       if (Date.now() >= voiceDeadline) throw Error('The restored conversation did not correct and answer the recording');
@@ -893,6 +920,8 @@ try {
         'browser-cleanup-holds-reply');
         assert.deepEqual(beforePublish, [id + '-assistant', '', '正在处理…', false,
           prompt + ' reply', originalInvocation, true]);
+        const web = await webMessagePair(id, 'web-browser-cleanup-holds-reply-' + variant);
+        assert.deepEqual([web.busy, web.assistant?.text, web.assistant?.pending], [true, '', true]);
         fs.writeFileSync(closeReleaseFile, '');
       }
       const deadline = Date.now() + 30000;

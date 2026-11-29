@@ -26,21 +26,25 @@ export class TrustedDevices {
 
   exchange(invite, origin, token) {
     const now = Date.now();
-    const expires = now + deviceLifetime;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const consumed = this.db.prepare('DELETE FROM invitations WHERE digest = ? AND origin = ? AND expires > ?')
         .run(digest(invite), origin, now);
-      if (consumed.changes) {
-        this.db.prepare('DELETE FROM devices WHERE expires <= ?').run(now);
-        this.db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run(digest(token), origin, expires);
-      }
+      const expires = consumed.changes ? this.remember(token, origin) : undefined;
       this.db.exec('COMMIT');
-      return consumed.changes ? expires : undefined;
+      return expires;
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
     }
+  }
+
+  remember(token, origin) {
+    const now = Date.now();
+    const expires = now + deviceLifetime;
+    this.db.prepare('DELETE FROM devices WHERE expires <= ?').run(now);
+    this.db.prepare('INSERT INTO devices VALUES (?, ?, ?)').run(digest(token), origin, expires);
+    return expires;
   }
 
   expiry(token, origin) {

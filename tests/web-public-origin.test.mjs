@@ -120,4 +120,18 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   })).status, 200);
   handler = freshHandler();
   assert.equal((await request(publicOrigin, '/api/state', {headers: remembered})).status, 401);
+
+  const rememberInInstalledApp = value => request(publicOrigin, '/api/login', {
+    method: 'POST', headers: {Origin: publicOrigin},
+    body: JSON.stringify({password: value, remember: true}),
+  });
+  assert.equal((await rememberInInstalledApp('incorrect')).status, 401);
+  const installedLogin = await rememberInInstalledApp(password);
+  assert.equal(installedLogin.status, 200);
+  const installedSession = JSON.parse(installedLogin.body);
+  assert.equal(installedSession.remember, true);
+  handler = freshHandler();
+  const installedHeaders = {Authorization: `Bearer ${installedSession.token}`};
+  assert.equal((await request(publicOrigin, '/api/state', {headers: installedHeaders})).status, 200);
+  assert.equal((await request(lan, '/api/state', {headers: installedHeaders})).status, 401);
 });

@@ -12,6 +12,10 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
+  ['/icons/apple-touch-icon.png', ['icons/apple-touch-icon.png', 'image/png']],
+  ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
+  ['/icons/icon-512.png', ['icons/icon-512.png', 'image/png']],
 ]);
 const audioContentTypes = new Map([
   ['.wav', 'audio/wav'], ['.webm', 'audio/webm'], ['.m4a', 'audio/mp4'],
@@ -309,15 +313,17 @@ export function createHandler({origin, publicOrigin, passwordHash, trustedDevice
       catch (error) { if (error instanceof WebError) throw error; throw new WebError(400, '登录请求无效。'); }
       const usingInvite = value?.invite !== undefined;
       const token = crypto.randomBytes(32).toString('base64url');
-      const deviceExpiry = usingInvite && publicRequest && trustedDevices && typeof value.invite === 'string' &&
+      const inviteExpiry = usingInvite && publicRequest && trustedDevices && typeof value.invite === 'string' &&
         /^[A-Za-z0-9_-]{43}$/.test(value.invite) ? trustedDevices.exchange(value.invite, publicOrigin, token) : undefined;
       const password = value?.password;
       const actual = crypto.createHash('sha256').update(typeof password === 'string' ? password : '').digest();
-      if (usingInvite ? !deviceExpiry : !crypto.timingSafeEqual(actual, expected)) {
+      if (usingInvite ? !inviteExpiry : !crypto.timingSafeEqual(actual, expected)) {
         attempt.count++;
         attempts.set(ip, attempt);
         throw new WebError(401, usingInvite ? '授权链接无效、已使用或已过期。' : '访问密钥不正确。');
       }
+      const deviceExpiry = inviteExpiry ?? (publicRequest && value?.remember === true && trustedDevices
+        ? trustedDevices.remember(token, publicOrigin) : undefined);
       attempts.delete(ip);
       for (const session of sessions.values()) if (session.expires <= now) revoke(session);
       register({token, expires: deviceExpiry ?? now + sessionLifetime * 1000, remembered: !!deviceExpiry}, publicRequest);

@@ -11,9 +11,10 @@ const recordButton = $("recordButton");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const publicSession = document.documentElement.dataset.publicSession === "true";
+const installedApp = window.navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
 const storageKey = "loom-web-session";
 const signInHint = publicSession
-  ? "打开微信里收到的授权链接，或输入访问密钥。"
+  ? (installedApp ? "用访问密钥登录一次，此主屏幕 App 会记住登录。" : "打开微信里收到的授权链接，或输入访问密钥。")
   : "输入访问密钥以打开 Loom 主会话。";
 const uploadLimit = 128 * 1024 * 1024;
 const messageNodes = new Map();
@@ -248,7 +249,7 @@ loginForm.addEventListener("submit", async (event) => {
     const result = await api("login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ password: $("password").value }),
+      body: JSON.stringify({ password: $("password").value, remember: publicSession && installedApp }),
       failure: "无法登录，请检查访问密钥。",
     });
     if (publicSession && typeof result?.token !== "string") throw new Error("Loom 返回了无效的登录凭据。");

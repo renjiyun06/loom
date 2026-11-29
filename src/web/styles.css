@@ -61,14 +61,16 @@ a { color: var(--accent); text-underline-offset: .15em; }
 .quiet:hover:enabled, .quiet.selected { background: var(--active); color: var(--accent); }
 .quiet:disabled { opacity: .6; }
 .error { color: var(--ink); font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
-.wordmark { font-size: 1.125rem; font-weight: 700; line-height: 1; }
+.wordmark { display: inline-flex; align-items: center; gap: .35rem; font-size: 1.125rem; font-weight: 700; line-height: 1; }
+.app-logo { display: block; flex: none; border-radius: .25rem; }
 
 .entry {
   display: grid;
   min-height: 100vh;
   min-height: 100dvh;
   place-items: center;
-  padding: 1rem;
+  padding-block: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-bottom));
+  padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
 }
 
 .entry-card {
@@ -92,6 +94,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   padding: .3rem .55rem;
   color: var(--ink);
   background: var(--background);
+  font-size: max(16px, 1rem);
 }
 .entry .primary { margin-top: .25rem; }
 .entry .quiet { margin-top: .55rem; border-color: var(--line); }
@@ -222,7 +225,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   border-radius: .3rem;
   color: var(--ink);
   background: var(--surface);
-  font-size: 1rem;
+  font-size: max(16px, 1rem);
   line-height: 1.45;
 }
 .composer textarea::placeholder { color: var(--muted); }
@@ -282,7 +285,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
 
 @media (max-width: 52rem) {
   .primary, .quiet { min-height: 2.75rem; }
-  .entry input { min-height: 2.75rem; font-size: 1rem; }
+  .entry input { min-height: 2.75rem; }
   .topbar { padding-inline: max(.5rem, env(safe-area-inset-left)) max(.5rem, env(safe-area-inset-right)); }
   .top-actions, .identity { gap: .35rem; }
   .identity h1 { padding-inline-start: .35rem; }

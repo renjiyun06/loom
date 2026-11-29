@@ -4,14 +4,19 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
     <meta name="theme-color" content="#fff">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Loom">
     <title>Loom 主会话</title>
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
     <link rel="stylesheet" href="/styles.css">
     <script src="/app.js" defer></script>
   </head>
   <body>
     <main class="entry" id="entry">
       <div class="entry-card">
-        <p class="wordmark">Loom</p>
+        <p class="wordmark"><img class="app-logo" src="/icons/icon-192.png" alt="" width="24" height="24">Loom</p>
         <h1>主会话</h1>
         <p id="entryStatus" role="status">正在连接…</p>
         <form id="loginForm" method="post" hidden>
@@ -27,7 +32,7 @@
     <div class="shell" id="shell" hidden>
       <header class="topbar" id="topbar">
         <div class="identity">
-          <span class="wordmark">Loom</span>
+          <span class="wordmark"><img class="app-logo" src="/icons/icon-192.png" alt="" width="20" height="20">Loom</span>
           <h1>主会话</h1>
         </div>
         <div class="top-actions">

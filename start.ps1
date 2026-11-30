@@ -57,6 +57,14 @@ if ($Gui -or $Headless) {
     $settings | Add-Member -NotePropertyName gui -NotePropertyValue ([bool]$Gui) -Force
     [System.IO.File]::WriteAllText((Join-Path $runtimeRoot 'config\runtime.json'), ($settings | ConvertTo-Json -Depth 10), (New-Object System.Text.UTF8Encoding($false)))
 }
+if ($settings.gui) {
+    $trayExecutable = Get-Item -LiteralPath (Join-Path $runtimeRoot 'runtime\desktop-tray\LoomDesktopTray.exe') -ErrorAction SilentlyContinue
+    $traySources = Get-ChildItem -LiteralPath (Join-Path $runtimeRoot 'src\desktop-tray') -File
+    if (-not $trayExecutable -or ($traySources | Where-Object { $_.LastWriteTimeUtc -gt $trayExecutable.LastWriteTimeUtc })) {
+        try { & (Join-Path $runtimeRoot 'src\desktop-tray\build.ps1') }
+        catch { Write-Warning ('Loom tray helper could not be built. ' + $_.Exception.Message) }
+    }
+}
 $stop = Join-Path $ipc 'stop.json'
 if (Test-Path -LiteralPath $stop) { Remove-Item -LiteralPath $stop }
 $arguments = '"' + $runtimeRoot + '"'

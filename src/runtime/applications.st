@@ -60,6 +60,8 @@ applications class compile: 'resetAfterRuntimeRestart
  (Smalltalk globals removeKey: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #retire.
  (Smalltalk globals removeKey: #LoomWebTunnel ifAbsent: [ nil ]) ifNotNil: #retire.
  Smalltalk globals removeKey: #LoomWebProcess ifAbsent: [ ].
+ Smalltalk globals removeKey: #LoomDesktopTrayState ifAbsent: [ ].
+ Smalltalk globals removeKey: #LoomDesktopTrayMutex ifAbsent: [ ].
  (Smalltalk globals at: #LMVoice ifAbsent: [ nil ]) ifNotNil: [ :voice |
   (voice respondsTo: #retireRequests) ifTrue: [ voice retireRequests ] ].
  Smalltalk globals removeKey: #LoomConversationStore ifAbsent: [ ].
@@ -92,6 +94,7 @@ applications class compile: 'install
  self attempt: ''desktop-renderer'' during: [ self load: ''desktop-compat.st'' ].
  self attempt: ''desktop-ime'' during: [ self load: ''windows-ime.st'' ].
  self attempt: ''platform-tools'' during: [ self load: ''platform-tools.st'' ].
+ self attempt: ''desktop-tray-support'' during: [ self load: ''desktop-tray.st'' ].
  self attempt: ''projects'' during: [ self load: ''project-registry.st'' ].
  self attempt: ''session-conversations'' during: [ self load: ''session-conversations.st'' ].
  modelLoaded := self attempt: ''conversation-model'' during: [
@@ -265,11 +268,13 @@ applications class compile: 'openDesktopRequest: id restore: restore
  universe defer: [
   [ | worlds world |
    worlds := GtWorld allOpenWorlds select: [ :each | each host isKindOf: BlWinitHost ].
-   world := worlds ifEmpty: [ Smalltalk globals at: #LoomDesktopWorld ifAbsent: [ nil ] ] ifNotEmpty: [ worlds first ].
+   world := Smalltalk globals at: #LoomDesktopWorld ifAbsent: [ nil ].
+   (worlds notEmpty and: [ (worlds includes: world) not ]) ifTrue: [ world := worlds first ].
    world ifNil: [ world := GtWorld openDefault ] ifNotNil: [ world isOpened ifFalse: [ world show ] ].
    Smalltalk globals at: #LoomDesktopWorld put: world.
    GtWorld defaultId: world id.
    request at: ''world'' put: world.
+   (Smalltalk globals at: #LMDesktopTray ifAbsent: [ nil ]) ifNotNil: [ :tray | tray attachTo: world ].
    world requestNextPulse.
    restore ifTrue: [ self restoreIn: world ]
   ] on: Error do: [ :error |

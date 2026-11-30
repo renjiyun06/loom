@@ -42,6 +42,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const syncDiagnostics = [];
   let stateFailure;
   let overviewFailure;
+  let overviewGate;
   let overviewReads = 0;
   const mainOverview = {id: 'main', state: 'running', activity: {seq: 1, text: '开始处理'}};
   const cedarOverview = {id: 'cedar', state: 'unbound', activity: null};
@@ -65,6 +66,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     sessionOverview: async () => {
       overviewReads++;
       await delay(20);
+      await overviewGate;
       if (overviewFailure) throw overviewFailure;
       return overview;
     },
@@ -214,6 +216,31 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       assert.deepEqual({operation, kind}, {operation: 'overview', kind: 'gt_timeout'});
     } finally {
       overviewFailure = undefined;
+    }
+  });
+
+  await t.test('chat returns while a shared overview refresh is still running', async () => {
+    handler = freshHandler();
+    const gate = Promise.withResolvers();
+    overviewGate = gate.promise;
+    const fallback = setTimeout(gate.resolve, 1800);
+    try {
+      const reads = overviewReads;
+      const first = await request(publicOrigin, '/api/state?overview=1', {headers: {Authorization}});
+      assert.equal(first.status, 200);
+      assert.equal(JSON.parse(first.body).messages[0].id, 'msg');
+      assert.equal(JSON.parse(first.body).overview, undefined);
+      assert.equal(overviewReads, reads + 1);
+
+      gate.resolve();
+      const next = await request(publicOrigin, '/api/state?overview=1', {headers: {Authorization}});
+      assert.equal(next.status, 200);
+      assert.deepEqual(JSON.parse(next.body).overview.sessions, overview);
+      assert.equal(overviewReads, reads + 1);
+    } finally {
+      clearTimeout(fallback);
+      gate.resolve();
+      overviewGate = undefined;
     }
   });
 

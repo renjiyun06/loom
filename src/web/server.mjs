@@ -98,7 +98,7 @@ async function reapResult(file) {
 // A read-only state poll can outlive its HTTP caller. Keep its mailbox slot
 // occupied until GT has finished, so retries cannot build a second queue.
 export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50, retryInterval = 250,
-  name = 'state-web', code = `LMWebConversation stateWithLimit: ${historyPageSize}`} = {}) {
+  name = 'state-web', code = `LMWebConversation stateWithLimit: ${historyPageSize}`, acceptLate = false} = {}) {
   const readyFile = path.join(directory, 'runtime-status.json');
   let slot;
   let reading;
@@ -127,7 +127,7 @@ export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50
     const command = path.join(inbox, `${id}.st`);
     const result = path.join(directory, 'results', `${id}.json`);
     // The same GT epoch can survive a restart of just the web process.
-    if (await exists(command) || await exists(result)) return {epoch, command, result, expired: true};
+    if (await exists(command) || await exists(result)) return {epoch, command, result, expired: true, adopted: true};
     const pending = path.join(inbox, `${id}-${crypto.randomUUID()}.tmp`);
     await fs.writeFile(pending, code, {flag: 'wx'});
     try { await fs.rename(pending, command); }
@@ -169,8 +169,8 @@ export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50
         if (response !== null) {
           const finished = slot;
           slot = undefined;
-          // A late result releases the slot, but only a fresh poll is current.
-          if (finished.expired || await currentEpoch() !== finished.epoch) {
+          // Overview can use a late snapshot from this process. Chat requires a fresh poll.
+          if ((finished.expired && (!acceptLate || finished.adopted)) || await currentEpoch() !== finished.epoch) {
             nextEpochCheck = 0;
             continue;
           }
@@ -192,7 +192,7 @@ export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50
 const liveBridge = {
   state: createStateMailbox(paths.ipc),
   sessionOverview: createStateMailbox(paths.ipc, {
-    name: 'overview-web', code: 'LMWebConversation sessionOverview', timeout: 700,
+    name: 'overview-web', code: 'LMWebConversation sessionOverview', acceptLate: true,
   }),
   history: before => gt(`LMWebConversation pageWithLimit: ${historyPageSize} before: ${before}`),
   toolbarStatus: () => gt('LMWebConversation toolbarStatus'),
@@ -349,8 +349,8 @@ function createSessionOverview(read) {
   let pending;
   let fetchedAt = 0;
 
-  async function refresh() {
-    const source = await read();
+  async function refresh(channel) {
+    const source = await read(channel);
     if (!Array.isArray(source)) throw new Error('Loom 返回了无效的会话总览');
     const sessions = new Map();
     for (const {id, state, activity} of source) {
@@ -371,10 +371,13 @@ function createSessionOverview(read) {
     fetchedAt = performance.now();
   }
 
-  return async since => {
+  return async (since, channel) => {
     if (!latest || performance.now() - fetchedAt >= 700) {
-      await (pending ??= refresh().finally(() => { pending = undefined; }));
+      pending ??= refresh(channel).finally(() => { pending = undefined; });
+      // Finish a shared refresh even when this chat response has to leave first.
+      await Promise.race([pending, delay(700, undefined, {ref: false})]);
     }
+    if (!latest) return undefined;
     const {version, sessions} = latest;
     if (since === version) return undefined;
     const previous = versions.get(since);
@@ -405,7 +408,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const assetSessions = new Map();
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
-  const readOverview = createSessionOverview(() => bridge.sessionOverview());
+  const readOverview = createSessionOverview(channel =>
+    observeSync('overview', channel, undefined, () => bridge.sessionOverview()));
   let cachedState;
   let pendingState;
   let fetchedAt = 0;
@@ -420,7 +424,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { /* Recording a problem must never delay or change the response. */ }
     };
     const onClose = () => report('client_closed', null);
-    response.once('close', onClose);
+    response?.once('close', onClose);
     try {
       const value = await read();
       if (performance.now() - started >= 2000) report('slow_reply', 200);
@@ -432,7 +436,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       report(kind, status);
       throw error;
     } finally {
-      response.off('close', onClose);
+      response?.off('close', onClose);
     }
   }
 
@@ -556,8 +560,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       });
       if (response.destroyed) return;
       const overview = url.searchParams.get('overview') === '1'
-        ? await observeSync('overview', channel, response,
-          () => readOverview(url.searchParams.get('overviewSince'))).catch(() => undefined)
+        ? await readOverview(url.searchParams.get('overviewSince'), channel).catch(() => undefined)
         : undefined;
       if (!response.destroyed) respond(response, 200, overview ? {...state, overview} : state);
     } else if (method === 'GET' && url.pathname === '/api/history') {

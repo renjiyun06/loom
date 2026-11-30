@@ -80,3 +80,16 @@ test('state backpressure resets only when a new runtime becomes ready', async t 
   assert.deepEqual(await updated, {fresh: true});
   assert.deepEqual(await gt.commands(), []);
 });
+
+test('overview can reuse a receipt that arrived after its mailbox deadline', async t => {
+  const gt = await fixture(t);
+  await gt.setRuntime('ready', 'first');
+  const read = createStateMailbox(gt.directory, {...timings, acceptLate: true});
+  await assert.rejects(read(), {status: 504, code: 'gt_state_timeout'});
+  assert.deepEqual(await gt.commands(), [gt.command('first')]);
+
+  const resumed = read();
+  await gt.finish('first', {late: true});
+  assert.deepEqual(await resumed, {late: true});
+  assert.deepEqual(await gt.commands(), []);
+});

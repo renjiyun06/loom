@@ -529,6 +529,17 @@ input:focus, textarea:focus { outline: none; }
 .image-preview-content { display: grid; place-items: center; overflow: auto; background: var(--sidebar); }
 .image-preview-content img { display: block; max-width: 100%; max-height: calc(100dvh - 5.5rem); }
 .image-preview-content p { margin: 0; padding: 1.5rem .75rem; color: var(--muted); }
+.diagram-preview { height: calc(100dvh - 1.5rem); }
+.diagram-zoom { display: flex; align-items: center; }
+.diagram-preview .image-preview-content { display: flex; overscroll-behavior: contain; }
+.diagram-preview .image-preview-content > :is(img, p) { flex: none; margin: auto; }
+.diagram-preview .image-preview-content img { max-width: none; max-height: none; user-select: none; }
+.diagram-preview .image-preview-content.can-pan { cursor: grab; }
+.diagram-preview .image-preview-content.panning { cursor: grabbing; }
+@media (max-width: 32rem) {
+  .diagram-preview .image-preview-header { flex-wrap: wrap; }
+  .diagram-zoom { order: 1; flex: 1 0 100%; justify-content: center; }
+}
 .recording {
   display: flex;
   align-items: center;

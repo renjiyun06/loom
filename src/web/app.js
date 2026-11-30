@@ -29,6 +29,11 @@ const saveSettingsButton = $("saveSettings");
 const notificationToggle = $("notificationToggle");
 const imagePreview = $("imagePreview");
 const imagePreviewImage = $("imagePreviewImage");
+const imagePreviewContent = $("imagePreviewContent");
+const diagramZoomControls = $("diagramZoom");
+const diagramZoomIn = $("diagramZoomIn");
+const diagramZoomOut = $("diagramZoomOut");
+const diagramFit = $("diagramFit");
 const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
   Array.from({ length: 12 }, () => wave.appendChild(document.createElement("span"))));
 const composerStatus = $("composerStatus");
@@ -82,6 +87,9 @@ let notificationProblem = "";
 let latestReplyId;
 let activeReplyNotification;
 let diagramQueue = Promise.resolve();
+let diagramPreviewUrl;
+let diagramZoom = 1;
+let diagramPan;
 try { notificationsEnabled = window.localStorage.getItem(notificationPreferenceKey) === "on"; } catch {}
 if (publicSession) {
   try { publicToken = window.localStorage.getItem(storageKey); } catch {}
@@ -715,8 +723,9 @@ async function renderDiagram(block) {
     link.href = url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.title = "在新标签页查看原图";
+    link.title = "打开图表预览";
     link.append(image);
+    enableImagePreview(link, "Mermaid.png", imageBlob);
     block.replaceWith(link);
     url = undefined;
     if (following) scrollToLatest();
@@ -860,18 +869,98 @@ function renderAnswer(target, text) {
   for (const block of diagrams) diagramQueue = diagramQueue.then(() => renderDiagram(block));
 }
 
-function showImagePreview(link, name) {
+function enableImagePreview(link, name, diagramBlob) {
+  link.setAttribute("aria-haspopup", "dialog");
+  link.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    showImagePreview(link, name, diagramBlob);
+  });
+}
+
+function showImagePreview(link, name, diagramBlob) {
+  if (imagePreview.open) return;
+  clearDiagramPreview();
+  const isDiagram = Boolean(diagramBlob);
   const previewUrl = new URL(link.href);
-  previewUrl.searchParams.set("preview", "1");
-  setText($("imagePreviewTitle"), name);
+  if (isDiagram) diagramPreviewUrl = URL.createObjectURL(diagramBlob);
+  else previewUrl.searchParams.set("preview", "1");
+  imagePreview.classList.toggle("diagram-preview", isDiagram);
+  diagramZoomControls.hidden = !isDiagram;
+  diagramZoomIn.disabled = diagramZoomOut.disabled = diagramFit.disabled = true;
+  imagePreviewContent.tabIndex = isDiagram ? 0 : -1;
+  imagePreviewImage.alt = isDiagram ? "Mermaid 图表" : "";
+  imagePreviewImage.draggable = !isDiagram;
+  setText($("imagePreviewTitle"), isDiagram ? "Mermaid 图表" : name);
   const download = $("imagePreviewDownload");
-  download.href = link.href;
+  download.href = diagramPreviewUrl || link.href;
   download.download = name;
   imagePreviewImage.hidden = true;
   showError("imagePreviewStatus", "正在加载图片…");
   link.focus({ preventScroll: true });
   imagePreview.showModal();
-  imagePreviewImage.src = previewUrl;
+  imagePreviewImage.src = diagramPreviewUrl || previewUrl;
+}
+
+function sizeDiagram(zoom = diagramZoom) {
+  if (!imagePreview.open || !diagramPreviewUrl || imagePreviewImage.hidden) return;
+  const viewport = imagePreviewContent;
+  const image = imagePreviewImage;
+  const fit = Math.min(1, viewport.offsetWidth / image.naturalWidth, viewport.offsetHeight / image.naturalHeight);
+  if (!(fit > 0)) return;
+  const bounds = viewport.getBoundingClientRect();
+  const before = image.getBoundingClientRect();
+  const centerX = (bounds.left + viewport.clientWidth / 2 - before.left) / before.width;
+  const centerY = (bounds.top + viewport.clientHeight / 2 - before.top) / before.height;
+  const maxZoom = 2 / fit;
+  diagramZoom = Math.max(1, Math.min(maxZoom, zoom));
+  image.style.width = `${image.naturalWidth * fit * diagramZoom}px`;
+  const after = image.getBoundingClientRect();
+  viewport.scrollLeft += after.left + after.width * centerX - bounds.left - viewport.clientWidth / 2;
+  viewport.scrollTop += after.top + after.height * centerY - bounds.top - viewport.clientHeight / 2;
+  viewport.classList.toggle("can-pan", viewport.scrollWidth > viewport.clientWidth || viewport.scrollHeight > viewport.clientHeight);
+  diagramZoomIn.disabled = diagramZoom >= maxZoom;
+  diagramZoomOut.disabled = diagramFit.disabled = diagramZoom <= 1;
+}
+
+function stopDiagramPan() {
+  const pan = diagramPan;
+  diagramPan = undefined;
+  imagePreviewContent.classList.remove("panning");
+  if (pan && imagePreviewContent.hasPointerCapture(pan.id)) imagePreviewContent.releasePointerCapture(pan.id);
+}
+
+function clearDiagramPreview() {
+  stopDiagramPan();
+  if (diagramPreviewUrl) URL.revokeObjectURL(diagramPreviewUrl);
+  diagramPreviewUrl = undefined;
+  diagramZoom = 1;
+  imagePreviewImage.style.removeProperty("width");
+  imagePreviewContent.classList.remove("can-pan");
+  imagePreviewContent.scrollTo(0, 0);
+}
+
+diagramZoomIn.addEventListener("click", () => sizeDiagram(diagramZoom * 1.5));
+diagramZoomOut.addEventListener("click", () => sizeDiagram(diagramZoom / 1.5));
+diagramFit.addEventListener("click", () => sizeDiagram(1));
+window.addEventListener("resize", () => sizeDiagram());
+imagePreviewContent.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0 || event.pointerType === "touch" || !imagePreviewContent.classList.contains("can-pan")) return;
+  diagramPan = { id: event.pointerId, x: event.clientX, y: event.clientY,
+    left: imagePreviewContent.scrollLeft, top: imagePreviewContent.scrollTop };
+  imagePreviewContent.setPointerCapture(event.pointerId);
+  imagePreviewContent.classList.add("panning");
+  event.preventDefault();
+});
+imagePreviewContent.addEventListener("pointermove", (event) => {
+  if (diagramPan?.id !== event.pointerId) return;
+  imagePreviewContent.scrollTo(diagramPan.left + diagramPan.x - event.clientX,
+    diagramPan.top + diagramPan.y - event.clientY);
+});
+for (const phase of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  imagePreviewContent.addEventListener(phase, (event) => {
+    if (diagramPan?.id === event.pointerId) stopDiagramPan();
+  });
 }
 
 $("imagePreviewClose").addEventListener("click", () => imagePreview.close());
@@ -879,11 +968,13 @@ imagePreview.addEventListener("close", () => {
   if (imagePreview.open) return;
   imagePreviewImage.removeAttribute("src");
   $("imagePreviewDownload").removeAttribute("href");
+  clearDiagramPreview();
 });
 imagePreviewImage.addEventListener("load", () => {
   if (!imagePreview.open) return;
   imagePreviewImage.hidden = false;
   showError("imagePreviewStatus");
+  sizeDiagram();
 });
 imagePreviewImage.addEventListener("error", () => {
   if (!imagePreview.open) return;
@@ -909,14 +1000,7 @@ function attachmentChip(file, onRemove) {
   } else {
     label.href = file.url || `/api/attachment/${encodeURIComponent(file.id)}`;
     label.download = file.name || "";
-    if (canPreview) {
-      label.setAttribute("aria-haspopup", "dialog");
-      label.addEventListener("click", (event) => {
-        if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-        event.preventDefault();
-        showImagePreview(label, name);
-      });
-    }
+    if (canPreview) enableImagePreview(label, name);
   }
   return item;
 }

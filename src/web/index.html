@@ -169,10 +169,15 @@
     <dialog class="image-preview" id="imagePreview" aria-labelledby="imagePreviewTitle">
       <div class="image-preview-header">
         <h2 id="imagePreviewTitle"></h2>
+        <div class="diagram-zoom" id="diagramZoom" role="group" aria-label="图表缩放" hidden>
+          <button class="quiet" type="button" id="diagramZoomOut" aria-label="缩小">−</button>
+          <button class="quiet" type="button" id="diagramFit">适应窗口</button>
+          <button class="quiet" type="button" id="diagramZoomIn" aria-label="放大">+</button>
+        </div>
         <a class="quiet" id="imagePreviewDownload" download>下载</a>
         <button class="quiet" type="button" id="imagePreviewClose" autofocus>关闭</button>
       </div>
-      <div class="image-preview-content">
+      <div class="image-preview-content" id="imagePreviewContent" role="region" aria-label="图片预览">
         <p id="imagePreviewStatus" role="status" hidden></p>
         <img id="imagePreviewImage" alt="" hidden>
       </div>

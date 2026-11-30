@@ -683,6 +683,66 @@ function attachInline(parent, text) {
   parent.append(text.slice(previous));
 }
 
+const answerListItem = /^(?:([-+*])|(\d+)\.)\s+(.*)$/;
+const answerHeading = /^(#{1,6})\s+(.*)$/;
+
+function tableCells(line) {
+  const text = line.trim();
+  const cells = [];
+  let start = text.startsWith("|") ? 1 : 0;
+  for (const match of text.matchAll(/\\[\\|]|\|/g)) {
+    if (match[0] !== "|" || match.index < start) continue;
+    cells.push(text.slice(start, match.index));
+    start = match.index + 1;
+  }
+  if (!start) return null;
+  if (start < text.length) cells.push(text.slice(start));
+  return cells.map((cell) => cell.trim().replace(/\\\\|\\\|/g, (escape) => escape === "\\|" ? "|" : escape));
+}
+
+function appendTableRow(section, cells, alignments, isHeader = false) {
+  const row = section.insertRow();
+  for (const [column, alignment] of alignments.entries()) {
+    const cell = element(isHeader ? "th" : "td", alignment);
+    if (isHeader) cell.scope = "col";
+    attachInline(cell, cells[column] ?? "");
+    row.append(cell);
+  }
+}
+
+function renderTable(lines, start) {
+  const separatorLine = lines[start + 1]?.trim() ?? "";
+  const separatorCells = tableCells(separatorLine);
+  const separator = separatorCells ?? [separatorLine];
+  if (!separator.length || !separator.every((cell) => /^:?-+:?$/.test(cell))) return;
+
+  const headerCells = tableCells(lines[start]);
+  if (!separatorCells && !headerCells) return;
+  const header = headerCells ?? [lines[start].trim()];
+  if (header.length !== separator.length) return;
+
+  const alignments = separator.map((cell) => {
+    if (!cell.endsWith(":")) return "";
+    return cell.startsWith(":") ? "align-center" : "align-right";
+  });
+  const container = element("div", "message-table");
+  container.tabIndex = 0;
+  const table = element("table");
+  appendTableRow(table.createTHead(), header, alignments, true);
+  container.append(table);
+
+  let end = start + 2;
+  let body;
+  for (; end < lines.length; end++) {
+    const line = lines[end].trim();
+    if (!line || /^(?:>|```|~~~)/.test(line) || answerListItem.test(line) || answerHeading.test(line)) break;
+    const cells = tableCells(line) ?? [line];
+    body ??= table.createTBody();
+    appendTableRow(body, cells, alignments);
+  }
+  return { container, end };
+}
+
 function renderAnswer(target, text) {
   const fragment = document.createDocumentFragment();
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -696,7 +756,8 @@ function renderAnswer(target, text) {
     fragment.append(node);
     paragraph = [];
   };
-  for (const line of lines) {
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
     if (line.startsWith("```")) {
       flushParagraph();
       list = undefined;
@@ -714,7 +775,7 @@ function renderAnswer(target, text) {
       code.append(`${line}\n`);
       continue;
     }
-    const listItem = /^(?:([-+*])|(\d+)\.)\s+(.*)$/.exec(line);
+    const listItem = answerListItem.exec(line);
     if (listItem) {
       flushParagraph();
       const type = listItem[2] ? "ol" : "ul";
@@ -729,7 +790,7 @@ function renderAnswer(target, text) {
       continue;
     }
     list = undefined;
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    const heading = answerHeading.exec(line);
     if (heading) {
       flushParagraph();
       const node = element(`h${Math.min(heading[1].length + 1, 6)}`);
@@ -738,7 +799,14 @@ function renderAnswer(target, text) {
     } else if (!line.trim()) {
       flushParagraph();
     } else {
-      paragraph.push(line);
+      const table = renderTable(lines, index);
+      if (table) {
+        flushParagraph();
+        fragment.append(table.container);
+        index = table.end - 1;
+      } else {
+        paragraph.push(line);
+      }
     }
   }
   flushParagraph();

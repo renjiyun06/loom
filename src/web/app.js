@@ -781,6 +781,7 @@ function setButtonLabel(button, label) {
 function updateComposer() {
   const phase = recording?.phase;
   const textLocked = sending === "message";
+  const attachmentsLocked = Boolean(sending) || phase === "finishing";
   const voiceLocked = phase === "starting" || phase === "finishing" || sending === "voice";
   const paused = phase === "paused";
   const canSend = canSendMessage();
@@ -799,9 +800,10 @@ function updateComposer() {
   const status = offline ? "连接中断，正在重试" : "";
   composerHint.dataset.state = status ? "status" : "shortcut";
   setText(composerHint, status || "Enter 发送 · Shift Enter 换行");
-  $("attachButton").disabled = textLocked;
+  $("attachButton").disabled = attachmentsLocked;
+  $("fileInput").disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
-  for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = textLocked;
+  for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = attachmentsLocked;
   updateToolbarControls();
 }
 
@@ -1000,23 +1002,28 @@ function confirmRecording() {
 
 async function submitMessage(audio) {
   if (!canSendMessage()) return;
+  if (audio && files.reduce((total, file) => total + file.size, audio.size) >= uploadLimit) {
+    showError("composerError", "语音和附件的总大小须小于 128 MB。");
+    updateComposer();
+    return;
+  }
   const generation = session;
   const form = new FormData();
   form.append("text", audio ? "" : messageInput.value.trim());
   if (audio) form.append("audio", audio);
-  else for (const file of files) form.append("files", file);
+  for (const file of files) form.append("files", file);
   sending = audio ? "voice" : "message";
   updateComposer();
   showError("composerError");
   try {
     await api("messages", { method: "POST", body: form, failure: "消息发送失败，请重试。" });
     if (generation !== session) return;
+    if (!audio) messageInput.value = "";
+    files = [];
+    renderDraftFiles();
     if (audio) {
       if (recording?.file === audio) clearRecording();
     } else {
-      messageInput.value = "";
-      files = [];
-      renderDraftFiles();
       resizeComposer();
     }
     scrollToLatest();
@@ -1063,6 +1070,7 @@ $("attachButton").addEventListener("click", () => {
 $("fileInput").addEventListener("change", (event) => {
   const selection = [...event.target.files];
   event.target.value = "";
+  if (event.target.disabled) return;
   if ([...files, ...selection].reduce((total, file) => total + file.size, 0) >= uploadLimit) {
     showError("composerError", "单条消息的附件总大小须小于 128 MB。");
     return;

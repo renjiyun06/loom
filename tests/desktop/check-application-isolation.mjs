@@ -821,23 +821,30 @@ try {
     'live-activity-after-restored-echo');
     assert.deepEqual(resumedActivity, [true, true, true]);
     const browserRecording = path.join(fixture, 'browser-recording.webm');
+    const voiceAttachment = 'voice-attachment.txt';
+    const voiceAttachmentContent = 'Fixture file sent with the recording';
+    fs.writeFileSync(path.join(fixture, voiceAttachment), voiceAttachmentContent);
     execFileSync(path.join(fixture, 'runtime/media/ffmpeg.exe'), [
       '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=0.35',
       '-c:a', 'libopus', browserRecording,
     ], {windowsHide: true});
-    const [audioId, messageId] = await gt(`| manager message record job |
+    const [audioId, messageId, attachmentId] = await gt(`| manager message record job |
      manager := Smalltalk globals at: #LoomGtVoice.
      (manager instVarNamed: #poller) terminate.
-     [ message := LMWebConversation submitAudioFile: (ExperimentRoot / 'browser-recording.webm') fullName text: ''.
+     [ message := LMWebConversation submitAudioFile: (ExperimentRoot / 'browser-recording.webm') fullName
+        text: '' files: { (ExperimentRoot / '${voiceAttachment}') fullName }.
        record := LoomConversation records detect: [ :item | (item at: 'id') = message ].
        job := manager job: (record at: 'audioId').
        job at: 'state' put: 'processing'; at: 'nextPoll' put: 9999999999999.
        manager save: job ] ensure: [ manager start ].
-     { job at: 'id'. message }`,
+     { job at: 'id'. message. (record at: 'attachmentIds') first }`,
     'submit-browser-compatible-recording-after-restart', 60000);
     const originalAudio = await gt(`LMWebConversation audioInfo: '${audioId}'`, 'web-audio-original');
     assert.equal(originalAudio.name, 'original.webm');
     assert.deepEqual(fs.readFileSync(originalAudio.path), fs.readFileSync(browserRecording));
+    const attachedFile = await gt(`LMWebConversation attachmentInfo: '${attachmentId}'`, 'web-audio-attachment');
+    assert.equal(attachedFile.name, voiceAttachment);
+    assert.equal(fs.readFileSync(attachedFile.path, 'utf8'), voiceAttachmentContent);
     const webMessagePair = async (id, label) => {
       const {messages, busy} = await gt('LMWebConversation stateWithLimit: 100', label);
       return {busy, user: messages.find(row => row.id === id + '-user'),
@@ -847,6 +854,7 @@ try {
       const {user, assistant} = await webMessagePair(messageId, label);
       assert.equal(user.audio.id, audioId);
       assert.equal(user.audio.playable, true);
+      assert.deepEqual(user.attachments, [{id: attachmentId, name: voiceAttachment}]);
       return [user.audio.state, user.text, assistant?.text ?? null, assistant?.pending ?? false];
     };
     assert.equal(await gt('LoomConversation nextInput isNil', 'pending-audio-waits-for-transcription'), true);

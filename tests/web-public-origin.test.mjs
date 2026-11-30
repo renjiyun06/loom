@@ -42,6 +42,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   let contextPercent = 35;
   let switches = 0;
   const saved = [];
+  const submissions = [];
+  const readUpload = async file => ({name: path.basename(file), content: await fs.readFile(file, 'utf8')});
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
   const bridge = {
@@ -49,6 +51,14 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     history: before => { historyCalls.push(before); return page; },
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: () => null,
+    submit: async (text, files) => {
+      submissions.push({text, files: await Promise.all(files.map(readUpload))});
+      return 'text-message';
+    },
+    submitAudio: async (audio, text, files) => {
+      submissions.push({audio: await readUpload(audio), text, files: await Promise.all(files.map(readUpload))});
+      return 'voice-message';
+    },
     toolbarStatus,
     settings: () => settings,
     saveSettings: ({threadId, ...current}) => {
@@ -118,6 +128,49 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(lan, '/api/state', {headers: {Authorization}})).status, 401);
   assert.equal((await request(lan, '/api/state', {headers: {Cookie: `__Host-loom-web=${token}`}})).status, 401);
   assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization: `Bearer ${lanToken}`}})).status, 401);
+
+  await t.test('one multipart message carries the recording and attachments together', async () => {
+    const audio = {name: 'recording.webm', content: 'recorded audio bytes'};
+    const files = [
+      {name: 'contract.txt', content: 'contract bytes'},
+      {name: 'notes.txt', content: 'note bytes'},
+    ];
+    const form = new FormData();
+    form.append('text', 'caption');
+    for (const {name, content} of files) form.append('files', new Blob([content]), name);
+    form.append('audio', new Blob([audio.content]), audio.name);
+    const send = async () => {
+      const payload = new Response(form);
+      return request(publicOrigin, '/api/messages', {
+        method: 'POST',
+        headers: {Authorization, Origin: publicOrigin, 'Content-Type': payload.headers.get('content-type')},
+        body: Buffer.from(await payload.arrayBuffer()),
+      });
+    };
+
+    const combined = await send();
+    assert.equal(combined.status, 201);
+    assert.deepEqual(JSON.parse(combined.body), {id: 'voice-message'});
+    assert.deepEqual(submissions, [{audio, text: 'caption', files}]);
+
+    form.append('audio', new Blob(['second recording']), 'second.webm');
+    assert.equal((await send()).status, 400);
+    assert.equal(submissions.length, 1);
+
+    form.delete('audio');
+    const text = await send();
+    assert.equal(text.status, 201);
+    assert.deepEqual(JSON.parse(text.body), {id: 'text-message'});
+    assert.deepEqual(submissions[1], {text: 'caption', files});
+
+    form.delete('files');
+    form.delete('text');
+    form.append('audio', new Blob([audio.content]), audio.name);
+    const voice = await send();
+    assert.equal(voice.status, 201);
+    assert.deepEqual(JSON.parse(voice.body), {id: 'voice-message'});
+    assert.deepEqual(submissions[2], {audio, text: '', files: []});
+  });
 
   await t.test('toolbar and session settings use the authenticated origin and reflect changes', async () => {
     const auth = {Authorization, Origin: publicOrigin};

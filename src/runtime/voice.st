@@ -80,12 +80,14 @@ voice class compile: 'label: job
 (LMConversation includesSelector: #prepareTextPrompt:) ifFalse: [
  LMConversation compile: 'prepareTextPrompt:' , ((LMConversation >> #preparePrompt:) sourceCode allButFirst: 'preparePrompt:' size) ].
 LMConversation compile: 'submitAudio: audioId text: text
+ ^ self submitAudio: audioId text: text files: #()'.
+LMConversation compile: 'submitAudio: audioId text: text files: paths
  | job |
  job := LMVoice job: audioId.
  job ifNil: [ self error: ''找不到音频'' ].
  (job at: ''state'') = ''recording'' ifTrue: [ self error: ''请先停止录音'' ].
  ^ self submitMessage: (Dictionary new
-  at: ''text'' put: text; at: ''audioId'' put: audioId;
+  at: ''text'' put: text; at: ''audioId'' put: audioId; at: ''files'' put: paths;
   at: ''recordedMessageId'' put: (job at: ''messageId'' ifAbsent: [ nil ]); yourself)'.
 LMConversation compile: 'nextInput
  | jobs |

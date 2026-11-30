@@ -164,15 +164,21 @@ web class compile: 'addAudio: job id: id correction: correction awaitingReply: a
 web class compile: 'submitText: text files: paths
  ^ self conversation submit: text files: paths'.
 web class compile: 'submitAudioFile: path text: text
- ^ self conversation submitAudioFile: path text: text'.
+ ^ self submitAudioFile: path text: text files: #()'.
+web class compile: 'submitAudioFile: path text: text files: paths
+ ^ self conversation submitAudioFile: path text: text files: paths'.
 LMConversation compile: 'submitAudioFile: path text: text
+ ^ self submitAudioFile: path text: text files: #()'.
+LMConversation compile: 'submitAudioFile: path text: text files: paths
  | receipt |
  (text isString and: [ text size <= 50000 ]) ifFalse: [ self error: ''消息内容无效'' ].
  ^ mutex critical: [
   (self isProcessing or: [ self nextInput notNil ]) ifTrue: [ self error: ''请等当前消息处理完成后再发送'' ].
+  paths do: [ :each |
+   each asFileReference isFile ifFalse: [ self error: ''附件必须是可读取的文件。'' ] ].
   receipt := LMVoice await: (LMVoice request: ''import'' options: (Dictionary new at: ''file'' put: path; yourself)).
   (receipt at: ''ok'') ifFalse: [ self error: (receipt at: ''error'') ].
-  self submitAudio: (receipt at: ''audioId'') text: text ]'.
+  self submitAudio: (receipt at: ''audioId'') text: text files: paths ]'.
 web class compile: 'attachmentInfo: id
  | conversation attachment file expected |
  (id isString and: [ id isNotEmpty ]) ifFalse: [ ^ nil ].

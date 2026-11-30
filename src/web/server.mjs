@@ -97,7 +97,7 @@ const liveBridge = {
   saveSettings: values => gt(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
   newConversation: () => gt('LMWebConversation newConversation', 15_000),
   submit: (text, files) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)}`, 30_000),
-  submitAudio: (file, text) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)}`, 90_000),
+  submitAudio: (file, text, files) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)}`, 90_000),
   attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
   audio: id => gt(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
 };
@@ -148,13 +148,13 @@ async function stageMessage(request, origin, bridge) {
   const text = form.get('text') ?? '';
   const files = form.getAll('files');
   const recordings = form.getAll('audio');
-  if (typeof text !== 'string' || recordings.length > 1 || (recordings.length && files.length) ||
-      [...files, ...recordings].some(file => typeof file?.arrayBuffer !== 'function') ||
-      ![...files, ...recordings].every(file => file.size > 0)) {
-    throw new WebError(400, '请发送文字和附件，或单独发送一段录音。');
+  const uploads = [...files, ...recordings];
+  if (typeof text !== 'string' || recordings.length > 1 ||
+      uploads.some(file => typeof file?.arrayBuffer !== 'function' || !file.size)) {
+    throw new WebError(400, '消息格式无效，每条消息最多包含一段录音。');
   }
-  if (!text.trim() && !files.length && !recordings.length) throw new WebError(400, '请输入消息。');
-  if (!files.length && !recordings.length) return bridge.submit(text, []);
+  if (!text.trim() && !uploads.length) throw new WebError(400, '请输入消息。');
+  if (!uploads.length) return bridge.submit(text, []);
 
   await fs.mkdir(uploadRoot, {recursive: true});
   const directory = await fs.mkdtemp(path.join(uploadRoot, 'message-'));
@@ -162,7 +162,7 @@ async function stageMessage(request, origin, bridge) {
   const subdirectories = [];
   let retain = false;
   try {
-    for (const [index, file] of [...files, ...recordings].entries()) {
+    for (const [index, file] of uploads.entries()) {
       const folder = path.join(directory, String(index));
       await fs.mkdir(folder);
       subdirectories.push(folder);
@@ -170,7 +170,9 @@ async function stageMessage(request, origin, bridge) {
       staged.push(target);
       await fs.writeFile(target, Buffer.from(await file.arrayBuffer()), {flag: 'wx'});
     }
-    return await (recordings.length ? bridge.submitAudio(staged[0], text) : bridge.submit(text, staged));
+    return await (recordings.length
+      ? bridge.submitAudio(staged.at(-1), text, staged.slice(0, -1))
+      : bridge.submit(text, staged));
   } catch (error) {
     retain = error.uncertain === true;
     throw error;

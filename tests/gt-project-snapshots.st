@@ -1,6 +1,6 @@
 "Project snapshot regression in disposable conversation and snapshot stores."
 | base store project snapshots reopened check collect draft recent turns first second
-  invalidError staleError winner |
+  fullLength oversizeError invalidError staleError winner |
 base := FileLocator temp / ('loom-project-snapshots-test-' , UUID new asString).
 store := LMConversationStore new directory: base / 'conversation'; yourself.
 snapshots := LoomProjectSnapshots new directory: base / 'snapshots'; yourself.
@@ -43,11 +43,27 @@ reopened := LoomProjectSnapshots new directory: base / 'snapshots'; yourself.
 check value: ((reopened latestForId: project id) = first and: [ (reopened latestForId: 'beta') isNil ])
  value: 'A new reader can retrieve the saved snapshot by its project ID'.
 
+store replaceProjectIds: #('beta') forMessage: 'turn-1'.
+check value: (LoomProjectSnapshots maximumTextLength = 4000) value: 'The snapshot budget is 4000 characters'.
+fullLength := WideString new: 4000 withAll: $字.
 second := snapshots refreshProject: project collecting: collect using: [ :input |
  check value: (input previous = first) value: 'A refresh receives the previous saved snapshot'.
- draft value: '# Alpha, refreshed snapshot (#3)' value: #(3) ].
+ check value: (input turnCount = 200 and: [
+  ((input turnsFrom: 1 limit: 1) first at: 'sequence') = 3 and: [
+   ((input turnsFrom: 200 limit: 1) first at: 'sequence') = 202 ] ])
+  value: 'A refresh rereads earlier project links even when the latest sequence is unchanged'.
+ draft value: (String lf, fullLength, String lf) value: #(3) ].
 check value: ((second at: 'version') ~= (first at: 'version') and: [
  (reopened latestForId: project id) = second ]) value: 'A successful refresh replaces the current snapshot'.
+check value: ((second at: 'text') = fullLength)
+ value: 'The full character budget is accepted after trimming surrounding whitespace'.
+
+oversizeError := [
+ snapshots refreshProject: project collecting: collect using: [ :input |
+  draft value: (fullLength, '字') value: #(3) ].
+ nil ] on: Error do: [ :error | error ].
+check value: (oversizeError notNil and: [ (reopened latestForId: project id) = second ])
+ value: 'An oversize draft is rejected without replacing the current snapshot'.
 
 invalidError := [
  snapshots refreshProject: project collecting: collect using: [ :input |
@@ -60,7 +76,7 @@ staleError := [
  snapshots refreshProject: project collecting: collect using: [ :outerInput |
   winner := reopened refreshProject: project collecting: collect using: [ :innerInput |
    draft value: '# Alpha, newer snapshot (#202)' value: #(202) ].
-  draft value: '# Alpha, stale snapshot (#1)' value: #(1) ].
+  draft value: '# Alpha, stale snapshot (#3)' value: #(3) ].
  nil ] on: Error do: [ :error | error ].
 check value: (staleError notNil and: [ winner notNil and: [
  (reopened latestForId: project id) = winner ] ])

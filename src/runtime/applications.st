@@ -115,8 +115,10 @@ applications class compile: 'install
     self load: ''activity-timeline.st''.
     self load: ''conversation-mermaid.st''.
     self load: ''conversation-components.st''.
+    self load: ''codex-settings-ui.st''.
     self load: ''conversation-ui.st'' ].
    self attempt: ''activity-dashboard-view'' during: [
+    self load: ''activity-dashboard-session.st''.
     self load: ''activity-dashboard-card.st''.
     self load: ''activity-dashboard.st'' ].
    ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LoomConversation start ] ]

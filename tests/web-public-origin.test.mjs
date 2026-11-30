@@ -32,7 +32,9 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   });
   await fs.writeFile(file, '0123456789');
 
-  const state = {messages: [{id: 'msg', audio: {id: 'recording'}, attachments: [{id: 'contract'}]}], activities: []};
+  const state = {messages: [{id: 'msg', audio: {id: 'recording'},
+    attachments: [{id: 'contract'}, {id: 'image'}, {id: 'vector'}]}], activities: []};
+  const attachmentFiles = new Map();
   const page = {messages: [{id: 'old', sequence: 3, audio: {id: 'recording'}, attachments: [{id: 'contract'}]}],
     nextBefore: null};
   const historyCalls = [];
@@ -50,7 +52,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     state: () => state,
     history: before => { historyCalls.push(before); return page; },
     audio: () => ({name: 'recording.wav', path: file}),
-    attachment: () => null,
+    attachment: id => attachmentFiles.get(id),
     submit: async (text, files) => {
       submissions.push({text, files: await Promise.all(files.map(readUpload))});
       return 'text-message';
@@ -86,8 +88,10 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
         const chunks = [];
         response.on('data', chunk => chunks.push(chunk));
         response.on('error', reject);
-        response.on('end', () => resolve({status: response.statusCode, headers: response.headers,
-          body: Buffer.concat(chunks).toString()}));
+        response.on('end', () => {
+          const bytes = Buffer.concat(chunks);
+          resolve({status: response.statusCode, headers: response.headers, body: bytes.toString(), bytes});
+        });
       });
       req.on('error', reject);
       req.end(body);
@@ -225,6 +229,64 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.ok(!message.audio.url.includes(token));
   const lanState = await request(lan, '/api/state', {headers: {Cookie}});
   assert.deepEqual(JSON.parse(lanState.body), state);
+
+  await t.test('only authorized raster attachments are served inline for preview', async previewTest => {
+    const attachmentDir = path.join(root, 'state', 'conversation');
+    await fs.mkdir(attachmentDir, {recursive: true});
+    const folder = await fs.mkdtemp(path.join(attachmentDir, 'web-preview-test-'));
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/WLEAAAAASUVORK5CYII=', 'base64');
+    const files = [
+      ['image', 'original.PNG', 'screenshot.png', png],
+      ['vector', 'original.svg', 'vector.png', '<svg xmlns="http://www.w3.org/2000/svg"/>'],
+      ['contract', 'original.txt', 'contract.txt', 'fixture document'],
+    ];
+    previewTest.after(async () => {
+      for (const [id, basename] of files) {
+        attachmentFiles.delete(id);
+        await fs.unlink(path.join(folder, basename)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      }
+      await fs.rmdir(folder);
+    });
+    for (const [id, basename, name, content] of files) {
+      const filePath = path.join(folder, basename);
+      await fs.writeFile(filePath, content);
+      attachmentFiles.set(id, {path: filePath, name});
+    }
+
+    const url = message.attachments.find(item => item.id === 'image').url;
+    const publicPreview = `${url}&preview=1`;
+    const privatePreview = '/api/attachment/image?preview=1';
+    for (const result of [
+      await request(publicOrigin, publicPreview, {headers: {'Sec-Fetch-Site': 'same-origin'}}),
+      await request(lan, privatePreview, {headers: {Cookie}}),
+    ]) {
+      assert.equal(result.status, 200);
+      assert.equal(result.headers['content-type'], 'image/png');
+      assert.equal(result.headers['content-disposition'], undefined);
+      assert.equal(result.headers['x-content-type-options'], 'nosniff');
+      assert.equal(result.headers['cross-origin-resource-policy'], 'same-origin');
+      assert.deepEqual(result.bytes, png);
+    }
+    const head = await request(publicOrigin, publicPreview, {method: 'HEAD'});
+    assert.equal(head.status, 200);
+    assert.equal(head.headers['content-type'], 'image/png');
+    assert.equal(head.headers['content-length'], String(png.length));
+    assert.equal(head.bytes.length, 0);
+    assert.equal((await request(publicOrigin, privatePreview)).status, 401);
+    assert.equal((await request(lan, privatePreview)).status, 401);
+    assert.equal((await request(publicOrigin, publicPreview, {headers: {'Sec-Fetch-Site': 'cross-site'}})).status, 401);
+
+    for (const [id, , name] of files) {
+      const downloadUrl = message.attachments.find(item => item.id === id).url;
+      const download = await request(publicOrigin, downloadUrl);
+      assert.equal(download.status, 200);
+      assert.equal(download.headers['content-type'], 'application/octet-stream');
+      assert.equal(download.headers['content-disposition'], `attachment; filename*=UTF-8''${name}`);
+      if (id !== 'image') {
+        assert.equal((await request(publicOrigin, `${downloadUrl}&preview=1`)).status, 415);
+      }
+    }
+  });
 
   assert.equal((await request(publicOrigin, '/api/history?before=4', {headers: {Cookie}})).status, 401);
   assert.equal((await request(lan, '/api/history?before=4', {headers: {Authorization}})).status, 401);

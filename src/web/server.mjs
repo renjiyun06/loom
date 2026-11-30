@@ -22,6 +22,11 @@ const audioContentTypes = new Map([
   ['.wav', 'audio/wav'], ['.webm', 'audio/webm'], ['.m4a', 'audio/mp4'],
   ['.mp4', 'audio/mp4'], ['.ogg', 'audio/ogg'], ['.mp3', 'audio/mpeg'], ['.flac', 'audio/flac'],
 ]);
+const imageContentTypes = new Map([
+  ['.avif', 'image/avif'], ['.bmp', 'image/bmp'], ['.gif', 'image/gif'],
+  ['.heic', 'image/heic'], ['.heif', 'image/heif'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'],
+  ['.png', 'image/png'], ['.tif', 'image/tiff'], ['.tiff', 'image/tiff'], ['.webp', 'image/webp'],
+]);
 const uploadRoot = path.join(root, 'state', 'web', 'uploads');
 const maxUpload = 128 * 1024 * 1024;
 const cookieName = '__Host-loom-web';
@@ -194,7 +199,7 @@ function downloadName(name) {
   return encodeURIComponent(String(name).toWellFormed()).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`);
 }
 
-async function serveFile(request, response, info, audio) {
+async function serveFile(request, response, info, {audio, preview}) {
   if (!info || typeof info.path !== 'string') throw new WebError(404, '文件不可用。');
   const base = audio ? path.join(root, 'state', 'audio') : path.join(root, 'state', 'conversation');
   const [resolvedBase, resolvedPath] = await Promise.all([fs.realpath(base), fs.realpath(info.path)])
@@ -202,7 +207,9 @@ async function serveFile(request, response, info, audio) {
   if (!inside(resolvedBase, resolvedPath)) throw new WebError(404, '文件不可用。');
   const file = await fs.stat(resolvedPath);
   if (!file.isFile()) throw new WebError(404, '文件不可用。');
-  const type = audio && audioContentTypes.get(path.extname(resolvedPath).toLowerCase());
+  const extension = path.extname(resolvedPath).toLowerCase();
+  const type = (audio ? audioContentTypes : preview ? imageContentTypes : null)?.get(extension);
+  if (preview && !type) throw new WebError(415, '此附件无法预览。');
   response.setHeader('Content-Type', type || 'application/octet-stream');
   if (!type) response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${downloadName(info.name || path.basename(resolvedPath))}`);
   let start = 0;
@@ -391,7 +398,9 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else {
       if (!file) throw new WebError(404, '找不到这个内容。');
       const audio = file[1] === 'audio';
-      await serveFile(request, response, await (audio ? bridge.audio(file[2]) : bridge.attachment(file[2])), audio);
+      const preview = !audio && url.searchParams.get('preview') === '1';
+      const info = await (audio ? bridge.audio(file[2]) : bridge.attachment(file[2]));
+      await serveFile(request, response, info, {audio, preview});
     }
   }
 

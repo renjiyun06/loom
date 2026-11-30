@@ -25,6 +25,8 @@ const settingsModel = $("settingsModel");
 const settingsEffort = $("settingsEffort");
 const settingsFast = $("settingsFast");
 const saveSettingsButton = $("saveSettings");
+const imagePreview = $("imagePreview");
+const imagePreviewImage = $("imagePreviewImage");
 const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
   Array.from({ length: 12 }, () => wave.appendChild(document.createElement("span"))));
 const composerHint = $("composerHint");
@@ -38,7 +40,7 @@ const uploadLimit = 128 * 1024 * 1024;
 const messageNodes = new Map();
 const mediaNodes = new Set();
 const mediaRefreshInterval = 10 * 60_000;
-const imageExtension = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|svg|tiff?|webp)$/i;
+const previewableImageExtension = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const voiceLabels = new Map(Object.entries({
   queued: "等待转录", preparing: "正在准备音频", uploading: "正在上传音频",
@@ -334,6 +336,7 @@ function leaveChat(message = "") {
   toolbarStatus = undefined;
   nextToolbarRead = 0;
   if (settingsDialog.open) settingsDialog.close();
+  if (imagePreview.open) imagePreview.close();
   showToolbarNotice();
   historyRequest?.abort();
   historyRequest = undefined;
@@ -609,9 +612,41 @@ function renderAnswer(target, text) {
   target.replaceChildren(fragment);
 }
 
+function showImagePreview(link, name) {
+  const previewUrl = new URL(link.href);
+  previewUrl.searchParams.set("preview", "1");
+  setText($("imagePreviewTitle"), name);
+  const download = $("imagePreviewDownload");
+  download.href = link.href;
+  download.download = name;
+  imagePreviewImage.hidden = true;
+  showError("imagePreviewStatus", "正在加载图片…");
+  link.focus({ preventScroll: true });
+  imagePreview.showModal();
+  imagePreviewImage.src = previewUrl;
+}
+
+$("imagePreviewClose").addEventListener("click", () => imagePreview.close());
+imagePreview.addEventListener("close", () => {
+  if (imagePreview.open) return;
+  imagePreviewImage.removeAttribute("src");
+  $("imagePreviewDownload").removeAttribute("href");
+});
+imagePreviewImage.addEventListener("load", () => {
+  if (!imagePreview.open) return;
+  imagePreviewImage.hidden = false;
+  showError("imagePreviewStatus");
+});
+imagePreviewImage.addEventListener("error", () => {
+  if (!imagePreview.open) return;
+  imagePreviewImage.hidden = true;
+  showError("imagePreviewStatus", "图片无法预览，可以下载后查看。");
+});
+
 function attachmentChip(file, onRemove) {
   const name = file.name || "下载附件";
-  const icon = $(imageExtension.test(name.trimEnd()) ? "attachmentImageIcon" : "attachmentFileIcon");
+  const canPreview = previewableImageExtension.test(name.trimEnd());
+  const icon = $(canPreview || /\.svg$/i.test(name.trimEnd()) ? "attachmentImageIcon" : "attachmentFileIcon");
   const item = element("li", "attachment-chip");
   const label = element(onRemove ? "span" : "a", "attachment-label");
   label.title = name;
@@ -626,6 +661,14 @@ function attachmentChip(file, onRemove) {
   } else {
     label.href = file.url || `/api/attachment/${encodeURIComponent(file.id)}`;
     label.download = file.name || "";
+    if (canPreview) {
+      label.setAttribute("aria-haspopup", "dialog");
+      label.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        showImagePreview(label, name);
+      });
+    }
   }
   return item;
 }

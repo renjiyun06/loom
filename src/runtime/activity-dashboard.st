@@ -107,12 +107,12 @@ ui compile: 'sessionDescriptors
 ui compile: 'collectUpdatesFor: descriptors with: readers
  | visibleCards |
  visibleCards := cards.
- ^ descriptors collect: [ :descriptor | | id card limit reader |
+ ^ descriptors collect: [ :descriptor | | id card reader |
   id := descriptor at: ''id''.
   card := visibleCards at: id ifAbsent: [ nil ].
-  limit := card ifNil: [ 100 ] ifNotNil: #pageLimit.
-  reader := readers at: id ifAbsentPut: [ LMActivityReader new ].
-  { descriptor. reader pageOf: limit session: id } ]'.
+  reader := readers at: id ifAbsentPut: [ LMActivityDashboardReader new ].
+  { descriptor. reader pageFor: id request: (card ifNotNil: #pageRequest)
+    following: (card ifNil: [ true ] ifNotNil: #isFollowing) } ]'.
 ui compile: 'sameUpdates: updates as: previous
  (previous isNil or: [ previous size ~= updates size ]) ifTrue: [ ^ false ].
  updates withIndexDo: [ :entry :index | | earlier |

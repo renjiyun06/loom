@@ -119,6 +119,7 @@ applications class compile: 'install
     self load: ''conversation-ui.st'' ].
    self attempt: ''activity-dashboard-view'' during: [
     self load: ''activity-dashboard-session.st''.
+    self load: ''activity-dashboard-reader.st''.
     self load: ''activity-dashboard-card.st''.
     self load: ''activity-dashboard.st'' ].
    ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LoomConversation start ] ]

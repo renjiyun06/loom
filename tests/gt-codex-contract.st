@@ -610,4 +610,42 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
  verify value: (((visible collect: [ :row | { row at: 'id'. row at: 'seq' } ]) asArray) = rawIds)
   value: 'the separate activity rows keep their identifiers and order after reopening'
 ] value.
+[
+ | store session callId append reader read items latest paused older token live |
+ store := LMNativeSessionRegistry new initializeAt: base / 'dashboard-window'; yourself.
+ session := store register: 'Dashboard-window'.
+ callId := UUID new asString.
+ store beginCall: (Dictionary new at: 'id' put: callId; at: 'action' put: 'ask';
+  at: 'clientKey' put: (session at: 'clientKey'); yourself).
+ append := [ :from :to |
+  store database: [ :db | db transaction: [ from to: to do: [ :index |
+   store putActivity: (Dictionary new at: 'type' put: 'loomActivity'; at: 'title' put: index asString;
+    at: 'text' put: ''; at: 'status' put: 'completed'; at: 'at' put: store now; yourself)
+    call: callId item: index asString on: db ] ] ] ].
+ append value: 1 value: 180.
+ reader := LMActivityDashboardReader new registry: store; yourself.
+ read := [ :requestToken :follow | reader pageFor: 'Dashboard-window' request: requestToken following: follow ].
+ items := [ :page | (page at: 'items') collect: [ :row | row at: 'title' ] ].
+ latest := read value: nil value: true.
+ verify value: ((items value: latest) = ((81 to: 180) collect: #asString) asArray and: [
+  (latest at: 'older') and: [ (latest at: 'newer') not ] ]) value: 'a fresh dashboard loads only the latest hundred rows'.
+ read value: nil value: false.
+ append value: 181 value: 185.
+ paused := read value: nil value: false.
+ verify value: ((paused at: 'newer') and: [ (items value: paused) = (items value: latest) ])
+  value: 'new activity leaves a paused dashboard window in place'.
+ token := { #older. Object new }.
+ older := read value: token value: false.
+ verify value: ((items value: older) = ((31 to: 130) collect: #asString) asArray and: [
+  (older at: 'request') == token and: [ (read value: token value: false) == older ] ])
+  value: 'a single upward request replaces fifty rows and can be retried without shifting twice'.
+ live := read value: nil value: true.
+ verify value: ((items value: live) = ((86 to: 185) collect: #asString) asArray and: [ (live at: 'newer') not ])
+  value: 'resuming live mode reads the latest bounded window'.
+ append value: 186 value: 235.
+ live := read value: nil value: true.
+ verify value: ((items value: live) = ((136 to: 235) collect: #asString) asArray and: [
+  ((store activitySummariesBefore: nil limit: 300 session: 'Dashboard-window' managedOnly: false) at: 'items') size = 235 ])
+  value: 'live activity evicts old summaries from memory while the registry keeps all rows'
+] value.
 'GT Codex contract passed'

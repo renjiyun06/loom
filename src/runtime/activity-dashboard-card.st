@@ -1,7 +1,7 @@
 "An independently scrollable activity list for one Loom session."
 | card |
 card := (Object << #LMActivityDashboardCard
- slots: #(sessionId world root header stateDot title modelLabel effortLabel fastLabel contextLabel weeklyLabel emptyLabel list items page limit follow caption runState modelText contextHint descriptorSnapshot expansions detailModes closed);
+ slots: #(sessionId world root header stateDot title modelLabel effortLabel fastLabel contextLabel weeklyLabel emptyLabel list items page pageRequest follow scrollTransition caption runState modelText contextHint descriptorSnapshot expansions detailModes closed);
  package: 'Loom-Interface') install.
 card compile: 'initializeFor: id in: aWorld
  sessionId := id.
@@ -13,18 +13,20 @@ card compile: 'initializeFor: id in: aWorld
  items := OrderedCollection new.
  expansions := Dictionary new.
  detailModes := Dictionary new.
- limit := self pageSize.
  follow := true.
  closed := false.
  self build.
  ^ self'.
 card compile: 'element ^ root'.
-#(settingsAction: metadataLabel:id: setLabel:text: fitTitle fitModel fitName:preferred:in:width:) do: [ :selector |
+#(settingsAction: metadataLabel:id: setLabel:text: fitTitle fitModel fitName:preferred:in:width:
+ pageSize pageLimit requestOlder scrollTo:anchor:on:) do: [ :selector |
  (card includesSelector: selector) ifTrue: [ card removeSelector: selector ] ].
-card compile: 'pageSize ^ 100'.
-card compile: 'pageLimit ^ limit'.
+card compile: 'pageRequest ^ pageRequest'.
+card compile: 'isFollowing ^ follow'.
 card compile: 'close
  closed := true.
+ pageRequest := nil.
+ scrollTransition := nil.
  world := nil'.
 card compile: 'build
  | spacer rule content viewport |
@@ -71,11 +73,8 @@ card compile: 'build
   items: items; yourself.
  viewport := list childNamed: #scrollable.
  viewport addEventHandlerOn: BlElementScrolledEvent do: [ :event |
-  (event target == viewport eventDispatcher and: [ event delta y isZero not ]) ifTrue: [
-   follow := viewport canScrollDown not.
-   (event delta y < 0 and: [ viewport canScrollUp not ]) ifTrue: [ self requestOlder ] ] ].
- viewport addEventHandlerOn: BlMouseWheelEvent do: [ :event |
-  (event isScrollUp and: [ viewport canScrollUp not ]) ifTrue: [ self requestOlder ] ].
+  event target == viewport eventDispatcher ifTrue: [ self scrolledBy: event delta y in: viewport ] ].
+ viewport addEventHandlerOn: BlMouseWheelEvent do: [ :event | self wheel: event in: viewport ].
  emptyLabel := LMChatStyle label: ''暂无活动'' size: 12.
  emptyLabel constraintsDo: [ :c | c frame horizontal alignCenter. c frame vertical alignCenter ].
  content addChildren: { list. emptyLabel }.
@@ -152,10 +151,31 @@ card compile: 'defer: block
  (closed or: [ world isNil ]) ifTrue: [ ^ self ].
  world enqueueTask: (BlTaskAction new action: [
   (closed not and: [ root parent notNil ]) ifTrue: [ block value ] ]; yourself)'.
-card compile: 'requestOlder
- (page notNil and: [ (page at: ''older'') and: [ (page at: ''limit'') = limit ] ]) ifTrue: [
+card compile: 'scrolledBy: delta in: viewport
+ (closed or: [ scrollTransition notNil ]) ifTrue: [ ^ self ].
+ delta < 0 ifTrue: [
   follow := false.
-  limit := limit + self pageSize ]'.
+  viewport canScrollUp ifFalse: [ self requestPage: #older ] ].
+ (delta > 0 and: [ viewport canScrollDown not ]) ifTrue: [ self reachedBottom ]'.
+card compile: 'wheel: event in: viewport
+ (closed or: [ scrollTransition notNil ]) ifTrue: [ ^ self ].
+ event isScrollUp ifTrue: [
+  viewport canScrollUp ifTrue: [ follow := false ] ifFalse: [
+   (self requestPage: #older) ifTrue: [ event consumed: true ] ] ].
+ (event isScrollDown and: [ viewport canScrollDown not ]) ifTrue: [
+  self reachedBottom ifTrue: [ event consumed: true ] ]'.
+card compile: 'requestPage: direction
+ (page notNil and: [ page at: direction asString ]) ifFalse: [ ^ false ].
+ pageRequest ifNotNil: [ ^ pageRequest first = direction ].
+ follow := false.
+ pageRequest := { direction. Object new }.
+ ^ true'.
+card compile: 'reachedBottom
+ page ifNil: [ ^ false ].
+ pageRequest ifNotNil: [ ^ pageRequest first = #newer ].
+ (page at: ''newer'') ifTrue: [ ^ self requestPage: #newer ].
+ follow := true.
+ ^ false'.
 card compile: 'visibleAnchor
  | viewport child index |
  viewport := list childNamed: #scrollable.
@@ -165,29 +185,60 @@ card compile: 'visibleAnchor
  (index between: 1 and: items size) ifFalse: [ ^ nil ].
  ^ { (items at: index) at: ''id''. child boundsInParent top }'.
 card compile: 'applyPage: incomingPage
- | incoming previousTail anchor index |
+ | incoming anchor transition previousTransition changed |
  (closed or: [ incomingPage == page ]) ifTrue: [ ^ self ].
  (incomingPage at: ''session'') = sessionId ifFalse: [ ^ self ].
+ pageRequest ifNotNil: [
+  (incomingPage at: ''request'') == pageRequest ifFalse: [ ^ self ].
+  pageRequest := nil ].
  incoming := incomingPage at: ''items''.
- previousTail := items ifEmpty: [ nil ] ifNotEmpty: [ items last at: ''id'' ].
- (follow not and: [ items notEmpty and: [ incoming notEmpty and: [
-  (items first at: ''id'') ~= (incoming first at: ''id'') ] ] ]) ifTrue: [ anchor := self visibleAnchor ].
- LMChatStyle syncActivities: list collection: items with: incoming.
+ previousTransition := scrollTransition.
+ follow ifFalse: [
+  anchor := previousTransition ifNotNil: #first.
+  anchor ifNil: [ anchor := self readingAnchor ] ].
+ transition := { anchor }.
+ scrollTransition := transition.
+ changed := LMChatStyle syncActivities: list collection: items with: incoming.
  page := incomingPage.
+ changed ifFalse: [ scrollTransition := previousTransition. ^ self ].
+ self pruneDetailState.
  emptyLabel visibility: (items ifEmpty: [ BlVisibility visible ] ifNotEmpty: [ BlVisibility gone ]).
- items ifEmpty: [ ^ self ].
- index := anchor
-  ifNotNil: [ incoming findFirst: [ :item | (item at: ''id'') = anchor first ] ]
-  ifNil: [ (follow and: [ (items last at: ''id'') ~= previousTail ]) ifTrue: [ items size ] ifFalse: [ 0 ] ].
- index > 0 ifTrue: [ self scrollTo: index anchor: anchor on: incomingPage ]'.
-card compile: 'scrollTo: index anchor: anchor on: incomingPage
- (list childNamed: #scrollable) enqueueTask: (BlDelayedTaskAction new delay: 40 milliSeconds; action: [
-  (closed not and: [ page == incomingPage ]) ifTrue: [
-   anchor ifNotNil: [ follow ifFalse: [ list scrollToIndex: index offset: anchor second ] ]
-    ifNil: [ follow ifTrue: [ list scrollToIndex: index ] ] ] ]; yourself)'.
+ self restoreScrollFor: transition'.
+card compile: 'readingAnchor
+ | anchor row |
+ anchor := self visibleAnchor.
+ anchor ifNil: [ ^ nil ].
+ row := items detect: [ :item | (item at: ''id'') = anchor first ] ifNone: [ ^ nil ].
+ ^ { anchor first. anchor second. row at: ''seq'' }'.
+card compile: 'restoreScrollFor: transition
+ | viewport |
+ viewport := list childNamed: #scrollable.
+ viewport enqueueTask: (BlDelayedTaskAction new delay: 40 milliSeconds; action: [
+  (closed not and: [ scrollTransition == transition ]) ifTrue: [
+   [ items ifNotEmpty: [
+     follow ifTrue: [ list scrollToIndex: items size ] ifFalse: [
+      transition first ifNotNil: [ :anchor | self scrollToAnchor: anchor ] ] ] ] ensure: [
+    viewport enqueueTask: (BlDelayedTaskAction new delay: 40 milliSeconds; action: [
+     scrollTransition == transition ifTrue: [ scrollTransition := nil ] ]; yourself) ] ] ]; yourself)'.
+card compile: 'scrollToAnchor: anchor
+ | index |
+ index := items findFirst: [ :item | (item at: ''id'') = anchor first ].
+ index > 0 ifTrue: [ ^ list scrollToIndex: index offset: anchor second ].
+ index := items findFirst: [ :item | (item at: ''seq'') >= anchor third ].
+ list scrollToIndex: (index = 0 ifTrue: [ items size ] ifFalse: [ index ])'.
+card compile: 'pruneDetailState
+ | retained |
+ (expansions isEmpty and: [ detailModes isEmpty ]) ifTrue: [ ^ self ].
+ retained := (items collect: [ :item | item at: ''id'' ]) asSet.
+ expansions keys do: [ :id | (retained includes: id) ifFalse: [ expansions removeKey: id ] ].
+ detailModes keys do: [ :id | (retained includes: id) ifFalse: [ detailModes removeKey: id ] ]'.
+card compile: 'includesActivity: id
+ ^ items anySatisfy: [ :item | (item at: ''id'') = id ]'.
 card compile: 'activityExpandedFor: id ^ expansions at: id ifAbsent: [ false ]'.
 card compile: 'activityExpanded: value for: id
- value ifTrue: [ expansions at: id put: true ] ifFalse: [ expansions removeKey: id ifAbsent: [ ] ]'.
+ value ifFalse: [ ^ expansions removeKey: id ifAbsent: [ ] ].
+ (self includesActivity: id) ifTrue: [ expansions at: id put: true ]'.
 card compile: 'activityDetailModeFor: id ^ detailModes at: id ifAbsent: [ nil ]'.
-card compile: 'activityDetailMode: value for: id detailModes at: id put: value'.
+card compile: 'activityDetailMode: value for: id
+ (self includesActivity: id) ifTrue: [ detailModes at: id put: value ]'.
 'Loom session activity card installed'

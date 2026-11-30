@@ -438,15 +438,14 @@ function addOverviewRow(id) {
   const row = element("li", "overview-session");
   row.dataset.sessionId = id;
   const dot = element("span", "overview-session-dot");
-  dot.setAttribute("aria-hidden", "true");
-  const state = element("span", "overview-session-state");
+  dot.setAttribute("role", "img");
   const activity = element("div", "overview-activity");
-  row.append(dot, element("span", "overview-session-name", id), state, activity);
+  row.append(dot, element("span", "overview-session-name", id), activity);
   const followingRow = id === "main" ? overviewSessions.firstElementChild :
     Array.from(overviewSessions.children).find((candidate) =>
       candidate.dataset.sessionId !== "main" && candidate.dataset.sessionId > id);
   overviewSessions.insertBefore(row, followingRow ?? null);
-  const entry = { row, state, activity };
+  const entry = { row, dot, activity };
   overviewRows.set(id, entry);
   return entry;
 }
@@ -482,7 +481,7 @@ function renderOverview(data) {
     if (typeof id !== "string" || !overviewStates.has(state)) continue;
     const entry = overviewRows.get(id) ?? addOverviewRow(id);
     entry.row.dataset.state = state;
-    setText(entry.state, overviewStates.get(state));
+    entry.dot.setAttribute("aria-label", overviewStates.get(state));
     updateOverviewActivity(entry, activity);
   }
   showError("overviewNotice", overviewRows.size ? "" : "暂无会话");

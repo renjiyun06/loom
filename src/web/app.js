@@ -11,6 +11,7 @@ const passwordInput = $("password");
 const passwordToggle = $("passwordToggle");
 const composer = $("composer");
 const messageInput = $("messageInput");
+const fileInput = $("fileInput");
 const sendButton = $("sendButton");
 const recordButton = $("recordButton");
 const recordingStrip = $("recordingStrip");
@@ -350,7 +351,7 @@ function leaveChat(message = "") {
   sending = false;
   files = [];
   messageInput.value = "";
-  $("fileInput").value = "";
+  fileInput.value = "";
   $("audioInput").value = "";
   passwordInput.value = "";
   setPasswordVisible(false);
@@ -843,7 +844,7 @@ function updateComposer() {
   setText(composerStatus, offline ? "连接中断，正在重试" : "");
   composerStatus.hidden = !offline;
   $("attachButton").disabled = attachmentsLocked;
-  $("fileInput").disabled = attachmentsLocked;
+  fileInput.disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
   for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = attachmentsLocked;
   updateToolbarControls();
@@ -866,6 +867,17 @@ function renderDraftFiles() {
     $("attachButton").focus();
   })));
   updateComposer();
+}
+
+function addDraftFiles(selection) {
+  if (fileInput.disabled || !selection.length) return;
+  if ([...files, ...selection].reduce((total, file) => total + file.size, 0) >= uploadLimit) {
+    showError("composerError", "单条消息的附件总大小须小于 128 MB。");
+    return;
+  }
+  files.push(...selection);
+  showError("composerError");
+  renderDraftFiles();
 }
 
 function releaseStream(stream) {
@@ -1098,19 +1110,23 @@ messageInput.addEventListener("input", () => {
 });
 
 $("attachButton").addEventListener("click", () => {
-  $("fileInput").click();
+  fileInput.click();
 });
-$("fileInput").addEventListener("change", (event) => {
-  const selection = [...event.target.files];
-  event.target.value = "";
-  if (event.target.disabled) return;
-  if ([...files, ...selection].reduce((total, file) => total + file.size, 0) >= uploadLimit) {
-    showError("composerError", "单条消息的附件总大小须小于 128 MB。");
-    return;
-  }
-  files.push(...selection);
-  showError("composerError");
-  renderDraftFiles();
+fileInput.addEventListener("change", () => {
+  const selection = [...fileInput.files];
+  fileInput.value = "";
+  addDraftFiles(selection);
+});
+composer.addEventListener("paste", (event) => {
+  const clipboard = event.clipboardData;
+  if (!clipboard) return;
+  const selection = clipboard.files.length ? [...clipboard.files] : Array.from(clipboard.items ?? [])
+    .filter((item) => item.kind === "file")
+    .map((item) => item.getAsFile())
+    .filter(Boolean);
+  if (!selection.length) return;
+  event.preventDefault();
+  addDraftFiles(selection);
 });
 $("audioInput").addEventListener("change", (event) => {
   const [file] = event.target.files;

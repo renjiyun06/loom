@@ -14,6 +14,7 @@
   --chat-padding-start: max(var(--chat-padding), env(safe-area-inset-left));
   --chat-padding-end: max(var(--chat-padding), env(safe-area-inset-right));
   accent-color: var(--accent);
+  -webkit-tap-highlight-color: transparent;
   scrollbar-color: var(--scrollbar-thumb) transparent;
   font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif;
 }
@@ -499,7 +500,6 @@ input:focus, textarea:focus { outline: none; }
 }
 #recordButton, .recording .composer-icon { color: #737373; }
 .recording .composer-icon { width: 32px; min-height: 42px; border-radius: 4px; }
-.recording .composer-icon:active:enabled { background: #ebebeb; }
 .recording .composer-icon:focus-visible { outline: 1px solid #8c8c8c; outline-offset: -1px; }
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }
 .recording-wave span {

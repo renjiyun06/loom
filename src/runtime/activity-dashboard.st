@@ -12,13 +12,23 @@ ui class compile: 'open
 ui compile: 'tab
  (world isNil or: [ space isNil ]) ifTrue: [ ^ nil ].
  ^ world tabGroup tabs detect: [ :entry | entry model == space ] ifNone: [ nil ]'.
+ui compile: 'configureTab: model
+ | worldElement |
+ worldElement := world instVarNamed: #worldElement.
+ model tabLabel text: (space title asRopedText fontName: ''Microsoft YaHei UI''; yourself).
+ model actionbarStencil: [ :tabModel | BrToolbar new
+  aptitude: (BrGlamorousToolbarAptitude new spacing: 0);
+  margin: (BlInsets left: 6);
+  addItems: { worldElement closeButtonFor: tabModel };
+  yourself ]'.
 ui compile: 'showIn: target
  world == target ifFalse: [ self stopRefreshing. world := target ].
  self tab ifNil: [
   self stopRefreshing.
   space := nil.
   self build.
-  world showSpace: space ].
+  world showSpace: space.
+  self configureTab: self tab ].
  self tab select.
  world requestNextPulse; toFront.
  self startRefreshing.
@@ -28,7 +38,7 @@ ui compile: 'restoreIn: target
  world := target.
  self tab
   ifNil: [ self releaseCards. space := nil. board := nil. viewport := nil. status := nil ]
-  ifNotNil: [ self build. self startRefreshing ]'.
+  ifNotNil: [ :model | self build. self configureTab: model. self startRefreshing ]'.
 ui compile: 'build
  | root |
  space ifNil: [ space := BlSpace new title: ''会话活动''; yourself ].

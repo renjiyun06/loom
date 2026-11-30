@@ -91,7 +91,12 @@ web class compile: 'stateWithLimit: limit
  page := self pageWithLimit: limit before: nil.
  conversation := self conversation.
  ^ page at: ''activities'' put: (Array new: 0);
-  at: ''busy'' put: (conversation isProcessing or: [ conversation nextInput notNil ]); yourself'.
+  at: ''busy'' put: (conversation isProcessing or: [ conversation nextInput notNil ]);
+  at: ''latestReplyId'' put: self latestReplyId; yourself'.
+web class compile: 'latestReplyId
+ ^ self store database: [ :db |
+  (db execute: ''SELECT id FROM replies ORDER BY rowid DESC LIMIT 1'')
+   ifEmpty: [ nil ] ifNotEmpty: [ :rows | rows first ] ]'.
 web class compile: 'pageWithLimit: limit before: before
  | rows count nextBefore |
  count := limit isInteger ifTrue: [ (limit max: 1) min: 200 ] ifFalse: [ 50 ].

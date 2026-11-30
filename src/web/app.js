@@ -26,6 +26,7 @@ const settingsModel = $("settingsModel");
 const settingsEffort = $("settingsEffort");
 const settingsFast = $("settingsFast");
 const saveSettingsButton = $("saveSettings");
+const notificationToggle = $("notificationToggle");
 const imagePreview = $("imagePreview");
 const imagePreviewImage = $("imagePreviewImage");
 const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
@@ -36,6 +37,8 @@ const touchLayout = window.matchMedia("(any-pointer: coarse)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const publicSession = document.documentElement.dataset.publicSession === "true";
 const storageKey = "loom-web-session";
+const notificationPreferenceKey = "loom-web-reply-notifications";
+const desktopNotificationsAvailable = window.isSecureContext && typeof window.Notification?.requestPermission === "function";
 const signInExpired = "登录已过期，请重新登录。";
 const uploadLimit = 128 * 1024 * 1024;
 const messageNodes = new Map();
@@ -71,6 +74,12 @@ let toolbarNoticeTimer;
 let settingsOptions;
 let settingsRead;
 let publicToken;
+let notificationsEnabled = false;
+let notificationPermissionPending = false;
+let notificationProblem = "";
+let latestReplyId;
+let activeReplyNotification;
+try { notificationsEnabled = window.localStorage.getItem(notificationPreferenceKey) === "on"; } catch {}
 if (publicSession) {
   try { publicToken = window.localStorage.getItem(storageKey); } catch {}
 }
@@ -204,6 +213,91 @@ function renderEffortOptions(effort) {
   if (settingsFast.disabled) settingsFast.checked = false;
 }
 
+function notificationPermission() {
+  return desktopNotificationsAvailable ? Notification.permission : "unsupported";
+}
+
+function renderNotificationSetting() {
+  const permission = notificationPermission();
+  const enabled = notificationsEnabled && permission === "granted";
+  notificationToggle.disabled = notificationPermissionPending || permission === "unsupported" || permission === "denied";
+  setText(notificationToggle, enabled ? "关闭" : "开启");
+  notificationToggle.setAttribute("aria-label", enabled ? "关闭桌面通知" : "开启桌面通知");
+  const note = permission === "unsupported" ? "当前浏览器不支持桌面通知。"
+    : permission === "denied" ? "请在浏览器的站点设置中允许通知。"
+      : notificationPermissionPending ? "等待浏览器授权…"
+        : notificationProblem || "网页处于后台时提醒新回复。";
+  setText($("notificationNote"), note);
+}
+
+function closeReplyNotification() {
+  activeReplyNotification?.close();
+  activeReplyNotification = undefined;
+}
+
+function saveNotificationPreference(enabled) {
+  notificationsEnabled = enabled;
+  try {
+    if (enabled) window.localStorage.setItem(notificationPreferenceKey, "on");
+    else window.localStorage.removeItem(notificationPreferenceKey);
+  } catch {}
+  if (!enabled) closeReplyNotification();
+}
+
+async function toggleReplyNotifications() {
+  if (notificationToggle.disabled) return;
+  const permission = notificationPermission();
+  notificationProblem = "";
+  if (notificationsEnabled && permission === "granted") {
+    saveNotificationPreference(false);
+    renderNotificationSetting();
+    return;
+  }
+  notificationPermissionPending = true;
+  renderNotificationSetting();
+  try {
+    if (permission === "granted" || await Notification.requestPermission() === "granted") {
+      saveNotificationPreference(true);
+    }
+  } catch {
+    notificationProblem = "无法请求浏览器通知权限。";
+  } finally {
+    notificationPermissionPending = false;
+    renderNotificationSetting();
+  }
+}
+
+function observeReplyCompletion(replyId) {
+  if (replyId !== null && typeof replyId !== "string") return;
+  const previous = latestReplyId;
+  latestReplyId = replyId;
+  if (previous === undefined || !replyId || replyId === previous ||
+      !notificationsEnabled || notificationPermission() !== "granted" ||
+      (!document.hidden && document.hasFocus())) return;
+  try {
+    closeReplyNotification();
+    const notification = new Notification("Loom 有新回复", {
+      body: "点击返回对话。",
+      icon: "/icons/icon-192.png",
+      tag: `loom-reply-${replyId}`,
+    });
+    activeReplyNotification = notification;
+    notification.onclick = () => {
+      notification.close();
+      if (!authenticated) return;
+      window.focus();
+      messageNodes.get(`${replyId}-assistant`)?.row.scrollIntoView({ block: "nearest" });
+    };
+    notification.onclose = () => {
+      if (activeReplyNotification === notification) activeReplyNotification = undefined;
+    };
+    notificationProblem = "";
+  } catch {
+    notificationProblem = "当前浏览器未能显示桌面通知。";
+  }
+  if (settingsDialog.open) renderNotificationSetting();
+}
+
 function updateToolbarControls() {
   openSettingsButton.disabled = !authenticated || Boolean(toolbarAction);
   newConversationButton.disabled = !toolbarStatus || offline || !canSendMessage() || toolbarStatus.canRotate === false;
@@ -225,6 +319,7 @@ async function showSettings() {
   settingsFast.checked = false;
   showError("settingsError");
   showError("settingsNote", "正在读取设置…");
+  renderNotificationSetting();
   settingsDialog.showModal();
   updateToolbarControls();
   const request = new AbortController();
@@ -297,6 +392,13 @@ async function changeConversation(action, values) {
 }
 
 openSettingsButton.addEventListener("click", showSettings);
+notificationToggle.addEventListener("click", toggleReplyNotifications);
+window.addEventListener("storage", (event) => {
+  if (event.key !== notificationPreferenceKey) return;
+  notificationsEnabled = event.newValue === "on";
+  if (!notificationsEnabled) closeReplyNotification();
+  if (settingsDialog.open) renderNotificationSetting();
+});
 newConversationButton.addEventListener("click", () => changeConversation("new"));
 $("closeSettings").addEventListener("click", () => settingsDialog.close());
 settingsDialog.addEventListener("cancel", (event) => {
@@ -344,6 +446,8 @@ function leaveChat(message = "") {
   historyBefore = undefined;
   historyFailed = false;
   latestSequence = undefined;
+  latestReplyId = undefined;
+  closeReplyNotification();
   clearRecording();
   authenticated = false;
   busy = false;
@@ -406,6 +510,7 @@ async function refreshState() {
     $("entry").hidden = true;
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
+    observeReplyCompletion(state.latestReplyId);
     latestSequence = state.messages.at(-1)?.sequence;
     updateHistoryButton();
     if (following) scrollToLatest();

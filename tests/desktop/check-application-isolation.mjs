@@ -983,6 +983,24 @@ try {
       await sleep(150);
     }
   }
+  const olderReplyId = randomUUID();
+  const newerReplyId = randomUUID();
+  const latestReply = await gt(`| reply publishReply state |
+   (LoomConversation instVarNamed: #worker) ifNotNil: #terminate.
+   LoomConversation instVarNamed: #worker put: nil.
+   #('${olderReplyId}' '${newerReplyId}') do: [ :id |
+    LoomConversation storage: 'submit' options: (Dictionary new at: 'id' put: id;
+     at: 'text' put: 'fixture message'; at: 'createdAt' put: DateAndTime now asString; yourself) ].
+   publishReply := [ :id |
+    LoomConversation storage: 'reply' options: (Dictionary new at: 'reply' put:
+     (Dictionary new at: 'id' put: id; at: 'ok' put: true; at: 'text' put: 'fixture reply'; yourself); yourself) ].
+   publishReply value: '${newerReplyId}'.
+   reply := (LMWebConversation stateWithLimit: 1) at: 'latestReplyId'.
+   publishReply value: '${olderReplyId}'.
+   state := LMWebConversation stateWithLimit: 1.
+   { reply. state at: 'latestReplyId'. (state at: 'messages') collect: [ :message | message at: 'id' ] }`,
+  'web-reply-completion-order');
+  assert.deepEqual(latestReply, [newerReplyId, olderReplyId, [`${newerReplyId}-user`, `${newerReplyId}-assistant`]]);
   await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-fixture-runtime');
   await stoppedAfter(false);
   console.log('GT hot reload, fault isolation, attachments, native audio and checkpoint restart passed.');

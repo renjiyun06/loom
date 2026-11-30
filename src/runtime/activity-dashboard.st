@@ -5,6 +5,8 @@
 ui := (Object << #LMActivityDashboardUI
  slots: #(space world board viewport status cards sessionIds layoutIds columns poller refreshGeneration refreshQueued);
  package: 'Loom-Interface') install.
+ui class compile: 'activityIcon
+ ^ LMIcons iconNamed: ''activity'''.
 ui class compile: 'open
  | view target |
  (Smalltalk globals at: #LoomGuiEnabled ifAbsent: [ false ]) ifFalse: [ self error: ''请先打开 GT 主界面'' ].
@@ -17,7 +19,9 @@ ui compile: 'tab
 ui compile: 'configureTab: model
  | worldElement |
  worldElement := world instVarNamed: #worldElement.
- model tabLabel text: (space title asRopedText fontName: ''Microsoft YaHei UI''; yourself).
+ (model findActor: BrIconModel) icon: self class activityIcon.
+ model tabLabel text: ''''.
+ model widgetDo: [ :widget | (widget childNamed: #label) visibility: BlVisibility gone ].
  model actionbarStencil: [ :tabModel | BrToolbar new
   aptitude: (BrGlamorousToolbarAptitude new spacing: 0);
   margin: (BlInsets left: 6);
@@ -187,8 +191,16 @@ ui compile: 'releaseClosedViewFor: generation
 GtWorldElement compile: 'loomActivityDashboardActionFor: anAction
  <gtWorldAction>
  ^ anAction explicit priority: 37; stencil: [
-  (LMChatStyle replyAction: #loomActivityDashboardEntry icon: ''activity'' action: [ LMActivityDashboardUI open ])
-   label: ''会话活动'';
-   addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: ''会话活动'' size: 12 ]);
+  | icon |
+  icon := LMActivityDashboardUI activityIcon.
+  icon constraintsDo: [ :c | c frame horizontal alignCenter. c frame vertical alignCenter ].
+  BrButton new id: #loomActivityDashboardEntry; label: ''会话活动'';
+   layout: BlFrameLayout new; hExact: 26; vExact: 24; beFocusable;
+   geometry: (BlRoundedRectangleGeometry cornerRadius: 4);
+   addChild: icon;
+   addAptitude: (BrStyleCommonAptitude new
+    pressed: [ :style | style background: (Color gray: 0.92) ];
+    focused: [ :style | style border: (BlBorder paint: (Color gray: 0.55) width: 1) ]);
+   action: [ LMActivityDashboardUI open ];
    yourself ]'.
 'Loom session activity dashboard installed'

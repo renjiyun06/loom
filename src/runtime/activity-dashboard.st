@@ -1,7 +1,9 @@
 "A native board with independent activity timelines for Loom sessions."
 | ui |
+(Smalltalk globals at: #LMActivityDashboardUI ifAbsent: [ nil ]) ifNotNil: [ :previous |
+ (previous includesSelector: #showSettingsFor:) ifTrue: [ previous removeSelector: #showSettingsFor: ] ].
 ui := (Object << #LMActivityDashboardUI
- slots: #(space world surface board viewport status cards sessionIds layoutIds columns poller refreshGeneration refreshQueued);
+ slots: #(space world board viewport status cards sessionIds layoutIds columns poller refreshGeneration refreshQueued);
  package: 'Loom-Interface') install.
 ui class compile: 'open
  | view target |
@@ -37,7 +39,7 @@ ui compile: 'restoreIn: target
  self stopRefreshing.
  world := target.
  self tab
-  ifNil: [ self releaseCards. space := nil. surface := nil. board := nil. viewport := nil. status := nil ]
+  ifNil: [ self releaseCards. space := nil. board := nil. viewport := nil. status := nil ]
   ifNotNil: [ :model | self build. self configureTab: model. self startRefreshing ]'.
 ui compile: 'build
  | root |
@@ -60,10 +62,7 @@ ui compile: 'build
  viewport addEventHandlerOn: BlElementExtentChangedEvent do: [ :event |
   self layoutForWidth: viewport width ].
  root addChildren: { status. viewport }.
- surface := BlElement new layout: BlFrameLayout new;
-  constraintsDo: [ :c | c horizontal matchParent. c vertical matchParent ]; yourself.
- surface addChild: root.
- space root removeChildren; addChild: surface'.
+ space root removeChildren; addChild: root'.
 ui compile: 'columnsForWidth: width
  ^ (((width - 16) // 312) max: 1) min: 3'.
 ui compile: 'layoutForWidth: availableWidth
@@ -101,18 +100,6 @@ ui compile: 'sessionDescriptors
  | host |
  host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ self error: ''会话服务尚未就绪'' ].
  ^ LMActivityDashboardSession descriptorsFor: host'.
-ui compile: 'showSettingsFor: id
- | host key options |
- (surface userData includesKey: #codexSettings) ifTrue: [ ^ self ].
- [ host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ self error: ''会话服务尚未就绪'' ].
-   key := ((host registry session: id) ifNil: [ self error: ''会话已不可用'' ]) at: ''clientKey''.
-   options := host settingsForClient: key.
- ] on: Error do: [ :error | self setStatus: error messageText. ^ self ].
- LMCodexSettingsPanel open: options in: surface title: ''会话设置 · '', id
-  save: [ :configuration |
-   host performRequest: (Dictionary new at: ''id'' put: UUID new asString;
-    at: ''action'' put: ''configure''; at: ''clientKey'' put: key;
-    at: ''prompt'' put: (STONJSON toString: configuration); yourself) ]'.
 ui compile: 'collectUpdatesFor: descriptors with: readers
  | visibleCards |
  visibleCards := cards.
@@ -134,9 +121,7 @@ ui compile: 'applyUpdates: updates
  sessionIds := (updates collect: [ :entry | | descriptor id card |
   descriptor := entry first.
   id := descriptor at: ''id''.
-  card := cards at: id ifAbsent: [
-   (LMActivityDashboardCard new initializeFor: id in: world)
-    settingsAction: [ :sessionId | self showSettingsFor: sessionId ]; yourself ].
+  card := cards at: id ifAbsent: [ LMActivityDashboardCard new initializeFor: id in: world ].
   nextCards at: id put: card.
   card updateSession: descriptor.
   card applyPage: entry second.
@@ -196,7 +181,7 @@ ui compile: 'releaseClosedViewFor: generation
  (refreshGeneration = generation and: [ self tab isNil ]) ifFalse: [ ^ self ].
  self stopRefreshing.
  self releaseCards.
- space := nil. world := nil. surface := nil. viewport := nil. board := nil. status := nil.
+ space := nil. world := nil. viewport := nil. board := nil. status := nil.
  sessionIds := #(). layoutIds := nil. columns := nil'.
 
 GtWorldElement compile: 'loomActivityDashboardActionFor: anAction

@@ -10,11 +10,17 @@ projection class compile: 'weeklyRemainingFor: usage
  used := weekly ifNotNil: [ weekly at: ''usedPercent'' ifAbsent: [ nil ] ].
  ^ used isNumber ifTrue: [ (((100 - used) max: 0) min: 100) rounded ]'.
 projection class compile: 'descriptorFrom: record settings: settings usage: usage weeklyRemaining: weekly
- | boundThread observedThread call current context |
+ | boundThread observedThread call current context modelId modelLabel |
  boundThread := record at: ''threadId'' ifAbsent: [ nil ].
  call := record at: ''call'' ifAbsent: [ nil ].
  observedThread := (call ifNotNil: [ call at: ''threadId'' ifAbsent: [ nil ] ]) ifNil: [ boundThread ].
  current := settings currentForThread: observedThread.
+ modelId := current at: ''model'' ifAbsent: [ nil ].
+ modelLabel := modelId ifNotNil: [
+  ((settings optionsWithCurrent: current) at: ''models'')
+   detect: [ :entry | (entry at: ''id'') = modelId ]
+   ifFound: [ :entry | ((entry at: ''label'' ifAbsent: [ nil ]) ifNil: [ '''' ]) ifEmpty: [ modelId ] ]
+   ifNone: [ modelId ] ].
  context := (usage ifNotNil: [ usage threadSnapshot: observedThread ]) ifNil: [ Dictionary new ].
  ^ Dictionary new
   at: ''id'' put: (record at: ''id'');
@@ -22,7 +28,8 @@ projection class compile: 'descriptorFrom: record settings: settings usage: usag
   at: ''runState'' put: (record at: ''runState'');
   at: ''clientKey'' put: (record at: ''clientKey'');
   at: ''threadId'' put: boundThread;
-  at: ''model'' put: (current at: ''model'' ifAbsent: [ nil ]);
+  at: ''model'' put: modelId;
+  at: ''modelLabel'' put: modelLabel;
   at: ''effort'' put: (current at: ''effort'' ifAbsent: [ nil ]);
   at: ''fast'' put: (current at: ''fast'' ifAbsent: [ nil ]);
   at: ''contextUsed'' put: (context at: ''recent'' ifAbsent: [ nil ]);

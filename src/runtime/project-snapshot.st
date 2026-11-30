@@ -123,4 +123,19 @@ snapshots compile: 'save: snapshot replacing: previousVersion
     values: { projectId. STONJSON toString: snapshot }.
    snapshot ] ]'.
 
+LMProject compile: 'snapshot
+ "Read the latest saved snapshot for this project."
+ ^ LoomProjectSnapshots defaultJob latestForId: self id'.
+LMProject compile: 'gtSnapshotFor: aView
+ <gtView>
+ ^ aView textEditor
+  title: ''快照'';
+  priority: 15;
+  text: [ self snapshot
+   ifNil: [ ''尚未生成快照。'' ]
+   ifNotNil: [ :entry | entry at: ''text'' ] ];
+  styler: [ LeLocalFileSnippetStyler new
+   rootDirectory: self rootDirectory;
+   snippetViewModel: LeTextSnippet new asSnippetViewModel ]'.
+
 snapshots

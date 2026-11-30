@@ -10,6 +10,7 @@ import {paths, root} from '../tools/paths.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
 import {createOverviewStream} from './overview-stream.mjs';
+import {createConversationReader} from './conversation-reader.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -97,102 +98,21 @@ async function reapResult(file) {
   }
 }
 
-// A read-only state poll can outlive its HTTP caller. Keep its mailbox slot
-// occupied until GT has finished, so retries cannot build a second queue.
-export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50, retryInterval = 250} = {}) {
-  const readyFile = path.join(directory, 'runtime-status.json');
-  let slot;
-  let reading;
-
-  function failure(status, code, message) {
-    return Object.assign(new WebError(status, message), {code});
-  }
-
-  async function currentEpoch() {
-    const ready = await readJson(readyFile).catch(() => null);
-    const epoch = ready?.sessionControl;
-    if (ready?.status !== 'ready' || typeof epoch !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(epoch)) {
-      throw failure(503, 'gt_not_ready', 'Loom 尚未就绪，请稍后重试。');
+async function readConversation(read) {
+  try {
+    return await read();
+  } catch (error) {
+    const baseCode = error.errcode & 0xff;
+    const initializing = baseCode === 1 && /^no such table: (messages|replies|attachments)$/.test(error.message);
+    if (error.code === 'ENOENT' || [5, 6, 14].includes(baseCode) || initializing) {
+      throw Object.assign(new WebError(503, 'Loom 暂时无法读取对话，请稍后重试。'),
+        {code: 'conversation_read_unavailable'});
     }
-    return epoch;
+    throw error;
   }
-
-  async function exists(file) {
-    try { await fs.stat(file); return true; }
-    catch (error) { if (error.code === 'ENOENT') return false; throw error; }
-  }
-
-  async function start(epoch) {
-    const id = `state-web-${epoch}`;
-    const inbox = path.join(directory, 'mailbox');
-    const command = path.join(inbox, `${id}.st`);
-    const result = path.join(directory, 'results', `${id}.json`);
-    // The same GT epoch can survive a restart of just the web process.
-    if (await exists(command) || await exists(result)) return {epoch, command, result, expired: true};
-    const pending = path.join(inbox, `${id}-${crypto.randomUUID()}.tmp`);
-    await fs.writeFile(pending, `LMWebConversation stateWithLimit: ${historyPageSize}`, {flag: 'wx'});
-    try { await fs.rename(pending, command); }
-    catch (error) { await fs.unlink(pending).catch(() => {}); throw error; }
-    return {epoch, command, result, expired: false};
-  }
-
-  async function completed({command, result}) {
-    let response;
-    try { response = await readJson(result); }
-    catch (error) {
-      if (error.code === 'ENOENT') return null;
-      if (!(error instanceof SyntaxError)) throw error;
-      // GT may be writing a receipt. Retry after its command has disappeared.
-      if (await exists(command)) return null;
-      response = await readJson(result).catch(error => {
-        if (error instanceof SyntaxError) return {ok: false};
-        throw error;
-      });
-    }
-    if (await exists(command)) return null;
-    await fs.unlink(result);
-    return response ?? {ok: false};
-  }
-
-  async function readState() {
-    const deadline = performance.now() + timeout;
-    let epoch;
-    let nextEpochCheck = 0;
-    try {
-      while (performance.now() < deadline) {
-        const now = performance.now();
-        if (now >= nextEpochCheck) {
-          epoch = await currentEpoch();
-          nextEpochCheck = now + Math.min(500, timeout / 2);
-        }
-        if (slot?.epoch !== epoch) slot = await start(epoch);
-        const response = await completed(slot);
-        if (response !== null) {
-          const finished = slot;
-          slot = undefined;
-          // A late result releases the slot, but only a fresh poll is current.
-          if (finished.expired || await currentEpoch() !== finished.epoch) {
-            nextEpochCheck = 0;
-            continue;
-          }
-          if (!response?.ok) throw failure(409, 'gt_state_error', 'Loom 暂时无法读取对话状态。');
-          return response.value;
-        }
-        await delay(Math.min(slot.expired ? retryInterval : pollInterval, Math.max(0, deadline - performance.now())));
-      }
-      throw failure(504, 'gt_state_timeout', 'Loom 读取对话状态超时，请稍后重试。');
-    } catch (error) {
-      if (slot) slot.expired = true;
-      throw error;
-    }
-  }
-
-  return () => reading ??= readState().finally(() => { reading = undefined; });
 }
 
-const liveBridge = {
-  state: createStateMailbox(paths.ipc),
-  history: before => gt(`LMWebConversation pageWithLimit: ${historyPageSize} before: ${before}`),
+const liveActions = {
   toolbarStatus: () => gt('LMWebConversation toolbarStatus'),
   settings: () => gt('LMWebConversation settings'),
   saveSettings: values => gt(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
@@ -202,6 +122,20 @@ const liveBridge = {
   attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
   audio: id => gt(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
 };
+
+export function createLiveBridge(conversationStorage = {
+  directory: path.join(root, 'state', 'conversation'),
+  audioDirectory: path.join(root, 'state', 'audio'),
+  runtimeDirectory: paths.ipc,
+}) {
+  const reader = createConversationReader({...conversationStorage, pageSize: historyPageSize});
+  return {
+    ...liveActions,
+    state: () => readConversation(() => reader.state()),
+    history: before => readConversation(() => reader.history(before)),
+    close: () => reader.close(),
+  };
+}
 
 async function bodyOf(request, limit) {
   if (Number(request.headers['content-length']) > limit) throw new WebError(413, '上传内容太大。');
@@ -335,7 +269,7 @@ function respond(response, status, value) {
 }
 
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic,
-  overviewDatabase = overviewFile}, bridge = liveBridge) {
+  overviewDatabase = overviewFile}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
       typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
@@ -374,7 +308,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       return value;
     } catch (error) {
       const status = error.status ?? 500;
-      const kind = status === 504 ? 'gt_timeout' : status === 503 ? 'gt_unready' :
+      const kind = error.code === 'conversation_read_unavailable' ? 'storage_unavailable' :
+        status === 504 ? 'gt_timeout' : status === 503 ? 'gt_unready' :
         status === 409 ? 'gt_failure' : 'server_failure';
       report(kind, status);
       throw error;
@@ -558,7 +493,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (response.headersSent) { response.destroy(); return; }
       if (!request.complete) request.resume();
       const body = {error: error instanceof WebError ? error.message : 'Loom 网页服务暂时无法处理。'};
-      if (error instanceof WebError && ['gt_state_timeout', 'gt_not_ready', 'gt_state_error'].includes(error.code)) {
+      if (error instanceof WebError && error.code === 'conversation_read_unavailable') {
         body.code = error.code;
       }
       respond(response, error.status ?? 500, body);
@@ -575,14 +510,19 @@ export async function start(config) {
   const origin = `https://${listenAddress}${port === 443 ? '' : `:${port}`}`;
   const [cert, key] = await Promise.all([fs.readFile(path.resolve(root, certificate)), fs.readFile(path.resolve(root, privateKey))]);
   await fs.mkdir(path.dirname(sessionDatabase), {recursive: true});
+  const bridge = createLiveBridge();
   const loginSessions = new LoginSessions(sessionDatabase);
   try {
     const server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
-      createHandler({...config, origin, loginSessions, syncDiagnostic: createSyncDiagnostics(paths.logs)}));
-    server.once('close', () => loginSessions.close());
+      createHandler({...config, origin, loginSessions, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
+    server.once('close', () => {
+      bridge.close();
+      loginSessions.close();
+    });
     await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
     return server;
   } catch (error) {
+    bridge.close();
     loginSessions.close();
     throw error;
   }

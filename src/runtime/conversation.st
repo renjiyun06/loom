@@ -71,6 +71,14 @@ conversation compile: 'submit: text
 conversation compile: 'submit: text files: files
  ^ self submitMessage: (Dictionary new at: ''text'' put: text; at: ''files'' put: files; yourself)'.
 conversation compile: 'isProcessing ^ currentId notNil'.
+conversation compile: 'publishWebConversationState
+ self == (Smalltalk globals at: #LoomConversation ifAbsent: [ nil ]) ifFalse: [ ^ self ].
+ mutex critical: [
+  [ LMPlatformTools writeJSON: (Dictionary new
+     at: ''session'' put: LoomRuntimeSessionId;
+     at: ''currentId'' put: currentId; yourself)
+    to: LoomIPC / ''web-conversation-state.json'' ]
+   on: Error do: [ :error | nil ] ]'.
 conversation compile: 'submitMessage: message
  | id |
  id := mutex critical: [
@@ -151,6 +159,7 @@ conversation compile: 'process: message
  id := message at: ''id''.
  mutex critical: [ currentId := id ].
  [
+  self publishWebConversationState.
   reply := self storage: ''staged-browser-reply'' options: (Dictionary new at: ''id'' put: id; yourself).
   reply ifNil: [
    reply := [ self captureReplyTo: message ] on: Error do: [ :error |
@@ -166,7 +175,9 @@ conversation compile: 'process: message
   reply at: ''id'' put: id; at: ''completedAt'' put: DateAndTime now asUTC asString.
   pendingReply := reply.
   self flushReply
- ] ensure: [ currentId := nil ]'.
+ ] ensure: [
+  currentId := nil.
+  self publishWebConversationState ]'.
 conversation compile: 'flushReply
  pendingReply ifNotNil: [
   self storage: ''reply'' options: (Dictionary new at: ''reply'' put: pendingReply; yourself).
@@ -182,6 +193,7 @@ conversation compile: 'run
     ifTrue: [ error pass ] ifFalse: [ gate wait ] ] ]'.
 conversation compile: 'start
  self directory.
+ self publishWebConversationState.
  (worker isNil or: [ worker isTerminated ]) ifTrue: [
   worker := [ self run ] fork.
   worker name: ''Loom conversation loop'' ].

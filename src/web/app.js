@@ -499,7 +499,7 @@ function schedulePoll() {
 }
 
 function stateFailureNotice(error, signal) {
-  if (error.code === "gt_not_ready" || error.code === "gt_state_timeout" ||
+  if (error.code === "conversation_read_unavailable" ||
       (error.fromLoom && (error.status === 503 || error.status === 504))) {
     return "Loom 后台响应较慢，正在重试";
   }

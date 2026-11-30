@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import test from 'node:test';
+import {createConversationReader} from '../src/web/conversation-reader.mjs';
+
+async function fixture(t, pageSize = 30) {
+  const tempDirectory = path.resolve(os.tmpdir());
+  const root = await fs.mkdtemp(path.join(tempDirectory, 'loom-web-conversation-'));
+  const directory = path.join(root, 'conversation');
+  const audioDirectory = path.join(root, 'audio');
+  const runtimeDirectory = path.join(root, 'ipc');
+  await Promise.all([fs.mkdir(path.join(directory, 'corrections'), {recursive: true}), fs.mkdir(audioDirectory), fs.mkdir(runtimeDirectory)]);
+
+  const writer = new DatabaseSync(path.join(directory, 'conversation.sqlite'));
+  writer.exec(`
+    PRAGMA journal_mode = WAL;
+    CREATE TABLE messages(id TEXT PRIMARY KEY, sequence INTEGER NOT NULL UNIQUE, audio_id TEXT UNIQUE, data TEXT NOT NULL);
+    CREATE TABLE replies(id TEXT PRIMARY KEY REFERENCES messages(id), data TEXT NOT NULL);
+    CREATE TABLE attachments(id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id), data TEXT NOT NULL);
+  `);
+  const reader = createConversationReader({directory, audioDirectory, runtimeDirectory, pageSize});
+  t.after(async () => {
+    reader.close();
+    writer.close();
+    assert.equal(path.dirname(root), tempDirectory);
+    await fs.rm(root, {recursive: true, force: true});
+  });
+
+  const writeJson = (file, data) => fs.writeFile(file, JSON.stringify(data));
+  const setupRuntime = (sessionControl, session, currentId, status = 'ready') => Promise.all([
+    writeJson(path.join(runtimeDirectory, 'runtime-status.json'), {status, sessionControl}),
+    writeJson(path.join(runtimeDirectory, 'web-conversation-state.json'), {session, currentId}),
+  ]);
+  const submit = (id, sequence, data = {}, audioId = null) => writer.prepare('INSERT INTO messages VALUES (?, ?, ?, ?)')
+    .run(id, sequence, audioId, JSON.stringify({id, sequence, ...data}));
+  const reply = (id, data) => writer.prepare('INSERT INTO replies VALUES (?, ?)').run(id, JSON.stringify(data));
+  const attachment = (id, messageId, data) => writer.prepare('INSERT INTO attachments VALUES (?, ?, ?)').run(id, messageId, JSON.stringify(data));
+  const correction = (id, data) => writeJson(path.join(directory, 'corrections', id + '.json'), data);
+
+  async function audio(id, data, originalName) {
+    const folder = path.join(audioDirectory, id);
+    await fs.mkdir(folder, {recursive: true});
+    await writeJson(path.join(folder, 'message.json'), {id, ...data});
+    if (originalName) await fs.writeFile(path.join(folder, originalName), 'audio fixture');
+  }
+
+  return {reader, audioDirectory, audio, correction, setupRuntime, submit, reply, attachment};
+}
+
+test('direct SQLite reads preserve history order, attachment ownership and reply publication order', async t => {
+  const {reader, submit, reply, attachment} = await fixture(t, 2);
+  submit('old', 1, {text: 'first question'});
+  submit('newer', 2, {attachmentIds: ['zeta', 'unrelated', 'alpha'], text: 'second question'});
+  submit('newest', 3, {text: 'third question', createdAt: '2026-11-30T08:00:04Z'});
+  attachment('alpha', 'newer', {name: 'a.txt', relativePath: 'internal'});
+  attachment('zeta', 'newer', {name: 'z.txt', relativePath: 'internal'});
+  attachment('unrelated', 'old', {name: 'private.txt'});
+  reply('newest', {text: 'third answer', ok: false, completedAt: '2026-11-30T08:00:08Z'});
+  reply('newer', {text: 'second answer', invocation: {private: true}});
+  reply('old', {text: 'first answer'});
+
+  const state = await reader.state();
+  assert.deepEqual(state, {
+    nextBefore: 2,
+    messages: [
+      {id: 'newer-user', role: 'user', sequence: 2, text: 'second question', at: null,
+        attachments: [{id: 'zeta', name: 'z.txt'}, {id: 'alpha', name: 'a.txt'}]},
+      {id: 'newer-assistant', role: 'assistant', sequence: 2, text: 'second answer', at: null, ok: true},
+      {id: 'newest-user', role: 'user', sequence: 3, text: 'third question', at: '2026-11-30T08:00:04Z', attachments: []},
+      {id: 'newest-assistant', role: 'assistant', sequence: 3, text: 'third answer', at: '2026-11-30T08:00:08Z', ok: false},
+    ],
+    activities: [], busy: false, latestReplyId: 'old',
+  });
+  assert.deepEqual((await reader.history(state.nextBefore)).messages.map(message => message.id), ['old-user', 'old-assistant']);
+  assert.equal((await reader.history(state.nextBefore)).nextBefore, null);
+  assert.deepEqual(await reader.history(1), {messages: [], nextBefore: null});
+});
+
+test('only matching current-epoch snapshots show an unanswered message as active', async t => {
+  const {reader, setupRuntime, submit, reply} = await fixture(t);
+  submit('question', 1, {text: 'waiting'});
+
+  await setupRuntime('next', 'old', 'question');
+  let state = await reader.state();
+  assert.equal(state.busy, true);
+  assert.equal(state.messages.length, 1);
+
+  await setupRuntime('next', 'next', 'question');
+  state = await reader.state();
+  assert.deepEqual(state.messages.at(-1), {
+    id: 'question-assistant', role: 'assistant', sequence: 1, pending: true, at: null, text: '',
+  });
+
+  await setupRuntime('next', 'next', 'question', 'starting');
+  assert.equal((await reader.state()).messages.length, 1);
+  await setupRuntime('next', 'next', 'question');
+  reply('question', {text: 'committed even while snapshot is stale'});
+  state = await reader.state();
+  assert.equal(state.busy, false);
+  assert.equal(state.messages.at(-1).text, 'committed even while snapshot is stale');
+  assert.equal(state.latestReplyId, 'question');
+});
+
+test('audio projection keeps correction visibility, actionability and playback path rules', async t => {
+  const {reader, audioDirectory, audio, correction, setupRuntime, submit, reply} = await fixture(t);
+  submit('voice', 1, {text: '附言'}, 'recording');
+  await audio('recording', {state: 'processing', original: 'recording.wav'}, 'recording.wav');
+  let state = await reader.state();
+  assert.equal(state.busy, false);
+  assert.deepEqual(state.messages[0].audio, {id: 'recording', state: 'processing', error: null, playable: true});
+
+  const completed = {state: 'completed', transcript: ' 原始转写 ', original: 'recording.wav'};
+  await audio('recording', completed);
+  await setupRuntime('session', 'session', 'voice');
+  state = await reader.state();
+  assert.equal(state.busy, true);
+  assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0].text, '附言');
+  assert.equal(state.messages[0].audio.state, 'correcting');
+
+  await correction('voice', {ok: false, error: 'internal failure'});
+  state = await reader.state();
+  assert.deepEqual(state.messages[0].audio, {id: 'recording', state: 'correctionFailed', error: '纠正失败', playable: true});
+  assert.equal(state.messages[0].text, '附言\n原始转写');
+  assert.equal(state.messages.length, 1);
+
+  await correction('voice', {ok: true, text: '已纠正'});
+  state = await reader.state();
+  assert.equal(state.messages[0].text, '附言\n已纠正');
+  assert.equal(state.messages[1].pending, true);
+  reply('voice', {text: '回答'});
+  await fs.writeFile(path.join(audioDirectory, 'outside.wav'), 'outside the job directory');
+  await audio('recording', {...completed, original: '../outside.wav'});
+
+  state = await reader.state();
+  assert.equal(state.busy, false);
+  assert.equal(state.messages[0].text, '附言\n已纠正');
+  assert.deepEqual(state.messages[0].audio, {id: 'recording', state: 'corrected', error: null, playable: false});
+  assert.deepEqual((await reader.history(2)).messages, state.messages);
+});

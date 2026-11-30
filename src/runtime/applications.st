@@ -60,6 +60,7 @@ applications class compile: 'resetAfterRuntimeRestart
  (Smalltalk globals removeKey: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #retire.
  (Smalltalk globals removeKey: #LoomWebTunnel ifAbsent: [ nil ]) ifNotNil: #retire.
  Smalltalk globals removeKey: #LoomWebProcess ifAbsent: [ ].
+ (Smalltalk globals at: #LoomActivityDashboardWindow ifAbsent: [ nil ]) ifNotNil: #stopRefreshing.
  Smalltalk globals removeKey: #LoomDesktopTrayState ifAbsent: [ ].
  Smalltalk globals removeKey: #LoomDesktopTrayMutex ifAbsent: [ ].
  (Smalltalk globals at: #LMVoice ifAbsent: [ nil ]) ifNotNil: [ :voice |
@@ -71,6 +72,7 @@ applications class compile: 'resetAfterRuntimeRestart
 applications class compile: 'prepareShutdown
  self stopWebTunnel.
  self stopWeb.
+ (Smalltalk globals at: #LoomActivityDashboardWindow ifAbsent: [ nil ]) ifNotNil: #stopRefreshing.
  (Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtMail ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #close.
@@ -114,6 +116,9 @@ applications class compile: 'install
     self load: ''conversation-mermaid.st''.
     self load: ''conversation-components.st''.
     self load: ''conversation-ui.st'' ].
+   self attempt: ''activity-dashboard-view'' during: [
+    self load: ''activity-dashboard-card.st''.
+    self load: ''activity-dashboard.st'' ].
    ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LoomConversation start ] ]
   ifFalse: [ self statuses at: ''conversation'' put: (self statusFor: ''conversation-model'') ].
  self initializeWeb.
@@ -239,7 +244,9 @@ applications class compile: 'restoreIn: world
   self removeRetiredDesktopViews.
   (world instVarNamed: #worldElement) updateToolbarActions ].
  self attempt: ''conversation-window'' during: [
-  (Smalltalk globals at: #LoomConversationWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restore ] ]'.
+  (Smalltalk globals at: #LoomConversationWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restore ] ].
+ self attempt: ''activity-dashboard-window'' during: [
+  (Smalltalk globals at: #LoomActivityDashboardWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restoreIn: world ] ]'.
 applications class compile: 'removeRetiredDesktopViews
  "Close retired standalone tabs restored from older images."
  #(loomSessionsActionFor: loomActivityOverviewActionFor:) do: [ :selector |

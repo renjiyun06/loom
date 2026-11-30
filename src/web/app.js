@@ -20,7 +20,6 @@ const toggleRecordingButton = $("toggleRecording");
 const confirmRecordingButton = $("confirmRecording");
 const openSettingsButton = $("openSettings");
 const newConversationButton = $("newConversation");
-const overviewButton = $("toggleOverview");
 const overviewPanel = $("sessionOverview");
 const overviewSessions = $("overviewSessions");
 const settingsDialog = $("settingsDialog");
@@ -426,19 +425,13 @@ function setOverviewOpen(open) {
   const focusedInPanel = overviewPanel.contains(document.activeElement);
   overviewGeneration += 1;
   overviewPanel.hidden = !open;
-  overviewButton.setAttribute("aria-expanded", String(open));
   if (open) {
     showError("overviewNotice", "正在读取会话…");
     refreshState();
   } else {
     clearOverview();
-    if (focusedInPanel && !overviewButton.hidden) overviewButton.focus({ preventScroll: true });
+    if (focusedInPanel && authenticated) messageScroll.focus({ preventScroll: true });
   }
-}
-
-function updateOverviewAvailability() {
-  overviewButton.hidden = overviewUnavailable.matches;
-  if (overviewButton.hidden) setOverviewOpen(false);
 }
 
 function addOverviewRow(id) {
@@ -495,8 +488,9 @@ function renderOverview(data) {
   showError("overviewNotice", overviewRows.size ? "" : "暂无会话");
 }
 
-overviewButton.addEventListener("click", () => setOverviewOpen(overviewPanel.hidden));
-overviewUnavailable.addEventListener("change", updateOverviewAvailability);
+overviewUnavailable.addEventListener("change", () => {
+  if (overviewUnavailable.matches) setOverviewOpen(false);
+});
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || event.repeat || settingsDialog.open || imagePreview.open) return;
   if (event.key === "Escape" && !overviewPanel.hidden) {
@@ -1551,6 +1545,5 @@ touchLayout.addEventListener("change", scheduleViewportLayout);
 document.addEventListener("focusin", settleViewportAfterFocus);
 document.addEventListener("focusout", settleViewportAfterFocus);
 sizeToViewport();
-updateOverviewAvailability();
 updateComposer();
 refreshState();

@@ -794,7 +794,7 @@ function newMessage() {
   const content = element("div", "message-text");
   const attachments = element("ul", "attachment-list message-attachments");
   attachments.setAttribute("aria-label", "附件");
-  const pending = element("p", "message-pending", "工作中");
+  const pending = element("p", "message-pending", "工作中...");
   body.append(attachments, audio, content, pending);
   row.append(body, time);
   return { row, time, audio, player, voiceStatus, content, attachments, pending };

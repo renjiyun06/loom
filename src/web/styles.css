@@ -409,7 +409,6 @@ input:focus, textarea:focus { outline: none; }
   font-size: max(16px, 1rem);
   line-height: 1.45;
 }
-.composer textarea::placeholder { color: var(--muted); }
 :root[data-visual-viewport] .composer textarea {
   max-height: clamp(2.75rem, calc(var(--visible-height) * .24), 10rem);
 }

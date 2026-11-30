@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
+import {setTimeout as delay} from 'node:timers/promises';
 import {root} from '../src/tools/paths.mjs';
 import {createHandler} from '../src/web/server.mjs';
 import {LoginSessions, sessionLifetime} from '../src/web/login-sessions.mjs';
@@ -40,6 +41,12 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const historyCalls = [];
   const syncDiagnostics = [];
   let stateFailure;
+  let overviewFailure;
+  let overviewReads = 0;
+  const mainOverview = {id: 'main', state: 'running', activity: {seq: 1, text: '开始处理'}};
+  const cedarOverview = {id: 'cedar', state: 'unbound', activity: null};
+  let overview = [{...mainOverview, internal: 'private', activity: {...mainOverview.activity, details: 'private'}},
+    cedarOverview];
   const defaultModel = {model: 'fixture-model', effort: 'medium', fast: false};
   const models = [{id: 'fixture-model', label: 'Fixture Model', efforts: ['medium', 'high'], defaultEffort: 'medium', fast: true}];
   let settings = {models, current: defaultModel, threadId: 'fixture-thread'};
@@ -54,6 +61,12 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     state: () => {
       if (stateFailure) throw stateFailure;
       return state;
+    },
+    sessionOverview: async () => {
+      overviewReads++;
+      await delay(20);
+      if (overviewFailure) throw overviewFailure;
+      return overview;
     },
     history: before => { historyCalls.push(before); return page; },
     audio: () => ({name: 'recording.wav', path: file}),
@@ -153,6 +166,55 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     }
     assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization}})).status, 200);
     assert.equal(syncDiagnostics.length, 1);
+  });
+
+  await t.test('session overview is opt-in and returns only safe changed rows', async () => {
+    assert.equal((await request(publicOrigin, '/api/state?overview=1')).status, 401);
+    const publicState = async query => {
+      const response = await request(publicOrigin, `/api/state${query}`, {headers: {Authorization}});
+      assert.equal(response.status, 200);
+      return JSON.parse(response.body);
+    };
+    assert.equal((await publicState('')).overview, undefined);
+    assert.equal(overviewReads, 0);
+
+    const [first, other] = await Promise.all([
+      publicState('?overview=1'),
+      request(lan, '/api/state?overview=1', {headers: {Cookie}}).then(response => JSON.parse(response.body)),
+    ]);
+    assert.equal(overviewReads, 1);
+    const {version} = first.overview;
+    assert.match(version, /^[A-Za-z0-9_-]+$/);
+    assert.deepEqual(first.overview, {version, reset: true, sessions: [mainOverview, cedarOverview]});
+    assert.deepEqual(other.overview, first.overview);
+    const since = `?overview=1&overviewSince=${version}`;
+    assert.equal((await publicState(since)).overview, undefined);
+
+    const updated = {...mainOverview, activity: {seq: 2, text: '准备回复'}};
+    overview = [updated];
+    await delay(710);
+    const change = (await publicState(since)).overview;
+    assert.notEqual(change.version, version);
+    assert.deepEqual(change, {version: change.version, sessions: [updated], removed: ['cedar']});
+    assert.equal((await publicState(`?overview=1&overviewSince=${change.version}`)).overview, undefined);
+
+    // A restarted web server cannot interpret version tokens from its predecessor.
+    handler = freshHandler();
+    const reset = (await publicState(since)).overview;
+    assert.notEqual(reset.version, change.version);
+    assert.deepEqual(reset, {version: reset.version, reset: true, sessions: [updated]});
+
+    overviewFailure = Object.assign(new Error('fixture details stay internal'), {status: 504});
+    try {
+      await delay(710);
+      const result = await publicState(since);
+      assert.equal(result.overview, undefined);
+      assert.equal(result.messages[0].id, 'msg');
+      const {operation, kind} = syncDiagnostics.at(-1);
+      assert.deepEqual({operation, kind}, {operation: 'overview', kind: 'gt_timeout'});
+    } finally {
+      overviewFailure = undefined;
+    }
   });
 
   await t.test('one multipart message carries the recording and attachments together', async () => {

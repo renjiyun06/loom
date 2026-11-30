@@ -97,7 +97,8 @@ async function reapResult(file) {
 
 // A read-only state poll can outlive its HTTP caller. Keep its mailbox slot
 // occupied until GT has finished, so retries cannot build a second queue.
-export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50, retryInterval = 250} = {}) {
+export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50, retryInterval = 250,
+  name = 'state-web', code = `LMWebConversation stateWithLimit: ${historyPageSize}`} = {}) {
   const readyFile = path.join(directory, 'runtime-status.json');
   let slot;
   let reading;
@@ -121,14 +122,14 @@ export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50
   }
 
   async function start(epoch) {
-    const id = `state-web-${epoch}`;
+    const id = `${name}-${epoch}`;
     const inbox = path.join(directory, 'mailbox');
     const command = path.join(inbox, `${id}.st`);
     const result = path.join(directory, 'results', `${id}.json`);
     // The same GT epoch can survive a restart of just the web process.
     if (await exists(command) || await exists(result)) return {epoch, command, result, expired: true};
     const pending = path.join(inbox, `${id}-${crypto.randomUUID()}.tmp`);
-    await fs.writeFile(pending, `LMWebConversation stateWithLimit: ${historyPageSize}`, {flag: 'wx'});
+    await fs.writeFile(pending, code, {flag: 'wx'});
     try { await fs.rename(pending, command); }
     catch (error) { await fs.unlink(pending).catch(() => {}); throw error; }
     return {epoch, command, result, expired: false};
@@ -190,6 +191,9 @@ export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50
 
 const liveBridge = {
   state: createStateMailbox(paths.ipc),
+  sessionOverview: createStateMailbox(paths.ipc, {
+    name: 'overview-web', code: 'LMWebConversation sessionOverview', timeout: 700,
+  }),
   history: before => gt(`LMWebConversation pageWithLimit: ${historyPageSize} before: ${before}`),
   toolbarStatus: () => gt('LMWebConversation toolbarStatus'),
   settings: () => gt('LMWebConversation settings'),
@@ -332,6 +336,57 @@ function respond(response, status, value) {
   response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}).end(JSON.stringify(value));
 }
 
+const overviewStates = new Set(['running', 'queued', 'idle', 'unbound']);
+
+function sameOverviewSession(previous, current) {
+  return previous?.state === current.state && previous.activity?.seq === current.activity?.seq &&
+    previous.activity?.text === current.activity?.text;
+}
+
+function createSessionOverview(read) {
+  const versions = new Map();
+  let latest;
+  let pending;
+  let fetchedAt = 0;
+
+  async function refresh() {
+    const source = await read();
+    if (!Array.isArray(source)) throw new Error('Loom 返回了无效的会话总览');
+    const sessions = new Map();
+    for (const {id, state, activity} of source) {
+      if (typeof id !== 'string' || !id || !overviewStates.has(state) || sessions.has(id) ||
+          (activity != null && (!Number.isSafeInteger(activity.seq) || typeof activity.text !== 'string'))) {
+        throw new Error('Loom 返回了无效的会话总览');
+      }
+      sessions.set(id, {id, state, activity: activity == null ? null : {seq: activity.seq, text: activity.text}});
+    }
+    const previous = latest?.sessions;
+    if (!previous || sessions.size !== previous.size ||
+        [...sessions.values()].some(session => !sameOverviewSession(previous.get(session.id), session))) {
+      const version = crypto.randomBytes(12).toString('base64url');
+      latest = {version, sessions};
+      versions.set(version, sessions);
+      if (versions.size > 16) versions.delete(versions.keys().next().value);
+    }
+    fetchedAt = performance.now();
+  }
+
+  return async since => {
+    if (!latest || performance.now() - fetchedAt >= 700) {
+      await (pending ??= refresh().finally(() => { pending = undefined; }));
+    }
+    const {version, sessions} = latest;
+    if (since === version) return undefined;
+    const previous = versions.get(since);
+    if (!previous) return {version, reset: true, sessions: [...sessions.values()]};
+    const changed = [...sessions.values()].filter(session => !sameOverviewSession(previous.get(session.id), session));
+    const removed = [...previous.keys()].filter(id => !sessions.has(id));
+    const update = {version, sessions: changed};
+    if (removed.length) update.removed = removed;
+    return update;
+  };
+}
+
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic},
   bridge = liveBridge) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
@@ -350,6 +405,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const assetSessions = new Map();
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
+  const readOverview = createSessionOverview(() => bridge.sessionOverview());
   let cachedState;
   let pendingState;
   let fetchedAt = 0;
@@ -498,7 +554,12 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         }
         return publicRequest ? withAssetUrls(cachedState, session) : cachedState;
       });
-      if (!response.destroyed) respond(response, 200, state);
+      if (response.destroyed) return;
+      const overview = url.searchParams.get('overview') === '1'
+        ? await observeSync('overview', channel, response,
+          () => readOverview(url.searchParams.get('overviewSince'))).catch(() => undefined)
+        : undefined;
+      if (!response.destroyed) respond(response, 200, overview ? {...state, overview} : state);
     } else if (method === 'GET' && url.pathname === '/api/history') {
       const cursor = url.searchParams.get('before');
       const before = Number(cursor);

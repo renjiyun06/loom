@@ -45,6 +45,7 @@ version < 3 ifTrue: [
 version < 4 ifTrue: [
  db execute: ''UPDATE loom_sessions SET id=''''main'''' WHERE id=''''conversation'''' AND client_key=''''default''''''.
  db execute: ''PRAGMA user_version=4'' ].
+self ensureWebSessionOverviewIndexOn: db.
 db execute: ''CREATE TABLE IF NOT EXISTS loom_activities(seq INTEGER PRIMARY KEY,call_id TEXT NOT NULL,item_id TEXT NOT NULL,visible INTEGER NOT NULL CHECK(visible IN (0,1)),data TEXT NOT NULL,UNIQUE(call_id,item_id))''.
 db execute: ''CREATE INDEX IF NOT EXISTS loom_activity_visible ON loom_activities(seq) WHERE visible=1''.
 version < 5 ifTrue: [
@@ -79,6 +80,42 @@ version < 11 ifTrue: [
   first_session_id TEXT NOT NULL, second_session_id TEXT NOT NULL, sequence INTEGER NOT NULL, data TEXT NOT NULL,
   PRIMARY KEY(first_session_id,second_session_id,sequence))''.
  db execute: ''PRAGMA user_version=11'' ]'.
+registry compile: 'ensureWebSessionOverviewIndex
+ self database: [ :db | self ensureWebSessionOverviewIndexOn: db ]'.
+registry compile: 'ensureWebSessionOverviewIndexOn: db
+ db execute: ''CREATE INDEX IF NOT EXISTS loom_calls_by_client
+  ON calls(CAST(json_extract(request_json,''''$.clientKey'''') AS TEXT))'''.
+registry compile: 'webSessionOverviewRows
+ ^ self database: [ :db |
+  (db execute: ''SELECT json_object(
+   ''''id'''',s.id,''''clientKey'''',s.client_key,''''state'''',b.state,
+   ''''callSeq'''',c.rowid,''''callState'''',c.state,''''action'''',json_extract(c.request_json,''''$.action''''),
+   ''''recovering'''',json_extract(c.request_json,''''$.originalRequestId'''') IS NOT NULL,
+   ''''ok'''',json_extract(c.result_json,''''$.ok''''),
+   ''''needsRecovery'''',json_extract(c.result_json,''''$.needsRecovery''''),
+   ''''partialFailure'''',json_extract(c.result_json,''''$.partialFailure''''),
+   ''''turnStatus'''',json_extract(c.result_json,''''$.turnStatus''''),
+   ''''type'''',json_extract(a.data,''''$.type''''),
+   ''''phase'''',json_extract(a.data,''''$.phase''''),
+   ''''status'''',json_extract(a.data,''''$.status''''))
+  FROM loom_sessions s
+  JOIN bindings b ON b.client_key=s.client_key
+  LEFT JOIN calls c ON c.rowid=(
+   SELECT recent.rowid FROM calls recent
+   WHERE CAST(json_extract(recent.request_json,''''$.clientKey'''') AS TEXT)=s.client_key
+   ORDER BY recent.rowid DESC LIMIT 1)
+  LEFT JOIN loom_activities a ON a.seq=(
+   SELECT item.seq FROM loom_activities item
+   WHERE c.state=''''started'''' AND item.call_id=c.request_id
+    AND (json_extract(item.data,''''$.type'''') IN
+     (''''reasoning'''',''''agentMessage'''',''''plan'''',''''dynamicToolCall'''',''''mcpToolCall'''',
+      ''''commandExecution'''',''''fileChange'''',''''webSearch'''',''''contextCompaction'''')
+     OR (json_extract(item.data,''''$.type'''')=''''loomActivity''''
+      AND json_extract(item.data,''''$.phase'''') IN
+       (''''turnSilence'''',''''turnNetworkWait'''',''''callRecovery'''',''''subrequest'''',''''answered'''')))
+   ORDER BY item.seq DESC LIMIT 1)
+  ORDER BY s.id=''''main'''' DESC, s.id'')
+   collect: [ :line | STONJSON fromString: line ] ]'.
 registry compile: 'upgradeActivityTracking
  self database: [ :db |
   db transaction: [ self upgrade: db create: false ].

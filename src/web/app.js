@@ -20,6 +20,9 @@ const toggleRecordingButton = $("toggleRecording");
 const confirmRecordingButton = $("confirmRecording");
 const openSettingsButton = $("openSettings");
 const newConversationButton = $("newConversation");
+const overviewButton = $("toggleOverview");
+const overviewPanel = $("sessionOverview");
+const overviewSessions = $("overviewSessions");
 const settingsDialog = $("settingsDialog");
 const settingsFields = $("settingsFields");
 const settingsModel = $("settingsModel");
@@ -34,6 +37,8 @@ const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap
 const composerStatus = $("composerStatus");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const touchLayout = window.matchMedia("(any-pointer: coarse)");
+const overviewUnavailable = window.matchMedia("(max-width: 34rem), (hover: none) and (pointer: coarse)");
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const publicSession = document.documentElement.dataset.publicSession === "true";
 const storageKey = "loom-web-session";
@@ -43,6 +48,10 @@ const signInExpired = "登录已过期，请重新登录。";
 const uploadLimit = 128 * 1024 * 1024;
 const stateRetryDelays = [350, 1250, 2500, 5000, 10000];
 const messageNodes = new Map();
+const overviewRows = new Map();
+const overviewStates = new Map(Object.entries({
+  running: "运行中", queued: "排队中", idle: "空闲", unbound: "待启动",
+}));
 const mediaNodes = new Set();
 const mediaRefreshInterval = 10 * 60_000;
 const previewableImageExtension = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i;
@@ -69,6 +78,8 @@ let latestSequence;
 let files = [];
 let recording;
 let toolbarStatus;
+let overviewVersion;
+let overviewGeneration = 0;
 let toolbarRead;
 let nextToolbarRead = 0;
 let toolbarAction;
@@ -403,6 +414,100 @@ async function changeConversation(action, values) {
   }
 }
 
+function clearOverview() {
+  overviewVersion = undefined;
+  overviewRows.clear();
+  overviewSessions.replaceChildren();
+}
+
+function setOverviewOpen(open) {
+  if (open && (!authenticated || overviewUnavailable.matches)) return;
+  if (open === !overviewPanel.hidden) return;
+  const focusedInPanel = overviewPanel.contains(document.activeElement);
+  overviewGeneration += 1;
+  overviewPanel.hidden = !open;
+  overviewButton.setAttribute("aria-expanded", String(open));
+  if (open) {
+    showError("overviewNotice", "正在读取会话…");
+    refreshState();
+  } else {
+    clearOverview();
+    if (focusedInPanel && !overviewButton.hidden) overviewButton.focus({ preventScroll: true });
+  }
+}
+
+function updateOverviewAvailability() {
+  overviewButton.hidden = overviewUnavailable.matches;
+  if (overviewButton.hidden) setOverviewOpen(false);
+}
+
+function addOverviewRow(id) {
+  const row = element("li", "overview-session");
+  row.dataset.sessionId = id;
+  const dot = element("span", "overview-session-dot");
+  dot.setAttribute("aria-hidden", "true");
+  const state = element("span", "overview-session-state");
+  const activity = element("div", "overview-activity");
+  row.append(dot, element("span", "overview-session-name", id), state, activity);
+  const followingRow = id === "main" ? overviewSessions.firstElementChild :
+    Array.from(overviewSessions.children).find((candidate) =>
+      candidate.dataset.sessionId !== "main" && candidate.dataset.sessionId > id);
+  overviewSessions.insertBefore(row, followingRow ?? null);
+  const entry = { row, state, activity };
+  overviewRows.set(id, entry);
+  return entry;
+}
+
+function updateOverviewActivity(entry, activity) {
+  const text = typeof activity?.text === "string" && activity.text ? activity.text : "—";
+  const seq = activity?.seq;
+  const previous = entry.activity.lastElementChild;
+  if (previous?.textContent === text && entry.activitySequence === seq) return;
+  entry.activitySequence = seq;
+  const next = element("span", "overview-summary", text);
+  entry.activity.replaceChildren(next);
+  if (!previous || reducedMotion.matches || !next.animate) return;
+
+  previous.setAttribute("aria-hidden", "true");
+  entry.activity.prepend(previous);
+  const timing = { duration: 220, easing: "ease-out" };
+  next.animate([{ transform: "translateY(100%)" }, { transform: "translateY(0)" }], timing);
+  const exit = previous.animate([{ transform: "translateY(0)" }, { transform: "translateY(-100%)" }], timing);
+  exit.addEventListener("finish", () => previous.remove(), { once: true });
+}
+
+function renderOverview(data) {
+  if (typeof data?.version !== "string" || !Array.isArray(data.sessions)) return;
+  if (data.reset) clearOverview();
+  overviewVersion = data.version;
+  for (const id of data.removed ?? []) {
+    overviewRows.get(id)?.row.remove();
+    overviewRows.delete(id);
+  }
+  for (const sessionState of data.sessions) {
+    const { id, state, activity } = sessionState;
+    if (typeof id !== "string" || !overviewStates.has(state)) continue;
+    const entry = overviewRows.get(id) ?? addOverviewRow(id);
+    entry.row.dataset.state = state;
+    setText(entry.state, overviewStates.get(state));
+    updateOverviewActivity(entry, activity);
+  }
+  showError("overviewNotice", overviewRows.size ? "" : "暂无会话");
+}
+
+overviewButton.addEventListener("click", () => setOverviewOpen(overviewPanel.hidden));
+overviewUnavailable.addEventListener("change", updateOverviewAvailability);
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing || event.repeat || settingsDialog.open || imagePreview.open) return;
+  if (event.key === "Escape" && !overviewPanel.hidden) {
+    event.preventDefault();
+    setOverviewOpen(false);
+  } else if (authenticated && !overviewUnavailable.matches && event.altKey && event.shiftKey &&
+      !event.ctrlKey && !event.metaKey && event.code === "KeyL") {
+    event.preventDefault();
+    setOverviewOpen(overviewPanel.hidden);
+  }
+});
 openSettingsButton.addEventListener("click", showSettings);
 notificationToggle.addEventListener("click", toggleReplyNotifications);
 window.addEventListener("storage", (event) => {
@@ -462,6 +567,7 @@ function leaveChat(message = "") {
   closeReplyNotification();
   clearRecording();
   authenticated = false;
+  setOverviewOpen(false);
   busy = false;
   stateFailures = 0;
   stateRetryNotice = "";
@@ -514,8 +620,14 @@ async function refreshState() {
   const request = new AbortController();
   poll = request;
   const timeout = window.setTimeout(() => request.abort(), 12000);
+  const overviewRead = overviewPanel.hidden || overviewUnavailable.matches ? undefined : overviewGeneration;
+  let statePath = "state";
+  if (overviewRead !== undefined) {
+    statePath += "?overview=1";
+    if (overviewVersion !== undefined) statePath += `&overviewSince=${encodeURIComponent(overviewVersion)}`;
+  }
   try {
-    const state = await readMessagePage("state", request.signal);
+    const state = await readMessagePage(statePath, request.signal);
     const missing = [];
     let before = state.nextBefore;
     // A backgrounded tab may miss more than one page of incoming messages.
@@ -534,6 +646,10 @@ async function refreshState() {
     $("entry").hidden = true;
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
+    if (!overviewPanel.hidden && overviewRead === overviewGeneration) {
+      if (state.overview) renderOverview(state.overview);
+      else if (overviewVersion === undefined) showError("overviewNotice", "会话总览暂时无法读取，正在重试…");
+    }
     observeReplyCompletion(state.latestReplyId);
     latestSequence = state.messages.at(-1)?.sequence;
     updateHistoryButton();
@@ -562,7 +678,9 @@ async function refreshState() {
     window.clearTimeout(timeout);
     if (request === poll) {
       poll = undefined;
-      schedulePoll();
+      // Opening the panel can coincide with a chat-only request already in flight.
+      if (!overviewPanel.hidden && !overviewUnavailable.matches && overviewRead !== overviewGeneration && !stateFailures) refreshState();
+      else schedulePoll();
     }
   }
 }
@@ -1433,5 +1551,6 @@ touchLayout.addEventListener("change", scheduleViewportLayout);
 document.addEventListener("focusin", settleViewportAfterFocus);
 document.addEventListener("focusout", settleViewportAfterFocus);
 sizeToViewport();
+updateOverviewAvailability();
 updateComposer();
 refreshState();

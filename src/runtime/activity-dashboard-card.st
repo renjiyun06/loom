@@ -1,13 +1,15 @@
 "An independently scrollable activity list for one Loom session."
 | card |
 card := (Object << #LMActivityDashboardCard
- slots: #(sessionId world root title stateLabel modelLabel effortLabel fastLabel contextLabel weeklyLabel emptyLabel list items page limit follow caption modelText contextHint settingsAction expansions detailModes closed);
+ slots: #(sessionId world root title stateLabel modelLabel effortLabel fastLabel contextLabel weeklyLabel emptyLabel list items page limit follow caption runState modelText effortText contextHint settingsAction expansions detailModes closed);
  package: 'Loom-Interface') install.
 card compile: 'initializeFor: id in: aWorld
  sessionId := id.
  world := aWorld.
  caption := id.
- modelText := ''模型 —''.
+ runState := ''idle''.
+ modelText := ''—''.
+ effortText := ''—''.
  contextHint := ''暂无上下文用量''.
  items := OrderedCollection new.
  expansions := Dictionary new.
@@ -25,42 +27,38 @@ card compile: 'close
  closed := true.
  world := nil'.
 card compile: 'build
- | header configuration usage settings rule content viewport |
+ | header settings rule content viewport |
  root := BrVerticalPane new id: #loomActivityDashboardCard; hMatchParent; vExact: 340;
   padding: (BlInsets top: 5 right: 8 bottom: 5 left: 8); background: Color white;
   border: (BlBorder paint: (Color gray: 0.87) width: 1);
   geometry: (BlRoundedRectangleGeometry cornerRadius: 8); yourself.
  root userData at: #loomSessionId put: sessionId.
- header := BrHorizontalPane new hMatchParent; vExact: 22; alignCenterLeft; yourself.
- title := (LMChatStyle label: sessionId size: 13) id: #loomActivityDashboardSessionTitle;
-  hMatchParent; yourself.
- title addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: caption size: 12 ]).
+ header := BrHorizontalPane new id: #loomActivityDashboardCardHeader; hMatchParent; vExact: 24; alignCenterLeft; yourself.
+ stateLabel := BrHorizontalPane new id: #loomActivityDashboardSessionState; hExact: 7; vExact: 7;
+  geometry: BlEllipseGeometry new; background: self runStateColor; margin: (BlInsets right: 4); yourself.
+ stateLabel addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: self runStateText size: 12 ]).
+ title := (LMChatStyle label: sessionId size: 12) id: #loomActivityDashboardSessionTitle;
+  hMatchParent; margin: (BlInsets right: 4); yourself.
+ title addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [
+  LMChatStyle label: caption, '' · '', self runStateText size: 12 ]).
  title addEventHandlerOn: BlElementExtentChangedEvent do: [ :event | self fitTitle ].
- stateLabel := self metadataLabel: ''空闲'' id: #loomActivityDashboardSessionState.
- stateLabel hExact: 38; margin: (BlInsets left: 6).
+ modelLabel := self metadataLabel: modelText id: #loomActivityDashboardSessionModel.
+ modelLabel hMatchParent.
+ modelLabel addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: ''模型 '', modelText size: 12 ]).
+ modelLabel addEventHandlerOn: BlElementExtentChangedEvent do: [ :event | self fitModel ].
+ effortLabel := self metadataLabel: effortText id: #loomActivityDashboardSessionEffort.
+ effortLabel addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: ''思考强度 '', effortText size: 12 ]).
+ fastLabel := self metadataLabel: ''Fast —'' id: #loomActivityDashboardSessionFast.
+ contextLabel := self metadataLabel: ''上下文 —'' id: #loomActivityDashboardSessionContext.
+ contextLabel addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: contextHint size: 12 ]).
+ weeklyLabel := self metadataLabel: ''周余 —'' id: #loomActivityDashboardSessionWeekly.
+ weeklyLabel addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [
+  LMChatStyle label: ''Codex 账户共用的每周额度'' size: 12 ]).
  settings := LMChatStyle replyAction: #loomActivityDashboardSessionSettings icon: ''settings'' action: [
   settingsAction ifNotNil: [ settingsAction cull: sessionId ] ].
  settings hExact: 22; vExact: 22.
  settings addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: ''会话设置'' size: 12 ]).
- header addChildren: { title. stateLabel. settings }.
- configuration := BrHorizontalPane new hMatchParent; vExact: 16; alignCenterLeft; yourself.
- modelLabel := self metadataLabel: modelText id: #loomActivityDashboardSessionModel.
- modelLabel hMatchParent.
- modelLabel addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: modelText size: 12 ]).
- modelLabel addEventHandlerOn: BlElementExtentChangedEvent do: [ :event | self fitModel ].
- effortLabel := self metadataLabel: ''思考 —'' id: #loomActivityDashboardSessionEffort.
- effortLabel margin: (BlInsets left: 8).
- fastLabel := self metadataLabel: ''Fast —'' id: #loomActivityDashboardSessionFast.
- fastLabel margin: (BlInsets left: 8).
- configuration addChildren: { modelLabel. effortLabel. fastLabel }.
- usage := BrHorizontalPane new hMatchParent; vExact: 16; alignCenterLeft; yourself.
- contextLabel := self metadataLabel: ''上下文 —'' id: #loomActivityDashboardSessionContext.
- contextLabel addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: contextHint size: 12 ]).
- weeklyLabel := self metadataLabel: ''周剩余 —'' id: #loomActivityDashboardSessionWeekly.
- weeklyLabel margin: (BlInsets left: 12).
- weeklyLabel addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [
-  LMChatStyle label: ''Codex 账户共用的每周额度'' size: 12 ]).
- usage addChildren: { contextLabel. weeklyLabel }.
+ header addChildren: { stateLabel. title. modelLabel. effortLabel. fastLabel. contextLabel. weeklyLabel. settings }.
  rule := BrHorizontalPane new hMatchParent; vExact: 1; background: (Color gray: 0.91); yourself.
  content := BlElement new layout: BlFrameLayout new;
   constraintsDo: [ :c | c horizontal matchParent. c vertical matchParent ]; yourself.
@@ -80,45 +78,52 @@ card compile: 'build
  emptyLabel := LMChatStyle label: ''暂无活动'' size: 12.
  emptyLabel constraintsDo: [ :c | c frame horizontal alignCenter. c frame vertical alignCenter ].
  content addChildren: { list. emptyLabel }.
- root addChildren: { header. configuration. usage. rule. content }'.
+ root addChildren: { header. rule. content }'.
 card compile: 'metadataLabel: text id: id
  | label |
- label := (LMChatStyle label: text size: 11) id: id; yourself.
+ label := (LMChatStyle label: text size: 11) id: id; margin: (BlInsets right: 4); yourself.
  label aptitude foreground: (Color gray: 0.42).
  ^ label'.
 card compile: 'setLabel: label text: text
  label text asString = text ifFalse: [ label text: text ]'.
 card compile: 'fitTitle
- self setLabel: title text: (LMChatStyle ellipsize: caption at: title width size: 13)'.
+ self setLabel: title text: (LMChatStyle ellipsize: caption at: title width size: 12)'.
 card compile: 'fitModel
  self setLabel: modelLabel text: (LMChatStyle ellipsize: modelText at: modelLabel width size: 11)'.
+card compile: 'runStateColor
+ ^ runState caseOf: {
+  [ ''running'' ] -> [ Color r: 0.18 g: 0.53 b: 0.29 ].
+  [ ''queued'' ] -> [ Color r: 0.68 g: 0.43 b: 0.14 ] } otherwise: [ Color gray: 0.60 ]'.
+card compile: 'runStateText
+ ^ runState caseOf: {
+  [ ''running'' ] -> [ ''运行中'' ].
+  [ ''queued'' ] -> [ ''排队中'' ] } otherwise: [ ''空闲'' ]'.
 card compile: 'updateSession: descriptor
  | description header state |
  closed ifTrue: [ ^ self ].
  description := (descriptor at: ''description'' ifAbsent: [ nil ]) ifNil: [ '''' ].
  description := ('' '' join: description lines) trimBoth.
- description size > 100 ifTrue: [ description := (description first: 100), ''…'' ].
  header := description ifEmpty: [ sessionId ] ifNotEmpty: [ sessionId, '' · '', description ].
  caption = header ifFalse: [ caption := header. self fitTitle ].
- state := (descriptor at: ''runState'' ifAbsent: [ ''idle'' ]) caseOf: {
-  [ ''running'' ] -> [ ''运行中'' ].
-  [ ''queued'' ] -> [ ''排队中'' ] } otherwise: [ ''空闲'' ].
- self setLabel: stateLabel text: state.
+ state := descriptor at: ''runState'' ifAbsent: [ ''idle'' ].
+ runState = state ifFalse: [ runState := state. stateLabel background: self runStateColor ].
  self updateConfigurationFrom: descriptor.
  self updateUsageFrom: descriptor'.
 card compile: 'updateConfigurationFrom: descriptor
  | model effort fast |
- model := (descriptor at: ''model'' ifAbsent: [ nil ]) ifNil: [ ''模型 —'' ].
+ model := (descriptor at: ''model'' ifAbsent: [ nil ]) ifNil: [ ''—'' ].
  modelText = model ifFalse: [ modelText := model. self fitModel ].
  effort := (descriptor at: ''effort'' ifAbsent: [ nil ]) ifNil: [ ''—'' ].
- effort := effort caseOf: {
+ effortText := effort caseOf: {
   [ ''none'' ] -> [ ''关闭'' ].
   [ ''minimal'' ] -> [ ''极低'' ].
   [ ''low'' ] -> [ ''低'' ].
   [ ''medium'' ] -> [ ''中'' ].
   [ ''high'' ] -> [ ''高'' ].
-  [ ''xhigh'' ] -> [ ''极高'' ] } otherwise: [ effort ].
- self setLabel: effortLabel text: ''思考 '', effort.
+  [ ''xhigh'' ] -> [ ''极高'' ].
+  [ ''ultra'' ] -> [ ''超高'' ].
+  [ ''max'' ] -> [ ''最高'' ] } otherwise: [ effort ].
+ self setLabel: effortLabel text: (LMChatStyle ellipsize: effortText at: 25 size: 11).
  fast := descriptor at: ''fast'' ifAbsent: [ nil ].
  self setLabel: fastLabel text: ''Fast '', (fast ifNil: [ ''—'' ] ifNotNil: [ fast ifTrue: [ ''开'' ] ifFalse: [ ''关'' ] ])'.
 card compile: 'updateUsageFrom: descriptor
@@ -132,7 +137,7 @@ card compile: 'updateUsageFrom: descriptor
   ifFalse: [ context := ''—''. contextHint := ''暂无上下文用量'' ].
  self setLabel: contextLabel text: ''上下文 '', context.
  remaining := descriptor at: ''weeklyRemainingPercent'' ifAbsent: [ nil ].
- self setLabel: weeklyLabel text: ''周剩余 '', (remaining ifNil: [ ''—'' ] ifNotNil: [ remaining rounded asString, ''%'' ])'.
+ self setLabel: weeklyLabel text: ''周余 '', (remaining ifNil: [ ''—'' ] ifNotNil: [ remaining rounded asString, ''%'' ])'.
 card compile: 'defer: block
  (closed or: [ world isNil ]) ifTrue: [ ^ self ].
  world enqueueTask: (BlTaskAction new action: [

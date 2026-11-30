@@ -41,6 +41,7 @@ const notificationPreferenceKey = "loom-web-reply-notifications";
 const desktopNotificationsAvailable = window.isSecureContext && typeof window.Notification?.requestPermission === "function";
 const signInExpired = "登录已过期，请重新登录。";
 const uploadLimit = 128 * 1024 * 1024;
+const stateRetryDelays = [350, 1250, 2500, 5000, 10000];
 const messageNodes = new Map();
 const mediaNodes = new Set();
 const mediaRefreshInterval = 10 * 60_000;
@@ -55,7 +56,8 @@ const voiceLabels = new Map(Object.entries({
 let session = 0;
 let authenticated = false;
 let busy = false;
-let offline = false;
+let stateFailures = 0;
+let stateRetryNotice = "";
 let sending = false;
 let poll;
 let pollTimer;
@@ -128,11 +130,21 @@ function setPasswordVisible(visible) {
 
 async function api(path, { failure, ...options } = {}) {
   if (publicToken) options.headers = { ...options.headers, Authorization: `Bearer ${publicToken}` };
-  const response = await fetch(`/api/${path}`, { credentials: publicSession ? "omit" : "same-origin", cache: "no-store", ...options });
+  let response;
+  try {
+    response = await fetch(`/api/${path}`, { credentials: publicSession ? "omit" : "same-origin", cache: "no-store", ...options });
+  } catch (cause) {
+    if (options.signal?.aborted) throw cause;
+    const error = new Error(cause.message, { cause });
+    error.network = true;
+    throw error;
+  }
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const error = new Error(data?.error || failure || "Loom 请求失败，请稍后重试。");
     error.status = response.status;
+    error.code = data?.code;
+    error.fromLoom = typeof data?.error === "string";
     throw error;
   }
   return data;
@@ -300,13 +312,13 @@ function observeReplyCompletion(replyId) {
 
 function updateToolbarControls() {
   openSettingsButton.disabled = !authenticated || Boolean(toolbarAction);
-  newConversationButton.disabled = !toolbarStatus || offline || !canSendMessage() || toolbarStatus.canRotate === false;
+  newConversationButton.disabled = !toolbarStatus || stateFailures > 0 || !canSendMessage() || toolbarStatus.canRotate === false;
   setButtonLabel(newConversationButton, toolbarAction === "new" ? "正在开启新会话…" : "新开会话");
   if (!settingsDialog.open) return;
   const saving = toolbarAction === "settings";
   settingsFields.disabled = !settingsOptions?.threadId || saving;
   $("closeSettings").disabled = saving;
-  saveSettingsButton.disabled = settingsFields.disabled || offline || !canSendMessage() ||
+  saveSettingsButton.disabled = settingsFields.disabled || stateFailures > 0 || !canSendMessage() ||
     !settingsModel.value || !settingsEffort.value;
   setText(saveSettingsButton, saving ? "正在保存…" : "保存设置");
 }
@@ -451,7 +463,8 @@ function leaveChat(message = "") {
   clearRecording();
   authenticated = false;
   busy = false;
-  offline = false;
+  stateFailures = 0;
+  stateRetryNotice = "";
   sending = false;
   files = [];
   messageInput.value = "";
@@ -479,8 +492,20 @@ function leaveChat(message = "") {
 function schedulePoll() {
   window.clearTimeout(pollTimer);
   if (authenticated) {
-    pollTimer = window.setTimeout(refreshState, document.hidden ? 5000 : 1250);
+    const delay = stateFailures
+      ? stateRetryDelays[Math.min(stateFailures, stateRetryDelays.length) - 1] : 1250;
+    pollTimer = window.setTimeout(refreshState, document.hidden ? Math.max(delay, 5000) : delay);
   }
+}
+
+function stateFailureNotice(error, signal) {
+  if (error.code === "gt_not_ready" || error.code === "gt_state_timeout" ||
+      (error.fromLoom && (error.status === 503 || error.status === 504))) {
+    return "Loom 后台响应较慢，正在重试";
+  }
+  if (signal.aborted) return "消息同步超时，正在重试";
+  if (error.network) return "网络连接异常，正在重试";
+  return "消息同步暂时失败，正在重试";
 }
 
 async function refreshState() {
@@ -505,7 +530,6 @@ async function refreshState() {
     if (opening) historyBefore = state.nextBefore;
     authenticated = true;
     busy = Boolean(state.busy);
-    offline = false;
     $("shell").hidden = false;
     $("entry").hidden = true;
     for (const messages of missing.reverse()) renderMessagePage(messages);
@@ -515,6 +539,8 @@ async function refreshState() {
     updateHistoryButton();
     if (following) scrollToLatest();
     else updateFollowing();
+    stateFailures = 0;
+    stateRetryNotice = "";
     updateComposer();
     refreshToolbar(wasBusy !== busy);
     if (opening) resizeComposer();
@@ -524,7 +550,8 @@ async function refreshState() {
     if (error.status === 401) {
       leaveChat(authenticated || publicToken ? signInExpired : "");
     } else if (authenticated) {
-      offline = true;
+      stateFailures += 1;
+      if (stateFailures > 1 || request.signal.aborted) stateRetryNotice = stateFailureNotice(error, request.signal);
       updateComposer();
     } else {
       showEntryStatus("暂时无法连接 Loom。");
@@ -946,8 +973,8 @@ function updateComposer() {
   setButtonLabel(toggleRecordingButton, paused ? "继续录音" : "暂停录音");
   $("pauseIcon").toggleAttribute("hidden", paused);
   $("resumeIcon").toggleAttribute("hidden", !paused);
-  setText(composerStatus, offline ? "连接中断，正在重试" : "");
-  composerStatus.hidden = !offline;
+  setText(composerStatus, stateRetryNotice);
+  composerStatus.hidden = !stateRetryNotice;
   $("attachButton").disabled = attachmentsLocked;
   fileInput.disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
@@ -1279,6 +1306,9 @@ messageScroll.addEventListener("scroll", () => {
 new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageScroll);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && authenticated) refreshState();
+});
+window.addEventListener("online", () => {
+  if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", clearRecording);
 

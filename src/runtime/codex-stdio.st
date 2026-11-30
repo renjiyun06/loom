@@ -342,6 +342,8 @@ transport compile: 'permitsTool: params during: current
  turn isNil or: [ turn = (current at: ''turnId'') ] ] ] ] ] ] ]'.
 transport compile: 'evaluateTool: raw during: current
  | arguments scope event |
+Processor activeProcess == LoomMailboxProcess ifTrue: [
+ self error: ''Run runtime_eval in a separate runtime Process'' ].
 arguments := raw isString ifTrue: [ STONJSON fromString: raw ] ifFalse: [ raw ].
 scope := self businessScopeDuring: current.
 event := scope evaluate: [ :run |

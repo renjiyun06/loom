@@ -407,7 +407,7 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
   (compacted at: 'status') = 'completed' and: [ view actionTitle = '上下文压缩已结束' ] ] ])
   value: 'the same compaction row shows completion after reopening the activity store'
 ] value.
-[ | scope other client original feedback id log newScope displayClass transport textTurn |
+[ | scope other client original feedback id log newScope displayClass transport textTurn evaluateTool |
  log := OrderedCollection new.
  newScope := [ LMBusinessScope new client: 'fixture' call: 'root' parent: nil
    events: [ :ignored :event | log add: event ]; threadId: 'fixture-thread'; yourself ].
@@ -440,14 +440,22 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
   verify value: ((feedback at: 'value') = 'serialized') value: 'serialization can call a session within the same execution'.
   transport := LMNativeCodexTransport new.
   textTurn := Dictionary new at: 'objectInvocation' put: false; at: 'businessScope' put: other; yourself.
-  feedback := transport evaluateTool: (Dictionary new at: 'code' put:
-    '(LMCodexClient new clientKey: ''fixture''; yourself) fixtureOpinion: 20'; yourself) during: textTurn.
+  Processor activeProcess == LoomMailboxProcess ifTrue: [
+   verify value: ([ transport evaluateTool: nil during: nil. false ] on: Error do: [ :error |
+    error messageText = 'Run runtime_eval in a separate runtime Process' ])
+    value: 'the mailbox rejects synchronous tool evaluation before starting a scope' ].
+  evaluateTool := [ :source | | responses answer |
+   responses := SharedQueue new.
+   [ [ responses nextPut: { true. transport evaluateTool: (Dictionary new at: 'code' put: source; yourself) during: textTurn } ]
+    on: Error do: [ :error | responses nextPut: { false. error messageText } ] ] fork.
+   answer := responses next.
+   answer first ifFalse: [ Error signal: answer second ].
+   answer second ].
+  feedback := evaluateTool value: '(LMCodexClient new clientKey: ''fixture''; yourself) fixtureOpinion: 20'.
   id := feedback at: 'requestId'.
-  feedback := transport evaluateTool: (Dictionary new at: 'code' put:
-    ('loomRun answer: ''', id, ''' with: 22'); yourself) during: textTurn.
+  feedback := evaluateTool value: ('loomRun answer: ''', id, ''' with: 22').
   verify value: ((feedback at: 'ok') and: [ (feedback at: 'value') = 22 ]) value: 'plain text turns can suspend and resume'.
-  feedback := transport evaluateTool: (Dictionary new at: 'code' put:
-    'Dictionary new at: ''kind'' put: ''subrequest''; yourself'; yourself) during: textTurn.
+  feedback := evaluateTool value: 'Dictionary new at: ''kind'' put: ''subrequest''; yourself'.
   verify value: ((feedback at: 'kind') = 'completed' and: [ ((feedback at: 'value') at: 'kind') = 'subrequest' ])
    value: 'user dictionaries cannot be mistaken for runtime events'.
   feedback := scope evaluate: [ :run | client fixtureOpinion: 1 ].

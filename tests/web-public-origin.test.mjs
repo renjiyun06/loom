@@ -38,6 +38,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const page = {messages: [{id: 'old', sequence: 3, audio: {id: 'recording'}, attachments: [{id: 'contract'}]}],
     nextBefore: null};
   const historyCalls = [];
+  const syncDiagnostics = [];
+  let stateFailure;
   const defaultModel = {model: 'fixture-model', effort: 'medium', fast: false};
   const models = [{id: 'fixture-model', label: 'Fixture Model', efforts: ['medium', 'high'], defaultEffort: 'medium', fast: true}];
   let settings = {models, current: defaultModel, threadId: 'fixture-thread'};
@@ -49,7 +51,10 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
   const bridge = {
-    state: () => state,
+    state: () => {
+      if (stateFailure) throw stateFailure;
+      return state;
+    },
     history: before => { historyCalls.push(before); return page; },
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: id => attachmentFiles.get(id),
@@ -75,7 +80,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       return toolbarStatus();
     },
   };
-  const freshHandler = () => createHandler({origin: lan, publicOrigin, username, passwordSalt, passwordHash, loginSessions}, bridge);
+  const freshHandler = () => createHandler({origin: lan, publicOrigin, username, passwordSalt, passwordHash, loginSessions,
+    syncDiagnostic: entry => syncDiagnostics.push(entry)}, bridge);
   let handler = freshHandler();
   const server = http.createServer((request, response) => handler(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -132,6 +138,22 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(lan, '/api/state', {headers: {Authorization}})).status, 401);
   assert.equal((await request(lan, '/api/state', {headers: {Cookie: `__Host-loom-web=${token}`}})).status, 401);
   assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization: `Bearer ${lanToken}`}})).status, 401);
+
+  await t.test('records only safe diagnostics for failed authenticated polls and recovers', async () => {
+    stateFailure = Object.assign(new Error('fixture error containing message data'), {status: 504});
+    try {
+      const response = await request(publicOrigin, '/api/state?ignored=fixture-private', {headers: {Authorization}});
+      assert.equal(response.status, 504);
+      assert.equal(syncDiagnostics.length, 1);
+      const [{elapsedMs, ...record}] = syncDiagnostics;
+      assert(Number.isInteger(elapsedMs) && elapsedMs >= 0);
+      assert.deepEqual(record, {operation: 'state', channel: 'public', kind: 'gt_timeout', status: 504});
+    } finally {
+      stateFailure = undefined;
+    }
+    assert.equal((await request(publicOrigin, '/api/state', {headers: {Authorization}})).status, 200);
+    assert.equal(syncDiagnostics.length, 1);
+  });
 
   await t.test('one multipart message carries the recording and attachments together', async () => {
     const audio = {name: 'recording.webm', content: 'recorded audio bytes'};

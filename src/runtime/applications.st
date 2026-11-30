@@ -132,6 +132,7 @@ applications class compile: 'install
  self attempt: ''github-trending'' during: [ self installGitHubTrending ].
  self attempt: ''zhihu-recommendations'' during: [ self installZhihuRecommendations ].
  self attempt: ''project-snapshot'' during: [ self load: ''project-snapshot.st'' ].
+ self attempt: ''project-context'' during: [ self load: ''project-context.st'' ].
  ^ self statuses copy'.
 applications class compile: 'initializeWeb
  | config mutex |

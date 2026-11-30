@@ -127,6 +127,14 @@ store compile: 'projectRecordsFor: projectId rowLimit: rowLimit
     (turn at: ''reply'') ifNotNil: [ :reply | message at: ''reply'' put: reply ].
     (message includesKey: ''attachmentIds'') ifTrue: [ message at: ''attachments'' put: (turn at: ''attachments'') ].
     message at: ''projectIds'' put: (turn at: ''projectIds''); yourself ] ]'.
+store compile: 'attachmentsForProject: projectId
+ ^ self database: [ :db |
+  (db execute: ''SELECT json_set(a.data, ''''$.messageId'''', m.id, ''''$.messageSequence'''', m.sequence)
+   FROM message_projects p JOIN messages m ON m.id=p.message_id
+   JOIN json_each(m.data, ''''$.attachmentIds'''') AS ids
+   JOIN attachments a ON a.id=ids.value AND a.message_id=m.id
+   WHERE p.project_id=? ORDER BY m.sequence, ids.key'' values: { projectId })
+   collect: [ :row | STONJSON fromString: row ] ]'.
 store compile: 'records
  ^ self database: [ :db |
  | replies attachments |

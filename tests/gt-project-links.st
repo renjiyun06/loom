@@ -1,6 +1,6 @@
 "Project attribution regression in a disposable conversation database."
-| base store reopened legacy audio text pending attachment source timestamp check
-  submit reply counted rows |
+| base store reopened legacy audio text pending attachment source secondSource timestamp check
+  submit reply counted rows linked materialStore materialA materialB entries materials stableIds |
 base := LoomIPC / 'temp' / ('project-links-test-' , UUID new asString).
 base ensureCreateDirectory.
 store := LMConversationStore new directory: base; yourself.
@@ -28,6 +28,8 @@ reply := [ :id :body :projects | Dictionary new at: 'id' put: id;
   at: 'text' put: body; at: 'ok' put: true; at: 'projectIds' put: projects; yourself ].
 source := base / 'source.txt'.
 source writeStreamDo: [ :stream | stream nextPutAll: 'attachment contents' ].
+secondSource := base / 'another.txt'.
+secondSource writeStreamDo: [ :stream | stream nextPutAll: 'another attachment' ].
 audio := submit value: 'audio-turn' value: 'Audio caption' value: 'fixture-recording' value: { source fullName }.
 store stageBrowserReply: (reply value: audio value: 'First final reply' value: #('alpha' 'beta' 'alpha')).
 check value: (store projectIdsForMessage: audio) isEmpty value: 'staging does not publish project links'.
@@ -37,7 +39,8 @@ check value: ((store projectIdsForMessage: audio) asSet = #('alpha' 'beta') asSe
 store saveReply: (reply value: audio value: 'Late replay' value: #('gamma')).
 check value: ((store projectIdsForMessage: audio) asSet = #('alpha' 'beta') asSet) value: 'replayed reply cannot change existing links'.
 
-text := submit value: 'newer-turn' value: 'Newer user message' value: nil value: #().
+text := submit value: 'newer-turn' value: 'Newer user message' value: nil
+ value: { secondSource fullName. source fullName }.
 store saveReply: (reply value: text value: 'Newer reply' value: #('alpha')).
 rows := store recordsForProject: 'alpha' limit: 2.
 check value: ((rows collect: [ :each | each at: 'id' ]) asArray = { audio. text })
@@ -55,6 +58,18 @@ check value: ((attachment at: 'name') = 'source.txt' and: [
  (base resolve: (attachment at: 'relativePath')) contents = 'attachment contents' ])
  value: 'project lookup resolves the attached file without cloning it'.
 
+linked := store attachmentsForProject: 'alpha'.
+check value: ((linked collect: [ :entry | entry at: 'name' ]) asArray = #('source.txt' 'another.txt' 'source.txt'))
+ value: 'project attachments preserve message order and the order within each message'.
+check value: ((linked collect: [ :entry | entry at: 'messageId' ]) asArray = { audio. text. text })
+ value: 'project attachments retain source message identity'.
+check value: ((linked collect: [ :entry | entry at: 'messageSequence' ]) asArray = {
+ (rows first at: 'sequence'). (rows second at: 'sequence'). (rows second at: 'sequence') })
+ value: 'project attachments retain source message sequences'.
+check value: (((store attachmentsForProject: 'beta') collect: [ :entry | entry at: 'id' ]) asArray =
+ { attachment at: 'id' })
+ value: 'project attachments reuse the attachment identifier and filter by project'.
+
 store replaceProjectIds: #('beta') forMessage: audio.
 check value: ((store projectIdsForMessage: audio) asArray = #('beta'))
  value: 'correction keeps only the selected project'.
@@ -66,6 +81,8 @@ check value: ((((store recordsForProject: 'beta' limit: 2) first at: 'reply') at
 store replaceProjectIds: #() forMessage: audio.
 check value: ((store projectIdsForMessage: audio) isEmpty and: [ (store recordsForProject: 'beta' limit: 2) isEmpty ])
  value: 'correction can remove all project associations'.
+check value: (store attachmentsForProject: 'beta') isEmpty
+ value: 'removing a project association removes its attachments from project lookup'.
 check value: ([ store replaceProjectIds: #('alpha') forMessage: 'missing-turn'. false ] on: Error do: [ :error | true ])
  value: 'correction rejects missing source turn'.
 
@@ -83,4 +100,34 @@ check value: (counted = 1 and: [ (reopened projectIdsForMessage: text) asArray =
  value: 'associations persist across reopening without duplicating rows'.
 check value: ((reopened records collect: [ :each | each at: 'id' ]) asArray = { legacy. audio. text. pending })
  value: 'project attribution does not duplicate or reorder the original conversation'.
+
+materialStore := LoomProjectMaterials new directory: base / 'project-materials'; yourself.
+materialA := base / 'books-a' / 'same-name.pdf'.
+materialB := base / 'books-b' / 'same-name.pdf'.
+{ materialA. materialB } do: [ :file |
+ file parent ensureCreateDirectory.
+ file writeStreamDo: [ :stream | stream nextPutAll: file parent basename ] ].
+entries := {
+ Dictionary new at: 'file' put: materialA fullName; at: 'sourceFile' put: source fullName; yourself.
+ Dictionary new at: 'file' put: materialB fullName; yourself }.
+materialStore registerFiles: entries forProject: 'alpha'.
+materials := materialStore materialsForProject: 'alpha'.
+check value: (((materials collect: [ :each | each file fullName ]) asSet) = { materialA fullName. materialB fullName } asSet
+ and: [ materials allSatisfy: [ :each | each name = 'same-name.pdf' ] ])
+ value: 'independent files with the same basename remain separate materials'.
+check value: (((materials detect: [ :each | each file fullName = materialA fullName ]) sourceFile fullName) = source fullName)
+ value: 'a registered material preserves its original file reference'.
+check value: (materialStore materialsForProject: 'beta') isEmpty
+ value: 'materials are isolated by project'.
+stableIds := (materials collect: [ :each | each id ]) asSet.
+materialStore registerFiles: entries forProject: 'alpha'.
+check value: (((materialStore materialsForProject: 'alpha') collect: [ :each | each id ]) asSet = stableIds)
+ value: 'repeated registration preserves the material identifiers'.
+check value: ([
+ materialStore registerFiles: { entries first. Dictionary new at: 'file' put: (base / 'missing.pdf') fullName; yourself }
+  forProject: 'beta'.
+ false ] on: Error do: [ :error | true ])
+ value: 'material registration rejects a missing file'.
+check value: (materialStore materialsForProject: 'beta') isEmpty
+ value: 'a failed material batch leaves no partial registrations'.
 'GT project links contract passed'

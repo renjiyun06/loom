@@ -28,6 +28,7 @@ conversation compile: 'storage: action options: options
  action = ''project-records'' ifTrue: [
   ^ store recordsForProject: (options at: ''projectId'') limit: (options at: ''limit'') ].
  action = ''all-project-records'' ifTrue: [ ^ store allRecordsForProject: (options at: ''projectId'') ].
+ action = ''project-attachments'' ifTrue: [ ^ store attachmentsForProject: (options at: ''projectId'') ].
  action = ''replace-project-ids'' ifTrue: [
   ^ store replaceProjectIds: (options at: ''projectIds'') forMessage: (options at: ''id'') ].
  action = ''pending'' ifTrue: [ ^ store pending ].
@@ -63,6 +64,8 @@ conversation compile: 'attachment: id
  ^ self storage: ''attachment'' options: (Dictionary new at: ''attachmentId'' put: id; yourself)'.
 conversation compile: 'fileForAttachment: attachment
  ^ self directory resolve: (attachment at: ''relativePath'')'.
+conversation compile: 'attachmentsForProject: projectId
+ ^ self storage: ''project-attachments'' options: (Dictionary new at: ''projectId'' put: projectId; yourself)'.
 conversation compile: 'inputs
  ^ self records collect: [ :record |
   record copy removeKey: ''reply'' ifAbsent: [ ]; removeKey: ''attachments'' ifAbsent: [ ]; yourself ]'.

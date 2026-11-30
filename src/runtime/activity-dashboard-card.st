@@ -1,7 +1,7 @@
 "An independently scrollable activity list for one Loom session."
 | card |
 card := (Object << #LMActivityDashboardCard
- slots: #(sessionId world root header title modelLabel effortLabel fastLabel contextLabel weeklyLabel emptyLabel list items page limit follow caption runState modelText contextHint descriptorSnapshot expansions detailModes closed);
+ slots: #(sessionId world root header stateDot title modelLabel effortLabel fastLabel contextLabel weeklyLabel emptyLabel list items page limit follow caption runState modelText contextHint descriptorSnapshot expansions detailModes closed);
  package: 'Loom-Interface') install.
 card compile: 'initializeFor: id in: aWorld
  sessionId := id.
@@ -19,7 +19,7 @@ card compile: 'initializeFor: id in: aWorld
  self build.
  ^ self'.
 card compile: 'element ^ root'.
-#(settingsAction: metadataLabel:id: setLabel:text: fitTitle fitModel runStateColor) do: [ :selector |
+#(settingsAction: metadataLabel:id: setLabel:text: fitTitle fitModel fitName:preferred:in:width:) do: [ :selector |
  (card includesSelector: selector) ifTrue: [ card removeSelector: selector ] ].
 card compile: 'pageSize ^ 100'.
 card compile: 'pageLimit ^ limit'.
@@ -27,13 +27,16 @@ card compile: 'close
  closed := true.
  world := nil'.
 card compile: 'build
- | rule content viewport |
+ | spacer rule content viewport |
  root := BrVerticalPane new id: #loomActivityDashboardCard; hMatchParent; vExact: 340;
   padding: (BlInsets top: 5 right: 8 bottom: 5 left: 8); background: Color white;
   border: (BlBorder paint: (Color gray: 0.87) width: 1);
   geometry: (BlRoundedRectangleGeometry cornerRadius: 8); yourself.
  root userData at: #loomSessionId put: sessionId.
  header := BrHorizontalPane new id: #loomActivityDashboardCardHeader; hMatchParent; vExact: 24; alignCenterLeft; yourself.
+ stateDot := BrHorizontalPane new id: #loomActivityDashboardSessionState; hExact: 7; vExact: 7;
+  geometry: BlEllipseGeometry new; background: self runStateColor; margin: (BlInsets right: 4); yourself.
+ stateDot addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [ LMChatStyle label: self runStateText size: 12 ]).
  title := self headerLabel: sessionId id: #loomActivityDashboardSessionTitle.
  title margin: (BlInsets right: 8).
  title addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [
@@ -54,7 +57,8 @@ card compile: 'build
   LMChatStyle label: ''Codex 账户共用的每周额度'' size: 12 ]).
  self setUsage: contextLabel caption: ''上下文 '' value: ''—''.
  self setUsage: weeklyLabel caption: ''周剩余 '' value: ''—''.
- header addChildren: { title. modelLabel. effortLabel. fastLabel. contextLabel. weeklyLabel }.
+ spacer := BrHorizontalPane new hMatchParent; vExact: 1; yourself.
+ header addChildren: { stateDot. title. spacer. modelLabel. effortLabel. fastLabel. contextLabel. weeklyLabel }.
  header addEventHandlerOn: BlElementExtentChangedEvent do: [ :event | self fitNames ].
  rule := BrHorizontalPane new hMatchParent; vExact: 1; background: (Color gray: 0.91); yourself.
  content := BlElement new layout: BlFrameLayout new;
@@ -78,7 +82,7 @@ card compile: 'build
  root addChildren: { header. rule. content }'.
 card compile: 'headerLabel: text id: id
  | label |
- label := (LMChatStyle label: (text asRopedText bold; yourself) size: 11) id: id;
+ label := (LMChatStyle label: text size: 11) id: id;
   margin: (BlInsets right: 6); yourself.
  label aptitude foreground: (Color gray: 0.22).
  ^ label'.
@@ -86,42 +90,42 @@ card compile: 'setUsage: label caption: caption value: value
  | text |
  label text asString = (caption, value) ifTrue: [ ^ self ].
  text := caption asRopedText foreground: (Color gray: 0.43); yourself.
- text append: (value asRopedText bold; yourself).
+ text append: value asRopedText.
  label text: text'.
 card compile: 'fitNames
  | fixed available titlePreferred modelPreferred titleWidth modelWidth |
  header width <= 0 ifTrue: [ ^ self ].
  fixed := { effortLabel. fastLabel. contextLabel. weeklyLabel } reject: [ :label |
   label visibility class = BlVisibility gone class ].
- available := header width - title margin right - modelLabel margin right.
+ available := header width - (stateDot width max: 7) - stateDot margin right - title margin right - modelLabel margin right.
  fixed do: [ :label |
   available := available - label margin right - (LMChatStyle measureLabel: label text size: 11) ceiling ].
  available := available floor max: 0.
- titlePreferred := (LMChatStyle measureLabel: (sessionId asRopedText bold; yourself) size: 11) ceiling.
- modelPreferred := (LMChatStyle measureLabel: (modelText asRopedText bold; yourself) size: 11) ceiling.
+ titlePreferred := (LMChatStyle measureLabel: sessionId size: 11) ceiling.
+ modelPreferred := (LMChatStyle measureLabel: modelText size: 11) ceiling.
  titleWidth := titlePreferred min: (available - (modelPreferred min: available // 2)).
  modelWidth := modelPreferred min: available - titleWidth.
- self fitName: sessionId preferred: titlePreferred in: title width: titleWidth.
- self fitName: modelText preferred: modelPreferred in: modelLabel width: modelWidth'.
-card compile: 'fitName: name preferred: preferred in: label width: width
+ self fitName: sessionId in: title width: titleWidth.
+ self fitName: modelText in: modelLabel width: modelWidth'.
+card compile: 'fitName: name in: label width: width
  | text |
  label width = width ifFalse: [ label hExact: width ].
- width >= preferred ifTrue: [
-  label text asString = name ifFalse: [ label text: (name asRopedText bold; yourself) ].
-  ^ self ].
  text := width < 12 ifTrue: [ '''' ] ifFalse: [ LMChatStyle ellipsize: name at: width size: 11 ].
  label text asString = text ifFalse: [ label text: text ]'.
+card compile: 'runStateColor
+ ^ runState = ''running'' ifTrue: [ Color r: 0.18 g: 0.53 b: 0.29 ] ifFalse: [ Color gray: 0.60 ]'.
 card compile: 'runStateText
  ^ runState caseOf: {
   [ ''running'' ] -> [ ''运行中'' ].
   [ ''queued'' ] -> [ ''排队中'' ] } otherwise: [ ''空闲'' ]'.
 card compile: 'updateSession: descriptor
- | description |
+ | description state |
  (closed or: [ descriptor = descriptorSnapshot ]) ifTrue: [ ^ self ].
  description := (descriptor at: ''description'' ifAbsent: [ nil ]) ifNil: [ '''' ].
  description := ('' '' join: description lines) trimBoth.
  caption := description ifEmpty: [ sessionId ] ifNotEmpty: [ sessionId, '' · '', description ].
- runState := descriptor at: ''runState'' ifAbsent: [ ''idle'' ].
+ state := descriptor at: ''runState'' ifAbsent: [ ''idle'' ].
+ runState = state ifFalse: [ runState := state. stateDot background: self runStateColor ].
  self updateConfigurationFrom: descriptor.
  self updateUsageFrom: descriptor.
  self fitNames.
@@ -132,7 +136,7 @@ card compile: 'updateConfigurationFrom: descriptor
   (descriptor at: ''model'' ifAbsent: [ nil ]) ifNil: [ ''—'' ] ].
  effort := (descriptor at: ''effort'' ifAbsent: [ nil ]) ifNil: [ ''—'' ].
  effort := effort capitalized.
- effortLabel text asString = effort ifFalse: [ effortLabel text: (effort asRopedText bold; yourself) ].
+ effortLabel text asString = effort ifFalse: [ effortLabel text: effort ].
  fast := descriptor at: ''fast'' ifAbsent: [ nil ].
  fastLabel visibility: (fast = true ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ])'.
 card compile: 'updateUsageFrom: descriptor

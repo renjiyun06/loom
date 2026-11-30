@@ -27,10 +27,19 @@ self database: [ :db |
    ''CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id), data TEXT NOT NULL)''
    ''CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id)'') do: [ :sql | db execute: sql ].
  db transaction: [
+  self initializeProjectLinksOn: db.
   (db execute: ''SELECT 1 FROM metadata WHERE key=''''legacy-imported'''''') ifEmpty: [
    (self legacyRecords: ''inputs'') do: [ :each | self insertMessage: each on: db ].
    (self legacyRecords: ''replies'') do: [ :each | self saveReply: each on: db ].
    db execute: ''INSERT INTO metadata VALUES (''''legacy-imported'''')'' ] ] ]'.
+store compile: 'initializeProjectLinks
+ self database: [ :db | db transaction: [ self initializeProjectLinksOn: db ] ]'.
+store compile: 'initializeProjectLinksOn: db
+ db execute: ''CREATE TABLE IF NOT EXISTS message_projects (
+   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+   project_id TEXT NOT NULL,
+   PRIMARY KEY(message_id, project_id))''.
+ db execute: ''CREATE INDEX IF NOT EXISTS message_projects_project ON message_projects(project_id,message_id)'''.
 store compile: 'legacyRecords: folder
  | target |
 target := directory / folder.
@@ -45,8 +54,15 @@ store compile: 'insertMessage: message on: db
  db execute: ''INSERT INTO messages VALUES (?, ?, ?, ?)'' values:
  { message at: ''id''. message at: ''sequence''. message at: ''audioId'' ifAbsent: [ nil ]. STONJSON toString: message }'.
 store compile: 'saveReply: reply on: db
+ | id projectIds |
+ id := reply at: ''id''.
  db execute: ''INSERT INTO replies VALUES (?, ?) ON CONFLICT(id) DO NOTHING'' values:
- { reply at: ''id''. STONJSON toString: reply }'.
+  { id. STONJSON toString: reply }.
+ projectIds := reply at: ''projectIds'' ifAbsent: [ #() ].
+ (projectIds isArray and: [ projectIds notEmpty ]) ifFalse: [ ^ self ].
+ ((db execute: ''SELECT changes()'') first asInteger = 1) ifFalse: [ ^ self ].
+ (self projectIdsForMessage: id on: db) ifEmpty: [
+  self insertProjectIds: projectIds forMessage: id on: db ]'.
 store compile: 'saveReply: reply
  self database: [ :db |
  db transaction: [
@@ -62,6 +78,51 @@ store compile: 'stagedBrowserReplyAt: id
  ^ self database: [ :db |
   (db execute: ''SELECT data FROM staged_browser_replies WHERE id=?'' values: {id})
    ifEmpty: [ nil ] ifNotEmpty: [ :rows | STONJSON fromString: rows first ] ]'.
+store compile: 'projectIdsForMessage: id
+ ^ self database: [ :db | self projectIdsForMessage: id on: db ]'.
+store compile: 'projectIdsForMessage: id on: db
+ ^ db execute: ''SELECT project_id FROM message_projects WHERE message_id=? ORDER BY project_id'' values: { id }'.
+store compile: 'insertProjectIds: projectIds forMessage: id on: db
+ projectIds do: [ :projectId |
+  db execute: ''INSERT INTO message_projects(message_id,project_id) VALUES (?,?)
+   ON CONFLICT(message_id,project_id) DO NOTHING'' values: { id. projectId } ]'.
+store compile: 'replaceProjectIds: projectIds forMessage: id
+ | saved |
+ (projectIds isArray and: [ projectIds allSatisfy: [ :each | each isString and: [ each trimBoth isNotEmpty ] ] ])
+  ifFalse: [ self error: ''项目 ID 必须是非空文字组成的数组'' ].
+ self database: [ :db |
+  saved := db transaction: [
+   (db execute: ''SELECT 1 FROM messages WHERE id=?'' values: { id }) ifEmpty: [
+    self error: ''找不到对话消息：'', id asString ].
+   db execute: ''DELETE FROM message_projects WHERE message_id=?'' values: { id }.
+   self insertProjectIds: projectIds forMessage: id on: db.
+   self projectIdsForMessage: id on: db ].
+  revision := UUID new asString ].
+ ^ saved'.
+store compile: 'recordsForProject: projectId limit: limit
+ limit isInteger ifFalse: [ self error: ''项目历史条数必须是整数'' ].
+ limit <= 0 ifTrue: [ ^ #() ].
+ ^ self database: [ :db |
+  (db execute: ''SELECT json_object(
+   ''''message'''', json(m.data),
+   ''''reply'''', json(r.data),
+   ''''projectIds'''', json((SELECT json_group_array(project_id) FROM (
+    SELECT project_id FROM message_projects WHERE message_id=m.id ORDER BY project_id))),
+   ''''attachments'''', json((SELECT json_group_array(json(attachment)) FROM (
+    SELECT a.data AS attachment FROM json_each(m.data,''''$.attachmentIds'''') AS ids
+    JOIN attachments a ON a.id=ids.value AND a.message_id=m.id ORDER BY ids.key))))
+   FROM (
+    SELECT m.id, m.sequence, m.data FROM message_projects p
+    JOIN messages m ON m.id=p.message_id WHERE p.project_id=?
+    ORDER BY m.sequence DESC LIMIT ?
+   ) m LEFT JOIN replies r ON r.id=m.id ORDER BY m.sequence''
+   values: { projectId. limit min: 200 }) collect: [ :row |
+    | turn message |
+    turn := STONJSON fromString: row.
+    message := turn at: ''message''.
+    (turn at: ''reply'') ifNotNil: [ :reply | message at: ''reply'' put: reply ].
+    (message includesKey: ''attachmentIds'') ifTrue: [ message at: ''attachments'' put: (turn at: ''attachments'') ].
+    message at: ''projectIds'' put: (turn at: ''projectIds''); yourself ] ]'.
 store compile: 'records
  ^ self database: [ :db |
  | replies attachments |

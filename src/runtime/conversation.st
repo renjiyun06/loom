@@ -24,6 +24,11 @@ conversation compile: 'storage: action options: options
  self waitForStorage.
  store := Smalltalk globals at: #LoomConversationStore.
  action = ''records'' ifTrue: [ ^ store records ].
+ action = ''project-ids'' ifTrue: [ ^ store projectIdsForMessage: (options at: ''id'') ].
+ action = ''project-records'' ifTrue: [
+  ^ store recordsForProject: (options at: ''projectId'') limit: (options at: ''limit'') ].
+ action = ''replace-project-ids'' ifTrue: [
+  ^ store replaceProjectIds: (options at: ''projectIds'') forMessage: (options at: ''id'') ].
  action = ''pending'' ifTrue: [ ^ store pending ].
  action = ''audio-messages'' ifTrue: [ ^ store audioMessages ].
  action = ''attachment'' ifTrue: [ ^ store attachment: (options at: ''attachmentId'') ].
@@ -84,9 +89,23 @@ conversation compile: 'preparePrompt: message
  ^ message at: ''text'''.
 conversation compile: (ExperimentRoot / 'src' / 'runtime' / 'conversation-answer.st') contents.
 conversation compile: 'isClosingBrowser ^ closingBrowser == true'.
+conversation compile: 'normalizedProjectIds: ids strict: strict
+ | projects selected |
+ ids isArray ifFalse: [
+  strict ifTrue: [ self error: ''项目归属必须是项目 ID 数组'' ].
+  ^ #() ].
+ projects := Smalltalk globals at: #LoomProjects ifAbsent: [ nil ].
+ selected := Set new.
+ ids do: [ :id |
+  | project |
+  project := (id isString and: [ projects notNil ]) ifTrue: [ projects projectAt: id ].
+  project ifNil: [ strict ifTrue: [ self error: ''项目 ID 无效或尚未登记'' ] ]
+   ifNotNil: [ selected add: project id ] ].
+ ^ selected asSortedCollection asArray'.
 conversation compile: 'captureReplyTo: message
- | result text action |
+ | result text action projectIds |
  result := self answer: message.
+ projectIds := #().
  result isString
   ifTrue: [ text := result. action := ''none'' ]
   ifFalse: [
@@ -94,9 +113,11 @@ conversation compile: 'captureReplyTo: message
    text := result at: ''text'' ifAbsent: [ nil ].
    action := result at: ''browserAction'' ifAbsent: [ nil ].
    (text isString and: [ #(''none'' ''keep'' ''close'') includes: action ])
-    ifFalse: [ self error: ''回复正文或浏览器处置值无效'' ] ].
+    ifFalse: [ self error: ''回复正文或浏览器处置值无效'' ].
+   projectIds := self normalizedProjectIds: (result at: ''projectIds'' ifAbsent: [ #() ]) strict: false ].
  ^ Dictionary new at: ''ok'' put: true; at: ''text'' put: text;
-  at: ''browserAction'' put: action asString; at: ''invocation'' put: client lastResponse; yourself'.
+  at: ''browserAction'' put: action asString; at: ''projectIds'' put: projectIds;
+  at: ''invocation'' put: client lastResponse; yourself'.
 conversation compile: 'browserCloseFailure: reason
  ^ Dictionary new at: ''ok'' put: false; at: ''error'' put: reason; yourself'.
 conversation compile: 'closeBrowserFor: answerReceipt using: session
@@ -167,6 +188,22 @@ conversation compile: 'start
  gate signal.
  ^ self'.
 conversation compile: 'records ^ self storage: ''records'''.
+conversation compile: 'projectIdsForMessage: id
+ ^ self storage: ''project-ids'' options: (Dictionary new at: ''id'' put: id; yourself)'.
+conversation compile: 'recordsForProject: projectId limit: limit
+ | records |
+ records := self storage: ''project-records'' options: (Dictionary new
+  at: ''projectId'' put: projectId; at: ''limit'' put: limit; yourself).
+ (self respondsTo: #speechCorrectionAt:) ifTrue: [
+  records do: [ :record |
+   (record at: ''audioId'' ifAbsent: [ nil ]) ifNotNil: [
+    (self speechCorrectionAt: (record at: ''id'')) ifNotNil: [ :correction |
+     (correction at: ''ok'' ifAbsent: [ false ]) ifTrue: [
+      record at: ''correctedTranscript'' put: (correction at: ''text'') ] ] ] ] ].
+ ^ records'.
+conversation compile: 'replaceProjectIds: ids forMessage: id
+ ^ self storage: ''replace-project-ids'' options: (Dictionary new
+  at: ''id'' put: id; at: ''projectIds'' put: (self normalizedProjectIds: ids strict: true); yourself)'.
 conversation compile: 'state
  ^ Dictionary new at: ''currentId'' put: currentId;
   at: ''threadId'' put: client threadId;

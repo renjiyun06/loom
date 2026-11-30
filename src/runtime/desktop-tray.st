@@ -31,7 +31,7 @@ tray class compile: 'runningState
  ^ ((state at: ''session'') = LoomRuntimeSessionId and: [ (state at: ''process'') isTerminated not ])
   ifTrue: [ state ]'.
 tray class compile: 'startFor: handle
- | executable state pid token child icon |
+ | executable state pid token child |
  executable := ExperimentRoot / ''runtime'' / ''desktop-tray'' / ''LoomDesktopTray.exe''.
  executable isFile ifFalse: [ ^ self ].
  state := self runningState.
@@ -40,9 +40,8 @@ tray class compile: 'startFor: handle
   (state at: ''process'') terminate ].
  pid := (STONJSON fromString: (LoomIPC / ''runtime-status.json'') contents) at: ''enginePid''.
  token := UUID new asString.
- icon := ExperimentRoot / ''src'' / ''web'' / ''icons'' / ''icon-192.png''.
  child := (LMPlatformTools builderFor: executable arguments:
-   { pid asString. handle asString. LoomIPC fullName. token. icon fullName })
+   { pid asString. handle asString. LoomIPC fullName. token })
   workingDirectory: ExperimentRoot fullName; nullStdin; nullStdout; nullStderr; spawn.
  child terminateOnShutdown.
  Smalltalk globals at: #LoomDesktopTrayState put: (Dictionary new

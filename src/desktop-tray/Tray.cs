@@ -12,6 +12,7 @@ internal sealed class DesktopTray : ApplicationContext
 {
     private const int Show = 5;
     private const int Restore = 9;
+    private const string ProductName = "Glamorous Toolkit";
     private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
     private readonly Process engine;
@@ -37,10 +38,7 @@ internal sealed class DesktopTray : ApplicationContext
     private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")]
     private static extern bool SetForegroundWindow(IntPtr hwnd);
-    [DllImport("user32.dll")]
-    private static extern bool DestroyIcon(IntPtr handle);
-
-    private DesktopTray(Process engine, IntPtr window, string ipcDirectory, string readyToken, string iconPath)
+    private DesktopTray(Process engine, IntPtr window, string ipcDirectory, string readyToken)
     {
         this.engine = engine;
         this.window = window;
@@ -48,12 +46,12 @@ internal sealed class DesktopTray : ApplicationContext
         this.readyToken = readyToken;
         readyFile = Path.Combine(ipcDirectory, "desktop-tray-ready.txt");
         stopFile = Path.Combine(ipcDirectory, "stop.json");
-        icon = LoadIcon(iconPath);
+        icon = LoadIcon(engine);
         menu = new ContextMenuStrip();
-        menu.Items.Add("打开 Loom", null, delegate { ShowDesktop(); });
+        menu.Items.Add("打开 GT", null, delegate { ShowDesktop(); });
         quitItem = new ToolStripMenuItem("保存并退出", null, delegate { SaveAndQuit(); });
         menu.Items.Add(quitItem);
-        tray = new NotifyIcon { Icon = icon, Text = "Loom", ContextMenuStrip = menu };
+        tray = new NotifyIcon { Icon = icon, Text = ProductName, ContextMenuStrip = menu };
         tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e) {
             if (e.Button == MouseButtons.Left) ShowDesktop();
         };
@@ -67,7 +65,7 @@ internal sealed class DesktopTray : ApplicationContext
     {
         int processId;
         long handle;
-        if (args.Length != 5 ||
+        if (args.Length != 4 ||
             !int.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out processId) || processId <= 0 ||
             !long.TryParse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out handle) || handle == 0 ||
             !Directory.Exists(args[2]) || string.IsNullOrEmpty(args[3])) return 2;
@@ -84,7 +82,7 @@ internal sealed class DesktopTray : ApplicationContext
                     var window = new IntPtr(handle);
                     if (!OwnsWindow(engine, window)) return 1;
                     Application.EnableVisualStyles();
-                    using (var desktop = new DesktopTray(engine, window, ipcDirectory, args[3], args[4])) {
+                    using (var desktop = new DesktopTray(engine, window, ipcDirectory, args[3])) {
                         Application.Run(desktop);
                     }
                 } finally { mutex.ReleaseMutex(); }
@@ -125,11 +123,11 @@ internal sealed class DesktopTray : ApplicationContext
     {
         try {
             if (!OwnsWindow(engine, window) || !ShowWindowAsync(window, IsIconic(window) ? Restore : Show))
-                throw new InvalidOperationException("织境窗口当前不可用。");
+                throw new InvalidOperationException("GT 窗口当前不可用。");
             SetForegroundWindow(window);
         } catch (Exception error) {
             Log(ipcDirectory, error);
-            MessageBox.Show("无法打开织境窗口。", "Loom", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show("无法打开 GT 窗口。", ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -137,14 +135,14 @@ internal sealed class DesktopTray : ApplicationContext
     {
         if (!quitItem.Enabled) return;
         try {
-            if (!OwnsWindow(engine, window)) throw new InvalidOperationException("织境窗口已关闭。");
+            if (!OwnsWindow(engine, window)) throw new InvalidOperationException("GT 窗口已关闭。");
             PublishText(stopFile, "{}", false);
             quitItem.Enabled = false;
             ExitThread();
         } catch (Exception error) {
             Log(ipcDirectory, error);
             MessageBox.Show("无法请求保存并退出。" + Environment.NewLine + error.Message,
-                "Loom", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -162,17 +160,13 @@ internal sealed class DesktopTray : ApplicationContext
         } finally { TryDelete(temporary); }
     }
 
-    private static Icon LoadIcon(string imagePath)
+    private static Icon LoadIcon(Process engine)
     {
         try {
-            using (var image = new Bitmap(imagePath))
-            using (var scaled = new Bitmap(image, SystemInformation.SmallIconSize)) {
-                IntPtr handle = scaled.GetHicon();
-                try {
-                    using (Icon borrowed = Icon.FromHandle(handle)) { return (Icon)borrowed.Clone(); }
-                } finally { DestroyIcon(handle); }
-            }
-        } catch (Exception) { return (Icon)SystemIcons.Application.Clone(); }
+            Icon associated = Icon.ExtractAssociatedIcon(engine.MainModule.FileName);
+            if (associated != null) return associated;
+        } catch (Exception) { }
+        return (Icon)SystemIcons.Application.Clone();
     }
 
     private static void TryDelete(string file)

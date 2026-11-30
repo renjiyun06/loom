@@ -11,6 +11,7 @@ import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
 import {createOverviewStream} from './overview-stream.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
+import {createMermaidRenderer} from './mermaid-renderer.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -269,7 +270,7 @@ function respond(response, status, value) {
 }
 
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic,
-  overviewDatabase = overviewFile}, bridge = createLiveBridge()) {
+  overviewDatabase = overviewFile, mermaid}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
       typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
@@ -468,6 +469,21 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else if (method === 'POST' && url.pathname === '/api/new-conversation') {
       if ((await bodyOf(request, 4096)).length) throw new WebError(400, '新会话请求无需发送内容。');
       respond(response, 200, await bridge.newConversation());
+    } else if (method === 'POST' && url.pathname === '/api/mermaid') {
+      let value;
+      try { value = JSON.parse(await bodyOf(request, 32 * 1024)); }
+      catch (error) { if (error instanceof WebError) throw error; throw new WebError(400, 'Mermaid 请求无效。'); }
+      if (typeof value?.source !== 'string' || !value.source.trim()) {
+        throw new WebError(400, 'Mermaid 代码为空或格式无效。');
+      }
+      if (!mermaid) throw new WebError(503, 'Mermaid 渲染暂未就绪。');
+      let image;
+      try { image = await mermaid.render(value.source); }
+      catch (error) {
+        if (error.status === 503) throw new WebError(503, 'Mermaid 渲染暂时繁忙。');
+        throw new WebError(422, 'Mermaid 图表无法渲染。');
+      }
+      if (!response.destroyed) response.writeHead(200, {'Content-Type': 'image/png'}).end(image);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
       const id = await stageMessage(request, requestOrigin, bridge);
       fetchedAt = 0;
@@ -511,13 +527,15 @@ export async function start(config) {
   const [cert, key] = await Promise.all([fs.readFile(path.resolve(root, certificate)), fs.readFile(path.resolve(root, privateKey))]);
   await fs.mkdir(path.dirname(sessionDatabase), {recursive: true});
   const bridge = createLiveBridge();
+  const mermaid = createMermaidRenderer();
   const loginSessions = new LoginSessions(sessionDatabase);
   try {
     const server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
-      createHandler({...config, origin, loginSessions, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
+      createHandler({...config, origin, loginSessions, mermaid, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
     server.once('close', () => {
       bridge.close();
       loginSessions.close();
+      mermaid.close().catch(() => {});
     });
     await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
     return server;

@@ -363,6 +363,16 @@ input:focus, textarea:focus { outline: none; }
 .message-text pre { overflow: auto; padding: .4rem .55rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--sidebar); }
 .message-text code { padding: .07em .25em; border-radius: .25rem; background: var(--sidebar); font-size: .9em; }
 .message-text pre code { padding: 0; white-space: pre; overflow-wrap: normal; }
+.message-diagram {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin-block: .65em;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  overflow: hidden;
+}
+.message-diagram img { display: block; max-width: 100%; height: auto; }
 .message-table {
   max-inline-size: 100%;
   margin-block: .65em;

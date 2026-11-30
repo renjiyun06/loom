@@ -81,6 +81,7 @@ let notificationPermissionPending = false;
 let notificationProblem = "";
 let latestReplyId;
 let activeReplyNotification;
+let diagramQueue = Promise.resolve();
 try { notificationsEnabled = window.localStorage.getItem(notificationPreferenceKey) === "on"; } catch {}
 if (publicSession) {
   try { publicToken = window.localStorage.getItem(storageKey); } catch {}
@@ -128,7 +129,7 @@ function setPasswordVisible(visible) {
   passwordToggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
 }
 
-async function api(path, { failure, ...options } = {}) {
+async function api(path, { failure, blob, ...options } = {}) {
   if (publicToken) options.headers = { ...options.headers, Authorization: `Bearer ${publicToken}` };
   let response;
   try {
@@ -139,6 +140,7 @@ async function api(path, { failure, ...options } = {}) {
     error.network = true;
     throw error;
   }
+  if (blob && response.ok) return response.blob();
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const error = new Error(data?.error || failure || "Loom 请求失败，请稍后重试。");
@@ -479,6 +481,7 @@ function leaveChat(message = "") {
   showEntryStatus(message);
   showError("entryError");
   showError("composerError");
+  releaseDiagrams(messageList);
   messageList.replaceChildren();
   messageNodes.clear();
   mediaNodes.clear();
@@ -685,6 +688,44 @@ function attachInline(parent, text) {
 
 const answerListItem = /^(?:([-+*])|(\d+)\.)\s+(.*)$/;
 const answerHeading = /^(#{1,6})\s+(.*)$/;
+const answerFence = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+
+function releaseDiagrams(target) {
+  for (const image of target.querySelectorAll(".message-diagram")) URL.revokeObjectURL(image.href);
+}
+
+async function renderDiagram(block) {
+  if (!block.isConnected) return;
+  let url;
+  try {
+    const imageBlob = await api("mermaid", {
+      blob: true,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source: block.textContent.trim() }),
+    });
+    if (!block.isConnected) return;
+    url = URL.createObjectURL(imageBlob);
+    const image = element("img");
+    image.alt = "Mermaid 图表";
+    image.src = url;
+    await image.decode();
+    if (!block.isConnected) return;
+    const link = element("a", "message-diagram");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = "在新标签页查看原图";
+    link.append(image);
+    block.replaceWith(link);
+    url = undefined;
+    if (following) scrollToLatest();
+  } catch {
+    block.title = "Mermaid 图表无法渲染，已保留源码";
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
+}
 
 function tableCells(line) {
   const text = line.trim();
@@ -745,7 +786,8 @@ function renderTable(lines, start) {
 
 function renderAnswer(target, text) {
   const fragment = document.createDocumentFragment();
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const diagrams = [];
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
   let paragraph = [];
   let list;
   let code;
@@ -758,21 +800,24 @@ function renderAnswer(target, text) {
   };
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
-    if (line.startsWith("```")) {
-      flushParagraph();
-      list = undefined;
-      if (code) {
+    const fence = answerFence.exec(line);
+    if (code) {
+      if (fence?.[1].startsWith(code.marker) && !fence[2].trim()) {
+        if (code.language === "mermaid" && code.node.textContent.trim()) diagrams.push(code.node.parentElement);
         code = undefined;
       } else {
-        code = element("code");
-        const pre = element("pre");
-        pre.append(code);
-        fragment.append(pre);
+        code.node.append(`${line}\n`);
       }
       continue;
     }
-    if (code) {
-      code.append(`${line}\n`);
+    if (fence) {
+      flushParagraph();
+      list = undefined;
+      const node = element("code");
+      code = { node, marker: fence[1], language: fence[2].trim().split(/\s+/, 1)[0].toLowerCase() };
+      const pre = element("pre");
+      pre.append(node);
+      fragment.append(pre);
       continue;
     }
     const listItem = answerListItem.exec(line);
@@ -810,7 +855,9 @@ function renderAnswer(target, text) {
     }
   }
   flushParagraph();
+  releaseDiagrams(target);
   target.replaceChildren(fragment);
+  for (const block of diagrams) diagramQueue = diagramQueue.then(() => renderDiagram(block));
 }
 
 function showImagePreview(link, name) {
@@ -963,6 +1010,7 @@ function removeMessage(row) {
   mediaNodes.delete(messageNodes.get(row.dataset.id));
   messageNodes.delete(row.dataset.id);
   const next = row.nextElementSibling;
+  releaseDiagrams(row);
   row.remove();
   return next;
 }

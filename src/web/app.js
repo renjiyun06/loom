@@ -13,6 +13,13 @@ const composer = $("composer");
 const messageInput = $("messageInput");
 const fileInput = $("fileInput");
 const sendButton = $("sendButton");
+const prioritySendLabel = $("prioritySendLabel");
+const prioritySend = $("prioritySend");
+const openCorrectionButton = $("openCorrection");
+const correctionDialog = $("correctionDialog");
+const correctionInput = $("correctionInput");
+const sendCorrectionButton = $("sendCorrection");
+const closeCorrectionButton = $("closeCorrection");
 const recordButton = $("recordButton");
 const recordingStrip = $("recordingStrip");
 const cancelRecordingButton = $("cancelRecording");
@@ -48,6 +55,7 @@ const signInExpired = "登录已过期，请重新登录。";
 const uploadLimit = 128 * 1024 * 1024;
 const stateRetryDelays = [350, 1250, 2500, 5000, 10000];
 const messageNodes = new Map();
+const correctionDrafts = new Map();
 const mediaNodes = new Set();
 const mediaRefreshInterval = 10 * 60_000;
 const previewableImageExtension = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i;
@@ -61,6 +69,8 @@ const voiceLabels = new Map(Object.entries({
 let session = 0;
 let authenticated = false;
 let busy = false;
+let activeMessageId;
+let correctionMessageId;
 let stateFailures = 0;
 let stateRetryNotice = "";
 let sending = false;
@@ -71,6 +81,7 @@ let historyBefore;
 let historyRequest;
 let historyFailed = false;
 let latestSequence;
+let olderQueueRefreshBefore = Infinity;
 let files = [];
 let recording;
 let toolbarStatus;
@@ -322,13 +333,13 @@ function observeReplyCompletion(replyId) {
 
 function updateToolbarControls() {
   openSettingsButton.disabled = !authenticated || Boolean(toolbarAction);
-  newConversationButton.disabled = !toolbarStatus || stateFailures > 0 || !canSendMessage() || toolbarStatus.canRotate === false;
+  newConversationButton.disabled = !toolbarStatus || stateFailures > 0 || busy || !canSendMessage() || toolbarStatus.canRotate === false;
   setButtonLabel(newConversationButton, toolbarAction === "new" ? "正在开启新会话…" : "新开会话");
   if (!settingsDialog.open) return;
   const saving = toolbarAction === "settings";
   settingsFields.disabled = !settingsOptions?.threadId || saving;
   $("closeSettings").disabled = saving;
-  saveSettingsButton.disabled = settingsFields.disabled || stateFailures > 0 || !canSendMessage() ||
+  saveSettingsButton.disabled = settingsFields.disabled || stateFailures > 0 || busy || !canSendMessage() ||
     !settingsModel.value || !settingsEffort.value;
   setText(saveSettingsButton, saving ? "正在保存…" : "保存设置");
 }
@@ -461,6 +472,7 @@ function leaveChat(message = "") {
   toolbarStatus = undefined;
   nextToolbarRead = 0;
   if (settingsDialog.open) settingsDialog.close();
+  if (correctionDialog.open) correctionDialog.close();
   if (imagePreview.open) imagePreview.close();
   showToolbarNotice();
   historyRequest?.abort();
@@ -468,16 +480,22 @@ function leaveChat(message = "") {
   historyBefore = undefined;
   historyFailed = false;
   latestSequence = undefined;
+  olderQueueRefreshBefore = Infinity;
   latestReplyId = undefined;
   closeReplyNotification();
   clearRecording();
   authenticated = false;
   busy = false;
+  activeMessageId = undefined;
+  correctionMessageId = undefined;
   stateFailures = 0;
   stateRetryNotice = "";
   sending = false;
   files = [];
   messageInput.value = "";
+  prioritySend.checked = false;
+  correctionInput.value = "";
+  correctionDrafts.clear();
   fileInput.value = "";
   $("audioInput").value = "";
   passwordInput.value = "";
@@ -538,13 +556,17 @@ async function refreshState() {
     if (generation !== session || request !== poll) return;
     const opening = !authenticated;
     const wasBusy = busy;
+    const previousActiveId = activeMessageId;
     if (opening) historyBefore = state.nextBefore;
     authenticated = true;
     busy = Boolean(state.busy);
+    activeMessageId = state.activeMessageId || undefined;
     $("shell").hidden = false;
     $("entry").hidden = true;
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
+    if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
+    if (state.olderLatestReplyMessages?.length) renderMessagePage(state.olderLatestReplyMessages);
     observeReplyCompletion(state.latestReplyId);
     latestSequence = state.messages.at(-1)?.sequence;
     updateHistoryButton();
@@ -555,7 +577,10 @@ async function refreshState() {
     updateComposer();
     refreshToolbar(wasBusy !== busy);
     if (opening) resizeComposer();
-    await refreshHistoryMedia(request);
+    await Promise.all([
+      refreshOlderUnansweredMessages(previousActiveId, state, missing, request),
+      refreshHistoryMedia(request),
+    ]);
   } catch (error) {
     if (generation !== session || request !== poll) return;
     if (error.status === 401) {
@@ -582,6 +607,44 @@ async function readMessagePage(path, signal) {
   const page = await api(path, { signal });
   if (!Array.isArray(page?.messages)) throw new Error("Loom 返回了无法读取的消息记录。");
   return page;
+}
+
+async function refreshOlderUnansweredMessages(previousId, state, missing, request) {
+  const pages = [state.messages, state.olderActiveMessages ?? [], state.olderLatestReplyMessages ?? [], ...missing];
+  const refreshed = new Set(pages.flatMap((page) => page.map((message) => message.sequence)));
+  const recentStart = state.messages[0]?.sequence ?? Infinity;
+  const tracked = new Set();
+  for (const { unanswered, row } of messageNodes.values()) {
+    const sequence = Number(row.dataset.sequence);
+    if (unanswered && sequence < recentStart && !refreshed.has(sequence)) tracked.add(sequence);
+  }
+
+  const previousSequence = Number(messageNodes.get(`${previousId}-user`)?.row.dataset.sequence);
+  const refreshPrevious = previousId && previousId !== activeMessageId &&
+    Number.isSafeInteger(previousSequence) && !refreshed.has(previousSequence);
+  if (refreshPrevious) tracked.add(previousSequence);
+  const candidates = [...tracked].sort((a, b) => b - a);
+  // Recover the previous active reply first, then cycle through one older page per poll.
+  const anchor = refreshPrevious ? previousSequence :
+    candidates.find((sequence) => sequence < olderQueueRefreshBefore) ?? candidates[0];
+  if (anchor === undefined) {
+    olderQueueRefreshBefore = Infinity;
+    return;
+  }
+  const page = await readMessagePage(`history?before=${anchor + 1}`, request.signal).catch(() => null);
+  if (!page || request !== poll || request.signal.aborted) return;
+  olderQueueRefreshBefore = page.nextBefore ?? Infinity;
+
+  const groups = new Map();
+  for (const message of page.messages) {
+    const sequence = message.sequence;
+    if (!tracked.has(sequence)) continue;
+    if (!groups.has(sequence)) groups.set(sequence, []);
+    groups.get(sequence).push(message);
+  }
+  // The history page can include gaps between tracked rows. Merge each sequence independently.
+  for (const messages of groups.values()) renderMessagePage(messages);
+  if (following) scrollToLatest();
 }
 
 function updateHistoryButton() {
@@ -1062,10 +1125,13 @@ function newMessage() {
   const content = element("div", "message-text");
   const attachments = element("ul", "attachment-list message-attachments");
   attachments.setAttribute("aria-label", "附件");
-  const pending = element("p", "message-pending", "工作中...");
-  body.append(attachments, audio, content, pending);
+  const corrections = element("div", "message-corrections");
+  const correctionList = element("ul");
+  corrections.append(element("p", "", "补充"), correctionList);
+  const pending = element("p", "message-pending");
+  body.append(attachments, audio, content, corrections, pending);
   row.append(body, time);
-  return { row, time, audio, player, voiceStatus, content, attachments, pending };
+  return { row, time, audio, player, voiceStatus, content, attachments, corrections, correctionList, pending };
 }
 
 function updateMessage(node, data) {
@@ -1089,6 +1155,13 @@ function updateMessage(node, data) {
     else renderAnswer(node.content, text);
     node.content.hidden = !text;
     node.text = text;
+  }
+  const corrections = Array.isArray(data.corrections) ? data.corrections : [];
+  const correctionSignature = JSON.stringify(corrections);
+  if (node.correctionSignature !== correctionSignature) {
+    node.correctionList.replaceChildren(...corrections.map((correction) => element("li", "", correction)));
+    node.corrections.hidden = !corrections.length;
+    node.correctionSignature = correctionSignature;
   }
   const attachments = Array.isArray(data.attachments) ? data.attachments : [];
   const attachmentSignature = JSON.stringify(attachments);
@@ -1129,7 +1202,10 @@ function updateMessage(node, data) {
   setText(node.voiceStatus, voiceStatus);
   node.voiceStatus.hidden = !voiceStatus;
   node.audio.hidden = !source && !voiceStatus;
-  node.pending.hidden = !data.pending;
+  node.unanswered = Boolean(data.queued || data.pending || (activeMessageId && data.id === `${activeMessageId}-user`));
+  const pending = data.queued ? "等待处理" : data.pending ? "工作中..." : "";
+  setText(node.pending, pending);
+  node.pending.hidden = !pending;
 }
 
 function removeMessage(row) {
@@ -1187,7 +1263,7 @@ async function refreshHistoryMedia(request) {
 }
 
 function canSendMessage() {
-  return authenticated && !busy && !sending && !toolbarAction && !["starting", "finishing"].includes(recording?.phase);
+  return authenticated && !sending && !toolbarAction && !["starting", "finishing"].includes(recording?.phase);
 }
 
 function setButtonLabel(button, label) {
@@ -1205,6 +1281,10 @@ function updateComposer() {
   const canSend = canSendMessage();
   sendButton.disabled = !canSend || !(messageInput.value.trim() || files.length);
   setButtonLabel(sendButton, textLocked ? "发送中…" : "发送");
+  prioritySendLabel.hidden = !busy;
+  prioritySend.disabled = !canSend;
+  openCorrectionButton.hidden = !activeMessageId;
+  openCorrectionButton.disabled = !canSend;
   recordButton.hidden = Boolean(recording);
   recordingStrip.hidden = !recording;
   recordingStrip.setAttribute("aria-busy", String(voiceLocked));
@@ -1221,7 +1301,68 @@ function updateComposer() {
   fileInput.disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
   for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = attachmentsLocked;
+  updateCorrectionDialog();
   updateToolbarControls();
+}
+
+function updateCorrectionDialog() {
+  if (!correctionDialog.open) return;
+  const pending = sending === "correction";
+  const current = Boolean(correctionMessageId && correctionMessageId === activeMessageId);
+  const status = $("correctionStatus");
+  setText(status, current || pending ? "" : "这条消息已结束处理。补充内容仍可复制。");
+  status.hidden = current || pending;
+  sendCorrectionButton.disabled = !current || !canSendMessage() || !correctionInput.value.trim();
+  setText(sendCorrectionButton, pending ? "正在发送…" : "发送补充");
+  closeCorrectionButton.disabled = pending;
+  correctionInput.readOnly = pending;
+}
+
+function openCorrection() {
+  if (openCorrectionButton.hidden || openCorrectionButton.disabled) return;
+  correctionMessageId = activeMessageId;
+  correctionInput.value = correctionDrafts.get(correctionMessageId) || "";
+  const target = $("correctionTarget");
+  const preview = messageNodes.get(`${correctionMessageId}-user`)?.text;
+  setText(target, preview || "");
+  target.hidden = !preview;
+  showError("correctionError");
+  correctionDialog.showModal();
+  updateCorrectionDialog();
+}
+
+async function submitCorrection(event) {
+  event.preventDefault();
+  if (sendCorrectionButton.disabled) return;
+  const generation = session;
+  const messageId = correctionMessageId;
+  const text = correctionInput.value.trim();
+  sending = "correction";
+  updateComposer();
+  showError("correctionError");
+  try {
+    await api("correction", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId, text }),
+      failure: "补充发送失败，请重试。",
+    });
+    if (generation !== session) return;
+    correctionDrafts.delete(messageId);
+    correctionInput.value = "";
+    correctionDialog.close();
+  } catch (error) {
+    if (generation !== session) return;
+    if (error.status === 401) leaveChat(signInExpired);
+    else showError("correctionError", error.message);
+  } finally {
+    if (generation === session) {
+      sending = false;
+      updateComposer();
+      stopPolling();
+      refreshState();
+    }
+  }
 }
 
 function resizeComposer() {
@@ -1324,9 +1465,9 @@ function finishRecording(draft, chunks, type) {
   }
   draft.file = file;
   draft.phase = "draft";
-  if (confirmed && canSendMessage()) submitMessage(file);
+  if (confirmed && canSendMessage()) submitMessage(file, draft.priority);
   else {
-    showError("composerError", confirmed ? "请等当前消息处理完成后再发送录音。" : "录音已结束，已录制的部分可以发送。");
+    showError("composerError", "录音已结束，已录制的部分可以发送。");
     updateComposer();
   }
 }
@@ -1417,6 +1558,7 @@ function confirmRecording() {
     return;
   }
   const previous = draft.phase;
+  draft.priority = busy && prioritySend.checked;
   draft.phase = "finishing";
   updateComposer();
   try {
@@ -1428,7 +1570,7 @@ function confirmRecording() {
   }
 }
 
-async function submitMessage(audio) {
+async function submitMessage(audio, priority = busy && prioritySend.checked) {
   if (!canSendMessage()) return;
   if (audio && files.reduce((total, file) => total + file.size, audio.size) >= uploadLimit) {
     showError("composerError", "语音和附件的总大小须小于 128 MB。");
@@ -1439,6 +1581,7 @@ async function submitMessage(audio) {
   const form = new FormData();
   form.append("text", audio ? "" : messageInput.value.trim());
   if (audio) form.append("audio", audio);
+  if (priority) form.append("priority", "1");
   for (const file of files) form.append("files", file);
   sending = audio ? "voice" : "message";
   updateComposer();
@@ -1447,6 +1590,7 @@ async function submitMessage(audio) {
     await api("messages", { method: "POST", body: form, failure: "消息发送失败，请重试。" });
     if (generation !== session) return;
     if (!audio) messageInput.value = "";
+    prioritySend.checked = false;
     files = [];
     renderDraftFiles();
     if (audio) {
@@ -1476,6 +1620,18 @@ async function submitMessage(audio) {
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!sendButton.disabled) submitMessage();
+});
+
+openCorrectionButton.addEventListener("click", openCorrection);
+$("correctionForm").addEventListener("submit", submitCorrection);
+correctionInput.addEventListener("input", () => {
+  if (correctionInput.value) correctionDrafts.set(correctionMessageId, correctionInput.value);
+  else correctionDrafts.delete(correctionMessageId);
+  updateCorrectionDialog();
+});
+closeCorrectionButton.addEventListener("click", () => correctionDialog.close());
+correctionDialog.addEventListener("cancel", (event) => {
+  if (sending === "correction") event.preventDefault();
 });
 
 messageInput.addEventListener("keydown", (event) => {

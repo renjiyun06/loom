@@ -33,7 +33,9 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   await fs.writeFile(file, '0123456789');
 
   const state = {messages: [{id: 'msg', audio: {id: 'recording'},
-    attachments: [{id: 'contract'}, {id: 'image'}, {id: 'vector'}]}], activities: []};
+    attachments: [{id: 'contract'}, {id: 'image'}, {id: 'vector'}]}], activities: [], busy: true,
+    activeMessageId: 'message-1', olderActiveMessages: [{id: 'message-1-user', audio: {id: 'recording'}}],
+    olderLatestReplyMessages: [{id: 'message-2-user', attachments: [{id: 'contract'}]}]};
   const attachmentFiles = new Map();
   const page = {messages: [{id: 'old', sequence: 3, audio: {id: 'recording'}, attachments: [{id: 'contract'}]}],
     nextBefore: null};
@@ -47,6 +49,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   let switches = 0;
   const saved = [];
   const submissions = [];
+  const corrections = [];
   const readUpload = async file => ({name: path.basename(file), content: await fs.readFile(file, 'utf8')});
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
@@ -58,13 +61,18 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     history: before => { historyCalls.push(before); return page; },
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: id => attachmentFiles.get(id),
-    submit: async (text, files) => {
-      submissions.push({text, files: await Promise.all(files.map(readUpload))});
+    submit: async (text, files, priority) => {
+      submissions.push({text, files: await Promise.all(files.map(readUpload)), priority});
       return 'text-message';
     },
-    submitAudio: async (audio, text, files) => {
-      submissions.push({audio: await readUpload(audio), text, files: await Promise.all(files.map(readUpload))});
+    submitAudio: async (audio, text, files, priority) => {
+      submissions.push({audio: await readUpload(audio), text, files: await Promise.all(files.map(readUpload)), priority});
       return 'voice-message';
+    },
+    correctMessage: (messageId, text) => {
+      if (messageId !== state.activeMessageId) return {ok: false, error: 'message already finished'};
+      corrections.push({messageId, text});
+      return {ok: true};
     },
     toolbarStatus,
     settings: () => settings,
@@ -163,6 +171,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     ];
     const form = new FormData();
     form.append('text', 'caption');
+    form.append('priority', '1');
     for (const {name, content} of files) form.append('files', new Blob([content]), name);
     form.append('audio', new Blob([audio.content]), audio.name);
     const send = async () => {
@@ -177,17 +186,18 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     const combined = await send();
     assert.equal(combined.status, 201);
     assert.deepEqual(JSON.parse(combined.body), {id: 'voice-message'});
-    assert.deepEqual(submissions, [{audio, text: 'caption', files}]);
+    assert.deepEqual(submissions, [{audio, text: 'caption', files, priority: true}]);
 
     form.append('audio', new Blob(['second recording']), 'second.webm');
     assert.equal((await send()).status, 400);
     assert.equal(submissions.length, 1);
 
     form.delete('audio');
+    form.delete('priority');
     const text = await send();
     assert.equal(text.status, 201);
     assert.deepEqual(JSON.parse(text.body), {id: 'text-message'});
-    assert.deepEqual(submissions[1], {text: 'caption', files});
+    assert.deepEqual(submissions[1], {text: 'caption', files, priority: false});
 
     form.delete('files');
     form.delete('text');
@@ -195,7 +205,43 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     const voice = await send();
     assert.equal(voice.status, 201);
     assert.deepEqual(JSON.parse(voice.body), {id: 'voice-message'});
-    assert.deepEqual(submissions[2], {audio, text: '', files: []});
+    assert.deepEqual(submissions[2], {audio, text: '', files: [], priority: false});
+
+    form.delete('audio');
+    form.append('text', 'prioritized text');
+    form.append('priority', '1');
+    assert.equal((await send()).status, 201);
+    assert.deepEqual(submissions[3], {text: 'prioritized text', files: [], priority: true});
+    form.append('priority', '1');
+    assert.equal((await send()).status, 400);
+    form.set('priority', new Blob(['1']), 'priority.txt');
+    assert.equal((await send()).status, 400);
+    assert.equal(submissions.length, 4);
+  });
+
+  await t.test('only authenticated same-origin corrections reach the active message', async () => {
+    const headers = {Authorization, Origin: publicOrigin, 'Content-Type': 'application/json; charset=utf-8'};
+    const data = {messageId: state.activeMessageId, text: 'Add the updated details.\nKeep both attachments.'};
+    const send = (body, requestHeaders = headers) =>
+      request(publicOrigin, '/api/correction', {method: 'POST', headers: requestHeaders, body});
+
+    assert.equal((await send(JSON.stringify(data), {Origin: publicOrigin})).status, 401);
+    assert.equal((await send(JSON.stringify(data), {...headers, Origin: otherPort})).status, 403);
+    assert.equal((await send(JSON.stringify(data), {...headers, 'Content-Type': 'text/plain'})).status, 415);
+    for (const invalid of ['{', '{}', JSON.stringify({...data, messageId: '../message'}), JSON.stringify({...data, text: '  '})]) {
+      assert.equal((await send(invalid)).status, 400);
+    }
+    assert.deepEqual(corrections, []);
+
+    const accepted = await send(JSON.stringify(data));
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(JSON.parse(accepted.body), {ok: true});
+    assert.deepEqual(corrections, [data]);
+
+    const stale = await send(JSON.stringify({...data, messageId: 'message-2'}));
+    assert.equal(stale.status, 409);
+    assert.equal(JSON.parse(stale.body).error, 'message already finished');
+    assert.deepEqual(corrections, [data]);
   });
 
   await t.test('toolbar and session settings use the authenticated origin and reflect changes', async () => {
@@ -245,9 +291,11 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
 
   const publicState = await request(publicOrigin, '/api/state', {headers: {Authorization}});
   assert.equal(publicState.status, 200);
-  const [message] = JSON.parse(publicState.body).messages;
+  const {messages: [message], olderActiveMessages, olderLatestReplyMessages} = JSON.parse(publicState.body);
   assert.match(message.attachments[0].url, /^\/api\/attachment\/contract\?media=/);
   assert.match(message.audio.url, /^\/api\/audio\/recording\?media=/);
+  assert.equal(olderActiveMessages[0].audio.url, message.audio.url);
+  assert.equal(olderLatestReplyMessages[0].attachments[0].url, message.attachments[0].url);
   assert.ok(!message.audio.url.includes(token));
   const lanState = await request(lan, '/api/state', {headers: {Cookie}});
   assert.deepEqual(JSON.parse(lanState.body), state);

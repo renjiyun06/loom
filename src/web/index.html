@@ -121,15 +121,34 @@
                   <input type="file" id="audioInput" accept="audio/*,.m4a,.webm,.ogg" hidden>
                 </div>
                 <p class="composer-status" id="composerStatus" role="status" hidden></p>
-                <button class="quiet send" id="sendButton" type="submit" aria-label="发送" title="发送" disabled>
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 15 22l-4-9-9-4Z"/><path d="m22 2-11 11"/></svg>
-                </button>
+                <div class="send-actions">
+                  <button class="quiet correction-action" id="openCorrection" type="button" hidden>补充当前消息</button>
+                  <label class="priority-send" id="prioritySendLabel" title="这条消息将排在普通待处理消息前面" hidden>
+                    <input id="prioritySend" type="checkbox">优先发送
+                  </label>
+                  <button class="quiet send" id="sendButton" type="submit" aria-label="发送" title="发送" disabled>
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 15 22l-4-9-9-4Z"/><path d="m22 2-11 11"/></svg>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
         </div>
       </main>
     </div>
+    <dialog class="correction-dialog" id="correctionDialog" aria-labelledby="correctionTitle">
+      <form id="correctionForm">
+        <h2 id="correctionTitle">补充当前消息</h2>
+        <p class="correction-target" id="correctionTarget" hidden></p>
+        <textarea id="correctionInput" rows="4" maxlength="50000" aria-label="补充内容" autofocus></textarea>
+        <p class="error" id="correctionError" role="alert" hidden></p>
+        <p class="correction-status" id="correctionStatus" role="status" hidden></p>
+        <div class="correction-actions">
+          <button class="quiet" id="closeCorrection" type="button">关闭</button>
+          <button class="primary" id="sendCorrection" type="submit" disabled>发送补充</button>
+        </div>
+      </form>
+    </dialog>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
       <form id="settingsForm" method="post">
         <div class="settings-heading">

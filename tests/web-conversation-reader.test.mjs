@@ -67,12 +67,17 @@ test('direct SQLite reads preserve history order, attachment ownership and reply
     nextBefore: 2,
     messages: [
       {id: 'newer-user', role: 'user', sequence: 2, text: 'second question', at: null,
-        attachments: [{id: 'zeta', name: 'z.txt'}, {id: 'alpha', name: 'a.txt'}]},
+        attachments: [{id: 'zeta', name: 'z.txt'}, {id: 'alpha', name: 'a.txt'}], corrections: []},
       {id: 'newer-assistant', role: 'assistant', sequence: 2, text: 'second answer', at: null, ok: true},
-      {id: 'newest-user', role: 'user', sequence: 3, text: 'third question', at: '2026-11-30T08:00:04Z', attachments: []},
+      {id: 'newest-user', role: 'user', sequence: 3, text: 'third question', at: '2026-11-30T08:00:04Z',
+        attachments: [], corrections: []},
       {id: 'newest-assistant', role: 'assistant', sequence: 3, text: 'third answer', at: '2026-11-30T08:00:08Z', ok: false},
     ],
-    activities: [], busy: false, latestReplyId: 'old',
+    activities: [], busy: false, latestReplyId: 'old', activeMessageId: null,
+    olderLatestReplyMessages: [
+      {id: 'old-user', role: 'user', sequence: 1, text: 'first question', at: null, attachments: [], corrections: []},
+      {id: 'old-assistant', role: 'assistant', sequence: 1, text: 'first answer', at: null, ok: true},
+    ],
   });
   assert.deepEqual((await reader.history(state.nextBefore)).messages.map(message => message.id), ['old-user', 'old-assistant']);
   assert.equal((await reader.history(state.nextBefore)).nextBefore, null);
@@ -86,10 +91,14 @@ test('only matching current-epoch snapshots show an unanswered message as active
   await setupRuntime('next', 'old', 'question');
   let state = await reader.state();
   assert.equal(state.busy, true);
+  assert.equal(state.activeMessageId, null);
   assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0].queued, true);
 
   await setupRuntime('next', 'next', 'question');
   state = await reader.state();
+  assert.equal(state.activeMessageId, 'question');
+  assert.equal(state.messages[0].queued, undefined);
   assert.deepEqual(state.messages.at(-1), {
     id: 'question-assistant', role: 'assistant', sequence: 1, pending: true, at: null, text: '',
   });
@@ -100,8 +109,43 @@ test('only matching current-epoch snapshots show an unanswered message as active
   reply('question', {text: 'committed even while snapshot is stale'});
   state = await reader.state();
   assert.equal(state.busy, false);
+  assert.equal(state.activeMessageId, null);
   assert.equal(state.messages.at(-1).text, 'committed even while snapshot is stale');
   assert.equal(state.latestReplyId, 'question');
+});
+
+test('out-of-page active and completed rows keep their corrections without changing history cursors', async t => {
+  const {reader, setupRuntime, submit, reply} = await fixture(t, 2);
+  submit('first', 1, {text: 'original', corrections: ['first correction', 42, 'second correction']});
+  submit('second', 2, {text: 'middle'});
+  submit('third', 3, {text: 'queued', corrections: 'invalid legacy value'});
+  submit('fourth', 4, {text: 'priority', priority: true});
+  await setupRuntime('current-session', 'current-session', 'first');
+
+  const active = await reader.state();
+  assert.equal(active.activeMessageId, 'first');
+  assert.equal(active.nextBefore, 3);
+  assert.deepEqual(active.messages.map(({id, queued, corrections}) => [id, queued, corrections]), [
+    ['third-user', true, []], ['fourth-user', true, []],
+  ]);
+  assert.deepEqual(active.olderActiveMessages, [
+    {id: 'first-user', role: 'user', sequence: 1, text: 'original', at: null, attachments: [],
+      corrections: ['first correction', 'second correction']},
+    {id: 'first-assistant', role: 'assistant', sequence: 1, pending: true, at: null, text: ''},
+  ]);
+  const past = await reader.history(active.nextBefore);
+  assert.deepEqual(past.messages.map(({id}) => id), ['first-user', 'first-assistant', 'second-user']);
+  assert.equal(past.nextBefore, null);
+
+  reply('first', {text: 'completed answer'});
+  await setupRuntime('current-session', 'current-session', 'fourth');
+  const next = await reader.state();
+  assert.equal(next.activeMessageId, 'fourth');
+  assert.equal(next.olderActiveMessages, undefined);
+  assert.equal(next.olderLatestReplyMessages[1].text, 'completed answer');
+  assert.equal(next.olderLatestReplyMessages[1].pending, undefined);
+  assert.deepEqual(next.olderLatestReplyMessages[0].corrections, ['first correction', 'second correction']);
+  assert.equal(next.nextBefore, 3);
 });
 
 test('audio projection keeps correction visibility, actionability and playback path rules', async t => {

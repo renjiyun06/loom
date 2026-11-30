@@ -81,14 +81,15 @@ controls compile: 'toggle
 controls compile: 'finish: action
  self run: action then: [ :reply |
   self reset.
+  action = ''confirm'' ifTrue: [ owner resetPrioritySend ].
   owner voiceNotice: nil ]'.
-controls compile: 'sendRecording: id
+controls compile: 'sendRecording: id priority: priority
  | stopped |
  stopped := self request: ''stop'' for: id.
  (stopped at: ''ok'') ifFalse: [ ^ stopped ].
  (stopped at: ''state'') = ''draft'' ifFalse: [
   self error: (stopped at: ''error'' ifAbsent: [ ''无法保存录音'' ]) ].
- [ LoomConversation submitAudio: id text: '''' ] on: Error do: [ :error |
+ [ LoomConversation submitAudio: id text: '''' files: #() priority: priority ] on: Error do: [ :error |
   stopped at: ''ok'' put: false; at: ''error'' put: error messageText ].
  ^ stopped'.
 controls compile: 'request: action for: id
@@ -97,14 +98,15 @@ controls compile: 'request: action for: id
  id ifNotNil: [ options at: ''audioId'' put: id ].
  ^ LMVoice await: (LMVoice request: action options: options)'.
 controls compile: 'run: action then: success
- | id |
+ | id priority |
  (closed or: [ pending or: [ action ~= ''record'' and: [ audioId isNil ] ] ]) ifTrue: [ ^ self ].
  (action = ''confirm'' and: [ owner canSendMessage not ]) ifTrue: [ ^ self ].
+ priority := action = ''confirm'' and: [ owner prioritySend ].
  id := audioId. pending := true. self refreshControls.
  owner updateSendAvailability.
  [ | reply |
   reply := [ action = ''confirm''
-   ifTrue: [ self sendRecording: id ] ifFalse: [ self request: action for: id ] ] on: Error do: [ :error |
+   ifTrue: [ self sendRecording: id priority: priority ] ifFalse: [ self request: action for: id ] ] on: Error do: [ :error |
    Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ].
   (closed or: [ owner hostWorld isNil ])
    ifTrue: [ (#(''record'' ''pause'' ''resume'') includes: action) ifTrue: [

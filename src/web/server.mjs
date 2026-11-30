@@ -118,8 +118,9 @@ const liveActions = {
   settings: () => gt('LMWebConversation settings'),
   saveSettings: values => gt(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
   newConversation: () => gt('LMWebConversation newConversation', 15_000),
-  submit: (text, files) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)}`, 30_000),
-  submitAudio: (file, text, files) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)}`, 90_000),
+  submit: (text, files, priority = false) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 30_000),
+  submitAudio: (file, text, files, priority = false) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 90_000),
+  correctMessage: (id, text) => gt(`LMWebConversation correctMessage: ${smalltalkJson(id)} text: ${smalltalkJson(text)}`),
   attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
   audio: id => gt(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
 };
@@ -167,6 +168,22 @@ async function settingsFrom(request) {
   return {threadId, model, effort, fast};
 }
 
+async function correctionFrom(request) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '')) {
+    throw new WebError(415, '补充说明请求必须使用 JSON。');
+  }
+  const bytes = await bodyOf(request, 384 * 1024);
+  let value;
+  try { value = JSON.parse(bytes); }
+  catch { throw new WebError(400, '补充说明请求无效。'); }
+  const {messageId, text} = value ?? {};
+  if (typeof messageId !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(messageId) ||
+      typeof text !== 'string' || !text.trim() || text.length > 50_000) {
+    throw new WebError(400, '请提供有效的消息 ID 和补充说明。');
+  }
+  return {messageId, text};
+}
+
 function fileName(name) {
   const sanitized = path.win32.basename(name).replace(/[\x00-\x1f<>:"/\\|?*]/g, '_')
     .trim().slice(0, 140).replace(/[. ]+$/, '');
@@ -184,13 +201,18 @@ async function stageMessage(request, origin, bridge) {
   const text = form.get('text') ?? '';
   const files = form.getAll('files');
   const recordings = form.getAll('audio');
+  const priorities = form.getAll('priority');
   const uploads = [...files, ...recordings];
   if (typeof text !== 'string' || recordings.length > 1 ||
       uploads.some(file => typeof file?.arrayBuffer !== 'function' || !file.size)) {
     throw new WebError(400, '消息格式无效，每条消息最多包含一段录音。');
   }
+  if (priorities.length > 1 || (priorities.length === 1 && priorities[0] !== '1')) {
+    throw new WebError(400, '消息优先级无效。');
+  }
+  const priority = priorities.length === 1;
   if (!text.trim() && !uploads.length) throw new WebError(400, '请输入消息。');
-  if (!uploads.length) return bridge.submit(text, []);
+  if (!uploads.length) return bridge.submit(text, [], priority);
 
   await fs.mkdir(uploadRoot, {recursive: true});
   const directory = await fs.mkdtemp(path.join(uploadRoot, 'message-'));
@@ -207,8 +229,8 @@ async function stageMessage(request, origin, bridge) {
       await fs.writeFile(target, Buffer.from(await file.arrayBuffer()), {flag: 'wx'});
     }
     return await (recordings.length
-      ? bridge.submitAudio(staged.at(-1), text, staged.slice(0, -1))
-      : bridge.submit(text, staged));
+      ? bridge.submitAudio(staged.at(-1), text, staged.slice(0, -1), priority)
+      : bridge.submit(text, staged, priority));
   } catch (error) {
     retain = error.uncertain === true;
     throw error;
@@ -349,10 +371,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const signature = assetSignature(session.assetId, expires, pathname);
       return {...item, url: `${pathname}?media=${session.assetId}.${expires}.${signature}`};
     }
-    return {...state, messages: state.messages.map(message => ({...message,
+    const withMedia = messages => messages.map(message => ({...message,
       ...(Array.isArray(message.attachments) ? {attachments: message.attachments.map(item => view(item, 'attachment'))} : {}),
       ...(message.audio ? {audio: view(message.audio, 'audio')} : {}),
-    }))};
+    }));
+    const {messages, olderActiveMessages, olderLatestReplyMessages} = state;
+    return {...state, messages: withMedia(messages),
+      ...(olderActiveMessages ? {olderActiveMessages: withMedia(olderActiveMessages)} : {}),
+      ...(olderLatestReplyMessages ? {olderLatestReplyMessages: withMedia(olderLatestReplyMessages)} : {})};
   }
 
   function authorizedAsset(request, url) {
@@ -488,6 +514,15 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const id = await stageMessage(request, requestOrigin, bridge);
       fetchedAt = 0;
       respond(response, 201, {id});
+    } else if (method === 'POST' && url.pathname === '/api/correction') {
+      const {messageId, text} = await correctionFrom(request);
+      const result = await bridge.correctMessage(messageId, text);
+      if (result?.ok !== true) {
+        throw new WebError(409, typeof result?.error === 'string' && result.error
+          ? result.error.slice(0, 240) : '当前消息无法接收补充说明。');
+      }
+      fetchedAt = 0;
+      respond(response, 200, result);
     } else {
       if (!file) throw new WebError(404, '找不到这个内容。');
       const audio = file[1] === 'audio';

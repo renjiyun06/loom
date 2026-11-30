@@ -157,7 +157,22 @@ store compile: 'historyRecordsFor: id
    WHERE ? IS NULL OR m.id = ? ORDER BY m.sequence DESC'' values: { id. id })
    collect: [ :row | STONJSON fromString: row ] ]'.
 store compile: 'pending
- ^ self database: [ :db | self all: ''SELECT m.data FROM messages m WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id) ORDER BY m.sequence'' on: db ]'.
+ ^ self database: [ :db | self all: ''SELECT m.data FROM messages m
+  WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
+  ORDER BY coalesce(json_extract(m.data, ''''$.priority''''), 0) DESC, m.sequence'' on: db ]'.
+store compile: 'correctionsForMessage: id
+ ^ self database: [ :db | db execute: ''SELECT value FROM messages, json_each(data, ''''$.corrections'''')
+  WHERE messages.id=? ORDER BY json_each.key'' values: { id } ]'.
+store compile: 'appendCorrection: text forMessage: id
+ ^ self database: [ :db |
+  db execute: ''UPDATE messages
+   SET data=json_insert(json_insert(data, ''''$.corrections'''', json(''''[]'''')), ''''$.corrections[#]'''', ?)
+   WHERE id=? AND NOT EXISTS (SELECT 1 FROM replies WHERE replies.id=messages.id)''
+   values: { text. id }.
+  ((db execute: ''SELECT changes()'') first asInteger = 1)
+   ifFalse: [ self error: ''这条消息已经结束，补充未保存。'' ].
+  revision := UUID new asString.
+  true ]'.
 store compile: 'audioMessages
  ^ self database: [ :db | self all: ''SELECT data FROM messages WHERE audio_id IS NOT NULL'' on: db ]'.
 store compile: 'all: sql on: db
@@ -218,6 +233,7 @@ committed := false.
     sequence := (db execute: ''SELECT coalesce(max(sequence), 0) + 1 FROM messages'') first asNumber.
     message := Dictionary new at: ''id'' put: id; at: ''sequence'' put: sequence;
      at: ''text'' put: text; at: ''createdAt'' put: (request at: ''createdAt''); yourself.
+    (request at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ message at: ''priority'' put: true ].
     audioId ifNotNil: [ message at: ''audioId'' put: audioId ].
     attachments ifNotEmpty: [ message at: ''attachmentIds'' put: (attachments collect: [ :entry | entry at: ''id'' ]) asArray ].
     self insertMessage: message on: db.

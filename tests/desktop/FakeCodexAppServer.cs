@@ -21,6 +21,8 @@ public static class FakeCodexAppServer {
 | selector input prompt action staged gate deadline result attempts previous original entries tool context activities |
 selector := loomMessage selector.
 input := loomMessage arguments first.
+(selector = #replyTo:usingContext: and: [ (input at: 'text') = 'chat correction fixture' ])
+ ifTrue: [ 'hold-for-chat-correction' ] ifFalse: [
  selector = #replyToSessionMessage:usingConversation: ifTrue: [
   loomSessionId = 'isolation-check' ifFalse: [ self error: 'wrong internal conversation recipient' ].
   prompt := input at: 'text'.
@@ -144,7 +146,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
           ] ifFalse: [ loomReturn value: (input at: 'text'), ' reply' ]
         ] ifFalse: [
           loomReturn value: (Dictionary new at: 'session' put: loomSessionId; at: 'argument' put: input; yourself) ] ] ] ].
- true ] ] ]";
+ true ] ] ] ]";
 
     static void Send(object value) {
         Console.WriteLine(Json.Serialize(value));
@@ -210,6 +212,19 @@ selector = #closeBrowserUsedFor: ifTrue: [
                 Finish("","failed"); break;
             case "interrupted":
                 Finish("","interrupted"); break;
+            case "hold-for-chat-correction":
+                File.WriteAllText("fixture-chat-correction-ready", turnId);
+                break;
+            case "chat-stale-reply-blocked":
+                Tool("corrected-chat-"+turnId, @"| id corrections |
+                  id := loomMessage arguments first at: 'id'.
+                  corrections := LoomConversation correctionsForMessage: id.
+                  corrections asArray = #('First amendment' 'Second amendment') ifFalse: [
+                   self error: 'amendments are missing or out of order' ].
+                  loomReturn value: (Dictionary new at: 'text' put: (', ' join: corrections);
+                   at: 'browserAction' put: 'none'; at: 'correctionCount' put: corrections size; yourself).
+                  true");
+                break;
             case "hold-for-handoff":
                 waitForHandoffRelease=true;
                 Event("item/completed",new {threadId,turnId,item=new {id="handoff-"+turnId,type="agentMessage",
@@ -292,6 +307,21 @@ selector = #closeBrowserUsedFor: ifTrue: [
                         Event("item/started",new {threadId,turnId,item=new {id="draft-"+turnId,type="agentMessage",phase="final_answer",text="Unpublished draft"}});
                         Tool("tool-"+turnId,ObjectInvocationCode);
                     } else Finish(text+" \u56de\u6267","completed");
+                    break;
+                case "turn/steer":
+                    var steerInput=(Dictionary<string,object>)((System.Collections.IList)args["input"])[0];
+                    if (!File.Exists("fixture-chat-correction-ready") || !Equals(args["threadId"],threadId)
+                        || !Equals(args["expectedTurnId"],turnId) || !Equals(steerInput["type"],"text")) {
+                        Send(new {id,error=new {code=-32600,message="Wrong conversation turn"}}); break;
+                    }
+                    bool secondAmendment=((string)steerInput["text"]).EndsWith("Second amendment");
+                    if (secondAmendment)
+                        Tool("stale-chat-"+turnId, @"[ loomReturn value: 'stale original response'. false ]
+                          on: Error do: [ :error |
+                           (error messageText includesSubstring: 'correctionCount')
+                            ifFalse: [ error pass ].
+                           'chat-stale-reply-blocked' ]");
+                    Reply(id,new {turnId});
                     break;
                 case "turn/interrupt":
                     bool silent=waitForSilenceRelease;

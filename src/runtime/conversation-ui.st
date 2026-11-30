@@ -13,10 +13,10 @@ textRunRenderer := (SkiaTextPainter >> #fillTextRun:withColor:strokeColor:) sour
  (Smalltalk globals at: #LMActivityReader) includesSelector: #pageOf:session: ])
  ifFalse: [ Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'activity-timeline.st') contents ].
 ((Smalltalk globals includesKey: #LMConversationMessageView) and: [
- (Smalltalk globals at: #LMConversationMessageView) includesSelector: #addAttachmentsTo: ])
+ (Smalltalk globals at: #LMConversationMessageView) includesSelector: #userBodyText ])
  ifFalse: [ Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'conversation-components.st') contents ].
 Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'conversation-voice.st') contents.
-slots := #(#space #history #input #status #poller #lastText #errorText #root #layoutVersion #activity #lastActivity #recordCache #recordKey #refreshQueued #followOutput #followButton #refreshGeneration #historyItems #activityItems #activityPane #bodyPane #splitterElement #activityWidth #activityHidden #activityFollow #lastPayload #pendingAnchor #activityExpansionStates #activityDetailModes #messageSourceStates #composerPane #placeholderLabel #sessionLabel #conversationPane #voiceComposer #voicePlaybackPending #draftAttachments #attachmentDraftPane #composerBusy).
+slots := #(#space #history #input #status #poller #lastText #errorText #root #layoutVersion #activity #lastActivity #recordCache #recordKey #refreshQueued #followOutput #followButton #refreshGeneration #historyItems #activityItems #activityPane #bodyPane #splitterElement #activityWidth #activityHidden #activityFollow #lastPayload #pendingAnchor #activityExpansionStates #activityDetailModes #messageSourceStates #composerPane #placeholderLabel #sessionLabel #conversationPane #voiceComposer #voicePlaybackPending #draftAttachments #attachmentDraftPane #composerBusy #prioritySend #turnActions #turnActionsRow #correctionPane #correctionInput #correctionNotice #correctionSend #correctionTarget #correctionMessageId #correctionDrafts #correctionError #correctionPending).
 oldClass := Smalltalk globals at: #LMConversationUI ifAbsent: [ nil ].
 oldView := Smalltalk globals at: #LoomConversationWindow ifAbsent: [ nil ].
 oldView ifNotNil: [ oldView stopRefreshing ].
@@ -40,7 +40,7 @@ ui compile: 'activityExpandedFor: id
  ^ activityExpansionStates at: id ifAbsent: [ false ]'.
 ui compile: 'applyUpdate: payload
  | messagesChanged anchor anchorIndex firstUpdate incomingActivities activityAnchor previousTail statusText |
- layoutVersion = 12 ifFalse: [ ^ self ].
+ layoutVersion = 13 ifFalse: [ ^ self ].
  firstUpdate := lastPayload isNil.
  incomingActivities := payload at: ''activities''.
  previousTail := activityItems ifEmpty: [ nil ] ifNotEmpty: [ activityItems last at: ''id'' ].
@@ -51,8 +51,8 @@ ui compile: 'applyUpdate: payload
   LMChatStyle syncActivities: activity collection: activityItems with: incomingActivities ].
  lastPayload := payload.
  self updateCodexUsage: (payload at: ''codexUsage'' ifAbsent: [ Dictionary new ]).
- self updateSendAvailability.
  messagesChanged := self syncList: history collection: historyItems with: (payload at: ''messages'').
+ self updateSendAvailability.
  statusText := errorText ifNil: [
   (#(''等待消息'' ''已完成'' ''正在处理'') includes: (payload at: ''status''))
    ifTrue: [ ''Enter 发送 · Shift Enter 换行'' ] ifFalse: [ payload at: ''status'' ] ].
@@ -77,6 +77,8 @@ ui compile: 'bindMessageRow: row item: value
 ui compile: 'build
  | body left composer footer draft splitter divider anchor historyFrame inputInset editorPane activityLimit |
  voiceComposer ifNotNil: [ voiceComposer close ].
+ correctionMessageId ifNotNil: [ self rememberCorrectionDraft ].
+ correctionMessageId := nil.
  anchor := self historyAnchor.
  draft := input ifNil: [ '''' ] ifNotNil: [ input text asString ].
  activityLimit := bodyPane ifNotNil: [
@@ -144,8 +146,13 @@ ui compile: 'build
  voiceComposer := LMVoiceComposer new.
  footer addChild: (voiceComposer buildFor: self).
  footer addChild: self attachmentPickerButton.
+ turnActions := BrHorizontalPane new hFitContent; vExact: 28; alignCenterRight; yourself.
+ turnActions addChildren: { self correctionButton. self prioritySendButton }.
+ turnActionsRow := BrHorizontalPane new hMatchParent; vExact: 29; alignCenterRight;
+  padding: (BlInsets right: 8); visibility: BlVisibility gone; yourself.
+ footer addChild: turnActions.
  footer addChild: self sendButton.
- composer addChild: footer. left addChild: composer.
+ composer addChildren: { turnActionsRow. footer. self buildCorrectionPane }. left addChild: composer.
  left addEventHandlerOn: BlElementExtentChangedEvent do: [ :event | self layoutComposerForWidth: left width ].
  activityFollow := true.
  activityPane := self buildActivityPane.
@@ -172,7 +179,7 @@ ui compile: 'build
  body addChildren: { left. activityPane. splitter }. root addChild: body.
  self updateResponsiveGeometry.
  space root addChild: root.
- lastText := ''''. lastActivity := ''''. lastPayload := nil. layoutVersion := 12. pendingAnchor := anchor.
+ lastText := ''''. lastActivity := ''''. lastPayload := nil. layoutVersion := 13. pendingAnchor := anchor.
  self updateSendAvailability.
  self layoutComposerForWidth: left width.
  self refresh.
@@ -258,26 +265,148 @@ ui compile: 'sendButton
   id: #loomSendMessage; hExact: 50; vExact: 28; margin: (BlInsets left: 5);
   addAptitude: (BrStyleCommonAptitude new disabled: [ :style | style background: (Color gray: 0.68) ]);
   yourself'.
+ui compile: 'prioritySendButton
+ ^ (self button: ''优先发送'' action: [ self togglePrioritySend ])
+  id: #loomPrioritySend; hExact: 70; vExact: 28;
+  addAptitude: (BrGlamorousWithExplicitTooltipAptitude new content: [
+   self label: ''排在普通待处理消息前面'' size: 12 ]);
+  yourself'.
+ui compile: 'prioritySend
+ ^ prioritySend = true and: [ self processingMessage ]'.
+ui compile: 'processingMessage
+ ^ lastPayload notNil and: [ lastPayload at: ''processing'' ifAbsent: [ false ] ]'.
+ui compile: 'togglePrioritySend
+ self canSendText ifFalse: [ ^ self ].
+ prioritySend := self prioritySend not.
+ self updateSendAvailability.
+ input requestFocus'.
+ui compile: 'resetPrioritySend
+ prioritySend := false.
+ self updateSendAvailability'.
+ui compile: 'currentMessageId
+ ^ lastPayload ifNotNil: [ lastPayload at: ''currentMessageId'' ifAbsent: [ nil ] ]'.
+ui compile: 'correctionButton
+ ^ (self button: ''补充当前消息'' action: [ self openCorrection ])
+  id: #loomOpenCorrection; hExact: 96; vExact: 28; yourself'.
+ui compile: 'buildCorrectionPane
+ | heading actions close rule |
+ correctionDrafts ifNil: [ correctionDrafts := Dictionary new ].
+ correctionPane := BrVerticalPane new id: #loomCorrectionPane; hMatchParent; vFitContent;
+  padding: (BlInsets top: 7 right: 13 bottom: 7 left: 13); visibility: BlVisibility gone; yourself.
+ correctionPane layout cellSpacing: 5.
+ rule := BlElement new background: (Color gray: 0.89);
+  constraintsDo: [ :c | c horizontal matchParent. c vertical exact: 1 ]; yourself.
+ heading := self label: ''补充当前消息'' size: 14.
+ correctionTarget := self label: '''' size: 12.
+ correctionTarget hMatchParent.
+ correctionInput := self editor id: #loomCorrectionInput; beEditable; vExact: 62;
+  padding: (BlInsets all: 7); border: (BlBorder paint: (Color gray: 0.86) width: 1); yourself.
+ correctionInput editor addEventHandlerOn: BrTextEditorModifiedEvent do: [ :event |
+  self updateCorrectionAvailability ].
+ actions := BrHorizontalPane new hMatchParent; vExact: 28; alignCenterLeft; yourself.
+ correctionNotice := (self label: '''' size: 12) hMatchParent; yourself.
+ close := (self button: ''关闭'' action: [ self closeCorrection ]) hExact: 47; yourself.
+ correctionSend := (LMChatStyle button: ''发送补充'' action: [ self sendCorrection ]
+  foreground: Color white background: (Color gray: 0.2))
+  id: #loomSendCorrection; hExact: 70;
+  addAptitude: (BrStyleCommonAptitude new disabled: [ :style | style background: (Color gray: 0.68) ]);
+  yourself.
+ actions addChildren: { correctionNotice. close. correctionSend }.
+ correctionPane addChildren: { rule. heading. correctionTarget. correctionInput. actions }.
+ ^ correctionPane'.
+ui compile: 'rememberCorrectionDraft
+ correctionDrafts at: correctionMessageId put: correctionInput text asString'.
+ui compile: 'openCorrection
+ | id message preview |
+ id := self currentMessageId.
+ (id isNil or: [ correctionPending = true ]) ifTrue: [ ^ self ].
+ correctionMessageId = id ifTrue: [ correctionInput requestFocus. ^ self ].
+ correctionMessageId ifNotNil: [ self rememberCorrectionDraft ].
+ correctionMessageId := id.
+ correctionError := nil.
+ correctionInput text: (correctionDrafts at: id ifAbsent: [ '''' ]).
+ message := historyItems detect: [ :item | (item at: ''id'') = (id, ''-user'') ] ifNone: [ nil ].
+ preview := message ifNil: [ '''' ] ifNotNil: [ (message at: ''text'') trimBoth ].
+ correctionTarget text: (LMChatStyle ellipsize: (preview lines ifEmpty: [ '''' ] ifNotEmpty: [ :lines | lines first ])
+  at: ((composerPane width - 30 max: 150) min: 300) size: 12);
+  visibility: (preview isEmpty ifTrue: [ BlVisibility gone ] ifFalse: [ BlVisibility visible ]).
+ correctionPane visibility: BlVisibility visible.
+ self updateCorrectionAvailability.
+ correctionInput requestFocus'.
+ui compile: 'closeCorrection
+ correctionMessageId ifNil: [ ^ self ].
+ self rememberCorrectionDraft.
+ correctionMessageId := nil.
+ correctionPane visibility: BlVisibility gone.
+ input requestFocus'.
+ui compile: 'canSendCorrection
+ ^ correctionMessageId notNil and: [ correctionPending ~= true and: [
+  correctionMessageId = self currentMessageId and: [ correctionInput text asString trimBoth isNotEmpty ] ] ]'.
+ui compile: 'updateCorrectionAvailability
+ | notice allowed |
+ correctionMessageId ifNil: [ ^ self ].
+ allowed := self canSendCorrection.
+ correctionSend states isEnabled = allowed ifFalse: [ correctionSend enabled: allowed ].
+ notice := correctionError ifNil: [ correctionPending = true
+  ifTrue: [ ''正在发送补充…'' ]
+  ifFalse: [ correctionMessageId = self currentMessageId ifTrue: [ '''' ] ifFalse: [ ''原消息已切换或结束。'' ] ] ].
+ correctionNotice text asString = notice ifFalse: [ correctionNotice text: notice ]'.
+ui compile: 'sendCorrection
+ | id text |
+ self canSendCorrection ifFalse: [ ^ self ].
+ id := correctionMessageId. text := correctionInput text asString.
+ correctionError := nil. correctionPending := true.
+ self updateSendAvailability.
+ [ | result |
+  result := [ LoomConversation correctMessage: id text: text ] on: Error do: [ :error |
+   Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ].
+  (BlParallelUniverse forHost: BlWinitHost) defer: [ self finishCorrection: result for: id submittedText: text ]
+ ] fork'.
+ui compile: 'finishCorrection: result for: id submittedText: text
+ correctionPending := false.
+ (result at: ''ok'') ifTrue: [
+  (correctionDrafts at: id ifAbsent: [ nil ]) = text ifTrue: [ correctionDrafts removeKey: id ].
+  (correctionMessageId = id and: [ correctionInput text asString = text ]) ifTrue: [
+   correctionInput text: ''''. self closeCorrection ].
+  self refresh
+ ] ifFalse: [
+  correctionMessageId = id
+   ifTrue: [ correctionError := result at: ''error'' ifAbsent: [ ''无法发送补充。'' ] ]
+   ifFalse: [ self voiceNotice: (result at: ''error'' ifAbsent: [ ''无法发送补充。'' ]) ] ].
+ self updateSendAvailability'.
 ui compile: 'canSendMessage
- ^ composerBusy ~= true and: [ LoomConversation isProcessing not and: [
-  lastPayload ifNil: [ true ] ifNotNil: [
-   lastPayload at: ''sendAllowed'' ifAbsent: [ (lastPayload at: ''processing'') not ] ] ] ]'.
+ ^ composerBusy ~= true and: [ lastPayload ifNil: [ true ] ifNotNil: [
+  lastPayload at: ''sendAllowed'' ifAbsent: [ true ] ] ]'.
 ui compile: 'canSendText
  ^ self canSendMessage and: [ voiceComposer isNil or: [ voiceComposer isBusy not ] ]'.
 ui compile: 'updateSendAvailability
- | footer allowed |
+ | footer allowed active priorityLabel |
  footer := status ifNotNil: [ status parent ].
  allowed := self canSendText.
+ active := self processingMessage.
+ active ifFalse: [ prioritySend := false ].
  footer ifNotNil: [
   footer childWithId: #loomSendMessage ifFound: [ :button |
    button states isEnabled = allowed ifFalse: [ button enabled: allowed ] ] ifNone: [ ] ].
+ turnActions ifNotNil: [
+  turnActions childWithId: #loomPrioritySend ifFound: [ :button |
+   button visibility: (active ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ]).
+   priorityLabel := self prioritySend ifTrue: [ ''已选优先'' ] ifFalse: [ ''优先发送'' ].
+   button label asString = priorityLabel ifFalse: [ button label: priorityLabel ].
+   button states isEnabled = allowed ifFalse: [ button enabled: allowed ] ] ifNone: [ ].
+  turnActions childWithId: #loomOpenCorrection ifFound: [ :button | | correctionAllowed |
+   button visibility: (self currentMessageId ifNil: [ BlVisibility gone ] ifNotNil: [ BlVisibility visible ]).
+   correctionAllowed := self currentMessageId notNil and: [ correctionPending ~= true ].
+   button states isEnabled = correctionAllowed ifFalse: [ button enabled: correctionAllowed ] ] ifNone: [ ].
+  self updateTurnActionsVisibility ].
+ self updateCorrectionAvailability.
  voiceComposer ifNotNil: [ voiceComposer updateSendAvailability ]'.
 ui compile: 'button: title action: block ^ LMChatStyle button: title action: block'.
 ui compile: 'closed
  voiceComposer ifNotNil: [ voiceComposer close ].
  self stopRefreshing'.
 ui compile: 'collectUpdate
- | key current records invocation messages statusText reply reader page limit audioIndex jobs activeClient storage phase sendAllowed |
+ | key current records invocation messages statusText reply reader page limit audioIndex jobs activeClient storage phase |
  storage := LoomConversation storageStatus.
  phase := storage at: ''phase''.
  phase = ''ready'' ifTrue: [
@@ -285,14 +414,13 @@ ui compile: 'collectUpdate
   (recordCache isNil or: [ recordKey ~= key ]) ifTrue: [
    recordCache := LoomConversation records asArray. recordKey := key ] ].
  records := recordCache ifNil: [ #() ].
- current := LoomConversation instVarNamed: ''currentId''.
+ current := LoomConversation currentMessageId.
  activeClient := LoomConversation instVarNamed: ''client''.
  invocation := current ifNotNil: [ activeClient activeRequestId ].
  limit := bodyPane userData at: #activityHistoryLimit ifAbsent: [ self activityPageSize ].
  reader := bodyPane userData at: #activityTimeline ifAbsentPut: [ LMActivityReader new ].
  page := reader pageOf: limit session: LoomSessions mainId.
  messages := OrderedCollection new.
- sendAllowed := current isNil.
  records do: [ :record | | response entry id audioId showReply audio recording |
   id := record at: ''id''.
   response := record at: ''reply'' ifAbsent: [ nil ].
@@ -300,7 +428,10 @@ ui compile: 'collectUpdate
   entry := Dictionary new at: ''id'' put: id, ''-user'';
    at: ''role'' put: ''user''; at: ''text'' put: (record at: ''text'');
    at: ''createdAt'' put: (record at: ''createdAt'' ifAbsent: [ '''' ]); yourself.
+  (response isNil and: [ current ~= id and: [ audioId isNil ] ]) ifTrue: [
+   entry at: ''queued'' put: true ].
   record at: ''attachments'' ifPresent: [ :attachments | entry at: ''attachments'' put: attachments ].
+  record at: ''corrections'' ifPresent: [ :corrections | entry at: ''corrections'' put: corrections ].
   showReply := response notNil or: [ current = id ].
   audioId ifNotNil: [
    jobs ifNil: [ audioIndex := LMVoice index. jobs := LMVoice jobsById: audioIndex ].
@@ -310,8 +441,6 @@ ui compile: 'collectUpdate
     correction: (LoomConversation speechCorrectionAt: id) awaitingReply: response isNil to: entry.
    audio := entry at: ''audio''.
    (#(correcting correctionFailed) includes: (audio at: ''stage'')) ifTrue: [ showReply := false ] ].
-  (sendAllowed and: [ response isNil and: [
-    audioId isNil or: [ (LMVoice transcribedText: recording) notEmpty ] ] ]) ifTrue: [ sendAllowed := false ].
   messages add: entry.
   showReply ifTrue: [
    entry := Dictionary new at: ''id'' put: id, ''-assistant'';
@@ -336,7 +465,7 @@ ui compile: 'collectUpdate
   at: ''hasOlderActivities'' put: (page notNil and: [ page at: ''older'' ]);
  at: ''codexUsage'' put: self codexUsage;
   at: ''status'' put: statusText; at: ''processing'' put: current notNil;
-  at: ''sendAllowed'' put: sendAllowed; yourself'.
+  at: ''currentMessageId'' put: current; at: ''sendAllowed'' put: phase = ''ready''; yourself'.
 ui compile: 'addRecording: job id: id playing: playing correction: correction awaitingReply: awaitingReply to: entry
  | transcript caption original stage state |
  transcript := LMVoice transcribedText: job.
@@ -458,7 +587,27 @@ ui compile: 'layoutComposerForWidth: width
  (attachmentWidth > 0 and: [ (data at: #width ifAbsent: [ nil ]) ~= attachmentWidth ]) ifTrue: [
   data at: #width put: attachmentWidth.
   draftAttachments ifNotEmpty: [ self renderDraftAttachments ] ].
+ self layoutTurnActionsForWidth: width.
  self resizeComposer'.
+ui compile: 'layoutTurnActionsForWidth: width
+ | footer nextParent send |
+ (turnActions isNil or: [ width <= 0 ]) ifTrue: [ ^ self ].
+ footer := status parent.
+ nextParent := width < 560 ifTrue: [ turnActionsRow ] ifFalse: [ footer ].
+ turnActions parent == nextParent ifTrue: [ ^ self ].
+ turnActions removeFromParent.
+ nextParent addChild: turnActions.
+ nextParent == footer ifTrue: [
+  send := footer childNamed: #loomSendMessage.
+  send removeFromParent.
+  footer addChild: send ].
+ self updateTurnActionsVisibility'.
+ui compile: 'updateTurnActionsVisibility
+ | available separate |
+ available := self processingMessage or: [ self currentMessageId notNil ].
+ separate := turnActions parent == turnActionsRow.
+ turnActions visibility: (available ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ]).
+ turnActionsRow visibility: ((available and: [ separate ]) ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ])'.
 ui compile: 'messageSource: value for: id
  messageSourceStates ifNil: [ messageSourceStates := Dictionary new ].
  messageSourceStates at: id put: value'.
@@ -486,6 +635,7 @@ ui compile: 'resizeComposer
  input constraints vertical resizer size = ideal ifFalse: [ input vExact: ideal ]'.
 ui compile: 'composerMinimumHeight ^ 62'.
 ui compile: 'restore
+ correctionPending := false.
  self shouldRestore ifFalse: [ layoutVersion := nil. ^ self ].
  self stopRefreshing.
  recordCache := nil. recordKey := nil.
@@ -656,14 +806,15 @@ ui compile: 'loadDraftAttachmentsFrom: source
     self updateSendAvailability ]
  ] fork'.
 ui compile: 'sendMessage
- | text files |
+ | text files priority |
  self canSendText ifFalse: [ ^ self ].
  text := input text asString.
  files := draftAttachments asArray.
  (text trimBoth isEmpty and: [ files isEmpty ]) ifTrue: [ ^ self ].
+ priority := self prioritySend.
  composerBusy := true.
  self updateSendAvailability.
- [ [ LoomConversation submit: text files: files.
+ [ [ LoomConversation submit: text files: files priority: priority.
     self defer: [
      composerBusy := false.
      input text asString = text ifTrue: [ input text: '''' ].
@@ -672,7 +823,7 @@ ui compile: 'sendMessage
      self renderDraftAttachments.
      self voiceNotice: nil.
      self resizeComposer.
-     self updateSendAvailability ]
+     self resetPrioritySend ]
    ] on: Error do: [ :error | | notice |
     notice := error messageText.
     self defer: [ composerBusy := false. self voiceNotice: notice. self updateSendAvailability ] ]
@@ -693,13 +844,13 @@ ui compile: 'toggleRecordingPlayback: audioId
     notice := error messageText. self defer: [ self voiceNotice: notice ] ]
  ] ensure: [ voicePlaybackPending := false ] ] fork'.
 ui compile: 'shouldRestore
- ^ self isOpen or: [ layoutVersion ~= 12 and: [ space notNil and: [ space isOpened ] ] ]'.
+ ^ self isOpen or: [ layoutVersion ~= 13 and: [ space notNil and: [ space isOpened ] ] ]'.
 ui compile: 'show
  | world model |
  self stopRefreshing.
  (space notNil and: [ space isOpened ]) ifTrue: [
   (BlParallelUniverse forHost: space host class) closeSpaceSynchronously: space ].
- (layoutVersion ~= 12 or: [ voiceComposer isNil or: [ voiceComposer isClosed ] ]) ifTrue: [ self build ].
+ (layoutVersion ~= 13 or: [ voiceComposer isNil or: [ voiceComposer isClosed ] ]) ifTrue: [ self build ].
  world := self hostWorld ifNil: [
   GtWorld allOpenWorlds detect: [ :each | each host isKindOf: BlWinitHost ]
    ifNone: [ self error: ''请先打开 GT 主界面'' ] ].
@@ -846,7 +997,7 @@ ui compile: 'updateResponsiveGeometry
 ui compile: 'viewportWidth
  bodyPane ifNil: [ ^ nil ].
  ^ bodyPane width > 0 ifTrue: [ bodyPane width ] ifFalse: [ nil ]'.
-ui class compile: 'featureVersion ^ 28'.
+ui class compile: 'featureVersion ^ 29'.
 ui class compile: 'openConversation
  | view |
  (Smalltalk globals at: #LoomGuiEnabled ifAbsent: [ false ]) ifFalse: [ self error: ''请使用桌面织境入口打开界面'' ].

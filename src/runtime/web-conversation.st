@@ -92,6 +92,7 @@ web class compile: 'stateWithLimit: limit
  conversation := self conversation.
  ^ page at: ''activities'' put: (Array new: 0);
   at: ''busy'' put: (conversation isProcessing or: [ conversation nextInput notNil ]);
+  at: ''activeMessageId'' put: conversation currentMessageId;
   at: ''latestReplyId'' put: self latestReplyId; yourself'.
 web class compile: 'latestReplyId
  ^ self store database: [ :db |
@@ -109,19 +110,23 @@ web class compile: 'pageWithLimit: limit before: before
 web class compile: 'messagesFromRecords: rows
  | conversation current jobs messages |
  conversation := self conversation.
- current := conversation instVarNamed: #currentId.
+ current := conversation currentMessageId.
  messages := OrderedCollection new.
- rows do: [ :row | | message id sequence user reply audioId attachments showPending |
+ rows do: [ :row | | message id sequence user reply audioId attachments corrections showPending |
   message := row at: ''message''.
   id := message at: ''id''.
   sequence := row at: ''sequence''.
   reply := row at: ''reply''.
   attachments := (row at: ''attachments'') ifEmpty: [ Array new: 0 ].
+  corrections := message at: ''corrections'' ifAbsent: [ #() ].
   user := Dictionary new at: ''id'' put: id, ''-user''; at: ''role'' put: ''user'';
    at: ''sequence'' put: sequence;
    at: ''text'' put: (message at: ''text'' ifAbsent: [ '''' ]);
    at: ''at'' put: (message at: ''createdAt'' ifAbsent: [ nil ]);
-   at: ''attachments'' put: attachments; yourself.
+   at: ''attachments'' put: attachments;
+   at: ''corrections'' put: (corrections isArray ifTrue: [ corrections select: #isString ] ifFalse: [ #() ]);
+   yourself.
+  (reply isNil and: [ current ~= id ]) ifTrue: [ user at: ''queued'' put: true ].
   showPending := current = id.
   audioId := message at: ''audioId'' ifAbsent: [ nil ].
   audioId ifNotNil: [ | audio |
@@ -167,23 +172,30 @@ web class compile: 'addAudio: job id: id correction: correction awaitingReply: a
  entry at: ''audio'' put: audio.
  ^ audio'.
 web class compile: 'submitText: text files: paths
- ^ self conversation submit: text files: paths'.
+ ^ self submitText: text files: paths priority: false'.
+web class compile: 'submitText: text files: paths priority: priority
+ ^ self conversation submit: text files: paths priority: priority'.
+web class compile: 'correctMessage: id text: text
+ ^ self conversation correctMessage: id text: text'.
 web class compile: 'submitAudioFile: path text: text
  ^ self submitAudioFile: path text: text files: #()'.
 web class compile: 'submitAudioFile: path text: text files: paths
- ^ self conversation submitAudioFile: path text: text files: paths'.
+ ^ self submitAudioFile: path text: text files: paths priority: false'.
+web class compile: 'submitAudioFile: path text: text files: paths priority: priority
+ ^ self conversation submitAudioFile: path text: text files: paths priority: priority'.
 LMConversation compile: 'submitAudioFile: path text: text
  ^ self submitAudioFile: path text: text files: #()'.
 LMConversation compile: 'submitAudioFile: path text: text files: paths
+ ^ self submitAudioFile: path text: text files: paths priority: false'.
+LMConversation compile: 'submitAudioFile: path text: text files: paths priority: priority
  | receipt |
  (text isString and: [ text size <= 50000 ]) ifFalse: [ self error: ''消息内容无效'' ].
  ^ mutex critical: [
-  (self isProcessing or: [ self nextInput notNil ]) ifTrue: [ self error: ''请等当前消息处理完成后再发送'' ].
   paths do: [ :each |
    each asFileReference isFile ifFalse: [ self error: ''附件必须是可读取的文件。'' ] ].
   receipt := LMVoice await: (LMVoice request: ''import'' options: (Dictionary new at: ''file'' put: path; yourself)).
   (receipt at: ''ok'') ifFalse: [ self error: (receipt at: ''error'') ].
-  self submitAudio: (receipt at: ''audioId'') text: text files: paths ]'.
+  self submitAudio: (receipt at: ''audioId'') text: text files: paths priority: priority ]'.
 web class compile: 'attachmentInfo: id
  | conversation attachment file expected |
  (id isString and: [ id isNotEmpty ]) ifFalse: [ ^ nil ].

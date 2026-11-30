@@ -61,6 +61,8 @@ host compile: 'isCurrent
 host compile: 'isToolProcess
  ^ transport notNil and: [ transport isToolProcess ]'.
 host compile: 'registry ^ registry'.
+host compile: 'steerConversation: conversation message: id client: key text: text
+ ^ transport steerConversation: conversation message: id client: key text: text'.
 host compile: 'settingsForClient: key
  | thread |
  thread := registry database: [ :db |

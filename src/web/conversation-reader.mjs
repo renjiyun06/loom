@@ -40,6 +40,8 @@ const recordsSql = (selection) => `
   SELECT m.id, m.sequence, m.audio_id AS audioId,
     json_extract(m.data, '$.text') AS text,
     json_extract(m.data, '$.createdAt') AS createdAt,
+    CASE WHEN json_type(m.data, '$.corrections') = 'array'
+      THEN json_extract(m.data, '$.corrections') ELSE '[]' END AS corrections,
     r.id IS NOT NULL AS replied,
     json_extract(r.data, '$.text') AS replyText,
     json_extract(r.data, '$.completedAt') AS completedAt,
@@ -73,6 +75,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       queries = {
         latest: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages ORDER BY sequence DESC LIMIT ?')),
         history: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE sequence < ? ORDER BY sequence DESC LIMIT ?')),
+        message: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE id = ?')),
         pending: database.prepare('SELECT m.id, m.audio_id AS audioId FROM messages m WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id = m.id)'),
         latestReply: database.prepare('SELECT id FROM replies ORDER BY rowid DESC LIMIT 1'),
       };
@@ -82,13 +85,24 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
     }
   }
 
-  function snapshot(before) {
+  function snapshot(before, currentId) {
     open();
     database.exec('BEGIN');
     try {
-      const result = before === undefined
-        ? {rows: queries.latest.all(count + 1), pending: queries.pending.all(), latestReplyId: queries.latestReply.get()?.id ?? null}
-        : {rows: queries.history.all(before, count + 1)};
+      let result;
+      if (before === undefined) {
+        const rows = queries.latest.all(count + 1);
+        const pending = queries.pending.all();
+        const latestReplyId = queries.latestReply.get()?.id ?? null;
+        const activeMessageId = pending.some(row => row.id === currentId) ? currentId : null;
+        const pageIds = new Set(rows.slice(Math.max(rows.length - count, 0)).map(row => row.id));
+        const olderMessage = id => id && !pageIds.has(id) ? queries.message.get(id) : null;
+        // The newest page stays contiguous so its history cursor and DOM reconciliation are unchanged.
+        result = {rows, pending, latestReplyId, activeMessageId,
+          olderActive: olderMessage(activeMessageId), olderLatestReply: olderMessage(latestReplyId)};
+      } else {
+        result = {rows: queries.history.all(before, count + 1)};
+      }
       database.exec('COMMIT');
       return result;
     } catch (error) {
@@ -119,7 +133,9 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
     const user = {
       id: row.id + '-user', role: 'user', sequence: row.sequence, text: row.text ?? '',
       at: row.createdAt, attachments: JSON.parse(row.attachments),
+      corrections: JSON.parse(row.corrections).filter(text => typeof text === 'string'),
     };
+    if (!row.replied && row.id !== currentId) user.queued = true;
     let showPending = !row.replied && row.id === currentId;
     if (row.audioId != null) {
       const [job, correction] = await Promise.all([
@@ -169,10 +185,9 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
 
   async function state() {
     const currentId = await activeMessage();
-    const {rows, pending, latestReplyId} = snapshot();
+    const {rows, pending, latestReplyId, activeMessageId, olderActive, olderLatestReply} = snapshot(undefined, currentId);
     const jobFor = jobReader();
-    const active = pending.some(row => row.id === currentId);
-    let busy = active || pending.some(row => row.audioId == null);
+    let busy = activeMessageId !== null || pending.some(row => row.audioId == null);
     if (!busy) {
       for (const {audioId} of pending) {
         if (transcriptOf(await jobFor(audioId))) {
@@ -181,7 +196,14 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         }
       }
     }
-    return {...await renderPage(rows, active ? currentId : null, jobFor), activities: [], busy, latestReplyId};
+    const [page, olderActiveMessages, olderLatestReplyMessages] = await Promise.all([
+      renderPage(rows, activeMessageId, jobFor),
+      olderActive ? renderRow(olderActive, activeMessageId, jobFor) : null,
+      olderLatestReply ? renderRow(olderLatestReply, activeMessageId, jobFor) : null,
+    ]);
+    return {...page, activities: [], busy, latestReplyId, activeMessageId,
+      ...(olderActiveMessages ? {olderActiveMessages} : {}),
+      ...(olderLatestReplyMessages ? {olderLatestReplyMessages} : {})};
   }
 
   async function history(before) {

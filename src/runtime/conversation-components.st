@@ -527,7 +527,7 @@ cls compile: 'build
    border: (BlBorder paint: (Color gray: 0.9) width: 1);
    geometry: (BlRoundedRectangleGeometry cornerRadius: 8); yourself.
   (descriptor includesKey: ''audio'') ifTrue: [ self addRecordingPlayerTo: bubble ].
-  body := LMChatStyle readOnly: (descriptor at: ''text'') trimBoth size: 14.
+  body := LMChatStyle readOnly: self userBodyText size: 14.
   bubble addChild: body.
   content addChild: bubble.
   self addAttachmentsTo: content.
@@ -631,7 +631,7 @@ cls compile: 'renderRecording: audio
  caption := audio at: ''status''.
  voiceStatus text: caption;
   visibility: (caption isEmpty ifTrue: [ BlVisibility gone ] ifFalse: [ BlVisibility visible ]).
- body visibility: ((descriptor at: ''text'') trimBoth isEmpty ifTrue: [ BlVisibility gone ] ifFalse: [ BlVisibility visible ]).
+ body visibility: (body text asString isEmpty ifTrue: [ BlVisibility gone ] ifFalse: [ BlVisibility visible ]).
  voiceButton enabled: (audio at: ''playable'').
  playing := audio at: ''playing''.
  (voiceButton userData at: #playing ifAbsent: [ nil ]) = playing ifFalse: [
@@ -670,7 +670,7 @@ cls compile: 'descriptor: value
  descriptor := value.
  role = ''user''
   ifTrue: [
-   text := (value at: ''text'') trimBoth.
+   text := self userBodyText.
    body text: (LMChatStyle formattedText: text size: 14).
    attachmentOnly := text isEmpty and: [ (value includesKey: ''audio'') not
     and: [ (value at: ''attachments'' ifAbsent: [ #() ]) notEmpty ] ].
@@ -731,7 +731,7 @@ cls compile: 'updateGeometry
  self padding = padding ifFalse: [ self padding: padding ].
  (descriptor at: ''role'') = ''user'' ifTrue: [
   (body isNil or: [ body parent isNil ]) ifTrue: [ ^ self ].
-  ideal := (descriptor at: ''text'') trimBoth lines inject: 0 into: [ :largest :line |
+  ideal := self userBodyText lines inject: 0 into: [ :largest :line |
    largest max: (LMChatStyle measureLabel: line size: 14) ].
   descriptor at: ''audio'' ifPresent: [ :audio |
    ideal := ideal max: (LMChatStyle measureLabel: voiceDuration text asString size: 12) + 38.
@@ -742,7 +742,18 @@ cls compile: 'updateGeometry
   (bubble width - target) abs > 0.5 ifTrue: [ bubble hExact: target ].
   bubble parent children do: [ :child |
    child == bubble ifFalse: [ self sizeAttachmentCard: child within: limit ] ] ]'.
+cls compile: 'userBodyText
+ ^ String streamContents: [ :stream |
+  stream nextPutAll: (descriptor at: ''text'') trimBoth.
+  (descriptor at: ''corrections'' ifAbsent: [ #() ]) do: [ :correction |
+   stream position > 0 ifTrue: [ stream cr; cr ].
+   stream nextPutAll: ''补充''; cr; nextPutAll: correction ] ]'.
 cls compile: 'userMetadata
+ | timestamp |
+ timestamp := self userTimestamp.
+ (descriptor at: ''queued'' ifAbsent: [ false ]) ifFalse: [ ^ timestamp ].
+ ^ timestamp ifEmpty: [ ''等待处理'' ] ifNotEmpty: [ timestamp, '' · 等待处理'' ]'.
+cls compile: 'userTimestamp
  | stamp date hour minute |
  stamp := descriptor at: ''createdAt'' ifAbsent: [ '''' ].
  (stamp isNil or: [ stamp isEmpty ]) ifTrue: [ ^ '''' ].

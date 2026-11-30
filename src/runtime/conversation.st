@@ -32,6 +32,9 @@ conversation compile: 'storage: action options: options
  action = ''replace-project-ids'' ifTrue: [
   ^ store replaceProjectIds: (options at: ''projectIds'') forMessage: (options at: ''id'') ].
  action = ''pending'' ifTrue: [ ^ store pending ].
+ action = ''corrections'' ifTrue: [ ^ store correctionsForMessage: (options at: ''id'') ].
+ action = ''append-correction'' ifTrue: [
+  ^ store appendCorrection: (options at: ''text'') forMessage: (options at: ''id'') ].
  action = ''audio-messages'' ifTrue: [ ^ store audioMessages ].
  action = ''attachment'' ifTrue: [ ^ store attachment: (options at: ''attachmentId'') ].
  action = ''submit'' ifTrue: [ ^ store submit: options ].
@@ -73,7 +76,11 @@ conversation compile: 'orderedInputs ^ self inputs'.
 conversation compile: 'submit: text
  ^ self submit: text files: #()'.
 conversation compile: 'submit: text files: files
- ^ self submitMessage: (Dictionary new at: ''text'' put: text; at: ''files'' put: files; yourself)'.
+ ^ self submit: text files: files priority: false'.
+conversation compile: 'submit: text files: files priority: priority
+ ^ self submitMessage: (Dictionary new at: ''text'' put: text; at: ''files'' put: files;
+  at: ''priority'' put: priority; yourself)'.
+conversation compile: 'currentMessageId ^ currentId'.
 conversation compile: 'isProcessing ^ currentId notNil'.
 conversation compile: 'publishWebConversationState
  self == (Smalltalk globals at: #LoomConversation ifAbsent: [ nil ]) ifFalse: [ ^ self ].
@@ -86,13 +93,51 @@ conversation compile: 'publishWebConversationState
 conversation compile: 'submitMessage: message
  | id |
  id := mutex critical: [
-  (self isProcessing or: [ self nextInput notNil ]) ifTrue: [
-   self error: ''请等当前消息处理完成后再发送'' ].
   self storage: ''submit'' options: (message copy
    at: ''id'' put: UUID new asString;
    at: ''createdAt'' put: DateAndTime now asUTC asString; yourself) ].
  gate signal.
  ^ id'.
+conversation compile: 'correctMessage: id text: text
+ ^ [
+  | host |
+  (id isString and: [ id = self currentMessageId ]) ifFalse: [
+   self error: ''原消息已切换或结束。'' ].
+  (text isString and: [ text size <= 50000 and: [ text trimBoth isNotEmpty ] ]) ifFalse: [
+   self error: ''请输入不超过 50000 字符的补充内容。'' ].
+  host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [
+   self error: ''会话服务尚未就绪。'' ].
+  host steerConversation: self message: id client: client clientKey text: text trimBoth.
+  Dictionary new at: ''ok'' put: true; yourself
+ ] on: Error do: [ :error |
+  Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ]'.
+conversation compile: 'correctionsForMessage: id
+ "Ordered user amendments to the original message."
+ ^ self storage: ''corrections'' options: (Dictionary new at: ''id'' put: id; yourself)'.
+conversation compile: 'appendCorrection: text forMessage: id
+ ^ self storage: ''append-correction'' options: (Dictionary new
+  at: ''id'' put: id; at: ''text'' put: text; yourself)'.
+conversation compile: 'messageIdForInvocation: invocation
+ | message context |
+ message := invocation message.
+ (#(recover:after: continue:after:) includes: message selector) ifTrue: [
+  ^ self messageIdForInvocation: message arguments first ].
+ (#(replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: message selector)
+  ifFalse: [ ^ nil ].
+ context := message arguments second.
+ ^ ((context isKindOf: LMReplyContext) and: [
+  context source = ''conversation'' and: [ context conversation == self ] ])
+  ifTrue: [ context messageId ] ifFalse: [ nil ]'.
+conversation compile: 'validateReply: object forInvocation: invocation
+ | id count acknowledged |
+ id := self messageIdForInvocation: invocation.
+ id ifNil: [ ^ self ].
+ count := (self correctionsForMessage: id) size.
+ count = 0 ifTrue: [ ^ self ].
+ acknowledged := object isDictionary ifTrue: [ object at: ''correctionCount'' ifAbsent: [ nil ] ].
+ acknowledged = count ifFalse: [
+  self error: ''这条消息已有补充。请读取 LoomConversation correctionsForMessage: '', id printString,
+   ''，纳入这些补充后重新交回回复，并在字典中将 correctionCount 设为补充条数。'' ]'.
 conversation compile: 'pendingInputs ^ self storage: ''pending'''.
 conversation compile: 'nextUnansweredInput
  ^ self pendingInputs ifEmpty: [ nil ] ifNotEmpty: [ :messages | messages first ]'.

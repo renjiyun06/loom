@@ -29,7 +29,7 @@ function read(file) {
 async function until(description, check, timeout = 45000) {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    const result = check();
+    const result = await check();
     if (result) return result;
     await sleep(100);
   }
@@ -200,7 +200,7 @@ try {
   const history = await gt("LoomConversation records collect: [ :record | { record at: 'text'. (record at: 'reply') at: 'text' } ]", 'migrated-history');
   assert.deepEqual(history, [["旧记录'内容", 'old reply']]);
   fs.writeFileSync(path.join(fixture, 'fixture.txt'), 'attachment example');
-  const attachment = await gt(`| id record reference view payload before waiting blocked reset after |
+  const attachment = await gt(`| id record reference view payload before waiting queued busy after |
    (LoomConversation instVarNamed: #worker) ifNotNil: [ :worker | worker terminate ].
    view := LMConversationUI new build.
    view applyUpdate: view collectUpdate.
@@ -208,23 +208,24 @@ try {
    id := LoomConversation submit: '' files: { (ExperimentRoot / 'fixture.txt') fullName }.
    (ExperimentRoot / 'fixture.txt') delete.
    payload := view collectUpdate.
-   waiting := (payload at: 'sendAllowed') not and: [ (((payload at: 'messages') last) at: 'role') = 'user' ].
-   blocked := [ LoomConversation submit: 'reject before the worker claims the first message'. nil ]
-    on: Error do: [ :error | error messageText ].
+   waiting := (payload at: 'sendAllowed') and: [ (((payload at: 'messages') last) at: 'role') = 'user' ].
+   queued := LoomConversation submit: 'queue before the worker claims the first message'.
    record := LoomConversation nextInput.
    reference := LoomConversation attachment: (record at: 'attachmentIds') first.
    LoomConversation instVarNamed: #currentId put: id.
    [
     view applyUpdate: view collectUpdate.
-    reset := ((view instVarNamed: #status) parent childNamed: #loomSendMessage) states isDisabled.
+    busy := ((view instVarNamed: #status) parent childNamed: #loomSendMessage) states isEnabled.
    ] ensure: [ LoomConversation instVarNamed: #currentId put: nil ].
    LoomConversation storage: 'reply' options: (Dictionary new at: 'reply' put:
     (Dictionary new at: 'id' put: id; at: 'ok' put: true; at: 'text' put: 'fixture'; yourself); yourself).
+   LoomConversation storage: 'reply' options: (Dictionary new at: 'reply' put:
+    (Dictionary new at: 'id' put: queued; at: 'ok' put: true; at: 'text' put: 'queued fixture'; yourself); yourself).
    view applyUpdate: view collectUpdate.
    after := ((view instVarNamed: #status) parent childNamed: #loomSendMessage) states isEnabled.
    { reference at: 'name'. (LoomConversation fileForAttachment: reference) contents.
-     before. waiting. blocked. reset. after }`, 'attachment-and-single-send-after-reload');
-  assert.deepEqual(attachment, ['fixture.txt', 'attachment example', true, true, '请等当前消息处理完成后再发送', true, true]);
+     before. waiting. queued notNil. busy. after }`, 'attachment-and-queued-send-after-reload');
+  assert.deepEqual(attachment, ['fixture.txt', 'attachment example', true, true, true, true, true]);
   fs.writeFileSync(path.join(fixture, 'valid.txt'), 'partial import fixture');
   const rejected = await gt(`[
    LoomConversation storage: 'submit' options: (Dictionary new
@@ -722,7 +723,7 @@ try {
    (LoomSessions show: 'isolation-check') at: 'description'.
    LMConversation comment includesSubstring: 'conversation program'
   }`, 'restored-applications');
-  assert.deepEqual(restored, [2, true, 'isolation-check', description, true]);
+  assert.deepEqual(restored, [3, true, 'isolation-check', description, true]);
   const recoveredTabs = await gt(`| legacyViews legacyTabs legacyPollers world contents tabs before after freshPrompt |
    legacyViews := ${retiredViews} collect: [ :spec | Smalltalk globals at: spec second ].
    legacyTabs := legacyViews collect: #tab.
@@ -905,6 +906,32 @@ try {
       if (Date.now() >= voiceDeadline) throw Error('The restored conversation did not correct and answer the recording');
       await sleep(200);
     }
+    const activeId = await gt("LoomConversation submit: 'chat correction fixture'", 'start-chat-correction-fixture');
+    await until('chat ready to be steered', () => fs.existsSync(path.join(fixture, 'workspace', 'fixture-chat-correction-ready')));
+    const queuedId = await gt("LoomConversation submit: 'ordinary queued message'", 'queue-ordinary-chat-message');
+    const priorityOne = await gt("LoomConversation submit: 'first priority message' files: #() priority: true", 'queue-chat-priority');
+    const priorityTwo = await gt("LoomConversation submit: 'second priority message' files: #() priority: true", 'queue-next-chat-priority');
+    assert.equal((await gt(`LoomConversation correctMessage: '${queuedId}' text: 'wrong target'`,
+      'reject-amendment-to-queued-message')).ok, false);
+    assert.deepEqual(await gt(`LoomConversation correctMessage: '${activeId}' text: 'First amendment'`,
+      'first-chat-amendment'), {ok: true});
+    assert.deepEqual(await gt(`LoomConversation correctMessage: '${activeId}' text: 'Second amendment'`,
+      'second-chat-amendment-during-return'), {ok: true});
+    const repliesInPublicationOrder = await until('chat fixture replies', async () => {
+      const rows = await gt(`LoomConversationStore database: [ :db |
+       (db execute: 'SELECT json_array(json(m.data),json(r.data)) FROM replies r
+         JOIN messages m ON m.id=r.id WHERE m.id IN (?, ?, ?, ?) ORDER BY r.rowid'
+        values: #('${activeId}' '${queuedId}' '${priorityOne}' '${priorityTwo}'))
+        collect: [ :row | STONJSON fromString: row ] ]`, 'chat-replies-in-publication-order');
+      return rows.length === 4 && rows;
+    }, 120000);
+    assert.deepEqual(repliesInPublicationOrder.map(([message, reply]) => [message.id, reply.text]), [
+      [activeId, 'First amendment, Second amendment'], [priorityOne, 'first priority message reply'],
+      [priorityTwo, 'second priority message reply'], [queuedId, 'ordinary queued message reply'],
+    ]);
+    assert.deepEqual(repliesInPublicationOrder[0][0].corrections, ['First amendment', 'Second amendment']);
+    assert.equal((await gt(`LoomConversation correctMessage: '${activeId}' text: 'too late'`,
+      'reject-amendment-to-finished-message')).ok, false);
     const closeStartedFile = path.join(fixture, 'browser-close-started.json');
     const closeReleaseFile = path.join(fixture, 'browser-close-release');
     for (const variant of ['none', 'keep', 'close', 'close-failed']) {
@@ -926,7 +953,7 @@ try {
            staged at: 'text'. (staged at: 'invocation') at: 'id'.
            ((Smalltalk globals at: #LoomNativeCodexHost) registry activityAnswerFor: request) includesSubstring: 'Unpublished draft' }`,
         'browser-cleanup-holds-reply');
-        assert.deepEqual(beforePublish, [id + '-assistant', '', '正在处理…', false,
+        assert.deepEqual(beforePublish, [id + '-assistant', '', '正在处理…', true,
           prompt + ' reply', originalInvocation, true]);
         const web = await webMessagePair(id, 'web-browser-cleanup-holds-reply-' + variant);
         assert.deepEqual([web.busy, web.assistant?.text, web.assistant?.pending], [true, '', true]);

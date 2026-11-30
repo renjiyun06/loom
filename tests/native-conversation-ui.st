@@ -184,22 +184,77 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
  check value: (ui instVarNamed: 'historyItems') size = (payload at: 'messages') size value: 'message list loads real persisted conversation'.
  result := ui syncList: (ui instVarNamed: 'history') collection: (ui instVarNamed: 'historyItems') with: (payload at: 'messages').
  check value: result not value: 'unchanged messages do not rebind list rows'.
- ui applyUpdate: (payload copy at: 'status' put: '正在处理'; at: 'processing' put: true; at: 'sendAllowed' put: false; yourself).
+ ui applyUpdate: (payload copy at: 'status' put: '正在处理'; at: 'processing' put: true;
+  at: 'currentMessageId' put: 'test-active'; at: 'sendAllowed' put: true; yourself).
  check value: (ui instVarNamed: 'status') text asString = 'Enter 发送 · Shift Enter 换行'
   value: 'composer keeps shortcuts while processing'.
- check value: send states isDisabled value: 'the send button is disabled while processing'.
+ check value: send states isEnabled value: 'the send button stays enabled while processing'.
  editor := ui instVarNamed: 'input'.
  shortcut := editor editor editorShortcuts
   detectShortcutLike: (BrEditorShortcut new combination: BlKeyCombination return; yourself)
   ifPresent: [ :item | item ] ifAbsent: [ nil ].
  editor text: '仍可修改的草稿'.
- (shortcut instVarNamed: #performBlock) value.
- check value: (editor text asString = '仍可修改的草稿' and: [ (ui instVarNamed: 'composerBusy') ~= true ])
-  value: 'Enter leaves typed text in the composer while processing'.
- check value: ((ui instVarNamed: 'status') parent children size = 4
+ [ | priority open actions narrowRow correctionDraft correctionNotice correctionSend userRow |
+  actions := ui instVarNamed: 'turnActions'.
+  narrowRow := ui instVarNamed: 'turnActionsRow'.
+  priority := actions childNamed: #loomPrioritySend.
+  open := actions childNamed: #loomOpenCorrection.
+  check value: (priority states isEnabled and: [ open states isEnabled ])
+   value: 'priority sending and correction are available during an active message'.
+  ui layoutTurnActionsForWidth: 360.
+  check value: (actions parent == narrowRow and: [ narrowRow visibility class = BlVisibility visible class ])
+   value: 'a narrow composer moves the turn controls to their own row'.
+  ui layoutTurnActionsForWidth: 720.
+  check value: (actions parent == footer and: [ footer children last == send ])
+   value: 'a wide composer keeps turn controls next to send'.
+  ui togglePrioritySend.
+  check value: (ui prioritySend and: [ priority label asString = '已选优先' ])
+   value: 'priority selection is explicit'.
+  ui resetPrioritySend.
+  ui openCorrection.
+  correctionDraft := ui instVarNamed: 'correctionInput'.
+  correctionNotice := ui instVarNamed: 'correctionNotice'.
+  correctionSend := ui instVarNamed: 'correctionSend'.
+  correctionDraft text: '补充草稿'.
+  ui updateCorrectionAvailability.
+  check value: (correctionSend states isEnabled and: [ editor text asString = '仍可修改的草稿' ])
+   value: 'correction has a separate draft'.
+  ui instVarNamed: 'correctionPending' put: true.
+  ui updateSendAvailability.
+  check value: (send states isEnabled and: [ correctionSend states isDisabled ])
+   value: 'waiting for correction acknowledgement still allows ordinary sends'.
+  ui finishCorrection: (Dictionary new at: 'ok' put: false; at: 'error' put: '补充失败'; yourself)
+   for: 'test-active' submittedText: '补充草稿'.
+  check value: (correctionDraft text asString = '补充草稿' and: [ correctionNotice text asString = '补充失败' ])
+   value: 'a rejected correction preserves its draft and shows the error'.
+  ui closeCorrection; openCorrection.
+  check value: correctionDraft text asString = '补充草稿' value: 'closing preserves the correction draft for the same message'.
+  ui applyUpdate: (payload copy at: 'status' put: '正在处理'; at: 'processing' put: true;
+   at: 'currentMessageId' put: 'test-next'; at: 'sendAllowed' put: true; yourself).
+  check value: (correctionSend states isDisabled and: [ correctionDraft text asString = '补充草稿' ])
+   value: 'an active message change does not retarget a correction draft'.
+  ui closeCorrection; openCorrection.
+  check value: correctionDraft text asString isEmpty value: 'a new message has its own correction draft'.
+  correctionDraft text: '已获确认的补充'.
+  ui finishCorrection: (Dictionary new at: 'ok' put: true; yourself)
+   for: 'test-next' submittedText: '已获确认的补充'.
+  check value: ((ui instVarNamed: 'correctionMessageId') isNil and: [ editor text asString = '仍可修改的草稿' ])
+   value: 'successful correction clears only the matching correction draft'.
+  userRow := LMConversationMessageView new.
+  userRow descriptor: (Dictionary new at: 'id' put: 'with-corrections'; at: 'role' put: 'user';
+   at: 'text' put: '原始消息'; at: 'queued' put: true; yourself).
+  check value: (userRow instVarNamed: 'userMetadataLabel') text asString = '等待处理'
+   value: 'queued text has a visible waiting status'.
+  userRow descriptor: ((userRow instVarNamed: 'descriptor') copy at: 'queued' put: false;
+   at: 'corrections' put: #('第一条补充' '第二条补充'); yourself).
+  check value: (userRow instVarNamed: 'userMetadataLabel') text asString isEmpty
+   value: 'the waiting status clears once the message runs'.
+  check value: ((userRow instVarNamed: 'body') text asString lines reject: #isEmpty) = #('原始消息' '补充' '第一条补充' '补充' '第二条补充')
+   value: 'the original user row renders corrections in order after rebinding' ] value.
+ check value: ((footer childWithId: #loomStopMessage ifFound: [ :button | false ] ifNone: [ true ])
   and: [ (LMConversationUI includesSelector: #cancelCurrentTurn) not ])
   value: 'composer has no stop button or action'.
- ui applyUpdate: (payload copy at: 'status' put: '本轮未完成'; at: 'processing' put: false; yourself).
+ ui applyUpdate: (payload copy at: 'status' put: '本轮未完成'; at: 'processing' put: false; at: 'currentMessageId' put: nil; yourself).
  check value: (ui instVarNamed: 'status') text asString = '本轮未完成'
   value: 'composer still shows failure status'.
  check value: (LoomConversation orderedInputs size = before) value: 'UI validation submits no model request'.

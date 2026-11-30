@@ -370,6 +370,9 @@ transport compile: 'saveObject: object from: invocation during: current
   ((self isActive: current) and: [ (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not and: [
    (current includesKey: ''completed'') not ] ])
    ifFalse: [ self error: ''This Codex turn has already ended'' ].
+  Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
+   (conversation respondsTo: #validateReply:forInvocation:) ifTrue: [
+    conversation validateReply: object forInvocation: invocation ] ].
   invocation return: object.
   (current at: ''objectSaved'' ifAbsent: [ false ]) ifFalse: [
    [ LMExecution checkpoint ] on: Error do: [ :error |
@@ -495,6 +498,33 @@ text := String lf join: ((finals ifEmpty: [ rows ]) collect: [ :item | item at: 
 transport compile: 'recoveryReceipt: receipt handoff: handoff
  handoff ifTrue: [ receipt at: ''replaceCodexSession'' put: true ].
  ^ receipt at: ''ok'' put: false; at: ''needsRecovery'' put: true; yourself'.
+transport compile: 'steerConversation: conversation message: id client: key text: text
+ | current |
+ current := self activeForClient: key.
+ current ifNil: [ self error: ''本轮还未开始生成，稍后可重试。'' ].
+ "Serialize correction admission with the first saved reply. RPC responses are received
+ by the independent reader, so it can acknowledge while the reply waits on this lock."
+ ^ (self objectReturnLockDuring: current) critical: [
+  | invocation turnId prompt response |
+  (self canHandoffDuring: current) ifFalse: [ self error: ''本轮暂时无法接收补充，稍后可重试。'' ].
+  ((current at: ''objectSaved'' ifAbsent: [ false ]) or: [
+    conversation currentMessageId ~= id ]) ifTrue: [
+   self error: ''原消息的回复已确定或该轮已结束。'' ].
+  invocation := LMInvocation pendingAt: (current at: ''requestId'').
+  (conversation messageIdForInvocation: invocation) = id ifFalse: [
+   self error: ''原消息当前未在生成回复。'' ].
+  turnId := current at: ''turnId''.
+  prompt := ''用户给正在处理的消息补充了要求。请重新核对当前任务，在原消息的唯一回复中纳入已保存的补充，不为补充单独回复。用 runtime_eval 读取 LoomConversation correctionsForMessage: '',
+   id printString,
+   '' 获取按接收顺序保存的补充。交回原消息的回复字典时，把 correctionCount 设为你已经纳入的全部补充条数。最新提交内容如下，收到保存后按它继续。'',
+   String lf, String lf, text.
+  response := self rpc: ''turn/steer'' params: (Dictionary new
+   at: ''threadId'' put: (current at: ''threadId''); at: ''expectedTurnId'' put: turnId;
+   at: ''input'' put: { Dictionary new at: ''type'' put: ''text''; at: ''text'' put: prompt;
+    at: ''text_elements'' put: #(); yourself }; yourself) timeout: 5.
+  (response at: ''turnId'' ifAbsent: [ nil ]) = turnId ifFalse: [
+   self error: ''未能确认补充送达原轮次。'' ].
+  conversation appendCorrection: text forMessage: id ]'.
 transport compile: 'canHandoffDuring: current
  ^ current notNil and: [ (self isActive: current) and: [
   (current at: ''objectInvocation'' ifAbsent: [ false ]) and: [ (current at: ''turnId'') notNil and: [

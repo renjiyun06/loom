@@ -81,17 +81,14 @@ card compile: 'build
  content addChildren: { list. emptyLabel }.
  root addChildren: { header. rule. content }'.
 card compile: 'headerLabel: text id: id
- | label |
- label := (LMChatStyle label: text size: 11) id: id;
-  margin: (BlInsets right: 6); yourself.
- label aptitude foreground: (Color gray: 0.22).
- ^ label'.
+ ^ BrLabel new id: id;
+  aptitude: (BrGlamorousLabelAptitude new fontName: ''Microsoft YaHei UI'';
+   fontSize: 11; foreground: (Color gray: 0.36); yourself);
+  text: text; margin: (BlInsets right: 6); yourself'.
 card compile: 'setUsage: label caption: caption value: value
  | text |
- label text asString = (caption, value) ifTrue: [ ^ self ].
- text := caption asRopedText foreground: (Color gray: 0.43); yourself.
- text append: value asRopedText.
- label text: text'.
+ text := caption, value.
+ label text asString = text ifFalse: [ label text: text ]'.
 card compile: 'fitNames
  | fixed available titlePreferred modelPreferred titleWidth modelWidth |
  header width <= 0 ifTrue: [ ^ self ].
@@ -99,7 +96,7 @@ card compile: 'fitNames
   label visibility class = BlVisibility gone class ].
  available := header width - (stateDot width max: 7) - stateDot margin right - title margin right - modelLabel margin right.
  fixed do: [ :label |
-  available := available - label margin right - (LMChatStyle measureLabel: label text size: 11) ceiling ].
+  available := available - label margin right - (LMChatStyle measureLabel: label text asString size: 11) ceiling ].
  available := available floor max: 0.
  titlePreferred := (LMChatStyle measureLabel: sessionId size: 11) ceiling.
  modelPreferred := (LMChatStyle measureLabel: modelText size: 11) ceiling.

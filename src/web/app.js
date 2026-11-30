@@ -1209,6 +1209,18 @@ composer.addEventListener("submit", (event) => {
   if (!sendButton.disabled) submitMessage();
 });
 
+messageInput.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
+  if (event.shiftKey || event.altKey || event.metaKey) return;
+  event.preventDefault();
+  if (!event.ctrlKey) {
+    composer.requestSubmit(sendButton);
+  } else if (!messageInput.readOnly) {
+    messageInput.setRangeText("\n", messageInput.selectionStart, messageInput.selectionEnd, "end");
+    messageInput.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+});
+
 messageInput.addEventListener("input", () => {
   resizeComposer();
   updateComposer();

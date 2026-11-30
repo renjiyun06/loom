@@ -8,15 +8,27 @@
   --accent: #333;
   --active: #f6f6f6;
   --sidebar: #fafafa;
+  --scrollbar-thumb: #929292;
   --inner-width: min(55rem, calc(100vw - 3rem));
   --chat-padding: 1.1rem;
   --chat-padding-start: max(var(--chat-padding), env(safe-area-inset-left));
   --chat-padding-end: max(var(--chat-padding), env(safe-area-inset-right));
   accent-color: var(--accent);
+  scrollbar-color: var(--scrollbar-thumb) transparent;
   font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif;
 }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; }
+@supports not (scrollbar-color: auto) {
+  * { scrollbar-width: auto; }
+  ::-webkit-scrollbar { width: .4375rem; height: .4375rem; }
+  ::-webkit-scrollbar-thumb { border-radius: .5rem; background: var(--scrollbar-thumb); }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+}
+@media (forced-colors: active) {
+  :root { scrollbar-color: auto; }
+  * { scrollbar-width: auto; }
+}
 [hidden] { display: none !important; }
 ::selection { color: var(--ink); background: #dedede; }
 
@@ -216,9 +228,11 @@ input:focus, textarea:focus { outline: none; }
   pointer-events: none;
 }
 .settings-dialog {
+  --settings-field-padding: .75rem;
   width: min(23rem, calc(100% - 1.25rem));
   max-height: calc(100dvh - 1.25rem);
-  padding: .85rem 1rem 1rem;
+  padding: .9rem 1rem 1rem;
+  overflow: auto;
   border: 1px solid var(--line);
   border-radius: .65rem;
   color: var(--ink);
@@ -226,7 +240,7 @@ input:focus, textarea:focus { outline: none; }
   box-shadow: 0 .45rem 1.75rem #29292918;
 }
 .settings-dialog::backdrop { background: #18181830; }
-.settings-dialog form { display: grid; gap: .75rem; }
+.settings-dialog form { display: grid; gap: .9rem; }
 .settings-heading, .settings-actions { display: flex; align-items: center; justify-content: space-between; }
 .settings-heading h2 { margin: 0; font-size: 1.05rem; }
 .settings-heading h2:focus { outline: none; }
@@ -240,18 +254,40 @@ input:focus, textarea:focus { outline: none; }
   padding: 0;
   border: 0;
 }
+.settings-dialog label { color: var(--muted); }
+.settings-select { position: relative; min-width: 0; }
 .settings-dialog select {
-  width: 100%;
-  min-height: 2.25rem;
-  padding: .3rem .45rem;
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  min-block-size: 2.5rem;
+  padding-block: .35rem;
+  padding-inline: var(--settings-field-padding) calc(var(--settings-field-padding) + 1.5rem);
   border: 1px solid var(--line);
-  border-radius: .35rem;
+  border-radius: .45rem;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
+  text-overflow: ellipsis;
+}
+.settings-select svg {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: calc(var(--settings-field-padding) + 1px);
+  width: .75rem;
+  height: .75rem;
+  transform: translateY(-50%);
+  color: var(--muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
 }
 .settings-dialog select:focus { outline: none; border-color: #888; }
-.settings-dialog :is(select, input):disabled { opacity: .6; }
+.settings-dialog :is(select, input):disabled,
+.settings-dialog fieldset:disabled .settings-select svg { opacity: .6; }
 .settings-dialog input[type="checkbox"] {
   appearance: none;
   display: grid;
@@ -277,6 +313,7 @@ input:focus, textarea:focus { outline: none; }
 .settings-note, .settings-error { margin: 0; font-size: .8rem; }
 .settings-note { color: var(--muted); }
 .settings-actions { justify-content: flex-end; }
+.settings-actions .primary { min-height: 2.75rem; padding-inline: .85rem; }
 .message-scroll { overflow: auto; scrollbar-gutter: stable both-edges; overscroll-behavior: contain; overflow-anchor: none; }
 .message-scroll:focus-visible { outline-offset: -3px; }
 .history {
@@ -476,7 +513,7 @@ input:focus, textarea:focus { outline: none; }
   .primary, .quiet { min-height: 2.75rem; }
   .entry input { min-height: 2.75rem; }
   .toolbar-icon { width: 2.4rem; min-height: 2.5rem; }
-  .settings-dialog select { min-height: 2.5rem; font-size: 1rem; }
+  .settings-dialog select { font-size: 1rem; }
   .attachment-label { min-height: 2.25rem; }
   .attachment-remove { min-width: 2rem; }
   .message-scroll { scrollbar-gutter: auto; }

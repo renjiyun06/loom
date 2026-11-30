@@ -136,9 +136,15 @@
         </div>
         <fieldset id="settingsFields" aria-label="模型参数" disabled>
           <label for="settingsModel">模型</label>
-          <select id="settingsModel" required></select>
+          <span class="settings-select">
+            <select id="settingsModel" required></select>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1 4 5 5 5-5"/></svg>
+          </span>
           <label for="settingsEffort">思考强度</label>
-          <select id="settingsEffort" required></select>
+          <span class="settings-select">
+            <select id="settingsEffort" required></select>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m1 4 5 5 5-5"/></svg>
+          </span>
           <label for="settingsFast">Fast 模式</label>
           <input id="settingsFast" type="checkbox" role="switch">
         </fieldset>

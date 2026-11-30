@@ -698,11 +698,47 @@ const answerListItem = /^(?:([-+*])|(\d+)\.)\s+(.*)$/;
 const answerHeading = /^(#{1,6})\s+(.*)$/;
 const answerFence = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
+function diagramTitle(source, previousBlock, nextLine) {
+  const frontmatter = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(source);
+  const code = source.slice(frontmatter?.[0].length ?? 0);
+  const diagramType = /^[ \t]*(sequenceDiagram|flowchart|graph|stateDiagram(?:-v2)?|classDiagram|erDiagram|pie|gantt|journey|mindmap|timeline|xychart(?:-beta)?)\b/im.exec(code)?.[1]?.toLowerCase();
+  const nativeTitle = ["pie", "gantt", "journey", "timeline", "xychart", "xychart-beta"].includes(diagramType)
+    ? /^[ \t]*title[ \t]+(.+)$/im.exec(code)?.[1] : undefined;
+  const title = [
+    /^title[ \t]*:[ \t]*(.+)$/m.exec(frontmatter?.[1] ?? "")?.[1],
+    nativeTitle,
+    /^[ \t]*accTitle[ \t]*:[ \t]*(.+)$/im.exec(code)?.[1],
+  ].map((value) => value?.trim().replace(/^(['"])(.*?)\1$/, "$2").trim()).find(Boolean);
+  if (title) return title;
+
+  const labels = { sequencediagram: "时序图", flowchart: "流程图", graph: "流程图", statediagram: "状态图",
+    "statediagram-v2": "状态图", classdiagram: "类图", erdiagram: "实体关系图", pie: "饼图", gantt: "甘特图",
+    journey: "旅程图", mindmap: "思维导图", timeline: "时间线", xychart: "坐标图", "xychart-beta": "坐标图" };
+  const kind = labels[diagramType] || "图表";
+  const previous = previousBlock?.textContent.trim().replace(/\s+/g, " ") || "";
+  const heading = previousBlock?.matches("h2, h3, h4, h5, h6") ? previous : "";
+  const subject = [...previous.matchAll(/「([^」\n]{2,48})」/g)].at(-1)?.[1];
+  const caption = previousBlock?.localName === "p" && previous.length <= 48 && !/[。！？.!?]/.test(previous)
+    ? previous.replace(/[：:]$/, "") : "";
+  const linkLabel = /\[([^\]\n]{2,48})\]\((?:\/|https?:\/\/)[^)]*\)/.exec(nextLine)?.[1];
+  const participant = [...code.matchAll(/^[ \t]*(?:participant|actor)[ \t]+\S+[ \t]+as[ \t]+([^\n]+)/gim)].at(-1)?.[1];
+  const nodeLabel = /\[\s*"?([^\]"\r\n]{2,48})"?\s*\]/.exec(code)?.[1];
+  const context = (heading || subject || caption || linkLabel || participant || nodeLabel || "").trim();
+  return context ? (context.endsWith(kind) ? context : `${context} · ${kind}`) : kind;
+}
+
+function diagramFileName(title) {
+  const stem = Array.from(title.replace(/\.png$/i, "").replace(/[<>:"/\\|?*\x00-\x1f]/g, "-"))
+    .slice(0, 60).join("").trim().replace(/[. ]+$/, "") || "图表";
+  const reserved = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(stem);
+  return `${reserved ? "_" : ""}${stem}.png`;
+}
+
 function releaseDiagrams(target) {
   for (const image of target.querySelectorAll(".message-diagram")) URL.revokeObjectURL(image.href);
 }
 
-async function renderDiagram(block) {
+async function renderDiagram(block, title) {
   if (!block.isConnected) return;
   let url;
   try {
@@ -715,7 +751,7 @@ async function renderDiagram(block) {
     if (!block.isConnected) return;
     url = URL.createObjectURL(imageBlob);
     const image = element("img");
-    image.alt = "Mermaid 图表";
+    image.alt = title;
     image.src = url;
     await image.decode();
     if (!block.isConnected) return;
@@ -723,9 +759,9 @@ async function renderDiagram(block) {
     link.href = url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.title = "打开图表预览";
+    link.title = title;
     link.append(image);
-    enableImagePreview(link, "Mermaid.png", imageBlob);
+    enableImagePreview(link, title, imageBlob);
     block.replaceWith(link);
     url = undefined;
     if (following) scrollToLatest();
@@ -812,7 +848,10 @@ function renderAnswer(target, text) {
     const fence = answerFence.exec(line);
     if (code) {
       if (fence?.[1].startsWith(code.marker) && !fence[2].trim()) {
-        if (code.language === "mermaid" && code.node.textContent.trim()) diagrams.push(code.node.parentElement);
+        if (code.language === "mermaid" && code.node.textContent.trim()) {
+          const nextLine = lines.slice(index + 1).find((line) => line.trim()) || "";
+          diagrams.push([code.node.parentElement, diagramTitle(code.node.textContent.trim(), code.previousBlock, nextLine)]);
+        }
         code = undefined;
       } else {
         code.node.append(`${line}\n`);
@@ -823,7 +862,8 @@ function renderAnswer(target, text) {
       flushParagraph();
       list = undefined;
       const node = element("code");
-      code = { node, marker: fence[1], language: fence[2].trim().split(/\s+/, 1)[0].toLowerCase() };
+      code = { node, marker: fence[1], language: fence[2].trim().split(/\s+/, 1)[0].toLowerCase(),
+        previousBlock: fragment.lastElementChild };
       const pre = element("pre");
       pre.append(node);
       fragment.append(pre);
@@ -866,7 +906,7 @@ function renderAnswer(target, text) {
   flushParagraph();
   releaseDiagrams(target);
   target.replaceChildren(fragment);
-  for (const block of diagrams) diagramQueue = diagramQueue.then(() => renderDiagram(block));
+  for (const [block, title] of diagrams) diagramQueue = diagramQueue.then(() => renderDiagram(block, title));
 }
 
 function enableImagePreview(link, name, diagramBlob) {
@@ -889,12 +929,14 @@ function showImagePreview(link, name, diagramBlob) {
   diagramZoomControls.hidden = !isDiagram;
   diagramZoomIn.disabled = diagramZoomOut.disabled = diagramFit.disabled = true;
   imagePreviewContent.tabIndex = isDiagram ? 0 : -1;
-  imagePreviewImage.alt = isDiagram ? "Mermaid 图表" : "";
+  imagePreviewImage.alt = isDiagram ? name : "";
   imagePreviewImage.draggable = !isDiagram;
-  setText($("imagePreviewTitle"), isDiagram ? "Mermaid 图表" : name);
+  const title = $("imagePreviewTitle");
+  setText(title, name);
+  title.title = name;
   const download = $("imagePreviewDownload");
   download.href = diagramPreviewUrl || link.href;
-  download.download = name;
+  download.download = isDiagram ? diagramFileName(name) : name;
   imagePreviewImage.hidden = true;
   showError("imagePreviewStatus", "正在加载图片…");
   link.focus({ preventScroll: true });

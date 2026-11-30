@@ -161,15 +161,19 @@ applications class compile: 'webListenerReady
  ^ process notNil and: [ process isTerminated not ]'.
 applications class compile: 'initializeWebTunnel
  | config mutex tunnel |
- config := ExperimentRoot / ''state'' / ''web'' / ''frp'' / ''frpc.toml''.
+ config := ExperimentRoot / ''state'' / ''web'' / ''ssh-relay'' / ''relay.json''.
+ config isFile ifFalse: [ config := ExperimentRoot / ''state'' / ''web'' / ''frp'' / ''frpc.toml'' ].
  mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].
  mutex critical: [
   config isFile ifFalse: [
    self stopWebTunnel.
    ^ self statuses at: ''web-tunnel'' put: (Dictionary new at: ''phase'' put: ''disabled''; yourself) ].
-  tunnel := Smalltalk globals at: #LoomWebTunnel ifAbsentPut: [
-   (self attempt: ''web-tunnel'' during: [ self load: ''web-tunnel.st'' ]) ifFalse: [ ^ self ].
-   (Smalltalk globals at: #LMWebTunnel) new config: config ].
+  tunnel := Smalltalk globals at: #LoomWebTunnel ifAbsent: [ nil ].
+  (tunnel notNil and: [ (tunnel respondsTo: #usesConfig:) and: [ tunnel usesConfig: config ] ]) ifTrue: [ ^ tunnel start ].
+  self stopWebTunnel.
+  (self attempt: ''web-tunnel'' during: [ self load: ''web-tunnel.st'' ]) ifFalse: [ ^ self ].
+  tunnel := (Smalltalk globals at: #LMWebTunnel) new config: config.
+  Smalltalk globals at: #LoomWebTunnel put: tunnel.
   tunnel start ]'.
 applications class compile: 'stopWebTunnel
  | mutex |

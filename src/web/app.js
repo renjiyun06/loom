@@ -109,7 +109,8 @@ function showEntryStatus(value) {
 
 function setPasswordVisible(visible) {
   passwordInput.type = visible ? "text" : "password";
-  setText(passwordToggle, visible ? "隐藏" : "显示");
+  $("showPasswordIcon").toggleAttribute("hidden", visible);
+  $("hidePasswordIcon").toggleAttribute("hidden", !visible);
   passwordToggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
 }
 

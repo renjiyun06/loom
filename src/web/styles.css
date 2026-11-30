@@ -110,14 +110,29 @@ input:focus, textarea:focus { outline: none; }
 .entry input:focus { border-color: #888; }
 .password-field { position: relative; }
 .password-field input { padding-inline-end: 3.75rem; }
+.password-field input::-ms-reveal { display: none; }
 .password-toggle {
   position: absolute;
   inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
   min-width: 3.4rem;
-  padding-inline: .45rem;
+  padding: 0;
+  border: 0;
   border-radius: 0 .5rem .5rem 0;
+  background: transparent;
+  color: var(--muted);
 }
 .password-toggle:focus-visible { outline-offset: -3px; }
+.password-toggle svg {
+  width: 1.125rem;
+  height: 1.125rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .entry .primary { min-height: 2.75rem; border-radius: .5rem; }
 .entry-error { margin: .85rem 0 0; }
 .entry-duration { margin: 0; color: var(--muted); font-size: .78rem; text-align: center; }

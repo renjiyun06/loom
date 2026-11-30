@@ -29,7 +29,7 @@ const imagePreview = $("imagePreview");
 const imagePreviewImage = $("imagePreviewImage");
 const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
   Array.from({ length: 12 }, () => wave.appendChild(document.createElement("span"))));
-const composerHint = $("composerHint");
+const composerStatus = $("composerStatus");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const touchLayout = window.matchMedia("(any-pointer: coarse)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
@@ -840,9 +840,8 @@ function updateComposer() {
   setButtonLabel(toggleRecordingButton, paused ? "继续录音" : "暂停录音");
   $("pauseIcon").toggleAttribute("hidden", paused);
   $("resumeIcon").toggleAttribute("hidden", !paused);
-  const status = offline ? "连接中断，正在重试" : "";
-  composerHint.dataset.state = status ? "status" : "shortcut";
-  setText(composerHint, status || "Enter 发送 · Shift Enter 换行");
+  setText(composerStatus, offline ? "连接中断，正在重试" : "");
+  composerStatus.hidden = !offline;
   $("attachButton").disabled = attachmentsLocked;
   $("fileInput").disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
@@ -1096,15 +1095,6 @@ composer.addEventListener("submit", (event) => {
 messageInput.addEventListener("input", () => {
   resizeComposer();
   updateComposer();
-});
-
-messageInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !mobileLayout.matches) {
-    if (!sendButton.disabled) {
-      event.preventDefault();
-      composer.requestSubmit();
-    }
-  }
 });
 
 $("attachButton").addEventListener("click", () => {

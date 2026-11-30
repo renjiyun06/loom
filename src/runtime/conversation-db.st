@@ -102,6 +102,10 @@ store compile: 'replaceProjectIds: projectIds forMessage: id
 store compile: 'recordsForProject: projectId limit: limit
  limit isInteger ifFalse: [ self error: ''项目历史条数必须是整数'' ].
  limit <= 0 ifTrue: [ ^ #() ].
+ ^ self projectRecordsFor: projectId rowLimit: (limit min: 200)'.
+store compile: 'allRecordsForProject: projectId
+ ^ self projectRecordsFor: projectId rowLimit: -1'.
+store compile: 'projectRecordsFor: projectId rowLimit: rowLimit
  ^ self database: [ :db |
   (db execute: ''SELECT json_object(
    ''''message'''', json(m.data),
@@ -116,7 +120,7 @@ store compile: 'recordsForProject: projectId limit: limit
     JOIN messages m ON m.id=p.message_id WHERE p.project_id=?
     ORDER BY m.sequence DESC LIMIT ?
    ) m LEFT JOIN replies r ON r.id=m.id ORDER BY m.sequence''
-   values: { projectId. limit min: 200 }) collect: [ :row |
+   values: { projectId. rowLimit }) collect: [ :row |
     | turn message |
     turn := STONJSON fromString: row.
     message := turn at: ''message''.

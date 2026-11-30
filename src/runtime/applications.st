@@ -131,6 +131,7 @@ applications class compile: 'install
  self initializeScheduler.
  self attempt: ''github-trending'' during: [ self installGitHubTrending ].
  self attempt: ''zhihu-recommendations'' during: [ self installZhihuRecommendations ].
+ self attempt: ''project-snapshot'' during: [ self load: ''project-snapshot.st'' ].
  ^ self statuses copy'.
 applications class compile: 'initializeWeb
  | config mutex |

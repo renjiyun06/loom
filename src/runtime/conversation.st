@@ -27,6 +27,7 @@ conversation compile: 'storage: action options: options
  action = ''project-ids'' ifTrue: [ ^ store projectIdsForMessage: (options at: ''id'') ].
  action = ''project-records'' ifTrue: [
   ^ store recordsForProject: (options at: ''projectId'') limit: (options at: ''limit'') ].
+ action = ''all-project-records'' ifTrue: [ ^ store allRecordsForProject: (options at: ''projectId'') ].
  action = ''replace-project-ids'' ifTrue: [
   ^ store replaceProjectIds: (options at: ''projectIds'') forMessage: (options at: ''id'') ].
  action = ''pending'' ifTrue: [ ^ store pending ].
@@ -203,9 +204,12 @@ conversation compile: 'records ^ self storage: ''records'''.
 conversation compile: 'projectIdsForMessage: id
  ^ self storage: ''project-ids'' options: (Dictionary new at: ''id'' put: id; yourself)'.
 conversation compile: 'recordsForProject: projectId limit: limit
- | records |
- records := self storage: ''project-records'' options: (Dictionary new
-  at: ''projectId'' put: projectId; at: ''limit'' put: limit; yourself).
+ ^ self addSpeechCorrectionsTo: (self storage: ''project-records'' options: (Dictionary new
+  at: ''projectId'' put: projectId; at: ''limit'' put: limit; yourself))'.
+conversation compile: 'allRecordsForProject: projectId
+ ^ self addSpeechCorrectionsTo: (self storage: ''all-project-records'' options: (Dictionary new
+  at: ''projectId'' put: projectId; yourself))'.
+conversation compile: 'addSpeechCorrectionsTo: records
  (self respondsTo: #speechCorrectionAt:) ifTrue: [
   records do: [ :record |
    (record at: ''audioId'' ifAbsent: [ nil ]) ifNotNil: [

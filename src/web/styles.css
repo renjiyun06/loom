@@ -366,13 +366,19 @@ input:focus, textarea:focus { outline: none; }
 .message-diagram {
   display: block;
   width: fit-content;
-  max-width: 100%;
+  max-width: min(100%, 360px);
   margin-block: .65em;
   border: 1px solid var(--line);
   border-radius: .35rem;
   overflow: hidden;
 }
-.message-diagram img { display: block; max-width: 100%; height: auto; }
+.message-diagram img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 160px;
+}
 .message-table {
   max-inline-size: 100%;
   margin-block: .65em;

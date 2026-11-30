@@ -6,7 +6,6 @@
   --muted: #595959;
   --line: #ddd;
   --accent: #333;
-  --accent-hover: #1a1a1a;
   --active: #f6f6f6;
   --sidebar: #fafafa;
   --inner-width: min(55rem, calc(100vw - 3rem));
@@ -60,10 +59,9 @@ input:focus, textarea:focus { outline: none; }
   font-weight: 650;
 }
 
-.primary:hover:enabled { background: var(--accent-hover); }
 .primary:disabled { background: #e8e8e8; color: var(--muted); }
 .quiet { background: transparent; color: var(--muted); }
-.quiet:hover:enabled, .quiet.selected { background: var(--active); color: var(--accent); }
+.quiet.selected { background: var(--active); color: var(--accent); }
 .quiet:disabled { opacity: .6; }
 .error { color: var(--ink); font-size: .875rem; font-weight: 600; overflow-wrap: anywhere; }
 .wordmark { display: inline-flex; align-items: center; gap: .35rem; font-size: 1.125rem; font-weight: 700; line-height: 1; }
@@ -382,7 +380,6 @@ input:focus, textarea:focus { outline: none; }
   stroke-linejoin: round;
 }
 .send { width: 2.75rem; margin-inline-start: auto; border-radius: .3rem; background: #eee; }
-.send:hover:enabled { background: #e6e6e6; }
 .attachment-list { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .draft-files { padding: .1rem .15rem 0; }
 .attachment-chip {
@@ -406,7 +403,6 @@ input:focus, textarea:focus { outline: none; }
   font-size: .8125rem;
   text-decoration: none;
 }
-a.attachment-label:hover { background: var(--active); text-decoration: underline; }
 .attachment-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachment-icon {
   flex: none;
@@ -465,7 +461,6 @@ a.attachment-label:hover { background: var(--active); text-decoration: underline
 }
 #recordButton, .recording .composer-icon { color: #737373; }
 .recording .composer-icon { width: 32px; min-height: 42px; border-radius: 4px; }
-.recording .composer-icon:hover:enabled { background: #f2f2f2; }
 .recording .composer-icon:active:enabled { background: #ebebeb; }
 .recording .composer-icon:focus-visible { outline: 1px solid #8c8c8c; outline-offset: -1px; }
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }

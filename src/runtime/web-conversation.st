@@ -93,54 +93,6 @@ web class compile: 'stateWithLimit: limit
  ^ page at: ''activities'' put: (Array new: 0);
   at: ''busy'' put: (conversation isProcessing or: [ conversation nextInput notNil ]);
   at: ''latestReplyId'' put: self latestReplyId; yourself'.
-web class compile: 'sessionOverview
- | host pending |
- host := self codexHost.
- pending := host pendingCalls.
- ^ host registry webSessionOverviewRows collect: [ :record | | state |
-  host runningStateFor: record pending: pending.
-  state := record at: ''runState''.
-  (state = ''idle'' and: [ (record at: ''state'') ~= ''bound'' ]) ifTrue: [ state := ''unbound'' ].
-  Dictionary new at: ''id'' put: (record at: ''id''); at: ''state'' put: state;
-   at: ''activity'' put: (self overviewActivityFor: record); yourself ]'.
-web class compile: 'overviewActivityFor: record
- | sequence |
- sequence := record at: ''callSeq''.
- sequence ifNil: [ ^ nil ].
- ^ Dictionary new at: ''seq'' put: sequence;
-  at: ''text'' put: (self overviewActivityTextFor: record); yourself'.
-web class compile: 'overviewActivityTextFor: record
- | phase type status |
- (record at: ''action'') = ''newConversation'' ifTrue: [ ^ ''已切换会话'' ].
- (record at: ''callState'') = ''completed'' ifTrue: [
-  (record at: ''needsRecovery'') = 1 ifTrue: [ ^ ''等待恢复'' ].
-  (record at: ''partialFailure'') = 1 ifTrue: [ ^ ''已交回结果'' ].
-  (record at: ''ok'') = 1 ifTrue: [ ^ ''处理完成'' ].
-  (#(''interrupted'' ''cancelled'') includes: (record at: ''turnStatus'')) ifTrue: [ ^ ''处理已中断'' ].
-  ^ ''处理未完成'' ].
- (record at: ''runState'') = ''idle'' ifTrue: [ ^ ''处理未完成'' ].
- phase := record at: ''phase''.
- type := record at: ''type''.
- status := record at: ''status''.
- type = ''loomActivity'' ifTrue: [
-  ^ phase caseOf: {
-   [ ''turnSilence'' ] -> [ ''等待处理进展'' ].
-   [ ''turnNetworkWait'' ] -> [ status = ''inProgress'' ifTrue: [ ''等待网络恢复'' ] ifFalse: [ ''网络等待已结束'' ] ].
-   [ ''callRecovery'' ] -> [ ''正在恢复任务'' ].
-   [ ''subrequest'' ] -> [ ''等待子会话答复'' ].
-   [ ''answered'' ] -> [ ''已收到子会话答复'' ] }
-   otherwise: [ ''正在处理消息'' ] ].
- ^ type caseOf: {
-  [ ''reasoning'' ] -> [ ''正在思考'' ].
-  [ ''agentMessage'' ] -> [ phase = ''final_answer'' ifTrue: [ ''正在整理回复'' ] ifFalse: [ ''正在更新进度'' ] ].
-  [ ''plan'' ] -> [ ''正在规划'' ].
-  [ ''dynamicToolCall'' ] -> [ ''正在使用工具'' ].
-  [ ''mcpToolCall'' ] -> [ ''正在使用工具'' ].
-  [ ''commandExecution'' ] -> [ ''正在运行命令'' ].
-  [ ''fileChange'' ] -> [ ''正在更新文件'' ].
-  [ ''webSearch'' ] -> [ ''正在检索资料'' ].
-  [ ''contextCompaction'' ] -> [ ''正在整理上下文'' ] }
-  otherwise: [ (record at: ''recovering'') = 1 ifTrue: [ ''正在恢复任务'' ] ifFalse: [ ''正在处理消息'' ] ]'.
 web class compile: 'latestReplyId
  ^ self store database: [ :db |
   (db execute: ''SELECT id FROM replies ORDER BY rowid DESC LIMIT 1'')

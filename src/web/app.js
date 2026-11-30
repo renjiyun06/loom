@@ -77,8 +77,11 @@ let latestSequence;
 let files = [];
 let recording;
 let toolbarStatus;
-let overviewVersion;
-let overviewGeneration = 0;
+let overviewSequence = -1;
+let overviewHydrated = false;
+let overviewRequest;
+let overviewRetryTimer;
+let overviewRetryDelay = 500;
 let toolbarRead;
 let nextToolbarRead = 0;
 let toolbarAction;
@@ -138,17 +141,20 @@ function setPasswordVisible(visible) {
   passwordToggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
 }
 
-async function api(path, { failure, ...options } = {}) {
+async function fetchApi(path, options = {}) {
   if (publicToken) options.headers = { ...options.headers, Authorization: `Bearer ${publicToken}` };
-  let response;
   try {
-    response = await fetch(`/api/${path}`, { credentials: publicSession ? "omit" : "same-origin", cache: "no-store", ...options });
+    return await fetch(`/api/${path}`, { credentials: publicSession ? "omit" : "same-origin", cache: "no-store", ...options });
   } catch (cause) {
     if (options.signal?.aborted) throw cause;
     const error = new Error(cause.message, { cause });
     error.network = true;
     throw error;
   }
+}
+
+async function api(path, { failure, ...options } = {}) {
+  const response = await fetchApi(path, options);
   const data = await response.json().catch(() => null);
   if (!response.ok) {
     const error = new Error(data?.error || failure || "Loom 请求失败，请稍后重试。");
@@ -414,7 +420,7 @@ async function changeConversation(action, values) {
 }
 
 function clearOverview() {
-  overviewVersion = undefined;
+  overviewHydrated = false;
   overviewRows.clear();
   overviewSessions.replaceChildren();
 }
@@ -423,12 +429,12 @@ function setOverviewOpen(open) {
   if (open && (!authenticated || overviewUnavailable.matches)) return;
   if (open === !overviewPanel.hidden) return;
   const focusedInPanel = overviewPanel.contains(document.activeElement);
-  overviewGeneration += 1;
   overviewPanel.hidden = !open;
   if (open) {
     showError("overviewNotice", "正在读取会话…");
-    refreshState();
+    connectOverview();
   } else {
+    disconnectOverview();
     clearOverview();
     if (focusedInPanel && authenticated) messageScroll.focus({ preventScroll: true });
   }
@@ -450,15 +456,16 @@ function addOverviewRow(id) {
   return entry;
 }
 
-function updateOverviewActivity(entry, activity) {
+function updateOverviewActivity(entry, activity, animate) {
   const text = typeof activity?.text === "string" && activity.text ? activity.text : "—";
   const seq = activity?.seq;
   const previous = entry.activity.lastElementChild;
   if (previous?.textContent === text && entry.activitySequence === seq) return;
   entry.activitySequence = seq;
   const next = element("span", "overview-summary", text);
+  for (const animation of entry.activity.getAnimations?.({ subtree: true }) ?? []) animation.cancel();
   entry.activity.replaceChildren(next);
-  if (!previous || reducedMotion.matches || !next.animate) return;
+  if (!animate || !previous || reducedMotion.matches || !next.animate) return;
 
   previous.setAttribute("aria-hidden", "true");
   entry.activity.prepend(previous);
@@ -468,23 +475,145 @@ function updateOverviewActivity(entry, activity) {
   exit.addEventListener("finish", () => previous.remove(), { once: true });
 }
 
-function renderOverview(data) {
-  if (typeof data?.version !== "string" || !Array.isArray(data.sessions)) return;
-  if (data.reset) clearOverview();
-  overviewVersion = data.version;
-  for (const id of data.removed ?? []) {
-    overviewRows.get(id)?.row.remove();
-    overviewRows.delete(id);
+function validOverviewRow(row, sequence) {
+  return typeof row?.id === "string" && row.id.length > 0 && overviewStates.has(row.state) &&
+    (row.activity === null || (typeof row.activity?.text === "string" &&
+      Number.isSafeInteger(row.activity.seq) && row.activity.seq > 0 && row.activity.seq <= sequence));
+}
+
+function renderOverviewRow({ id, state, activity }, animate) {
+  const entry = overviewRows.get(id) ?? addOverviewRow(id);
+  entry.row.dataset.state = state;
+  entry.dot.setAttribute("aria-label", overviewStates.get(state));
+  updateOverviewActivity(entry, activity, animate);
+}
+
+function applyOverviewFrame(frame, firstFrame) {
+  const [type, id, data] = frame;
+  if (!/^(0|[1-9]\d*)$/.test(id)) return false;
+  const sequence = Number(id);
+  if (!Number.isSafeInteger(sequence) || sequence < overviewSequence) return false;
+
+  let payload;
+  try { payload = JSON.parse(data); } catch { return false; }
+  if (firstFrame) {
+    if (type !== "snapshot" || !Array.isArray(payload?.sessions) ||
+        !payload.sessions.every(row => validOverviewRow(row, sequence))) return false;
+    if (!overviewHydrated || sequence > overviewSequence) {
+      clearOverview();
+      for (const row of payload.sessions) renderOverviewRow(row, false);
+      overviewHydrated = true;
+    }
+  } else {
+    if (type !== "session" || sequence <= overviewSequence || !validOverviewRow(payload, sequence) ||
+        (payload.activity && payload.activity.seq !== sequence)) return false;
+    renderOverviewRow(payload, true);
   }
-  for (const sessionState of data.sessions) {
-    const { id, state, activity } = sessionState;
-    if (typeof id !== "string" || !overviewStates.has(state)) continue;
-    const entry = overviewRows.get(id) ?? addOverviewRow(id);
-    entry.row.dataset.state = state;
-    entry.dot.setAttribute("aria-label", overviewStates.get(state));
-    updateOverviewActivity(entry, activity);
-  }
+  overviewSequence = sequence;
   showError("overviewNotice", overviewRows.size ? "" : "暂无会话");
+  return true;
+}
+
+async function* overviewFrames(body, onChunk) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let type = "";
+  let id = "";
+  let data = [];
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (!done) onChunk();
+      buffer += decoder.decode(value, { stream: !done });
+      if (done && buffer.endsWith("\r")) buffer += "\n";
+      // Delay a trailing CR until the next chunk tells us whether it starts CRLF.
+      const lines = buffer.split(/\r\n|\n|\r(?!$)/);
+      buffer = lines.pop();
+      for (const line of lines) {
+        if (line === "") {
+          if (data.length) yield [type, id, data.join("\n")];
+          type = "";
+          id = "";
+          data = [];
+        } else if (!line.startsWith(":")) {
+          const delimiter = line.indexOf(":");
+          const field = delimiter < 0 ? line : line.slice(0, delimiter);
+          const value = delimiter < 0 ? "" : line.slice(delimiter + 1).replace(/^ /, "");
+          if (field === "event") type = value;
+          else if (field === "id") id = value;
+          else if (field === "data") data.push(value);
+        }
+      }
+      if (done) return;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function overviewShouldConnect() {
+  return authenticated && !overviewPanel.hidden && !overviewUnavailable.matches && !document.hidden;
+}
+
+function disconnectOverview() {
+  window.clearTimeout(overviewRetryTimer);
+  overviewRetryTimer = undefined;
+  overviewRequest?.abort();
+  overviewRequest = undefined;
+  overviewRetryDelay = 500;
+}
+
+async function connectOverview() {
+  if (!overviewShouldConnect() || overviewRequest || overviewRetryTimer !== undefined) return;
+  const request = new AbortController();
+  overviewRequest = request;
+  let timeout = window.setTimeout(() => request.abort(), 12000);
+  const resetTimeout = () => {
+    window.clearTimeout(timeout);
+    timeout = window.setTimeout(() => request.abort(), 60000);
+  };
+  try {
+    const response = await fetchApi("overview/events", {
+      headers: { Accept: "text/event-stream" }, signal: request.signal,
+    });
+    if (request !== overviewRequest || request.signal.aborted) return;
+    if (response.status === 401) {
+      leaveChat(signInExpired);
+      return;
+    }
+    if (!response.ok || !response.body || !/^text\/event-stream(?:\s*;|\s*$)/i.test(response.headers.get("content-type"))) {
+      return;
+    }
+    resetTimeout();
+    let receivedSnapshot = false;
+    for await (const frame of overviewFrames(response.body, resetTimeout)) {
+      if (request !== overviewRequest || request.signal.aborted) return;
+      const accepted = applyOverviewFrame(frame, !receivedSnapshot);
+      if (!receivedSnapshot) {
+        if (!accepted && frame[0] === "snapshot") return;
+        if (!accepted) continue;
+        receivedSnapshot = true;
+        overviewRetryDelay = 500;
+      }
+    }
+  } catch {
+    // Reconnect below after transport or stream errors.
+  } finally {
+    window.clearTimeout(timeout);
+    request.abort();
+    if (request === overviewRequest) {
+      overviewRequest = undefined;
+      if (overviewShouldConnect()) {
+        showError("overviewNotice", "会话总览正在重连…");
+        overviewRetryTimer = window.setTimeout(() => {
+          overviewRetryTimer = undefined;
+          connectOverview();
+        }, overviewRetryDelay);
+        overviewRetryDelay = Math.min(overviewRetryDelay * 2, 5000);
+      }
+    }
+  }
 }
 
 overviewUnavailable.addEventListener("change", () => {
@@ -561,6 +690,7 @@ function leaveChat(message = "") {
   clearRecording();
   authenticated = false;
   setOverviewOpen(false);
+  overviewSequence = -1;
   busy = false;
   stateFailures = 0;
   stateRetryNotice = "";
@@ -613,14 +743,8 @@ async function refreshState() {
   const request = new AbortController();
   poll = request;
   const timeout = window.setTimeout(() => request.abort(), 12000);
-  const overviewRead = overviewPanel.hidden || overviewUnavailable.matches ? undefined : overviewGeneration;
-  let statePath = "state";
-  if (overviewRead !== undefined) {
-    statePath += "?overview=1";
-    if (overviewVersion !== undefined) statePath += `&overviewSince=${encodeURIComponent(overviewVersion)}`;
-  }
   try {
-    const state = await readMessagePage(statePath, request.signal);
+    const state = await readMessagePage("state", request.signal);
     const missing = [];
     let before = state.nextBefore;
     // A backgrounded tab may miss more than one page of incoming messages.
@@ -639,10 +763,6 @@ async function refreshState() {
     $("entry").hidden = true;
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
-    if (!overviewPanel.hidden && overviewRead === overviewGeneration) {
-      if (state.overview) renderOverview(state.overview);
-      else if (overviewVersion === undefined) showError("overviewNotice", "会话总览暂时无法读取，正在重试…");
-    }
     observeReplyCompletion(state.latestReplyId);
     latestSequence = state.messages.at(-1)?.sequence;
     updateHistoryButton();
@@ -671,9 +791,7 @@ async function refreshState() {
     window.clearTimeout(timeout);
     if (request === poll) {
       poll = undefined;
-      // Opening the panel can coincide with a chat-only request already in flight.
-      if (!overviewPanel.hidden && !overviewUnavailable.matches && overviewRead !== overviewGeneration && !stateFailures) refreshState();
-      else schedulePoll();
+      schedulePoll();
     }
   }
 }
@@ -1484,12 +1602,18 @@ messageScroll.addEventListener("scroll", () => {
 }, { passive: true });
 new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageScroll);
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden && authenticated) refreshState();
+  if (document.hidden) disconnectOverview();
+  else {
+    if (authenticated) refreshState();
+    connectOverview();
+  }
 });
 window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", clearRecording);
+window.addEventListener("pagehide", disconnectOverview);
+window.addEventListener("pageshow", connectOverview);
 
 const visualViewport = window.visualViewport;
 let viewportFrame = 0;

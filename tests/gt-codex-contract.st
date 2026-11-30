@@ -656,4 +656,38 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
   ((store activitySummariesBefore: nil limit: 300 session: 'Dashboard-window' managedOnly: false) at: 'items') size = 235 ])
   value: 'live activity evicts old summaries from memory while the registry keeps all rows'
 ] value.
+[
+ | store session key call request current queued running progress latest finished nextCall |
+ store := LMNativeSessionRegistry new initializeAt: base / 'web-overview'; yourself.
+ session := store register: 'Overview-order'.
+ key := session at: 'clientKey'.
+ current := [ store database: [ :db |
+  store record: 'SELECT json_object(''seq'',seq,''state'',state,''summary'',summary)
+   FROM loom_web_overview WHERE session_id=?' values: { 'Overview-order' } on: db ] ].
+ call := UUID new asString.
+ request := Dictionary new at: 'id' put: call; at: 'action' put: 'ask'; at: 'clientKey' put: key; yourself.
+ store queueWebOverview: request.
+ queued := current value.
+ store beginCall: request.
+ running := current value.
+ verify value: ((queued at: 'state') = 'queued' and: [ (running at: 'state') = 'running' and: [
+  (running at: 'seq') > (queued at: 'seq') ] ]) value: 'overview sequences advance from queued to running'.
+ store beginCreate: key request: call.
+ store bind: 'overview-thread' key: key request: call.
+ progress := STONJSON fromString: '{"method":"item/started","params":{"item":{"id":"first","type":"reasoning"}}}'.
+ store acceptActivity: progress call: call.
+ store acceptActivity: (STONJSON fromString: '{"method":"item/started","params":{"item":{"id":"second","type":"agentMessage","phase":"final_answer"}}}') call: call.
+ latest := current value.
+ store acceptActivity: progress call: call.
+ verify value: (current value = latest) value: 'an old item start does not replace the latest overview activity'.
+ store completeCall: call result: (Dictionary new at: 'ok' put: true; yourself).
+ finished := current value.
+ verify value: ((finished at: 'state') = 'idle' and: [ (finished at: 'seq') > (latest at: 'seq') ])
+  value: 'completion advances the overview sequence'.
+ nextCall := UUID new asString.
+ store beginCall: (request copy at: 'id' put: nextCall; yourself).
+ latest := current value.
+ store acceptActivity: (STONJSON fromString: '{"method":"item/started","params":{"item":{"id":"late","type":"plan"}}}') call: call.
+ verify value: (current value = latest) value: 'a late event for an older call cannot publish a new overview sequence'.
+] value.
 'GT Codex contract passed'

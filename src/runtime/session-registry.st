@@ -12,7 +12,9 @@ exists := self databaseFile exists.
 (marker exists and: [ exists not ]) ifTrue: [ self error: ''Session registry is missing; refusing to create replacement conversations'' ].
 self database: [ :db |
  db execute: ''PRAGMA journal_mode=WAL''.
- db transaction: [ self upgrade: db create: exists not ].
+ db transaction: [
+  self upgrade: db create: exists not.
+  self seedWebOverviewOn: db running: #() ].
  revision := (db execute: ''SELECT COALESCE(MAX(change_revision),0) FROM loom_activities'') first asInteger.
  id := (db execute: ''SELECT value FROM meta WHERE key=''''installation_id'''''') first.
  db execute: ''SELECT client_key FROM bindings LIMIT 1'' ].
@@ -79,43 +81,114 @@ version < 11 ifTrue: [
  db execute: ''CREATE TABLE IF NOT EXISTS session_messages(
   first_session_id TEXT NOT NULL, second_session_id TEXT NOT NULL, sequence INTEGER NOT NULL, data TEXT NOT NULL,
   PRIMARY KEY(first_session_id,second_session_id,sequence))''.
- db execute: ''PRAGMA user_version=11'' ]'.
-registry compile: 'ensureWebSessionOverviewIndex
- self database: [ :db | self ensureWebSessionOverviewIndexOn: db ]'.
+ db execute: ''PRAGMA user_version=11'' ].
+ self ensureWebOverviewOn: db'.
 registry compile: 'ensureWebSessionOverviewIndexOn: db
  db execute: ''CREATE INDEX IF NOT EXISTS loom_calls_by_client
   ON calls(CAST(json_extract(request_json,''''$.clientKey'''') AS TEXT))'''.
-registry compile: 'webSessionOverviewRows
- ^ self database: [ :db |
-  (db execute: ''SELECT json_object(
-   ''''id'''',s.id,''''clientKey'''',s.client_key,''''state'''',b.state,
-   ''''callSeq'''',c.rowid,''''callState'''',c.state,''''action'''',json_extract(c.request_json,''''$.action''''),
-   ''''recovering'''',json_extract(c.request_json,''''$.originalRequestId'''') IS NOT NULL,
-   ''''ok'''',json_extract(c.result_json,''''$.ok''''),
-   ''''needsRecovery'''',json_extract(c.result_json,''''$.needsRecovery''''),
-   ''''partialFailure'''',json_extract(c.result_json,''''$.partialFailure''''),
-   ''''turnStatus'''',json_extract(c.result_json,''''$.turnStatus''''),
-   ''''type'''',json_extract(a.data,''''$.type''''),
-   ''''phase'''',json_extract(a.data,''''$.phase''''),
-   ''''status'''',json_extract(a.data,''''$.status''''))
-  FROM loom_sessions s
+registry compile: 'ensureWebOverviewOn: db
+ db execute: ''CREATE TABLE IF NOT EXISTS loom_web_overview(
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL UNIQUE,
+  state TEXT NOT NULL, summary TEXT)''.
+ db execute: ''DELETE FROM loom_web_overview
+  WHERE session_id NOT IN (SELECT id FROM loom_sessions)'''.
+registry compile: 'prepareWebOverviewForRunning: requests
+ self database: [ :db | db transaction: [
+  self ensureWebOverviewOn: db.
+  self seedWebOverviewOn: db running: requests ] ]'.
+registry compile: 'writeWebOverview: id state: state summary: summary on: db
+ db execute: ''INSERT OR REPLACE INTO loom_web_overview(session_id,state,summary)
+  SELECT ?,?,? WHERE NOT EXISTS (
+   SELECT 1 FROM loom_web_overview WHERE session_id=? AND state=? AND summary IS ?)''
+  values: { id. state. summary. id. state. summary }'.
+registry compile: 'webOverviewLatestCallFor: key
+ ^ ''SELECT recent.rowid FROM calls recent
+  WHERE CAST(json_extract(recent.request_json,''''$.clientKey'''') AS TEXT)='', key,
+  '' ORDER BY recent.rowid DESC LIMIT 1'''.
+registry compile: 'webOverviewBaseStateFor: bindingState
+ ^ bindingState = ''bound'' ifTrue: [ ''idle'' ] ifFalse: [ ''unbound'' ]'.
+registry compile: 'webOverviewTerminalSummary: result
+ (result at: ''needsRecovery'' ifAbsent: [ false ]) ifTrue: [ ^ ''等待恢复'' ].
+ (result at: ''partialFailure'' ifAbsent: [ false ]) ifTrue: [ ^ ''已交回结果'' ].
+ (result at: ''ok'' ifAbsent: [ false ]) ifTrue: [ ^ ''处理完成'' ].
+ (#(''interrupted'' ''cancelled'') includes: (result at: ''turnStatus'' ifAbsent: [ nil ]))
+  ifTrue: [ ^ ''处理已中断'' ].
+ ^ ''处理未完成'''.
+registry compile: 'seedWebOverviewOn: db running: requests
+ | rows |
+ rows := db execute: ''SELECT json_object(
+  ''''id'''',s.id,''''binding'''',b.state,''''requestId'''',c.request_id,''''callState'''',c.state,
+  ''''action'''',json_extract(c.request_json,''''$.action''''),
+  ''''ok'''',json_extract(c.result_json,''''$.ok''''),
+  ''''needsRecovery'''',json_extract(c.result_json,''''$.needsRecovery''''),
+  ''''partialFailure'''',json_extract(c.result_json,''''$.partialFailure''''),
+  ''''turnStatus'''',json_extract(c.result_json,''''$.turnStatus''''))
+ FROM loom_sessions s JOIN bindings b ON b.client_key=s.client_key
+ LEFT JOIN calls c ON c.rowid=('', (self webOverviewLatestCallFor: ''s.client_key''), '')
+ ORDER BY s.id''.
+ rows do: [ :line |
+  | row state summary |
+  row := STONJSON fromString: line.
+  state := self webOverviewBaseStateFor: (row at: ''binding'').
+  (row at: ''requestId'') ifNotNil: [ :requestId |
+   summary := (row at: ''action'') = ''newConversation''
+    ifTrue: [ ''已切换会话'' ]
+    ifFalse: [ (row at: ''callState'') = ''started''
+     ifTrue: [
+      (requests includes: requestId)
+       ifTrue: [ state := ''running''. ''正在处理消息'' ]
+       ifFalse: [ ''处理未完成'' ] ]
+     ifFalse: [
+      self webOverviewTerminalSummary: (Dictionary new
+       at: ''ok'' put: (row at: ''ok'') = 1;
+       at: ''partialFailure'' put: (row at: ''partialFailure'') = 1;
+       at: ''needsRecovery'' put: (row at: ''needsRecovery'') = 1;
+       at: ''turnStatus'' put: (row at: ''turnStatus''); yourself) ] ] ].
+  self writeWebOverview: (row at: ''id'') state: state summary: summary on: db ]'.
+registry compile: 'webOverviewSessionForCall: id state: callState on: db
+ ^ self record: ''SELECT json_object(''''id'''',s.id,''''binding'''',b.state)
+  FROM calls c JOIN loom_sessions s ON s.client_key=CAST(json_extract(c.request_json,''''$.clientKey'''') AS TEXT)
   JOIN bindings b ON b.client_key=s.client_key
-  LEFT JOIN calls c ON c.rowid=(
-   SELECT recent.rowid FROM calls recent
-   WHERE CAST(json_extract(recent.request_json,''''$.clientKey'''') AS TEXT)=s.client_key
-   ORDER BY recent.rowid DESC LIMIT 1)
-  LEFT JOIN loom_activities a ON a.seq=(
-   SELECT item.seq FROM loom_activities item
-   WHERE c.state=''''started'''' AND item.call_id=c.request_id
-    AND (json_extract(item.data,''''$.type'''') IN
-     (''''reasoning'''',''''agentMessage'''',''''plan'''',''''dynamicToolCall'''',''''mcpToolCall'''',
-      ''''commandExecution'''',''''fileChange'''',''''webSearch'''',''''contextCompaction'''')
-     OR (json_extract(item.data,''''$.type'''')=''''loomActivity''''
-      AND json_extract(item.data,''''$.phase'''') IN
-       (''''turnSilence'''',''''turnNetworkWait'''',''''callRecovery'''',''''subrequest'''',''''answered'''')))
-   ORDER BY item.seq DESC LIMIT 1)
-  ORDER BY s.id=''''main'''' DESC, s.id'')
-   collect: [ :line | STONJSON fromString: line ] ]'.
+  WHERE c.request_id=? AND c.state=? AND c.rowid=('',
+  (self webOverviewLatestCallFor: ''s.client_key''), '')'' values: { id. callState } on: db'.
+registry compile: 'queueWebOverview: request
+ | id key |
+ id := request at: ''id''.
+ key := request at: ''clientKey''.
+ self database: [ :db | db transaction: [
+  (self one: ''SELECT s.id FROM loom_sessions s
+   WHERE s.client_key=? AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.request_id=?)
+   AND NOT EXISTS (SELECT 1 FROM loom_web_overview o WHERE o.session_id=s.id AND o.state=''''running'''')''
+   values: { key. id } on: db) ifNotNil: [ :sessionId |
+    self writeWebOverview: sessionId state: ''queued'' summary: ''等待处理'' on: db ] ] ]'.
+registry compile: 'beginWebOverview: request on: db
+ | summary |
+ summary := (request includesKey: ''originalRequestId'')
+  ifTrue: [ ''正在恢复任务'' ] ifFalse: [ ''正在处理消息'' ].
+ self updateRunningWebOverview: (request at: ''id'') summary: summary on: db'.
+registry compile: 'updateRunningWebOverview: call summary: summary on: db
+ (self webOverviewSessionForCall: call state: ''started'' on: db) ifNotNil: [ :session |
+  self writeWebOverview: (session at: ''id'') state: ''running'' summary: summary on: db ]'.
+registry compile: 'completeWebOverview: id result: result on: db
+ (self webOverviewSessionForCall: id state: ''completed'' on: db) ifNotNil: [ :session |
+  self writeWebOverview: (session at: ''id'')
+   state: (self webOverviewBaseStateFor: (session at: ''binding''))
+   summary: (self webOverviewTerminalSummary: result) on: db ]'.
+registry compile: 'updateWebOverviewFor: row call: call on: db
+ | summary |
+ summary := (row at: ''type'') caseOf: {
+  [ ''reasoning'' ] -> [ ''正在思考'' ].
+  [ ''agentMessage'' ] -> [ (row at: ''phase'' ifAbsent: [ nil ]) = ''final_answer''
+   ifTrue: [ ''正在整理回复'' ] ifFalse: [ ''正在更新进度'' ] ].
+  [ ''plan'' ] -> [ ''正在规划'' ].
+  [ ''dynamicToolCall'' ] -> [ ''正在使用工具'' ].
+  [ ''mcpToolCall'' ] -> [ ''正在使用工具'' ].
+  [ ''commandExecution'' ] -> [ ''正在运行命令'' ].
+  [ ''fileChange'' ] -> [ ''正在更新文件'' ].
+  [ ''webSearch'' ] -> [ ''正在检索资料'' ].
+  [ ''contextCompaction'' ] -> [ ''正在整理上下文'' ] }
+  otherwise: [ nil ].
+ summary ifNotNil: [ self updateRunningWebOverview: call summary: summary on: db ]'.
 registry compile: 'upgradeActivityTracking
  self database: [ :db |
   db transaction: [ self upgrade: db create: false ].
@@ -162,6 +235,8 @@ registry compile: 'initializeDefault: legacy
   self addBinding: ''default'' thread: legacy on: db.
   db execute: ''INSERT INTO meta VALUES (''''default_initialized'''',''''1'''')''.
   db execute: ''INSERT INTO loom_sessions(id,client_key,created_at) VALUES (?,?,?)'' values: {''main''. ''default''. self now}.
+  self writeWebOverview: ''main'' state: (legacy ifNil: [ ''unbound'' ] ifNotNil: [ ''idle'' ])
+   summary: nil on: db.
   self binding: ''default'' on: db ] ] ]'.
 registry compile: 'log: key event: event generation: generation thread: threadId request: requestId on: db
  db execute: ''INSERT INTO events(client_key,event,generation,thread_id,request_id,created_at) VALUES (?,?,?,?,?,?)'' values:
@@ -255,6 +330,7 @@ registry compile: 'register: id
   key := ''loom.'', id.
   self ensureClient: key on: db.
   db execute: ''INSERT INTO loom_sessions(id,client_key,created_at) VALUES (?,?,?)'' values: {id. key. self now}.
+  self writeWebOverview: id state: ''unbound'' summary: nil on: db.
   self session: id on: db ] ] ]'.
 registry compile: 'beginCreate: key request: id
  self database: [ :db | db transaction: [
@@ -295,7 +371,8 @@ registry compile: 'beginCall: request
   db execute: ''INSERT INTO calls VALUES (?,''''started'''',?,NULL)'' values: {request at: ''id''. STONJSON toString: request}.
   request at: ''replacesRequestId'' ifPresent: [ :id | self prepareHandoffFrom: id for: request on: db ].
   request at: ''originalRequestId'' ifPresent: [ :original |
-   self beginRecoveryActivity: original switching: (request includesKey: ''replacesRequestId'') on: db ] ] ]'.
+   self beginRecoveryActivity: original switching: (request includesKey: ''replacesRequestId'') on: db ].
+  self beginWebOverview: request on: db ] ]'.
 registry compile: 'recordHandoffRequest: id turn: turn key: key thread: thread automatic: automatic
  self database: [ :db | db transaction: [
   | request binding row original |
@@ -334,7 +411,8 @@ registry compile: 'prepareHandoffFrom: previous for: request on: db
 registry compile: 'completeCall: id result: result
  self database: [ :db | db transaction: [
  db execute: ''UPDATE calls SET state=''''completed'''',result_json=? WHERE request_id=?'' values: {STONJSON toString: result. id}.
- self finishCallActivity: id result: result on: db ] ]'.
+ self finishCallActivity: id result: result on: db.
+ self completeWebOverview: id result: result on: db ] ]'.
 registry compile: 'reset: request
  | key id |
 key := request at: ''clientKey''.
@@ -350,5 +428,7 @@ id := request at: ''id''.
    at: ''threadId'' put: nil; at: ''generation'' put: generation; at: ''state'' put: ''unbound''; yourself.
   db execute: ''INSERT INTO calls VALUES (?,''''completed'''',?,?)'' values: {id. STONJSON toString: request. STONJSON toString: result}.
   self recordActivity: id title: ''已切换 Codex 会话'' on: db.
+  (self one: ''SELECT id FROM loom_sessions WHERE client_key=?'' values: { key } on: db) ifNotNil: [ :sessionId |
+   self writeWebOverview: sessionId state: ''unbound'' summary: ''已切换会话'' on: db ].
   result ] ] ]'.
 'GT session registry installed'

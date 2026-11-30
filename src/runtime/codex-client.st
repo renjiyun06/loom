@@ -83,7 +83,10 @@ clientClass compile: 'requestReceipt: prompt action: action invocation: invocati
  (LoomIPC / ''codex-requests'' / (id , ''.json'')) exists ifFalse: [
   outgoing := LoomIPC / ''codex-requests'' / (id , ''.tmp'').
   outgoing writeStreamDo: [ :s | s nextPutAll: (STONJSON toString: request) ].
-  outgoing renameTo: id , ''.json'' ].
+  outgoing renameTo: id , ''.json''.
+  action = ''ask'' ifTrue: [
+   (Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ]) ifNotNil: [ :host |
+    [ host registry queueWebOverview: request ] on: Error do: [ :error | nil ] ] ] ].
  responseFile := LoomIPC / ''codex-responses'' / (id , ''.json'').
  [ responseFile exists ] whileFalse: [
   (Delay forMilliseconds: 30) wait ].

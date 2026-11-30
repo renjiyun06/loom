@@ -155,7 +155,8 @@ registry compile: 'recordTurnSilence: current stage: stage seconds: seconds
    at: ''text'' put: (''最后观察到「'', stage, ''」''); at: ''status'' put: ''completed'';
    at: ''turnId'' put: (current at: ''turnId''); at: ''silentSeconds'' put: seconds;
    at: ''lastStage'' put: stage; at: ''at'' put: self now; yourself)
-   call: (current at: ''requestId'') item: ''turn-silence-'', UUID new asString on: db ]'.
+   call: (current at: ''requestId'') item: ''turn-silence-'', UUID new asString on: db.
+  self updateRunningWebOverview: (current at: ''requestId'') summary: ''等待处理进展'' on: db ]'.
 registry compile: 'recordNetworkWait: id during: current title: title status: status
  | call |
  call := current at: ''requestId''.
@@ -165,7 +166,9 @@ registry compile: 'recordNetworkWait: id during: current title: title status: st
   row at: ''phase'' put: ''turnNetworkWait''; at: ''title'' put: title; at: ''status'' put: status;
    at: ''turnId'' put: (current at: ''turnId''); at: ''text'' put: (status = ''inProgress''
     ifTrue: [ ''每 15 秒重试，原 Codex 轮次继续运行'' ] ifFalse: [ ''本次网络等待已结束'' ]).
-  self putActivity: row call: call item: id on: db ]'.
+  self putActivity: row call: call item: id on: db.
+  status = ''inProgress'' ifTrue: [
+   self updateRunningWebOverview: call summary: ''等待网络恢复'' on: db ] ]'.
 registry compile: 'finishActivity: call ok: ok on: db
  ok ifFalse: [
  self interruptActivity: call on: db.
@@ -243,7 +246,7 @@ registry compile: 'recoverActivities
 registry compile: 'acceptActivity: event call: call
  self database: [ :db | self acceptActivity: event call: call at: self now on: db ]'.
 registry compile: 'acceptActivity: event call: call at: at on: db
- | method params id item type row text |
+ | method params id item type row text firstWebReport |
 method := event at: ''method''.
 params := event at: ''params'' ifAbsent: [ ^ self ].
 method = ''turn/completed'' ifTrue: [
@@ -251,9 +254,12 @@ method = ''turn/completed'' ifTrue: [
  ^ self ].
 method = ''item/tool/call'' ifTrue: [
  id := params at: ''callId'' ifAbsent: [ ^ self ].
+ firstWebReport := (self one: ''SELECT 1 FROM loom_activities WHERE call_id=? AND item_id=?''
+  values: { call. id } on: db) isNil.
  row := self entryFor: id call: call type: ''dynamicToolCall'' at: at on: db.
  row at: ''tool'' put: (params at: ''tool''); at: ''arguments'' put: (self masked: (params at: ''arguments'')).
- ^ self putActivity: row call: call item: id on: db ].
+ self putActivity: row call: call item: id on: db.
+ ^ firstWebReport ifTrue: [ self updateWebOverviewFor: row call: call on: db ] ].
 type := method = ''item/agentMessage/delta'' ifTrue: [ ''agentMessage'' ] ifFalse: [
  method = ''item/reasoning/summaryTextDelta'' ifTrue: [ ''reasoning'' ] ].
 type ifNotNil: [
@@ -267,6 +273,9 @@ item := params at: ''item'' ifAbsent: [ ^ self ].
 id := item at: ''id'' ifAbsent: [ ^ self ].
 type := item at: ''type''.
 (self activityTypes includes: type) ifFalse: [ ^ self ].
+firstWebReport := method = ''item/started'' and: [
+ (self one: ''SELECT 1 FROM loom_activities WHERE call_id=? AND item_id=?''
+  values: { call. id } on: db) isNil ].
 row := self entryFor: id call: call type: type at: at on: db.
 row at: ''status'' put: (item at: ''status'' ifAbsent: [ method = ''item/completed'' ifTrue: [ ''completed'' ] ifFalse: [ ''inProgress'' ] ]).
 type = ''agentMessage'' ifTrue: [
@@ -278,7 +287,8 @@ type = ''reasoning'' ifTrue: [ item at: ''summary'' ifPresent: [ :summary |
 type = ''plan'' ifTrue: [ item at: ''text'' ifPresent: [ :plan | row at: ''text'' put: plan ] ].
 #(''tool'' ''server'' ''arguments'' ''command'' ''aggregatedOutput'' ''exitCode'' ''durationMs'' ''success'' ''error'' ''result'' ''contentItems'' ''changes'' ''action'')
  do: [ :key | item at: key ifPresent: [ :value | row at: key put: (self masked: value) ] ].
-self putActivity: row call: call item: id on: db'.
+self putActivity: row call: call item: id on: db.
+firstWebReport ifTrue: [ self updateWebOverviewFor: row call: call on: db ]'.
 registry compile: 'completeToolActivity: id call: call result: result
  self database: [ :db |
  | row |

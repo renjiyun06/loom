@@ -9,6 +9,7 @@ import {promisify} from 'node:util';
 import {paths, root} from '../tools/paths.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
+import {createOverviewStream} from './overview-stream.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
@@ -37,6 +38,7 @@ const nameDigest = name => crypto.createHash('sha256').update(name).digest();
 const assetWindow = 15 * 60 * 1000;
 const assetRoute = /^\/api\/(attachment|audio)\/([A-Za-z0-9_-]{1,96})$/;
 const historyPageSize = 30;
+const overviewFile = path.join(root, 'state', 'sessions', 'sessions.sqlite');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const smalltalkString = value => `'${value.replaceAll("'", "''")}'`;
 const smalltalkJson = value => `(STONJSON fromString: ${smalltalkString(JSON.stringify(value))})`;
@@ -97,8 +99,7 @@ async function reapResult(file) {
 
 // A read-only state poll can outlive its HTTP caller. Keep its mailbox slot
 // occupied until GT has finished, so retries cannot build a second queue.
-export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50, retryInterval = 250,
-  name = 'state-web', code = `LMWebConversation stateWithLimit: ${historyPageSize}`, acceptLate = false} = {}) {
+export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50, retryInterval = 250} = {}) {
   const readyFile = path.join(directory, 'runtime-status.json');
   let slot;
   let reading;
@@ -122,14 +123,14 @@ export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50
   }
 
   async function start(epoch) {
-    const id = `${name}-${epoch}`;
+    const id = `state-web-${epoch}`;
     const inbox = path.join(directory, 'mailbox');
     const command = path.join(inbox, `${id}.st`);
     const result = path.join(directory, 'results', `${id}.json`);
     // The same GT epoch can survive a restart of just the web process.
-    if (await exists(command) || await exists(result)) return {epoch, command, result, expired: true, adopted: true};
+    if (await exists(command) || await exists(result)) return {epoch, command, result, expired: true};
     const pending = path.join(inbox, `${id}-${crypto.randomUUID()}.tmp`);
-    await fs.writeFile(pending, code, {flag: 'wx'});
+    await fs.writeFile(pending, `LMWebConversation stateWithLimit: ${historyPageSize}`, {flag: 'wx'});
     try { await fs.rename(pending, command); }
     catch (error) { await fs.unlink(pending).catch(() => {}); throw error; }
     return {epoch, command, result, expired: false};
@@ -169,8 +170,8 @@ export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50
         if (response !== null) {
           const finished = slot;
           slot = undefined;
-          // Overview can use a late snapshot from this process. Chat requires a fresh poll.
-          if ((finished.expired && (!acceptLate || finished.adopted)) || await currentEpoch() !== finished.epoch) {
+          // A late result releases the slot, but only a fresh poll is current.
+          if (finished.expired || await currentEpoch() !== finished.epoch) {
             nextEpochCheck = 0;
             continue;
           }
@@ -191,9 +192,6 @@ export function createStateMailbox(directory, {timeout = 6000, pollInterval = 50
 
 const liveBridge = {
   state: createStateMailbox(paths.ipc),
-  sessionOverview: createStateMailbox(paths.ipc, {
-    name: 'overview-web', code: 'LMWebConversation sessionOverview', acceptLate: true,
-  }),
   history: before => gt(`LMWebConversation pageWithLimit: ${historyPageSize} before: ${before}`),
   toolbarStatus: () => gt('LMWebConversation toolbarStatus'),
   settings: () => gt('LMWebConversation settings'),
@@ -336,62 +334,8 @@ function respond(response, status, value) {
   response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}).end(JSON.stringify(value));
 }
 
-const overviewStates = new Set(['running', 'queued', 'idle', 'unbound']);
-
-function sameOverviewSession(previous, current) {
-  return previous?.state === current.state && previous.activity?.seq === current.activity?.seq &&
-    previous.activity?.text === current.activity?.text;
-}
-
-function createSessionOverview(read) {
-  const versions = new Map();
-  let latest;
-  let pending;
-  let fetchedAt = 0;
-
-  async function refresh(channel) {
-    const source = await read(channel);
-    if (!Array.isArray(source)) throw new Error('Loom 返回了无效的会话总览');
-    const sessions = new Map();
-    for (const {id, state, activity} of source) {
-      if (typeof id !== 'string' || !id || !overviewStates.has(state) || sessions.has(id) ||
-          (activity != null && (!Number.isSafeInteger(activity.seq) || typeof activity.text !== 'string'))) {
-        throw new Error('Loom 返回了无效的会话总览');
-      }
-      sessions.set(id, {id, state, activity: activity == null ? null : {seq: activity.seq, text: activity.text}});
-    }
-    const previous = latest?.sessions;
-    if (!previous || sessions.size !== previous.size ||
-        [...sessions.values()].some(session => !sameOverviewSession(previous.get(session.id), session))) {
-      const version = crypto.randomBytes(12).toString('base64url');
-      latest = {version, sessions};
-      versions.set(version, sessions);
-      if (versions.size > 16) versions.delete(versions.keys().next().value);
-    }
-    fetchedAt = performance.now();
-  }
-
-  return async (since, channel) => {
-    if (!latest || performance.now() - fetchedAt >= 700) {
-      pending ??= refresh(channel).finally(() => { pending = undefined; });
-      // Finish a shared refresh even when this chat response has to leave first.
-      await Promise.race([pending, delay(700, undefined, {ref: false})]);
-    }
-    if (!latest) return undefined;
-    const {version, sessions} = latest;
-    if (since === version) return undefined;
-    const previous = versions.get(since);
-    if (!previous) return {version, reset: true, sessions: [...sessions.values()]};
-    const changed = [...sessions.values()].filter(session => !sameOverviewSession(previous.get(session.id), session));
-    const removed = [...previous.keys()].filter(id => !sessions.has(id));
-    const update = {version, sessions: changed};
-    if (removed.length) update.removed = removed;
-    return update;
-  };
-}
-
-export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic},
-  bridge = liveBridge) {
+export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic,
+  overviewDatabase = overviewFile}, bridge = liveBridge) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
       typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
@@ -408,8 +352,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const assetSessions = new Map();
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
-  const readOverview = createSessionOverview(channel =>
-    observeSync('overview', channel, undefined, () => bridge.sessionOverview()));
+  const overview = createOverviewStream(overviewDatabase);
   let cachedState;
   let pendingState;
   let fetchedAt = 0;
@@ -424,7 +367,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { /* Recording a problem must never delay or change the response. */ }
     };
     const onClose = () => report('client_closed', null);
-    response?.once('close', onClose);
+    response.once('close', onClose);
     try {
       const value = await read();
       if (performance.now() - started >= 2000) report('slow_reply', 200);
@@ -436,7 +379,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       report(kind, status);
       throw error;
     } finally {
-      response?.off('close', onClose);
+      response.off('close', onClose);
     }
   }
 
@@ -544,9 +487,20 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'POST' && url.pathname === '/api/logout') {
       loginSessions.revoke(session.token, requestOrigin);
+      overview.revoke(session.token, requestOrigin);
       assetSessions.delete(session.assetId);
       if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
+    } else if (method === 'GET' && url.pathname === '/api/overview/events') {
+      if (request.headers['sec-fetch-site'] === 'cross-site' ||
+          (request.headers.origin && request.headers.origin !== requestOrigin)) {
+        throw new WebError(403, '请求来源不匹配。');
+      }
+      try {
+        overview.subscribe(response, session, requestOrigin, () => Boolean(loginSessions.expiry(session.token, requestOrigin)));
+      } catch {
+        throw new WebError(503, '会话总览暂未就绪，请稍后重试。');
+      }
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
         if (!cachedState || Date.now() - fetchedAt > 700) {
@@ -558,11 +512,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         }
         return publicRequest ? withAssetUrls(cachedState, session) : cachedState;
       });
-      if (response.destroyed) return;
-      const overview = url.searchParams.get('overview') === '1'
-        ? await readOverview(url.searchParams.get('overviewSince'), channel).catch(() => undefined)
-        : undefined;
-      if (!response.destroyed) respond(response, 200, overview ? {...state, overview} : state);
+      if (!response.destroyed) respond(response, 200, state);
     } else if (method === 'GET' && url.pathname === '/api/history') {
       const cursor = url.searchParams.get('before');
       const before = Number(cursor);

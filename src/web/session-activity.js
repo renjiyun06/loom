@@ -974,7 +974,10 @@ globalThis.LoomSessionActivity = (() => {
       const request = new AbortController();
       pageRequest = request;
       more.disabled = true;
-      if (recent && !rows.size) notice(message, "正在读取最近的活动…");
+      if (recent && !rows.size) {
+        more.hidden = true;
+        notice(message, "正在读取最近的活动…");
+      }
       const timeout = setTimeout(() => request.abort(), 15000);
       try {
         const page = await api(path, {signal: request.signal});
@@ -992,6 +995,7 @@ globalThis.LoomSessionActivity = (() => {
         if (error.status === 401) {onUnauthorized(); return;}
         notice(message, recent ? "暂时无法读取最近的活动，请重试。" : "暂时无法读取更早的活动，请重试。");
         if (recent) {
+          more.hidden = false;
           text(more, "重新加载最近的活动");
           retryRecent = setTimeout(loadPage, Math.min(1000 * 2 ** Math.min(recentFailures++, 4), 15000));
         }

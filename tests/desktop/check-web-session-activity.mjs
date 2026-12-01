@@ -872,6 +872,19 @@ try {
   const panelSizes = () => shell.evaluate(() =>
     ['chatActivityPanel', 'queuePanel'].map(id => document.getElementById(id).getBoundingClientRect().height));
   const splitValue = () => shell.$eval(separator, node => Number(node.getAttribute('aria-valuenow')));
+  async function queueTopEdge(queueSelector) {
+    const edge = await shell.$eval(queueSelector, (node, selector) => {
+      const box = node.getBoundingClientRect();
+      const activity = document.getElementById('chatActivityPanel').getBoundingClientRect();
+      const handle = document.querySelector(selector);
+      const positions = [.05, .5, .95].map(fraction => box.left + box.width * fraction);
+      return {positions, y: box.top, gap: box.top - activity.bottom,
+        hits: positions.map(x => handle.contains(document.elementFromPoint(x, box.top)))};
+    }, separator);
+    assert.ok(Math.abs(edge.gap) <= 1, 'The queue edge should meet the activity pane without reserving a strip: ' + edge.gap);
+    assert.deepEqual(edge.hits, [true, true, true], 'Both ends and the middle of the queue edge should accept a drag');
+    return edge;
+  }
   async function assertBothExpanded() {
     await shell.waitForSelector(separator, {visible: true});
     await assertRailHeader('#chatActivityToggle', true, '活动记录');
@@ -1072,12 +1085,11 @@ try {
   assert.equal(await splitValue(), 85);
   await shell.keyboard.press('Home');
   assert.equal(await splitValue(), 15);
-  const handle = await shell.$(separator);
-  const box = await handle.boundingBox();
-  const x = box.x + box.width / 2, y = box.y + box.height / 2;
-  await shell.mouse.move(x, y);
+  const desktopEdge = await queueTopEdge('#queueToggle');
+  const x = desktopEdge.positions[0];
+  await shell.mouse.move(x, desktopEdge.y);
   await shell.mouse.down();
-  await shell.mouse.move(x, y + 130, {steps: 6});
+  await shell.mouse.move(x, desktopEdge.y + 130, {steps: 6});
   await shell.mouse.up();
   const dragged = await splitValue();
   assert.ok(dragged > 15 && dragged < 85, 'Dragging must change the ratio');
@@ -1188,8 +1200,8 @@ try {
   assert.equal(await shell.$eval('#queuePanel', panel => panel.innerText.trim()), '');
   assert.deepEqual(await panelSizes(), splitSizes, 'The empty queue should get the same height after reload');
   const reloadedDivider = await shell.$(separator);
-  const dividerBox = await reloadedDivider.boundingBox();
-  const dividerX = dividerBox.x + dividerBox.width / 2, dividerY = dividerBox.y + dividerBox.height / 2;
+  const reloadedEdge = await queueTopEdge('#queueToggle');
+  const dividerX = reloadedEdge.positions[2], dividerY = reloadedEdge.y;
   await shell.mouse.move(dividerX, dividerY);
   await shell.mouse.down();
   await shell.mouse.move(dividerX, dividerY + (splitSizes[0] + splitSizes[1]) * .05, {steps: 4});
@@ -1260,11 +1272,16 @@ try {
       await shell.waitForSelector(row(82), {visible: true});
       assert.deepEqual(await assertActivityView(rowView(82), running), phonePreview);
       await assertSingleLineActivities(shell, longTool);
-      const phoneHandle = await shell.waitForSelector(separator, {visible: true});
+      await shell.waitForSelector(separator, {visible: true});
       await assertRailHeader('#chatActivityToggle', true, '活动记录');
       await assertRailHeader('#queueToggle', true, '调用队列');
-      const handleBox = await phoneHandle.boundingBox();
-      const handleX = handleBox.x + handleBox.width / 2, handleY = handleBox.y + handleBox.height / 2;
+      const phoneEdge = await queueTopEdge('#queuePanel');
+      const handleX = phoneEdge.positions[2], handleY = phoneEdge.y;
+      const firstQueueRow = '#queueCalls > li:first-child details';
+      await shell.tap(firstQueueRow + ' summary');
+      await shell.waitForSelector(firstQueueRow + '[open]');
+      await shell.tap(firstQueueRow + ' summary');
+      await shell.waitForSelector(firstQueueRow + ':not([open])');
       const previousShare = await splitValue();
       const touch = await shell.touchscreen.touchStart(handleX, handleY);
       await touch.move(handleX, handleY - 50);
@@ -1272,7 +1289,16 @@ try {
       const phoneShare = await splitValue();
       assert.ok(phoneShare < previousShare, 'The phone divider should respond to a touch drag');
       const activityTop = await shell.$eval(transcript, node => node.scrollTop);
-      assert.ok(await shell.$eval('#queuePanel', panel => {panel.scrollTop = 60; return panel.scrollTop >= 59;}));
+      const swipe = await shell.$eval('#queuePanel', panel => {
+        panel.scrollTop = 0;
+        const box = panel.getBoundingClientRect();
+        return {x: box.left + box.width / 2, y: box.top + box.height * .8, distance: box.height * .55};
+      });
+      const queueScroll = await shell.touchscreen.touchStart(swipe.x, swipe.y);
+      for (const fraction of [.4, .7, 1]) await queueScroll.move(swipe.x, swipe.y - swipe.distance * fraction);
+      await queueScroll.end();
+      await shell.waitForFunction(() => document.getElementById('queuePanel').scrollTop > 0);
+      assert.equal(await splitValue(), phoneShare, 'Touch-scrolling inside the queue should not resize it');
       assert.equal(await shell.$eval(transcript, node => node.scrollTop), activityTop, 'The two panes scroll independently');
       await assertActivityScrollContained(shell);
       assert.ok(await shell.$eval(chatPanel, panel => {
@@ -1324,8 +1350,8 @@ try {
   await assertBothExpanded();
   await shell.click('#chatActivityToggle');
   await shell.click('#chatActivityToggle');
-  assert.equal(await shell.$eval(chatPanel + ' .activity-more', button => button.disabled), true,
-    'Opening the panel while the initial request is pending must not issue an overlapping page request');
+  assert.ok(await shell.$eval(chatPanel + ' .activity-more', button => button.disabled && !button.getClientRects().length),
+    'The unavailable paging button should take no space while the initial request is pending');
   const revised = {title: '实时工具', state: 'failed', statusLabel: '失败', duration: ''};
   await push(item(150, {revision: 200, title: revised.title, status: 'failed'}), ...range(151, 185).map(seq => item(seq, {revision: seq + 50})));
   initial.resume();
@@ -1389,13 +1415,39 @@ try {
     return {left: box.left, right: box.right};
   }), call, reply);
   assert.ok(edges[0].left > edges[1].left && edges[0].right > edges[1].right, 'Invocation should sit on the right, replies on the left');
+  const liveLayout = await shell.$eval(footer, async (bar, update) => {
+    const heading = bar.querySelector('summary');
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    const hasScrollbar = () => ['auto', 'scroll'].includes(getComputedStyle(bar).overflowY) &&
+      bar.scrollHeight > bar.clientHeight;
+    const initialOverflow = hasScrollbar();
+    activityFeed.send(update);
+    // Inspect the first painted frame as well as the rest of the tool transition.
+    let overflowDuringUpdate = false;
+    const started = performance.now();
+    do {
+      await nextFrame();
+      overflowDuringUpdate ||= hasScrollbar();
+    } while (performance.now() - started < 220);
+    return {initialOverflow, overflowDuringUpdate, border: getComputedStyle(bar).borderTopWidth,
+      title: heading.querySelector('.chat-summary-title').textContent};
+  }, turnItem(274, {revision: 275, title: 'runtime_eval'}));
+  assert.deepEqual(liveLayout, {initialOverflow: false, overflowDuringUpdate: false, border: '0px', title: 'runtime_eval'},
+    'Refreshing the live tool should not flash a scrollbar or draw a divider below the conversation');
   await shell.click(footer + ' summary');
   const logSeqs = selector => shell.$$eval(selector + ' .chat-turn-log [data-seq]', nodes => nodes.map(node => Number(node.dataset.seq)));
   assert.deepEqual(await logSeqs(footer), range(250, 274));
+  assert.ok(await shell.$eval(footer + ' .chat-turn-log', log => {
+    const transcript = document.querySelector('#chatActivityPanel .activity-transcript');
+    const top = transcript.scrollTop;
+    log.scrollTop = 0;
+    log.scrollTop = 24;
+    return log.scrollTop >= 23 && transcript.scrollTop === top;
+  }), 'The expanded log should still scroll independently');
   await shell.evaluate(() => {activityFeed.holdReady = true; activityFeed.disconnect();});
-  await push(turnItem(275, {kind: 'reasoning', title: '思考'}), turnItem(276, {kind: 'tool', title: 'runtime_eval'}));
+  await push(turnItem(275, {revision: 276, kind: 'reasoning', title: '思考'}), turnItem(276, {revision: 277, kind: 'tool', title: 'runtime_eval'}));
   await shell.waitForFunction(() => activityFeed.opens >= 2 && activityFeed.clients.size === 1);
-  assert.deepEqual(await shell.evaluate(() => activityFeed.resumes.at(-1)), ['', '274-274']);
+  assert.deepEqual(await shell.evaluate(() => activityFeed.resumes.at(-1)), ['', '275-274']);
   await shell.evaluate(() => activityFeed.ready());
   await shell.waitForSelector(footer + ' [data-seq="276"]');
   assert.deepEqual(await logSeqs(footer), range(250, 276));

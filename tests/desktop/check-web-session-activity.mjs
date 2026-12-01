@@ -116,6 +116,45 @@ async function assertActivityScrollContained(page) {
     'Only the activity transcript should scroll: ' + JSON.stringify(layout));
 }
 
+async function assertSingleLineActivities(page, longTool) {
+  const layout = await page.$eval('#chatActivityPanel .activity-transcript', (transcript, tool) => {
+    const rows = [...transcript.querySelectorAll('.chat-summary-row')];
+    const overflow = [document.scrollingElement, transcript, ...rows].find(node => node.scrollWidth > node.clientWidth + 1);
+    const badRows = rows.filter(row => {
+      const cells = [row.querySelector('.activity-icon svg'), row.querySelector('.chat-summary-title'),
+        ...row.querySelectorAll('.chat-summary-meta > :not([hidden])')];
+      if (cells.some(cell => !cell) || cells.length < 4) return true;
+      const boxes = cells.map(node => node.getBoundingClientRect());
+      const bounds = row.getBoundingClientRect();
+      const sameLine = Math.max(...boxes.map(box => box.top)) < Math.min(...boxes.map(box => box.bottom));
+      return !sameLine || boxes.some((box, i) => !box.width || !box.height || box.left < bounds.left - 1 ||
+        box.right > bounds.right + 1 || (i && box.left < boxes[i - 1].right - 1));
+    }).map(row => row.dataset.seq);
+    const row = rows.find(node => Number(node.dataset.seq) === tool.seq);
+    const title = row.querySelector('.chat-summary-title');
+    const meta = [...row.querySelectorAll('.chat-summary-meta > *')];
+    // Measure painted text too: a narrow metadata cell might otherwise hide part of its value.
+    const metadataFits = meta.every(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = [...range.getClientRects()];
+      const box = node.getBoundingClientRect();
+      return rects.length === 1 && rects[0].width > 0 && rects[0].left >= box.left - 1 && rects[0].right <= box.right + 1;
+    });
+    return {overflow: overflow?.tagName, badRows, title: title.textContent, ellipsis: getComputedStyle(title).textOverflow,
+      titleClipped: title.scrollWidth > title.clientWidth && getComputedStyle(title).overflowX === 'hidden',
+      metadata: meta.map(node => node.innerText), metadataFits};
+  }, longTool);
+  assert.equal(layout.overflow, undefined, 'Activity rows, transcript and viewport must fit horizontally');
+  assert.deepEqual(layout.badRows, [], 'Every activity should keep its icon, title and metadata together on one line');
+  assert.equal(layout.title, longTool.title);
+  assert.equal(layout.ellipsis, 'ellipsis');
+  assert.ok(layout.titleClipped, 'The long tool name should use the space left by the metadata');
+  assert.match(layout.metadata[0], /\d+:\d{2}/);
+  assert.deepEqual(layout.metadata.slice(1), ['已完成', '1.2 秒']);
+  assert.ok(layout.metadataFits, 'Time, status and duration must remain fully visible');
+}
+
 async function assertCompactRail(page) {
   const headers = await page.evaluate(() => {
     const rail = document.getElementById('chatActivityRail');
@@ -586,9 +625,10 @@ try {
   const activityRequests = [];
   const item = (seq, values = {}) => ({seq, revision: seq, kind: 'tool', title: 'exec_command', status: 'completed',
     at: '2026-12-01T10:30:00Z', durationMs: 123, ...values});
-  const liveItems = Array.from({length: 60}, (_, i) => item(i + 20));
-  liveItems[liveItems.length - 1] = item(79, {title: 'web_search', status: 'running', durationMs: undefined});
-  liveItems.push(item(80, {kind: 'reasoning', title: '思考'}), item(81, {kind: 'compaction', title: '上下文压缩'}),
+  const longTool = item(78, {title: 'mcp__project_materials__search_registered_document_sessions_and_list_recent_activity', durationMs: 1200});
+  const liveItems = Array.from({length: 58}, (_, i) => item(i + 20));
+  liveItems.push(longTool, item(79, {title: 'web_search', status: 'running', durationMs: undefined}),
+    item(80, {kind: 'reasoning', title: '思考'}), item(81, {kind: 'compaction', title: '上下文压缩'}),
     item(82, {title: 'runtime_eval', status: 'running', durationMs: undefined}));
   let signedIn = true;
   let contextResets = 0;
@@ -742,6 +782,7 @@ try {
   await shell.focus('#chatActivityToggle');
   await shell.keyboard.press('Enter');
   await shell.waitForSelector(row(82));
+  await assertSingleLineActivities(shell, longTool);
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
   assert.match(await shell.$eval(row(80), node => node.innerText), /思考/);
   assert.match(await shell.$eval(row(81), node => node.innerText), /上下文压缩/);
@@ -968,10 +1009,17 @@ try {
     await waitSummary(running);
     assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, 0],
       'Phone chat should use only its compact live stream');
+    if (width === 320) {
+      await shell.click('#chatActivityToggle');
+      await shell.waitForSelector(row(82), {visible: true});
+      await assertSingleLineActivities(shell, longTool);
+      await shell.click('#chatActivityToggle');
+    }
     if (width === 390) {
       const before = await chatGeometry();
       await shell.click('#chatActivityToggle');
       await shell.waitForSelector(row(82), {visible: true});
+      await assertSingleLineActivities(shell, longTool);
       const phoneHandle = await shell.waitForSelector(separator, {visible: true});
       await assertRailHeader('#chatActivityToggle', true, '活动记录');
       await assertRailHeader('#queueToggle', true, '调用队列');

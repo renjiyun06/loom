@@ -109,10 +109,14 @@ writeMutex critical: [ child stdin nextPutAll: (STONJSON toString: message), Str
 transport compile: 'rpc: method params: arguments
  ^ self rpc: method params: arguments timeout: 30'.
 transport compile: 'rpc: method params: arguments timeout: seconds
- | id deadline result |
+ | id deadline result steer |
 self turnsLock critical: [ serial := serial + 1. id := serial. pending at: id put: nil ].
 method = ''turn/start'' ifTrue: [
  (self activeForThread: (arguments at: ''threadId'')) at: ''startRpcId'' put: id; at: ''earlyTurnEvents'' put: OrderedCollection new ].
+method = ''turn/steer'' ifTrue: [
+ steer := self activeForThread: (arguments at: ''threadId'').
+ steer ifNotNil: [ self turnsLock critical: [
+  (steer at: ''steerPrompts'' ifAbsentPut: [ Dictionary new ]) at: id put: (arguments at: ''input'') first ] ] ].
 [
  self send: (Dictionary new at: ''id'' put: id; at: ''method'' put: method; at: ''params'' put: arguments; yourself).
  deadline := DateAndTime now + (Duration seconds: seconds).
@@ -123,7 +127,9 @@ method = ''turn/start'' ifTrue: [
  result at: ''error'' ifPresent: [ :error |
   self error: ((error at: ''message'' ifAbsent: [ ''App Server request failed'' ]) asString) ].
  ^ result at: ''result'' ifAbsent: [ nil ]
-] ensure: [ self turnsLock critical: [ pending removeKey: id ifAbsent: [ ] ] ]'.
+] ensure: [ self turnsLock critical: [
+ pending removeKey: id ifAbsent: [ ].
+ steer ifNotNil: [ (steer at: ''steerPrompts'') removeKey: id ifAbsent: [ ] ] ] ]'.
 transport compile: 'readMessages
  | stream bytes offset chunk |
 [
@@ -152,6 +158,13 @@ transport compile: 'receiveRPC: message id: id
    self noteTurnProgress: ''轮次已开始'' at: Time millisecondClockValue during: current.
    events := current removeKey: ''earlyTurnEvents''.
    events do: [ :event | self receive: event ] ] ].
+ (message at: ''result'' ifAbsent: [ nil ]) ifNotNil: [ :response |
+  (response isDictionary and: [ response includesKey: ''turnId'' ]) ifTrue: [
+   self activeCalls do: [ :each | | steer |
+    steer := self turnsLock critical: [
+     (each at: ''steerPrompts'' ifAbsent: [ nil ]) ifNotNil: [ :prompts | prompts removeKey: id ifAbsent: [ nil ] ] ].
+    (steer notNil and: [ (each at: ''turnId'') = (response at: ''turnId'') ]) ifTrue: [
+     registry recordAcceptedSteer: (steer at: ''text'') call: (each at: ''requestId'') ] ] ] ].
  self turnsLock critical: [ (pending includesKey: id) ifTrue: [ pending at: id put: message ] ]'.
 transport compile: 'receive: message
  | id method params current turnId |
@@ -174,8 +187,8 @@ usage ifNotNil: [
 (current notNil and: [ (params at: ''threadId'' ifAbsent: [ nil ]) = (current at: ''threadId'') ]) ifTrue: [
  (turnId isNil or: [ turnId = (current at: ''turnId'') ]) ifTrue: [
   turnId ifNotNil: [ self observeTurnEvent: method params: params during: current ].
+  registry acceptActivity: message call: (current at: ''requestId'').
   (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) ifFalse: [
-   registry acceptActivity: message call: (current at: ''requestId'').
    method = ''item/completed'' ifTrue: [
     | item |
     item := params at: ''item''.
@@ -183,8 +196,7 @@ usage ifNotNil: [
   (method = ''turn/completed'' and: [ turnId notNil ]) ifTrue: [
    current at: ''completed'' ifAbsentPut: [ params at: ''turn'' ].
    (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) ifTrue: [
-    self removeTurn: current.
-    registry acceptActivity: message call: (current at: ''requestId'') ] ] ] ].
+    self removeTurn: current ] ] ] ].
 id ifNotNil: [
  [
   [ self respond: id method: method params: params active: current ]

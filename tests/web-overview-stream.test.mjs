@@ -109,7 +109,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
   assert.equal(crossSite.statusCode, 403);
   crossSite.resume();
 
-  await t.test('chat streams ordered native lifecycle changes with no snapshot, replay or full payload', async () => {
+  await t.test('chat streams ordered changes and resumes each client at its applied cursor', async () => {
     const url = '/api/chat-activity';
     const chatToken = {Authorization: 'Bearer ' + loginSessions.issue(publicOrigin)};
     for (const endpoint of [url, url + '/events']) {
@@ -124,16 +124,24 @@ test('overview uses authenticated snapshots and sends session changes in increas
       assert.equal(rejected.statusCode, 400);
       rejected.resume();
     }
-    db.exec(`CREATE TABLE loom_activities(seq INTEGER PRIMARY KEY, visible INTEGER, data TEXT, change_revision INTEGER);
+    for (const bad of ['2', '3-a','-1-1','99999999999999999999-1']) {
+      const rejected = await request(publicOrigin, {...chatToken,'Last-Event-ID':bad}, url + '/events');
+      assert.equal(rejected.statusCode, 400);
+      rejected.resume();
+    }
+    db.exec(`CREATE TABLE loom_activities(seq INTEGER PRIMARY KEY, visible INTEGER, data TEXT, change_revision INTEGER,
+        call_id TEXT DEFAULT 'turn', item_id TEXT);
+      CREATE TABLE calls(request_id TEXT PRIMARY KEY,state TEXT,request_json TEXT,result_json TEXT);
+      INSERT INTO calls VALUES('turn','started','{"prompt":"Loom called"}',NULL);
       CREATE INDEX loom_activity_revision ON loom_activities(change_revision);
       CREATE TABLE loom_web_activity_owner(client_key TEXT, seq INTEGER, PRIMARY KEY(client_key,seq)) WITHOUT ROWID;`);
-    const insert = db.prepare('INSERT OR REPLACE INTO loom_activities VALUES(?,1,?,?)');
+    const insert = db.prepare('INSERT OR REPLACE INTO loom_activities(seq,visible,data,change_revision,item_id) VALUES(?,1,?,?,?)');
     const owner = db.prepare('INSERT OR IGNORE INTO loom_web_activity_owner VALUES(?,?)');
     const privateText = 'PRIVATE-BODY'.repeat(8000);
     const at = '2026-12-01T09:00:00.000Z';
     function store(seq, revision, item, key = 'default') {
       db.exec('BEGIN');
-      insert.run(seq, JSON.stringify({at, ...item}), revision);
+      insert.run(seq, JSON.stringify({at, ...item}), revision, String(seq));
       owner.run(key, seq);
       db.exec('COMMIT');
     }
@@ -143,14 +151,23 @@ test('overview uses authenticated snapshots and sends session changes in increas
     assert.deepEqual(await first(), {type: 'ready', seq: '1-1', data: {}});
     store(2, 2, item);
     const started = await first();
-    assert.deepEqual(started, {type: 'activity', seq: '2-2', data: {seq: 2, revision: 2, kind: 'tool',
+    assert.deepEqual(started, {type: 'activity', seq: '2-2', data: {seq: 2, revision: 2, turnId: 'turn', turnStatus:'running', prompt: 'Loom called', kind: 'tool',
       title: 'runtime_eval', status: 'running', at}});
     const second = await stream(publicOrigin, {...chatToken, 'Last-Event-ID': '0-0'}, url + '/events');
-    assert.deepEqual(await second(), {type: 'ready', seq: '2-2', data: {}});
+    assert.deepEqual(await second(), {type: 'ready', seq: '0-0', data: {}});
+    const replayedFirst = await second();
+    assert.equal(replayedFirst.seq, '1-1');
+    assert.equal(replayedFirst.data.prompt, 'Loom called');
+    const replayedSecond = await second();
+    assert.deepEqual({...replayedSecond.data, prompt: replayedFirst.data.prompt}, started.data);
+    assert.equal(replayedSecond.seq, started.seq);
     store(2, 3, {...item, arguments: {code: 'changed private body'}});
     store(3, 4, item, 'cedar-client');
     store(4, 5, {type: 'contextCompaction', status: 'completed'});
     for (const next of [first, second]) {
+      const revised = await next();
+      assert.equal(revised.seq, '3-2');
+      assert.ok(!JSON.stringify(revised).includes('changed private body'));
       const compacted = await next();
       assert.equal(compacted.seq, '5-4');
       assert.equal(compacted.data.kind, 'compaction');
@@ -173,10 +190,23 @@ test('overview uses authenticated snapshots and sends session changes in increas
     const page = JSON.parse(limitedBody);
     assert.deepEqual(page.items.map(row => row.seq), [2]);
     assert.equal(page.nextBefore, 2);
+    assert.equal(page.cursor, '6-2');
+    // The page transaction ended before the next activities were written. A
+    // subscriber can cross a batch boundary and socket backpressure without a gap.
+    for (let seq = 5; seq <= 143; seq++) store(seq, seq + 2, {type:'agentMessage',phase:'commentary',
+      text:seq === 5 ? 'x'.repeat(130000) : 'public update', status:'completed'});
+    const resumed = await stream(publicOrigin, chatToken, url + '/events?after=' + page.cursor);
+    assert.deepEqual(await resumed(), {type:'ready',seq:page.cursor,data:{}});
+    await Promise.all([first, second, resumed].map(async next => {
+      for (let seq = 5; seq <= 143; seq++) {
+        const event = await next();
+        assert.equal(event.seq, (seq + 2) + '-' + seq);
+        assert.equal(event.data.seq, seq);
+      }
+    }));
     const logout = await request(publicOrigin, {...chatToken, Origin: publicOrigin}, '/api/logout', 'POST');
     logout.resume();
-    assert.equal(await first(), undefined);
-    assert.equal(await second(), undefined);
+    for (const next of [first, second, resumed]) assert.equal(await next(), undefined);
   });
 
   const [fromLan, fromPublic] = await Promise.all([stream(origin, {Cookie}), stream(publicOrigin, {Authorization})]);

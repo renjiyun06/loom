@@ -1,13 +1,19 @@
 import {createChatActivityReader} from './chat-activity-reader.mjs';
 import {comparePosition, createSqliteEventStream, eventFrame} from './sqlite-event-stream.mjs';
 
+export function parseChatActivityCursor(value) {
+  if (typeof value !== 'string' || !/^(0|[1-9]\d*)-(0|[1-9]\d*)$/.test(value)) return null;
+  const [revision, seq] = value.split('-').map(Number);
+  return Number.isSafeInteger(revision) && Number.isSafeInteger(seq) ? {revision, seq} : null;
+}
+
 function chatFeed(db) {
   const reader = createChatActivityReader(db);
-  const recentlySent = new Map();
   const cursorId = ({revision, seq}) => revision + '-' + seq;
 
-  function initial() {
-    const position = reader.highWater();
+  function initial(resume) {
+    const high = reader.highWater();
+    const position = resume && comparePosition(resume, high) <= 0 ? resume : high;
     return {position, frame: eventFrame('ready', cursorId(position), {})};
   }
 
@@ -19,13 +25,6 @@ function chatFeed(db) {
     let position = cursor;
     for (const row of rows) {
       position = {revision: row.revision, seq: row.seq};
-      // Text deltas can update a stored item many times while its visible
-      // lifecycle stays the same. Send only changes a reader can actually see.
-      const signature = JSON.stringify([row.kind, row.title, row.status, row.at, row.durationMs]);
-      if (recentlySent.get(row.seq) === signature) continue;
-      recentlySent.delete(row.seq);
-      recentlySent.set(row.seq, signature);
-      if (recentlySent.size > 512) recentlySent.delete(recentlySent.keys().next().value);
       events.push({position, frame: eventFrame('activity', cursorId(position), row)});
     }
     const more = rows.length === limit;

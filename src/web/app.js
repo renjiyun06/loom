@@ -110,7 +110,9 @@ const activityClient = {
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
   api, onUnauthorized: activityClient.onUnauthorized,
-  openSummaries: signal => fetchApi("chat-activity/events", {signal, headers: {Accept: "text/event-stream"}}),
+  openSummaries: (signal, cursor) => fetchApi("chat-activity/events", {signal,
+    headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
+  renderReply: (target, value) => renderAnswer(target, value, false),
   toggle: $("chatActivityToggle"),
   label: $("chatActivitySummary"),
   body: $("chatActivityPanel"),
@@ -1064,7 +1066,7 @@ function renderTable(lines, start) {
   return { container, end };
 }
 
-function renderAnswer(target, text) {
+function renderAnswer(target, text, renderDiagrams = true) {
   const fragment = document.createDocumentFragment();
   const diagrams = [];
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
@@ -1083,7 +1085,7 @@ function renderAnswer(target, text) {
     const fence = answerFence.exec(line);
     if (code) {
       if (fence?.[1].startsWith(code.marker) && !fence[2].trim()) {
-        if (code.language === "mermaid" && code.node.textContent.trim()) {
+        if (renderDiagrams && code.language === "mermaid" && code.node.textContent.trim()) {
           const nextLine = lines.slice(index + 1).find((line) => line.trim()) || "";
           diagrams.push([code.node.parentElement, diagramTitle(code.node.textContent.trim(), code.previousBlock, nextLine)]);
         }

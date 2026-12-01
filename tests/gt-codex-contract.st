@@ -692,4 +692,52 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
  store acceptActivity: (STONJSON fromString: '{"method":"item/started","params":{"item":{"id":"late","type":"plan"}}}') call: call.
  verify value: (current value = latest) value: 'a late event for an older call cannot publish a new overview sequence'.
 ] value.
+[ | store transport call current receive read states before releaseReply |
+ store := LMNativeSessionRegistry new initializeAt: base / 'chat-wire-items'; yourself.
+ store initializeDefault: 'wire-thread'.
+ call := UUID new asString.
+ store beginCall: (Dictionary new at: 'id' put: call; at: 'clientKey' put: 'default';
+  at: 'action' put: 'ask'; at: 'prompt' put: 'original input'; yourself).
+ current := Dictionary new at: 'requestId' put: call; at: 'threadId' put: 'wire-thread';
+  at: 'turnId' put: 'wire-turn'; at: 'messages' put: OrderedDictionary new; yourself.
+ transport := LMNativeCodexTransport new.
+ transport instVarNamed: #registry put: store; instVarNamed: #active put: current.
+ receive := [ :method :item | transport receive: (Dictionary new at: 'method' put: method;
+  at: 'params' put: (Dictionary new at: 'threadId' put: 'wire-thread'; at: 'turnId' put: 'wire-turn';
+   at: 'item' put: (STONJSON fromString: item); yourself); yourself) ].
+ read := [ :item | store database: [ :db | store record: 'SELECT json_object(''data'',json(data),''visible'',visible,
+   ''revision'',change_revision,''seq'',seq) FROM loom_activities WHERE call_id=? AND item_id=?'
+   values: {call. item} on: db ] ].
+ receive value: 'item/completed' value: '{"id":"partial","type":"agentMessage","phase":"partial_answer","text":"Partial reply"}'.
+ verify value: ((read value: 'partial') at: 'visible') = 1 value: 'partial assistant replies are visible'.
+ receive value: 'item/started' value: '{"id":"agent","type":"collabAgentToolCall","tool":"spawnAgent","prompt":"private"}'.
+ before := read value: 'agent'.
+ current at: 'steerPrompts' put: (Dictionary new at: 7 put: (Dictionary new at: 'text' put: 'actual steer'; yourself); yourself).
+ transport instVarNamed: #pending put: (Dictionary new at: 7 put: nil; yourself).
+ 2 timesRepeat: [ transport receive: (STONJSON fromString: '{"id":7,"result":{"turnId":"wire-turn"}}') ].
+ verify value: (store database: [ :db | (db execute: 'SELECT json_extract(data,''$.text'') FROM loom_activities
+  WHERE call_id=? AND json_extract(data,''$.phase'')=''callSteer''' values: {call}) asArray = #('actual steer') ])
+  value: 'a confirmed steer carries the exact text sent to the active turn'.
+ current at: 'releasedAfterSilence' put: true.
+ receive value: 'item/completed' value: '{"id":"agent","type":"collabAgentToolCall","status":"completed","tool":"spawnAgent"}'.
+ states := read value: 'agent'.
+ verify value: ((states at: 'seq') = (before at: 'seq') and: [ ((states at: 'data') at: 'status') = 'completed' and: [
+  ((states at: 'data') includesKey: 'prompt') not ] ]) value: 'late tool completions update the same record after early return'.
+ releaseReply := STONJSON fromString: '{"method":"turn/completed","params":{"threadId":"wire-thread","turn":{"id":"wire-turn","status":"completed","items":[{"id":"partial","type":"agentMessage","phase":"partial_answer","text":"Partial reply"},{"id":"snapshot-only","type":"futureTool","result":"private"},{"id":"sleep","type":"sleep","durationMs":3000},{"id":"agent","type":"collabAgentToolCall","status":"completed","tool":"spawnAgent"},{"id":"result","type":"agentMessage","phase":"final_answer","text":"Final reply"}]}}}'.
+ transport receive: releaseReply.
+ states := read value: 'snapshot-only'.
+ verify value: (transport active isNil and: [ (states at: 'seq') < ((read value: 'result') at: 'seq') and: [
+  ((states at: 'data') includesKey: 'result') not ] ]) value: 'terminal-only items retain their identity without copying unknown payloads'.
+ verify value: (((states at: 'data') at: 'beforeSeq') = ((read value: 'agent') at: 'seq') and: [
+   (((read value: 'sleep') at: 'data') at: 'beforeSeq') = ((read value: 'agent') at: 'seq') and: [
+    ((states at: 'data') at: 'snapshotOrder') < (((read value: 'sleep') at: 'data') at: 'snapshotOrder') ] ])
+  value: 'missing items keep their native order before a previously streamed item'.
+ before := store revision.
+ store acceptActivity: releaseReply call: call.
+ verify value: store revision = before value: 'a repeated terminal snapshot preserves all row identities and positions'.
+ before := store revision.
+ store completeCall: call result: (Dictionary new at: 'ok' put: true; at: 'text' put: 'Final reply'; yourself).
+ verify value: (((read value: 'web-call-request') at: 'revision') > before and: [
+  ((read value: 'result') at: 'revision') > before ]) value: 'a receipt wakes readers of both the request and the final reply'.
+] value.
 'GT Codex contract passed'

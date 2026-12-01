@@ -533,6 +533,7 @@ registry compile: 'prepareHandoffFrom: previous for: request on: db
 registry compile: 'completeCall: id result: result
  self database: [ :db | db transaction: [
  db execute: ''UPDATE calls SET state=''''completed'''',result_json=? WHERE request_id=?'' values: {STONJSON toString: result. id}.
+ self revisePublishedActivitiesFor: id on: db.
  self finishCallActivity: id result: result on: db.
  self completeWebOverview: id result: result on: db ] ]'.
 registry compile: 'reset: request

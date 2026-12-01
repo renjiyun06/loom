@@ -16,7 +16,7 @@ export function createSqliteEventStream(database, createFeed, {fallbackMs = 2000
   const clients = new Set();
   const basename = path.basename(database);
   const batchSize = 128;
-  let db, feed, cursor, watcher, queuedRead, fallback, heartbeat;
+  let db, feed, watcher, queuedRead, fallback, heartbeat;
 
   function closeDatabase() {
     db?.close();
@@ -41,7 +41,7 @@ export function createSqliteEventStream(database, createFeed, {fallbackMs = 2000
     clearInterval(fallback);
     clearInterval(heartbeat);
     watcher?.close();
-    queuedRead = watcher = cursor = undefined;
+    queuedRead = watcher = undefined;
     closeDatabase();
   }
 
@@ -52,30 +52,41 @@ export function createSqliteEventStream(database, createFeed, {fallbackMs = 2000
 
   function write(client, data) {
     if (client.expires <= Date.now()) { end(client); return false; }
-    if (client.response.writableNeedDrain) {
-      remove(client);
-      client.response.destroy();
-      return false;
+    if (client.blocked) return false;
+    if (!client.response.write(data)) {
+      client.blocked = true;
+      client.response.once('drain', () => {
+        client.blocked = false;
+        if (clients.has(client)) schedule(0);
+      });
     }
-    client.response.write(data);
     return true;
   }
 
   function refresh() {
     if (!clients.size) return;
-    let batch;
-    try { batch = reader().next(cursor, batchSize); }
-    catch { closeDatabase(); return; }
-    for (const entry of batch.events) {
-      for (const client of clients) {
-        if (comparePosition(entry.position, client.cursor) > 0 && write(client, entry.frame)) {
+    // Equal cursors share one database read. A reconnecting or slow subscriber
+    // replays its own backlog without rewinding clients that are already live.
+    const groups = new Map();
+    for (const client of clients) {
+      if (client.blocked) continue;
+      const key = client.cursor.revision + '-' + client.cursor.seq;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(client);
+    }
+    for (const group of groups.values()) {
+      let batch;
+      try { batch = reader().next(group[0].cursor, batchSize); }
+      catch { closeDatabase(); return; }
+      for (const client of group) {
+        for (const entry of batch.events) {
+          if (!write(client, entry.frame)) break;
           client.cursor = entry.position;
         }
+        if (clients.has(client) && !client.blocked) client.cursor = batch.position;
       }
+      if (batch.more) schedule(0);
     }
-    if (!clients.size) return;
-    cursor = batch.position;
-    if (batch.more) schedule(0);
   }
 
   function schedule(ms = 35) {
@@ -107,19 +118,18 @@ export function createSqliteEventStream(database, createFeed, {fallbackMs = 2000
     schedule(0);
   }
 
-  function subscribe(response, session, origin, authorized) {
+  function subscribe(response, session, origin, authorized, resume) {
     let initial;
-    try { initial = reader().initial(); }
+    try { initial = reader().initial(resume); }
     catch (error) { if (!clients.size) closeDatabase(); throw error; }
     const first = !clients.size;
     const client = {response, token: session.token, expires: session.expires, origin, authorized, cursor: initial.position};
     response.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no'});
     clients.add(client);
     response.once('close', () => remove(client));
-    if (write(client, initial.frame) && first) {
-      cursor = initial.position;
-      start();
-    }
+    if (!write(client, initial.frame)) return;
+    if (first) start();
+    else schedule(0);
   }
 
   function revoke(token, origin) {

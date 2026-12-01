@@ -10,7 +10,7 @@ import {paths, root} from '../tools/paths.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
 import {createOverviewStream} from './overview-stream.mjs';
-import {createChatActivityStream} from './chat-activity-stream.mjs';
+import {createChatActivityStream, parseChatActivityCursor} from './chat-activity-stream.mjs';
 import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
@@ -473,8 +473,16 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && (url.pathname === '/api/overview/events' || url.pathname === '/api/chat-activity/events')) {
       const stream = url.pathname === '/api/overview/events' ? overview : chatActivity;
+      let resume;
+      if (stream === chatActivity) {
+        const rawCursor = request.headers['last-event-id'] ?? url.searchParams.get('after');
+        if (rawCursor != null) {
+          resume = parseChatActivityCursor(rawCursor);
+          if (!resume) throw new WebError(400, '活动游标无效。');
+        }
+      }
       try {
-        stream.subscribe(response, session, requestOrigin, () => Boolean(loginSessions.expiry(session.token, requestOrigin)));
+        stream.subscribe(response, session, requestOrigin, () => Boolean(loginSessions.expiry(session.token, requestOrigin)), resume);
       } catch {
         throw new WebError(503, '活动推送暂未就绪，请稍后重试。');
       }

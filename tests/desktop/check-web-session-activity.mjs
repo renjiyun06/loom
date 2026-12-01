@@ -645,12 +645,23 @@ try {
   // Request interception can return a finite response, but live updates need an open stream.
   await shell.evaluateOnNewDocument(() => {
     const clients = new Set();
-    const frame = (event, data) => new TextEncoder().encode('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    const log = [];
+    const frame = (event, data, id) => new TextEncoder().encode((id ? 'id: ' + id + '\n' : '') + 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    function replay(client, cursor) {
+      client.enqueue(frame('ready', {}, cursor));
+      const [revision, seq] = (cursor || '0-0').split('-').map(Number);
+      for (const item of log) {
+        if (item.revision > revision || (item.revision === revision && item.seq > seq)) {
+          client.enqueue(frame('activity', item, item.revision + '-' + item.seq));
+        }
+      }
+    }
     const feed = window.activityFeed = {clients, opens: 0, overviewOpens: 0, resumes: [], holdReady: false, send(item) {
-      for (const client of clients) client.enqueue(frame('activity', item));
+      log.push(item);
+      if (!this.holdReady) for (const client of clients) client.enqueue(frame('activity', item, item.revision + '-' + item.seq));
     }, ready() {
       this.holdReady = false;
-      for (const client of clients) client.enqueue(frame('ready', {}));
+      for (const client of clients) replay(client, client.cursor);
     }, disconnect() {
       for (const client of clients) client.close();
       clients.clear();
@@ -667,7 +678,8 @@ try {
       return Promise.resolve(new Response(new ReadableStream({start(controller) {
         if (chat) {
           clients.add(controller);
-          if (!feed.holdReady) controller.enqueue(frame('ready', {}));
+          controller.cursor = new Headers(options.headers).get('Last-Event-ID') || url.searchParams.get('after');
+          if (!feed.holdReady) replay(controller, controller.cursor);
         } else controller.enqueue(frame('snapshot', {sessions: [{id: 'other', state: 'idle', recent: []}]}));
         options.signal.addEventListener('abort', () => {if (!chat || clients.delete(controller)) controller.close();}, {once: true});
       }}), {headers: {'Content-Type': 'text/event-stream'}}));
@@ -688,6 +700,7 @@ try {
   const range = (first, last) => Array.from({length: last - first + 1}, (_, i) => first + i);
   const chatSequences = () => shell.$$eval('#chatActivityPanel li[data-seq]', nodes => nodes.map(node => Number(node.dataset.seq)));
   let storedLatest = 44;
+  let turnPage;
   let delayedHistory;
   function pauseHistory(path) {
     const arrival = Promise.withResolvers();
@@ -733,11 +746,12 @@ try {
       const size = Number(searchParams.get('limit') ?? 40);
       const start = Math.max(1, end - size + 1);
       const items = range(start, end).map(seq => item(seq));
+      const page = turnPage ?? {items, context: [], turns: [], cursor: storedLatest + '-' + storedLatest, nextBefore: start > 1 ? start : null};
       if (delayedHistory?.path === pathname + search) {
         delayedHistory.arrived();
         await delayedHistory.wait;
       }
-      return request.respond({contentType: 'application/json', body: JSON.stringify({items, nextBefore: start > 1 ? start : null})});
+      return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
     if (pathname === '/api/messages' && request.method() === 'POST') {
@@ -991,7 +1005,7 @@ try {
   const failedPreview = await assertActivityPreview(planFailed);
   await shell.evaluate(() => {activityFeed.holdReady = true; activityFeed.disconnect();});
   await shell.waitForFunction(() => activityFeed.opens >= 2 && activityFeed.clients.size === 1);
-  assert.deepEqual(await shell.evaluate(() => activityFeed.resumes), [['', null], ['', null]]);
+  assert.deepEqual(await shell.evaluate(() => activityFeed.resumes), [['', '44-44'], ['', '86-83']]);
   assert.deepEqual(await assertActivityPreview(planFailed), failedPreview, 'Disconnection should preserve the latest activity');
   await shell.emulateMediaFeatures([]);
   await shell.click('#chatActivityToggle');
@@ -999,18 +1013,18 @@ try {
   const connectionNotice = chatPanel + ' > [role="status"]';
   assert.match(await shell.$eval(connectionNotice, node => node.checkVisibility() ? node.innerText : ''), /重连/,
     'An expanded panel should report the disconnected stream separately from its rows');
+  await push(item(84, {revision: 87}));
   await shell.evaluate(() => activityFeed.ready());
   await shell.waitForSelector(connectionNotice, {hidden: true});
   assert.deepEqual(await assertActivityView(rowView(83), planFailed), failedPreview);
-  // Sequence 84 was missed while offline. Only a user's history request may read older rows.
-  await push(item(85, {revision: 87, title: 'runtime_eval', durationMs: 1200}));
+  await push(item(85, {revision: 88, title: 'runtime_eval', durationMs: 1200}));
   await shell.waitForSelector(row(85));
   const latest = await assertActivityView(rowView(85), finished);
   assert.deepEqual(activityRequests, expectedReads, 'Receiving, opening, clicking rows and reconnecting must not request extra history or details');
-  assert.equal(await shell.$(row(84)), null, 'Reconnect must not silently backfill the offline gap');
+  assert.equal(await shell.$$eval(row(84), nodes => nodes.length), 1, 'A disconnected activity should be replayed once');
   await shell.click(chatPanel + ' .activity-more');
   await shell.waitForSelector(row(1));
-  assert.deepEqual(await chatSequences(), [...range(1, 83), 85]);
+  assert.deepEqual(await chatSequences(), range(1, 85));
   await shell.waitForSelector(chatPanel + ' .activity-more', {hidden: true});
   expectedReads.push('/api/chat-activity?before=20');
   assert.deepEqual(activityRequests, expectedReads);
@@ -1301,21 +1315,22 @@ try {
       assert.match(sentMessage, /从手机发送/);
     }
   }
-  // Hold the stored snapshot while newer revisions arrive over the independent stream.
+  // Activities written after the snapshot must be replayed from its cursor, even if the response was delayed.
   storedLatest = 150;
   const initial = pauseHistory(initialRead);
   expectedReads.push(initialRead);
   await shell.goto(origin);
-  await Promise.all([initial.requested, shell.waitForFunction(() => activityFeed.clients.size === 1)]);
+  await initial.requested;
   await assertBothExpanded();
   await shell.click('#chatActivityToggle');
   await shell.click('#chatActivityToggle');
   assert.equal(await shell.$eval(chatPanel + ' .activity-more', button => button.disabled), true,
     'Opening the panel while the initial request is pending must not issue an overlapping page request');
   const revised = {title: '实时工具', state: 'failed', statusLabel: '失败', duration: ''};
-  await push(item(150, {revision: 200, title: revised.title, status: 'failed'}), ...range(151, 185).map(seq => item(seq)));
+  await push(item(150, {revision: 200, title: revised.title, status: 'failed'}), ...range(151, 185).map(seq => item(seq, {revision: seq + 50})));
+  initial.resume();
   await shell.waitForSelector(row(185));
-  assert.deepEqual(await chatSequences(), range(150, 185));
+  assert.deepEqual(await chatSequences(), range(126, 185), 'The snapshot and queued events should form one chronological list');
   await assertActivityView(rowView(150), revised);
   const rowTop = seq => shell.$eval(row(seq), node => node.getBoundingClientRect().top);
   async function readRow(seq) {
@@ -1328,12 +1343,6 @@ try {
     assert.ok(position.visible >= 8, 'The reading anchor must actually be visible');
     return position.top;
   }
-  const readingLive = await readRow(158);
-  initial.resume();
-  await shell.waitForSelector(row(126));
-  assert.deepEqual(await chatSequences(), range(126, 185), 'The snapshot and overlapping live events should form one chronological list');
-  await assertActivityView(rowView(150), revised);
-  assert.ok(Math.abs(await rowTop(158) - readingLive) <= 2, 'A late initial page should preserve the live row being read');
   assert.deepEqual(activityRequests, expectedReads);
 
   for (const before of [126, 86]) {
@@ -1352,6 +1361,56 @@ try {
     assert.ok(Math.abs(afterPage - readingOldest) <= 2, `Loading before ${before} moved the oldest row from ${readingOldest} to ${afterPage}`);
   }
   await assertActivityPreviewRevisions(shell);
+  const turnId = 'request-200';
+  const prompt = 'Loom 调用了你。';
+  const commentary = '先核对调用记录。\n再检查工具状态。';
+  const finalText = '已核对。<img data-unsafe-test> 是消息正文。';
+  const turnItem = (seq, values) => item(seq, {turnId, turnStatus: 'running', ...values});
+  turnPage = {
+    items: range(250, 274).map(seq => turnItem(seq, {title: 'exec_command'})),
+    context: [
+      turnItem(200, {kind: 'request', title: '调用消息', text: prompt}),
+      turnItem(201, {kind: 'message', title: '中间回复', phase: 'commentary', text: commentary}),
+    ],
+    turns: [{id: turnId, prompt, status: 'running'}], nextBefore: 250, cursor: '274-274',
+  };
+  await shell.setViewport({width: 1280, height: 760});
+  expectedReads.push(initialRead);
+  await shell.goto(origin);
+  const turn = '.chat-turn[data-turn-id="request-200"]';
+  const call = turn + ' .chat-turn-message[data-side="incoming"]:not([hidden])';
+  const reply = turn + ' .chat-turn-message[data-side="outgoing"]';
+  const footer = chatPanel + ' .chat-turn-live';
+  await shell.waitForSelector(call, {visible: true});
+  assert.equal((await shell.$eval(call, node => node.textContent)).trim(), prompt);
+  assert.equal((await shell.$eval(reply + '[data-phase="commentary"]', node => node.textContent)).trim(), commentary);
+  const edges = await shell.evaluate((first, second) => [first, second].map(selector => {
+    const box = document.querySelector(selector).getBoundingClientRect();
+    return {left: box.left, right: box.right};
+  }), call, reply);
+  assert.ok(edges[0].left > edges[1].left && edges[0].right > edges[1].right, 'Invocation should sit on the right, replies on the left');
+  await shell.click(footer + ' summary');
+  const logSeqs = selector => shell.$$eval(selector + ' .chat-turn-log [data-seq]', nodes => nodes.map(node => Number(node.dataset.seq)));
+  assert.deepEqual(await logSeqs(footer), range(250, 274));
+  await shell.evaluate(() => {activityFeed.holdReady = true; activityFeed.disconnect();});
+  await push(turnItem(275, {kind: 'reasoning', title: '思考'}), turnItem(276, {kind: 'tool', title: 'runtime_eval'}));
+  await shell.waitForFunction(() => activityFeed.opens >= 2 && activityFeed.clients.size === 1);
+  assert.deepEqual(await shell.evaluate(() => activityFeed.resumes.at(-1)), ['', '274-274']);
+  await shell.evaluate(() => activityFeed.ready());
+  await shell.waitForSelector(footer + ' [data-seq="276"]');
+  assert.deepEqual(await logSeqs(footer), range(250, 276));
+  await push(turnItem(277, {kind: 'message', title: '最终回复', phase: 'final_answer', text: finalText, turnStatus: 'completed'}));
+  await shell.waitForSelector(reply + '[data-phase="final_answer"]', {visible: true});
+  assert.equal((await shell.$eval(reply + '[data-phase="final_answer"]', node => node.textContent)).trim(), finalText);
+  assert.equal(await shell.$(turn + ' img[data-unsafe-test]'), null);
+  await shell.waitForSelector(footer + ' summary', {hidden: true});
+  assert.deepEqual(await logSeqs(turn), range(250, 276), 'Completed turns should retain their tool history');
+  // The final snapshot supplies a tool that preceded 251, after later rows already have durable IDs.
+  await push(turnItem(278, {kind: 'tool', title: '查看图片', turnStatus: 'completed', beforeSeq: 251, snapshotOrder: 4}),
+    turnItem(279, {kind: 'tool', title: '子代理活动', turnStatus: 'completed', beforeSeq: 251, snapshotOrder: 3}));
+  await shell.waitForSelector(turn + ' [data-seq="279"]');
+  assert.deepEqual(await logSeqs(turn), [250, 279, 278, ...range(251, 276)]);
+  assert.equal(await shell.$$eval(call, nodes => nodes.length), 1, 'A contextual request and its turn prompt must render only once');
   signedIn = false;
   await shell.goto(origin);
   await shell.waitForSelector('#loginForm', {visible: true});

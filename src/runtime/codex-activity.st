@@ -6,7 +6,8 @@ registry compile: 'activitySource
  LEFT JOIN calls c ON c.request_id=a.call_id
  LEFT JOIN loom_sessions s ON s.client_key='', self activityOwnerClientKey'.
 registry compile: 'activityTypes
- ^ #(''agentMessage'' ''reasoning'' ''contextCompaction'' ''plan'' ''dynamicToolCall'' ''mcpToolCall'' ''commandExecution'' ''fileChange'' ''webSearch'')'.
+ "Types whose existing native detail fields are understood. Additional activity types keep their identity and status."
+ ^ #(''agentMessage'' ''reasoning'' ''contextCompaction'' ''plan'' ''dynamicToolCall'' ''mcpToolCall'' ''commandExecution'' ''fileChange'' ''webSearch'' ''collabAgentToolCall'')'.
 registry compile: 'masked: value
  value isDictionary ifTrue: [
  | copy |
@@ -20,11 +21,12 @@ value isArray ifTrue: [ ^ value collect: [ :entry | self masked: entry ] ].
 registry compile: 'visibleActivity: row
  | type |
 type := row at: ''type''.
- (type = ''loomActivity'' and: [ (row at: ''phase'' ifAbsent: [ nil ]) = ''callRequest'' ]) ifTrue: [ ^ false ].
+ (type = ''loomActivity'' and: [ #(''callRequest'' ''callSteer'') includes: (row at: ''phase'' ifAbsent: [ nil ]) ]) ifTrue: [ ^ false ].
  (type = ''loomActivity'' and: [ row includesKey: ''executionId'' ]) ifTrue: [ ^ false ].
 type = ''agentMessage'' ifTrue: [
  ^ (row at: ''phase'' ifAbsent: [ nil ]) caseOf: {
   [ ''commentary'' ] -> [ true ].
+  [ ''partial_answer'' ] -> [ true ].
   [ ''final_answer'' ] -> [ (row at: ''text'') isNotEmpty ] }
   otherwise: [ false ] ].
 type = ''plan'' ifTrue: [ ^ (row at: ''text'') isNotEmpty ].
@@ -43,6 +45,20 @@ registry compile: 'recordActivity: call title: title on: db
  self putActivity: (Dictionary new at: ''type'' put: ''loomActivity''; at: ''title'' put: title;
  at: ''text'' put: ''''; at: ''status'' put: ''completed''; at: ''at'' put: self now; yourself)
  call: call item: ''summary'' on: db'.
+registry compile: 'recordAcceptedSteer: prompt call: call
+ self database: [ :db |
+  self putActivity: (Dictionary new at: ''type'' put: ''loomActivity''; at: ''phase'' put: ''callSteer'';
+   at: ''text'' put: prompt; at: ''status'' put: ''completed''; at: ''at'' put: self now; yourself)
+   call: call item: ''steer-'', UUID new asString on: db ]'.
+registry compile: 'revisePublishedActivitiesFor: call on: db
+ "Call state and the accepted final text become public together with the receipt. Wake activity readers in that same transaction."
+ | next |
+ next := revision + 1.
+ db execute: ''UPDATE loom_activities SET change_revision=? WHERE call_id=? AND
+  (item_id=''''web-call-request'''' OR (json_extract(data,''''$.type'''')=''''agentMessage'''' AND
+   COALESCE(json_extract(data,''''$.phase''''),''''final_answer'''')=''''final_answer''''))''
+  values: {next. call}.
+ revision := next'.
 registry compile: 'recordBusinessEvent: fields call: callId
  | row |
  row := fields copy at: ''type'' put: ''loomActivity''; at: ''status'' put: ''completed'';
@@ -251,8 +267,9 @@ registry compile: 'acceptActivity: event call: call at: at on: db
 method := event at: ''method''.
 params := event at: ''params'' ifAbsent: [ ^ self ].
 method = ''turn/completed'' ifTrue: [
- ((params at: ''turn'') at: ''status'') = ''completed'' ifFalse: [ self interruptActivity: call on: db ].
- ^ self ].
+ ^ db transaction: [
+  self reconcileTurnItems: (params at: ''turn'') call: call at: at on: db.
+  ((params at: ''turn'') at: ''status'') = ''completed'' ifFalse: [ self interruptActivity: call on: db ] ] ].
 method = ''item/tool/call'' ifTrue: [
  id := params at: ''callId'' ifAbsent: [ ^ self ].
  firstWebReport := (self one: ''SELECT 1 FROM loom_activities WHERE call_id=? AND item_id=?''
@@ -262,8 +279,10 @@ method = ''item/tool/call'' ifTrue: [
  row at: ''tool'' put: (params at: ''tool''); at: ''arguments'' put: (self masked: (params at: ''arguments'')).
  self putActivity: row call: call item: id on: db.
  ^ firstWebReport ifTrue: [ self updateWebOverviewFor: row call: call on: db ] ].
-type := method = ''item/agentMessage/delta'' ifTrue: [ ''agentMessage'' ] ifFalse: [
- method = ''item/reasoning/summaryTextDelta'' ifTrue: [ ''reasoning'' ] ].
+type := method caseOf: {
+ [ ''item/agentMessage/delta'' ] -> [ ''agentMessage'' ].
+ [ ''item/reasoning/summaryTextDelta'' ] -> [ ''reasoning'' ].
+ [ ''item/plan/delta'' ] -> [ ''plan'' ] } otherwise: [ nil ].
 type ifNotNil: [
  id := params at: ''itemId'' ifAbsent: [ ^ self ].
  text := params at: ''delta'' ifAbsent: [ ^ self ].
@@ -274,7 +293,8 @@ type ifNotNil: [
 item := params at: ''item'' ifAbsent: [ ^ self ].
 id := item at: ''id'' ifAbsent: [ ^ self ].
 type := item at: ''type''.
-(self activityTypes includes: type) ifFalse: [ ^ self ].
+"The request is already stored with its call. A hook prompt is injected context, not a user-facing activity."
+(#(''userMessage'' ''hookPrompt'') includes: type) ifTrue: [ ^ self ].
 firstWebReport := method = ''item/started'' and: [
  (self one: ''SELECT 1 FROM loom_activities WHERE call_id=? AND item_id=?''
   values: { call. id } on: db) isNil ].
@@ -287,8 +307,10 @@ type = ''agentMessage'' ifTrue: [
 type = ''reasoning'' ifTrue: [ item at: ''summary'' ifPresent: [ :summary |
  summary ifNotEmpty: [ row at: ''text'' put: (String lf join: summary) ] ] ].
 type = ''plan'' ifTrue: [ item at: ''text'' ifPresent: [ :plan | row at: ''text'' put: plan ] ].
-#(''tool'' ''server'' ''arguments'' ''command'' ''aggregatedOutput'' ''exitCode'' ''success'' ''error'' ''result'' ''contentItems'' ''changes'' ''action'')
- do: [ :key | item at: key ifPresent: [ :value | row at: key put: (self masked: value) ] ].
+(self activityTypes includes: type) ifTrue: [
+ #(''tool'' ''server'' ''arguments'' ''command'' ''aggregatedOutput'' ''exitCode'' ''success'' ''error'' ''result'' ''contentItems'' ''changes'' ''action'')
+  do: [ :key | item at: key ifPresent: [ :value | row at: key put: (self masked: value) ] ] ].
+type = ''functionCallOutput'' ifTrue: [ item at: ''name'' ifPresent: [ :name | row at: ''tool'' put: name ] ].
 (item at: ''durationMs'' ifAbsent: [ nil ]) ifNotNil: [ :ms | row at: ''durationMs'' put: ms ].
 method = ''item/started''
  ifTrue: [ row at: ''startedAt'' ifAbsentPut: [ at ] ]
@@ -297,6 +319,38 @@ self putActivity: row call: call item: id on: db.
 (firstWebReport or: [ method = ''item/completed'' and: [
  type = ''agentMessage'' and: [ (row at: ''phase'' ifAbsent: [ nil ]) = ''commentary'' ] ] ])
  ifTrue: [ self updateWebOverviewFor: row call: call on: db ]'.
+registry compile: 'reconcileTurnItems: turn call: call at: at on: db
+ "Keep stable sequence IDs for pagination. An item first seen in a terminal snapshot also records its position before the next streamed item."
+ | items known anchors next |
+ items := (turn at: ''items'' ifAbsent: [ #() ]) reject: [ :item | #(''hookPrompt'' ''userMessage'') includes: (item at: ''type'') ].
+ items ifEmpty: [ ^ self ].
+ known := Dictionary new.
+ (db execute: ''SELECT json_array(item_id,seq,json_extract(data,''''$.status''''),json_extract(data,''''$.beforeSeq''''),json_extract(data,''''$.snapshotOrder''''))
+   FROM loom_activities WHERE call_id=?'' values: {call}) do: [ :line | | row |
+   row := STONJSON fromString: line. known at: row first put: row ].
+ anchors := Dictionary new.
+ items reverseDo: [ :item | | id row |
+  id := item at: ''id''. row := known at: id ifAbsent: [ nil ].
+  (row notNil and: [ row fourth isNil ])
+   ifTrue: [ next := row second ]
+   ifFalse: [
+    (next isNil and: [ row notNil ]) ifTrue: [ next := row fourth ].
+    next ifNotNil: [ anchors at: id put: next ] ] ].
+ items withIndexDo: [ :item :ordinal | | id row terminal |
+  id := item at: ''id''. row := known at: id ifAbsent: [ nil ].
+  (row isNil or: [ #(''inProgress'' ''pending'' ''进行中'') includes: row third ]) ifTrue: [
+   terminal := item.
+   ((turn at: ''status'') ~= ''completed'' and: [ (item at: ''completedAtMs'' ifAbsent: [ nil ]) isNil and: [
+    (item at: ''status'' ifAbsent: [ nil ]) isNil ] ]) ifTrue: [
+    terminal := item copy at: ''status'' put: ''interrupted''; yourself ].
+   self acceptActivity: (Dictionary new at: ''method'' put: ''item/completed'';
+    at: ''params'' put: (Dictionary new at: ''item'' put: terminal; yourself); yourself)
+    call: call at: at on: db ].
+  anchors at: id ifPresent: [ :anchor |
+   (row isNil or: [ row fourth ~= anchor or: [ row fifth ~= ordinal ] ]) ifTrue: [
+    db execute: ''UPDATE loom_activities SET data=json_set(data,''''$.beforeSeq'''',CAST(? AS INTEGER),''''$.snapshotOrder'''',CAST(? AS INTEGER)),change_revision=?
+     WHERE call_id=? AND item_id=?'' values: {anchor. ordinal. revision + 1. call. id}.
+    revision := revision + 1 ] ] ]'.
 registry compile: 'completeToolActivity: id call: call result: result
  self database: [ :db |
  | row ended |

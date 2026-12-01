@@ -651,10 +651,10 @@ globalThis.LoomSessionActivity = (() => {
     return history;
   }
 
-  const chatStatusIcons = new Map([
+  const chatStatuses = new Map([
     ["running", ["运行中", "M12 3a9 9 0 1 1-9 9"]],
-    ["completed", ["成功", "m4.5 12 5 5 10-11"]],
-    ["failed", ["失败", "m6 6 12 12 M18 6 6 18"]],
+    ["completed", ["成功"]],
+    ["failed", ["失败"]],
     ["interrupted", ["已中断", "M8 5v14 M16 5v14"]],
     ["pending", ["等待中", "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18 M12 7v5l3 2"]],
     ["unknown", ["未知", "M8.5 8a3.5 3.5 0 1 1 6.5 2q-.5 1-2 2-1 .7-1 2.5 M12 18h.01"]],
@@ -670,13 +670,18 @@ globalThis.LoomSessionActivity = (() => {
     text(title, item.title);
     const meta = element("span", "chat-summary-meta");
     const state = element("span", "chat-summary-status");
-    const [name, outline] = chatStatusIcons.get(item.status) || chatStatusIcons.get("unknown");
+    const [name, outline] = chatStatuses.get(item.status) || chatStatuses.get("unknown");
     state.dataset.state = item.status;
-    const alt = element("span", "sr-only");
-    text(alt, name);
-    state.append(alt, outlineIcon(outline));
+    if (outline) {
+      const alt = element("span", "sr-only");
+      text(alt, name);
+      state.append(alt, outlineIcon(outline));
+    } else {
+      text(state, name);
+      if (item.status === "completed") state.classList.add("sr-only");
+    }
     meta.append(state);
-    if (["completed", "failed", "interrupted"].includes(item.status) && Number.isFinite(item.durationMs)) {
+    if (["completed", "interrupted"].includes(item.status) && Number.isFinite(item.durationMs)) {
       const duration = element("span", "chat-summary-duration");
       text(duration, (item.durationMs / 1000) + " 秒");
       meta.append(duration);

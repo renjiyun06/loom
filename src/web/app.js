@@ -232,9 +232,7 @@ function renderToolbar() {
   setText($("toolbarModel"), model);
   const effort = effortLabel(current?.effort);
   setText($("toolbarEffort"), effort);
-  const fast = $("toolbarFast");
-  fast.hidden = typeof current?.fast !== "boolean";
-  if (!fast.hidden) setText(fast, current.fast ? "Fast 开" : "Fast 关");
+  $("toolbarFast").hidden = current?.fast !== true;
   setText($("toolbarContext"), percentLabel(toolbarStatus?.contextPercent));
   const weeklyUsed = toolbarStatus?.weeklyPercent;
   setText($("toolbarWeekly"), percentLabel(Number.isFinite(weeklyUsed) ? 100 - weeklyUsed : null));

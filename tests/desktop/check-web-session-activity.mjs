@@ -31,7 +31,7 @@ async function assertNeutralChrome(page, selector) {
 }
 
 async function assertComposerLayout(page) {
-  const controls = ['toolbarModel', 'toolbarEffort', 'toolbarFast', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
+  const controls = ['toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
   const layout = await page.evaluate(ids => {
     const composer = document.getElementById('composer');
     const inputRect = document.getElementById('messageInput').getBoundingClientRect();
@@ -82,6 +82,32 @@ async function assertUsage(page, expected) {
   assert.doesNotMatch(footer, /[·•]/);
 }
 
+async function assertModelStatus(page, label, fastEnabled) {
+  const status = await page.$eval('.composer-model', group => {
+    const fast = group.querySelector('#toolbarFast');
+    const visible = group.cloneNode(true);
+    visible.querySelectorAll('.sr-only, [hidden]').forEach(node => node.remove());
+    const usage = document.querySelector('.composer-usage');
+    const modelRect = group.getBoundingClientRect();
+    const usageRect = usage.getBoundingClientRect();
+    const stacked = usageRect.top >= modelRect.bottom;
+    const innerGaps = [group, usage].map(node => parseFloat(getComputedStyle(node)[stacked ? 'rowGap' : 'columnGap']));
+    return {
+      text: visible.textContent.trim().replace(/\s+/g, ' '),
+      fastVisible: fast.getClientRects().length > 0,
+      weights: [...group.querySelectorAll('[id]')].map(node => getComputedStyle(node).fontWeight),
+      assistiveLabels: [...group.querySelectorAll('.sr-only')].map(node => node.textContent.trim()),
+      groupGap: stacked ? usageRect.top - modelRect.bottom : usageRect.left - modelRect.right,
+      innerGap: Math.max(...innerGaps),
+    };
+  });
+  assert.equal(status.text, [label, 'Ultra', ...(fastEnabled ? ['Fast'] : [])].join(' '));
+  assert.equal(status.fastVisible, fastEnabled);
+  assert.ok(status.weights.every(weight => weight === '400'), JSON.stringify(status.weights));
+  assert.deepEqual(status.assistiveLabels, ['模型', '思考强度']);
+  assert.ok(status.groupGap > status.innerGap, JSON.stringify(status));
+}
+
 const browser = await puppeteer.launch({executablePath, headless: true, pipe: true});
 try {
   const page = await browser.newPage();
@@ -91,6 +117,9 @@ try {
   const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
   await page.setContent(html);
   await page.addStyleTag({path: path.join(root, 'src/web/styles.css')});
+  await page.$eval('#shell', shell => {shell.hidden = false;});
+  assert.equal(await page.$eval('#toolbarFast', fast => fast.getClientRects().length), 0,
+    'Fast must be absent before the first toolbar response');
   await page.addScriptTag({path: path.join(root, 'src/web/session-activity.js')});
   await page.evaluate(() => {
     document.getElementById('shell').hidden = false;
@@ -211,6 +240,7 @@ try {
       contextResets++;
       return request.respond({contentType: 'application/json', body: JSON.stringify({current, modelLabel: model.label, ...usage})});
     }
+    if (pathname === '/api/settings' && request.method() === 'POST') current.fast = JSON.parse(request.postData()).fast;
     const data = pathname === '/api/state' ? {messages, nextBefore: null, busy: false} :
       pathname === '/api/toolbar' ? {current, modelLabel: model.label, ...usage} :
       pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model]} : undefined;
@@ -249,13 +279,17 @@ try {
   await assertNeutralChrome(shell, '.workspace-nav, .workspace-link, #composer, #openSettings, #newConversation');
   await assertNoTooltips(shell);
   await assertComposerLayout(shell);
-  const fastEnabled = await shell.$eval('#toolbarFast', n => n.innerText);
-  assert.match(fastEnabled, /Fast/i);
+  await assertModelStatus(shell, model.label, true);
   assert.ok(await shell.$('::-p-aria(重置模型上下文[role="button"])'));
   await shell.click('#openSettings');
   await shell.waitForFunction(() => document.querySelector('#settingsDialog').open && document.querySelector('#settingsFast').checked);
   assert.equal(await shell.$eval('#settingsModel', n => n.value), current.model);
-  await shell.click('#closeSettings');
+  await shell.click('#settingsFast');
+  await shell.click('#saveSettings');
+  await shell.waitForFunction(() => !document.querySelector('#settingsDialog').open && document.querySelector('#toolbarFast').hidden);
+  assert.equal(current.fast, false);
+  await assertModelStatus(shell, model.label, false);
+  await assertUsage(shell, ['37%', '82%']);
   await shell.type('#messageInput', '普通草稿');
   await Promise.all([
     shell.waitForResponse(response => new URL(response.url()).pathname === '/api/new-conversation'),
@@ -278,12 +312,12 @@ try {
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
   const desktopOpens = streamOpens;
-  current.fast = false;
-  for (const [width, height, contextPercent, weeklyPercent, expected] of [
-    [320, 640, 0, 100, ['0%', '0%']],
-    [390, 844, null, null, ['—', '—']],
-    [932, 430, 100, 0, ['100%', '100%']],
+  for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
+    [320, 640, true, 0, 100, ['0%', '0%']],
+    [390, 844, false, null, null, ['—', '—']],
+    [932, 430, undefined, 100, 0, ['100%', '100%']],
   ]) {
+    current.fast = fast;
     usage = {contextPercent, weeklyPercent};
     if (width === 390) model.label = 'Fixture Model / Long Display Name';
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
@@ -295,8 +329,7 @@ try {
     [false, true, 0]);
     await assertComposerLayout(shell);
     await assertUsage(shell, expected);
-    const fastDisabled = await shell.$eval('#toolbarFast', n => n.innerText);
-    assert.ok(fastDisabled && fastDisabled !== fastEnabled, 'Fast mode should show its current state');
+    await assertModelStatus(shell, model.label, fast === true);
     await assertNoTooltips(shell);
   }
   assert.equal(streamOpens, desktopOpens);

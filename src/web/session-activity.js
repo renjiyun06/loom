@@ -714,18 +714,23 @@ globalThis.LoomSessionActivity = (() => {
     transcript.append(more, message, timeline);
     body.append(connectionNotice, transcript, live);
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-    let presented, current;
+    let presented, presentedSeq, current;
 
     function summary(roll = false) {
-      const latest = timeline.lastElementChild?.firstElementChild;
+      const lastRow = timeline.lastElementChild;
+      const seq = lastRow?.dataset.seq;
+      const latest = lastRow?.firstElementChild;
       const value = latest || connection || (ready ? "等待新活动" : "正在连接…");
       notice(connectionNotice, body.hidden ? "" : connection);
       if (presented !== value) {
         const old = current;
-        current = element("span", "chat-activity-current");
-        current.append(latest ? latest.cloneNode(true) : value);
-        label.replaceChildren(current);
-        if (body.hidden && roll && old && !reducedMotion.matches) {
+        const sameActivity = seq !== undefined && seq === presentedSeq;
+        if (!sameActivity) {
+          current = element("span", "chat-activity-current");
+          label.replaceChildren(current);
+        }
+        current.replaceChildren(latest ? latest.cloneNode(true) : value);
+        if (body.hidden && roll && !sameActivity && seq !== undefined && presentedSeq !== undefined && !reducedMotion.matches) {
           old.className = "chat-activity-outgoing";
           old.setAttribute("aria-hidden", "true");
           label.append(old);
@@ -735,6 +740,7 @@ globalThis.LoomSessionActivity = (() => {
           current.animate([{transform: "translateY(100%)", opacity: 0}, {transform: "translateY(0)", opacity: 1}], transition);
         }
         presented = value;
+        presentedSeq = seq;
       }
       toggle.setAttribute("aria-expanded", String(!body.hidden));
       if (body.hidden) toggle.removeAttribute("aria-label");
@@ -897,7 +903,9 @@ globalThis.LoomSessionActivity = (() => {
       more.hidden = false;
       notice(message, "");
       connection = "";
-      collapse();
+      body.hidden = false;
+      live.hidden = true;
+      summary();
     }
     return {show, hide, reset};
   }

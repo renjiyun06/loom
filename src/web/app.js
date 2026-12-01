@@ -128,8 +128,14 @@ function bindChatRailSeparator(separator) {
   const queuePanel = $("queuePanel");
   const min = Number(separator.getAttribute("aria-valuemin"));
   const max = Number(separator.getAttribute("aria-valuemax"));
+  const preferenceKey = "loom-chat-activity-share";
   let share = Number(separator.getAttribute("aria-valuenow"));
   let drag;
+  try {
+    const saved = window.localStorage.getItem(preferenceKey);
+    const percent = Number(saved);
+    if (/^\d+$/.test(saved) && percent >= min && percent <= max) share = percent;
+  } catch {}
 
   function setShare(percent) {
     share = Math.max(min, Math.min(max, Math.round(percent)));
@@ -137,11 +143,19 @@ function bindChatRailSeparator(separator) {
     separator.setAttribute("aria-valuenow", String(share));
     separator.setAttribute("aria-valuetext", `活动 ${share}%，队列 ${100 - share}%`);
   }
+  function saveShare() {
+    try { window.localStorage.setItem(preferenceKey, String(share)); } catch {}
+  }
+  function finishDrag() {
+    if (!drag) return;
+    drag = undefined;
+    saveShare();
+  }
   function syncSeparator() {
     separator.hidden = chatRail.hidden || activity.hidden || queue.hidden || queuePanel.hidden;
     if (separator.hidden && drag && separator.hasPointerCapture(drag.id)) {
       separator.releasePointerCapture(drag.id);
-      drag = undefined;
+      finishDrag();
     }
   }
   const observer = new MutationObserver(syncSeparator);
@@ -165,12 +179,13 @@ function bindChatRailSeparator(separator) {
     if (drag?.id !== event.pointerId) return;
     setShare(drag.share + (event.clientY - drag.y) / drag.total * 100);
   });
-  separator.addEventListener("lostpointercapture", () => { drag = undefined; });
+  separator.addEventListener("lostpointercapture", finishDrag);
   separator.addEventListener("keydown", event => {
     const next = {ArrowUp: share - 5, ArrowDown: share + 5, Home: min, End: max}[event.key];
     if (typeof next !== "number") return;
     event.preventDefault();
     setShare(next);
+    saveShare();
   });
 }
 

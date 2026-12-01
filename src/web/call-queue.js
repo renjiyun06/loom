@@ -25,11 +25,9 @@ globalThis.LoomCallQueue = {
     function clear() {
       snapshot = undefined;
       signature = undefined;
-      root.hidden = true;
       headlines.replaceChildren();
       count.hidden = true;
-      toggle.setAttribute("aria-expanded", "false");
-      panel.hidden = true;
+      if (calls.contains(document.activeElement)) toggle.focus({preventScroll: true});
       calls.replaceChildren();
     }
 
@@ -78,7 +76,6 @@ globalThis.LoomCallQueue = {
         clear();
       } else {
         snapshot = {current, waiting};
-        root.hidden = false;
         const labels = [];
         if (current) labels.push(field("当前", current));
         if (waiting.length) labels.push(field("队首", waiting[0]));
@@ -117,11 +114,10 @@ globalThis.LoomCallQueue = {
     }
 
     toggle.addEventListener("click", () => {
-      if (!snapshot) return;
       panel.hidden = !panel.hidden;
       toggle.setAttribute("aria-expanded", String(!panel.hidden));
       if (!panel.hidden) {
-        renderPanel();
+        if (snapshot) renderPanel();
         read();
       }
     });
@@ -145,12 +141,16 @@ globalThis.LoomCallQueue = {
       show() {
         if (watching) return;
         watching = true;
+        root.hidden = false;
         read();
       },
       hide,
       reset() {
         hide();
         clear();
+        root.hidden = true;
+        panel.hidden = false;
+        toggle.setAttribute("aria-expanded", "true");
       },
       refresh() {
         if (request) refreshAfterRead = true;

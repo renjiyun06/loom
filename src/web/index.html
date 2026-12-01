@@ -64,7 +64,7 @@
           <img class="app-logo" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动与调用队列" hidden>
-          <button class="chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="false" aria-controls="chatActivityPanel">
+          <button class="chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
             <span class="rail-panel-title">活动记录</span>
             <span class="rail-panel-preview">
               <span class="sr-only">展开活动记录，</span>
@@ -72,10 +72,10 @@
             </span>
             <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
           </button>
-          <div class="chat-activity-panel" id="chatActivityPanel" hidden></div>
+          <div class="chat-activity-panel" id="chatActivityPanel"></div>
           <div class="chat-rail-separator" id="chatRailSeparator" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整活动与队列高度" aria-controls="chatActivityPanel queuePanel" aria-valuemin="15" aria-valuemax="85" aria-valuenow="60" hidden></div>
           <section class="call-queue" id="callQueue" aria-label="主会话调用队列" hidden>
-            <button type="button" class="queue-toggle" id="queueToggle" aria-expanded="false" aria-controls="queuePanel">
+            <button type="button" class="queue-toggle" id="queueToggle" aria-expanded="true" aria-controls="queuePanel">
               <span class="rail-panel-title">调用队列</span>
               <span class="rail-panel-preview">
                 <span class="sr-only">调用队列 </span>
@@ -84,7 +84,7 @@
               </span>
               <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
             </button>
-            <div class="queue-panel" id="queuePanel" tabindex="0" role="region" aria-label="队列详情" hidden>
+            <div class="queue-panel" id="queuePanel" tabindex="0" role="region" aria-label="队列详情">
               <ol class="queue-list" id="queueCalls" aria-label="调用顺序"></ol>
             </div>
           </section>

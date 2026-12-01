@@ -18,6 +18,41 @@ async function assertNoTooltips(page) {
   assert.deepEqual(tips, [], 'Unexpected hover tips');
 }
 
+async function assertActivityPreviewRevisions(page) {
+  await page.click('#chatActivityToggle');
+  const preview = '#chatActivitySummary .chat-activity-current';
+  const rolls = await page.evaluateHandle(() => {
+    const counter = {count: 0};
+    counter.observer = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) if (node.classList?.contains('chat-activity-outgoing')) counter.count++;
+      }
+    });
+    counter.observer.observe(document.getElementById('chatActivitySummary'), {childList: true});
+    return counter;
+  });
+  for (const [seq, kind, title] of [[1000, 'reasoning', '思考'], [1001, 'tool', 'runtime_eval']]) {
+    const start = {seq, revision: seq, kind, title, status: 'running'};
+    const before = await rolls.evaluate(counter => counter.count);
+    await page.evaluate(item => activityFeed.send(item), start);
+    await page.waitForFunction((selector, title) => {
+      const node = document.querySelector(selector);
+      return node.querySelector('.chat-summary-title')?.textContent === title && !!node.querySelector('[data-state="running"]');
+    }, {}, preview, title);
+    assert.equal(await rolls.evaluate(counter => counter.count), before + 1, 'A distinct live activity should roll in once');
+    const current = await page.$(preview);
+    await page.evaluate(item => activityFeed.send(item), {...start, revision: seq + 1, status: 'completed', durationMs: 123});
+    await page.waitForFunction(selector =>
+      document.querySelector(selector + ' .chat-summary-duration')?.textContent === '0.123 秒', {}, preview);
+    assert.ok(await current.evaluate(node => node.isConnected && node.classList.contains('chat-activity-current')),
+      'The running preview should show its own completion in place');
+    assert.equal(await rolls.evaluate(counter => counter.count), before + 1, 'A revision must not start a second roll');
+    await current.dispose();
+  }
+  await rolls.evaluate(counter => counter.observer.disconnect());
+  await rolls.dispose();
+}
+
 async function assertNeutralChrome(page, selector) {
   const colors = await page.$$eval(selector, nodes => [...new Set(nodes.flatMap(node => {
     const style = getComputedStyle(node);
@@ -163,6 +198,30 @@ async function assertCompactRail(page) {
   });
   assert.ok(headers.inside && Math.abs(headers.gap) <= 3, 'Place both compact headers together at the top: ' + JSON.stringify(headers));
   assert.deepEqual(headers.expanded, ['false', 'false']);
+}
+
+async function assertPhoneMessagesReachable(page) {
+  const history = '#messageScroll';
+  const target = await page.$eval(history, scroll => {
+    const viewport = scroll.getBoundingClientRect();
+    const panelsEnd = Math.max(...['chatActivityPanel', 'queuePanel'].map(id =>
+      document.getElementById(id).getBoundingClientRect().bottom));
+    const available = viewport.bottom - Math.max(viewport.top, panelsEnd);
+    for (const message of scroll.querySelectorAll('.message-body')) {
+      const rect = message.getBoundingClientRect();
+      const top = Math.max(rect.top, panelsEnd, viewport.top);
+      const bottom = Math.min(rect.bottom, viewport.bottom);
+      if (bottom - top < 8) continue;
+      const x = (rect.left + rect.right) / 2, y = (top + bottom) / 2;
+      if (message.contains(document.elementFromPoint(x, y))) return {x, y, available, scrollTop: scroll.scrollTop};
+    }
+    return {available};
+  });
+  assert.ok(target.available >= 32 && Number.isFinite(target.x),
+    'Opening both phone panes should leave message text readable and reachable: ' + JSON.stringify(target));
+  await page.mouse.move(target.x, target.y);
+  await page.mouse.wheel({deltaY: target.scrollTop > 32 ? -64 : 64});
+  await page.waitForFunction(previous => Math.abs(document.getElementById('messageScroll').scrollTop - previous) > 8, {}, target.scrollTop);
 }
 
 async function assertUsage(page, expected) {
@@ -766,6 +825,16 @@ try {
   const row = seq => chatPanel + ' [data-seq="' + seq + '"]';
   const rowView = seq => row(seq) + ' .chat-summary-row';
   const chatPreview = '#chatActivityToggle .chat-activity-current .chat-summary-row';
+  const separator = '#chatRailSeparator';
+  const panelSizes = () => shell.evaluate(() =>
+    ['chatActivityPanel', 'queuePanel'].map(id => document.getElementById(id).getBoundingClientRect().height));
+  const splitValue = () => shell.$eval(separator, node => Number(node.getAttribute('aria-valuenow')));
+  async function assertBothExpanded() {
+    await shell.waitForSelector(separator, {visible: true});
+    await assertRailHeader('#chatActivityToggle', true, '活动记录');
+    await assertRailHeader('#queueToggle', true, '调用队列');
+    assert.ok((await panelSizes()).every(height => height > 0), 'Both panes should have room for their content');
+  }
   async function assertActivityView(selector, expected) {
     await shell.waitForFunction((selector, expected) => {
       const node = document.querySelector(selector);
@@ -824,7 +893,9 @@ try {
     return view;
   }
   await shell.waitForFunction(() => activityFeed.clients.size === 1);
-  await shell.click('#chatActivityToggle');
+  await assertBothExpanded();
+  assert.equal(await splitValue(), 60, 'A fresh browser starts with the default split');
+  await shell.click('#queueToggle');
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
   assert.equal(await shell.$(chatPanel + ' [data-seq]'), null, 'A new live stream may start empty');
   assert.deepEqual(activityRequests, [], 'Opening an empty panel must not automatically request past events');
@@ -929,12 +1000,6 @@ try {
   const waitQueueTitle = label => shell.waitForFunction(text =>
     document.querySelector('#queueToggle').getClientRects().length > 0 &&
     document.querySelector('#queueHeadlines').innerText.includes(text), {}, label);
-  const waitQueueHidden = () => shell.waitForFunction(() => document.querySelector('#callQueue').hidden &&
-    document.querySelector('#queueToggle').getClientRects().length === 0);
-  const separator = '#chatRailSeparator';
-  const panelSizes = () => shell.evaluate(() =>
-    ['chatActivityPanel', 'queuePanel'].map(id => document.getElementById(id).getBoundingClientRect().height));
-  const splitValue = () => shell.$eval(separator, node => Number(node.getAttribute('aria-valuenow')));
   await waitQueueTitle('拟定邮件回复');
   await assertCompactRail(shell);
   await assertRailHeader('#queueToggle', false, '当前', a.title, '队首', b.title, '等待 1 项');
@@ -1027,19 +1092,27 @@ try {
   await shell.click('#chatActivityToggle');
   await shell.waitForSelector(separator, {visible: true});
   const chatBeforeIdle = await chatGeometry();
+  const panesBeforeIdle = await panelSizes();
   queue = {...blankQueue, next: input, suspended: c, pendingInputs: [input]};
-  await waitQueueHidden();
-  await shell.waitForSelector(separator, {hidden: true});
-  assert.equal(await shell.$eval(chatPanel, node => node.hidden), false);
+  await waitQueueRows([]);
+  await assertBothExpanded();
+  assert.equal(await shell.$eval('#queuePanel', panel => panel.innerText.trim()), '', 'An idle queue should reserve a blank pane');
+  assert.deepEqual(await panelSizes(), panesBeforeIdle, 'The divider must stay in place when the queue empties');
   assert.deepEqual(await chatGeometry(), chatBeforeIdle, 'An idle queue should not resize desktop chat');
+  await shell.click('#queueToggle');
+  await shell.waitForSelector(separator, {hidden: true});
+  await assertRailHeader('#chatActivityToggle', true, '活动记录');
   queue = {...blankQueue, current: b};
   await waitQueueTitle(b.title);
   assert.equal(await shell.$eval('#queueToggle', n => n.disabled), false);
   assert.equal(await shell.$eval('#queueToggle', n => n.getAttribute('aria-expanded')), 'false');
   await shell.click('#chatActivityToggle');
 
+  const unavailable = shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.status() === 503);
   queue = null;
-  await waitQueueHidden();
+  await unavailable;
+  await shell.waitForFunction(stale => !document.getElementById('queueHeadlines').textContent.includes(stale), {}, b.title);
+  await assertCompactRail(shell);
   assert.equal(await shell.$eval('#queuePanel', n => n.hidden), true);
   queue = blankQueue;
   await shell.click('#navActivity');
@@ -1047,9 +1120,11 @@ try {
   assert.equal(await shell.$eval('#navActivity', n => n.getAttribute('aria-current')), 'page');
   await shell.waitForSelector('.activity-card[data-session="other"]');
   assert.equal(await shell.$eval('#chatActivityRail', node => node.getClientRects().length), 0);
-  await shell.click('#navChat');
+  await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
+    shell.click('#navChat')]);
   await shell.waitForSelector('#chat:not([hidden])');
-  await waitQueueHidden();
+  await shell.waitForSelector('#queueToggle', {visible: true});
+  await assertCompactRail(shell);
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
@@ -1064,6 +1139,12 @@ try {
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
   await assertComposerLayout(shell);
+  await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
+    shell.reload()]);
+  await assertBothExpanded();
+  assert.equal(await splitValue(), dragged, 'Reloading the desktop should restore the dragged split');
+  assert.equal(await shell.$eval('#queuePanel', panel => panel.innerText.trim()), '');
+  assert.deepEqual(await panelSizes(), splitSizes, 'The empty queue should get the same height after reload');
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
@@ -1080,7 +1161,13 @@ try {
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(() => activityFeed.clients.size === 1);
     await push(...liveItems);
-    await waitQueueTitle(many[0].summary);
+    await assertBothExpanded();
+    if (width === 320) assert.equal(await splitValue(), dragged, 'The narrow layout should honor the saved divider setting');
+    await waitQueueRows([a.id, ...many.map(item => item.id)]);
+    await assertPhoneMessagesReachable(shell);
+    await shell.click('#chatActivityToggle');
+    await assertRailHeader('#queueToggle', true, '调用队列');
+    await shell.click('#queueToggle');
     await assertCompactRail(shell);
     await shell.click('#queueToggle');
     assert.equal(await shell.$eval('#queuePanel', p => p.scrollHeight > p.clientHeight), true);
@@ -1121,7 +1208,8 @@ try {
       const touch = await shell.touchscreen.touchStart(handleX, handleY);
       await touch.move(handleX, handleY - 50);
       await touch.end();
-      assert.ok(await splitValue() < previousShare, 'The phone divider should respond to a touch drag');
+      const phoneShare = await splitValue();
+      assert.ok(phoneShare < previousShare, 'The phone divider should respond to a touch drag');
       const activityTop = await shell.$eval(transcript, node => node.scrollTop);
       assert.ok(await shell.$eval('#queuePanel', panel => {panel.scrollTop = 60; return panel.scrollTop >= 59;}));
       assert.equal(await shell.$eval(transcript, node => node.scrollTop), activityTop, 'The two panes scroll independently');
@@ -1141,6 +1229,10 @@ try {
       await shell.click('#chatActivityToggle');
       assert.deepEqual(await assertActivityView(rowView(82), phoneFailure), failurePreview);
       await shell.click('#chatActivityToggle');
+      await shell.reload();
+      await assertBothExpanded();
+      assert.equal(await splitValue(), phoneShare, 'Reloading the phone should restore its touch adjustment');
+      await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     }
     await assertUsage(shell, expected);
     await assertModelStatus(shell, model.label, fast === true, true);
@@ -1164,13 +1256,14 @@ try {
   }
   await shell.goto(origin);
   await shell.waitForFunction(() => activityFeed.clients.size === 1);
-  await shell.click('#chatActivityToggle');
+  await assertBothExpanded();
   assert.equal(await shell.$(chatPanel + ' [data-seq]'), null);
   assert.equal(activityRequests.length, 2, 'Navigation and fresh connections must not issue new history reads');
   await shell.click(chatPanel + ' .activity-more');
   await shell.waitForSelector(row(82));
   assert.deepEqual(activityRequests.slice(2), [{pathname: '/api/chat-activity', before: null}],
     'In an empty panel the first manual page should start from the latest stored summaries');
+  await assertActivityPreviewRevisions(shell);
   signedIn = false;
   await shell.goto(origin);
   await shell.waitForSelector('#loginForm', {visible: true});

@@ -249,8 +249,10 @@ input:focus, textarea:focus { outline: none; }
   font-weight: 600;
 }
 .rail-panel-preview { display: contents; }
-[aria-expanded="true"] > .rail-panel-title { display: block; }
-[aria-expanded="true"] > .rail-panel-preview { display: none; }
+[aria-expanded="true"] > .rail-panel-title,
+.queue-toggle:has(.queue-headlines:empty) > .rail-panel-title { display: block; }
+[aria-expanded="true"] > .rail-panel-preview,
+.queue-toggle:has(.queue-headlines:empty) > .rail-panel-preview { display: none; }
 .chat-activity-summary {
   position: relative;
   flex: 1;
@@ -1090,6 +1092,8 @@ input:focus, textarea:focus { outline: none; }
   .chat-activity-rail {
     grid-column: 1;
     grid-row: 2 / 4;
+    /* Keep both summary rows and cover at most 60% of the message history. */
+    max-block-size: calc(60% + .4 * var(--summary-space, var(--summary-height)));
     z-index: 2;
     border: 0;
     background: transparent;
@@ -1102,7 +1106,7 @@ input:focus, textarea:focus { outline: none; }
   }
   .queue-toggle { border-block-start: 0; }
   /* Keep both controls in view. Their panels share only the history area below. */
-  .chat-activity-panel { order: 1; }
+  .chat-activity-panel { order: 1; overflow: hidden; }
   .chat-rail-separator { order: 2; }
   .queue-panel { order: 3; }
   .chat-activity-panel, .queue-panel, .chat-rail-separator {

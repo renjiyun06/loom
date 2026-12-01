@@ -220,6 +220,28 @@ async function assertPhoneMessagesReachable(page) {
   await page.waitForFunction(previous => Math.abs(document.getElementById('messageScroll').scrollTop - previous) > 8, {}, target.scrollTop);
 }
 
+async function assertVoiceClock(page, selector, expected) {
+  const layout = await page.$eval(selector, voice => {
+    const player = voice.querySelector('.message-voice-player');
+    const clock = player.querySelector('.message-voice-time');
+    const range = document.createRange();
+    range.selectNodeContents(clock);
+    const text = range.getBoundingClientRect();
+    const container = player.getBoundingClientRect();
+    const controls = [player.querySelector('button.voice-play'), player.querySelector('input.voice-seek[type="range"]')];
+    return {time: clock.innerText.trim(), outside: [...voice.children].filter(node => node !== player && node.checkVisibility()).map(n => n.innerText).join(' '),
+      fits: text.width > 0 && text.left >= container.left - 1 && text.right <= container.right + 1 &&
+        container.left >= 0 && container.right <= innerWidth + 1 && clock.scrollWidth <= clock.clientWidth + 1,
+      inline: controls.every(control => {
+        const rect = control.getBoundingClientRect();
+        return rect.width > 0 && Math.min(text.bottom, rect.bottom) > Math.max(text.top, rect.top);
+      }), nativeControls: player.querySelector('audio').controls};
+  });
+  assert.equal(layout.time, expected);
+  assert.doesNotMatch(layout.outside, /总时长|\d+:\d{2}/, 'A recording must not repeat the total under the player');
+  assert.ok(layout.fits && layout.inline && !layout.nativeControls, JSON.stringify(layout));
+}
+
 async function assertPhoneMessageMetadata(page) {
   const expected = [
     ['complete', '', []], ['active', '处理中...', ['cancel']], ['suspended', '等待继续', ['cancel']],
@@ -666,12 +688,14 @@ try {
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
-    ['/app.js', ['app.js', 'application/javascript']], ['/session-activity.js', ['session-activity.js', 'application/javascript']],
+    ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
+    ['/session-activity.js', ['session-activity.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
   messages[60].audio = {id: 'recorded', state: 'completed', durationSeconds: 3723.2};
   messages[26].audio = {id: 'legacy', state: 'completed'};
+  messages[6].audio = {id: 'playable', state: 'completed', durationSeconds: 8};
   const audioReads = [];
   const cancellable = Object.assign(messages.at(-2), {id: 'target-user', queued: true, cancellable: true});
   let phoneMessageState;
@@ -720,13 +744,19 @@ try {
     if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});
     if (pathname.startsWith('/api/audio/')) {
       audioReads.push(pathname);
-      // Two seconds of mono, 8-bit PCM at 8 kHz.
-      const wav = Buffer.alloc(44 + 16000);
+      // Real, seekable mono WAV. Known clips open only after a playback interaction.
+      const seconds = pathname === '/api/audio/playable' ? 8 : 2;
+      const wav = Buffer.alloc(44 + seconds * 8000);
       wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
       wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
       wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34);
       wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40); wav.fill(128, 44);
-      return request.respond({contentType: 'audio/wav', body: wav});
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers().range ?? '');
+      const start = range ? Number(range[1]) : 0;
+      const end = range?.[2] ? Math.min(wav.length - 1, Number(range[2])) : wav.length - 1;
+      const headers = {'accept-ranges': 'bytes'};
+      if (range) headers['content-range'] = `bytes ${start}-${end}/${wav.length}`;
+      return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
     }
     if (pathname === '/api/call-queue') {
       queueReads++;
@@ -798,14 +828,73 @@ try {
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
   const recorded = '[data-id="fixture-60"] .message-voice';
   const legacy = '[data-id="fixture-26"] .message-voice';
-  assert.deepEqual(await shell.$eval(recorded, voice => [
-    voice.querySelector('.message-voice-duration').innerText, voice.querySelector('audio').paused,
-    voice.querySelector('audio').preload]), ['总时长 1:02:03', true, 'none']);
+  const playable = '[data-id="fixture-6"] .message-voice';
+  await assertVoiceClock(shell, recorded, '0:00 / 1:02:03');
+  assert.deepEqual(await shell.$eval(recorded + ' audio', audio => [audio.paused, audio.preload, audio.readyState]), [true, 'none', 0]);
   assert.deepEqual(audioReads, [], 'Known and offscreen legacy recordings should not fetch their media on page load');
+  await shell.$eval(playable, voice => voice.scrollIntoView({block: 'center'}));
+  await assertVoiceClock(shell, playable, '0:00 / 0:08');
+  assert.equal(await shell.$eval(playable + ' audio', audio => audio.preload), 'none');
   await shell.$eval(legacy, voice => voice.scrollIntoView({block: 'center'}));
-  await shell.waitForFunction(sel => document.querySelector(sel + ' .message-voice-duration').innerText === '总时长 0:02', {}, legacy);
+  const waitForClock = (selector, value) => shell.waitForFunction((s, text) =>
+    document.querySelector(s + ' .message-voice-time').innerText.trim() === text, {}, selector, value);
+  await waitForClock(legacy, '0:00 / 0:02');
+  await assertVoiceClock(shell, legacy, '0:00 / 0:02');
   assert.ok(await shell.$eval(legacy + ' audio', audio => audio.paused && audio.currentTime === 0));
   assert.ok(audioReads.length > 0 && audioReads.every(path => path === '/api/audio/legacy'));
+  const slider = playable + ' .voice-seek[type="range"][aria-label="播放进度"]';
+  const waitForPausedMidpoint = () => shell.waitForFunction(sel => {
+    const audio = document.querySelector(sel + ' audio');
+    return audio.paused && audio.currentTime >= 3 && audio.currentTime <= 5 && /^0:0[345] \/ 0:08$/.test(document.querySelector(sel + ' .message-voice-time').innerText.trim());
+  }, {}, playable);
+  assert.ok(await shell.$eval(playable + ' audio', audio => audio.paused && audio.readyState === 0));
+  await shell.click(slider);
+  await waitForPausedMidpoint();
+  await shell.focus(slider);
+  await shell.keyboard.press('Home');
+  await waitForClock(playable, '0:00 / 0:08');
+  await shell.click(playable + ' .voice-play[aria-label="播放原始录音"]');
+  await shell.waitForFunction(sel => {
+    const audio = document.querySelector(sel + ' audio');
+    return !audio.paused && audio.currentTime >= 1 && /^0:0[1-7] \/ 0:08$/.test(document.querySelector(sel + ' .message-voice-time').innerText.trim());
+  }, {}, playable);
+  await shell.click(playable + ' .voice-play[aria-label="暂停播放"]');
+  const pausedAt = await shell.$eval(playable + ' audio', audio => audio.paused && audio.currentTime);
+  assert.ok(pausedAt > 0 && pausedAt < 8);
+  await shell.focus(slider);
+  await shell.keyboard.press('Home');
+  await waitForClock(playable, '0:00 / 0:08');
+  assert.ok(await shell.$eval(playable + ' audio', audio => audio.paused && audio.currentTime === 0));
+  await shell.click(slider);
+  await waitForPausedMidpoint();
+  assert.ok(audioReads.includes('/api/audio/playable'));
+  await shell.click(playable + ' .voice-options-toggle');
+  await shell.waitForSelector(playable + ' .voice-speed', {visible: true});
+  await shell.select(playable + ' .voice-speed', '1.5');
+  assert.equal(await shell.$eval(playable + ' audio', audio => audio.playbackRate), 1.5);
+  await shell.click(playable + ' .voice-volume');
+  assert.ok(await shell.$eval(playable + ' audio', audio => audio.volume > .2 && audio.volume < .8));
+  await shell.click(playable + ' .voice-mute');
+  assert.ok(await shell.$eval(playable + ' audio', audio => audio.muted || audio.volume === 0));
+  await shell.click(playable + ' .voice-mute');
+  assert.ok(await shell.$eval(playable + ' audio', audio => !audio.muted && audio.volume > .2 && audio.volume < .8));
+  const downloadPath = () => shell.$eval(playable + ' .voice-download', link => link.hasAttribute('download') && new URL(link.href).pathname);
+  assert.equal(await downloadPath(), '/api/audio/playable');
+  await shell.click(playable + ' .voice-options-toggle');
+  await shell.focus(slider);
+  await shell.keyboard.press('End');
+  await shell.keyboard.press('ArrowLeft');
+  await shell.click(playable + ' .voice-play');
+  await shell.waitForFunction(sel => document.querySelector(sel + ' audio').ended, {}, playable);
+  await waitForClock(playable, '0:08 / 0:08');
+  assert.equal(await shell.$eval(playable + ' .voice-play', button => button.getAttribute('aria-label')), '播放原始录音');
+  messages[6].audio = {id: 'replacement', durationSeconds: 61, state: 'completed'};
+  await waitForClock(playable, '0:00 / 1:01');
+  await shell.click(playable + ' .voice-options-toggle');
+  assert.equal(await downloadPath(), '/api/audio/replacement');
+  await shell.click(playable + ' .voice-options-toggle');
+  assert.ok(await shell.$eval(playable + ' audio', audio => audio.paused && audio.currentTime === 0 && audio.preload === 'none'));
+  assert.ok(audioReads.every(path => path === '/api/audio/playable' || path === '/api/audio/legacy'));
   await shell.$eval('#messageScroll', scroll => {scroll.scrollTop = scroll.scrollHeight;});
   const target = '[data-id="target-user"]';
   await shell.click(target + ' .message-cancel');
@@ -1287,6 +1376,18 @@ try {
     await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
     await assertPhoneRailHidden(shell);
     await assertPhoneStatusLayout(shell);
+    await assertVoiceClock(shell, recorded, '0:00 / 1:02:03');
+    if (width === 320) {
+      await shell.tap(recorded + ' .voice-options-toggle');
+      await shell.waitForSelector(recorded + ' .voice-download', {visible: true});
+      const fits = await shell.$$eval(recorded + ' :is(.voice-mute, .voice-volume, .voice-speed, .voice-download)', nodes => nodes.every(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth + 1;
+      }));
+      assert.ok(fits, 'Phone recording options should fit the viewport');
+      await shell.tap(recorded + ' .voice-options-toggle');
+      assert.ok(!audioReads.includes('/api/audio/recorded'), 'Opening options should not fetch an unplayed recording');
+    }
     await assertPhoneMessagesReachable(shell);
     await assertComposerLayout(shell, true);
     assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [0, 0, 0]);

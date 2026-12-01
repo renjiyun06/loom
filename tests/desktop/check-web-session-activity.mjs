@@ -37,6 +37,7 @@ async function assertComposerLayout(page, phone = false) {
     const header = document.getElementById('phoneChatHeader');
     const inputRect = document.getElementById('messageInput').getBoundingClientRect();
     const scroll = document.getElementById('messageScroll').getBoundingClientRect();
+    const activity = document.getElementById('chatActivityToggle').getBoundingClientRect();
     const compactControls = ids.map(id => {
       const control = document.getElementById(id);
       const rect = control.getBoundingClientRect();
@@ -48,6 +49,7 @@ async function assertComposerLayout(page, phone = false) {
     });
     const logo = header.querySelector('img');
     return {compactControls, width: document.documentElement.scrollWidth, viewport: innerWidth, scrollTop: scroll.top,
+      activityTop: activity.top, activityBottom: activity.bottom,
       headerHeight: header.getBoundingClientRect().height, logo: logo?.naturalWidth && logo.getBoundingClientRect().width,
       bottomActions: ['sendButton', 'attachButton'].every(id => composer.contains(document.getElementById(id)))};
   }, controls);
@@ -55,7 +57,8 @@ async function assertComposerLayout(page, phone = false) {
   assert.ok(layout.bottomActions);
   if (phone) {
     assert.ok(layout.logo > 0 && layout.headerHeight > 0 && layout.headerHeight <= 112, JSON.stringify(layout));
-    assert.ok(Math.abs(layout.scrollTop - layout.headerHeight) <= 2, 'Mobile history must begin below its top bar');
+    assert.ok(layout.activityTop >= layout.headerHeight - 1 && layout.activityBottom <= layout.scrollTop + 1,
+      'Mobile activity should sit between the header and chat history: ' + JSON.stringify(layout));
   } else {
     assert.ok(layout.headerHeight === 0 && layout.scrollTop <= 1, 'Desktop chat history starts at the top');
   }
@@ -504,6 +507,30 @@ try {
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
   await shell.setRequestInterception(true);
+  // Request interception can return a finite response, but live updates need an open stream.
+  await shell.evaluateOnNewDocument(() => {
+    const sessions = new Map();
+    const clients = new Set();
+    const frame = (event, data) => new TextEncoder().encode('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    const feed = window.activityFeed = {clients, opens: 0, update(id, state, recent) {
+      const session = {id, state, recent, activity: recent.at(-1) ?? null};
+      sessions.set(id, session);
+      for (const client of clients) client.enqueue(frame('session', session));
+    }};
+    feed.update('main', 'running', [{seq: 39, text: '已收到请求', kind: 'request'},
+      {seq: 40, text: '正在读取报价单', kind: 'file'}]);
+    feed.update('other', 'idle', [{seq: 100, text: '其他会话的活动', kind: 'response'}]);
+    const fetch = window.fetch.bind(window);
+    window.fetch = (resource, options) => {
+      if (new URL(resource, location.href).pathname !== '/api/overview/events') return fetch(resource, options);
+      feed.opens++;
+      return Promise.resolve(new Response(new ReadableStream({start(controller) {
+        clients.add(controller);
+        controller.enqueue(frame('snapshot', {sessions: [...sessions.values()]}));
+        options.signal.addEventListener('abort', () => {clients.delete(controller); controller.close();}, {once: true});
+      }}), {headers: {'Content-Type': 'text/event-stream'}}));
+    };
+  });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/session-activity.js', ['session-activity.js', 'application/javascript']],
@@ -513,7 +540,9 @@ try {
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
   const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
   let usage = {contextPercent: 37, weeklyPercent: 18};
-  let streamOpens = 0;
+  const activityRequests = [];
+  let newestEvent = 40;
+  let signedIn = true;
   let contextResets = 0;
   let sentMessage;
   const a = {id: 'a', title: '回复语音消息', source: '主对话', selector: 'replyTo:usingContext:', summary: '整理会议记录'};
@@ -531,10 +560,20 @@ try {
       queueReads++;
       return request.respond(queue ? {contentType: 'application/json', body: JSON.stringify(queue)} : {status: 503});
     }
-    if (pathname === '/api/overview/events') {
-      streamOpens++;
-      return request.respond({contentType: 'text/event-stream', body: 'event: snapshot\ndata: {"sessions":[]}\n\n'});
+    if (pathname === '/api/activity' || pathname === '/api/activity/detail') {
+      const params = new URL(request.url()).searchParams;
+      activityRequests.push({pathname, session: params.get('session'), seq: params.get('seq')});
+      if (pathname.endsWith('/detail')) return request.respond({contentType: 'application/json', body: JSON.stringify({text: '活动详情 ' + params.get('seq')})});
+      const end = Math.min(newestEvent, Number(params.get('before') || newestEvent + 1) - 1);
+      const items = Array.from({length: Math.min(30, end)}, (_, i) => {
+        const seq = end - i;
+        return {seq, callId: seq >= 17 ? 'main-quote' : 'prior-call',
+          role: seq === 17 ? 'request' : seq === 41 ? 'response' : 'activity',
+          type: 'dynamicToolCall', status: 'completed', title: '核对报价 ' + seq, at: '2026-12-01T10:30:00Z'};
+      });
+      return request.respond({contentType: 'application/json', body: JSON.stringify({items, nextBefore: end > 30 ? items.at(-1).seq : null})});
     }
+    if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
     if (pathname === '/api/messages' && request.method() === 'POST') {
       sentMessage = request.postData();
       return request.respond({contentType: 'application/json', body: '{}'});
@@ -605,6 +644,49 @@ try {
   await shell.waitForSelector('#jumpButton:not([hidden])');
   const top = await shell.$eval('#messageScroll', node => node.scrollTop);
   assert.ok(top > 0);
+  const waitSummary = text => shell.waitForFunction(value => document.querySelector('#chatActivitySummary').innerText.includes(value), {}, text);
+  await waitSummary('正在读取报价单');
+  assert.equal(await shell.$eval('#chatActivityToggle', node => node.getAttribute('aria-expanded')), 'false');
+  assert.deepEqual(activityRequests, [], 'Collapsed chat activity should not load any history');
+  await shell.evaluate(() => activityFeed.update('other', 'running', [{seq: 101, text: '其他会话正在执行', kind: 'tool'}]));
+  const chatGeometry = () => shell.evaluate(() => {
+    const rect = id => document.getElementById(id).getBoundingClientRect().toJSON();
+    return [rect('messageScroll'), rect('composer'), document.getElementById('messageScroll').scrollTop];
+  });
+  const compactChat = await chatGeometry();
+  assert.ok(await shell.$eval('#chatActivityToggle', toggle =>
+    toggle.getBoundingClientRect().left >= document.getElementById('messageScroll').getBoundingClientRect().right - 1));
+  assert.equal(await shell.$eval('#chatActivitySummary', node => node.innerText.includes('其他会话')), false);
+  await shell.focus('#chatActivityToggle');
+  await shell.keyboard.press('Enter');
+  const chatPanel = '#chatActivityPanel';
+  const transcript = chatPanel + ' .activity-transcript';
+  await shell.waitForSelector(chatPanel + ' [data-seq="40"]');
+  assert.equal(await shell.$eval(chatPanel + ' .activity-event', row => row.dataset.seq), '17',
+    'Chat should initially show only the latest call when the history page also contains an earlier call');
+  assert.deepEqual(await chatGeometry(), compactChat, 'Opening activity shifted the chat');
+  assert.ok(await shell.$eval(transcript, node => node.scrollHeight - node.clientHeight - node.scrollTop < 4),
+    'Opening the panel should reveal the newest activity');
+  await shell.click(chatPanel + ' [data-seq="40"] summary');
+  await shell.waitForFunction(() => document.querySelector('#chatActivityPanel [data-seq="40"]').innerText.includes('活动详情 40'));
+  await shell.click(chatPanel + ' [data-seq="40"] summary');
+  const readingTop = await shell.$eval(transcript, node => {node.scrollTop = 100; return node.scrollTop;});
+  assert.ok(readingTop > 0);
+  newestEvent++;
+  await shell.evaluate(() => activityFeed.update('main', 'idle', [{seq: 41, text: '处理完成', kind: 'response'}]));
+  await waitSummary('已完成');
+  const jump = chatPanel + ' .activity-live';
+  await shell.waitForSelector(jump, {visible: true});
+  assert.ok(Math.abs((await shell.$eval(transcript, node => node.scrollTop)) - readingTop) < 2,
+    'A live activity interrupted reading older entries');
+  await shell.click(jump);
+  await shell.waitForSelector(chatPanel + ' [data-seq="41"]');
+  assert.ok(await shell.$eval(transcript, node => node.scrollHeight - node.scrollTop - node.clientHeight < 4));
+  await shell.click(chatPanel + ' .activity-more');
+  await shell.waitForSelector(chatPanel + ' [data-seq="16"]');
+  assert.ok(activityRequests.every(read => read.session === 'main'));
+  await shell.click('#chatActivityToggle');
+  assert.deepEqual(await chatGeometry(), compactChat, 'Closing activity shifted the chat');
   const queueRows = () => shell.$$eval('#queueCalls > li', rows => rows.map(row => row.dataset.id));
   const queueCaptions = () => shell.$$eval('#queueHeadlines .queue-caption', nodes => nodes.map(n => n.textContent));
   const rowLabels = () => shell.$$eval('#queueCalls .queue-row-state', nodes => nodes.map(n => n.textContent));
@@ -666,14 +748,14 @@ try {
   await shell.click('#navActivity');
   await shell.waitForSelector('#activityPage:not([hidden])');
   assert.equal(await shell.$eval('#navActivity', n => n.getAttribute('aria-current')), 'page');
-  await shell.waitForFunction(() => document.querySelector('#activityListNotice').textContent === '暂无会话。');
+  await shell.waitForSelector('.activity-card[data-session="other"]');
+  assert.equal(await shell.$eval('#chatActivityRail', node => node.getClientRects().length), 0);
   await shell.click('#navChat');
   await shell.waitForSelector('#chat:not([hidden])');
   await waitQueueHidden();
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
-  const desktopOpens = streamOpens;
   await shell.evaluate(() => {window.testToolbar = document.querySelector('.composer-session');});
   await shell.setViewport({width: 720, height: 760});
   await shell.waitForSelector('#phoneChatHeader .composer-session');
@@ -709,6 +791,21 @@ try {
       document.querySelector('#activityPage').hidden, document.querySelector('#navActivity').getClientRects().length]),
     [false, true, 0]);
     await assertComposerLayout(shell, true);
+    await waitSummary('正在读取报价单');
+    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size]), [1, 1],
+      'Phone chat should use a single live activity connection');
+    if (width === 390) {
+      const before = await chatGeometry();
+      await shell.click('#chatActivityToggle');
+      await shell.waitForSelector(chatPanel + ' [data-seq="41"]', {visible: true});
+      assert.ok(await shell.$eval(chatPanel, panel => {
+        const box = panel.getBoundingClientRect();
+        const history = document.getElementById('messageScroll').getBoundingClientRect();
+        return box.top < history.bottom && box.bottom > history.top && box.left >= 0 && box.right <= innerWidth + 1;
+      }), 'Narrow layout should open activity over the chat');
+      assert.deepEqual(await chatGeometry(), before);
+      await shell.click('#chatActivityToggle');
+    }
     await assertUsage(shell, expected);
     await assertModelStatus(shell, model.label, fast === true, true);
     await assertNoTooltips(shell);
@@ -729,10 +826,14 @@ try {
       assert.match(sentMessage, /从手机发送/);
     }
   }
-  assert.equal(streamOpens, desktopOpens);
+  signedIn = false;
+  await shell.goto(origin);
+  await shell.waitForSelector('#loginForm', {visible: true});
+  assert.equal(await shell.$eval('#chatActivityRail', node => node.getClientRects().length), 0);
+  assert.equal(await shell.evaluate(() => activityFeed.opens), 0);
   assert.ok(queueReads >= 6);
   assert.deepEqual(errors, []);
-  console.log('Session activity, main call queue, composer controls, chat reading position and phone layouts passed.');
+  console.log('Session activity, chat activity rail, main call queue, composer controls, chat reading position and phone layouts passed.');
 } finally {
   await browser.close();
 }

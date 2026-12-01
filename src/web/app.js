@@ -102,10 +102,18 @@ try { notificationsEnabled = window.localStorage.getItem(notificationPreferenceK
 if (publicSession) {
   try { publicToken = window.localStorage.getItem(storageKey); } catch {}
 }
-const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create({
+const activityClient = {
   api,
   openOverview: signal => fetchApi("overview/events", {signal, headers: {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
+};
+const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
+const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
+  ...activityClient,
+  toggle: $("chatActivityToggle"),
+  label: $("chatActivitySummary"),
+  icon: $("chatActivityIcon"),
+  body: $("chatActivityPanel"),
 });
 const callQueue = $("callQueue") && window.LoomCallQueue?.create({
   api, element, setText, onUnauthorized: () => leaveChat(signInExpired),
@@ -137,6 +145,7 @@ function syncWorkspacePage() {
   workspacePage = activity ? "activity" : "chat";
   $("chat").hidden = activity;
   $("activityPage").hidden = !activity;
+  if ($("chatActivityRail")) $("chatActivityRail").hidden = !authenticated || activity || !chatActivity;
   const currentLink = $(activity ? "navActivity" : "navChat");
   currentLink.setAttribute("aria-current", "page");
   $(activity ? "navChat" : "navActivity").removeAttribute("aria-current");
@@ -147,8 +156,13 @@ function syncWorkspacePage() {
     notice.hidden = false;
   } else if (activity && !document.hidden) sessionActivity.show();
   else sessionActivity?.hide();
-  if (authenticated && !activity && !document.hidden) callQueue?.show();
-  else callQueue?.hide();
+  if (authenticated && !activity && !document.hidden) {
+    chatActivity?.show();
+    callQueue?.show();
+  } else {
+    chatActivity?.hide();
+    callQueue?.hide();
+  }
   if (changed && !activity && authenticated) {
     resizeComposer();
     if (chatReadingPosition && !following) {
@@ -550,6 +564,7 @@ function leaveChat(message = "") {
   authenticated = false;
   chatReadingPosition = undefined;
   sessionActivity?.reset();
+  chatActivity?.reset();
   callQueue?.reset();
   syncWorkspacePage();
   busy = false;
@@ -1779,7 +1794,7 @@ window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", clearRecording);
-window.addEventListener("pagehide", () => {sessionActivity?.hide(); callQueue?.hide();});
+window.addEventListener("pagehide", () => {sessionActivity?.hide(); chatActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);
 

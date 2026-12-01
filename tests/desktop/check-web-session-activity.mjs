@@ -688,14 +688,32 @@ try {
   await shell.waitForSelector('#jumpButton:not([hidden])');
   const top = await shell.$eval('#messageScroll', node => node.scrollTop);
   assert.ok(top > 0);
+  const ax = await shell.createCDPSession();
+  async function assertRailHeader(selector, expanded, ...labels) {
+    const button = await shell.$(selector);
+    const visible = await button.evaluate(node => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+      const parts = [];
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        const parent = text.parentElement;
+        if (!parent.closest('.sr-only, svg') && parent.checkVisibility()) parts.push(text.textContent);
+      }
+      return parts.join(' ').replace(/\s+/g, ' ').trim();
+    });
+    const {nodes} = await ax.send('Accessibility.getPartialAXTree', {backendNodeId: await button.backendNodeId(), fetchRelatives: false});
+    const accessible = nodes[0].name.value;
+    assert.equal(await button.evaluate(node => node.getAttribute('aria-expanded')), String(expanded));
+    if (expanded) {
+      assert.equal(visible, labels[0]);
+      assert.ok([labels[0], '收起' + labels[0]].includes(accessible), accessible);
+    } else {
+      if (selector === '#chatActivityToggle') assert.equal(visible, labels[0]);
+      for (const label of labels) assert.ok(visible.includes(label) && accessible.includes(label), JSON.stringify({visible, accessible, label}));
+    }
+  }
   const waitSummary = text => shell.waitForFunction(value => document.querySelector('#chatActivitySummary').innerText.includes(value), {}, text);
   await waitSummary('正在读取报价单');
-  assert.equal(await shell.$eval('#chatActivityToggle', toggle => {
-    const remaining = toggle.cloneNode(true);
-    remaining.querySelectorAll('#chatActivitySummary, .sr-only, svg').forEach(node => node.remove());
-    return remaining.textContent.trim();
-  }), '', 'The compact row should have no static text beside the activity summary');
-  assert.equal(await shell.$eval('#chatActivityToggle', node => node.getAttribute('aria-expanded')), 'false');
+  await assertRailHeader('#chatActivityToggle', false, '正在读取报价单');
   assert.deepEqual(activityRequests, [], 'Collapsed chat activity should not load any history');
   await shell.evaluate(() => activityFeed.update('other', 'running', [{seq: 101, text: '其他会话正在执行', kind: 'tool'}]));
   const chatGeometry = () => shell.evaluate(() => {
@@ -713,6 +731,7 @@ try {
   const chatPanel = '#chatActivityPanel';
   const transcript = chatPanel + ' .activity-transcript';
   await shell.waitForSelector(chatPanel + ' [data-seq="40"]');
+  await assertRailHeader('#chatActivityToggle', true, '活动记录');
   assert.equal(await shell.$eval(chatPanel + ' .activity-event', row => row.dataset.seq), '17',
     'Chat should initially show only the latest call when the history page also contains an earlier call');
   assert.equal(await shell.$eval(chatPanel + ' [data-side="incoming"] details', node =>
@@ -728,9 +747,9 @@ try {
   assert.ok(readingTop > 0);
   newestEvent++;
   await shell.evaluate(() => activityFeed.update('main', 'idle', [{seq: 41, text: '处理完成', kind: 'response'}]));
-  await waitSummary('已完成');
   const jump = chatPanel + ' .activity-live';
   await shell.waitForSelector(jump, {visible: true});
+  await assertRailHeader('#chatActivityToggle', true, '活动记录');
   assert.ok(Math.abs((await shell.$eval(transcript, node => node.scrollTop)) - readingTop) < 2,
     'A live activity interrupted reading older entries');
   await shell.click(jump);
@@ -741,10 +760,16 @@ try {
   await assertActivityScrollContained(shell);
   assert.ok(activityRequests.every(read => read.session === 'main'));
   await shell.click('#chatActivityToggle');
+  await waitSummary('已完成');
+  await assertRailHeader('#chatActivityToggle', false, '已完成');
   assert.deepEqual(await chatGeometry(), compactChat, 'Closing activity shifted the chat');
   const queueRows = () => shell.$$eval('#queueCalls > li', rows => rows.map(row => row.dataset.id));
   const queueCaptions = () => shell.$$eval('#queueHeadlines .queue-caption', nodes => nodes.map(n => n.textContent));
   const rowLabels = () => shell.$$eval('#queueCalls .queue-row-state', nodes => nodes.map(n => n.textContent));
+  const waitQueueRows = ids => shell.waitForFunction(expected => {
+    const rows = Array.from(document.querySelectorAll('#queueCalls > li'), n => n.dataset.id);
+    return rows.join(',') === expected.join(',');
+  }, {}, ids);
   const waitQueueTitle = label => shell.waitForFunction(text =>
     document.querySelector('#queueToggle').getClientRects().length > 0 &&
     document.querySelector('#queueHeadlines').innerText.includes(text), {}, label);
@@ -756,16 +781,21 @@ try {
   const splitValue = () => shell.$eval(separator, node => Number(node.getAttribute('aria-valuenow')));
   await waitQueueTitle('拟定邮件回复');
   await assertCompactRail(shell);
+  await assertRailHeader('#queueToggle', false, '当前', a.title, '队首', b.title, '等待 1 项');
   assert.deepEqual(await queueCaptions(), ['当前', '队首']);
   assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
   await shell.focus('#queueToggle');
   await shell.keyboard.press('Enter');
   await shell.waitForSelector('#queuePanel:not([hidden])');
+  await assertRailHeader('#queueToggle', true, '调用队列');
+  await assertRailHeader('#chatActivityToggle', false, '已完成');
   assert.equal(await shell.$eval(chatPanel, node => node.hidden), true);
   await shell.waitForSelector(separator, {hidden: true});
   await shell.click('#chatActivityToggle');
   await shell.waitForSelector(chatPanel + ' [data-seq="41"]');
   await shell.waitForSelector(separator, {visible: true});
+  await assertRailHeader('#chatActivityToggle', true, '活动记录');
+  await assertRailHeader('#queueToggle', true, '调用队列');
   assert.equal(await shell.$eval(separator, node => node.getAttribute('role')), 'separator');
   assert.equal(await splitValue(), 60);
   const initialSizes = await panelSizes();
@@ -792,6 +822,8 @@ try {
   await assertActivityScrollContained(shell);
   await shell.click('#queueToggle');
   await shell.waitForSelector(separator, {hidden: true});
+  await assertRailHeader('#chatActivityToggle', true, '活动记录');
+  await assertRailHeader('#queueToggle', false, a.title, b.title);
   const onlyActivity = await panelSizes();
   assert.ok(onlyActivity[0] > splitSizes[0] && onlyActivity[1] === 0);
   await shell.click('#queueToggle');
@@ -811,27 +843,29 @@ try {
   assert.match(await shell.$eval('#queueCalls [data-id="b"] dl', node => node.innerText), /replyToMail:usingContext:/);
   assert.equal(await shell.$('[data-queue-test]'), null);
   queue = {current: a, waiting: [c, b]};
-  await waitQueueTitle(c.title);
-  assert.deepEqual(await queueRows(), ['a', 'c', 'b']);
+  await waitQueueRows(['a', 'c', 'b']);
+  await assertRailHeader('#queueToggle', true, '调用队列');
   assert.deepEqual(await rowLabels(), ['当前', '等待 1', '等待 2']);
   queue = {current: c, waiting: [b], suspended: a, next: a};
-  await waitQueueTitle(b.title);
-  assert.deepEqual(await queueCaptions(), ['当前', '队首']);
-  assert.deepEqual(await queueRows(), ['c', 'b']);
+  await waitQueueRows(['c', 'b']);
   assert.deepEqual(await rowLabels(), ['当前', '等待 1']);
   assert.ok(await shell.$eval('#queueCalls [data-id="b"] details', node => node.open));
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
-  assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
   queue = {current: null, waiting: [a]};
-  await waitQueueTitle(a.title);
-  assert.deepEqual(await queueCaptions(), ['队首']);
-  assert.deepEqual(await queueRows(), ['a']);
+  await waitQueueRows(['a']);
+  await assertRailHeader('#queueToggle', true, '调用队列');
   assert.deepEqual(await rowLabels(), ['等待 1']);
+  await shell.click('#queueToggle');
+  await waitQueueTitle(a.title);
+  await assertRailHeader('#queueToggle', false, '队首', a.title, '等待 1 项');
+  assert.deepEqual(await queueCaptions(), ['队首']);
 
   queue = {current: c, waiting: []};
   await waitQueueTitle(c.title);
+  await assertRailHeader('#queueToggle', false, '当前', c.title);
   assert.deepEqual(await queueCaptions(), ['当前']);
+  await shell.click('#queueToggle');
   assert.deepEqual(await queueRows(), [c.id]);
   assert.equal(await shell.$eval('#queueCount', n => n.hidden), true);
   await shell.click('#chatActivityToggle');
@@ -907,6 +941,8 @@ try {
       await shell.click('#chatActivityToggle');
       await shell.waitForSelector(chatPanel + ' [data-seq="41"]', {visible: true});
       const phoneHandle = await shell.waitForSelector(separator, {visible: true});
+      await assertRailHeader('#chatActivityToggle', true, '活动记录');
+      await assertRailHeader('#queueToggle', true, '调用队列');
       const handleBox = await phoneHandle.boundingBox();
       const handleX = handleBox.x + handleBox.width / 2, handleY = handleBox.y + handleBox.height / 2;
       const previousShare = await splitValue();
@@ -925,6 +961,8 @@ try {
       }), 'Narrow layout should open activity over the chat');
       assert.deepEqual(await chatGeometry(), before);
       await shell.click('#chatActivityToggle');
+      await assertRailHeader('#chatActivityToggle', false, '正在读取报价单');
+      await assertRailHeader('#queueToggle', true, '调用队列');
     }
     await assertUsage(shell, expected);
     await assertModelStatus(shell, model.label, fast === true, true);

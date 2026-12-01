@@ -673,6 +673,10 @@ globalThis.LoomSessionActivity = (() => {
     const sessionId = "main";
     let visible = false, latest, connection = "", hasSnapshot = false;
     const history = createHistory(sessionId, body, {api, onUnauthorized, isVisible: () => visible, chat: true});
+    const connectionNotice = element("p", "activity-message");
+    connectionNotice.setAttribute("role", "status");
+    connectionNotice.hidden = true;
+    body.prepend(connectionNotice);
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     const current = element("span", "chat-activity-current");
     label.replaceChildren(current);
@@ -681,13 +685,14 @@ globalThis.LoomSessionActivity = (() => {
     function summary(roll = false) {
       const result = latest?.kind === "response" && latest.text === "处理完成" ? "已完成" : latest?.text;
       const value = connection || result || (hasSnapshot ? "暂无活动" : "正在连接…");
+      notice(connectionNotice, body.hidden ? "" : connection);
       const previous = current.textContent;
       if (previous !== value) {
         outgoing?.remove();
         outgoing = undefined;
         for (const animation of current.getAnimations()) animation.cancel();
         text(current, value);
-        if (roll && previous && !reducedMotion.matches) {
+        if (body.hidden && roll && previous && !reducedMotion.matches) {
           const old = element("span", "chat-activity-outgoing");
           text(old, previous);
           old.setAttribute("aria-hidden", "true");
@@ -701,7 +706,7 @@ globalThis.LoomSessionActivity = (() => {
       }
       setActivityIcon(icon, latest || {kind: "status"});
       toggle.setAttribute("aria-expanded", String(!body.hidden));
-      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + "活动记录，" + value);
+      toggle.setAttribute("aria-label", body.hidden ? "展开活动记录，" + value : "收起活动记录");
     }
 
     const feed = createOverviewFeed({

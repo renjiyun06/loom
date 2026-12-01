@@ -158,7 +158,7 @@ LMConversation compile: 'isIdleForWebRotation
      or: [ (LMVoice transcribedText: job) isNotEmpty ] ] ] ]) not'.
 LMConversation compile: 'rotateWebCodexConversation
  ^ mutex critical: [
-  self isIdleForWebRotation ifFalse: [ self error: ''请等当前消息处理完毕后再新开会话。'' ].
+  self isIdleForWebRotation ifFalse: [ self error: ''请等当前消息处理完毕后再重置模型上下文。'' ].
   ((LMWebConversation settings at: ''threadId'') notNil) ifTrue: [ LoomSessions rotate: #main ] ]'.
 web class compile: 'recordsWithLimit: limit
  ^ self recordsWithLimit: limit before: nil'.

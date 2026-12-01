@@ -11,16 +11,62 @@ const puppeteer = require('puppeteer-core');
 const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA]
   .filter(Boolean).flatMap(dir => ['Google/Chrome/Application/chrome.exe', 'Microsoft/Edge/Application/msedge.exe']
     .map(filename => path.join(dir, filename))).find(filename => fs.existsSync(filename));
+
+async function assertNoTooltips(page) {
+  const tips = await page.$$eval('body [title]:not([title=""]), [role="tooltip"], svg title', nodes =>
+    nodes.map(node => node.id || node.className || node.tagName));
+  assert.deepEqual(tips, [], 'Unexpected hover tips');
+}
+
+async function assertNeutralChrome(page, selector) {
+  const colors = await page.$$eval(selector, nodes => [...new Set(nodes.flatMap(node => {
+    const style = getComputedStyle(node);
+    return [style.color, style.backgroundColor, style.borderInlineEndColor];
+  }))]);
+  assert.ok(colors.length);
+  for (const color of colors) {
+    const channels = color.match(/[\d.]+/g)?.map(Number);
+    assert.ok(channels && channels[0] === channels[1] && channels[1] === channels[2], color);
+  }
+}
+
+async function assertComposerLayout(page) {
+  const controls = ['toolbarModel', 'toolbarEffort', 'toolbarFast', 'openSettings', 'newConversation'];
+  const layout = await page.evaluate(ids => {
+    const composer = document.getElementById('composer');
+    const inputRect = document.getElementById('messageInput').getBoundingClientRect();
+    const compactControls = ids.map(id => {
+      const control = document.getElementById(id);
+      const rect = control.getBoundingClientRect();
+      return {id, inside: composer.contains(control), visible: rect.width > 0 && rect.height > 0,
+        belowInput: rect.top >= inputRect.bottom - 1,
+        inViewport: rect.left >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1,
+        reachable: control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))};
+    });
+    return {compactControls, width: document.documentElement.scrollWidth, viewport: innerWidth,
+      scrollTop: document.getElementById('messageScroll').getBoundingClientRect().top};
+  }, controls);
+  assert.ok(layout.width <= layout.viewport, 'The shell overflows horizontally');
+  assert.ok(layout.scrollTop <= 1, 'A chat header is taking space above the history');
+  for (const control of layout.compactControls) {
+    assert.ok(control.inside && control.visible && control.belowInput && control.inViewport, JSON.stringify(control));
+    if (['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.reachable, control.id);
+  }
+}
+
 const browser = await puppeteer.launch({executablePath, headless: true, pipe: true});
 try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  await page.setViewport({width: 1280, height: 760});
   const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
   await page.setContent(html);
+  await page.addStyleTag({path: path.join(root, 'src/web/styles.css')});
   await page.addScriptTag({path: path.join(root, 'src/web/session-activity.js')});
   await page.evaluate(() => {
     document.getElementById('shell').hidden = false;
+    document.getElementById('chat').hidden = true;
     document.getElementById('activityPage').hidden = false;
     const fixture = {latest: 3, rev: 1, connections: 0, failAt: null, detailReads: 0};
     window.fixture = fixture;
@@ -73,6 +119,8 @@ try {
   assert.deepEqual(await titles(), ['活动 3', '活动 2']);
   assert.equal(await page.$('[data-injected]'), null);
   assert.equal(await page.$eval('#activitySessionId', n => n.hidden), false);
+  await assertNoTooltips(page);
+  await assertNeutralChrome(page, '.activity-session, .session-state, .event-status');
 
   await page.evaluate(() => {fixture.latest = 8; fixture.failAt = 7; fixture.notify();});
   await page.waitForSelector('#activityRetry:not([hidden])');
@@ -114,10 +162,14 @@ try {
   await shell.setViewport({width: 1280, height: 760});
   await shell.setRequestInterception(true);
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
+    ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/session-activity.js', ['session-activity.js', 'application/javascript']]]);
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
+  const current = {model: 'fixture-model', effort: 'high', fast: true};
+  const model = {id: current.model, label: 'Fixture Model / Long Display Name', efforts: ['high'], fast: true};
   let streamOpens = 0;
+  let contextResets = 0;
   shell.on('request', request => {
     const pathname = new URL(request.url()).pathname;
     const asset = assets.get(pathname);
@@ -126,20 +178,54 @@ try {
       streamOpens++;
       return request.respond({contentType: 'text/event-stream', body: 'event: snapshot\ndata: {"sessions":[]}\n\n'});
     }
+    if (pathname === '/api/new-conversation' && request.method() === 'POST') {
+      contextResets++;
+      return request.respond({contentType: 'application/json', body: JSON.stringify({current, modelLabel: model.label})});
+    }
     const data = pathname === '/api/state' ? {messages, nextBefore: null, busy: false} :
-      pathname === '/api/toolbar' ? {current: {model: 'fixture', effort: 'high'}} : undefined;
+      pathname === '/api/toolbar' ? {current, modelLabel: model.label} :
+      pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model]} : undefined;
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
   const origin = 'https://loom.fixture.test/';
   await shell.goto(origin);
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
+  await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
+  assert.ok(await shell.$('::-p-aria(主会话[role="link"])'));
+  assert.ok(await shell.$('::-p-aria(会话活动[role="link"])'));
+  const rail = await shell.$eval('.workspace-nav', nav => ({width: nav.getBoundingClientRect().width, text: nav.innerText.trim(),
+    logo: nav.querySelector('img')?.naturalWidth,
+    icons: [...nav.querySelectorAll('a')].map(link => link.querySelector('svg')?.getBoundingClientRect().width)}));
+  assert.ok(rail.width > 0 && rail.width <= 64, JSON.stringify(rail));
+  assert.equal(rail.text, '');
+  assert.ok(rail.logo > 0);
+  assert.ok(rail.icons.length === 2 && rail.icons.every(width => width > 0));
+  await shell.hover('#navActivity');
+  await assertNeutralChrome(shell, '.workspace-nav, .workspace-link, #composer, #openSettings, #newConversation');
+  await assertNoTooltips(shell);
+  await assertComposerLayout(shell);
+  const fastEnabled = await shell.$eval('#toolbarFast', n => n.innerText);
+  assert.match(fastEnabled, /Fast/i);
+  assert.ok(await shell.$('::-p-aria(重置模型上下文[role="button"])'));
+  await shell.click('#openSettings');
+  await shell.waitForFunction(() => document.querySelector('#settingsDialog').open && document.querySelector('#settingsFast').checked);
+  assert.equal(await shell.$eval('#settingsModel', n => n.value), current.model);
+  await shell.click('#closeSettings');
   await shell.type('#messageInput', '普通草稿');
+  await Promise.all([
+    shell.waitForResponse(response => new URL(response.url()).pathname === '/api/new-conversation'),
+    shell.click('#newConversation'),
+  ]);
+  await shell.waitForFunction(() => !document.querySelector('#newConversation').disabled);
+  assert.equal(contextResets, 1);
+  assert.equal(await shell.$eval('#messageInput', n => n.value), '普通草稿');
   await shell.$eval('#messageScroll', node => {node.scrollTop = 350;});
   await shell.waitForSelector('#jumpButton:not([hidden])');
   const top = await shell.$eval('#messageScroll', node => node.scrollTop);
   assert.ok(top > 0);
   await shell.click('#navActivity');
   await shell.waitForSelector('#activityPage:not([hidden])');
+  assert.equal(await shell.$eval('#navActivity', n => n.getAttribute('aria-current')), 'page');
   await shell.waitForFunction(() => document.querySelector('#activityListNotice').textContent === '暂无会话。');
   await shell.click('#navChat');
   await shell.waitForSelector('#chat:not([hidden])');
@@ -147,17 +233,23 @@ try {
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
   const desktopOpens = streamOpens;
-  for (const [width, height] of [[390, 844], [932, 430]]) {
+  current.fast = false;
+  for (const [width, height] of [[320, 640], [390, 844], [932, 430]]) {
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
     await shell.goto(origin + '?width=' + width + '#activity');
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
+    await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     assert.deepEqual(await shell.evaluate(() => [document.querySelector('#chat').hidden,
       document.querySelector('#activityPage').hidden, document.querySelector('#navActivity').getClientRects().length]),
     [false, true, 0]);
+    await assertComposerLayout(shell);
+    const fastDisabled = await shell.$eval('#toolbarFast', n => n.innerText);
+    assert.ok(fastDisabled && fastDisabled !== fastEnabled, 'Fast mode should show its current state');
+    await assertNoTooltips(shell);
   }
   assert.equal(streamOpens, desktopOpens);
   assert.deepEqual(errors, []);
-  console.log('Session activity streaming, selection, paging, details, chat drafts, scroll restoration and phone navigation passed.');
+  console.log('Session activity, compact navigation, composer controls, chat reading position and phone layouts passed.');
 } finally {
   await browser.close();
 }

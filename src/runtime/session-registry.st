@@ -132,7 +132,7 @@ registry compile: 'seedWebOverviewOn: db running: requests
   state := self webOverviewBaseStateFor: (row at: ''binding'').
   (row at: ''requestId'') ifNotNil: [ :requestId |
    summary := (row at: ''action'') = ''newConversation''
-    ifTrue: [ ''已切换会话'' ]
+    ifTrue: [ ''已重置模型上下文'' ]
     ifFalse: [ (row at: ''callState'') = ''started''
      ifTrue: [
       (requests includes: requestId)
@@ -427,8 +427,8 @@ id := request at: ''id''.
   result := Dictionary new at: ''ok'' put: true; at: ''id'' put: id; at: ''text'' put: '''';
    at: ''threadId'' put: nil; at: ''generation'' put: generation; at: ''state'' put: ''unbound''; yourself.
   db execute: ''INSERT INTO calls VALUES (?,''''completed'''',?,?)'' values: {id. STONJSON toString: request. STONJSON toString: result}.
-  self recordActivity: id title: ''已切换 Codex 会话'' on: db.
+  self recordActivity: id title: ''已重置模型上下文'' on: db.
   (self one: ''SELECT id FROM loom_sessions WHERE client_key=?'' values: { key } on: db) ifNotNil: [ :sessionId |
-   self writeWebOverview: sessionId state: ''unbound'' summary: ''已切换会话'' on: db ].
+   self writeWebOverview: sessionId state: ''unbound'' summary: ''已重置模型上下文'' on: db ].
   result ] ] ]'.
 'GT session registry installed'

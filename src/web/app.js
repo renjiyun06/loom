@@ -230,11 +230,11 @@ function renderToolbar() {
   const current = toolbarStatus?.current;
   const model = toolbarStatus?.modelLabel || current?.model || "—";
   setText($("toolbarModel"), model);
-  $("toolbarModel").title = model;
   const effort = effortLabel(current?.effort);
   setText($("toolbarEffort"), effort);
-  $("toolbarEffort").title = `思考强度 ${effort}`;
-  $("toolbarFast").hidden = current?.fast !== true;
+  const fast = $("toolbarFast");
+  fast.hidden = typeof current?.fast !== "boolean";
+  if (!fast.hidden) setText(fast, current.fast ? "Fast 开" : "Fast 关");
   setText($("toolbarContext"), percentLabel(toolbarStatus?.contextPercent));
   const weeklyUsed = toolbarStatus?.weeklyPercent;
   setText($("toolbarWeekly"), percentLabel(Number.isFinite(weeklyUsed) ? 100 - weeklyUsed : null));
@@ -385,7 +385,7 @@ function observeReplyCompletion(replyId) {
 function updateToolbarControls() {
   openSettingsButton.disabled = !authenticated || Boolean(toolbarAction);
   newConversationButton.disabled = !toolbarStatus || stateFailures > 0 || busy || !canSendMessage() || toolbarStatus.canRotate === false;
-  setButtonLabel(newConversationButton, toolbarAction === "new" ? "正在开启新会话…" : "新开会话");
+  setButtonLabel(newConversationButton, toolbarAction === "new" ? "正在重置模型上下文…" : "重置模型上下文");
   if (!settingsDialog.open) return;
   const saving = toolbarAction === "settings";
   settingsFields.disabled = !settingsOptions?.threadId || saving;
@@ -443,7 +443,7 @@ async function changeConversation(action, values) {
   }
   toolbarAction = action;
   stopToolbarRead();
-  showToolbarNotice(editing ? "" : "正在开启新会话…");
+  showToolbarNotice(editing ? "" : "正在重置模型上下文…");
   showError("settingsError");
   updateComposer();
   try {
@@ -458,7 +458,7 @@ async function changeConversation(action, values) {
       showToolbarNotice("设置已保存，下次调用生效。", 3000);
     } else {
       if (result?.current) toolbarStatus = result;
-      showToolbarNotice("下一条消息将开启新会话。", 3500);
+      showToolbarNotice("下一条消息将使用新的模型上下文，聊天记录保留。", 5000);
     }
     renderToolbar();
   } catch (error) {
@@ -895,14 +895,13 @@ async function renderDiagram(block, title) {
     link.href = url;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    link.title = title;
     link.append(image);
     enableImagePreview(link, title, imageBlob);
     block.replaceWith(link);
     url = undefined;
     if (following) scrollToLatest();
   } catch {
-    block.title = "Mermaid 图表无法渲染，已保留源码";
+    block.before(element("p", "", "图表未能显示，以下是 Mermaid 源码。"));
   } finally {
     if (url) URL.revokeObjectURL(url);
   }
@@ -1067,9 +1066,7 @@ function showImagePreview(link, name, diagramBlob) {
   imagePreviewContent.tabIndex = isDiagram ? 0 : -1;
   imagePreviewImage.alt = isDiagram ? name : "";
   imagePreviewImage.draggable = !isDiagram;
-  const title = $("imagePreviewTitle");
-  setText(title, name);
-  title.title = name;
+  setText($("imagePreviewTitle"), name);
   const download = $("imagePreviewDownload");
   download.href = diagramPreviewUrl || link.href;
   download.download = isDiagram ? diagramFileName(name) : name;
@@ -1166,7 +1163,6 @@ function attachmentChip(file, onRemove) {
   const icon = $(canPreview || /\.svg$/i.test(name.trimEnd()) ? "attachmentImageIcon" : "attachmentFileIcon");
   const item = element("li", "attachment-chip");
   const label = element(onRemove ? "span" : "a", "attachment-label");
-  label.title = name;
   label.append(icon.content.cloneNode(true), element("span", "attachment-name", name));
   item.append(label);
   if (onRemove) {
@@ -1209,7 +1205,7 @@ function newMessage() {
   status.setAttribute("role", "status");
   const promote = element("button", "quiet message-action message-promote", "插队");
   promote.type = "button";
-  promote.title = "排到普通待处理消息前面";
+  promote.setAttribute("aria-description", "排到普通待处理消息前面");
   const error = element("span", "error message-state-error");
   error.setAttribute("role", "alert");
   error.hidden = true;
@@ -1402,9 +1398,7 @@ function canSendMessage() {
 }
 
 function setButtonLabel(button, label) {
-  if (button.title === label) return;
-  button.title = label;
-  button.setAttribute("aria-label", label);
+  if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
 }
 
 function updateComposer() {

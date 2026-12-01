@@ -132,7 +132,6 @@ globalThis.LoomSessionActivity = (() => {
         status(button.children[1], session.state);
         const summary = session.activity?.text || "";
         notice(button.children[2], summary);
-        button.title = summary ? session.id + " · " + summary : session.id;
         button.setAttribute("aria-pressed", String(session.id === selected));
         if (position !== button) list.insertBefore(button, position);
         position = button.nextElementSibling;

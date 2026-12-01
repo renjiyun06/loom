@@ -505,7 +505,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else if (method === 'POST' && url.pathname === '/api/settings') {
       respond(response, 200, await bridge.saveSettings(await settingsFrom(request)));
     } else if (method === 'POST' && url.pathname === '/api/new-conversation') {
-      if ((await bodyOf(request, 4096)).length) throw new WebError(400, '新会话请求无需发送内容。');
+      if ((await bodyOf(request, 4096)).length) throw new WebError(400, '重置模型上下文的请求须使用空正文。');
       respond(response, 200, await bridge.newConversation());
     } else if (method === 'POST' && url.pathname === '/api/mermaid') {
       let value;

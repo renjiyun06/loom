@@ -661,33 +661,41 @@ globalThis.LoomSessionActivity = (() => {
     ["unknown", ["未知", "M8.5 8a3.5 3.5 0 1 1 6.5 2q-.5 1-2 2-1 .7-1 2.5 M12 18h.01"]],
   ]);
 
-  function chatSummaryLine(item) {
-    const line = element("span", "chat-summary-row");
-    const icon = element("span", "activity-icon");
-    icon.setAttribute("aria-hidden", "true");
+  function chatSummaryLine(item, line) {
+    if (!line) {
+      line = element("span", "chat-summary-row");
+      const icon = element("span", "activity-icon");
+      icon.setAttribute("aria-hidden", "true");
+      const meta = element("span", "chat-summary-meta");
+      meta.append(element("span", "chat-summary-status"));
+      line.append(icon, element("span", "chat-summary-title"), meta);
+    }
+    const [icon, title, meta] = line.children;
     const kind = item.kind === "compaction" ? "context" : typeKinds.get(item.kind) || item.kind;
     setActivityIcon(icon, {kind, tool: item.title});
-    const title = element("span", "chat-summary-title");
     text(title, item.title);
-    const meta = element("span", "chat-summary-meta");
-    const state = element("span", "chat-summary-status");
-    const [name, outline] = chatStatuses.get(item.status) || chatStatuses.get("unknown");
-    state.dataset.state = item.status;
-    if (outline) {
-      const alt = element("span", "sr-only");
-      text(alt, name);
-      state.append(alt, outlineIcon(outline));
+    const state = meta.firstElementChild;
+    const status = item.status || "unknown";
+    if (state.dataset.state !== status) {
+      const [name, outline] = chatStatuses.get(status) || chatStatuses.get("unknown");
+      state.dataset.state = status;
+      state.classList.toggle("sr-only", status === "completed");
+      if (outline) {
+        const alt = element("span", "sr-only");
+        text(alt, name);
+        state.replaceChildren(alt, outlineIcon(outline));
+      } else {
+        state.textContent = name;
+      }
+    }
+    const duration = state.nextElementSibling;
+    if (["completed", "interrupted"].includes(status) && Number.isFinite(item.durationMs)) {
+      const label = duration || element("span", "chat-summary-duration");
+      text(label, (item.durationMs / 1000) + " 秒");
+      if (!duration) meta.append(label);
     } else {
-      text(state, name);
-      if (item.status === "completed") state.classList.add("sr-only");
+      duration?.remove();
     }
-    meta.append(state);
-    if (["completed", "interrupted"].includes(item.status) && Number.isFinite(item.durationMs)) {
-      const duration = element("span", "chat-summary-duration");
-      text(duration, (item.durationMs / 1000) + " 秒");
-      meta.append(duration);
-    }
-    line.append(icon, title, meta);
     return line;
   }
 
@@ -802,6 +810,7 @@ globalThis.LoomSessionActivity = (() => {
         }
       }
       if (activeTurn === running && footerItem === latest) return;
+      const changedActivity = latest && latest.seq !== footerItem?.seq;
       activeTurn = running;
       footerItem = latest;
       footer.hidden = !running;
@@ -809,11 +818,14 @@ globalThis.LoomSessionActivity = (() => {
         footer.replaceChildren();
         return;
       }
-      const line = chatSummaryLine(latest || {kind: "status", title: "正在运行", status: "running"});
-      if (latest && footer.firstElementChild && !reducedMotion.matches) {
-        line.animate([{opacity: 0, transform: "translateY(.45em)"}, {opacity: 1, transform: "none"}], {duration: 150});
+      const previousLine = footer.firstElementChild;
+      const line = chatSummaryLine(latest || {kind: "status", title: "正在运行", status: "running"}, previousLine);
+      if (!previousLine) footer.append(line);
+      else if (changedActivity && !reducedMotion.matches) {
+        for (const cell of line.querySelectorAll(".activity-icon, .chat-summary-title")) {
+          cell.animate([{opacity: 0, transform: "translateY(.45em)"}, {opacity: 1, transform: "none"}], {duration: 150});
+        }
       }
-      footer.replaceChildren(line);
     }
 
     function setTurnMetadata(turn, data, revision) {

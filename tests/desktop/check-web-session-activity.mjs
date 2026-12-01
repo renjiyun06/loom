@@ -1393,12 +1393,12 @@ try {
   const finalText = '已核对。<img data-unsafe-test> 是消息正文。';
   const turnItem = (seq, values) => item(seq, {turnId, turnStatus: 'running', ...values});
   turnPage = {
-    items: range(250, 274).map(seq => turnItem(seq, {title: 'exec_command'})),
+    items: range(250, 273).map(seq => turnItem(seq, {title: 'exec_command', status: seq === 273 ? 'running' : 'completed'})),
     context: [
       turnItem(200, {kind: 'request', title: '调用消息', text: prompt}),
       turnItem(201, {kind: 'message', title: '中间回复', phase: 'commentary', text: commentary}),
     ],
-    turns: [{id: turnId, prompt, status: 'running'}], nextBefore: 250, cursor: '274-274',
+    turns: [{id: turnId, prompt, status: 'running'}], nextBefore: 250, cursor: '273-273',
   };
   await shell.setViewport({width: 1280, height: 760});
   expectedReads.push(initialRead);
@@ -1417,27 +1417,63 @@ try {
   assert.ok(edges[0].left > edges[1].left && edges[0].right > edges[1].right, 'Invocation should sit on the right, replies on the left');
   const liveLine = footer + ' > .chat-summary-row';
   await shell.waitForSelector(liveLine, {visible: true});
-  const liveLayout = await shell.$eval(footer, async (bar, update) => {
+  const liveLayout = await shell.$eval(footer, async (bar, revision, nextTool) => {
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
     const hasScrollbar = () => ['auto', 'scroll'].includes(getComputedStyle(bar).overflowY) &&
       bar.scrollHeight > bar.clientHeight;
+    const spinner = () => bar.querySelector('.chat-summary-status[data-state="running"] svg');
+    const rotation = () => spinner().getAnimations({subtree: true}).find(a => a.effect.getTiming().iterations === Infinity);
+    const center = () => {
+      const svg = spinner(), view = svg.viewBox.baseVal, box = bar.getBoundingClientRect();
+      const point = new DOMPoint(view.x + view.width / 2, view.y + view.height / 2)
+        .matrixTransform(svg.querySelector('path').getScreenCTM());
+      return {x: point.x - box.left, y: point.y - box.top};
+    };
+    const origin = center(), spin = rotation();
+    let maxDrift = 0;
+    function sampleCenter() {
+      const {x, y} = center();
+      maxDrift = Math.max(maxDrift, Math.hypot(x - origin.x, y - origin.y));
+    }
+    spin.pause();
+    for (const fraction of [0, .25, .5, .75]) {
+      spin.currentTime = spin.effect.getTiming().duration * fraction;
+      sampleCenter();
+    }
+    spin.play();
     const initialOverflow = hasScrollbar();
-    activityFeed.send(update);
-    // Inspect the first painted frame as well as the rest of the tool transition.
+    activityFeed.send(revision);
+    await nextFrame();
+    sampleCenter();
+    const continuedOnRevision = rotation() === spin;
+    activityFeed.send(nextTool);
+    await nextFrame();
+    const title = bar.querySelector('.chat-summary-title');
+    const titleRolls = bar.getAnimations({subtree: true}).some(a =>
+      a.effect.getTiming().iterations !== Infinity && a.effect.target.contains(title));
     let overflowDuringUpdate = false;
     const started = performance.now();
     do {
-      await nextFrame();
+      sampleCenter();
       overflowDuringUpdate ||= hasScrollbar();
+      await nextFrame();
     } while (performance.now() - started < 220);
     const style = getComputedStyle(bar);
-    return {initialOverflow, overflowDuringUpdate, borderVisible: parseFloat(style.borderTopWidth) > 0 &&
+    return {maxDrift, continuedOnRevision, continuedOnNextTool: rotation() === spin, titleRolls,
+      initialOverflow, overflowDuringUpdate, borderVisible: parseFloat(style.borderTopWidth) > 0 &&
       style.borderTopStyle !== 'none' && style.borderTopColor !== 'rgba(0, 0, 0, 0)',
-      title: bar.querySelector('.chat-summary-title').textContent};
-  }, turnItem(274, {revision: 275, title: 'runtime_eval', status: 'running', durationMs: undefined}));
-  assert.deepEqual(liveLayout, {initialOverflow: false, overflowDuringUpdate: false, borderVisible: true, title: 'runtime_eval'},
-    'The live status should have a visible top border and update without flashing a scrollbar');
+      title: title.textContent};
+  }, turnItem(273, {revision: 274, title: 'exec_command', status: 'running'}),
+    turnItem(274, {revision: 275, title: 'runtime_eval', status: 'running', durationMs: undefined}));
+  const {maxDrift, ...liveState} = liveLayout;
+  assert.ok(maxDrift < .5, 'Spinner center moved ' + maxDrift + 'px during rotation or a tool update');
+  assert.deepEqual(liveState, {continuedOnRevision: true, continuedOnNextTool: true, titleRolls: true,
+    initialOverflow: false, overflowDuringUpdate: false, borderVisible: true, title: 'runtime_eval'});
   await assertActivityView(liveLine, running);
+  await shell.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
+  assert.equal(await shell.$eval(liveLine, line => line.getAnimations({subtree: true}).length), 0,
+    'Reduced motion should leave the live running status visible and still');
+  await shell.emulateMediaFeatures([]);
   await shell.click(liveLine);
   assert.equal(await shell.$(footer + ' :is(details, summary, button, ol, [aria-expanded])'), null,
     'The live tool status is a single line without a dropdown');

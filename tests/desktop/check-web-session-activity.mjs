@@ -14,9 +14,29 @@ const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles, proc
 
 async function assertNoTooltips(page) {
   const tips = await page.$$eval('body [title]:not([title=""]), [role="tooltip"], svg title', nodes =>
-    nodes.filter(node => !node.matches('.activity-card-toggle :is(.session-name, .session-model, .session-context)[title]'))
-      .map(node => node.id || node.className || node.tagName));
+    nodes.map(node => node.id || node.className || node.tagName));
   assert.deepEqual(tips, [], 'Unexpected hover tips');
+}
+
+async function controlPaint(page, selector) {
+  return page.$eval(selector, control => [control, ...control.querySelectorAll('*'), control.closest('.composer')].filter(Boolean).map(node => {
+    const style = getComputedStyle(node);
+    return [style.color, style.backgroundColor, style.borderColor, style.borderStyle, style.boxShadow,
+      style.textShadow, style.textDecorationLine, style.opacity, style.transform, style.filter];
+  }));
+}
+
+async function assertNoMouseFeedback(page, selector) {
+  await page.mouse.move(0, 0);
+  const rest = await controlPaint(page, selector);
+  await page.hover(selector);
+  assert.deepEqual(await controlPaint(page, selector), rest, selector + ' changes appearance on hover');
+  await page.mouse.down();
+  assert.deepEqual(await controlPaint(page, selector), rest, selector + ' changes appearance while pressed');
+  // Release outside the control so this visual check does not invoke its action.
+  await page.mouse.move(0, 0);
+  await page.mouse.up();
+  assert.deepEqual(await controlPaint(page, selector), rest, selector + ' changes appearance after release');
 }
 
 async function assertSpinnerGeometry(page, row) {
@@ -561,6 +581,7 @@ try {
         return label.getClientRects().length ? label.textContent : '';
       }));
     await page.waitForSelector(switcher('worker-79'));
+    await assertNoMouseFeedback(page, switcher('main'));
     assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Collapsed cards must load only the shared overview');
     assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="false"]', nodes => nodes.length), 85);
     assert.deepEqual(await settings('main'), ['GPT-6.2-Astra', 'Ultra', 'Fast', '上下文 37%']);
@@ -958,6 +979,7 @@ try {
   await shell.click(playable + ' .voice-options-toggle');
   assert.ok(await shell.$eval(playable + ' audio', audio => audio.paused && audio.currentTime === 0 && audio.preload === 'none'));
   assert.ok(audioReads.every(path => path === '/api/audio/playable' || path === '/api/audio/legacy'));
+  await assertNoMouseFeedback(shell, playable + ' .voice-options-toggle');
   await shell.$eval('#messageScroll', scroll => {scroll.scrollTop = scroll.scrollHeight;});
   const target = '[data-id="target-user"]';
   await shell.click(target + ' .message-cancel');
@@ -992,7 +1014,9 @@ try {
       (style.content === '""' && style.width === style.height && parseFloat(style.width) > 0 && parseFloat(style.width) <= 4)
     ).map(() => node.className || node.tagName)));
   assert.deepEqual(pointSeparators, [], 'Model information should use spacing rather than dot separators');
-  await shell.hover('#navActivity');
+  for (const selector of ['#navActivity', '#openSettings']) {
+    await assertNoMouseFeedback(shell, selector);
+  }
   await assertNeutralChrome(shell, '.workspace-nav, .workspace-link, #composer, #openSettings, #newConversation');
   await assertNoTooltips(shell);
   await assertComposerLayout(shell);
@@ -1007,7 +1031,10 @@ try {
   assert.equal(current.fast, false);
   await assertModelStatus(shell, model.label, false);
   await assertUsage(shell, ['37%', '82%']);
+  const restingComposerBorder = await shell.$eval('#composer', node => getComputedStyle(node).borderColor);
   await shell.type('#messageInput', '普通草稿');
+  assert.notEqual(await shell.$eval('#composer', node => getComputedStyle(node).borderColor), restingComposerBorder,
+    'Focusing the editable draft should still identify the active input');
   await Promise.all([
     shell.waitForResponse(response => new URL(response.url()).pathname === '/api/new-conversation'),
     shell.click('#newConversation'),
@@ -1246,6 +1273,7 @@ try {
   await waitQueueTitle('拟定邮件回复');
   await assertCompactRail(shell);
   await assertRailHeader('#queueToggle', false, '当前', a.title, '队首', b.title, '等待 1 项');
+  await assertNoMouseFeedback(shell, '#queueToggle');
   assert.deepEqual(await queueCaptions(), ['当前', '队首']);
   assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
   await shell.focus('#queueToggle');
@@ -1411,8 +1439,12 @@ try {
   const reloadedDivider = await shell.$(separator);
   const reloadedEdge = await queueTopEdge('#queueToggle');
   const dividerX = reloadedEdge.positions[2], dividerY = reloadedEdge.y;
+  const dividerLine = () => reloadedDivider.evaluate(node => getComputedStyle(node, '::before').content);
+  const restingLine = await dividerLine();
   await shell.mouse.move(dividerX, dividerY);
+  assert.equal(await dividerLine(), restingLine);
   await shell.mouse.down();
+  assert.equal(await dividerLine(), restingLine);
   await shell.mouse.move(dividerX, dividerY + (splitSizes[0] + splitSizes[1]) * .05, {steps: 4});
   await shell.mouse.up();
   assert.equal(await splitValue(), dragged + 5);
@@ -1631,6 +1663,22 @@ try {
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
     await assertPhoneActivityCollapsed(shell);
+    if (width === 390) {
+      const highlighted = await shell.$$eval(':is(button, a, summary, [role="button"]), :is(button, a, summary, [role="button"]) *', nodes =>
+        nodes.filter(node => node.checkVisibility() && getComputedStyle(node).webkitTapHighlightColor !== 'rgba(0, 0, 0, 0)')
+          .map(node => node.id || node.localName));
+      assert.deepEqual(highlighted, [], 'Tapping a control or its nested icon or label must not flash a background');
+      const button = '#openSettings';
+      const rest = await controlPaint(shell, button);
+      const {x, y} = await shell.$eval(button, node => {
+        const rect = node.getBoundingClientRect();
+        return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+      });
+      await touch('touchStart', x, y);
+      assert.deepEqual(await controlPaint(shell, button), rest, 'A touch-down should not change the settings button');
+      await ax.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
+      assert.deepEqual(await controlPaint(shell, button), rest);
+    }
     if (width === 320 || width === 390) await assertPhoneHistory(width);
     if (width === 932) {
       await dragPhoneDrawer(true);

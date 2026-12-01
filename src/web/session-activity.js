@@ -245,12 +245,10 @@ globalThis.LoomSessionActivity = (() => {
       toggle.setAttribute("aria-expanded", "false");
       const name = element("span", "session-name");
       text(name, names.get(id) || id);
-      name.title = name.textContent;
       const state = element("span", "session-state");
       const stateLabel = element("span", "sr-only");
       state.append(stateLabel);
       const context = element("span", "session-context");
-      context.title = "上下文占用";
       const contextLabel = element("span", "session-context-label");
       text(contextLabel, "上下文 ");
       const contextValue = element("span", "session-context-value");
@@ -306,7 +304,6 @@ globalThis.LoomSessionActivity = (() => {
       text(card.stateLabel, states.get(session.state) || session.state || "状态未知");
       const effort = session.effort ? session.effort.charAt(0).toUpperCase() + session.effort.slice(1) : "";
       notice(card.model, session.modelLabel || session.model || "");
-      card.model.title = card.model.textContent;
       notice(card.effort, effort);
       card.effortLabel.hidden = !effort;
       card.fast.hidden = session.fast !== true;

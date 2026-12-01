@@ -50,6 +50,7 @@ globalThis.LoomVoicePlayer = (() => {
       seek.disabled = !duration || !latestSource;
       seek.max = String(duration);
       seek.value = String(elapsed);
+      seek.style.setProperty("--range-fill", (duration ? 100 * seek.valueAsNumber / duration : 0) + "%");
       seek.setAttribute("aria-valuetext", display);
       const playing = !media.paused && !media.ended;
       element.dataset.playing = String(playing);
@@ -137,6 +138,7 @@ globalThis.LoomVoicePlayer = (() => {
     mute.addEventListener("click", () => { media.muted = !media.muted; });
     media.addEventListener("volumechange", () => {
       volume.value = String(media.muted ? 0 : media.volume);
+      volume.style.setProperty("--range-fill", (100 * volume.valueAsNumber) + "%");
       mute.setAttribute("aria-pressed", String(media.muted));
     });
     speed.addEventListener("change", () => {

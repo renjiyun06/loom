@@ -53,8 +53,8 @@ clientClass compile: 'requireThread: expected during: operation
   kind: #control requiredThread: expected during: [ self withRequiredThread: expected during: operation ]'.
 clientClass compile: 'performRequest: prompt action: action
  "A restored ask: frame can enter here with the queued live invocation."
- action = ''ask'' ifTrue: [ self callQueue activeInvocation ifNotNil: [ :original |
-  original message selector = #ask: ifTrue: [
+ (action = ''ask'' and: [ self ownsModelTransport ]) ifTrue: [ self callQueue activeInvocation ifNotNil: [ :original |
+  (original message selector = #ask: and: [ original message arguments first == prompt ]) ifTrue: [
    (prompt isString and: [ prompt isNotEmpty ]) ifFalse: [ self error: ''Prompt must be a nonempty string'' ].
    ^ self runModelInvocation: original ] ] ].
  ^ self performRequest: prompt action: action invocation: nil'.

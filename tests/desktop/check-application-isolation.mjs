@@ -232,6 +232,13 @@ async function verifyGenericCallQueue() {
   }
   assert.equal(firstRequest.activityDescription.selector, 'ask:');
   assert.equal(read(path.join(ipc, 'codex-responses', recoveryId + '.json')).text, answer);
+  const legacy = await submitModel(`| prompt | prompt := 'queued before upgrade'.
+    LoomCodex scheduleMessage: (Message selector: #ask: arguments: {prompt}) caller: thisContext kind: #ask during: [
+      LoomCodex performRequest: prompt action: 'ask' ].
+    LoomCodex lastResponse`, 'queued-legacy-text-frame');
+  const receipt = (await legacy()).value;
+  assert.equal(receipt.text, 'queued before upgrade 回执');
+  assert.equal(read(path.join(ipc, 'codex-requests', receipt.id + '.json')).prompt, 'Loom 调用了你。');
 }
 
 async function verifyCancellation() {
@@ -1341,7 +1348,8 @@ async function run() {
     assert.deepEqual(await askDone(), {ok: true, value: true});
     for (const done of mailDone) assert.deepEqual(await done(), {ok: true, value: true});
     assert.deepEqual(await gt('LoomTestQueueOrder asArray', 'actual-model-call-order'), ['object', 'ask', 'Travel dates', 'Invoice July']);
-    assert.equal(await mainObjectCalls(), callsBeforePriority + 5);
+    // Parent, ordinary queued reply, independent object and text calls, and the two mail replies.
+    assert.equal(await mainObjectCalls(), callsBeforePriority + 6);
     await until('no completed calls remain in queue', async () => {
       const queue = await callQueue();
       return queue.current === null && !queue.waiting.length;

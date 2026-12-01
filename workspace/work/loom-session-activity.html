@@ -1,0 +1,186 @@
+<div id="loom-session-review" lang="zh-CN">
+  <div class="lr-preview" aria-label="评审预览">
+    <div class="lr-devices" role="group" aria-label="预览设备">
+      <button type="button" data-device="desktop" aria-pressed="true">桌面</button>
+      <button type="button" data-device="phone" aria-pressed="false">手机</button>
+    </div>
+    <small>评审稿 · 示例数据</small>
+  </div>
+  <div class="lr-shell">
+    <nav class="lr-nav" aria-label="主导航">
+      <div class="lr-brand" lang="en">Loom</div>
+      <button type="button" data-page="chat"><i data-lucide="message-square" aria-hidden="true"></i>主会话</button>
+      <button type="button" data-page="activity" aria-current="page"><i data-lucide="activity" aria-hidden="true"></i>会话活动</button>
+    </nav>
+    <main class="lr-content">
+      <section class="lr-activity" aria-label="会话活动">
+        <div class="lr-top"><h2>会话活动</h2><span>12 月 1 日</span></div>
+        <div class="lr-workarea">
+          <div class="lr-list" aria-label="选择会话">
+            <div class="lr-caption">会话 <span>3</span></div>
+            <div class="lr-sessions"></div>
+          </div>
+          <section class="lr-detail" aria-label="所选会话的活动">
+            <div class="lr-detailtop"><div><h3></h3><div class="lr-code"></div></div><span class="lr-state"></span></div>
+            <div class="lr-caption lr-chronology">最近活动<span>最新在前</span></div>
+            <div class="lr-events"></div>
+          </section>
+        </div>
+      </section>
+      <section class="lr-chat" aria-label="主会话" hidden>
+        <div class="lr-top"><h2>主会话</h2><span>Loom</span></div>
+        <div class="lr-chatbody">
+          <div class="lr-chatdate">12 月 1 日</div>
+          <div class="lr-conversation" role="log" aria-label="示例消息">
+            <div class="lr-bubble">帮我找一下今天值得看的开源项目。</div>
+            <div class="lr-answer"><b>Loom</b><p>我会查看今天的热门仓库，挑出值得关注的项目，并说明入选原因。</p></div>
+          </div>
+          <form class="lr-compose">
+            <textarea rows="2" maxlength="500" aria-label="示例消息" placeholder="发消息给 Loom…" ></textarea>
+            <div class="lr-tools">
+              <button class="lr-tool" type="button" data-chat-tool="attachment" aria-label="添加附件"><i data-lucide="paperclip" aria-hidden="true"></i><span>附件</span></button>
+              <button class="lr-tool" type="button" data-chat-tool="voice" aria-label="录音"><i data-lucide="mic" aria-hidden="true"></i><span>语音</span></button>
+              <button class="lr-send" type="submit" disabled>发送</button>
+            </div>
+            <div class="lr-notice" role="status" hidden></div>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+<style>
+#loom-session-review{color-scheme:light dark;--lr-bg:light-dark(#fff,#161819);--lr-rail:light-dark(#f5f5f1,#1c1e1f);--lr-pane:light-dark(#fbfbf8,#1a1c1d);--lr-fg:light-dark(#252926,#e9ebe6);--lr-dim:light-dark(#5d635f,#b0b7b3);--lr-line:light-dark(#dedfda,#383e3b);--lr-selected:light-dark(#e6e9e2,#303931);--lr-active:light-dark(#246749,#89cfaa);font:14px/1.55 "Inter","Microsoft YaHei UI","PingFang SC",sans-serif;color:var(--lr-fg);container-type:inline-size;}
+#loom-session-review *{box-sizing:border-box} #loom-session-review [hidden]{display:none!important}
+#loom-session-review :is(h2,h3,p){margin:0} #loom-session-review button,#loom-session-review textarea{font:inherit;color:inherit} #loom-session-review button{cursor:pointer} #loom-session-review button:focus-visible,#loom-session-review summary:focus-visible,#loom-session-review textarea:focus-visible{outline:2px solid var(--lr-active);outline-offset:2px}
+#loom-session-review .lr-preview{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px} #loom-session-review .lr-preview small{font-size:12px;color:var(--lr-dim)}
+#loom-session-review .lr-devices{display:flex;background:var(--lr-rail);border:1px solid var(--lr-line);border-radius:8px;padding:3px} #loom-session-review .lr-devices button{border:0;border-radius:5px;background:transparent;color:var(--lr-dim);padding:4px 15px;font-size:13px} #loom-session-review .lr-devices [aria-pressed="true"]{background:var(--lr-bg);color:var(--lr-fg);box-shadow:0 1px 3px #0002}
+#loom-session-review .lr-shell{width:100%;display:grid;grid-template-columns:minmax(112px,15%) minmax(0,1fr);border:1px solid var(--lr-line);border-radius:13px;overflow:hidden;background:var(--lr-bg)}
+#loom-session-review .lr-nav{display:flex;flex-direction:column;align-items:stretch;gap:4px;background:var(--lr-rail);padding:18px 9px;border-right:1px solid var(--lr-line)} #loom-session-review .lr-brand{font:600 24px/1.2 Georgia,serif;letter-spacing:-1.3px;margin:4px 10px 24px} #loom-session-review .lr-nav button{border:0;background:transparent;padding:9px 10px;display:flex;align-items:center;gap:8px;text-align:left;border-radius:7px;white-space:nowrap} #loom-session-review .lr-nav svg,#loom-session-review .lr-tools svg{width:16px;height:16px;flex:0 0 auto} #loom-session-review .lr-nav [aria-current="page"]{background:var(--lr-selected);font-weight:600}
+#loom-session-review .lr-content{min-width:0} #loom-session-review .lr-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:70px;padding:15px 24px;border-bottom:1px solid var(--lr-line)} #loom-session-review .lr-top h2{font-size:22px;letter-spacing:-.02em;font-weight:600} #loom-session-review .lr-top span,#loom-session-review .lr-code,#loom-session-review time{font-size:12px;color:var(--lr-dim);font-variant-numeric:tabular-nums}
+#loom-session-review .lr-workarea{display:grid;grid-template-columns:minmax(166px,33%) minmax(0,1fr);min-height:348px} #loom-session-review .lr-list{background:var(--lr-pane);border-right:1px solid var(--lr-line);padding:16px 8px} #loom-session-review .lr-caption{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--lr-dim);padding:0 9px 9px} #loom-session-review .lr-caption span{font-weight:400}
+#loom-session-review .lr-session{display:block;width:100%;text-align:left;border:1px solid transparent;background:transparent;border-radius:8px;padding:11px 9px;margin:1px 0 5px} #loom-session-review .lr-session[aria-pressed="true"]{border-color:var(--lr-line);background:var(--lr-bg);box-shadow:inset 3px 0 var(--lr-active)} #loom-session-review .lr-sname{font-weight:600;display:block;overflow-wrap:anywhere} #loom-session-review .lr-subline{font-size:12px;color:var(--lr-dim);display:block;margin-top:2px;overflow-wrap:anywhere}
+#loom-session-review .lr-detail{padding:20px 22px;min-width:0} #loom-session-review .lr-detailtop{display:flex;gap:9px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap} #loom-session-review .lr-detailtop h3{font-size:18px;font-weight:600} #loom-session-review .lr-code{font-family:"IBM Plex Mono",Consolas,monospace;overflow-wrap:anywhere} #loom-session-review .lr-state{font-size:12px;color:var(--lr-dim);white-space:nowrap;display:flex;align-items:center;gap:5px} #loom-session-review .lr-state:before{content:"";border:1px solid currentColor;border-radius:50%;width:7px;height:7px} #loom-session-review .lr-state[data-live="true"]{color:var(--lr-active)} #loom-session-review .lr-state[data-live="true"]:before{background:currentColor}
+#loom-session-review .lr-chronology{justify-content:space-between;padding:18px 0 6px;margin-top:15px;border-top:1px solid var(--lr-line)} #loom-session-review .lr-event{position:relative;padding-left:16px;border-left:1px solid var(--lr-line);margin-left:4px} #loom-session-review .lr-event:last-child{border-color:transparent} #loom-session-review .lr-event:before{position:absolute;content:"";width:8px;height:8px;left:-4.5px;top:13px;border:1.5px solid var(--lr-dim);border-radius:100%;background:var(--lr-bg)} #loom-session-review .lr-event[data-current="true"]:before{background:var(--lr-active);border-color:var(--lr-active)}
+#loom-session-review .lr-event summary{list-style:none;display:grid;grid-template-columns:auto 1fr auto;align-items:baseline;gap:10px;padding:7px 0;cursor:pointer} #loom-session-review .lr-event summary::-webkit-details-marker{display:none} #loom-session-review .lr-event summary:after{content:"›";color:var(--lr-dim);font-size:17px;line-height:1} #loom-session-review .lr-event[open] summary:after{transform:rotate(90deg)} #loom-session-review .lr-event p{margin:0 0 4px;padding:0 0 6px;color:var(--lr-dim);font-size:13px;overflow-wrap:anywhere}
+#loom-session-review .lr-chatbody{max-width:680px;min-height:348px;margin:auto;padding:16px 25px 20px;display:flex;flex-direction:column} #loom-session-review .lr-chatdate{font-size:12px;color:var(--lr-dim);text-align:center;margin:0 0 12px} #loom-session-review .lr-conversation{display:flex;flex-direction:column;align-items:flex-start;gap:15px;margin-bottom:25px;overflow-wrap:anywhere} #loom-session-review .lr-bubble{align-self:flex-end;background:var(--lr-selected);padding:8px 13px;border-radius:12px 12px 3px 12px;max-width:88%} #loom-session-review .lr-answer{max-width:89%} #loom-session-review .lr-answer b{font:600 16px Georgia,serif} #loom-session-review .lr-answer p{margin-top:4px}
+#loom-session-review .lr-compose{margin-top:auto;border:1px solid var(--lr-line);padding:7px 9px;border-radius:10px} #loom-session-review textarea{border:0;resize:vertical;background:transparent;width:100%;padding:4px;min-height:44px} #loom-session-review .lr-tools{display:flex;align-items:center;gap:7px} #loom-session-review .lr-tool{display:inline-flex;gap:4px;align-items:center;color:var(--lr-dim);background:transparent;border:0;padding:4px} #loom-session-review .lr-tools .lr-tool span,#loom-session-review .lr-notice{font-size:12px} #loom-session-review .lr-send{margin-left:auto;color:var(--lr-bg);background:var(--lr-fg);border:0;border-radius:6px;padding:5px 12px} #loom-session-review .lr-send:disabled{opacity:.4;cursor:default} #loom-session-review .lr-notice{margin:7px 4px 0;color:var(--lr-dim)}
+#loom-session-review[data-view="phone"] .lr-shell{display:block;max-width:385px;margin:0 auto} #loom-session-review[data-view="phone"] .lr-nav{display:none} #loom-session-review[data-view="phone"] .lr-chatbody{min-height:395px;padding:16px} #loom-session-review[data-view="phone"] .lr-top{min-height:57px;padding:13px 16px}
+@container(max-width:660px){#loom-session-review .lr-shell{grid-template-columns:auto minmax(0,1fr)} #loom-session-review .lr-nav{padding:14px 5px} #loom-session-review .lr-nav button{padding:8px 5px;font-size:13px} #loom-session-review .lr-nav svg{display:none} #loom-session-review .lr-detail{padding:15px 12px} #loom-session-review .lr-workarea{grid-template-columns:minmax(130px,33%) minmax(0,1fr)} #loom-session-review .lr-list{padding:13px 4px} #loom-session-review .lr-event summary{gap:6px}}
+@container(max-width:510px){#loom-session-review .lr-shell{display:block} #loom-session-review .lr-nav{display:flex;flex-direction:row;align-items:center;gap:9px;border-right:0;border-bottom:1px solid var(--lr-line);padding:5px 9px} #loom-session-review .lr-brand{font-size:19px;margin:0 4px 0 0} #loom-session-review .lr-workarea{display:block} #loom-session-review .lr-list{border-right:0;border-bottom:1px solid var(--lr-line)} #loom-session-review .lr-sessions{display:flex;flex-wrap:wrap;gap:4px;padding:0 4px} #loom-session-review .lr-session{width:auto;flex:1 1 80px;margin:0;padding:6px} #loom-session-review .lr-subline{display:none} #loom-session-review .lr-top{min-height:54px;padding:9px 12px} #loom-session-review .lr-detail{padding:14px} #loom-session-review .lr-chatbody{padding:15px}}
+@media(pointer:coarse){#loom-session-review button,#loom-session-review summary{min-height:44px} #loom-session-review textarea{font-size:16px}}
+</style>
+<script>
+(() => {
+  const root = document.getElementById("loom-session-review");
+  const el = selector => root.querySelector(selector);
+  const sessions = [
+    { id:"main", name:"主会话", state:"空闲", summary:"已回复用户", events:[
+      ["10:32","已回复用户","结果已交回主会话，用户可以继续发送消息。"],
+      ["10:31","整理回复","汇总这次请求的处理结果。"],
+      ["10:30","收到用户消息","主会话开始处理一条文字请求。"] ] },
+    { id:"github-trending", name:"GitHub Trending", state:"运行中", summary:"正在分析仓库", events:[
+      ["10:35","正在分析仓库","已完成 1 个仓库的分析，正在阅读第 2 个仓库的说明。"],
+      ["10:34","已合并候选仓库","日榜、周榜和月榜中的重复条目已合并。"],
+      ["10:33","已读取三个榜单","日榜、周榜和月榜均已读取。"],
+      ["10:32","收到定时任务","本次任务将整理 3 个值得关注的仓库。"] ] },
+    { id:"zhihu-recommendations", name:"知乎推荐", state:"空闲", summary:"本次阅读已完成", events:[
+      ["09:48","本次阅读已完成","已保存本次阅读的推荐条目与分析。"],
+      ["09:45","已整理推荐条目","读完选中的条目并归纳要点。"],
+      ["09:42","开始读取推荐","知乎推荐会话开始执行阅读任务。"] ] }
+  ];
+  let device = root.getBoundingClientRect().width < 550 ? "phone" : "desktop";
+  let page = "activity";
+  let sessionId = "github-trending";
+  let expanded = null;
+  function applySaved(saved) {
+    const value = saved?.modelContent;
+    if (!value) return;
+    if (["phone","desktop"].includes(value.device)) device = value.device;
+    if (["activity","chat"].includes(value.page)) page = value.page;
+    if (sessions.some(item => item.id === value.sessionId)) sessionId = value.sessionId;
+    expanded = Number.isInteger(saved.privateContent?.expanded) ? saved.privateContent.expanded : null;
+  }
+  function remember() {
+    window.openai?.setWidgetState?.({modelContent:{device,page,sessionId},privateContent:{expanded}})?.catch(()=>{});
+  }
+  function node(tag, cls, text) {
+    const result = document.createElement(tag);
+    if (cls) result.className = cls;
+    if (text) result.textContent = text;
+    return result;
+  }
+  function showSession() {
+    const selected = sessions.find(item => item.id === sessionId);
+    const list = el(".lr-sessions");
+    if (!list.childElementCount) {
+      for (const item of sessions) {
+        const button = node("button","lr-session");
+        button.type = "button"; button.dataset.session = item.id;
+        button.append(node("span","lr-sname",item.name),node("span","lr-subline",item.state+" · "+item.summary));
+        list.append(button);
+      }
+    }
+    list.querySelectorAll("button").forEach(button => button.setAttribute("aria-pressed",String(button.dataset.session === sessionId)));
+    el(".lr-detailtop h3").textContent = selected.name;
+    el(".lr-code").textContent = selected.id;
+    const status = el(".lr-state");
+    status.textContent = selected.state; status.dataset.live = String(selected.state === "运行中");
+    const events = el(".lr-events");
+    events.replaceChildren();
+    selected.events.forEach(([time,title,detail],i) => {
+      const row = node("details","lr-event");
+      const summary = node("summary");
+      summary.append(node("time","",time),node("span","",title));
+      row.append(summary,node("p","",detail));
+      row.dataset.current = String(i === 0 && selected.state === "运行中");
+      row.dataset.index = String(i);
+      row.open = expanded === i;
+      events.append(row);
+    });
+  }
+  function render() {
+    root.dataset.view = device;
+    root.querySelectorAll("[data-device]").forEach(b => b.setAttribute("aria-pressed",String(b.dataset.device === device)));
+    const activity = device === "desktop" && page === "activity";
+    el(".lr-activity").hidden = !activity; el(".lr-chat").hidden = activity;
+    root.querySelectorAll("[data-page]").forEach(b => {
+      if (b.dataset.page === page) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current");
+    });
+    showSession();
+  }
+  root.addEventListener("click", event => {
+    const button = event.target.closest("button");
+    if (button?.dataset.device) {device = button.dataset.device; render(); remember();}
+    else if (button?.dataset.page) {page = button.dataset.page; render(); remember();}
+    else if (button?.dataset.session) {sessionId = button.dataset.session; expanded = null; showSession(); remember();}
+    else if (button?.dataset.chatTool) {
+      const note = el(".lr-notice"); note.hidden = false;
+      note.textContent = button.dataset.chatTool === "attachment" ? "正式页面在这里选择附件。" : "正式页面在这里开始录音。";
+    } else {
+      const summary = event.target.closest("summary");
+      if (summary) {
+        event.preventDefault();
+        const row = summary.parentElement;
+        expanded = row.open ? null : Number(row.dataset.index);
+        el(".lr-events").querySelectorAll("details").forEach(r => {r.open = Number(r.dataset.index) === expanded;});
+        remember();
+      }
+    }
+  });
+  const input = el("textarea");
+  input.addEventListener("input",() => {el(".lr-send").disabled = !input.value.trim();});
+  el(".lr-compose").addEventListener("submit",event => {
+    event.preventDefault();
+    const text = input.value.trim(); if (!text) return;
+    el(".lr-conversation").append(node("div","lr-bubble",text));
+    input.value = ""; el(".lr-send").disabled = true;
+    el(".lr-notice").textContent = "消息已加入示例对话。"; el(".lr-notice").hidden = false;
+  });
+  applySaved(window.openai?.widgetState);
+  render();
+  window.addEventListener("openai:set_globals",event => {
+    if (event.detail?.globals?.widgetState) {applySaved(event.detail.globals.widgetState); render();}
+  });
+})();
+</script>

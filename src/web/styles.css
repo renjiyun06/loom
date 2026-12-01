@@ -855,7 +855,8 @@ input:focus, textarea:focus { outline: none; }
   width: 100%;
   min-height: 2rem;
   padding-inline: var(--settings-field-padding) calc(var(--settings-field-padding) + 1rem);
-  border: 1px solid var(--muted);
+  border: 1px solid var(--line);
+  border-radius: .45rem;
   background-color: var(--surface);
   font: inherit;
   color: var(--ink);
@@ -870,8 +871,7 @@ input:focus, textarea:focus { outline: none; }
   border-radius: .25rem;
   background: transparent;
   color: var(--accent);
-  text-decoration: underline;
-  text-underline-offset: .15em;
+  text-decoration: none;
 }
 .voice-mute[aria-pressed="true"] { background: var(--active); }
 .voice-error { margin: .25rem 0 0; font-size: .8rem; }

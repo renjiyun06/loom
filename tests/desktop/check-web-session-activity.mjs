@@ -996,12 +996,27 @@ try {
   assert.ok(audioReads.includes('/api/audio/playable'));
   await shell.click(playable + ' .voice-options-toggle');
   await shell.waitForSelector(playable + ' .voice-speed', {visible: true});
+  const speedBorder = await shell.$eval(playable + ' .voice-speed', select => {
+    const style = getComputedStyle(select);
+    return {width: style.borderWidth, style: style.borderStyle, color: style.borderColor,
+      panelColor: getComputedStyle(select.closest('.voice-options')).borderColor,
+      corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius]};
+  });
+  assert.equal(speedBorder.width, '1px');
+  assert.equal(speedBorder.style, 'solid');
+  assert.equal(speedBorder.color, speedBorder.panelColor);
+  assert.ok(speedBorder.corners.every(radius => parseFloat(radius) > 0), 'The playback speed select should have four rounded corners');
+  const textDecoration = selector => shell.$eval(playable + ' ' + selector, node => getComputedStyle(node).textDecorationLine);
+  assert.equal(await textDecoration('.voice-mute[aria-pressed="false"]'), 'none');
+  assert.equal(await textDecoration('.voice-download'), 'none');
   await shell.select(playable + ' .voice-speed', '1.5');
   assert.equal(await shell.$eval(playable + ' audio', audio => audio.playbackRate), 1.5);
   await shell.click(playable + ' .voice-volume');
   assert.ok(await shell.$eval(playable + ' audio', audio => audio.volume > .2 && audio.volume < .8));
   await shell.click(playable + ' .voice-mute');
   assert.ok(await shell.$eval(playable + ' audio', audio => audio.muted || audio.volume === 0));
+  await shell.waitForSelector(playable + ' .voice-mute[aria-pressed="true"]');
+  assert.equal(await textDecoration('.voice-mute[aria-pressed="true"]'), 'none');
   await shell.click(playable + ' .voice-mute');
   assert.ok(await shell.$eval(playable + ' audio', audio => !audio.muted && audio.volume > .2 && audio.volume < .8));
   const downloadPath = () => shell.$eval(playable + ' .voice-download', link => link.hasAttribute('download') && new URL(link.href).pathname);

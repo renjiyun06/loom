@@ -1,7 +1,9 @@
 "An intercepted Smalltalk send. The arguments and result stay in this image."
 | invocation |
 invocation := (Object << #LMInvocation
- slots: #(message caller requestId submitted result attempts originalRequestId replacesRequestId);
+ slots: #(message caller requestId submitted result attempts originalRequestId replacesRequestId
+  queue queueId queueKind queueDescriptor requiredThreadId originatingRun admissionGate admissionState
+  prioritized nestedResult nestedFailure nestedReceipt priorityRun);
  package: 'Loom-Codex') install.
 Smalltalk globals at: #LoomPendingInvocations ifAbsentPut: [ Dictionary new ].
 invocation class compile: 'pendingAt: id
@@ -46,10 +48,13 @@ invocation compile: 'discardUnsavedResult
  submitted := false.
  result := nil'.
 invocation compile: 'result
+ (#(completed delivered failed) includes: admissionState) ifTrue: [
+  nestedFailure ifNotNil: [ self error: nestedFailure ]. ^ nestedResult ].
  submitted ifFalse: [ self error: ''Codex did not return a GT object for '', message selector asString ].
  ^ result'.
 #(selector arguments argumentAt: hasResult markedCallerSource prompt evaluate:sessionId:) do: [ :selector |
  (invocation includesSelector: selector) ifTrue: [ invocation removeSelector: selector ] ].
+Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'invocation-queue.st') contents.
 LMCodexClient compile: 'submitModelMessage: message caller: caller requiredThread: expected
  | original |
  LMBusinessProcess value ifNotNil: [ :run |
@@ -60,9 +65,9 @@ LMCodexClient compile: 'submitModelMessage: message caller: caller requiredThrea
   process == Processor activeProcess ifTrue: [
    self error: ''Call LoomCodex from an independent GT Process to keep the desktop responsive'' ] ].
  original := LMInvocation new message: message caller: caller; yourself.
- ^ self serializeMessage: message caller: caller during: [
+ ^ self schedule: original kind: #object requiredThread: expected during: [
   expected ifNil: [ self runModelInvocation: original ] ifNotNil: [
-   self requireThread: expected during: [ self runModelInvocation: original ] ] ]'.
+   self withRequiredThread: expected during: [ self runModelInvocation: original ] ] ]'.
 LMCodexClient compile: 'runModelInvocation: original
   | outcome receipt |
   ^ [

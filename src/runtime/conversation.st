@@ -231,6 +231,8 @@ conversation compile: 'captureReplyTo: message
   at: ''invocation'' put: (self replyInvocationFor: message); yourself'.
 conversation compile: 'replyInvocationFor: message
  | run |
+ LMPriorityReplyReceipt value ifNotNil: [ :slot |
+  (slot key = (message at: ''id'') and: [ slot value notNil ]) ifTrue: [ ^ slot value ] ].
  run := LMBusinessProcess value.
  ^ (run notNil and: [ run == priorityRun ])
   ifTrue: [ Dictionary new at: ''id'' put: run callId; at: ''threadId'' put: run threadId;
@@ -246,8 +248,10 @@ conversation compile: 'closeBrowserFor: answerReceipt using: session
  and is the one used by that invocation. Leave user-owned browsers and uncertain
  targets alone. Return a GT Dictionary through loomReturn with ok true if that
  instance is confirmed closed, or ok false and an error String otherwise."
- ^ session requireThread: (answerReceipt at: ''threadId'')
-  send: (Message selector: #closeBrowserUsedFor: arguments: { answerReceipt at: ''id'' })'.
+ ^ LMCallDescription value: (Dictionary new at: ''source'' put: ''主对话''; at: ''title'' put: ''关闭任务浏览器'';
+  at: ''messageId'' put: (answerReceipt at: ''messageId'' ifAbsent: [ self currentMessageId ]); yourself) during: [
+   session requireThread: (answerReceipt at: ''threadId'')
+    send: (Message selector: #closeBrowserUsedFor: arguments: { answerReceipt at: ''id'' }) ]'.
 conversation compile: 'performBrowserCloseFor: reply
  | result |
  closingBrowser := true.
@@ -288,6 +292,9 @@ conversation compile: 'processClaimed: message
   mutex critical: [ currentId := nil. priorityMessageId := nil. priorityRun := nil ].
   self publishWebConversationState ]'.
 conversation compile: 'completedReplyFor: message
+ ^ LMPriorityReplyReceipt value: ((message at: ''id'') -> nil)
+  during: [ self completeReplyAndBrowserFor: message ]'.
+conversation compile: 'completeReplyAndBrowserFor: message
  | reply id |
  id := message at: ''id''.
  reply := self storage: ''staged-browser-reply'' options: (Dictionary new at: ''id'' put: id; yourself).

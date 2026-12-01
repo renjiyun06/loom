@@ -64,6 +64,12 @@ host compile: 'isToolProcess
 host compile: 'registry ^ registry'.
 host compile: 'steerPriority: childId for: conversation message: parentId client: key
  ^ transport steerPriority: childId for: conversation message: parentId client: key'.
+host compile: 'notifyPriorityForQueue: queue
+ ^ transport notifyPriorityForQueue: queue'.
+host compile: 'priorityThreadForRequest: requestId client: key
+ ^ transport priorityThreadForRequest: requestId client: key'.
+host compile: 'claimFromQueue: queue forRun: run
+ ^ transport claimFromQueue: queue forRun: run'.
 host compile: 'settingsForClient: key
  | thread |
  thread := registry database: [ :db |

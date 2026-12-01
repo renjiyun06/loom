@@ -61,7 +61,8 @@ globalThis.LoomCallQueue = {
         setText(labels[0], state);
         setText(labels[1], item.title);
         setText(labels[2], item.summary !== item.title ? item.summary : "");
-        const metadata = [["来源", item.source], ["方法", item.selector], ["摘要", item.summary || item.title]];
+        const metadata = [["来源", item.source], ["业务类型", item.businessType], ["业务编号", item.businessId],
+          ["方法", item.selector], ["摘要", item.summary || item.title]];
         details.lastElementChild.replaceChildren(...metadata.filter(([, value]) => value).flatMap(([key, value]) =>
           [element("dt", "", key), element("dd", "", value)]));
         if (row !== position) list.insertBefore(row, position);

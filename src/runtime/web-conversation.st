@@ -24,15 +24,9 @@ LMConversation compile: 'webCallQueue
  ^ LMWebConversation callQueue: schedule parent: parent child: child
   selector: (run ifNotNil: #callQueuePendingSelector) inputs: inputs'.
 web class compile: 'queueInput: message kind: kind selector: selector
- | id audio attachments summary |
- id := message at: ''id''. audio := message includesKey: ''audioId''.
- summary := message at: ''sequence'' ifPresent: [ :n | ''消息 #'', n asString ] ifAbsent: [ '''' ].
- attachments := message at: ''attachmentIds'' ifAbsent: [ #() ].
- attachments ifNotEmpty: [ summary := summary, ''　附件 '', attachments size asString, '' 个'' ].
- ^ Dictionary new at: ''id'' put: (''message:'', id); at: ''messageId'' put: id; at: ''kind'' put: kind;
-  at: ''source'' put: ''主对话''; at: ''selector'' put: selector; at: ''summary'' put: summary;
-  at: ''title'' put: (selector = ''closeBrowserUsedFor:'' ifTrue: [ ''关闭任务浏览器'' ]
-   ifFalse: [ audio ifTrue: [ ''回复语音消息'' ] ifFalse: [ ''回复对话消息'' ] ]); yourself'.
+ ^ (LMReplyContext chatDescriptionFor: message selector: selector)
+  at: ''id'' put: (''message:'', (message at: ''id'')); at: ''kind'' put: kind;
+  at: ''selector'' put: selector; yourself'.
 web class compile: 'queuedInput: message audioJob: job priorityParent: parentId
  | correction selector |
  selector := ''replyTo:usingContext:''.
@@ -46,14 +40,16 @@ web class compile: 'queuedInput: message audioJob: job priorityParent: parentId
   ^ self queueInput: message kind: ''priority'' selector: selector ].
  ^ self queueInput: message kind: ''pendingInput'' selector: nil'.
 web class compile: 'callQueue: schedule parent: parentId child: childId selector: childSelector inputs: inputs
- | current fifo admitted priorityParent child suspended priorities business jobs next |
+ | current fifo admitted priorityParent child suspended root priorities business jobs next |
  current := schedule at: ''current''. fifo := schedule at: ''waiting''.
+ suspended := schedule at: ''suspended'' ifAbsent: [ nil ]. root := suspended ifNil: [ current ].
  admitted := Set new.
  fifo do: [ :call | call at: ''messageId'' ifPresent: [ :id | admitted add: id ] ].
  current ifNotNil: [ current at: ''messageId'' ifPresent: [ :id | admitted add: id ] ].
- (parentId notNil and: [ current notNil and: [
-  (current at: ''messageId'' ifAbsent: [ nil ]) = parentId and: [
-   (current at: ''selector'') ~= ''closeBrowserUsedFor:'' ] ] ]) ifTrue: [ priorityParent := parentId ].
+ root ifNotNil: [ root at: ''messageId'' ifPresent: [ :id | admitted add: id ] ].
+ (parentId notNil and: [ root notNil and: [
+  (root at: ''messageId'' ifAbsent: [ nil ]) = parentId and: [
+   (root at: ''selector'') ~= ''closeBrowserUsedFor:'' ] ] ]) ifTrue: [ priorityParent := parentId ].
  priorities := OrderedCollection new. business := OrderedCollection new.
  inputs do: [ :message | | id job |
   id := message at: ''id''.
@@ -66,12 +62,18 @@ web class compile: 'callQueue: schedule parent: parentId child: childId selector
    (self queuedInput: message audioJob: job priorityParent: priorityParent) ifNotNil: [ :item |
     ((item at: ''kind'') = ''priority'' ifTrue: [ priorities ] ifFalse: [ business ]) add: item ] ] ] ].
  (priorityParent notNil and: [ childId notNil ]) ifTrue: [
-  suspended := current.
-  current := child ifNil: [ self queueInput: (Dictionary new at: ''id'' put: childId; yourself)
-   kind: ''priority'' selector: childSelector ] ].
+  suspended ifNil: [
+   suspended := current.
+   current := child ifNil: [ self queueInput: (Dictionary new at: ''id'' put: childId; yourself)
+    kind: ''priority'' selector: childSelector ] ] ifNotNil: [
+   (current notNil and: [ (current at: ''messageId'' ifAbsent: [ nil ]) = childId ]) ifTrue: [
+    current := current copy at: ''kind'' put: ''priority''; yourself ] ] ].
  "An admitted parent drains ready child requests, resumes, then releases its FIFO slot.
   A ready business input is only a forecast until it actually calls the session."
- next := priorities ifEmpty: [ suspended ifNil: [ fifo ifEmpty: [ nil ] ifNotEmpty: [ fifo first ] ] ]
+ next := priorities ifEmpty: [
+  (fifo notEmpty and: [ (fifo first at: ''kind'' ifAbsent: [ nil ]) = ''priority'' ])
+   ifTrue: [ fifo first ]
+   ifFalse: [ suspended ifNil: [ fifo ifEmpty: [ nil ] ifNotEmpty: [ fifo first ] ] ] ]
   ifNotEmpty: [ priorities first ].
  (next isNil and: [ parentId isNil or: [ admitted includes: parentId ] ]) ifTrue: [
   next := business detect: [ :item | (item at: ''kind'') = ''pendingInput'' ] ifNone: [ nil ] ].

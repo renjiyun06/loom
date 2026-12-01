@@ -375,6 +375,10 @@ transport compile: 'saveObject: object from: invocation during: current
   Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
    (conversation respondsTo: #assertPrioritiesHandledFor:) ifTrue: [
     conversation assertPrioritiesHandledFor: invocation ] ].
+  (self canTakePriorityDuring: current) ifTrue: [
+   (LMInvocationQueue existingForClientKey: (current at: ''clientKey'')) ifNotNil: [ :queue |
+    (queue nextNestablePriorityForRequest: (current at: ''requestId'') onThread: (current at: ''threadId'')) ifNotNil: [
+     self error: ''有独立调用等待插队。先执行 loomRun takePriority 并交回子请求结果，再继续当前调用。'' ] ] ].
   invocation return: object.
   (current at: ''objectSaved'' ifAbsent: [ false ]) ifFalse: [
    [ LMExecution checkpoint ] on: Error do: [ :error |
@@ -438,6 +442,9 @@ self registerTurn: current.
    at: ''input'' put: {Dictionary new at: ''type'' put: ''text''; at: ''text'' put: (request at: ''prompt'');
     at: ''text_elements'' put: #(); yourself}; yourself.
   self rpc: ''turn/start'' params: params.
+  (LMInvocationQueue existingForClientKey: (current at: ''clientKey'')) ifNotNil: [ :queue |
+   (queue nextNestablePriorityForRequest: (current at: ''requestId'') onThread: thread) ifNotNil: [ :priority |
+    queue client notifyPriorityFor: priority ] ].
   (current at: ''objectInvocation'') ifTrue: [
    Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
     ((conversation respondsTo: #notifyPendingPriority) and: [
@@ -505,6 +512,39 @@ text := String lf join: ((finals ifEmpty: [ rows ]) collect: [ :item | item at: 
 transport compile: 'recoveryReceipt: receipt handoff: handoff
  handoff ifTrue: [ receipt at: ''replaceCodexSession'' put: true ].
  ^ receipt at: ''ok'' put: false; at: ''needsRecovery'' put: true; yourself'.
+transport compile: 'canTakePriorityDuring: current
+ ^ (self canSteerDuring: current) and: [
+  (current at: ''objectSaved'' ifAbsent: [ false ]) not and: [ (current includesKey: ''completed'') not ] ]'.
+transport compile: 'priorityThreadForRequest: requestId client: key
+ | current |
+ current := self activeForClient: key.
+ (current notNil and: [ (current at: ''requestId'') = requestId and: [ self canTakePriorityDuring: current ] ])
+  ifFalse: [ ^ nil ].
+ ^ current at: ''threadId'''.
+transport compile: 'claimFromQueue: queue forRun: run
+ | current |
+ current := self activeForClient: run client.
+ (current notNil and: [ (current at: ''requestId'') = run callId ]) ifFalse: [ ^ nil ].
+ ^ (self objectReturnLockDuring: current) critical: [
+  (self canTakePriorityDuring: current) ifFalse: [ ^ nil ].
+  (current at: ''objectInvocation'') ifTrue: [
+   Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
+    (conversation respondsTo: #assertPrioritiesHandledFor:) ifTrue: [
+     conversation assertPrioritiesHandledFor: (LMInvocation pendingAt: run callId) ] ] ].
+  queue claimPriorityForRequest: run callId onThread: run threadId ]'.
+transport compile: 'notifyPriorityForQueue: queue
+ | current |
+ current := self activeForClient: queue client clientKey.
+ current ifNil: [ ^ false ].
+ ^ (self objectReturnLockDuring: current) critical: [ | next notices prompt |
+  (self canTakePriorityDuring: current) ifFalse: [ ^ false ].
+  next := queue nextNestablePriorityForRequest: (current at: ''requestId'') onThread: (current at: ''threadId'').
+  next ifNil: [ ^ false ].
+  notices := current at: ''queuePrioritySteers'' ifAbsentPut: [ Set new ].
+  (notices includes: next queueId) ifTrue: [ ^ true ].
+  prompt := ''有独立调用等待插队。先完成手上的子请求，然后用 runtime_eval 执行 loomRun takePriority。收到 subrequest 时，用 loomRun request: requestId 读取原调用、调用方和实参。按调用约定用 loomRun answer: requestId with: result 交回对象。ask: 的第一个参数是提问，交回 String 答复。处理失败时用 loomRun fail: requestId reason: errorText。逐次执行 loomRun takePriority 直到返回 nil，再继续原调用。''.
+  (self steerText: prompt during: current) ifFalse: [ ^ false ].
+  notices add: next queueId. true ]'.
 transport compile: 'steerPriority: childId for: conversation message: parentId client: key
  | current |
  (childId isString and: [ parentId isString and: [ childId ~= parentId ] ]) ifFalse: [ ^ false ].
@@ -538,12 +578,14 @@ transport compile: 'steerText: prompt during: current
    at: ''text_elements'' put: #(); yourself }; yourself) timeout: 5.
  ^ response isDictionary and: [ (response at: ''turnId'' ifAbsent: [ nil ]) = turnId ]'.
 transport compile: 'canHandoffDuring: current
+ ^ (self canSteerDuring: current) and: [ current at: ''objectInvocation'' ifAbsent: [ false ] ]'.
+transport compile: 'canSteerDuring: current
  ^ current notNil and: [ (self isActive: current) and: [
-  (current at: ''objectInvocation'' ifAbsent: [ false ]) and: [ (current at: ''turnId'') notNil and: [
+  (current at: ''turnId'') notNil and: [
   (current at: ''turnProgressEnded'' ifAbsent: [ false ]) not and: [
   (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not and: [
   (current at: ''handoffRequested'' ifAbsent: [ false ]) not and: [
-  (current at: ''interruptionSent'' ifAbsent: [ false ]) not ] ] ] ] ] ] ]'.
+  (current at: ''interruptionSent'' ifAbsent: [ false ]) not ] ] ] ] ] ]'.
 transport compile: 'requestHandoffFor: key request: requestId
  | current |
  current := self activeForClient: key.

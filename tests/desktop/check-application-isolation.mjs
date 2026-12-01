@@ -16,7 +16,8 @@ const ipc = path.join(fixture, 'ipc');
 const sessionFile = path.join(ipc, 'runtime-status.json');
 const codexHome = path.join(fixture, 'app-server-home');
 const runtimeLinks = ['node', 'codex', 'gtoolkit', 'audio', 'media'];
-const mockCodex = process.argv.includes('--mock-codex');
+const genericQueueOnly = process.argv.includes('--generic-queue-only');
+const mockCodex = genericQueueOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -118,7 +119,100 @@ async function submitModel(source, label) {
   return () => until(label, () => read(output), 150000);
 }
 
-try {
+function mainObjectCalls() {
+  return gt(`LoomNativeCodexHost registry database: [ :db |
+    (db execute: 'SELECT COUNT(*) FROM calls WHERE json_extract(request_json,''$.clientKey'')=''default''
+     AND json_extract(request_json,''$.objectInvocation'')=1') first asInteger ]`, 'main-object-calls');
+}
+
+async function verifyGenericCallQueue() {
+  const queue = () => gt('LMWebConversation callQueue', 'generic-dispatch-queue');
+  const initialCalls = await mainObjectCalls();
+  const checkpoint = (name, check) => until(name, async () => {
+    const state = await queue();
+    return check(state) && state;
+  });
+  await gt('Smalltalk globals at: #LoomTestDispatchOrder put: OrderedCollection new. true', 'generic-dispatch-order');
+  const parent = await submitModel("LoomCodex fixtureDispatchParent: 'parent result'", 'generic-parent');
+  await until('external parent turn begins', () => {
+    const early = read(path.join(fixture, 'generic-parent.json'));
+    assert.equal(early, undefined, 'Parent returned before testing priority dispatch: ' + JSON.stringify(early));
+    return fs.existsSync(path.join(fixture, 'workspace/fixture-dispatch-parent-ready'));
+  });
+  const first = await submitModel(`LMCallDescription value: (Dictionary new at: 'title' put: 'fixture review';
+    at: 'businessId' put: 'cmd-1'; at: 'selector' put: 'forgedSelector'; at: 'id' put: 'forgedId'; yourself)
+    during: [LoomCodex fixtureDispatchFIFO: 'first']`, 'generic-fifo-first');
+  await checkpoint('first ordinary caller is queued', state => state.waiting.length === 1);
+  const childDone = await submitModel(`| token | token := Object new.
+    (LoomCodex fixtureDispatchChild: token) == token`, 'generic-external-child');
+  await checkpoint('unrelated child is queued', state => state.waiting.length === 2);
+  const last = await submitModel("LoomCodex fixtureDispatchFIFO: 'last'", 'generic-fifo-last');
+  const admitted = await checkpoint('three independent waiting callers', state => state.waiting.length === 3);
+  const [firstId, childId, lastId] = admitted.waiting.map(item => item.id);
+  const parentId = admitted.current.id;
+  assert.deepEqual(admitted.waiting.map(item => item.selector), ['fixtureDispatchFIFO:', 'fixtureDispatchChild:', 'fixtureDispatchFIFO:']);
+  assert.deepEqual(admitted.waiting.map(item => [item.title, item.businessId]), [
+    ['fixture review', 'cmd-1'], ['fixtureDispatchChild:', undefined], ['fixtureDispatchFIFO:', undefined],
+  ]);
+  assert.notEqual(firstId, 'forgedId');
+  assert.equal(new Set([parentId, firstId, childId, lastId]).size, 4);
+  assert.deepEqual(await gt(`| child | child := LoomCodex callQueue waiting second.
+    Smalltalk globals at: #LoomTestDispatchChild put: child.
+    {child isKindOf: LMInvocation. child queueId. child prioritize. child prioritize. child isPrioritized}`,
+    'promote-same-object-twice'), [true, childId, true, true, true]);
+  const promoted = await queue();
+  assert.equal(promoted.current.id, parentId);
+  assert.equal(promoted.suspended, null);
+  assert.equal(promoted.next.id, childId);
+  assert.deepEqual(promoted.waiting.map(item => item.id), [childId, firstId, lastId]);
+
+  fs.writeFileSync(path.join(fixture, 'dispatch-claim-release'), '');
+  assert.equal(await until('model claims the same invocation inside parent turn', () =>
+    read(path.join(fixture, 'dispatch-claimed.json'))), childId);
+  const nested = await queue();
+  assert.equal(nested.current.id, childId);
+  assert.equal(nested.suspended.id, parentId);
+  assert.equal(nested.next.id, parentId);
+  assert.deepEqual(nested.waiting.map(item => item.id), [firstId, lastId]);
+  fs.writeFileSync(path.join(fixture, 'dispatch-answer-release'), '');
+  assert.deepEqual(await childDone(), {ok: true, value: true});
+  assert.equal(await gt('LoomTestDispatchChild result == LoomTestDispatchChild message arguments first',
+    'retained-invocation-preserves-original-result'), true);
+  const answerIdFile = path.join(fixture, 'workspace/fixture-dispatch-answer-id');
+  assert.equal(await until('model finishes the in-turn claim', () =>
+    fs.existsSync(answerIdFile) && fs.readFileSync(answerIdFile, 'utf8')), childId);
+  const resumed = await queue();
+  assert.equal(resumed.current.id, parentId);
+  assert.equal(resumed.suspended, null);
+  assert.equal(resumed.next.id, firstId);
+  assert.deepEqual(resumed.waiting.map(item => item.id), [firstId, lastId]);
+  for (const name of ['generic-parent', 'generic-fifo-first', 'generic-fifo-last']) {
+    assert.equal(fs.existsSync(path.join(fixture, name + '.json')), false);
+  }
+
+  fs.writeFileSync(path.join(fixture, 'dispatch-parent-release'), '');
+  assert.deepEqual(await parent(), {ok: true, value: 'parent result'});
+  assert.deepEqual(await first(), {ok: true, value: 'FIFO first'});
+  assert.deepEqual(await last(), {ok: true, value: 'FIFO last'});
+  assert.equal(await mainObjectCalls(), initialCalls + 3, 'Only the parent and the two FIFO callers should start top-level turns');
+  assert.deepEqual(await gt('LoomTestDispatchOrder asArray', 'generic-parent-and-fifo-order'), ['parent', 'first', 'last']);
+  assert.equal(await gt('LoomTestDispatchChild prioritize', 'completed-invocation-cannot-be-promoted'), false);
+  assert.deepEqual(await queue(), {current: null, next: null, suspended: null, waiting: [], pendingInputs: []});
+
+  const textParent = await submitModel("LoomCodex ask: 'fixture generic text parent'", 'generic-text-parent');
+  await until('plain text parent is active', () => fs.existsSync(path.join(fixture, 'workspace/fixture-dispatch-text-ready')));
+  const rejected = await submitModel("LoomCodex ask: 'fixture rejected question'", 'generic-rejected-question');
+  await checkpoint('second independent text caller is queued', state => state.waiting[0]?.selector === 'ask:');
+  assert.equal(await gt(`| child | child := LoomCodex callQueue waiting first.
+    Smalltalk globals at: #LoomTestRejectedQuestion put: child. child prioritize`, 'promote-independent-text-question'), true);
+  assert.deepEqual(await rejected(), {ok: false, error: 'fixture child failure'});
+  assert.equal(await gt('[ LoomTestRejectedQuestion result ] on: Error do: [:error | error messageText]',
+    'retained-invocation-preserves-failure'), 'fixture child failure');
+  assert.deepEqual(await textParent(), {ok: true, value: 'resumed text result'});
+  assert.deepEqual(await queue(), {current: null, next: null, suspended: null, waiting: [], pendingInputs: []});
+}
+
+async function run() {
   fs.cpSync(path.join(root, 'src'), path.join(fixture, 'src'), {recursive: true});
   fs.mkdirSync(path.join(fixture, 'tests'));
   fs.copyFileSync(path.join(root, 'tests/gt-voice-recovery.st'), path.join(fixture, 'tests/gt-voice-recovery.st'));
@@ -144,9 +238,18 @@ try {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  fs.writeFileSync(input, '{invalid fixture');
+  if (!genericQueueOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (genericQueueOnly) {
+    await waitForApplication('conversation', 'ready');
+    await waitForApplication('web-conversation', 'ready');
+    await verifyGenericCallQueue();
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-generic-queue-fixture');
+    await stoppedAfter(false);
+    console.log('Supervised generic call queue, in-turn promotion, independent result and FIFO passed.');
+    return;
+  }
   const lockedId = '000-locked-command';
   const lockedCommand = path.join(ipc, 'mailbox', lockedId + '.st');
   const readCount = 'Smalltalk globals at: #LoomTestMailboxCount ifAbsent: [ 0 ]';
@@ -949,9 +1052,6 @@ try {
       assistant := messages detect: [ :row | (row at: 'id') = '${messageId}-assistant' ] ifNone: [ nil ].
       { (user at: 'audio') at: 'status'. user at: 'text'. assistant ifNotNil: [ assistant at: 'text' ].
         user at: 'processing' ifAbsent: [ false ] }`, 'voice-ui');
-    const mainObjectCalls = () => gt(`LoomNativeCodexHost registry database: [ :db |
-      (db execute: 'SELECT COUNT(*) FROM calls WHERE json_extract(request_json,''$.clientKey'')=''default''
-       AND json_extract(request_json,''$.objectInvocation'')=1') first asInteger ]`, 'main-object-calls');
     const callsBeforeVoice = await mainObjectCalls();
     assert.deepEqual(await voiceUi(), ['正在转录…', '', null, false]);
     assert.deepEqual(await voiceWeb('web-audio-processing'), ['processing', '', null, false]);
@@ -991,6 +1091,7 @@ try {
       if (Date.now() >= voiceDeadline) throw Error('The restored conversation did not correct and answer the recording');
       await sleep(200);
     }
+    await verifyGenericCallQueue();
     const callsBeforePriority = await mainObjectCalls();
     const activeId = await gt("LoomConversation submit: 'priority parent fixture'", 'start-priority-parent');
     await until('parent ready to be steered', () => fs.existsSync(path.join(fixture, 'workspace', 'fixture-priority-parent-ready')));
@@ -1224,6 +1325,10 @@ try {
   await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-fixture-runtime');
   await stoppedAfter(false);
   console.log('GT hot reload, fault isolation, attachments, native audio and checkpoint restart passed.');
+}
+
+try {
+  await run();
 } catch (error) {
   for (const name of ['voice-test/test-progress.json', 'logs/supervisor.log', 'logs/codex.stderr.log',
     'logs/runtime.stderr.log', 'logs/runtime.stdout.log', 'PharoDebug.log']) {

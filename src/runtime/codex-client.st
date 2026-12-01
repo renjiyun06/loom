@@ -15,14 +15,20 @@ clientClass compile: 'timeoutSeconds: seconds
  "Compatibility entry point. Model turns have no duration limit."
  seconds ifNotNil: [ self error: ''Model turns have no duration limit'' ].
  timeoutSeconds := nil'.
+clientClass compile: 'withRequiredThread: expected during: operation
+ | previous |
+ previous := requiredThreadId.
+ requiredThreadId := expected.
+ ^ operation ensure: [ requiredThreadId := previous ]'.
 Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'call-queue.st') contents.
+Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'object-invocation.st') contents.
 clientClass compile: 'newConversation
  self assertIndependentProcess.
- ^ self serializeMessage: (Message selector: #newConversation arguments: #()) caller: thisContext sender during: [
+ ^ self scheduleMessage: (Message selector: #newConversation arguments: #()) caller: thisContext sender kind: #control during: [
   [ self performRequest: '''' action: ''newConversation'' ] ensure: [ activeRequestId := nil ] ]'.
 clientClass compile: 'configure: settings
  self assertIndependentProcess.
- ^ self serializeMessage: (Message selector: #configure: arguments: { settings }) caller: thisContext sender during: [ | previous |
+ ^ self scheduleMessage: (Message selector: #configure: arguments: { settings }) caller: thisContext sender kind: #control during: [ | previous |
   previous := lastResponse.
   [ self performRequest: (STONJSON toString: settings) action: ''configure'' ]
    ensure: [ lastResponse := previous. activeRequestId := nil ] ]'.
@@ -31,18 +37,16 @@ clientClass compile: 'ask: prompt
   (run ancestorFor: self clientKey) ifNotNil: [ :destination |
    ^ run ask: (Message selector: #ask: arguments: { prompt }) caller: thisContext sender through: destination ] ].
  self assertIndependentProcess.
- ^ self serializeMessage: (Message selector: #ask: arguments: { prompt }) caller: thisContext sender during: [
+ ^ self scheduleMessage: (Message selector: #ask: arguments: { prompt }) caller: thisContext sender kind: #ask during: [
   [ self performRequest: prompt action: ''ask'' ] ensure: [ activeRequestId := nil ] ]'.
 clientClass compile: 'requireThread: expected during: operation
  LMBusinessProcess value ifNotNil: [ :run |
   (run ancestorFor: self clientKey) ifNotNil: [ :destination |
    ^ destination requireThread: expected during: operation ] ].
  self assertIndependentProcess.
- ^ mutex critical: [
-  | previous |
-  previous := requiredThreadId.
-  requiredThreadId := expected.
-  operation ensure: [ requiredThreadId := previous ] ]'.
+ ^ self schedule: (LMInvocation new
+  message: (Message selector: #requireThread:during: arguments: {expected. operation}) caller: thisContext sender; yourself)
+  kind: #control requiredThread: expected during: [ self withRequiredThread: expected during: operation ]'.
 clientClass compile: 'performRequest: prompt action: action
  ^ self performRequest: prompt action: action invocation: nil'.
 clientClass compile: 'performRequest: prompt action: action invocation: invocation
@@ -104,7 +108,7 @@ clientClass compile: 'assertIndependentProcess
  host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ].
  (Processor activeProcess == LoomMailboxProcess or: [ host notNil and: [ host isToolProcess ] ]) ifTrue: [
   self error: ''Call LoomCodex from an independent GT Process, not from the runtime tool callback'' ]'.
-Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'object-invocation.st') contents.
+Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'priority-dispatch.st') contents.
 client := existing ifNil: [ clientClass new ].
 client timeoutSeconds: nil.
 Smalltalk globals at: #LoomCodex put: client.

@@ -120,7 +120,12 @@ run compile: 'request: requestId
  enclosing ifNil: [ self error: ''No pending subrequest in this turn'' ].
  ^ (enclosing questionWithId: requestId) invocation'.
 run compile: 'answer: requestId with: object
- self request: requestId.
+ | invocation |
+ invocation := self request: requestId.
+ (invocation message selector = #ask: and: [ object isString not ])
+  ifTrue: [ self error: ''ask: 的答复必须是 String。'' ].
+ ^ self stageAnswer: object for: requestId'.
+run compile: 'stageAnswer: object for: requestId
  stagedAnswer ifNotNil: [ self error: ''This evaluation already supplied an answer'' ].
  stagedAnswer := requestId -> object.
  ^ nil'.
@@ -133,10 +138,13 @@ run compile: 'ancestorFor: key
  scope client = key ifTrue: [ ^ self ].
  ^ self parent ifNotNil: [ :p | p ancestorFor: key ]'.
 run compile: 'ask: message caller: caller through: destination
- | q |
+ | q queue complete |
  q := LMBusinessQuestion new from: self message: message caller: caller; yourself.
- destination publish: q.
- ^ q wait'.
+ complete := [ destination publish: q. q wait ].
+ queue := (Smalltalk globals at: #LMInvocationQueue ifAbsent: [ nil ])
+  ifNotNil: [ :type | type existingForClientKey: destination client ].
+ ^ queue ifNil: [ complete value ] ifNotNil: [
+  queue duringSubrequest: q invocation forRequest: destination callId do: complete ]'.
 run compile: 'publish: q
  lock critical: [
   (cancelled = true or: [ pending notNil ]) ifTrue: [ self error: ''Business execution cannot accept a second pending subrequest'' ].

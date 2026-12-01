@@ -6,7 +6,7 @@ using System.Web.Script.Serialization;
 
 public static class FakeCodexAppServer {
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
-    static string threadId, turnId, lateFailureTurn;
+    static string threadId, turnId, lateFailureTurn, dispatchParentTurn, dispatchTextTurn;
     static bool waitForHandoffRelease;
     static bool drainingPriority, priorityWakePending, checkedParentGuard, answeredLastChild;
     static volatile bool waitForSilenceRelease;
@@ -40,7 +40,7 @@ input := loomMessage arguments first.
  ] ifFalse: [ selector = #fixtureBusiness: ifTrue: [
  loomReturn value: (input caseOf: {
    [ 'direct' ] -> [ nil ].
-   [ 'inspect' ] -> [ (LMBusinessDisplayFixture new client: (LoomCodex session: loomSessionId); yourself) printString ].
+   [ 'inspect' ] -> [ ((Smalltalk globals at: #LMBusinessDisplayFixture) new client: (LoomCodex session: loomSessionId); yourself) printString ].
    [ 'self' ] -> [ | first |
      first := (LoomCodex session: loomSessionId) fixtureOpinion: 'one'.
      {first. (LoomCodex session: loomSessionId) fixtureOpinion: 'two'} ].
@@ -49,7 +49,7 @@ input := loomMessage arguments first.
    [ 'C' ] -> [ {'C'. (LoomCodex session: 'debate-a') fixtureOpinion: 'rollback'} ].
    [ 'joke-main' ] -> [ (LoomCodex session: 'joke-fixture') fixtureBusiness: 'joke-named' ].
    [ 'joke-named' ] -> [ LoomJoke runIn: loomRun ] }) ] ifFalse: [
-(#(fixtureRecovery: fixtureCommitted: fixtureInterrupted: fixtureHandoff: fixtureHandoff:usingContext: fixtureHeldResult: fixtureSilentResult: fixtureNetworkResult: recover:after:) includes: selector) ifTrue: [
+(#(fixtureRecovery: fixtureCommitted: fixtureInterrupted: fixtureHandoff: fixtureHandoff:usingContext: fixtureHeldResult: fixtureSilentResult: fixtureNetworkResult: fixtureDispatchParent: fixtureDispatchFIFO: recover:after:) includes: selector) ifTrue: [
   selector caseOf: {
     [ #fixtureRecovery: ] -> [ 'fail-before-return' ].
     [ #fixtureCommitted: ] -> [ loomReturn value: input. 'fail-after-return' ].
@@ -59,6 +59,10 @@ input := loomMessage arguments first.
     [ #fixtureHeldResult: ] -> [ loomReturn value: input. 'hold-with-result' ].
     [ #fixtureSilentResult: ] -> [ loomReturn value: input. 'hold-with-silent-result' ].
     [ #fixtureNetworkResult: ] -> [ 'hold-for-network-result' ].
+    [ #fixtureDispatchParent: ] -> [ 'hold-for-dispatch' ].
+    [ #fixtureDispatchFIFO: ] -> [
+      (Smalltalk globals at: #LoomTestDispatchOrder) add: input.
+      loomReturn value: 'FIFO ', input. true ].
     [ #recover:after: ] -> [
       attempts := input attempts.
       previous := loomMessage arguments second.
@@ -217,6 +221,45 @@ selector = #closeBrowserUsedFor: ifTrue: [
         }
         var output = (Dictionary<string,object>)((System.Collections.IList)result["contentItems"])[0];
         var value = (Dictionary<string,object>)Json.DeserializeObject((string)output["text"]);
+        if (toolId.StartsWith("text-claim-")) {
+            if (!Equals(value["kind"],"subrequest") || !Equals(value["selector"],"ask:"))
+                throw new InvalidOperationException("Expected an external text question: "+Json.Serialize(value));
+            var childId=Guid.Parse((string)value["requestId"]).ToString();
+            Tool("text-reject-"+(++toolSerial), @"| child | child := loomRun request: '" + childId + @"'.
+              child message arguments first = 'fixture rejected question'
+                ifFalse: [self error: 'wrong text caller'].
+              loomRun fail: '" + childId + @"' reason: 'fixture child failure'");
+            return;
+        }
+        if (toolId.StartsWith("text-reject-")) {
+            if (!Equals(value["kind"],"completed")) throw new InvalidOperationException(Json.Serialize(value));
+            Finish("resumed text result","completed");
+            return;
+        }
+        if (toolId.StartsWith("dispatch-claim-")) {
+            if (!Equals(value["kind"],"subrequest") || !Equals(value["selector"],"fixtureDispatchChild:"))
+                throw new InvalidOperationException("Expected an external object invocation: "+Json.Serialize(value));
+            var childId=Guid.Parse((string)value["requestId"]).ToString();
+            Tool("dispatch-answer-"+(++toolSerial), @"| child |
+              child := loomRun request: '" + childId + @"'.
+              (child == LoomCodex callQueue current and: [child == (Smalltalk globals at: #LoomTestDispatchChild)])
+                ifFalse: [self error: 'claim replaced the admitted invocation'].
+              LMPlatformTools writeJSON: child queueId to: ExperimentRoot / 'dispatch-claimed.json'.
+              " + PriorityGate + @" value: 'dispatch-answer-release'.
+              loomRun answer: '" + childId + @"' with: child message arguments first");
+            return;
+        }
+        if (toolId.StartsWith("dispatch-answer-")) {
+            if (!Equals(value["kind"],"completed") || !(value["value"] is string))
+                throw new InvalidOperationException("Claim did not complete with the queue id: "+Json.Serialize(value));
+            File.WriteAllText("fixture-dispatch-answer-id",(string)value["value"]);
+            Tool("finish-dispatch-parent-"+(++toolSerial), @"
+              loomRun takePriority ifNotNil: [self error: 'child was claimed twice'].
+              " + PriorityGate + @" value: 'dispatch-parent-release'.
+              (Smalltalk globals at: #LoomTestDispatchOrder) add: 'parent'.
+              loomReturn value: loomMessage arguments first. true");
+            return;
+        }
         if (toolId.StartsWith("priority-")) {
             if (Object.Equals(value["kind"],"subrequest")) {
                 var selector=(string)value["selector"];
@@ -271,6 +314,10 @@ selector = #closeBrowserUsedFor: ifTrue: [
                 Finish("","interrupted"); break;
             case "hold-for-priority":
                 File.WriteAllText("fixture-priority-parent-ready",turnId);
+                break;
+            case "hold-for-dispatch":
+                dispatchParentTurn=turnId;
+                File.WriteAllText("fixture-dispatch-parent-ready",turnId);
                 break;
             case "hold-for-handoff":
                 waitForHandoffRelease=true;
@@ -347,6 +394,11 @@ selector = #closeBrowserUsedFor: ifTrue: [
                     Event("item/started",new {threadId,turnId,item=new {id="progress-"+turnId,type="agentMessage",phase="commentary",text="Starting"}});
                     Event("item/agentMessage/delta",new {threadId,turnId,itemId="progress-"+turnId,delta=" offline"});
                     if(text=="mock-active") break;
+                    if(text=="fixture generic text parent") {
+                        dispatchTextTurn=turnId;
+                        File.WriteAllText("fixture-dispatch-text-ready",turnId);
+                        break;
+                    }
                     if (text=="fixture-turn-settings") {
                         Finish(Json.Serialize(new {threadId,model=args["model"],effort=args["effort"],
                             serviceTier=args["serviceTier"]}),"completed");
@@ -357,6 +409,13 @@ selector = #closeBrowserUsedFor: ifTrue: [
                     break;
                 case "turn/steer":
                     var steerInput=(Dictionary<string,object>)((System.Collections.IList)args["input"])[0];
+                    if ((dispatchParentTurn==turnId || dispatchTextTurn==turnId) && Equals(args["threadId"],threadId)
+                        && Equals(args["expectedTurnId"],turnId) && ((string)steerInput["text"]).Contains("loomRun takePriority")) {
+                        Reply(id,new {turnId});
+                        if (dispatchTextTurn==turnId) Tool("text-claim-"+(++toolSerial), "loomRun takePriority");
+                        else Tool("dispatch-claim-"+(++toolSerial), PriorityGate + " value: 'dispatch-claim-release'. loomRun takePriority");
+                        break;
+                    }
                     if (!File.Exists("fixture-priority-parent-ready") || !Equals(args["threadId"],threadId)
                         || !Equals(args["expectedTurnId"],turnId) || !Equals(steerInput["type"],"text")
                         || !((string)steerInput["text"]).Contains("takePriorityFor:")) {

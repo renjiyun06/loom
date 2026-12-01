@@ -14,6 +14,34 @@ replyContext compile: 'mail: aMail weixin: aWeixin conversation: aConversation a
  conversation := aConversation.
  activities := aRegistry'.
 replyContext compile: 'source ^ source'.
+replyContext class compile: 'chatDescriptionFor: input selector: selector
+ | id audio summary attachments |
+ id := input at: ''id''. audio := (input at: ''kind'' ifAbsent: [ nil ]) = ''audio'' or: [ input includesKey: ''audioId'' ].
+ summary := input at: ''sequence'' ifPresent: [ :n | ''消息 #'', n asString ] ifAbsent: [ '''' ].
+ attachments := input at: ''attachmentIds'' ifAbsent: [ #() ].
+ attachments ifNotEmpty: [ summary := summary, ''　附件 '', attachments size asString, '' 个'' ].
+ ^ Dictionary new at: ''source'' put: ''主对话''; at: ''messageId'' put: id; at: ''summary'' put: summary;
+  at: ''title'' put: (selector = #closeBrowserUsedFor: ifTrue: [ ''关闭任务浏览器'' ] ifFalse: [
+   audio ifTrue: [ ''回复语音消息'' ] ifFalse: [ ''回复聊天消息'' ] ]); yourself'.
+replyContext compile: 'loomCallDescriptionFor: message
+ | selector input fields subject |
+ selector := message selector. input := message arguments first.
+ (source = ''conversation'' and: [ #(replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: selector ])
+  ifTrue: [ ^ self class chatDescriptionFor: input selector: selector ].
+ (source = ''mail'' and: [ #(replyToMail:usingContext: correctMailReply:for:usingContext:) includes: selector ])
+  ifTrue: [
+   fields := Dictionary new at: ''source'' put: ''邮件''; yourself.
+   selector = #correctMailReply:for:usingContext:
+    ifTrue: [ fields at: ''title'' put: ''修订邮件回复''. input := message arguments second ]
+    ifFalse: [ fields at: ''title'' put: ''拟定邮件回复'' ].
+   input isDictionary ifTrue: [ subject := input at: ''subject'' ifAbsent: [ nil ] ].
+   (subject isString and: [ subject isNotEmpty ]) ifTrue: [
+    fields at: ''summary'' put: ''主题　'', ('' '' join: ((subject first: (subject size min: 100)) substrings)) ].
+   ^ fields ].
+ (source = ''weixin'' and: [ #(replyToWeixin:usingContext: replyToWeixinVoiceAndReturnCorrectedTranscripts:usingContext:) includes: selector ])
+  ifTrue: [ ^ Dictionary new at: ''source'' put: ''微信'';
+   at: ''title'' put: (selector = #replyToWeixin:usingContext: ifTrue: [ ''回复微信消息'' ] ifFalse: [ ''回复微信语音'' ]); yourself ].
+ ^ nil'.
 replyContext compile: 'messageId ^ messageId'.
 replyContext compile: 'threadId ^ threadId'.
 replyContext compile: 'prompt ^ prompt'.

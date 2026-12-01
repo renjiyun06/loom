@@ -40,6 +40,7 @@ const recordsSql = (selection) => `
   SELECT m.id, m.sequence, m.audio_id AS audioId,
     json_extract(m.data, '$.text') AS text,
     json_extract(m.data, '$.createdAt') AS createdAt,
+    json_type(m.data, '$.priority') = 'true' AS priority,
     CASE WHEN json_type(m.data, '$.corrections') = 'array'
       THEN json_extract(m.data, '$.corrections') ELSE '[]' END AS corrections,
     r.id IS NOT NULL AS replied,
@@ -135,8 +136,8 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       at: row.createdAt, attachments: JSON.parse(row.attachments),
       corrections: JSON.parse(row.corrections).filter(text => typeof text === 'string'),
     };
-    if (!row.replied && row.id !== currentId) user.queued = true;
-    let showPending = !row.replied && row.id === currentId;
+    if (!row.replied && row.id === currentId) user.processing = true;
+    let canQueue = true;
     if (row.audioId != null) {
       const [job, correction] = await Promise.all([
         jobFor(row.audioId),
@@ -145,6 +146,8 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       let state = job?.state ?? 'missing';
       let transcript = transcriptOf(job);
       let error = recordingStatus(job, transcript);
+      canQueue = job !== null && correction?.ok !== false && !['failed', 'unknown'].includes(state) &&
+        (state !== 'completed' || Boolean(transcript));
       if (correction?.ok === true) {
         state = 'corrected';
         transcript = typeof correction.text === 'string' ? correction.text : '';
@@ -153,14 +156,13 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         state = 'correctionFailed';
         error = '纠正失败';
       } else if (!row.replied && transcript) {
-        state = 'correcting';
+        if (user.processing) state = 'correcting';
         transcript = '';
         error = null;
       }
       if (transcript) user.text = user.text ? user.text + '\n' + transcript : transcript;
       const playable = job ? await isPlayable(path.join(audioDirectory, row.audioId), job.original) : false;
       user.audio = {id: row.audioId, state, error, playable};
-      if (state === 'correcting' || state === 'correctionFailed') showPending = false;
     }
     if (row.replied) {
       return [user, {
@@ -168,10 +170,9 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         at: row.completedAt, ok: Boolean(row.replyOk),
       }];
     }
-    if (showPending) {
-      return [user, {
-        id: row.id + '-assistant', role: 'assistant', sequence: row.sequence, text: '', at: null, pending: true,
-      }];
+    if (!user.processing && canQueue) {
+      user.queued = true;
+      if (row.priority) user.priority = true;
     }
     return [user];
   }

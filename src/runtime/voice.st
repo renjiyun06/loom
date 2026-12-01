@@ -19,6 +19,10 @@ voice class compile: 'jobsById: index
 voice class compile: 'transcribedText: job
  ^ (job notNil and: [ (job at: ''state'') = ''completed'' ])
   ifTrue: [ (job at: ''transcript'' ifAbsent: [ '''' ]) trimBoth ] ifFalse: [ '''' ]'.
+voice class compile: 'canQueueJob: job
+ job ifNil: [ ^ false ].
+ (job at: ''state'') = ''completed'' ifTrue: [ ^ (self transcribedText: job) isNotEmpty ].
+ ^ (#(''failed'' ''unknown'') includes: (job at: ''state'')) not'.
 voice class compile: 'transcriptionStatus: job
  | state |
  job ifNil: [ ^ ''找不到原音'' ].

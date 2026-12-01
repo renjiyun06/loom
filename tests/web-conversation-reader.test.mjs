@@ -99,9 +99,8 @@ test('only matching current-epoch snapshots show an unanswered message as active
   state = await reader.state();
   assert.equal(state.activeMessageId, 'question');
   assert.equal(state.messages[0].queued, undefined);
-  assert.deepEqual(state.messages.at(-1), {
-    id: 'question-assistant', role: 'assistant', sequence: 1, pending: true, at: null, text: '',
-  });
+  assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0].processing, true);
 
   await setupRuntime('next', 'next', 'question', 'starting');
   assert.equal((await reader.state()).messages.length, 1);
@@ -110,6 +109,8 @@ test('only matching current-epoch snapshots show an unanswered message as active
   state = await reader.state();
   assert.equal(state.busy, false);
   assert.equal(state.activeMessageId, null);
+  assert.equal(state.messages[0].processing, undefined);
+  assert.equal(state.messages[0].queued, undefined);
   assert.equal(state.messages.at(-1).text, 'committed even while snapshot is stale');
   assert.equal(state.latestReplyId, 'question');
 });
@@ -125,22 +126,23 @@ test('out-of-page active and completed rows keep their corrections without chang
   const active = await reader.state();
   assert.equal(active.activeMessageId, 'first');
   assert.equal(active.nextBefore, 3);
-  assert.deepEqual(active.messages.map(({id, queued, corrections}) => [id, queued, corrections]), [
-    ['third-user', true, []], ['fourth-user', true, []],
+  assert.deepEqual(active.messages.map(({id, queued, priority, corrections}) => [id, queued, priority, corrections]), [
+    ['third-user', true, undefined, []], ['fourth-user', true, true, []],
   ]);
   assert.deepEqual(active.olderActiveMessages, [
     {id: 'first-user', role: 'user', sequence: 1, text: 'original', at: null, attachments: [],
-      corrections: ['first correction', 'second correction']},
-    {id: 'first-assistant', role: 'assistant', sequence: 1, pending: true, at: null, text: ''},
+      corrections: ['first correction', 'second correction'], processing: true},
   ]);
   const past = await reader.history(active.nextBefore);
-  assert.deepEqual(past.messages.map(({id}) => id), ['first-user', 'first-assistant', 'second-user']);
+  assert.deepEqual(past.messages.map(({id}) => id), ['first-user', 'second-user']);
   assert.equal(past.nextBefore, null);
 
   reply('first', {text: 'completed answer'});
   await setupRuntime('current-session', 'current-session', 'fourth');
   const next = await reader.state();
   assert.equal(next.activeMessageId, 'fourth');
+  assert.equal(next.messages.at(-1).processing, true);
+  assert.equal(next.messages.at(-1).priority, undefined);
   assert.equal(next.olderActiveMessages, undefined);
   assert.equal(next.olderLatestReplyMessages[1].text, 'completed answer');
   assert.equal(next.olderLatestReplyMessages[1].pending, undefined);
@@ -154,14 +156,20 @@ test('audio projection keeps correction visibility, actionability and playback p
   await audio('recording', {state: 'processing', original: 'recording.wav'}, 'recording.wav');
   let state = await reader.state();
   assert.equal(state.busy, false);
+  assert.equal(state.messages[0].queued, true);
   assert.deepEqual(state.messages[0].audio, {id: 'recording', state: 'processing', error: null, playable: true});
 
   const completed = {state: 'completed', transcript: ' 原始转写 ', original: 'recording.wav'};
   await audio('recording', completed);
+  state = await reader.state();
+  assert.equal(state.messages[0].queued, true);
+  assert.equal(state.messages[0].audio.state, 'completed');
+  assert.equal(state.messages[0].text, '附言');
   await setupRuntime('session', 'session', 'voice');
   state = await reader.state();
   assert.equal(state.busy, true);
   assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0].processing, true);
   assert.equal(state.messages[0].text, '附言');
   assert.equal(state.messages[0].audio.state, 'correcting');
 
@@ -174,7 +182,8 @@ test('audio projection keeps correction visibility, actionability and playback p
   await correction('voice', {ok: true, text: '已纠正'});
   state = await reader.state();
   assert.equal(state.messages[0].text, '附言\n已纠正');
-  assert.equal(state.messages[1].pending, true);
+  assert.equal(state.messages.length, 1);
+  assert.equal(state.messages[0].processing, true);
   reply('voice', {text: '回答'});
   await fs.writeFile(path.join(audioDirectory, 'outside.wav'), 'outside the job directory');
   await audio('recording', {...completed, original: '../outside.wav'});
@@ -184,4 +193,22 @@ test('audio projection keeps correction visibility, actionability and playback p
   assert.equal(state.messages[0].text, '附言\n已纠正');
   assert.deepEqual(state.messages[0].audio, {id: 'recording', state: 'corrected', error: null, playable: false});
   assert.deepEqual((await reader.history(2)).messages, state.messages);
+});
+
+test('unavailable or terminal audio has no queue action', async t => {
+  const {reader, submit, audio, correction} = await fixture(t);
+  const states = ['missing', 'failed', 'unknown', 'completed', 'correctionFailed'];
+  for (const [index, state] of states.entries()) {
+    submit(state, index + 1, {priority: true}, state);
+    if (state === 'missing') continue;
+    if (state === 'correctionFailed') {
+      await audio(state, {state: 'completed', transcript: 'raw'});
+      await correction(state, {ok: false});
+    } else {
+      await audio(state, {state, transcript: ''});
+    }
+  }
+  const {messages} = await reader.state();
+  assert.deepEqual(messages.map(row => row.audio.state), states);
+  assert(messages.every(row => !row.processing && !row.queued && !row.priority));
 });

@@ -121,6 +121,7 @@ const liveActions = {
   submit: (text, files, priority = false) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 30_000),
   submitAudio: (file, text, files, priority = false) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 90_000),
   correctMessage: (id, text) => gt(`LMWebConversation correctMessage: ${smalltalkJson(id)} text: ${smalltalkJson(text)}`),
+  prioritizeMessage: id => gt(`LMWebConversation prioritizeMessage: ${smalltalkJson(id)}`),
   attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
   audio: id => gt(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
 };
@@ -152,14 +153,17 @@ async function bodyOf(request, limit) {
   return Buffer.concat(chunks, size);
 }
 
-async function settingsFrom(request) {
+async function jsonBody(request, limit, description) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '')) {
-    throw new WebError(415, '设置请求必须使用 JSON。');
+    throw new WebError(415, `${description}请求必须使用 JSON。`);
   }
-  const bytes = await bodyOf(request, 4096);
-  let settings;
-  try { settings = JSON.parse(bytes); }
-  catch { throw new WebError(400, '设置请求无效。'); }
+  const bytes = await bodyOf(request, limit);
+  try { return JSON.parse(bytes); }
+  catch { throw new WebError(400, `${description}请求无效。`); }
+}
+
+async function settingsFrom(request) {
+  const settings = await jsonBody(request, 4096, '设置');
   const {threadId, model, effort, fast} = settings ?? {};
   if (![threadId, model, effort].every(value => typeof value === 'string' && value.length <= 128 && value.trim()) ||
       typeof fast !== 'boolean') {
@@ -168,19 +172,17 @@ async function settingsFrom(request) {
   return {threadId, model, effort, fast};
 }
 
+function targetMessageId(value) {
+  const id = value?.messageId;
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new WebError(400, '消息 ID 无效。');
+  return id;
+}
+
 async function correctionFrom(request) {
-  if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] || '')) {
-    throw new WebError(415, '补充说明请求必须使用 JSON。');
-  }
-  const bytes = await bodyOf(request, 384 * 1024);
-  let value;
-  try { value = JSON.parse(bytes); }
-  catch { throw new WebError(400, '补充说明请求无效。'); }
-  const {messageId, text} = value ?? {};
-  if (typeof messageId !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(messageId) ||
-      typeof text !== 'string' || !text.trim() || text.length > 50_000) {
-    throw new WebError(400, '请提供有效的消息 ID 和补充说明。');
-  }
+  const value = await jsonBody(request, 384 * 1024, '补充说明');
+  const messageId = targetMessageId(value);
+  const text = value.text;
+  if (typeof text !== 'string' || !text.trim() || text.length > 50_000) throw new WebError(400, '补充说明无效。');
   return {messageId, text};
 }
 
@@ -310,9 +312,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
   const overview = createOverviewStream(overviewDatabase);
-  let cachedState;
-  let pendingState;
-  let fetchedAt = 0;
+  let stateCache = {};
 
   async function observeSync(operation, channel, response, read) {
     const started = performance.now();
@@ -465,14 +465,15 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
-        if (!cachedState || Date.now() - fetchedAt > 700) {
-          pendingState ??= Promise.resolve().then(() => bridge.state()).then(value => {
-            cachedState = value;
-            fetchedAt = Date.now();
-          }).finally(() => { pendingState = undefined; });
-          await pendingState;
+        const cache = stateCache;
+        if (!cache.value || Date.now() - cache.fetchedAt > 700) {
+          cache.pending ??= Promise.resolve().then(() => bridge.state()).then(value => {
+            cache.value = value;
+            cache.fetchedAt = Date.now();
+          }).finally(() => { cache.pending = undefined; });
+          await cache.pending;
         }
-        return publicRequest ? withAssetUrls(cachedState, session) : cachedState;
+        return publicRequest ? withAssetUrls(cache.value, session) : cache.value;
       });
       if (!response.destroyed) respond(response, 200, state);
     } else if (method === 'GET' && url.pathname === '/api/history') {
@@ -512,8 +513,17 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!response.destroyed) response.writeHead(200, {'Content-Type': 'image/png'}).end(image);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
       const id = await stageMessage(request, requestOrigin, bridge);
-      fetchedAt = 0;
+      stateCache = {};
       respond(response, 201, {id});
+    } else if (method === 'POST' && url.pathname === '/api/messages/promote') {
+      const messageId = targetMessageId(await jsonBody(request, 4096, '插队'));
+      const result = await bridge.prioritizeMessage(messageId);
+      stateCache = {};
+      if (result?.ok !== true) {
+        throw new WebError(409, typeof result?.error === 'string' && result.error
+          ? result.error.slice(0, 240) : '该消息当前无法插队。');
+      }
+      respond(response, 200, result);
     } else if (method === 'POST' && url.pathname === '/api/correction') {
       const {messageId, text} = await correctionFrom(request);
       const result = await bridge.correctMessage(messageId, text);
@@ -521,7 +531,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         throw new WebError(409, typeof result?.error === 'string' && result.error
           ? result.error.slice(0, 240) : '当前消息无法接收补充说明。');
       }
-      fetchedAt = 0;
+      stateCache = {};
       respond(response, 200, result);
     } else {
       if (!file) throw new WebError(404, '找不到这个内容。');

@@ -13,8 +13,6 @@ const composer = $("composer");
 const messageInput = $("messageInput");
 const fileInput = $("fileInput");
 const sendButton = $("sendButton");
-const prioritySendLabel = $("prioritySendLabel");
-const prioritySend = $("prioritySend");
 const openCorrectionButton = $("openCorrection");
 const correctionDialog = $("correctionDialog");
 const correctionInput = $("correctionInput");
@@ -493,7 +491,6 @@ function leaveChat(message = "") {
   sending = false;
   files = [];
   messageInput.value = "";
-  prioritySend.checked = false;
   correctionInput.value = "";
   correctionDrafts.clear();
   fileInput.value = "";
@@ -567,6 +564,13 @@ async function refreshState() {
     renderMessagePage(state.messages);
     if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
     if (state.olderLatestReplyMessages?.length) renderMessagePage(state.olderLatestReplyMessages);
+    if (previousActiveId && previousActiveId !== activeMessageId) {
+      const previous = messageNodes.get(`${previousActiveId}-user`);
+      if (previous?.row.classList.contains("processing")) {
+        previous.row.classList.remove("processing");
+        previous.state.hidden = true;
+      }
+    }
     observeReplyCompletion(state.latestReplyId);
     latestSequence = state.messages.at(-1)?.sequence;
     updateHistoryButton();
@@ -1128,10 +1132,54 @@ function newMessage() {
   const corrections = element("div", "message-corrections");
   const correctionList = element("ul");
   corrections.append(element("p", "", "补充"), correctionList);
-  const pending = element("p", "message-pending");
-  body.append(attachments, audio, content, corrections, pending);
+  const state = element("div", "message-state");
+  const status = element("span", "message-state-label");
+  status.setAttribute("role", "status");
+  const promote = element("button", "quiet message-promote", "插队");
+  promote.type = "button";
+  promote.title = "排到普通待处理消息前面";
+  const error = element("span", "error message-state-error");
+  error.setAttribute("role", "alert");
+  error.hidden = true;
+  state.append(status, promote, error);
+  body.append(attachments, audio, content, corrections, state);
   row.append(body, time);
-  return { row, time, audio, player, voiceStatus, content, attachments, corrections, correctionList, pending };
+  const node = { row, time, audio, player, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, error };
+  promote.addEventListener("click", () => promoteMessage(node));
+  return node;
+}
+
+async function promoteMessage(node) {
+  if (!authenticated || node.promote.hidden || node.promote.disabled) return;
+  const generation = session;
+  const messageId = node.row.dataset.id.slice(0, -"-user".length);
+  node.promote.disabled = true;
+  node.error.hidden = true;
+  try {
+    await api("messages/promote", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageId }),
+      failure: "插队失败，请重试。",
+    });
+    if (generation === session && !node.promote.hidden) {
+      setText(node.status, "已优先");
+      node.promote.hidden = true;
+    }
+  } catch (error) {
+    if (generation !== session) return;
+    if (error.status === 401) leaveChat(signInExpired);
+    else {
+      setText(node.error, error.message);
+      node.error.hidden = false;
+    }
+  } finally {
+    if (generation === session) {
+      stopPolling();
+      await refreshState();
+      node.promote.disabled = false;
+    }
+  }
 }
 
 function updateMessage(node, data) {
@@ -1202,10 +1250,14 @@ function updateMessage(node, data) {
   setText(node.voiceStatus, voiceStatus);
   node.voiceStatus.hidden = !voiceStatus;
   node.audio.hidden = !source && !voiceStatus;
-  node.unanswered = Boolean(data.queued || data.pending || (activeMessageId && data.id === `${activeMessageId}-user`));
-  const pending = data.queued ? "等待处理" : data.pending ? "工作中..." : "";
-  setText(node.pending, pending);
-  node.pending.hidden = !pending;
+  const processing = user && data.processing === true && data.id === `${activeMessageId}-user`;
+  const queued = user && data.queued === true;
+  node.unanswered = queued || data.processing === true;
+  node.row.classList.toggle("processing", processing);
+  node.state.hidden = !queued && !processing;
+  setText(node.status, processing ? "处理中" : queued ? (data.priority ? "已优先" : "等待处理") : "");
+  node.promote.hidden = !queued || data.priority === true;
+  if (node.promote.hidden) node.error.hidden = true;
 }
 
 function removeMessage(row) {
@@ -1281,8 +1333,6 @@ function updateComposer() {
   const canSend = canSendMessage();
   sendButton.disabled = !canSend || !(messageInput.value.trim() || files.length);
   setButtonLabel(sendButton, textLocked ? "发送中…" : "发送");
-  prioritySendLabel.hidden = !busy;
-  prioritySend.disabled = !canSend;
   openCorrectionButton.hidden = !activeMessageId;
   openCorrectionButton.disabled = !canSend;
   recordButton.hidden = Boolean(recording);
@@ -1465,7 +1515,7 @@ function finishRecording(draft, chunks, type) {
   }
   draft.file = file;
   draft.phase = "draft";
-  if (confirmed && canSendMessage()) submitMessage(file, draft.priority);
+  if (confirmed && canSendMessage()) submitMessage(file);
   else {
     showError("composerError", "录音已结束，已录制的部分可以发送。");
     updateComposer();
@@ -1558,7 +1608,6 @@ function confirmRecording() {
     return;
   }
   const previous = draft.phase;
-  draft.priority = busy && prioritySend.checked;
   draft.phase = "finishing";
   updateComposer();
   try {
@@ -1570,7 +1619,7 @@ function confirmRecording() {
   }
 }
 
-async function submitMessage(audio, priority = busy && prioritySend.checked) {
+async function submitMessage(audio) {
   if (!canSendMessage()) return;
   if (audio && files.reduce((total, file) => total + file.size, audio.size) >= uploadLimit) {
     showError("composerError", "语音和附件的总大小须小于 128 MB。");
@@ -1581,7 +1630,6 @@ async function submitMessage(audio, priority = busy && prioritySend.checked) {
   const form = new FormData();
   form.append("text", audio ? "" : messageInput.value.trim());
   if (audio) form.append("audio", audio);
-  if (priority) form.append("priority", "1");
   for (const file of files) form.append("files", file);
   sending = audio ? "voice" : "message";
   updateComposer();
@@ -1590,7 +1638,6 @@ async function submitMessage(audio, priority = busy && prioritySend.checked) {
     await api("messages", { method: "POST", body: form, failure: "消息发送失败，请重试。" });
     if (generation !== session) return;
     if (!audio) messageInput.value = "";
-    prioritySend.checked = false;
     files = [];
     renderDraftFiles();
     if (audio) {

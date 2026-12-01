@@ -32,6 +32,7 @@ conversation compile: 'storage: action options: options
  action = ''replace-project-ids'' ifTrue: [
   ^ store replaceProjectIds: (options at: ''projectIds'') forMessage: (options at: ''id'') ].
  action = ''pending'' ifTrue: [ ^ store pending ].
+ action = ''prioritize'' ifTrue: [ ^ store prioritizeMessage: (options at: ''id'') ].
  action = ''corrections'' ifTrue: [ ^ store correctionsForMessage: (options at: ''id'') ].
  action = ''append-correction'' ifTrue: [
   ^ store appendCorrection: (options at: ''text'') forMessage: (options at: ''id'') ].
@@ -98,6 +99,23 @@ conversation compile: 'submitMessage: message
    at: ''createdAt'' put: DateAndTime now asUTC asString; yourself) ].
  gate signal.
  ^ id'.
+conversation compile: 'prioritizeMessage: id
+ ^ [
+  mutex critical: [ | pending |
+   (id isString and: [ id isNotEmpty ]) ifFalse: [ self error: ''消息标识无效。'' ].
+   id = currentId ifTrue: [ self error: ''这条消息已开始处理。'' ].
+   pending := self pendingInputs detect: [ :each | (each at: ''id'') = id ]
+    ifNone: [ self error: ''这条消息已离开等待队列。'' ].
+   pending at: ''audioId'' ifPresent: [ :audioId | | voice |
+    voice := Smalltalk globals at: #LMVoice.
+    ((voice canQueueJob: (voice job: audioId)) and: [
+     (self speechCorrectionAt: id) ifNil: [ true ] ifNotNil: [ :receipt | receipt at: ''ok'' ] ])
+     ifFalse: [ self error: ''这条录音当前无法排队。'' ] ].
+   self storage: ''prioritize'' options: (Dictionary new at: ''id'' put: id; yourself) ].
+  gate signal.
+  Dictionary new at: ''ok'' put: true; yourself
+ ] on: Error do: [ :error |
+  Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ]'.
 conversation compile: 'correctMessage: id text: text
  ^ [
   | host |
@@ -204,9 +222,21 @@ conversation compile: 'performBrowserCloseFor: reply
    reply at: ''browserClose'' put: result
  ] ensure: [ closingBrowser := false ]'.
 conversation compile: 'process: message
+ "A worker restored inside the former run loop passes a candidate read outside
+ the queue mutex. Select again when claiming so a concurrent promotion wins."
+ Processor activeProcess == worker ifTrue: [ ^ self processNextInput ].
+ mutex critical: [ currentId := message at: ''id'' ].
+ ^ self processClaimed: message'.
+conversation compile: 'processNextInput
+ | message |
+ message := mutex critical: [
+  self nextInput ifNotNil: [ :next | currentId := next at: ''id''. next ] ].
+ message ifNil: [ ^ false ].
+ self processClaimed: message.
+ ^ true'.
+conversation compile: 'processClaimed: message
  | reply id |
  id := message at: ''id''.
- mutex critical: [ currentId := id ].
  [
   self publishWebConversationState.
   reply := self storage: ''staged-browser-reply'' options: (Dictionary new at: ''id'' put: id; yourself).
@@ -225,18 +255,16 @@ conversation compile: 'process: message
   pendingReply := reply.
   self flushReply
  ] ensure: [
-  currentId := nil.
+  mutex critical: [ currentId := nil ].
   self publishWebConversationState ]'.
 conversation compile: 'flushReply
  pendingReply ifNotNil: [
   self storage: ''reply'' options: (Dictionary new at: ''reply'' put: pendingReply; yourself).
   pendingReply := nil ]'.
 conversation compile: 'run
- | message |
  [ true ] whileTrue: [
   [ self flushReply.
-   message := self nextInput.
-   message ifNil: [ gate wait ] ifNotNil: [ self process: message ]
+   self processNextInput ifFalse: [ gate wait ]
   ] on: Error do: [ :error |
    ((self storageStatus at: ''phase'') = ''ready'')
     ifTrue: [ error pass ] ifFalse: [ gate wait ] ] ]'.

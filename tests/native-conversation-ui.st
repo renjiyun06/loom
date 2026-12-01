@@ -194,23 +194,18 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   detectShortcutLike: (BrEditorShortcut new combination: BlKeyCombination return; yourself)
   ifPresent: [ :item | item ] ifAbsent: [ nil ].
  editor text: '仍可修改的草稿'.
- [ | priority open actions narrowRow correctionDraft correctionNotice correctionSend userRow |
+ [ | open actions narrowRow correctionDraft correctionNotice correctionSend userRow userMessage bubble strip |
   actions := ui instVarNamed: 'turnActions'.
   narrowRow := ui instVarNamed: 'turnActionsRow'.
-  priority := actions childNamed: #loomPrioritySend.
   open := actions childNamed: #loomOpenCorrection.
-  check value: (priority states isEnabled and: [ open states isEnabled ])
-   value: 'priority sending and correction are available during an active message'.
+  check value: (open states isEnabled and: [ actions children size = 1 ])
+   value: 'the composer only offers correction for the active message'.
   ui layoutTurnActionsForWidth: 360.
   check value: (actions parent == narrowRow and: [ narrowRow visibility class = BlVisibility visible class ])
    value: 'a narrow composer moves the turn controls to their own row'.
   ui layoutTurnActionsForWidth: 720.
   check value: (actions parent == footer and: [ footer children last == send ])
    value: 'a wide composer keeps turn controls next to send'.
-  ui togglePrioritySend.
-  check value: (ui prioritySend and: [ priority label asString = '已选优先' ])
-   value: 'priority selection is explicit'.
-  ui resetPrioritySend.
   ui openCorrection.
   correctionDraft := ui instVarNamed: 'correctionInput'.
   correctionNotice := ui instVarNamed: 'correctionNotice'.
@@ -241,14 +236,27 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   check value: ((ui instVarNamed: 'correctionMessageId') isNil and: [ editor text asString = '仍可修改的草稿' ])
    value: 'successful correction clears only the matching correction draft'.
   userRow := LMConversationMessageView new.
-  userRow descriptor: (Dictionary new at: 'id' put: 'with-corrections'; at: 'role' put: 'user';
-   at: 'text' put: '原始消息'; at: 'queued' put: true; yourself).
-  check value: (userRow instVarNamed: 'userMetadataLabel') text asString = '等待处理'
-   value: 'queued text has a visible waiting status'.
-  userRow descriptor: ((userRow instVarNamed: 'descriptor') copy at: 'queued' put: false;
+  userMessage := Dictionary new at: 'id' put: 'fixture-user'; at: 'messageId' put: 'fixture';
+   at: 'role' put: 'user'; at: 'text' put: '原始消息'; yourself.
+  userRow descriptor: (userMessage copy at: 'queued' put: true; yourself).
+  bubble := (userRow instVarNamed: 'body') parent.
+  strip := bubble childNamed: #loomMessageQueueStatus.
+  check value: (strip children first text asString = '等待处理' and: [
+   (strip childNamed: #loomPromoteMessage) label asString = '插队' ])
+   value: 'a waiting message offers promotion inside its own bubble'.
+  userRow descriptor: (userMessage copy at: 'queued' put: true; at: 'priority' put: true; yourself).
+  strip := bubble childNamed: #loomMessageQueueStatus.
+  check value: (strip children size = 1 and: [ strip children first text asString = '已优先' ])
+   value: 'an already promoted message shows its new state'.
+  userRow descriptor: (userMessage copy at: 'processing' put: true; yourself).
+  strip := bubble childNamed: #loomMessageQueueStatus.
+  check value: (strip children last text asString = '处理中' and: [
+   strip childWithId: #loomPromoteMessage ifFound: [ :button | false ] ifNone: [ true ] ])
+   value: 'only the active message shows its processing marker'.
+  userRow descriptor: (userMessage copy
    at: 'corrections' put: #('第一条补充' '第二条补充'); yourself).
-  check value: (userRow instVarNamed: 'userMetadataLabel') text asString isEmpty
-   value: 'the waiting status clears once the message runs'.
+  check value: (bubble childWithId: #loomMessageQueueStatus ifFound: [ :element | false ] ifNone: [ true ])
+   value: 'the processing marker disappears after completion'.
   check value: ((userRow instVarNamed: 'body') text asString lines reject: #isEmpty) = #('原始消息' '补充' '第一条补充' '补充' '第二条补充')
    value: 'the original user row renders corrections in order after rebinding' ] value.
  check value: ((footer childWithId: #loomStopMessage ifFound: [ :button | false ] ifNone: [ true ])
@@ -297,13 +305,13 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
  descriptor := Dictionary new at: 'id' put: 'source-message'; at: 'role' put: 'assistant';
   at: 'text' put: '## 原始 Markdown'; at: 'pending' put: false; yourself.
  row descriptor: (descriptor copy at: 'pending' put: true; at: 'text' put: ''; yourself).
- check value: ((row instVarNamed: 'stateLabel') text asString = '正在处理…'
-  and: [ (row instVarNamed: 'stateLabel') visibility class = BlVisibility visible class ])
-  value: 'reply shows processing before text arrives'.
+ check value: ((row instVarNamed: 'stateLabel') text asString isEmpty and: [
+   (row instVarNamed: 'stateLabel') visibility class = BlVisibility gone class ])
+  value: 'an empty assistant row has no duplicate processing label'.
  row descriptor: (descriptor copy at: 'pending' put: true; yourself).
- check value: ((row instVarNamed: 'stateLabel') text asString = '正在回复…'
+ check value: ((row instVarNamed: 'stateLabel') text asString isEmpty
   and: [ (row instVarNamed: 'body') source = (descriptor at: 'text') ])
-  value: 'reply shows streamed text and its progress label'.
+  value: 'streamed reply text is preserved'.
  row descriptor: (descriptor copy at: 'status' put: '浏览器关闭未确认'; yourself).
  check value: ((row instVarNamed: 'stateLabel') text asString = '浏览器关闭未确认'
   and: [ (row instVarNamed: 'body') source = (descriptor at: 'text') ])

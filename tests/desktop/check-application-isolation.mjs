@@ -856,19 +856,20 @@ try {
       assert.equal(user.audio.id, audioId);
       assert.equal(user.audio.playable, true);
       assert.deepEqual(user.attachments, [{id: attachmentId, name: voiceAttachment}]);
-      return [user.audio.state, user.text, assistant?.text ?? null, assistant?.pending ?? false];
+      return [user.audio.state, user.text, assistant?.text ?? null, Boolean(user.processing)];
     };
     assert.equal(await gt('LoomConversation nextInput isNil', 'pending-audio-waits-for-transcription'), true);
     const voiceUi = () => gt(`| messages user assistant |
       messages := LoomTestEchoView collectUpdate at: 'messages'.
       user := messages detect: [ :row | (row at: 'id') = '${messageId}-user' ].
       assistant := messages detect: [ :row | (row at: 'id') = '${messageId}-assistant' ] ifNone: [ nil ].
-      { (user at: 'audio') at: 'status'. user at: 'text'. assistant ifNotNil: [ assistant at: 'pending' ] }`, 'voice-ui');
+      { (user at: 'audio') at: 'status'. user at: 'text'. assistant ifNotNil: [ assistant at: 'text' ].
+        user at: 'processing' ifAbsent: [ false ] }`, 'voice-ui');
     const mainObjectCalls = () => gt(`LoomNativeCodexHost registry database: [ :db |
       (db execute: 'SELECT COUNT(*) FROM calls WHERE json_extract(request_json,''$.clientKey'')=''default''
        AND json_extract(request_json,''$.objectInvocation'')=1') first asInteger ]`, 'main-object-calls');
     const callsBeforeVoice = await mainObjectCalls();
-    assert.deepEqual(await voiceUi(), ['正在转录…', '', null]);
+    assert.deepEqual(await voiceUi(), ['正在转录…', '', null, false]);
     assert.deepEqual(await voiceWeb('web-audio-processing'), ['processing', '', null, false]);
     await gt(`| manager job |
      manager := Smalltalk globals at: #LoomGtVoice.
@@ -878,12 +879,12 @@ try {
      LoomConversation start.
      true`, 'complete-fixture-transcription');
     assert.equal(await until('speech turn begins', () => read(path.join(fixture, 'voice-turn-started.json'))), messageId);
-    assert.deepEqual(await voiceUi(), ['正在纠正…', '', null]);
-    assert.deepEqual(await voiceWeb('web-audio-correcting'), ['correcting', '', null, false]);
+    assert.deepEqual(await voiceUi(), ['正在纠正…', '', null, true]);
+    assert.deepEqual(await voiceWeb('web-audio-correcting'), ['correcting', '', null, true]);
     fs.writeFileSync(path.join(fixture, 'voice-correction-release'), '');
     await until('corrected text before reply', () => read(path.join(fixture, 'state/conversation/corrections', messageId + '.json')));
-    assert.deepEqual(await voiceUi(), ['', 'voice fixture corrected', true]);
-    assert.deepEqual(await voiceWeb('web-audio-corrected'), ['corrected', 'voice fixture corrected', '', true]);
+    assert.deepEqual(await voiceUi(), ['', 'voice fixture corrected', null, true]);
+    assert.deepEqual(await voiceWeb('web-audio-corrected'), ['corrected', 'voice fixture corrected', null, true]);
     fs.writeFileSync(path.join(fixture, 'voice-reply-release'), '');
     const voiceDeadline = Date.now() + 30000;
     for (;;) {
@@ -909,8 +910,12 @@ try {
     const activeId = await gt("LoomConversation submit: 'chat correction fixture'", 'start-chat-correction-fixture');
     await until('chat ready to be steered', () => fs.existsSync(path.join(fixture, 'workspace', 'fixture-chat-correction-ready')));
     const queuedId = await gt("LoomConversation submit: 'ordinary queued message'", 'queue-ordinary-chat-message');
-    const priorityOne = await gt("LoomConversation submit: 'first priority message' files: #() priority: true", 'queue-chat-priority');
-    const priorityTwo = await gt("LoomConversation submit: 'second priority message' files: #() priority: true", 'queue-next-chat-priority');
+    const priorityOne = await gt("LoomConversation submit: 'first priority message'", 'queue-chat-message');
+    const priorityTwo = await gt("LoomConversation submit: 'second priority message'", 'queue-next-chat-message');
+    for (const id of [priorityTwo, priorityOne, priorityOne]) {
+      assert.deepEqual(await gt(`LMWebConversation prioritizeMessage: '${id}'`, 'promote-queued-message'), {ok: true});
+    }
+    assert.equal((await gt(`LoomConversation prioritizeMessage: '${activeId}'`, 'reject-active-promotion')).ok, false);
     assert.equal((await gt(`LoomConversation correctMessage: '${queuedId}' text: 'wrong target'`,
       'reject-amendment-to-queued-message')).ok, false);
     assert.deepEqual(await gt(`LoomConversation correctMessage: '${activeId}' text: 'First amendment'`,
@@ -930,6 +935,7 @@ try {
       [priorityTwo, 'second priority message reply'], [queuedId, 'ordinary queued message reply'],
     ]);
     assert.deepEqual(repliesInPublicationOrder[0][0].corrections, ['First amendment', 'Second amendment']);
+    assert.equal((await gt(`LoomConversation prioritizeMessage: '${queuedId}'`, 'reject-completed-promotion')).ok, false);
     assert.equal((await gt(`LoomConversation correctMessage: '${activeId}' text: 'too late'`,
       'reject-amendment-to-finished-message')).ok, false);
     const closeStartedFile = path.join(fixture, 'browser-close-started.json');
@@ -943,20 +949,19 @@ try {
         const started = await until('browser cleanup callback', () => read(closeStartedFile), 30000);
         assert.equal(started[0], 'main');
         originalInvocation = started[1];
-        const beforePublish = await gt(`| payload last row staged request |
+        const beforePublish = await gt(`| payload last staged request |
          payload := LoomTestEchoView collectUpdate.
          last := (payload at: 'messages') last.
-         row := LMConversationMessageView new controller: LoomTestEchoView; descriptor: last; yourself.
          staged := LoomConversation storage: 'staged-browser-reply' options: (Dictionary new at: 'id' put: '${id}'; yourself).
          request := (LoomConversation instVarNamed: #client) activeRequestId.
-         { last at: 'id'. last at: 'text'. (row instVarNamed: 'stateLabel') text asString. payload at: 'sendAllowed'.
+         { last at: 'id'. last at: 'text'. last at: 'processing'. payload at: 'sendAllowed'.
            staged at: 'text'. (staged at: 'invocation') at: 'id'.
            ((Smalltalk globals at: #LoomNativeCodexHost) registry activityAnswerFor: request) includesSubstring: 'Unpublished draft' }`,
         'browser-cleanup-holds-reply');
-        assert.deepEqual(beforePublish, [id + '-assistant', '', '正在处理…', true,
+        assert.deepEqual(beforePublish, [id + '-user', prompt, true, true,
           prompt + ' reply', originalInvocation, true]);
         const web = await webMessagePair(id, 'web-browser-cleanup-holds-reply-' + variant);
-        assert.deepEqual([web.busy, web.assistant?.text, web.assistant?.pending], [true, '', true]);
+        assert.deepEqual([web.busy, web.user.processing, web.assistant], [true, true, undefined]);
         fs.writeFileSync(closeReleaseFile, '');
       }
       const deadline = Date.now() + 30000;

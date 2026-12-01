@@ -112,7 +112,7 @@ web class compile: 'messagesFromRecords: rows
  conversation := self conversation.
  current := conversation currentMessageId.
  messages := OrderedCollection new.
- rows do: [ :row | | message id sequence user reply audioId attachments corrections showPending |
+ rows do: [ :row | | message id sequence user reply audioId attachments corrections canQueue |
   message := row at: ''message''.
   id := message at: ''id''.
   sequence := row at: ''sequence''.
@@ -126,23 +126,20 @@ web class compile: 'messagesFromRecords: rows
    at: ''attachments'' put: attachments;
    at: ''corrections'' put: (corrections isArray ifTrue: [ corrections select: #isString ] ifFalse: [ #() ]);
    yourself.
-  (reply isNil and: [ current ~= id ]) ifTrue: [ user at: ''queued'' put: true ].
-  showPending := current = id.
+  (reply isNil and: [ current = id ]) ifTrue: [ user at: ''processing'' put: true ].
+  canQueue := true.
   audioId := message at: ''audioId'' ifAbsent: [ nil ].
-  audioId ifNotNil: [ | audio |
+  audioId ifNotNil: [ | job audio |
    jobs ifNil: [ jobs := LMVoice jobsById: LMVoice index ].
-   audio := self addAudio: (jobs at: audioId ifAbsent: [ nil ]) id: audioId
+   job := jobs at: audioId ifAbsent: [ nil ].
+   audio := self addAudio: job id: audioId
     correction: (conversation speechCorrectionAt: id) awaitingReply: reply isNil to: user.
-   (#(''correcting'' ''correctionFailed'') includes: (audio at: ''state'')) ifTrue: [ showPending := false ] ].
+   canQueue := (audio at: ''state'') ~= ''correctionFailed'' and: [ LMVoice canQueueJob: job ] ].
+  (reply isNil and: [ current ~= id and: [ canQueue ] ]) ifTrue: [
+   user at: ''queued'' put: true.
+   (message at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ user at: ''priority'' put: true ] ].
   messages add: user.
-  reply
-   ifNil: [
-    showPending ifTrue: [
-     messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
-      at: ''sequence'' put: sequence;
-      at: ''text'' put: '''';
-      at: ''at'' put: nil; at: ''pending'' put: true; yourself) ] ]
-   ifNotNil: [
+  reply ifNotNil: [
     messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
      at: ''sequence'' put: sequence;
      at: ''text'' put: (reply at: ''text'' ifAbsent: [ '''' ]);
@@ -158,7 +155,8 @@ web class compile: 'addAudio: job id: id correction: correction awaitingReply: a
  correction
   ifNil: [
    (awaiting and: [ transcript isNotEmpty ]) ifTrue: [
-    state := ''correcting''. transcript := ''''. reason := nil ] ]
+    (entry at: ''processing'' ifAbsent: [ false ]) ifTrue: [ state := ''correcting'' ].
+    transcript := ''''. reason := nil ] ]
   ifNotNil: [
    (correction at: ''ok'')
     ifTrue: [ state := ''corrected''. transcript := correction at: ''text''. reason := nil ]
@@ -177,6 +175,8 @@ web class compile: 'submitText: text files: paths priority: priority
  ^ self conversation submit: text files: paths priority: priority'.
 web class compile: 'correctMessage: id text: text
  ^ self conversation correctMessage: id text: text'.
+web class compile: 'prioritizeMessage: id
+ ^ self conversation prioritizeMessage: id'.
 web class compile: 'submitAudioFile: path text: text
  ^ self submitAudioFile: path text: text files: #()'.
 web class compile: 'submitAudioFile: path text: text files: paths

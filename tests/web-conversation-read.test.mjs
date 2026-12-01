@@ -80,9 +80,9 @@ test('authenticated state and history read committed chat data while GT is pause
   assert.equal(now.status, 200);
   assert.equal(now.body.busy, true);
   assert.equal(now.body.latestReplyId, 'past');
-  assert.deepEqual(now.body.messages.map(message => [message.id, message.text, Boolean(message.pending)]),
+  assert.deepEqual(now.body.messages.map(message => [message.id, message.text, Boolean(message.processing)]),
     [['past-user', 'older message', false], ['past-assistant', 'saved reply', false],
-      ['current-user', 'newer message', false], ['current-assistant', '', true]]);
+      ['current-user', 'newer message', true]]);
   assert.equal(history.status, 200);
   assert.equal(history.body.nextBefore, null);
   assert.deepEqual(history.body.messages.map(message => [message.id, message.text]),

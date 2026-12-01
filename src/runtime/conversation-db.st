@@ -160,6 +160,16 @@ store compile: 'pending
  ^ self database: [ :db | self all: ''SELECT m.data FROM messages m
   WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
   ORDER BY coalesce(json_extract(m.data, ''''$.priority''''), 0) DESC, m.sequence'' on: db ]'.
+store compile: 'prioritizeMessage: id
+ ^ self database: [ :db |
+  db execute: ''UPDATE messages SET data=json_set(data, ''''$.priority'''', json(''''true''''))
+   WHERE id=? AND NOT EXISTS (SELECT 1 FROM replies WHERE id=messages.id)
+    AND NOT EXISTS (SELECT 1 FROM staged_browser_replies WHERE id=messages.id)''
+   values: { id }.
+  ((db execute: ''SELECT changes()'') first asInteger = 1)
+   ifFalse: [ self error: ''这条消息已离开等待队列。'' ].
+  revision := UUID new asString.
+  true ]'.
 store compile: 'correctionsForMessage: id
  ^ self database: [ :db | db execute: ''SELECT value FROM messages, json_each(data, ''''$.corrections'''')
   WHERE messages.id=? ORDER BY json_each.key'' values: { id } ]'.

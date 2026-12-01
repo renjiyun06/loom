@@ -32,8 +32,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   });
   await fs.writeFile(file, '0123456789');
 
-  const state = {messages: [{id: 'msg', audio: {id: 'recording'},
-    attachments: [{id: 'contract'}, {id: 'image'}, {id: 'vector'}]}], activities: [], busy: true,
+  let state = {messages: [{id: 'msg', audio: {id: 'recording'},
+    attachments: [{id: 'contract'}, {id: 'image'}, {id: 'vector'}]}, {id: 'queued-user', queued: true}], activities: [], busy: true,
     activeMessageId: 'message-1', olderActiveMessages: [{id: 'message-1-user', audio: {id: 'recording'}}],
     olderLatestReplyMessages: [{id: 'message-2-user', attachments: [{id: 'contract'}]}]};
   const attachmentFiles = new Map();
@@ -72,6 +72,11 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     correctMessage: (messageId, text) => {
       if (messageId !== state.activeMessageId) return {ok: false, error: 'message already finished'};
       corrections.push({messageId, text});
+      return {ok: true};
+    },
+    prioritizeMessage: messageId => {
+      if (messageId !== 'queued') return {ok: false, error: '该消息已结束。'};
+      state = {...state, messages: state.messages.map(message => message.queued ? {...message, priority: true} : message)};
       return {ok: true};
     },
     toolbarStatus,
@@ -242,6 +247,47 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal(stale.status, 409);
     assert.equal(JSON.parse(stale.body).error, 'message already finished');
     assert.deepEqual(corrections, [data]);
+  });
+
+  await t.test('only authenticated same-origin promotion updates the specified queued row and invalidates older reads', async () => {
+    const headers = {Authorization, Origin: publicOrigin, 'Content-Type': 'application/json'};
+    const send = (body, requestHeaders = headers) =>
+      request(publicOrigin, '/api/messages/promote', {method: 'POST', headers: requestHeaders, body});
+    const payload = JSON.stringify({messageId: 'queued'});
+    assert.equal((await send(payload, {Origin: publicOrigin})).status, 401);
+    assert.equal((await send(payload, {...headers, Origin: otherPort})).status, 403);
+    assert.equal((await send(payload, {...headers, 'Content-Type': 'text/plain'})).status, 415);
+    for (const invalid of ['{', 'null', '{}', '{"messageId":42}', '{"messageId":"../queued"}']) {
+      assert.equal((await send(invalid)).status, 400);
+    }
+    assert.equal((await send(JSON.stringify({messageId: 'q'.repeat(4096)}))).status, 413);
+    const stale = await send(JSON.stringify({messageId: 'already-answered'}));
+    assert.equal(stale.status, 409);
+    assert.equal(JSON.parse(stale.body).error, '该消息已结束。');
+    assert.equal(state.messages[1].priority, undefined);
+
+    handler = freshHandler();
+    const readStarted = Promise.withResolvers();
+    const previousSnapshot = Promise.withResolvers();
+    const previousState = state;
+    const originalRead = bridge.state;
+    bridge.state = () => {
+      bridge.state = originalRead;
+      readStarted.resolve();
+      return previousSnapshot.promise;
+    };
+    const olderRead = request(publicOrigin, '/api/state', {headers: {Authorization}});
+    try {
+      await readStarted.promise;
+      const accepted = await send(payload);
+      assert.equal(accepted.status, 200);
+      assert.deepEqual(JSON.parse(accepted.body), {ok: true});
+    } finally {
+      previousSnapshot.resolve(previousState);
+    }
+    assert.equal(JSON.parse((await olderRead).body).messages[1].priority, undefined);
+    const refreshed = await request(publicOrigin, '/api/state', {headers: {Authorization}});
+    assert.equal(JSON.parse(refreshed.body).messages[1].priority, true);
   });
 
   await t.test('toolbar and session settings use the authenticated origin and reflect changes', async () => {

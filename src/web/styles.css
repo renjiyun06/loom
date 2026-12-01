@@ -420,7 +420,25 @@ input:focus, textarea:focus { outline: none; }
 .message-voice p:not([hidden]) { margin-top: .15rem; }
 .message-attachments:not([hidden]) + .message-voice:not([hidden]),
 .message-body > :is(.message-voice, .message-attachments):not([hidden]) ~ .message-text:not([hidden]) { margin-top: .35rem; }
-.message-pending { margin: .35rem 0 0; color: var(--muted); font-size: .8rem; }
+.message-state { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin-top: .35rem; color: var(--muted); font-size: .8rem; }
+.message-state-label { display: inline-flex; align-items: center; gap: .35rem; }
+.message.processing[data-role="user"] .message-body { border-color: #829e97; }
+.message.processing .message-state-label { color: #305e53; }
+.message.processing .message-state-label::before {
+  content: "";
+  width: .72rem;
+  height: .72rem;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: message-spin 1s linear infinite;
+}
+@keyframes message-spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .message.processing .message-state-label::before { animation: none; }
+}
+.message-promote { min-height: 1.55rem; padding: .05rem .45rem; border-color: var(--line); color: var(--ink); font-size: inherit; }
+.message-state-error { width: 100%; font-size: inherit; }
 .message-corrections { margin-top: .4rem; padding-top: .3rem; border-top: 1px solid var(--line); }
 .message-corrections p { margin: 0; color: var(--muted); font-size: .8rem; }
 .message-corrections ul { margin: .1rem 0 0; padding: 0; list-style: none; white-space: pre-wrap; }
@@ -482,9 +500,7 @@ input:focus, textarea:focus { outline: none; }
   stroke-linejoin: round;
 }
 .send-actions { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; gap: .4rem; }
-.correction-action, .priority-send { white-space: nowrap; font-size: .8rem; }
-.priority-send { display: flex; align-items: center; gap: .2rem; cursor: pointer; }
-.priority-send input { accent-color: var(--accent); }
+.correction-action { white-space: nowrap; font-size: .8rem; }
 .send { width: 2.75rem; border-radius: .3rem; background: #eee; }
 .attachment-list { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .draft-files { padding: .1rem .15rem 0; }

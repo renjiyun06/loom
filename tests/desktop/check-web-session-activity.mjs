@@ -39,14 +39,17 @@ async function assertNoMouseFeedback(page, selector) {
   assert.deepEqual(await controlPaint(page, selector), rest, selector + ' changes appearance after release');
 }
 
-async function assertSpinnerGeometry(page, row) {
-  const result = await page.$eval(row + ' .chat-summary-status[data-state="running"]', status => {
-    const svg = status.querySelector('svg');
+const runningStatus = ' .chat-summary-status[data-state="running"]';
+async function assertSpinnerGeometry(page, selector) {
+  const result = await page.$eval(selector, status => {
+    const [svg, duplicate] = status.querySelectorAll('svg.loom-loading-spinner');
+    if (!svg || duplicate || svg.getAttribute('aria-hidden') !== 'true') return {validIcon: false};
     const [track, arc] = svg.querySelectorAll('circle');
     if (!track || !arc) return {circles: svg.querySelectorAll('circle').length};
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const [spin] = status.getAnimations({subtree: true});
-    const slot = status.getBoundingClientRect(), radius = slot.width * 9 / 24;
+    const slot = (status.matches('.chat-summary-status') ? status : svg).getBoundingClientRect();
+    const radius = slot.width * 9 / 24;
     let frameError = 0, radiusError = 0;
     const offsets = [], priorTime = spin?.currentTime;
     spin?.pause();
@@ -70,7 +73,7 @@ async function assertSpinnerGeometry(page, row) {
       track: getComputedStyle(track).strokeDasharray, arc: getComputedStyle(arc).strokeDasharray};
   });
   assert.ok(result.radius > 2 && result.frameError < .2 && result.radiusError < .2,
-    'The icon frame, track and highlight must stay concentric throughout the rotation: ' + JSON.stringify({row, result}));
+    'The icon frame, track and highlight must stay concentric throughout the rotation: ' + JSON.stringify({selector, result}));
   assert.equal(result.track, 'none', 'Keep a complete stationary track behind the moving highlight');
   const [mark, gap] = result.arc.split(/[ ,]+/).map(parseFloat);
   assert.ok(mark > 0 && gap > 0 && Math.abs(2 * (mark + gap) - result.cycle) < .1,
@@ -324,7 +327,7 @@ async function assertVoiceClock(page, selector, expected) {
   assert.ok(layout.fits && layout.inline && !layout.nativeControls, JSON.stringify(layout));
 }
 
-async function assertPhoneMessageMetadata(page) {
+async function assertPhoneMessageMetadata(page, activeMessage) {
   const expected = [
     ['complete', '', []], ['active', '处理中...', ['cancel']], ['suspended', '等待继续', ['cancel']],
     ['queued', '等待处理', ['promote', 'cancel']], ['priority', '优先排队中', ['cancel']],
@@ -347,7 +350,8 @@ async function assertPhoneMessageMetadata(page) {
         reachable: !node.disabled && node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))};
     });
     return {gap: date.top - body.bottom, textGap: textTop(time) - body.bottom, right: date.right - body.right,
-      status: state.textContent, statusOffset: textTop(state) - textTop(time), date: time.textContent, actions};
+      status: state.textContent, statusOffset: textTop(state) - textTop(time), date: time.textContent,
+      spinners: row.querySelectorAll('.loom-loading-spinner').length, actions};
   });
   const reference = await measure('complete');
   assert.ok(reference.date && reference.gap >= 0 && reference.gap <= 8);
@@ -361,6 +365,7 @@ async function assertPhoneMessageMetadata(page) {
     const result = await measure(id);
     compareDate(id, result);
     assert.equal(result.status, status);
+    assert.equal(result.spinners, id === 'active' ? 1 : 0);
     if (status) assert.ok(Math.abs(result.statusOffset) <= 2, 'Status text should align with its date: ' + JSON.stringify(result));
     assert.deepEqual(result.actions.map(item => item.name), controls);
     assert.ok(result.actions.every(item => item.reachable && item.height >= 24), 'Phone message actions must remain tappable: ' + JSON.stringify(result));
@@ -372,8 +377,16 @@ async function assertPhoneMessageMetadata(page) {
   assert.ok(await page.$eval(short + ' [role="alert"]', error => error.getBoundingClientRect().height > parseFloat(getComputedStyle(error).lineHeight) * 1.5),
     'Exercise a status error that wraps across multiple lines');
   compareDate('wrapped action error', await measure('short'));
-  await page.tap('[data-id="active-user"] .message-cancel');
+  activeMessage.audio = {state: 'transcribing'};
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  const active = '[data-id="active-user"]';
+  await page.waitForSelector(active + ' .message-voice-status .loom-loading-spinner', {visible: true});
+  assert.equal(await page.$eval(active + ' .message-voice-status', node => node.textContent), '正在转录');
+  assert.equal(await page.$eval(active + ' .message-state-label', node => node.textContent), '处理中...');
+  assert.equal(await page.$$eval(active + ' .loom-loading-spinner', icons => icons.length), 1);
+  await page.tap(active + ' .message-cancel');
   await page.waitForFunction(() => document.querySelector('[data-id="active-user"] .message-state-label').textContent === '已取消');
+  assert.equal(await page.$(active + ' .loom-loading-spinner'), null);
   compareDate('cancelled', await measure('active'));
 }
 
@@ -654,7 +667,7 @@ try {
     await toggle('main');
     await page.waitForSelector(card('main') + ' .chat-turn-live:not([hidden]) .chat-summary-title');
     assert.equal(await page.$eval(card('main') + ' .chat-turn-live .chat-summary-title', n => n.textContent), 'runtime_eval');
-    await assertSpinnerGeometry(page, card('main') + ' .chat-turn-live');
+    await assertSpinnerGeometry(page, card('main') + ' .chat-turn-live' + runningStatus);
     assert.deepEqual(await visibleRows('main'), [['incoming', '', '检查附件'], ['outgoing', 'commentary', '正在核对附件。']]);
     await page.focus(switcher('github-trending'));
     await page.keyboard.press('Space');
@@ -797,6 +810,8 @@ try {
   const audioReads = [];
   const cancellable = Object.assign(messages.at(-2), {id: 'target-user', queued: true, cancellable: true});
   let phoneMessageState;
+  const firstState = Promise.withResolvers();
+  let settingsRead;
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
   const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
   let usage = {contextPercent: 37, weeklyPercent: 18};
@@ -906,6 +921,11 @@ try {
       contextResets++;
       return request.respond({contentType: 'application/json', body: JSON.stringify({current, modelLabel: model.label, ...usage})});
     }
+    if (pathname === '/api/state') await firstState.promise;
+    if (pathname === '/api/settings' && request.method() === 'GET' && settingsRead) {
+      const error = await settingsRead.promise;
+      if (error) return request.respond({status: 503, contentType: 'application/json', body: JSON.stringify({error})});
+    }
     if (pathname === '/api/settings' && request.method() === 'POST') current.fast = JSON.parse(request.postData()).fast;
     const data = pathname === '/api/state' ? phoneMessageState ?? {messages, nextBefore: null, busy: false} :
       pathname === '/api/toolbar' ? {current, modelLabel: model.label, ...usage} :
@@ -922,7 +942,14 @@ try {
       scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2), 'The initial page should reveal the latest stored activity');
     assert.deepEqual(activityRequests, expectedReads, 'Each authenticated page load should fetch just the latest 25 activities');
   }
-  await expectInitialPage(() => shell.goto(origin));
+  await expectInitialPage(async () => {
+    await shell.goto(origin, {waitUntil: 'domcontentloaded'});
+    await shell.waitForSelector('#entryStatus .loom-loading-spinner', {visible: true});
+    assert.equal(await shell.$eval('#entryStatus', node => node.textContent), '正在连接…');
+    await assertSpinnerGeometry(shell, '#entryStatus');
+    firstState.resolve();
+  });
+  assert.equal(await shell.$('#entryStatus .loom-loading-spinner'), null);
   assert.equal(await shell.$eval('#messageScroll', node => getComputedStyle(node).scrollbarWidth), 'thin');
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
   const recorded = '[data-id="fixture-60"] .message-voice';
@@ -1037,8 +1064,22 @@ try {
   await assertComposerLayout(shell);
   await assertModelStatus(shell, model.label, true);
   assert.ok(await shell.$('::-p-aria(重置模型上下文[role="button"])'));
+  settingsRead = Promise.withResolvers();
   await shell.click('#openSettings');
+  await shell.waitForSelector('#settingsNote .loom-loading-spinner', {visible: true});
+  assert.equal(await shell.$eval('#settingsNote', node => node.textContent), '正在读取设置…');
+  settingsRead.resolve('设置读取失败');
+  await shell.waitForSelector('#settingsError', {visible: true});
+  assert.equal(await shell.$eval('#settingsError', node => node.textContent), '设置读取失败');
+  assert.equal(await shell.$('#settingsDialog .loom-loading-spinner'), null);
+  await shell.click('#closeSettings');
+  settingsRead = Promise.withResolvers();
+  await shell.click('#openSettings');
+  await shell.waitForSelector('#settingsNote .loom-loading-spinner', {visible: true});
+  settingsRead.resolve();
   await shell.waitForFunction(() => document.querySelector('#settingsDialog').open && document.querySelector('#settingsFast').checked);
+  settingsRead = undefined;
+  assert.equal(await shell.$('#settingsDialog .loom-loading-spinner'), null);
   assert.equal(await shell.$eval('#settingsModel', n => n.value), current.model);
   await shell.click('#settingsFast');
   await shell.click('#saveSettings');
@@ -1125,7 +1166,7 @@ try {
       return node?.querySelector('.chat-summary-title')?.textContent === expected.title &&
         node.querySelector('.chat-summary-status')?.dataset.state === expected.state;
     }, {}, selector, expected);
-    if (expected.state === 'running') await assertSpinnerGeometry(shell, selector);
+    if (expected.state === 'running') await assertSpinnerGeometry(shell, selector + runningStatus);
     // Measure the resting text and type icon after their intentional roll.
     await shell.$eval(selector, node => Promise.allSettled(node.getAnimations({subtree: true})
       .filter(animation => animation.effect.getTiming().iterations !== Infinity).map(animation => animation.finished)));
@@ -1584,7 +1625,7 @@ try {
     const preview = await assertActivityView(summary, running);
     if (width === 390) {
       await shell.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
-      await assertSpinnerGeometry(shell, summary);
+      await assertSpinnerGeometry(shell, summary + runningStatus);
       await shell.emulateMediaFeatures([]);
     }
     await dragPhoneDrawer(true);
@@ -1617,7 +1658,7 @@ try {
     await advanceRunning(rowView(80), {...live, revision: 81, title: '正在核对'});
     if (width === 390) {
       await shell.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
-      await assertSpinnerGeometry(shell, rowView(80));
+      await assertSpinnerGeometry(shell, rowView(80) + runningStatus);
       await shell.emulateMediaFeatures([]);
       await shell.tap('#messageInput');
       await shell.keyboard.type('的草稿');
@@ -1760,7 +1801,7 @@ try {
             at: '2026-12-01T10:30:00Z', ...state}))};
       await openPhone(origin + '?message-status=' + width);
       await shell.waitForSelector('[data-id="short-user"]');
-      await assertPhoneMessageMetadata(shell);
+      await assertPhoneMessageMetadata(shell, phoneMessageState.messages.find(message => message.id === 'active-user'));
       phoneMessageState = undefined;
     }
     assert.deepEqual(activityRequests, expectedReads, 'Phone uses one recent page per navigation and only explicitly requested older pages');
@@ -1774,6 +1815,7 @@ try {
   expectedReads.push(initialRead);
   await shell.goto(origin);
   await initial.requested;
+  await shell.waitForSelector(chatPanel + ' .activity-message .loom-loading-spinner', {visible: true});
   assert.equal(await shell.$eval('#messageScroll', node => getComputedStyle(node).scrollbarWidth), 'thin');
   await assertBothExpanded();
   await shell.click('#chatActivityToggle');
@@ -1784,6 +1826,7 @@ try {
   await push(item(150, {revision: 200, title: revised.title, status: 'failed'}), ...range(151, 185).map(seq => item(seq, {revision: seq + 50})));
   initial.resume();
   await shell.waitForSelector(row(185));
+  assert.equal(await shell.$(chatPanel + ' .activity-message .loom-loading-spinner'), null);
   assert.deepEqual(await chatSequences(), range(126, 185), 'The snapshot and queued events should form one chronological list');
   await assertActivityView(rowView(150), revised);
   const rowTop = seq => shell.$eval(row(seq), node => node.getBoundingClientRect().top);
@@ -1805,9 +1848,11 @@ try {
     const older = pauseHistory(path);
     await shell.click(chatPanel + ' .activity-more');
     await older.requested;
+    await shell.waitForSelector(chatPanel + ' .activity-more .loom-loading-spinner', {visible: true});
     const readingOldest = await readRow(before);
     older.resume();
     await shell.waitForSelector(row(before - 40));
+    assert.equal(await shell.$(chatPanel + ' .activity-more .loom-loading-spinner'), null);
     expectedReads.push(path);
     assert.deepEqual(activityRequests, expectedReads, 'Manual paging should continue before the previous oldest row at the default page size');
     assert.deepEqual(await chatSequences(), range(before - 40, 185));

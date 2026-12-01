@@ -797,12 +797,14 @@ cls compile: 'updateUserFooter
  cancellable := descriptor at: ''cancellable'' ifAbsent: [ false ].
  target := descriptor at: ''messageId'' ifAbsent: [ nil ].
  key := { state. cancellable. target }.
- (footer userData at: #queueState ifAbsent: [ nil ]) = key ifTrue: [ ^ self ].
- footer userData at: #queueState put: key.
+ (footer userData at: #queuePresentation ifAbsent: [ nil ]) = key ifTrue: [ ^ self ].
+ footer userData at: #queuePresentation put: key.
  strip := footer childNamed: #loomMessageQueueStatus.
  strip removeChildren.
  state ifNil: [ strip visibility: BlVisibility gone. ^ self ].
  strip visibility: BlVisibility visible.
+ state = #processing ifTrue: [
+  strip addChild: ((LMIcons loadingSize: 14 color: (Color gray: 0.44)) margin: (BlInsets right: 4); yourself) ].
  caption := state caseOf: {
   [ #processing ] -> [ ''处理中...'' ]. [ #suspended ] -> [ ''等待继续'' ].
   [ #queued ] -> [ ''等待处理'' ]. [ #priority ] -> [ ''优先排队中'' ].
@@ -979,7 +981,7 @@ cls compile: 'activityIconName
  self isInterrupted ifTrue: [ ^ ''circle-minus'' ].
  self isFailed ifTrue: [ ^ ''circle-alert'' ].
  (descriptor at: ''status'' ifAbsent: [ nil ]) = ''warning'' ifTrue: [ ^ ''triangle-alert'' ].
- self isRunning ifTrue: [ ^ ''loader-circle'' ].
+ self isRunning ifTrue: [ ^ #loading ].
  ^ (descriptor at: ''type'') caseOf: {
   [ ''commandExecution'' ] -> [ ''terminal'' ].
   [ ''fileChange'' ] -> [ ''file-pen-line'' ].
@@ -998,11 +1000,10 @@ cls compile: 'hasDetails
  ^ (#(''loomActivity'' ''reasoning'' ''contextCompaction'') includes: (descriptor at: ''type'')) not
   or: [ (descriptor at: ''text'' ifAbsent: [ '''' ]) notEmpty ]'.
 cls compile: 'updateDetails
- | value text pane tabs editor height copy |
+ | value text pane tabs editor height copy loading |
  value := self activityDetailText.
- text := value ifNil: [ ''正在读取详情…'' ].
- (details notNil and: [ detailCache = { mode. text } ]) ifTrue: [ ^ self ].
- detailCache := { mode. text }.
+ (details notNil and: [ detailCache = { mode. value } ]) ifTrue: [ ^ self ].
+ detailCache := { mode. value }.
  details ifNotNil: [ details removeFromParent ].
  pane := BrVerticalPane new hMatchParent; vFitContent;
   margin: (BlInsets top: 4 bottom: 4);
@@ -1021,13 +1022,20 @@ cls compile: 'updateDetails
   copy enabled: value notNil.
   tabs addChild: copy.
   pane addChild: tabs ].
+ details := pane. self addChild: details.
+ value ifNil: [
+  loading := BrHorizontalPane new hMatchParent; vExact: 55; alignCenterLeft; yourself.
+  loading layout cellSpacing: 4.
+  loading addChild: (LMIcons loadingSize: 14 color: (Color gray: 0.45)).
+  loading addChild: (LMChatStyle label: ''正在读取详情…'' size: 13).
+  pane addChild: loading. ^ self ].
+ text := value.
  text ifEmpty: [ text := self isInterrupted ifTrue: [ ''本轮已中断，执行结果未确认。'' ] ifFalse: [
  self isRunning ifTrue: [ ''等待执行结果…'' ] ifFalse: [ ''无附加内容'' ] ] ].
  text size > 16000 ifTrue: [ text := (text first: 16000), String cr, ''…（可复制完整内容）'' ].
  height := (((text lines size + (text size // 55)) * 18 + 18) min: 240) max: 55.
  editor := (LMChatStyle readOnly: text size: 13) vExact: height; yourself.
- pane addChild: editor.
- details := pane. self addChild: details'.
+ pane addChild: editor'.
 cls compile: 'detailTab: caption mode: tabMode
  ^ (LMChatStyle button: caption action: [ self showDetailMode: tabMode ]
   foreground: (Color gray: 0.24) background: (self selectedDetailMode = tabMode ifTrue: [ Color gray: 0.93 ] ifFalse: [ Color white ]))
@@ -1040,8 +1048,10 @@ cls compile: 'updateSummary
  icon := self activityIconName.
  (mark userData at: #iconName ifAbsent: [ nil ]) = icon ifFalse: [
   mark userData at: #iconName put: icon.
-  mark removeChildren; addChild: (LMIcons iconNamed: icon size: 15 color:
-   (icon = ''triangle-alert'' ifTrue: [ Color r: 0.65 g: 0.43 b: 0.12 ] ifFalse: [ Color gray: 0.45 ])) ].
+  mark removeChildren; addChild: (icon = #loading
+   ifTrue: [ LMIcons loadingSize: 15 color: (Color gray: 0.45) ]
+   ifFalse: [ LMIcons iconNamed: icon size: 15 color:
+    (icon = ''triangle-alert'' ifTrue: [ Color r: 0.65 g: 0.43 b: 0.12 ] ifFalse: [ Color gray: 0.45 ]) ]) ].
  tool visibility: (self isTool ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ]).
  tool text: ((descriptor at: ''tool'' ifAbsent: [ '''' ]) asRopedText fontName: ''Consolas''; fontSize: 12; foreground: (Color gray: 0.58); yourself).
  statusColor := Color gray: 0.55.

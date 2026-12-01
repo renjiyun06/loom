@@ -235,9 +235,9 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
    value: 'an already promoted message shows its new state'.
   userRow descriptor: (userMessage copy at: 'processing' put: true; yourself).
   strip := metadata childNamed: #loomMessageQueueStatus.
-  check value: (strip children size = 1 and: [ strip children first class = BrLabel
-    and: [ strip children first text asString = '处理中...' and: [ bubble border == border ] ] ])
-   value: 'the active message uses only a text label and keeps the ordinary bubble border'.
+  check value: (strip children size = 2 and: [ strip children first contentElement children size = 2
+    and: [ strip children second text asString = '处理中...' and: [ bubble border == border ] ] ])
+   value: 'the active message shows the two-layer loading ring beside its status and keeps the ordinary bubble border'.
   userRow descriptor: (userMessage copy at: 'waitingToResume' put: true; yourself).
   check value: (strip children size = 1 and: [ strip children first text asString = '等待继续' ])
    value: 'a suspended message has its own status and no promotion action'.

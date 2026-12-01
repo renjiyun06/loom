@@ -46,7 +46,7 @@ ui compile: 'restoreIn: target
   ifNil: [ self releaseCards. space := nil. board := nil. viewport := nil. status := nil ]
   ifNotNil: [ :model | self build. self configureTab: model. self startRefreshing ]'.
 ui compile: 'build
- | root |
+ | root label spinner |
  space ifNil: [ space := BlSpace new title: ''会话活动''; yourself ].
  self releaseCards.
  cards := Dictionary new.
@@ -55,9 +55,13 @@ ui compile: 'build
  columns := nil.
  root := BrVerticalPane new id: #loomActivityDashboard; matchParent;
   background: (Color gray: 0.976); yourself.
- status := (LMChatStyle label: ''正在读取会话活动…'' size: 13)
-  id: #loomActivityDashboardStatus; margin: (BlInsets top: 14 left: 14); yourself.
- status aptitude foreground: (Color gray: 0.43).
+ label := (LMChatStyle label: ''正在读取会话活动…'' size: 13) id: #loomActivityDashboardStatus; yourself.
+ label aptitude foreground: (Color gray: 0.43).
+ spinner := LMIcons loadingSize: 15 color: (Color gray: 0.43).
+ status := BrHorizontalPane new fitContent; alignCenterLeft; margin: (BlInsets top: 14 left: 14); yourself.
+ status layout cellSpacing: 5.
+ status addChildren: { spinner. label }.
+ status userData at: #noticeLabel put: label; at: #initialSpinner put: spinner.
  board := BrVerticalPane new id: #loomActivityDashboardBoard; hMatchParent; vFitContent;
   padding: (BlInsets all: 14); yourself.
  viewport := BrScrollPane new id: #loomActivityDashboardScroll; matchParent;
@@ -98,7 +102,10 @@ ui compile: 'releaseCards
  cards ifNotNil: [ cards valuesDo: #close ].
  cards := nil'.
 ui compile: 'setStatus: message
- status text asString = message ifFalse: [ status text: message ].
+ | label |
+ label := status userData at: #noticeLabel ifAbsent: [ status ].
+ (status userData removeKey: #initialSpinner ifAbsent: [ nil ]) ifNotNil: #removeFromParent.
+ label text asString = message ifFalse: [ label text: message ].
  status visibility: (message isEmpty ifTrue: [ BlVisibility gone ] ifFalse: [ BlVisibility visible ])'.
 ui compile: 'sessionDescriptors
  | host |

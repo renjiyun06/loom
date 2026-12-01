@@ -124,6 +124,7 @@ globalThis.LoomSessionActivity = (() => {
 
   function runningIcon() {
     const svg = iconFrame();
+    svg.classList.add("loom-loading-spinner");
     const track = document.createElementNS(svgNamespace, "circle");
     track.setAttribute("cx", "12");
     track.setAttribute("cy", "12");
@@ -142,8 +143,25 @@ globalThis.LoomSessionActivity = (() => {
     if (node.textContent !== value) node.textContent = value;
   }
 
-  function notice(node, value) {
-    text(node, value);
+  function setLoadingText(node, value, loading = false) {
+    const spinner = node.firstElementChild;
+    if (!loading || !value) {
+      if (spinner || node.textContent !== value) node.textContent = value;
+      return;
+    }
+    if (spinner?.classList.contains("loom-loading-inline")) {
+      if (node.lastChild.textContent !== value) node.lastChild.textContent = value;
+      return;
+    }
+    const icon = runningIcon();
+    icon.classList.add("loom-loading-inline");
+    node.replaceChildren(icon, value);
+  }
+
+  globalThis.LoomLoading = {icon: runningIcon, setText: setLoadingText};
+
+  function notice(node, value, loading = false) {
+    setLoadingText(node, value, loading);
     node.hidden = !value;
   }
 
@@ -314,7 +332,10 @@ globalThis.LoomSessionActivity = (() => {
 
     const feed = createEventFeed({
       openStream: openOverview, types: ["snapshot", "session"], onUnauthorized,
-      onStatus: value => notice(connection, value),
+      onStatus: value => {
+        notice(connection, value, true);
+        if (value && !cards.size) notice(listNotice, "");
+      },
       onFrame(type, payload, reconnecting) {
         if (type === "snapshot") {
           const present = new Set(payload.sessions.map(session => session.id));
@@ -337,7 +358,7 @@ globalThis.LoomSessionActivity = (() => {
     function show() {
       if (visible) return;
       visible = true;
-      notice(listNotice, cards.size ? "" : "正在读取会话…");
+      notice(listNotice, cards.size ? "" : "正在读取会话…", true);
       for (const card of cards.values()) if (!card.body.hidden) card.history.show();
       feed.start();
     }
@@ -457,8 +478,10 @@ globalThis.LoomSessionActivity = (() => {
     body.append(connectionNotice, transcript, live, footer);
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     function summary(roll = false) {
-      notice(connectionNotice, body.hidden ? "" : connection);
-      onSummary?.(latestItem, connection || (ready ? "等待新活动" : "正在连接…"), roll);
+      notice(connectionNotice, body.hidden ? "" : connection, true);
+      const failed = needsRecentPage && recentFailures > 0 && !pageRequest;
+      const fallback = connection || (failed ? "暂时无法读取活动" : ready ? "等待新活动" : "正在连接…");
+      onSummary?.(latestItem, fallback, roll, Boolean(connection) || (!failed && !ready));
     }
 
     // A terminal Codex snapshot can recover an item between two already
@@ -663,6 +686,7 @@ globalThis.LoomSessionActivity = (() => {
       pageRequest?.abort();
       pageRequest = undefined;
       more.disabled = false;
+      setLoadingText(more, more.textContent);
     }
 
     async function loadPage() {
@@ -679,7 +703,10 @@ globalThis.LoomSessionActivity = (() => {
       more.disabled = true;
       if (recent && !rows.size) {
         more.hidden = true;
-        notice(message, "正在读取最近的活动…");
+        notice(message, "正在读取最近的活动…", true);
+        summary();
+      } else if (!recent) {
+        setLoadingText(more, "加载更早的活动", true);
       }
       const timeout = setTimeout(() => request.abort(), 15000);
       try {
@@ -704,7 +731,12 @@ globalThis.LoomSessionActivity = (() => {
         }
       } finally {
         clearTimeout(timeout);
-        if (pageRequest === request) {pageRequest = undefined; more.disabled = false;}
+        if (pageRequest === request) {
+          pageRequest = undefined;
+          more.disabled = false;
+          setLoadingText(more, more.textContent);
+          if (recent) summary();
+        }
       }
     }
 
@@ -952,7 +984,7 @@ globalThis.LoomSessionActivity = (() => {
     let presented, presentedSeq, current;
     let phoneMode = false, desktopExpanded = !body.hidden;
 
-    function onSummary(latestItem, fallback, roll) {
+    function onSummary(latestItem, fallback, roll, loading) {
       const seq = latestItem?.seq;
       const value = latestItem || fallback;
       if (presented !== value) {
@@ -961,8 +993,8 @@ globalThis.LoomSessionActivity = (() => {
           current = element("span", "chat-activity-current");
           target.replaceChildren(current);
         }
-        const line = current.firstElementChild;
-        if (!latestItem) text(current, fallback);
+        const line = current.querySelector(":scope > .chat-summary-row");
+        if (!latestItem) setLoadingText(current, fallback, loading);
         else if (!line) current.replaceChildren(chatSummaryLine(latestItem));
         else if (body.hidden && roll && seq !== presentedSeq && !reducedMotion.matches) {
           // Only the type and title roll. The status stays mounted across activities.

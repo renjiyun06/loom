@@ -334,7 +334,9 @@ input:focus, textarea:focus { outline: none; }
 }
 .chat-summary-status { display: inline-flex; color: var(--ink); }
 .chat-summary-status[data-state="failed"] { color: #ab3036; }
-.chat-summary-status svg { width: .95rem; height: .95rem; stroke-width: 2; }
+.chat-summary-status svg, .loom-loading-spinner { width: .95rem; height: .95rem; stroke-width: 2; }
+.loom-loading-spinner { flex: none; }
+.loom-loading-inline { margin-inline-end: .35em; vertical-align: -.14em; }
 @media (prefers-reduced-motion: no-preference) {
   .activity-spinner-arcs { animation: chat-activity-spin .9s linear infinite; }
   @keyframes chat-activity-spin { to { stroke-dashoffset: -100; } }

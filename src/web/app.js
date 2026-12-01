@@ -61,6 +61,7 @@ const voiceLabels = new Map(Object.entries({
   corrected: "", completed: "", failed: "转录失败", correctionFailed: "纠正失败",
   unknown: "转录结果待核对", missing: "找不到原音",
 }));
+const activeVoiceStates = new Set(["preparing", "uploading", "processing", "transcribing", "correcting"]);
 let session = 0;
 let authenticated = false;
 let workspacePage = "chat";
@@ -279,16 +280,14 @@ function setText(node, value) {
   if (node.textContent !== text) node.textContent = text;
 }
 
-function showError(id, value = "") {
+function showError(id, value = "", loading = false) {
   const node = $(id);
-  setText(node, value);
+  window.LoomLoading.setText(node, value, loading);
   node.hidden = !value;
 }
 
-function showEntryStatus(value) {
-  const node = $("entryStatus");
-  setText(node, value);
-  node.hidden = !value;
+function showEntryStatus(value, loading = false) {
+  showError("entryStatus", value, loading);
 }
 
 function setPasswordVisible(visible) {
@@ -346,9 +345,9 @@ function renderToolbar() {
   updateToolbarControls();
 }
 
-function showToolbarNotice(text = "", duration = 0) {
+function showToolbarNotice(text = "", duration = 0, loading = false) {
   window.clearTimeout(toolbarNoticeTimer);
-  showError("toolbarNotice", text);
+  showError("toolbarNotice", text, loading);
   if (duration) toolbarNoticeTimer = window.setTimeout(() => showError("toolbarNotice"), duration);
 }
 
@@ -497,7 +496,7 @@ function updateToolbarControls() {
   $("closeSettings").disabled = saving;
   saveSettingsButton.disabled = settingsFields.disabled || stateFailures > 0 || busy || !canSendMessage() ||
     !settingsModel.value || !settingsEffort.value;
-  setText(saveSettingsButton, saving ? "正在保存…" : "保存设置");
+  window.LoomLoading.setText(saveSettingsButton, saving ? "正在保存…" : "保存设置", saving);
 }
 
 async function showSettings() {
@@ -507,7 +506,7 @@ async function showSettings() {
   settingsEffort.replaceChildren();
   settingsFast.checked = false;
   showError("settingsError");
-  showError("settingsNote", "正在读取设置…");
+  showError("settingsNote", "正在读取设置…", true);
   renderNotificationSetting();
   settingsDialog.showModal();
   updateToolbarControls();
@@ -548,7 +547,7 @@ async function changeConversation(action, values) {
   }
   toolbarAction = action;
   stopToolbarRead();
-  showToolbarNotice(editing ? "" : "正在重置模型上下文…");
+  showToolbarNotice(editing ? "" : "正在重置模型上下文…", 0, !editing);
   showError("settingsError");
   updateComposer();
   try {
@@ -594,9 +593,12 @@ settingsDialog.addEventListener("cancel", (event) => {
   if (toolbarAction === "settings") event.preventDefault();
 });
 settingsDialog.addEventListener("close", () => {
+  if (settingsDialog.open) return;
   settingsRead?.abort();
   settingsRead = undefined;
   settingsOptions = undefined;
+  showError("settingsNote");
+  window.LoomLoading.setText(saveSettingsButton, "保存设置");
 });
 settingsModel.addEventListener("change", () => {
   renderEffortOptions(settingsEffort.value);
@@ -697,6 +699,7 @@ function stateFailureNotice(error, signal) {
 
 async function refreshState() {
   if (poll) return;
+  if (!authenticated && loginForm.hidden) showEntryStatus("正在连接…", true);
   const generation = session;
   const request = new AbortController();
   poll = request;
@@ -723,8 +726,10 @@ async function refreshState() {
     suspendedMessageId = state.suspendedMessageId || undefined;
     $("shell").hidden = false;
     $("entry").hidden = true;
-    if (opening) syncWorkspacePage();
-    else if (activeMessageId !== previousActiveId || suspendedMessageId !== previousSuspendedId || wasBusy !== busy) {
+    if (opening) {
+      showEntryStatus("");
+      syncWorkspacePage();
+    } else if (activeMessageId !== previousActiveId || suspendedMessageId !== previousSuspendedId || wasBusy !== busy) {
       callQueue?.refresh();
     }
     for (const messages of missing.reverse()) renderMessagePage(messages);
@@ -824,8 +829,10 @@ async function refreshOlderUnansweredMessages(previousId, state, missing, reques
 
 function updateHistoryButton() {
   historyButton.hidden = historyBefore == null;
-  historyButton.disabled = Boolean(historyRequest);
-  setText(historyButton, historyRequest ? "正在加载…" : historyFailed ? "重试加载更早的消息" : "加载更早的消息");
+  const loading = Boolean(historyRequest);
+  historyButton.disabled = loading;
+  const label = loading ? "正在加载…" : historyFailed ? "重试加载更早的消息" : "加载更早的消息";
+  window.LoomLoading.setText(historyButton, label, loading);
 }
 
 async function loadOlderMessages() {
@@ -872,7 +879,7 @@ loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (loginButton.disabled) return;
   loginButton.disabled = true;
-  setText(loginButton, "正在登录…");
+  window.LoomLoading.setText(loginButton, "正在登录…", true);
   showEntryStatus("");
   showError("entryError");
   $("retryButton").hidden = true;
@@ -897,7 +904,7 @@ loginForm.addEventListener("submit", async (event) => {
   } finally {
     window.clearTimeout(timeout);
     loginButton.disabled = false;
-    setText(loginButton, "登录");
+    window.LoomLoading.setText(loginButton, "登录");
   }
 });
 
@@ -1182,7 +1189,7 @@ function showImagePreview(link, name, diagramBlob) {
   download.href = diagramPreviewUrl || link.href;
   download.download = isDiagram ? diagramFileName(name) : name;
   imagePreviewImage.hidden = true;
-  showError("imagePreviewStatus", "正在加载图片…");
+  showError("imagePreviewStatus", "正在加载图片…", true);
   link.focus({ preventScroll: true });
   imagePreview.showModal();
   imagePreviewImage.src = diagramPreviewUrl || previewUrl;
@@ -1252,6 +1259,7 @@ for (const phase of ["pointerup", "pointercancel", "lostpointercapture"]) {
 $("imagePreviewClose").addEventListener("click", () => imagePreview.close());
 imagePreview.addEventListener("close", () => {
   if (imagePreview.open) return;
+  showError("imagePreviewStatus");
   imagePreviewImage.removeAttribute("src");
   $("imagePreviewDownload").removeAttribute("href");
   clearDiagramPreview();
@@ -1349,7 +1357,7 @@ async function actOnMessage(node, action) {
       node.unanswered = node.cancellable = false;
       updateMessageState(node, false, false);
     } else if (!node.promote.hidden) {
-      setText(node.status, "优先排队中");
+      window.LoomLoading.setText(node.status, "优先排队中");
       node.promote.hidden = true;
     }
     callQueue?.refresh();
@@ -1426,9 +1434,8 @@ function updateMessage(node, data) {
     node.voicePlayer.update(source, audio.durationSeconds);
   }
   node.audioId = audio?.id;
-  const voiceStatus = audio?.error || (audio && voiceLabels.get(audio.state)) || "";
-  setText(node.voiceStatus, voiceStatus);
-  node.voiceStatus.hidden = !voiceStatus;
+  node.voiceLabel = audio?.error || voiceLabels.get(audio?.state) || "";
+  node.voiceInProgress = !audio?.error && activeVoiceStates.has(audio?.state);
   node.voiceFallback.hidden = !audio || Boolean(source || text || node.attachments.childElementCount || corrections.length);
   node.audio.hidden = !showPlayer && node.voiceFallback.hidden;
   node.cancelled = user && data.cancelled === true;
@@ -1441,13 +1448,17 @@ function updateMessage(node, data) {
 }
 
 function updateMessageState(node, processing, queued, priority, waiting = false) {
+  const voiceLoading = node.voiceInProgress && !node.cancelled;
+  window.LoomLoading.setText(node.voiceStatus, node.voiceLabel, voiceLoading);
+  node.voiceStatus.hidden = !node.voiceLabel;
   node.row.classList.toggle("processing", processing);
   node.row.classList.toggle("waiting-to-resume", waiting);
   node.cancel.hidden = !node.cancellable;
   node.state.hidden = !queued && !processing && !waiting && !node.cancelled && node.cancel.hidden;
   node.details.hidden = node.state.hidden && node.voiceStatus.hidden;
   node.footer.hidden = node.details.hidden && node.time.hidden;
-  setText(node.status, node.cancelled ? "已取消" : processing ? "处理中..." : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "");
+  const status = node.cancelled ? "已取消" : processing ? "处理中..." : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "";
+  window.LoomLoading.setText(node.status, status, Boolean(processing && !node.cancelled && !voiceLoading));
   node.promote.hidden = !queued || priority;
   if (node.promote.hidden && node.cancel.hidden) node.error.hidden = true;
 }
@@ -1516,6 +1527,14 @@ function setButtonLabel(button, label) {
   if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
 }
 
+function setSendingIcon(button, pending) {
+  const spinner = button.querySelector(".loom-loading-spinner");
+  if (Boolean(spinner) === pending) return;
+  button.firstElementChild.toggleAttribute("hidden", pending);
+  if (pending) button.append(window.LoomLoading.icon());
+  else spinner.remove();
+}
+
 function updateComposer() {
   const phase = recording?.phase;
   const textLocked = sending === "message";
@@ -1525,6 +1544,7 @@ function updateComposer() {
   const canSend = canSendMessage();
   sendButton.disabled = !canSend || !(messageInput.value.trim() || files.length);
   setButtonLabel(sendButton, textLocked ? "发送中…" : "发送");
+  setSendingIcon(sendButton, textLocked);
   recordButton.hidden = Boolean(recording);
   recordingStrip.hidden = !recording;
   recordingStrip.setAttribute("aria-busy", String(voiceLocked));
@@ -1532,6 +1552,8 @@ function updateComposer() {
   cancelRecordingButton.disabled = !recording || voiceLocked;
   toggleRecordingButton.disabled = phase !== "recording" && !paused;
   confirmRecordingButton.disabled = !recording || !canSend;
+  setButtonLabel(confirmRecordingButton, sending === "voice" ? "发送录音中…" : "发送录音");
+  setSendingIcon(confirmRecordingButton, sending === "voice");
   setButtonLabel(toggleRecordingButton, paused ? "继续录音" : "暂停录音");
   $("pauseIcon").toggleAttribute("hidden", paused);
   $("resumeIcon").toggleAttribute("hidden", !paused);

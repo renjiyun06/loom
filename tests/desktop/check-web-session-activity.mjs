@@ -228,29 +228,53 @@ async function assertPhoneRailHidden(page) {
   assert.equal(await page.$('::-p-aria(拖动调用队列上边缘，调整活动与队列高度[role="separator"])'), null);
 }
 
-async function assertPhoneModelLayout(page) {
+async function assertPhoneStatusLayout(page) {
   const layout = await page.$eval('#phoneChatHeader', header => {
     const box = node => {
       const {left, right, top, bottom, height} = node.getBoundingClientRect();
       return {left, right, top, bottom, height};
     };
-    const [model, effort, fast] = ['toolbarModel', 'toolbarEffort', 'toolbarFast'].map(id => document.getElementById(id));
-    const font = node => {
-      const style = getComputedStyle(node);
-      return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight];
+    const row = (selector, fields) => {
+      const group = header.querySelector(selector);
+      return {box: box(group), fields: [...group.querySelectorAll(fields)].filter(node => !node.hidden).map(node => {
+        const rect = box(node);
+        const text = document.createRange();
+        text.selectNodeContents(node);
+        const content = text.getBoundingClientRect();
+        // A long model may be truncated by its wrapper. Compare the part the reader sees.
+        for (let parent = node.parentElement; parent && parent !== header; parent = parent.parentElement) {
+          if (getComputedStyle(parent).overflowX === 'visible') continue;
+          const bounds = box(parent);
+          rect.left = Math.max(rect.left, bounds.left);
+          rect.right = Math.min(rect.right, bounds.right);
+        }
+        const style = getComputedStyle(node);
+        return {name: node.id || node.textContent, box: rect, clipped: content.left < rect.left - 1 || content.right > rect.right + 1,
+          font: [style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight]};
+      })};
     };
-    return {header: box(header), logo: box(header.querySelector('.app-logo')), group: box(model.closest('.composer-model')),
-      model: box(model), effort: box(effort), fast: fast.hidden ? null : box(fast), fonts: [model, effort, fast].map(font)};
+    return {header: box(header), logo: box(header.querySelector('.app-logo')), actions: box(header.querySelector('.composer-session-actions')),
+      model: row('.composer-model', '#toolbarModel, #toolbarEffort, #toolbarFast'), usage: row('.composer-usage', 'dt, dd')};
   });
-  const {header, logo, group, model, effort, fast, fonts} = layout;
+  const {header, logo, model, usage, actions} = layout;
   const close = (a, b) => Math.abs(a - b) <= 1;
-  assert.ok(logo.left - header.left <= 16 && group.left >= logo.right && group.left - logo.right <= 16, JSON.stringify(layout));
-  assert.ok(close(logo.top, group.top) && close(logo.bottom, group.bottom), 'Phone model stack must match logo height: ' + JSON.stringify(layout));
-  assert.ok(close(model.left, effort.left) && effort.top > model.top && model.bottom <= effort.bottom, JSON.stringify(layout));
-  assert.ok(close(effort.top - model.top, logo.height / 2), 'Each model line should occupy half the logo height: ' + JSON.stringify(layout));
-  if (fast) assert.ok(close(effort.top, fast.top) && fast.left >= effort.right - 1, JSON.stringify(layout));
-  assert.deepEqual(fonts[1], fonts[0]);
-  assert.deepEqual(fonts[2], fonts[0]);
+  assert.ok(logo.left - header.left <= 16 && model.box.left >= logo.right && model.box.left - logo.right <= 16, JSON.stringify(layout));
+  assert.ok(close(model.box.left, usage.box.left) && close(model.box.top, logo.top) && close(usage.box.bottom, logo.bottom),
+    'The two status rows should be left-aligned beside the logo and span its height: ' + JSON.stringify(layout));
+  assert.ok(close(model.box.height, usage.box.height) && close(model.box.bottom, usage.box.top),
+    'Model and usage each need one equal-height row: ' + JSON.stringify(layout));
+  assert.deepEqual(usage.fields.map(field => field.name), ['上下文占用', 'toolbarContext', '本周剩余', 'toolbarWeekly']);
+  for (const {box: bounds, fields} of [model, usage]) {
+    for (const [i, field] of fields.entries()) {
+      const rect = field.box;
+      assert.deepEqual(field.font, model.fields[0].font, 'Phone status typography for ' + field.name);
+      if (field.name !== 'toolbarModel') assert.equal(field.clipped, false, field.name + ' must be fully visible');
+      assert.ok(rect.right > rect.left && rect.left >= (i ? fields[i - 1].box.right : bounds.left) - 1 &&
+        rect.right <= Math.min(bounds.right, actions.left) + 1, 'Status field does not fit its row: ' + JSON.stringify(layout));
+      assert.ok(Math.abs((rect.top + rect.bottom) / 2 - (bounds.top + bounds.bottom) / 2) <= 2,
+        'Status field is on the wrong line: ' + JSON.stringify(layout));
+    }
+  }
 }
 
 async function assertUsage(page, expected) {
@@ -1143,7 +1167,7 @@ try {
   await shell.waitForSelector('#phoneChatHeader .composer-session');
   await shell.waitForFunction(() => activityFeed.clients.size === 0);
   await assertPhoneRailHidden(shell);
-  await assertPhoneModelLayout(shell);
+  await assertPhoneStatusLayout(shell);
   assert.ok(await shell.$eval('#phoneChatHeader .composer-session', group => group === window.testToolbar));
   assert.equal(await shell.$eval('#messageInput', node => node.value), '普通草稿');
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
@@ -1185,8 +1209,9 @@ try {
   queue = {current: a, waiting: many};
   await shell.goto(origin + 'empty-fixture');
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
-    [320, 640, true, 0, 100, ['0%', '0%']],
+    [320, 640, true, 100, 0, ['100%', '100%']],
     [390, 844, false, null, null, ['—', '—']],
+    [414, 896, true, 0, 100, ['0%', '0%']],
     [932, 430, undefined, 100, 0, ['100%', '100%']],
   ]) {
     current.fast = fast;
@@ -1200,7 +1225,7 @@ try {
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
     await assertPhoneRailHidden(shell);
-    await assertPhoneModelLayout(shell);
+    await assertPhoneStatusLayout(shell);
     await assertPhoneMessagesReachable(shell);
     await assertComposerLayout(shell, true);
     assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [0, 0, 0]);
@@ -1214,6 +1239,7 @@ try {
       await shell.click('#settingsFast');
       await shell.click('#saveSettings');
       await shell.waitForFunction(() => !document.querySelector('#settingsDialog').open && document.querySelector('#toolbarFast').hidden);
+      await assertPhoneStatusLayout(shell);
       await shell.click('#newConversation');
       await shell.waitForFunction(() => !document.querySelector('#newConversation').disabled);
       assert.equal(contextResets, 2);

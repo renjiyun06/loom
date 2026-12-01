@@ -927,7 +927,6 @@ input:focus, textarea:focus { outline: none; }
   line-height: 1.4;
 }
 .composer-model { color: var(--ink); }
-.composer-mode { display: contents; }
 .composer-model > span { max-width: 100%; overflow-wrap: anywhere; }
 .composer-usage > div { display: inline-flex; align-items: baseline; gap: .22rem; }
 .composer-usage dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -1039,7 +1038,7 @@ input:focus, textarea:focus { outline: none; }
   .phone-chat-header {
     --phone-logo-size: 1.75rem;
     display: grid;
-    grid-template: "logo model usage actions" auto / auto minmax(0, max-content) minmax(max-content, 1fr) auto;
+    grid-template: "logo model actions" 1fr "logo usage actions" 1fr / auto minmax(0, 1fr) auto;
     align-items: center;
     column-gap: .55rem;
     min-width: 0;
@@ -1053,20 +1052,19 @@ input:focus, textarea:focus { outline: none; }
     block-size: var(--phone-logo-size);
   }
   .phone-chat-header .composer-session { display: contents; }
-  .phone-chat-header .composer-model {
-    grid-area: model;
-    display: grid;
-    grid-template: repeat(2, 1fr) / minmax(0, 1fr);
-    gap: 0;
-    block-size: var(--phone-logo-size);
+  .phone-chat-header :is(.composer-model, .composer-usage) {
+    align-items: center;
+    flex-wrap: nowrap;
+    block-size: calc(var(--phone-logo-size) / 2);
     font-size: .75rem;
     font-weight: 400;
     line-height: calc(var(--phone-logo-size) / 2);
     white-space: nowrap;
   }
-  .phone-chat-header .composer-model > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .phone-chat-header .composer-mode { display: flex; gap: .4rem; }
-  .phone-chat-header .composer-usage { grid-area: usage; display: grid; gap: 0 .4rem; font-size: .71rem; line-height: 1.25; }
+  .phone-chat-header .composer-model { grid-area: model; align-self: end; }
+  .phone-chat-header .composer-model > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .phone-chat-header .composer-model > :not(:first-child) { flex: none; }
+  .phone-chat-header .composer-usage { grid-area: usage; align-self: start; }
   .phone-chat-header .composer-session-actions { grid-area: actions; gap: .05rem; }
   .phone-chat-header .composer-session-actions .quiet { min-height: 2.75rem; }
   .phone-chat-header .toolbar-icon { width: 2.5rem; }
@@ -1085,9 +1083,12 @@ input:focus, textarea:focus { outline: none; }
 
 @media (max-width: 24rem) {
   .phone-chat-header {
-    grid-template: "logo model actions" auto ". usage usage" auto / auto minmax(0, 1fr) auto;
-    gap: 0 .4rem;
+    column-gap: .35rem;
+    padding-inline: max(.35rem, env(safe-area-inset-left)) max(.35rem, env(safe-area-inset-right));
   }
-  .phone-chat-header .composer-usage { display: flex; gap: .6rem; }
+  .phone-chat-header .composer-usage { column-gap: .35rem; }
+  .phone-chat-header .composer-usage > div { column-gap: .12rem; }
+  .phone-chat-header #newConversation { width: 2.9rem; padding-inline: .15rem; white-space: normal; line-height: 1.2; }
+  .phone-chat-header .reset-subject { display: block; }
   .recording-wave { gap: 1px; }
 }

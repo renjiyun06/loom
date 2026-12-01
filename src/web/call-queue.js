@@ -11,7 +11,7 @@ globalThis.LoomCallQueue = {
     const inputs = document.getElementById("queueInputs");
     const pending = document.getElementById("queuePending");
     const chevron = toggle.querySelector("svg");
-    let visible = false;
+    let watching = false;
     let snapshot;
     let signature;
     let timer;
@@ -25,10 +25,11 @@ globalThis.LoomCallQueue = {
       return span;
     }
 
-    function compact(message) {
+    function compact(message = "") {
       snapshot = undefined;
       signature = undefined;
-      headlines.replaceChildren(element("span", "", message));
+      root.hidden = !message;
+      setText(headlines, message);
       count.hidden = true;
       chevron.toggleAttribute("hidden", true);
       toggle.disabled = true;
@@ -92,9 +93,10 @@ globalThis.LoomCallQueue = {
       if (key === signature) return;
       const {current, next, suspended, waiting, pendingInputs} = data;
       if (!current && !next && !suspended && !waiting.length && !pendingInputs.length) {
-        compact("队列空闲");
+        compact();
       } else {
         snapshot = data;
+        root.hidden = false;
         const labels = [];
         if (current) labels.push(field(current.kind === "priority" ? "当前插队" : "当前", current));
         if (next) {
@@ -116,7 +118,7 @@ globalThis.LoomCallQueue = {
     }
 
     async function read() {
-      if (!visible || request) return;
+      if (!watching || request) return;
       window.clearTimeout(timer);
       const controller = new AbortController();
       request = controller;
@@ -135,7 +137,7 @@ globalThis.LoomCallQueue = {
         window.clearTimeout(timeout);
         if (request === controller) {
           request = undefined;
-          if (visible) timer = window.setTimeout(read, refreshAfterRead ? 0 : delay);
+          if (watching) timer = window.setTimeout(read, refreshAfterRead ? 0 : delay);
           refreshAfterRead = false;
         }
       }
@@ -152,7 +154,7 @@ globalThis.LoomCallQueue = {
     });
 
     function hide() {
-      visible = false;
+      watching = false;
       window.clearTimeout(timer);
       request?.abort();
       request = undefined;
@@ -161,16 +163,14 @@ globalThis.LoomCallQueue = {
 
     return {
       show() {
-        if (visible) return;
-        visible = true;
-        root.hidden = false;
+        if (watching) return;
+        watching = true;
         read();
       },
       hide,
       reset() {
         hide();
-        compact("正在读取调用队列…");
-        root.hidden = true;
+        compact();
       },
       refresh() {
         if (request) refreshAfterRead = true;

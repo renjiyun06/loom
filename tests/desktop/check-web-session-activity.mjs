@@ -315,7 +315,10 @@ try {
   const top = await shell.$eval('#messageScroll', node => node.scrollTop);
   assert.ok(top > 0);
   const queueRows = () => shell.$$eval('#queueCalls > li', rows => rows.map(row => row.dataset.id));
-  const waitQueueTitle = label => shell.waitForFunction(text => document.querySelector('#queueHeadlines').innerText.includes(text), {}, label);
+  const waitQueueTitle = label => shell.waitForFunction(text =>
+    document.querySelector('#callQueue').getClientRects().length > 0 &&
+    document.querySelector('#queueHeadlines').innerText.includes(text), {}, label);
+  const waitQueueHidden = () => shell.waitForFunction(() => document.querySelector('#callQueue').getClientRects().length === 0);
   await waitQueueTitle('拟定邮件回复');
   assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
   await shell.focus('#queueToggle');
@@ -344,6 +347,20 @@ try {
   await waitQueueTitle('预计下一项');
   assert.deepEqual(await queueRows(), []);
   assert.equal(await shell.$eval('#queueCount', n => n.hidden), true);
+
+  queue = {...blankQueue, current: a};
+  await waitQueueTitle(a.title);
+  assert.deepEqual(await queueRows(), [a.id]);
+  await shell.click('#queueToggle');
+  const busyHistoryHeight = await shell.$eval('#messageScroll', n => n.clientHeight);
+  queue = blankQueue;
+  await waitQueueHidden();
+  assert.ok(await shell.$eval('#messageScroll', n => n.clientHeight) > busyHistoryHeight,
+    'Finishing the last call should return the queue strip’s space to chat history');
+  queue = {...blankQueue, current: b};
+  await waitQueueTitle(b.title);
+  assert.equal(await shell.$eval('#queueToggle', n => n.disabled), false);
+
   queue = null;
   await waitQueueTitle('暂未同步');
   assert.equal(await shell.$eval('#queuePanel', n => n.hidden), true);
@@ -354,8 +371,7 @@ try {
   await shell.waitForFunction(() => document.querySelector('#activityListNotice').textContent === '暂无会话。');
   await shell.click('#navChat');
   await shell.waitForSelector('#chat:not([hidden])');
-  await waitQueueTitle('队列空闲');
-  assert.equal(await shell.$eval('#queueToggle', n => n.disabled), true);
+  await waitQueueHidden();
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 

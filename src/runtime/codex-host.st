@@ -5,7 +5,8 @@ previous := Smalltalk globals at: #LMNativeCodexHost ifAbsent: [ nil ].
  #(start pollActivity acceptView: publishView:channel:) do: [ :selector |
   (previous includesSelector: selector) ifTrue: [ previous removeSelector: selector ] ] ].
 host := (Object << #LMNativeCodexHost slots: #(#session #epoch #gui #options #status #settings #registry #transport #worker #monitor #checkpointWorker #nativeWorker #stopping #workers #workersLock); package: 'Loom-Codex') install.
-(host includesSelector: #refreshDailyUsage) ifTrue: [ host removeSelector: #refreshDailyUsage ].
+#(refreshDailyUsage steerConversation:message:client:text:) do: [ :selector |
+ (host includesSelector: selector) ifTrue: [ host removeSelector: selector ] ].
 host compile: 'start
  | config pathConfig default identity state |
 session := LoomRuntimeSessionId.
@@ -61,8 +62,6 @@ host compile: 'isCurrent
 host compile: 'isToolProcess
  ^ transport notNil and: [ transport isToolProcess ]'.
 host compile: 'registry ^ registry'.
-host compile: 'steerConversation: conversation message: id client: key text: text
- ^ transport steerConversation: conversation message: id client: key text: text'.
 host compile: 'steerPriority: childId for: conversation message: parentId client: key
  ^ transport steerPriority: childId for: conversation message: parentId client: key'.
 host compile: 'settingsForClient: key

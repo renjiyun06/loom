@@ -49,7 +49,6 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   let switches = 0;
   const saved = [];
   const submissions = [];
-  const corrections = [];
   const readUpload = async file => ({name: path.basename(file), content: await fs.readFile(file, 'utf8')});
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
@@ -68,11 +67,6 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     submitAudio: async (audio, text, files, priority) => {
       submissions.push({audio: await readUpload(audio), text, files: await Promise.all(files.map(readUpload)), priority});
       return 'voice-message';
-    },
-    correctMessage: (messageId, text) => {
-      if (messageId !== state.activeMessageId) return {ok: false, error: 'message already finished'};
-      corrections.push({messageId, text});
-      return {ok: true};
     },
     prioritizeMessage: messageId => {
       if (messageId !== 'queued') return {ok: false, error: '该消息已结束。'};
@@ -224,29 +218,13 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal(submissions.length, 4);
   });
 
-  await t.test('only authenticated same-origin corrections reach the active message', async () => {
-    const headers = {Authorization, Origin: publicOrigin, 'Content-Type': 'application/json; charset=utf-8'};
-    const data = {messageId: state.activeMessageId, text: 'Add the updated details.\nKeep both attachments.'};
-    const send = (body, requestHeaders = headers) =>
-      request(publicOrigin, '/api/correction', {method: 'POST', headers: requestHeaders, body});
-
-    assert.equal((await send(JSON.stringify(data), {Origin: publicOrigin})).status, 401);
-    assert.equal((await send(JSON.stringify(data), {...headers, Origin: otherPort})).status, 403);
-    assert.equal((await send(JSON.stringify(data), {...headers, 'Content-Type': 'text/plain'})).status, 415);
-    for (const invalid of ['{', '{}', JSON.stringify({...data, messageId: '../message'}), JSON.stringify({...data, text: '  '})]) {
-      assert.equal((await send(invalid)).status, 400);
-    }
-    assert.deepEqual(corrections, []);
-
-    const accepted = await send(JSON.stringify(data));
-    assert.equal(accepted.status, 200);
-    assert.deepEqual(JSON.parse(accepted.body), {ok: true});
-    assert.deepEqual(corrections, [data]);
-
-    const stale = await send(JSON.stringify({...data, messageId: 'message-2'}));
-    assert.equal(stale.status, 409);
-    assert.equal(JSON.parse(stale.body).error, 'message already finished');
-    assert.deepEqual(corrections, [data]);
+  await t.test('the retired message amendment endpoint returns not found even for an authorized sender', async () => {
+    const response = await request(publicOrigin, '/api/correction', {
+      method: 'POST',
+      headers: {Authorization, Origin: publicOrigin, 'Content-Type': 'application/json'},
+      body: JSON.stringify({messageId: state.activeMessageId, text: 'Add a detail'}),
+    });
+    assert.equal(response.status, 404);
   });
 
   await t.test('only authenticated same-origin promotion updates the specified queued row and invalidates older reads', async () => {

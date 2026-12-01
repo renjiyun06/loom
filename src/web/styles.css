@@ -228,30 +228,14 @@ input:focus, textarea:focus { outline: none; }
   overflow-wrap: anywhere;
   pointer-events: none;
 }
-.settings-dialog, .image-preview, .correction-dialog {
+.settings-dialog, .image-preview {
   border: 1px solid var(--line);
   border-radius: .65rem;
   color: var(--ink);
   background: var(--surface);
   box-shadow: 0 .45rem 1.75rem #29292918;
 }
-.settings-dialog::backdrop, .image-preview::backdrop, .correction-dialog::backdrop { background: #18181830; }
-.correction-dialog { width: min(32rem, calc(100% - 1.5rem)); padding: 1rem; }
-.correction-dialog form { display: grid; gap: .7rem; }
-.correction-dialog h2 { margin: 0; font-size: 1.1rem; }
-.correction-target, .correction-status { margin: 0; color: var(--muted); font-size: .85rem; }
-.correction-target { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.correction-dialog textarea {
-  width: 100%;
-  padding: .5rem;
-  resize: vertical;
-  border: 1px solid var(--line);
-  border-radius: .3rem;
-  color: var(--ink);
-  background: var(--surface);
-  font-size: max(16px, 1rem);
-}
-.correction-actions { display: flex; justify-content: flex-end; gap: .4rem; }
+.settings-dialog::backdrop, .image-preview::backdrop { background: #18181830; }
 .settings-dialog {
   --settings-field-padding: .75rem;
   width: min(23rem, calc(100% - 1.25rem));
@@ -498,7 +482,7 @@ input:focus, textarea:focus { outline: none; }
 :root[data-visual-viewport] .composer textarea {
   max-height: clamp(2.75rem, calc(var(--visible-height) * .24), 10rem);
 }
-.composer-actions, .tool-buttons, .send-actions { display: flex; align-items: center; gap: .2rem; }
+.composer-actions, .tool-buttons { display: flex; align-items: center; gap: .2rem; }
 .composer-actions { flex-wrap: wrap; padding: 0 .15rem .15rem; }
 .composer-status { margin: 0; color: var(--muted); font-size: .75rem; }
 .tool-buttons { flex: none; gap: 0; }
@@ -512,9 +496,7 @@ input:focus, textarea:focus { outline: none; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.send-actions { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; gap: .4rem; }
-.correction-action { white-space: nowrap; font-size: .8rem; }
-.send { width: 2.75rem; border-radius: .3rem; background: #eee; }
+.send { margin-inline-start: auto; width: 2.75rem; border-radius: .3rem; background: #eee; }
 .attachment-list { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .draft-files { padding: .1rem .15rem 0; }
 .attachment-chip {

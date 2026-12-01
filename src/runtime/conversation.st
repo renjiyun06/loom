@@ -5,6 +5,8 @@ conversation := (Object << #LMConversation
  slots: { #client. #gate. #worker. #currentId. #mutex. #pendingReply. #closingBrowser. #priorityMessageId. #priorityRun };
  package: 'Loom-Conversation') install.
 conversation comment: 'A persistent conversation program living in the GT image. SQLite stores messages and replies. The worker waits on a semaphore between messages. Inspect the LoomConversation global for live state.'.
+#(correctMessage:text: appendCorrection:forMessage: correctionsForMessage: validateReply:forInvocation:) do: [ :selector |
+ (conversation includesSelector: selector) ifTrue: [ conversation removeSelector: selector ] ].
 conversation compile: 'initialize
  super initialize. client := LoomCodex session: #main. gate := Semaphore new. mutex := Mutex new'.
 conversation class compile: 'bootstrapVersion ^ 4'.
@@ -34,9 +36,6 @@ conversation compile: 'storage: action options: options
  action = ''pending'' ifTrue: [ ^ store pending ].
  action = ''prioritize'' ifTrue: [ ^ store prioritizeMessage: (options at: ''id'') during: (options at: ''parentId'' ifAbsent: [ nil ]) ].
  action = ''pending-priorities'' ifTrue: [ ^ store pendingPrioritiesFor: (options at: ''parentId'') ].
- action = ''corrections'' ifTrue: [ ^ store correctionsForMessage: (options at: ''id'') ].
- action = ''append-correction'' ifTrue: [
-  ^ store appendCorrection: (options at: ''text'') forMessage: (options at: ''id'') ].
  action = ''audio-messages'' ifTrue: [ ^ store audioMessages ].
  action = ''attachment'' ifTrue: [ ^ store attachment: (options at: ''attachmentId'') ].
  action = ''submit'' ifTrue: [ ^ store submit: options ].
@@ -126,25 +125,6 @@ conversation compile: 'prioritizeMessage: id
   Dictionary new at: ''ok'' put: true; yourself
  ] on: Error do: [ :error |
   Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ]'.
-conversation compile: 'correctMessage: id text: text
- ^ [
-  | host |
-  (id isString and: [ id = self currentMessageId ]) ifFalse: [
-   self error: ''原消息已切换或结束。'' ].
-  (text isString and: [ text size <= 50000 and: [ text trimBoth isNotEmpty ] ]) ifFalse: [
-   self error: ''请输入不超过 50000 字符的补充内容。'' ].
-  host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [
-   self error: ''会话服务尚未就绪。'' ].
-  host steerConversation: self message: id client: client clientKey text: text trimBoth.
-  Dictionary new at: ''ok'' put: true; yourself
- ] on: Error do: [ :error |
-  Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ]'.
-conversation compile: 'correctionsForMessage: id
- "Ordered user amendments to the original message."
- ^ self storage: ''corrections'' options: (Dictionary new at: ''id'' put: id; yourself)'.
-conversation compile: 'appendCorrection: text forMessage: id
- ^ self storage: ''append-correction'' options: (Dictionary new
-  at: ''id'' put: id; at: ''text'' put: text; yourself)'.
 conversation compile: 'messageIdForInvocation: invocation
  | message context |
  message := invocation message.
@@ -156,20 +136,14 @@ conversation compile: 'messageIdForInvocation: invocation
  ^ ((context isKindOf: LMReplyContext) and: [
   context source = ''conversation'' and: [ context conversation == self ] ])
   ifTrue: [ context messageId ] ifFalse: [ nil ]'.
-conversation compile: 'validateReply: object forInvocation: invocation
- | id count acknowledged |
+conversation compile: 'assertPrioritiesHandledFor: invocation
+ | id |
  id := self messageIdForInvocation: invocation.
  id ifNil: [ ^ self ].
  (mutex critical: [ currentId = id and: [
   priorityMessageId notNil or: [ (self readyPriorityFor: id) notNil ] ] ]) ifTrue: [
   self error: ''有独立插队消息正在等待。请先执行 LoomConversation takePriorityFor: '', id printString,
-   ''，按子请求编号交回其独立回复，直到返回 nil，再交回原消息。'' ].
- count := (self correctionsForMessage: id) size.
- count = 0 ifTrue: [ ^ self ].
- acknowledged := object isDictionary ifTrue: [ object at: ''correctionCount'' ifAbsent: [ nil ] ].
- acknowledged = count ifFalse: [
-  self error: ''这条消息已有补充。请读取 LoomConversation correctionsForMessage: '', id printString,
-   ''，纳入这些补充后重新交回回复，并在字典中将 correctionCount 设为补充条数。'' ]'.
+   ''，按子请求编号交回其独立回复，直到返回 nil，再交回原消息。'' ]'.
 conversation compile: 'pendingInputs ^ self storage: ''pending'''.
 conversation compile: 'readyPriorityFor: parentId
  ^ self readyInputFrom: (self storage: ''pending-priorities'' options: (Dictionary new at: ''parentId'' put: parentId; yourself))'.
@@ -219,9 +193,11 @@ conversation compile: 'takePriorityFor: parentId
  ^ id'.
 conversation compile: 'nextUnansweredInput
  ^ self pendingInputs ifEmpty: [ nil ] ifNotEmpty: [ :messages | messages first ]'.
-conversation compile: 'preparePrompt: message
+"Keep the installed voice methods when upgrading a running conversation without reloading voice.st."
+(conversation includesSelector: #prepareTextPrompt:) ifFalse: [
+ conversation compile: 'preparePrompt: message
  "This is the first replaceable context preparation method."
- ^ message at: ''text'''.
+ ^ message at: ''text''' ].
 conversation compile: (ExperimentRoot / 'src' / 'runtime' / 'conversation-answer.st') contents.
 conversation compile: 'isClosingBrowser ^ closingBrowser == true'.
 conversation compile: 'normalizedProjectIds: ids strict: strict
@@ -377,7 +353,8 @@ conversation compile: 'statusText
  currentId ifNotNil: [ ^ ''正在处理'' ].
  self nextInput ifNotNil: [ ^ ''消息待处理'' ].
  ^ ''等待消息'''.
-conversation compile: 'transcript
+(conversation includesSelector: #recordingMessage:transcript:) ifFalse: [
+ conversation compile: 'transcript
  ^ String streamContents: [ :stream |
   self records do: [ :message |
    stream nextPutAll: ''YOU''; cr; nextPutAll: (message at: ''text''); cr; cr.
@@ -385,7 +362,7 @@ conversation compile: 'transcript
     ifNil: [ stream nextPutAll: ''Waiting for a reply...''; cr; cr ]
     ifNotNil: [ :reply |
      stream nextPutAll: ((reply at: ''ok'') ifTrue: [ ''CODEX'' ] ifFalse: [ ''ERROR'' ]);
-      cr; nextPutAll: (reply at: ''text''); cr; cr ] ] ]'.
+      cr; nextPutAll: (reply at: ''text''); cr; cr ] ] ]' ].
 conversation compile: 'open
  (Smalltalk globals at: #LoomGuiEnabled ifAbsent: [ false ]) ifFalse: [ self error: ''Start with start.ps1 -Gui to open the native window'' ].
  ^ (Smalltalk globals at: #LMConversationUI) openConversation'.

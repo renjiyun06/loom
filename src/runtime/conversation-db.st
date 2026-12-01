@@ -1,6 +1,8 @@
 "Conversation SQLite schema and attachment files."
 | store |
 store := (Object << #LMConversationStore slots: #(#directory #mutex #revision); package: 'Loom-Conversation') install.
+#(appendCorrection:forMessage: correctionsForMessage:) do: [ :selector |
+ (store includesSelector: selector) ifTrue: [ store removeSelector: selector ] ].
 store class compile: 'isImageExtension: extension
  ^ #(''png'' ''jpg'' ''jpeg'' ''gif'' ''bmp'') includes: extension asLowercase'.
 store compile: 'directory: file
@@ -179,19 +181,6 @@ store compile: 'pendingPrioritiesFor: parentId
     AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
     ORDER BY m.sequence'' values: { parentId. parentId })
    collect: [ :row | STONJSON fromString: row ] ]'.
-store compile: 'correctionsForMessage: id
- ^ self database: [ :db | db execute: ''SELECT value FROM messages, json_each(data, ''''$.corrections'''')
-  WHERE messages.id=? ORDER BY json_each.key'' values: { id } ]'.
-store compile: 'appendCorrection: text forMessage: id
- ^ self database: [ :db |
-  db execute: ''UPDATE messages
-   SET data=json_insert(json_insert(data, ''''$.corrections'''', json(''''[]'''')), ''''$.corrections[#]'''', ?)
-   WHERE id=? AND NOT EXISTS (SELECT 1 FROM replies WHERE replies.id=messages.id)''
-   values: { text. id }.
-  ((db execute: ''SELECT changes()'') first asInteger = 1)
-   ifFalse: [ self error: ''这条消息已经结束，补充未保存。'' ].
-  revision := UUID new asString.
-  true ]'.
 store compile: 'audioMessages
  ^ self database: [ :db | self all: ''SELECT data FROM messages WHERE audio_id IS NOT NULL'' on: db ]'.
 store compile: 'all: sql on: db

@@ -120,7 +120,6 @@ const liveActions = {
   newConversation: () => gt('LMWebConversation newConversation', 15_000),
   submit: (text, files, priority = false) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 30_000),
   submitAudio: (file, text, files, priority = false) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 90_000),
-  correctMessage: (id, text) => gt(`LMWebConversation correctMessage: ${smalltalkJson(id)} text: ${smalltalkJson(text)}`),
   prioritizeMessage: id => gt(`LMWebConversation prioritizeMessage: ${smalltalkJson(id)}`),
   attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
   audio: id => gt(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
@@ -176,14 +175,6 @@ function targetMessageId(value) {
   const id = value?.messageId;
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new WebError(400, '消息 ID 无效。');
   return id;
-}
-
-async function correctionFrom(request) {
-  const value = await jsonBody(request, 384 * 1024, '补充说明');
-  const messageId = targetMessageId(value);
-  const text = value.text;
-  if (typeof text !== 'string' || !text.trim() || text.length > 50_000) throw new WebError(400, '补充说明无效。');
-  return {messageId, text};
 }
 
 function fileName(name) {
@@ -524,15 +515,6 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         throw new WebError(409, typeof result?.error === 'string' && result.error
           ? result.error.slice(0, 240) : '该消息当前无法插队。');
       }
-      respond(response, 200, result);
-    } else if (method === 'POST' && url.pathname === '/api/correction') {
-      const {messageId, text} = await correctionFrom(request);
-      const result = await bridge.correctMessage(messageId, text);
-      if (result?.ok !== true) {
-        throw new WebError(409, typeof result?.error === 'string' && result.error
-          ? result.error.slice(0, 240) : '当前消息无法接收补充说明。');
-      }
-      stateCache = {};
       respond(response, 200, result);
     } else {
       if (!file) throw new WebError(404, '找不到这个内容。');

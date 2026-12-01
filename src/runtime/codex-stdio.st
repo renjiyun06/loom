@@ -1,6 +1,8 @@
 "Speak Codex App Server JSON-RPC from GT; native process handles are scoped to this VM."
 | transport |
 transport := (Object << #LMNativeCodexTransport slots: #(#child #reader #pending #loaded #models #toolProcesses #writeMutex #serial #session #epoch #registry #failure #active #usage #turns #turnsLock); package: 'Loom-Codex') install.
+(transport includesSelector: #steerConversation:message:client:text:) ifTrue: [
+ transport removeSelector: #steerConversation:message:client:text: ].
 transport compile: 'start: options registry: aRegistry
  | builder cwd temp logs identity |
 registry := aRegistry.
@@ -371,8 +373,8 @@ transport compile: 'saveObject: object from: invocation during: current
    (current includesKey: ''completed'') not ] ])
    ifFalse: [ self error: ''This Codex turn has already ended'' ].
   Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
-   (conversation respondsTo: #validateReply:forInvocation:) ifTrue: [
-    conversation validateReply: object forInvocation: invocation ] ].
+   (conversation respondsTo: #assertPrioritiesHandledFor:) ifTrue: [
+    conversation assertPrioritiesHandledFor: invocation ] ].
   invocation return: object.
   (current at: ''objectSaved'' ifAbsent: [ false ]) ifFalse: [
    [ LMExecution checkpoint ] on: Error do: [ :error |
@@ -503,30 +505,6 @@ text := String lf join: ((finals ifEmpty: [ rows ]) collect: [ :item | item at: 
 transport compile: 'recoveryReceipt: receipt handoff: handoff
  handoff ifTrue: [ receipt at: ''replaceCodexSession'' put: true ].
  ^ receipt at: ''ok'' put: false; at: ''needsRecovery'' put: true; yourself'.
-transport compile: 'steerConversation: conversation message: id client: key text: text
- | current |
- current := self activeForClient: key.
- current ifNil: [ self error: ''本轮还未开始生成，稍后可重试。'' ].
- "Serialize correction admission with the first saved reply. RPC responses are received
- by the independent reader, so it can acknowledge while the reply waits on this lock."
- ^ (self objectReturnLockDuring: current) critical: [
-  | invocation prompt |
-  (self canHandoffDuring: current) ifFalse: [ self error: ''本轮暂时无法接收补充，稍后可重试。'' ].
-  ((current at: ''objectSaved'' ifAbsent: [ false ]) or: [
-    conversation currentMessageId ~= id ]) ifTrue: [
-   self error: ''原消息的回复已确定或该轮已结束。'' ].
-  conversation priorityMessageId ifNotNil: [
-   self error: ''正在办理一条独立优先消息，原消息恢复后可补充。'' ].
-  invocation := LMInvocation pendingAt: (current at: ''requestId'').
-  (conversation messageIdForInvocation: invocation) = id ifFalse: [
-   self error: ''原消息当前未在生成回复。'' ].
-  prompt := ''用户给正在处理的消息补充了要求。请重新核对当前任务，在原消息的唯一回复中纳入已保存的补充，不为补充单独回复。用 runtime_eval 读取 LoomConversation correctionsForMessage: '',
-   id printString,
-   '' 获取按接收顺序保存的补充。交回原消息的回复字典时，把 correctionCount 设为你已经纳入的全部补充条数。最新提交内容如下，收到保存后按它继续。'',
-   String lf, String lf, text.
-  (self steerText: prompt during: current) ifFalse: [
-   self error: ''未能确认补充送达原轮次。'' ].
-  conversation appendCorrection: text forMessage: id ]'.
 transport compile: 'steerPriority: childId for: conversation message: parentId client: key
  | current |
  (childId isString and: [ parentId isString and: [ childId ~= parentId ] ]) ifFalse: [ ^ false ].

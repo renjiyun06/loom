@@ -179,8 +179,7 @@ web class compile: 'submitText: text files: paths
  ^ self submitText: text files: paths priority: false'.
 web class compile: 'submitText: text files: paths priority: priority
  ^ self conversation submit: text files: paths priority: priority'.
-web class compile: 'correctMessage: id text: text
- ^ self conversation correctMessage: id text: text'.
+(web class includesSelector: #correctMessage:text:) ifTrue: [ web class removeSelector: #correctMessage:text: ].
 web class compile: 'prioritizeMessage: id
  ^ self conversation prioritizeMessage: id'.
 web class compile: 'submitAudioFile: path text: text

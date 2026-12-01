@@ -13,11 +13,6 @@ const composer = $("composer");
 const messageInput = $("messageInput");
 const fileInput = $("fileInput");
 const sendButton = $("sendButton");
-const openCorrectionButton = $("openCorrection");
-const correctionDialog = $("correctionDialog");
-const correctionInput = $("correctionInput");
-const sendCorrectionButton = $("sendCorrection");
-const closeCorrectionButton = $("closeCorrection");
 const recordButton = $("recordButton");
 const recordingStrip = $("recordingStrip");
 const cancelRecordingButton = $("cancelRecording");
@@ -53,7 +48,6 @@ const signInExpired = "登录已过期，请重新登录。";
 const uploadLimit = 128 * 1024 * 1024;
 const stateRetryDelays = [350, 1250, 2500, 5000, 10000];
 const messageNodes = new Map();
-const correctionDrafts = new Map();
 const mediaNodes = new Set();
 const mediaRefreshInterval = 10 * 60_000;
 const previewableImageExtension = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i;
@@ -69,7 +63,6 @@ let authenticated = false;
 let busy = false;
 let activeMessageId;
 let suspendedMessageId;
-let correctionMessageId;
 let stateFailures = 0;
 let stateRetryNotice = "";
 let sending = false;
@@ -471,7 +464,6 @@ function leaveChat(message = "") {
   toolbarStatus = undefined;
   nextToolbarRead = 0;
   if (settingsDialog.open) settingsDialog.close();
-  if (correctionDialog.open) correctionDialog.close();
   if (imagePreview.open) imagePreview.close();
   showToolbarNotice();
   historyRequest?.abort();
@@ -487,14 +479,11 @@ function leaveChat(message = "") {
   busy = false;
   activeMessageId = undefined;
   suspendedMessageId = undefined;
-  correctionMessageId = undefined;
   stateFailures = 0;
   stateRetryNotice = "";
   sending = false;
   files = [];
   messageInput.value = "";
-  correctionInput.value = "";
-  correctionDrafts.clear();
   fileInput.value = "";
   $("audioInput").value = "";
   passwordInput.value = "";
@@ -1362,8 +1351,6 @@ function updateComposer() {
   const canSend = canSendMessage();
   sendButton.disabled = !canSend || !(messageInput.value.trim() || files.length);
   setButtonLabel(sendButton, textLocked ? "发送中…" : "发送");
-  openCorrectionButton.hidden = !activeMessageId || Boolean(suspendedMessageId);
-  openCorrectionButton.disabled = !canSend;
   recordButton.hidden = Boolean(recording);
   recordingStrip.hidden = !recording;
   recordingStrip.setAttribute("aria-busy", String(voiceLocked));
@@ -1380,69 +1367,7 @@ function updateComposer() {
   fileInput.disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
   for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = attachmentsLocked;
-  updateCorrectionDialog();
   updateToolbarControls();
-}
-
-function updateCorrectionDialog() {
-  if (!correctionDialog.open) return;
-  const pending = sending === "correction";
-  const current = Boolean(correctionMessageId && correctionMessageId === activeMessageId && !suspendedMessageId);
-  const status = $("correctionStatus");
-  setText(status, current || pending ? "" : correctionMessageId === suspendedMessageId
-    ? "等原消息继续处理后，可以发送这条补充。" : "这条消息已结束处理。补充内容仍可复制。");
-  status.hidden = current || pending;
-  sendCorrectionButton.disabled = !current || !canSendMessage() || !correctionInput.value.trim();
-  setText(sendCorrectionButton, pending ? "正在发送…" : "发送补充");
-  closeCorrectionButton.disabled = pending;
-  correctionInput.readOnly = pending;
-}
-
-function openCorrection() {
-  if (openCorrectionButton.hidden || openCorrectionButton.disabled) return;
-  correctionMessageId = activeMessageId;
-  correctionInput.value = correctionDrafts.get(correctionMessageId) || "";
-  const target = $("correctionTarget");
-  const preview = messageNodes.get(`${correctionMessageId}-user`)?.text;
-  setText(target, preview || "");
-  target.hidden = !preview;
-  showError("correctionError");
-  correctionDialog.showModal();
-  updateCorrectionDialog();
-}
-
-async function submitCorrection(event) {
-  event.preventDefault();
-  if (sendCorrectionButton.disabled) return;
-  const generation = session;
-  const messageId = correctionMessageId;
-  const text = correctionInput.value.trim();
-  sending = "correction";
-  updateComposer();
-  showError("correctionError");
-  try {
-    await api("correction", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messageId, text }),
-      failure: "补充发送失败，请重试。",
-    });
-    if (generation !== session) return;
-    correctionDrafts.delete(messageId);
-    correctionInput.value = "";
-    correctionDialog.close();
-  } catch (error) {
-    if (generation !== session) return;
-    if (error.status === 401) leaveChat(signInExpired);
-    else showError("correctionError", error.message);
-  } finally {
-    if (generation === session) {
-      sending = false;
-      updateComposer();
-      stopPolling();
-      refreshState();
-    }
-  }
 }
 
 function resizeComposer() {
@@ -1697,18 +1622,6 @@ async function submitMessage(audio) {
 composer.addEventListener("submit", (event) => {
   event.preventDefault();
   if (!sendButton.disabled) submitMessage();
-});
-
-openCorrectionButton.addEventListener("click", openCorrection);
-$("correctionForm").addEventListener("submit", submitCorrection);
-correctionInput.addEventListener("input", () => {
-  if (correctionInput.value) correctionDrafts.set(correctionMessageId, correctionInput.value);
-  else correctionDrafts.delete(correctionMessageId);
-  updateCorrectionDialog();
-});
-closeCorrectionButton.addEventListener("click", () => correctionDialog.close());
-correctionDialog.addEventListener("cancel", (event) => {
-  if (sending === "correction") event.preventDefault();
 });
 
 messageInput.addEventListener("keydown", (event) => {

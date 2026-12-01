@@ -194,54 +194,17 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   detectShortcutLike: (BrEditorShortcut new combination: BlKeyCombination return; yourself)
   ifPresent: [ :item | item ] ifAbsent: [ nil ].
  editor text: '仍可修改的草稿'.
- [ | open actions narrowRow correctionDraft correctionNotice correctionSend userRow userMessage bubble metadata strip border width file audio stamp voiceError longError bounds card label button |
-  actions := ui instVarNamed: 'turnActions'.
-  narrowRow := ui instVarNamed: 'turnActionsRow'.
-  open := actions childNamed: #loomOpenCorrection.
-  check value: (open states isEnabled and: [ actions children size = 1 ])
-   value: 'the composer only offers correction for the active message'.
-  ui layoutTurnActionsForWidth: 360.
-  check value: (actions parent == narrowRow and: [ narrowRow visibility class = BlVisibility visible class ])
-   value: 'a narrow composer moves the turn controls to their own row'.
-  ui layoutTurnActionsForWidth: 720.
-  check value: (actions parent == footer and: [ footer children last == send ])
-   value: 'a wide composer keeps turn controls next to send'.
-  ui openCorrection.
-  correctionDraft := ui instVarNamed: 'correctionInput'.
-  correctionNotice := ui instVarNamed: 'correctionNotice'.
-  correctionSend := ui instVarNamed: 'correctionSend'.
-  correctionDraft text: '补充草稿'.
-  ui updateCorrectionAvailability.
-  check value: (correctionSend states isEnabled and: [ editor text asString = '仍可修改的草稿' ])
-   value: 'correction has a separate draft'.
-  ui instVarNamed: 'correctionPending' put: true.
-  ui updateSendAvailability.
-  check value: (send states isEnabled and: [ correctionSend states isDisabled ])
-   value: 'waiting for correction acknowledgement still allows ordinary sends'.
-  ui finishCorrection: (Dictionary new at: 'ok' put: false; at: 'error' put: '补充失败'; yourself)
-   for: 'test-active' submittedText: '补充草稿'.
-  check value: (correctionDraft text asString = '补充草稿' and: [ correctionNotice text asString = '补充失败' ])
-   value: 'a rejected correction preserves its draft and shows the error'.
-  ui closeCorrection; openCorrection.
-  check value: correctionDraft text asString = '补充草稿' value: 'closing preserves the correction draft for the same message'.
-  ui applyUpdate: (payload copy at: 'currentMessageId' put: 'test-priority'; at: 'suspendedMessageId' put: 'test-active'; yourself).
-  ui openCorrection.
-  check value: (open visibility class = BlVisibility gone class and: [ correctionSend states isDisabled and: [
-   (ui instVarNamed: 'correctionMessageId') = 'test-active' and: [ correctionDraft text asString = '补充草稿' ] ] ])
-   value: 'a priority message suspends the open correction without retargeting its draft'.
-  ui applyUpdate: (payload copy at: 'currentMessageId' put: 'test-active'; at: 'suspendedMessageId' put: nil; yourself).
-  check value: correctionSend states isEnabled value: 'the original message accepts its draft again when it resumes'.
-  ui applyUpdate: (payload copy at: 'status' put: '正在处理'; at: 'processing' put: true;
-   at: 'currentMessageId' put: 'test-next'; at: 'sendAllowed' put: true; yourself).
-  check value: (correctionSend states isDisabled and: [ correctionDraft text asString = '补充草稿' ])
-   value: 'an active message change does not retarget a correction draft'.
-  ui closeCorrection; openCorrection.
-  check value: correctionDraft text asString isEmpty value: 'a new message has its own correction draft'.
-  correctionDraft text: '已获确认的补充'.
-  ui finishCorrection: (Dictionary new at: 'ok' put: true; yourself)
-   for: 'test-next' submittedText: '已获确认的补充'.
-  check value: ((ui instVarNamed: 'correctionMessageId') isNil and: [ editor text asString = '仍可修改的草稿' ])
-   value: 'successful correction clears only the matching correction draft'.
+ [ | composer userRow userMessage bubble metadata strip border width file audio stamp voiceError longError bounds card label button |
+  composer := ui instVarNamed: 'composerPane'.
+  check value: (#(loomOpenCorrection loomCorrectionPane loomSendCorrection) allSatisfy: [ :id |
+   composer childWithId: id ifFound: [ :element | false ] ifNone: [ true ] ])
+   value: 'the active composer has no amendment action or editor'.
+  check value: ((ui respondsTo: #sendCorrection) not and: [ (ui respondsTo: #openCorrection) not ])
+   value: 'retired actions are unavailable after an image upgrade'.
+  ui applyUpdate: (payload copy at: 'currentMessageId' put: 'test-priority'; at: 'suspendedMessageId' put: 'test-active';
+   at: 'sendAllowed' put: true; yourself).
+  check value: (send states isEnabled and: [ editor text asString = '仍可修改的草稿' ])
+   value: 'ordinary drafts and sending remain available while a priority message runs'.
   userRow := LMConversationMessageView new hExact: 320; yourself.
   userMessage := Dictionary new at: 'id' put: 'fixture-user'; at: 'messageId' put: 'fixture';
    at: 'role' put: 'user'; at: 'text' put: '原'; at: 'createdAt' put: DateAndTime now asUTC asString; yourself.
@@ -288,7 +251,7 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   check value: (strip visibility class = BlVisibility gone class and: [ strip children isEmpty ])
    value: 'the processing marker disappears after completion'.
   check value: ((userRow instVarNamed: 'body') text asString lines reject: #isEmpty) = #('原' '补充' '第一条补充' '补充' '第二条补充')
-   value: 'the original user row renders corrections in order after rebinding'.
+   value: 'the original user row still renders historical amendments in order'.
   file := Dictionary new at: 'name' put: 'fixture-attachment-notes.txt'; at: 'relativePath' put: 'conversation.sqlite'; yourself.
   userRow descriptor: (userMessage copy at: 'text' put: ''; at: 'attachments' put: { file }; at: 'queued' put: true; yourself);
    forceLayout; forceLayout.

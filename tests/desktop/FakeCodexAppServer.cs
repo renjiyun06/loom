@@ -8,7 +8,7 @@ public static class FakeCodexAppServer {
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static string threadId, turnId, lateFailureTurn;
     static bool waitForHandoffRelease;
-    static bool drainingPriority, priorityWakePending;
+    static bool drainingPriority, priorityWakePending, checkedParentGuard, answeredLastChild;
     static volatile bool waitForSilenceRelease;
     static int serial, toolSerial;
     static readonly Dictionary<string,Tuple<string,string>> toolOwners =
@@ -22,8 +22,8 @@ public static class FakeCodexAppServer {
 | selector input prompt action staged gate deadline result attempts previous original entries tool context activities |
 selector := loomMessage selector.
 input := loomMessage arguments first.
-(selector = #replyTo:usingContext: and: [ (input at: 'text') = 'chat correction fixture' ])
- ifTrue: [ 'hold-for-chat-correction' ] ifFalse: [
+(selector = #replyTo:usingContext: and: [ (input at: 'text') = 'priority parent fixture' ])
+ ifTrue: [ 'hold-for-priority' ] ifFalse: [
  selector = #replyToSessionMessage:usingConversation: ifTrue: [
   loomSessionId = 'isolation-check' ifFalse: [ self error: 'wrong internal conversation recipient' ].
   prompt := input at: 'text'.
@@ -185,8 +185,13 @@ selector = #closeBrowserUsedFor: ifTrue: [
       [ file exists or: [ DateAndTime now >= deadline ] ] whileFalse: [ (Delay forMilliseconds: 50) wait ].
       file exists ifFalse: [ self error: 'priority gate timed out: ', name ] ]";
     static void ClaimPriority() {
+        string guard = checkedParentGuard ? "" : @"
+          [ loomReturn value: 'premature parent reply'.
+            self error: 'parent reply accepted while a priority message is waiting' ]
+            on: Error do: [ :error | (error messageText includesSubstring: 'takePriorityFor:') ifFalse: [ error pass ] ].";
+        checkedParentGuard=true;
         Tool("priority-take-"+(++toolSerial), PriorityGate + @" value: 'priority-claim-release'.
-          LoomConversation takePriorityFor: (loomMessage arguments first at: 'id')");
+          " + guard + " LoomConversation takePriorityFor: (loomMessage arguments first at: 'id')");
     }
     static void AnswerPriority(string requestId) {
         Tool("priority-answer-"+(++toolSerial), @"| request input prompt receipt |
@@ -221,10 +226,18 @@ selector = #closeBrowserUsedFor: ifTrue: [
             } else if (!Object.Equals(value["kind"],"completed")) {
                 throw new InvalidOperationException("Priority callback failed: "+Json.Serialize(value));
             } else if (value["value"] != null || priorityWakePending) {
+                const string lastChildFile="priority-parent-last-child";
+                if (File.Exists(lastChildFile) && Equals(value["value"],File.ReadAllText(lastChildFile)))
+                    answeredLastChild=true;
                 priorityWakePending=false;
                 ClaimPriority();
             } else {
                 drainingPriority=false;
+                if (answeredLastChild) {
+                    answeredLastChild=false;
+                    Tool("parent-answer-"+turnId,
+                        "loomReturn value: ((loomMessage arguments first at: 'text'), ' reply'). true");
+                }
             }
             return;
         }
@@ -256,18 +269,8 @@ selector = #closeBrowserUsedFor: ifTrue: [
                 Finish("","failed"); break;
             case "interrupted":
                 Finish("","interrupted"); break;
-            case "hold-for-chat-correction":
-                File.WriteAllText("fixture-chat-correction-ready", turnId);
-                break;
-            case "chat-stale-reply-blocked":
-                Tool("corrected-chat-"+turnId, @"| id corrections |
-                  id := loomMessage arguments first at: 'id'.
-                  corrections := LoomConversation correctionsForMessage: id.
-                  corrections asArray = #('First amendment' 'Second amendment') ifFalse: [
-                   self error: 'amendments are missing or out of order' ].
-                  loomReturn value: (Dictionary new at: 'text' put: (', ' join: corrections);
-                   at: 'browserAction' put: 'none'; at: 'correctionCount' put: corrections size; yourself).
-                  true");
+            case "hold-for-priority":
+                File.WriteAllText("fixture-priority-parent-ready",turnId);
                 break;
             case "hold-for-handoff":
                 waitForHandoffRelease=true;
@@ -354,28 +357,17 @@ selector = #closeBrowserUsedFor: ifTrue: [
                     break;
                 case "turn/steer":
                     var steerInput=(Dictionary<string,object>)((System.Collections.IList)args["input"])[0];
-                    if (!File.Exists("fixture-chat-correction-ready") || !Equals(args["threadId"],threadId)
-                        || !Equals(args["expectedTurnId"],turnId) || !Equals(steerInput["type"],"text")) {
+                    if (!File.Exists("fixture-priority-parent-ready") || !Equals(args["threadId"],threadId)
+                        || !Equals(args["expectedTurnId"],turnId) || !Equals(steerInput["type"],"text")
+                        || !((string)steerInput["text"]).Contains("takePriorityFor:")) {
                         Send(new {id,error=new {code=-32600,message="Wrong conversation turn"}}); break;
                     }
-                    string steerText=(string)steerInput["text"];
-                    if (steerText.Contains("takePriorityFor:")) {
-                        Reply(id,new {turnId});
-                        if (drainingPriority) priorityWakePending=true;
-                        else {
-                            drainingPriority=true;
-                            ClaimPriority();
-                        }
-                        break;
-                    }
-                    bool secondAmendment=steerText.EndsWith("Second amendment");
-                    if (secondAmendment)
-                        Tool("stale-chat-"+turnId, @"[ loomReturn value: 'stale original response'. false ]
-                          on: Error do: [ :error |
-                           (error messageText includesSubstring: 'correctionCount')
-                            ifFalse: [ error pass ].
-                           'chat-stale-reply-blocked' ]");
                     Reply(id,new {turnId});
+                    if (drainingPriority) priorityWakePending=true;
+                    else {
+                        drainingPriority=true;
+                        ClaimPriority();
+                    }
                     break;
                 case "turn/interrupt":
                     bool silent=waitForSilenceRelease;

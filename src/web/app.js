@@ -105,6 +105,9 @@ const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(
   openOverview: signal => fetchApi("overview/events", {signal, headers: {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
 });
+const callQueue = $("callQueue") && window.LoomCallQueue?.create({
+  api, element, setText, onUnauthorized: () => leaveChat(signInExpired),
+});
 
 function rememberChatPosition() {
   const top = messageScroll.getBoundingClientRect().top;
@@ -134,6 +137,8 @@ function syncWorkspacePage() {
     notice.hidden = false;
   } else if (activity && !document.hidden) sessionActivity.show();
   else sessionActivity?.hide();
+  if (authenticated && !activity && !document.hidden) callQueue?.show();
+  else callQueue?.hide();
   if (changed && !activity && authenticated) {
     resizeComposer();
     if (chatReadingPosition && !following) {
@@ -535,6 +540,7 @@ function leaveChat(message = "") {
   authenticated = false;
   chatReadingPosition = undefined;
   sessionActivity?.reset();
+  callQueue?.reset();
   syncWorkspacePage();
   busy = false;
   activeMessageId = undefined;
@@ -614,6 +620,9 @@ async function refreshState() {
     $("shell").hidden = false;
     $("entry").hidden = true;
     if (opening) syncWorkspacePage();
+    else if (activeMessageId !== previousActiveId || suspendedMessageId !== previousSuspendedId || wasBusy !== busy) {
+      callQueue?.refresh();
+    }
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
     if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
@@ -1234,6 +1243,7 @@ async function promoteMessage(node) {
       setText(node.status, "优先排队中");
       node.promote.hidden = true;
     }
+    if (generation === session) callQueue?.refresh();
   } catch (error) {
     if (generation !== session) return;
     if (error.status === 401) leaveChat(signInExpired);
@@ -1659,6 +1669,7 @@ async function submitMessage(audio) {
     }
     scrollToLatest();
     busy = true;
+    callQueue?.refresh();
   } catch (error) {
     if (generation !== session) return;
     if (error.status === 401) {
@@ -1758,7 +1769,7 @@ window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", clearRecording);
-window.addEventListener("pagehide", () => sessionActivity?.hide());
+window.addEventListener("pagehide", () => {sessionActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);
 

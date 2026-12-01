@@ -18,6 +18,7 @@ const assets = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
+  ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
   ['/icons/apple-touch-icon.png', ['icons/apple-touch-icon.png', 'image/png']],
   ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
@@ -115,6 +116,7 @@ async function readConversation(read) {
 }
 
 const liveActions = {
+  callQueue: () => gt('LMWebConversation callQueue'),
   activityPage: (session, before) => gt(`LMWebConversation activityPageFor: ${smalltalkString(session)} before: ${before ?? 'nil'}`),
   activityDetail: (session, seq) => gt(`LMWebConversation activityDetailFor: ${smalltalkString(session)} sequence: ${seq}`),
   toolbarStatus: () => gt('LMWebConversation toolbarStatus'),
@@ -287,6 +289,17 @@ function respond(response, status, value) {
   response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}).end(JSON.stringify(value));
 }
 
+async function readSnapshot(cache, read) {
+  if (!cache.value || Date.now() - cache.fetchedAt > 700) {
+    cache.pending ??= Promise.resolve().then(read).then(value => {
+      cache.value = value;
+      cache.fetchedAt = Date.now();
+    }).finally(() => { cache.pending = undefined; });
+    await cache.pending;
+  }
+  return cache.value;
+}
+
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic,
   overviewDatabase = overviewFile, mermaid}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
@@ -307,6 +320,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const attempts = new Map();
   const overview = createOverviewStream(overviewDatabase);
   let stateCache = {};
+  let queueCache = {};
 
   async function observeSync(operation, channel, response, read) {
     const started = performance.now();
@@ -442,6 +456,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const session = authorized(request, publicRequest, requestOrigin);
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     const channel = publicRequest ? 'public' : 'lan';
+    if (method === 'GET' && ['/api/overview/events', '/api/activity', '/api/activity/detail', '/api/call-queue'].includes(url.pathname) &&
+        (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
+      throw new WebError(403, '请求来源不匹配。');
+    }
     if (method === 'POST' && url.pathname === '/api/logout') {
       loginSessions.revoke(session.token, requestOrigin);
       overview.revoke(session.token, requestOrigin);
@@ -449,20 +467,12 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && url.pathname === '/api/overview/events') {
-      if (request.headers['sec-fetch-site'] === 'cross-site' ||
-          (request.headers.origin && request.headers.origin !== requestOrigin)) {
-        throw new WebError(403, '请求来源不匹配。');
-      }
       try {
         overview.subscribe(response, session, requestOrigin, () => Boolean(loginSessions.expiry(session.token, requestOrigin)));
       } catch {
         throw new WebError(503, '会话总览暂未就绪，请稍后重试。');
       }
     } else if (method === 'GET' && (url.pathname === '/api/activity' || url.pathname === '/api/activity/detail')) {
-      if (request.headers['sec-fetch-site'] === 'cross-site' ||
-          (request.headers.origin && request.headers.origin !== requestOrigin)) {
-        throw new WebError(403, '请求来源不匹配。');
-      }
       const id = url.searchParams.get('session');
       if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id)) throw new WebError(400, '会话标识无效。');
       const detail = url.pathname.endsWith('/detail');
@@ -474,17 +484,13 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         await bridge.activityPage(id, index === null ? null : Number(index));
       if (!value) throw new WebError(404, detail ? '找不到这条活动。' : '找不到这个会话。');
       respond(response, 200, value);
+    } else if (method === 'GET' && url.pathname === '/api/call-queue') {
+      const queue = await observeSync('call-queue', channel, response, () => readSnapshot(queueCache, () => bridge.callQueue()));
+      if (!response.destroyed) respond(response, 200, queue);
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
-        const cache = stateCache;
-        if (!cache.value || Date.now() - cache.fetchedAt > 700) {
-          cache.pending ??= Promise.resolve().then(() => bridge.state()).then(value => {
-            cache.value = value;
-            cache.fetchedAt = Date.now();
-          }).finally(() => { cache.pending = undefined; });
-          await cache.pending;
-        }
-        return publicRequest ? withAssetUrls(cache.value, session) : cache.value;
+        const value = await readSnapshot(stateCache, () => bridge.state());
+        return publicRequest ? withAssetUrls(value, session) : value;
       });
       if (!response.destroyed) respond(response, 200, state);
     } else if (method === 'GET' && url.pathname === '/api/history') {
@@ -525,11 +531,13 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else if (method === 'POST' && url.pathname === '/api/messages') {
       const id = await stageMessage(request, requestOrigin, bridge);
       stateCache = {};
+      queueCache = {};
       respond(response, 201, {id});
     } else if (method === 'POST' && url.pathname === '/api/messages/promote') {
       const messageId = targetMessageId(await jsonBody(request, 4096, '插队'));
       const result = await bridge.prioritizeMessage(messageId);
       stateCache = {};
+      queueCache = {};
       if (result?.ok !== true) {
         throw new WebError(409, typeof result?.error === 'string' && result.error
           ? result.error.slice(0, 240) : '该消息当前无法插队。');

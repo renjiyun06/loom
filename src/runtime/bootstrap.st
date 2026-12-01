@@ -1,11 +1,9 @@
 "Rebind transport while preserving application objects in the image."
-| root ipc previous heartbeatPrevious inbox outbox command code result response |
+| root ipc previous heartbeatPrevious |
 previous := Smalltalk globals at: #LoomMailboxProcess ifAbsent: [ nil ].
 (previous notNil and: [ previous ~~ Processor activeProcess ]) ifTrue: [ previous terminate ].
 root := FileLocator workingDirectory.
-ipc := root / 'ipc'.
-inbox := ipc / 'mailbox'. inbox ensureCreateDirectory.
-outbox := ipc / 'results'. outbox ensureCreateDirectory.
+ipc := root / 'ipc'. ipc ensureCreateDirectory.
 Smalltalk globals at: #ExperimentRoot put: root.
 Smalltalk globals at: #LoomIPC put: ipc.
 
@@ -29,21 +27,6 @@ Smalltalk globals at: #LoomHeartbeatProcess put: ([
   at: 'image' put: Smalltalk imageFile fullName;
   at: 'root' put: root fullName;
   yourself)) ].
-Smalltalk globals at: #LoomMailboxProcess put: ([ [ Smalltalk globals at: #ExperimentRunning ] whileTrue: [
- (inbox files select: [ :file | file extension = 'st' ]) sorted do: [ :file |
-  command := file basenameWithoutExtension. code := file contents.
-  [ result := Smalltalk compiler evaluate: code.
-   response := Dictionary new at: 'ok' put: true; at: 'value' put: result; yourself.
-   STONJSON toString: response
-  ] on: Error do: [ :error |
-   response := Dictionary new
-    at: 'ok' put: false; at: 'error' put: error class name;
-    at: 'message' put: error messageText;
-    at: 'stack' put: (String streamContents: [ :s | s nextPutAll: error signalerContext printString ]);
-    yourself ].
-  (outbox / (command , '.json')) writeStreamDo: [ :s | s nextPutAll: (STONJSON toString: response) ].
-  file delete ].
- (Delay forMilliseconds: 30) wait ].
-] fork).
+Smalltalk compiler evaluate: (root / 'src' / 'runtime' / 'mailbox-loop.st') contents.
 'Runtime mailbox started'
 

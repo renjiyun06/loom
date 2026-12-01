@@ -50,19 +50,22 @@ invocation compile: 'result
  ^ result'.
 #(selector arguments argumentAt: hasResult markedCallerSource prompt evaluate:sessionId:) do: [ :selector |
  (invocation includesSelector: selector) ifTrue: [ invocation removeSelector: selector ] ].
-LMCodexClient compile: 'doesNotUnderstand: message
+LMCodexClient compile: 'submitModelMessage: message caller: caller requiredThread: expected
  | original |
  LMBusinessProcess value ifNotNil: [ :run |
   (run ancestorFor: self clientKey) ifNotNil: [ :destination |
-   ^ run ask: message caller: thisContext sender through: destination ] ].
+   ^ destination requireThread: expected during: [ run ask: message caller: caller through: destination ] ] ].
  self assertIndependentProcess.
  BlWinitHost uiProcessDo: [ :process |
   process == Processor activeProcess ifTrue: [
    self error: ''Call LoomCodex from an independent GT Process to keep the desktop responsive'' ] ].
- original := LMInvocation new message: message caller: thisContext sender; yourself.
- ^ mutex critical: [
+ original := LMInvocation new message: message caller: caller; yourself.
+ ^ self serializeMessage: message caller: caller during: [
+  expected ifNil: [ self runModelInvocation: original ] ifNotNil: [
+   self requireThread: expected during: [ self runModelInvocation: original ] ] ]'.
+LMCodexClient compile: 'runModelInvocation: original
   | outcome receipt |
-  [
+  ^ [
    outcome := self objectAttempt: original for: original.
    receipt := outcome first.
    [ self shouldContinueAfter: receipt ] whileTrue: [
@@ -75,7 +78,7 @@ LMCodexClient compile: 'doesNotUnderstand: message
     (Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ]) ifNotNil: [ :host |
      [ host registry endRecoveryActivity: id because: error messageText ]
       on: Error do: [ :ignored | nil ] ] ].
-   error pass ] ]'.
+   error pass ]'.
 LMCodexClient compile: 'objectAttempt: invocation for: original
  | receipt |
  [
@@ -106,4 +109,8 @@ LMCodexClient compile: 'recover: originalInvocation after: failedAttempt
 "An invocation stack from before this update can still send the previous selector."
 LMCodexClient compile: 'continue: originalInvocation after: failedAttempt
  ^ self recover: originalInvocation after: failedAttempt'.
+LMCodexClient compile: 'doesNotUnderstand: message
+ ^ self submitModelMessage: message caller: thisContext sender requiredThread: nil'.
+LMCodexClient compile: 'requireThread: expected send: message
+ ^ self submitModelMessage: message caller: thisContext sender requiredThread: expected'.
 'Loom object invocation installed'

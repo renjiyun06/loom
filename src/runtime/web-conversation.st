@@ -11,6 +11,72 @@ web class compile: 'codexHost
  host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ self error: ''Codex 配置正在加载。'' ].
  host isStopping ifTrue: [ self error: ''Loom 正在退出。'' ].
  ^ host'.
+web class compile: 'callQueue
+ ^ self conversation webCallQueue'.
+LMBusinessRun compile: 'callQueuePendingSelector
+ ^ lock critical: [ pending ifNotNil: [ :question | question invocation message selector asString ] ]'.
+LMConversation compile: 'webCallQueue
+ | schedule parent child run inputs |
+ mutex critical: [
+  schedule := client callQueueSnapshot.
+  parent := currentId. child := priorityMessageId. run := priorityRun.
+  inputs := self pendingInputs ].
+ ^ LMWebConversation callQueue: schedule parent: parent child: child
+  selector: (run ifNotNil: #callQueuePendingSelector) inputs: inputs'.
+web class compile: 'queueInput: message kind: kind selector: selector
+ | id audio attachments summary |
+ id := message at: ''id''. audio := message includesKey: ''audioId''.
+ summary := message at: ''sequence'' ifPresent: [ :n | ''消息 #'', n asString ] ifAbsent: [ '''' ].
+ attachments := message at: ''attachmentIds'' ifAbsent: [ #() ].
+ attachments ifNotEmpty: [ summary := summary, ''　附件 '', attachments size asString, '' 个'' ].
+ ^ Dictionary new at: ''id'' put: (''message:'', id); at: ''messageId'' put: id; at: ''kind'' put: kind;
+  at: ''source'' put: ''主对话''; at: ''selector'' put: selector; at: ''summary'' put: summary;
+  at: ''title'' put: (selector = ''closeBrowserUsedFor:'' ifTrue: [ ''关闭任务浏览器'' ]
+   ifFalse: [ audio ifTrue: [ ''回复语音消息'' ] ifFalse: [ ''回复对话消息'' ] ]); yourself'.
+web class compile: 'queuedInput: message audioJob: job priorityParent: parentId
+ | correction selector |
+ selector := ''replyTo:usingContext:''.
+ (message includesKey: ''audioId'') ifTrue: [
+  (LMVoice canQueueJob: job) ifFalse: [ ^ nil ].
+  (LMVoice transcribedText: job) ifEmpty: [ ^ self queueInput: message kind: ''transcribing'' selector: nil ].
+  correction := self conversation speechCorrectionAt: (message at: ''id'').
+  (correction notNil and: [ (correction at: ''ok'') == false ]) ifTrue: [ ^ nil ].
+  correction ifNil: [ selector := ''correctAndReplyTo:usingContext:publishCorrection:'' ] ].
+ (parentId notNil and: [ (message at: ''priorityParentId'' ifAbsent: [ nil ]) = parentId ]) ifTrue: [
+  ^ self queueInput: message kind: ''priority'' selector: selector ].
+ ^ self queueInput: message kind: ''pendingInput'' selector: nil'.
+web class compile: 'callQueue: schedule parent: parentId child: childId selector: childSelector inputs: inputs
+ | current fifo admitted priorityParent child suspended priorities business jobs next |
+ current := schedule at: ''current''. fifo := schedule at: ''waiting''.
+ admitted := Set new.
+ fifo do: [ :call | call at: ''messageId'' ifPresent: [ :id | admitted add: id ] ].
+ current ifNotNil: [ current at: ''messageId'' ifPresent: [ :id | admitted add: id ] ].
+ (parentId notNil and: [ current notNil and: [
+  (current at: ''messageId'' ifAbsent: [ nil ]) = parentId and: [
+   (current at: ''selector'') ~= ''closeBrowserUsedFor:'' ] ] ]) ifTrue: [ priorityParent := parentId ].
+ priorities := OrderedCollection new. business := OrderedCollection new.
+ inputs do: [ :message | | id job |
+  id := message at: ''id''.
+  (id = childId and: [ priorityParent notNil ]) ifTrue: [
+   child := self queueInput: message kind: ''priority'' selector: childSelector ]
+  ifFalse: [ (id ~= parentId and: [ (admitted includes: id) not ]) ifTrue: [
+   message at: ''audioId'' ifPresent: [ :audioId |
+    jobs ifNil: [ jobs := LMVoice jobsById: LMVoice index ].
+    job := jobs at: audioId ifAbsent: [ nil ] ].
+   (self queuedInput: message audioJob: job priorityParent: priorityParent) ifNotNil: [ :item |
+    ((item at: ''kind'') = ''priority'' ifTrue: [ priorities ] ifFalse: [ business ]) add: item ] ] ] ].
+ (priorityParent notNil and: [ childId notNil ]) ifTrue: [
+  suspended := current.
+  current := child ifNil: [ self queueInput: (Dictionary new at: ''id'' put: childId; yourself)
+   kind: ''priority'' selector: childSelector ] ].
+ "An admitted parent drains ready child requests, resumes, then releases its FIFO slot.
+  A ready business input is only a forecast until it actually calls the session."
+ next := priorities ifEmpty: [ suspended ifNil: [ fifo ifEmpty: [ nil ] ifNotEmpty: [ fifo first ] ] ]
+  ifNotEmpty: [ priorities first ].
+ (next isNil and: [ parentId isNil or: [ admitted includes: parentId ] ]) ifTrue: [
+  next := business detect: [ :item | (item at: ''kind'') = ''pendingInput'' ] ifNone: [ nil ] ].
+ ^ Dictionary new at: ''current'' put: current; at: ''suspended'' put: suspended; at: ''next'' put: (next ifNotNil: #copy);
+  at: ''waiting'' put: priorities asArray, fifo; at: ''pendingInputs'' put: business asArray; yourself'.
 web class compile: 'activityPageFor: session before: cursor
  | registry rows limit items next scope where args |
  registry := self codexHost registry.

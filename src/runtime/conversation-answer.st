@@ -28,8 +28,8 @@ answer: message
  context := (LoomApplications replyContextFor: input from: 'conversation')
   prompt: (self preparePrompt: input); yourself.
  (correction notNil and: [ (message at: 'priorityParentId' ifAbsent: [ nil ]) isNil ])
-  ifTrue: [ ^ session requireThread: (correction at: 'threadId') during: [
-   session replyTo: input usingContext: context ] ].
+  ifTrue: [ ^ session requireThread: (correction at: 'threadId')
+   send: (Message selector: #replyTo:usingContext: arguments: { input. context }) ].
  (audio not or: [ correction notNil ]) ifTrue: [ ^ session replyTo: input usingContext: context ].
  publish := [ :text | | saved |
   saved := self publishTranscript: text for: (input at: 'id') thread: (LMBusinessProcess value

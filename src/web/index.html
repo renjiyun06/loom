@@ -12,6 +12,7 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
     <link rel="stylesheet" href="/styles.css">
     <script src="/session-activity.js" defer></script>
+    <script src="/call-queue.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -74,6 +75,21 @@
             <button class="quiet jump" type="button" id="jumpButton" hidden>回到最新消息 ↓</button>
             <p class="error composer-error" id="composerError" role="alert" hidden></p>
             <p class="composer-notice" id="toolbarNotice" role="status" hidden></p>
+            <section class="call-queue" id="callQueue" aria-label="主会话调用队列" hidden>
+              <button type="button" class="queue-toggle" id="queueToggle" aria-expanded="false" aria-controls="queuePanel" disabled>
+                <span class="sr-only">调用队列 </span>
+                <span class="queue-headlines" id="queueHeadlines"><span>正在读取调用队列…</span></span>
+                <span class="queue-count" id="queueCount" hidden></span>
+                <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="m4 6 4 4 4-4"/></svg>
+              </button>
+              <div class="queue-panel" id="queuePanel" hidden>
+                <ol class="queue-list" id="queueCalls" aria-label="调用顺序"></ol>
+                <section id="queuePending" hidden>
+                  <h3>待对话提交</h3>
+                  <ul class="queue-list" id="queueInputs" aria-label="待提交的消息"></ul>
+                </section>
+              </div>
+            </section>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">
               <ul class="attachment-list draft-files" id="draftFiles" aria-label="待发送的附件" hidden></ul>
               <textarea id="messageInput" name="text" rows="2" aria-label="输入消息"></textarea>

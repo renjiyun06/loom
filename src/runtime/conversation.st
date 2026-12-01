@@ -247,7 +247,7 @@ conversation compile: 'closeBrowserFor: answerReceipt using: session
  targets alone. Return a GT Dictionary through loomReturn with ok true if that
  instance is confirmed closed, or ok false and an error String otherwise."
  ^ session requireThread: (answerReceipt at: ''threadId'')
-  during: [ session closeBrowserUsedFor: (answerReceipt at: ''id'') ]'.
+  send: (Message selector: #closeBrowserUsedFor: arguments: { answerReceipt at: ''id'' })'.
 conversation compile: 'performBrowserCloseFor: reply
  | result |
  closingBrowser := true.

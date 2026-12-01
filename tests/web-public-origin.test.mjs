@@ -40,6 +40,9 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const page = {messages: [{id: 'old', sequence: 3, audio: {id: 'recording'}, attachments: [{id: 'contract'}]}],
     nextBefore: null};
   const historyCalls = [];
+  const queuedCall = {id: 'mail-call', title: '拟定邮件回复', source: '邮件', selector: 'replyToMail:usingContext:', summary: '报价'};
+  const queue = {current: null, next: queuedCall, waiting: [queuedCall], suspended: null, pendingInputs: []};
+  let queueReads = 0;
   const syncDiagnostics = [];
   let stateFailure;
   const defaultModel = {model: 'fixture-model', effort: 'medium', fast: false};
@@ -58,6 +61,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       return state;
     },
     history: before => { historyCalls.push(before); return page; },
+    callQueue: () => { queueReads++; return queue; },
     activityPage: (id, before) => id === 'sample' ? {items: [], nextBefore: before} : null,
     activityDetail: (id, seq) => id === 'sample' && seq === 7 ? {seq, text: '正在读取榜单'} : null,
     audio: () => ({name: 'recording.wav', path: file}),
@@ -140,6 +144,20 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('only authenticated same-origin reads share the main call queue snapshot', async () => {
+    const route = '/api/call-queue';
+    assert.equal((await request(lan, route)).status, 401);
+    assert.equal((await request(publicOrigin, route, {headers: {Cookie}})).status, 401);
+    assert.equal((await request(lan, route, {headers: {Cookie, Origin: publicOrigin}})).status, 403);
+    assert.equal((await request(publicOrigin, route, {headers: {Authorization, 'Sec-Fetch-Site': 'cross-site'}})).status, 403);
+    assert.equal(queueReads, 0);
+    const replies = await Promise.all([request(lan, route, {headers: {Cookie}}), request(publicOrigin, route, {headers: {Authorization}})]);
+    for (const reply of replies) {
+      assert.equal(reply.status, 200);
+      assert.deepEqual(JSON.parse(reply.body), queue);
+    }
+    assert.equal(queueReads, 1);
+  });
   await t.test('activity history and detail are read-only, authenticated and session-scoped', async () => {
     const list = '/api/activity?session=sample';
     const detail = '/api/activity/detail?session=sample&seq=7';

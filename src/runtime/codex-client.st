@@ -15,12 +15,14 @@ clientClass compile: 'timeoutSeconds: seconds
  "Compatibility entry point. Model turns have no duration limit."
  seconds ifNotNil: [ self error: ''Model turns have no duration limit'' ].
  timeoutSeconds := nil'.
+Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'call-queue.st') contents.
 clientClass compile: 'newConversation
  self assertIndependentProcess.
- ^ mutex critical: [ [ self performRequest: '''' action: ''newConversation'' ] ensure: [ activeRequestId := nil ] ]'.
+ ^ self serializeMessage: (Message selector: #newConversation arguments: #()) caller: thisContext sender during: [
+  [ self performRequest: '''' action: ''newConversation'' ] ensure: [ activeRequestId := nil ] ]'.
 clientClass compile: 'configure: settings
  self assertIndependentProcess.
- ^ mutex critical: [ | previous |
+ ^ self serializeMessage: (Message selector: #configure: arguments: { settings }) caller: thisContext sender during: [ | previous |
   previous := lastResponse.
   [ self performRequest: (STONJSON toString: settings) action: ''configure'' ]
    ensure: [ lastResponse := previous. activeRequestId := nil ] ]'.
@@ -29,7 +31,8 @@ clientClass compile: 'ask: prompt
   (run ancestorFor: self clientKey) ifNotNil: [ :destination |
    ^ run ask: (Message selector: #ask: arguments: { prompt }) caller: thisContext sender through: destination ] ].
  self assertIndependentProcess.
- ^ mutex critical: [ [ self performRequest: prompt action: ''ask'' ] ensure: [ activeRequestId := nil ] ]'.
+ ^ self serializeMessage: (Message selector: #ask: arguments: { prompt }) caller: thisContext sender during: [
+  [ self performRequest: prompt action: ''ask'' ] ensure: [ activeRequestId := nil ] ]'.
 clientClass compile: 'requireThread: expected during: operation
  LMBusinessProcess value ifNotNil: [ :run |
   (run ancestorFor: self clientKey) ifNotNil: [ :destination |

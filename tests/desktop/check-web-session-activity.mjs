@@ -220,7 +220,8 @@ try {
   await shell.setRequestInterception(true);
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
-    ['/app.js', ['app.js', 'application/javascript']], ['/session-activity.js', ['session-activity.js', 'application/javascript']]]);
+    ['/app.js', ['app.js', 'application/javascript']], ['/session-activity.js', ['session-activity.js', 'application/javascript']],
+    ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
@@ -228,10 +229,21 @@ try {
   let usage = {contextPercent: 37, weeklyPercent: 18};
   let streamOpens = 0;
   let contextResets = 0;
+  const a = {id: 'a', title: '回复语音消息', source: '主对话', selector: 'replyTo:usingContext:', summary: '整理会议记录'};
+  const b = {id: 'b', title: '拟定邮件回复', source: '邮件', selector: 'replyToMail:usingContext:', summary: '<img data-queue-test>'};
+  const c = {id: 'c', title: '回复插队消息', source: '主对话', selector: 'replyTo:usingContext:', summary: '先查交付时间', kind: 'priority'};
+  const input = {id: 'input', title: '回复用户消息', summary: '确认草稿', kind: 'pendingInput'};
+  const blankQueue = {current: null, suspended: null, waiting: [], next: null, pendingInputs: []};
+  let queue = {...blankQueue, current: a, next: b, waiting: [b], pendingInputs: [input]};
+  let queueReads = 0;
   shell.on('request', request => {
     const pathname = new URL(request.url()).pathname;
     const asset = assets.get(pathname);
     if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});
+    if (pathname === '/api/call-queue') {
+      queueReads++;
+      return request.respond(queue ? {contentType: 'application/json', body: JSON.stringify(queue)} : {status: 503});
+    }
     if (pathname === '/api/overview/events') {
       streamOpens++;
       return request.respond({contentType: 'text/event-stream', body: 'event: snapshot\ndata: {"sessions":[]}\n\n'});
@@ -302,16 +314,54 @@ try {
   await shell.waitForSelector('#jumpButton:not([hidden])');
   const top = await shell.$eval('#messageScroll', node => node.scrollTop);
   assert.ok(top > 0);
+  const queueRows = () => shell.$$eval('#queueCalls > li', rows => rows.map(row => row.dataset.id));
+  const waitQueueTitle = label => shell.waitForFunction(text => document.querySelector('#queueHeadlines').innerText.includes(text), {}, label);
+  await waitQueueTitle('拟定邮件回复');
+  assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
+  await shell.focus('#queueToggle');
+  await shell.keyboard.press('Enter');
+  await shell.waitForSelector('#queuePanel:not([hidden])');
+  assert.deepEqual(await queueRows(), ['a', 'b']);
+  assert.equal(await shell.$eval('#queueInputs > li', row => row.dataset.id), input.id);
+  const mailSummary = '#queueCalls [data-id="b"] summary';
+  await shell.click(mailSummary);
+  assert.equal(await shell.$eval('#queueCalls [data-id="b"] details', node => node.open), true);
+  assert.match(await shell.$eval('#queueCalls [data-id="b"] dl', node => node.innerText), /replyToMail:usingContext:/);
+  assert.equal(await shell.$('[data-queue-test]'), null);
+  queue = {...blankQueue, current: a, next: c, waiting: [c, b]};
+  await waitQueueTitle(c.title);
+  assert.deepEqual(await queueRows(), ['a', 'c', 'b']);
+  queue = {...blankQueue, current: c, suspended: a, next: a, waiting: [b]};
+  await waitQueueTitle('待接续');
+  assert.match(await shell.$eval('#queueHeadlines', node => node.innerText), /当前插队/);
+  assert.deepEqual(await queueRows(), ['c', 'a', 'b']);
+  assert.ok(await shell.$eval('#queueCalls [data-id="b"] details', node => node.open));
+  assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
+    document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
+  assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
+  assert.equal(await shell.$eval('#queuePending', n => n.hidden), true);
+  queue = {...blankQueue, next: input, pendingInputs: [input]};
+  await waitQueueTitle('预计下一项');
+  assert.deepEqual(await queueRows(), []);
+  assert.equal(await shell.$eval('#queueCount', n => n.hidden), true);
+  queue = null;
+  await waitQueueTitle('暂未同步');
+  assert.equal(await shell.$eval('#queuePanel', n => n.hidden), true);
+  queue = blankQueue;
   await shell.click('#navActivity');
   await shell.waitForSelector('#activityPage:not([hidden])');
   assert.equal(await shell.$eval('#navActivity', n => n.getAttribute('aria-current')), 'page');
   await shell.waitForFunction(() => document.querySelector('#activityListNotice').textContent === '暂无会话。');
   await shell.click('#navChat');
   await shell.waitForSelector('#chat:not([hidden])');
+  await waitQueueTitle('队列空闲');
+  assert.equal(await shell.$eval('#queueToggle', n => n.disabled), true);
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
   const desktopOpens = streamOpens;
+  const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
+  queue = {...blankQueue, current: a, next: many[0], waiting: many};
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
     [320, 640, true, 0, 100, ['0%', '0%']],
     [390, 844, false, null, null, ['—', '—']],
@@ -324,6 +374,12 @@ try {
     await shell.goto(origin + '?width=' + width + '#activity');
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
+    await waitQueueTitle(many[0].summary);
+    await shell.click('#queueToggle');
+    assert.equal(await shell.$eval('#queuePanel', p => p.scrollHeight > p.clientHeight), true);
+    assert.equal(await shell.$eval('#queueToggle', b => b.getBoundingClientRect().bottom <=
+      document.querySelector('#composer').getBoundingClientRect().top), true);
+    assert.equal(await shell.$eval('#queueToggle', b => b.clientWidth >= b.scrollWidth), true);
     assert.deepEqual(await shell.evaluate(() => [document.querySelector('#chat').hidden,
       document.querySelector('#activityPage').hidden, document.querySelector('#navActivity').getClientRects().length]),
     [false, true, 0]);
@@ -333,8 +389,9 @@ try {
     await assertNoTooltips(shell);
   }
   assert.equal(streamOpens, desktopOpens);
+  assert.ok(queueReads >= 6);
   assert.deepEqual(errors, []);
-  console.log('Session activity, compact navigation, composer controls, chat reading position and phone layouts passed.');
+  console.log('Session activity, main call queue, composer controls, chat reading position and phone layouts passed.');
 } finally {
   await browser.close();
 }

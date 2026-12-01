@@ -173,6 +173,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       if (transcript) user.text = user.text ? user.text + '\n' + transcript : transcript;
       const playable = job ? await isPlayable(path.join(audioDirectory, row.audioId), job.original) : false;
       user.audio = {id: row.audioId, state, error, playable};
+      if (Number.isFinite(job?.duration) && job.duration > 0) user.audio.durationSeconds = job.duration;
     }
     if (row.cancelled) {
       user.cancelled = true;

@@ -52,6 +52,14 @@ const uploadLimit = 128 * 1024 * 1024;
 const stateRetryDelays = [350, 1250, 2500, 5000, 10000];
 const messageNodes = new Map();
 const mediaNodes = new Set();
+const legacyAudioMetadata = new IntersectionObserver(entries => {
+  for (const {target: player, isIntersecting} of entries) {
+    if (!isIntersecting) continue;
+    legacyAudioMetadata.unobserve(player);
+    const node = messageNodes.get(player.closest(".message")?.dataset.id);
+    if (node?.audioSource && !node.savedDuration) player.preload = "metadata";
+  }
+});
 const mediaRefreshInterval = 10 * 60_000;
 const previewableImageExtension = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -662,6 +670,7 @@ function leaveChat(message = "") {
   messageList.replaceChildren();
   messageNodes.clear();
   mediaNodes.clear();
+  legacyAudioMetadata.disconnect();
   updateHistoryButton();
   following = true;
   $("jumpButton").hidden = true;
@@ -1283,6 +1292,20 @@ function attachmentChip(file, onRemove) {
   return item;
 }
 
+function showVoiceDuration(node) {
+  const seconds = node.savedDuration || node.mediaDuration;
+  node.voiceDuration.hidden = !seconds && !node.audioSource;
+  let value = "总时长未知";
+  if (seconds) {
+    const total = Math.max(1, Math.round(seconds));
+    const hours = Math.floor(total / 3600);
+    const minutes = String(Math.floor(total / 60) % 60);
+    const clock = (hours ? hours + ":" + minutes.padStart(2, "0") : minutes) + ":" + String(total % 60).padStart(2, "0");
+    value = "总时长 " + clock;
+  }
+  setText(node.voiceDuration, value);
+}
+
 function newMessage() {
   const row = element("li", "message");
   const time = element("time", "message-time");
@@ -1293,8 +1316,9 @@ function newMessage() {
   player.controls = true;
   player.preload = "none";
   player.setAttribute("aria-label", "播放原始录音");
+  const voiceDuration = element("span", "message-voice-duration");
   const voiceFallback = element("span", "", "语音消息");
-  audio.append(player, voiceFallback);
+  audio.append(player, voiceFallback, voiceDuration);
   const content = element("div", "message-text");
   const attachments = element("ul", "attachment-list message-attachments");
   attachments.setAttribute("aria-label", "附件");
@@ -1321,7 +1345,12 @@ function newMessage() {
   details.append(voiceStatus, state);
   footer.append(details, time);
   row.append(body, footer);
-  const node = { row, footer, details, time, audio, player, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, cancel, error };
+  const node = { row, footer, details, time, audio, player, voiceDuration, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, cancel, error };
+  player.addEventListener("durationchange", () => {
+    if (!node.audioSource || player.currentSrc !== player.src || !Number.isFinite(player.duration) || player.duration <= 0) return;
+    node.mediaDuration = player.duration;
+    showVoiceDuration(node);
+  });
   promote.addEventListener("click", () => actOnMessage(node, "promote"));
   cancel.addEventListener("click", () => actOnMessage(node, "cancel"));
   return node;
@@ -1411,6 +1440,11 @@ function updateMessage(node, data) {
   }
   const source = audio?.id && audio.playable !== false ? audio.url || `/api/audio/${encodeURIComponent(audio.id)}` : "";
   const replacesAudio = node.audioId !== audio?.id;
+  if (replacesAudio) {
+    node.mediaDuration = undefined;
+    node.player.preload = "none";
+  }
+  node.savedDuration = Number.isFinite(audio?.durationSeconds) && audio.durationSeconds > 0 ? audio.durationSeconds : undefined;
   // A refreshed public download link must not interrupt audio already playing.
   if (node.audioSource !== source && (!source || replacesAudio || node.player.paused || node.player.error)) {
     if (source) {
@@ -1427,14 +1461,17 @@ function updateMessage(node, data) {
       node.player.load();
     }
     node.audioSource = source;
-    node.audioId = audio?.id;
   }
+  node.audioId = audio?.id;
+  if (source && !node.savedDuration && !node.mediaDuration && node.player.preload === "none") legacyAudioMetadata.observe(node.player);
+  else legacyAudioMetadata.unobserve(node.player);
+  showVoiceDuration(node);
   const voiceStatus = audio?.error || (audio && voiceLabels.get(audio.state)) || "";
   node.player.hidden = !source;
   setText(node.voiceStatus, voiceStatus);
   node.voiceStatus.hidden = !voiceStatus;
   node.voiceFallback.hidden = !audio || Boolean(source || text || node.attachments.childElementCount || corrections.length);
-  node.audio.hidden = !source && node.voiceFallback.hidden;
+  node.audio.hidden = !source && node.voiceFallback.hidden && node.voiceDuration.hidden;
   node.cancelled = user && data.cancelled === true;
   node.cancellable = user && data.cancellable === true;
   node.unanswered = node.cancellable || (user && (data.queued === true || data.processing === true || data.waitingToResume === true));
@@ -1457,7 +1494,9 @@ function updateMessageState(node, processing, queued, priority, waiting = false)
 }
 
 function removeMessage(row) {
-  mediaNodes.delete(messageNodes.get(row.dataset.id));
+  const node = messageNodes.get(row.dataset.id);
+  legacyAudioMetadata.unobserve(node.player);
+  mediaNodes.delete(node);
   messageNodes.delete(row.dataset.id);
   const next = row.nextElementSibling;
   releaseDiagrams(row);

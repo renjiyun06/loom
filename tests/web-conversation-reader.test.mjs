@@ -204,11 +204,12 @@ test('audio projection keeps correction visibility, actionability and playback p
   assert.equal(state.messages[0].queued, true);
   assert.deepEqual(state.messages[0].audio, {id: 'recording', state: 'processing', error: null, playable: true});
 
-  const completed = {state: 'completed', transcript: ' 原始转写 ', original: 'recording.wav'};
+  const completed = {state: 'completed', transcript: ' 原始转写 ', original: 'recording.wav', duration: 63.75};
   await audio('recording', completed);
   state = await reader.state();
   assert.equal(state.messages[0].queued, true);
   assert.equal(state.messages[0].audio.state, 'completed');
+  assert.equal(state.messages[0].audio.durationSeconds, 63.75);
   assert.equal(state.messages[0].text, '附言');
   await setupRuntime('session', 'session', 'voice');
   state = await reader.state();
@@ -220,7 +221,9 @@ test('audio projection keeps correction visibility, actionability and playback p
 
   await correction('voice', {ok: false, error: 'internal failure'});
   state = await reader.state();
-  assert.deepEqual(state.messages[0].audio, {id: 'recording', state: 'correctionFailed', error: '纠正失败', playable: true});
+  assert.deepEqual(state.messages[0].audio, {
+    id: 'recording', state: 'correctionFailed', error: '纠正失败', playable: true, durationSeconds: 63.75,
+  });
   assert.equal(state.messages[0].text, '附言\n原始转写');
   assert.equal(state.messages.length, 1);
 
@@ -236,7 +239,9 @@ test('audio projection keeps correction visibility, actionability and playback p
   state = await reader.state();
   assert.equal(state.busy, false);
   assert.equal(state.messages[0].text, '附言\n已纠正');
-  assert.deepEqual(state.messages[0].audio, {id: 'recording', state: 'corrected', error: null, playable: false});
+  assert.deepEqual(state.messages[0].audio, {
+    id: 'recording', state: 'corrected', error: null, playable: false, durationSeconds: 63.75,
+  });
   assert.deepEqual((await reader.history(2)).messages, state.messages);
 });
 

@@ -593,6 +593,9 @@ try {
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
+  messages[60].audio = {id: 'recorded', state: 'completed', durationSeconds: 3723.2};
+  messages[26].audio = {id: 'legacy', state: 'completed'};
+  const audioReads = [];
   const cancellable = Object.assign(messages.at(-2), {id: 'target-user', queued: true, cancellable: true});
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
   const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
@@ -637,6 +640,16 @@ try {
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
     const asset = assets.get(pathname);
     if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});
+    if (pathname.startsWith('/api/audio/')) {
+      audioReads.push(pathname);
+      // Two seconds of mono, 8-bit PCM at 8 kHz.
+      const wav = Buffer.alloc(44 + 16000);
+      wav.write('RIFF'); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+      wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+      wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34);
+      wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40); wav.fill(128, 44);
+      return request.respond({contentType: 'audio/wav', body: wav});
+    }
     if (pathname === '/api/call-queue') {
       queueReads++;
       return request.respond(queue ? {contentType: 'application/json', body: JSON.stringify(queue)} : {status: 503});
@@ -698,6 +711,17 @@ try {
   }
   await expectInitialPage(() => shell.goto(origin));
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
+  const recorded = '[data-id="fixture-60"] .message-voice';
+  const legacy = '[data-id="fixture-26"] .message-voice';
+  assert.deepEqual(await shell.$eval(recorded, voice => [
+    voice.querySelector('.message-voice-duration').innerText, voice.querySelector('audio').paused,
+    voice.querySelector('audio').preload]), ['总时长 1:02:03', true, 'none']);
+  assert.deepEqual(audioReads, [], 'Known and offscreen legacy recordings should not fetch their media on page load');
+  await shell.$eval(legacy, voice => voice.scrollIntoView({block: 'center'}));
+  await shell.waitForFunction(sel => document.querySelector(sel + ' .message-voice-duration').innerText === '总时长 0:02', {}, legacy);
+  assert.ok(await shell.$eval(legacy + ' audio', audio => audio.paused && audio.currentTime === 0));
+  assert.ok(audioReads.length > 0 && audioReads.every(path => path === '/api/audio/legacy'));
+  await shell.$eval('#messageScroll', scroll => {scroll.scrollTop = scroll.scrollHeight;});
   const target = '[data-id="target-user"]';
   await shell.click(target + ' .message-cancel');
   await shell.waitForFunction(selector => {

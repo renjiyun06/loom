@@ -352,6 +352,7 @@ web class compile: 'addAudio: job id: id correction: correction awaitingReply: a
  original := self originalAudioFile: job id: id.
  audio := Dictionary new at: ''id'' put: id; at: ''state'' put: state;
   at: ''error'' put: reason; at: ''playable'' put: original notNil; yourself.
+ (LMVoice durationSecondsFor: job) ifNotNil: [ :seconds | audio at: ''durationSeconds'' put: seconds ].
  entry at: ''audio'' put: audio.
  ^ audio'.
 web class compile: 'submitText: text files: paths

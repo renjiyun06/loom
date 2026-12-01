@@ -16,6 +16,11 @@ voice class compile: 'jobsById: index
  jobs := Dictionary new.
  (index at: ''jobs'') do: [ :job | jobs at: (job at: ''id'') put: job ].
  ^ jobs'.
+voice class compile: 'durationSecondsFor: job
+ | seconds |
+ seconds := job ifNotNil: [ job at: ''duration'' ifAbsent: [ nil ] ].
+ ^ (seconds isNumber and: [ seconds > 0 and: [ seconds < Float infinity ] ])
+  ifTrue: [ seconds ] ifFalse: [ nil ]'.
 voice class compile: 'transcribedText: job
  ^ (job notNil and: [ (job at: ''state'') = ''completed'' ])
   ifTrue: [ (job at: ''transcript'' ifAbsent: [ '''' ]) trimBoth ] ifFalse: [ '''' ]'.

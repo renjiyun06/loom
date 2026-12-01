@@ -98,9 +98,9 @@ globalThis.LoomSessionActivity = (() => {
     node.replaceChildren(alt, outlineIcon(outline));
   }
 
-  function outlineIcon(outline) {
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(ns, "svg");
+  const svgNamespace = "http://www.w3.org/2000/svg";
+  function iconFrame() {
+    const svg = document.createElementNS(svgNamespace, "svg");
     svg.setAttribute("aria-hidden", "true");
     svg.setAttribute("focusable", "false");
     svg.setAttribute("viewBox", "0 0 24 24");
@@ -111,9 +111,30 @@ globalThis.LoomSessionActivity = (() => {
     svg.setAttribute("stroke-width", "1.65");
     svg.setAttribute("stroke-linecap", "round");
     svg.setAttribute("stroke-linejoin", "round");
-    const path = document.createElementNS(ns, "path");
+    return svg;
+  }
+
+  function outlineIcon(outline) {
+    const svg = iconFrame();
+    const path = document.createElementNS(svgNamespace, "path");
     path.setAttribute("d", outline);
     svg.append(path);
+    return svg;
+  }
+
+  function runningIcon() {
+    const svg = iconFrame();
+    const track = document.createElementNS(svgNamespace, "circle");
+    track.setAttribute("cx", "12");
+    track.setAttribute("cy", "12");
+    track.setAttribute("r", "9");
+    const arcs = track.cloneNode(false);
+    track.setAttribute("stroke-opacity", ".22");
+    // Two equal highlights on opposite sides keep the visible weight centered.
+    arcs.setAttribute("pathLength", "100");
+    arcs.setAttribute("stroke-dasharray", "37.5 12.5");
+    arcs.classList.add("activity-spinner-arcs");
+    svg.append(track, arcs);
     return svg;
   }
 
@@ -360,7 +381,7 @@ globalThis.LoomSessionActivity = (() => {
   }
 
   const chatStatuses = new Map([
-    ["running", ["运行中", "M12 3a9 9 0 1 1-9 9"]],
+    ["running", ["运行中"]],
     ["completed", ["成功"]],
     ["failed", ["失败"]],
     ["interrupted", ["已中断", "M8 5v14 M16 5v14"]],
@@ -387,10 +408,10 @@ globalThis.LoomSessionActivity = (() => {
       const [name, outline] = chatStatuses.get(status) || chatStatuses.get("unknown");
       state.dataset.state = status;
       state.classList.toggle("sr-only", status === "completed");
-      if (outline) {
+      if (status === "running" || outline) {
         const alt = element("span", "sr-only");
         text(alt, name);
-        state.replaceChildren(alt, outlineIcon(outline));
+        state.replaceChildren(alt, status === "running" ? runningIcon() : outlineIcon(outline));
       } else {
         state.textContent = name;
       }
@@ -574,7 +595,9 @@ globalThis.LoomSessionActivity = (() => {
         insertInOrder(turn.messages, node, item);
       } else {
         insertInOrder(timeline, node, item);
-        node.replaceChildren(chatSummaryLine(item));
+        const line = node.firstElementChild;
+        if (line?.matches(".chat-summary-row")) chatSummaryLine(item, line);
+        else node.replaceChildren(chatSummaryLine(item));
       }
       return true;
     }
@@ -930,22 +953,29 @@ globalThis.LoomSessionActivity = (() => {
       const value = latestItem || fallback;
       if (presented !== value) {
         const target = phoneMode ? phone.label : label;
-        const old = current;
-        const sameActivity = seq !== undefined && seq === presentedSeq;
-        if (!sameActivity) {
+        if (!current) {
           current = element("span", "chat-activity-current");
           target.replaceChildren(current);
         }
-        current.replaceChildren(latestItem ? chatSummaryLine(latestItem) : value);
-        if (body.hidden && roll && !sameActivity && seq !== undefined && presentedSeq !== undefined && !reducedMotion.matches) {
-          old.className = "chat-activity-outgoing";
-          old.setAttribute("aria-hidden", "true");
-          target.append(old);
-          const transition = {duration: 210, easing: "ease-out"};
-          old.animate([{transform: "translateY(0)", opacity: 1}, {transform: "translateY(-100%)", opacity: 0}], transition)
-            .finished.then(() => old.remove(), () => old.remove());
-          current.animate([{transform: "translateY(100%)", opacity: 0}, {transform: "translateY(0)", opacity: 1}], transition);
-        }
+        const line = current.firstElementChild;
+        if (!latestItem) text(current, fallback);
+        else if (!line) current.replaceChildren(chatSummaryLine(latestItem));
+        else if (body.hidden && roll && seq !== presentedSeq && !reducedMotion.matches) {
+          // Only the type and title roll. The status stays mounted across activities.
+          line.querySelector(".chat-activity-outgoing")?.remove();
+          const [icon, title] = line.children;
+          const outgoing = element("span", "chat-activity-outgoing");
+          outgoing.setAttribute("aria-hidden", "true");
+          outgoing.append(icon.cloneNode(true), title.cloneNode(true));
+          line.append(outgoing);
+          chatSummaryLine(latestItem, line);
+          const timing = {duration: 210, easing: "ease-out"};
+          outgoing.animate([{transform: "translateY(0)", opacity: 1}, {transform: "translateY(-100%)", opacity: 0}], timing)
+            .finished.then(() => outgoing.remove(), () => outgoing.remove());
+          for (const cell of [icon, title]) {
+            cell.animate([{transform: "translateY(100%)", opacity: 0}, {transform: "translateY(0)", opacity: 1}], timing);
+          }
+        } else chatSummaryLine(latestItem, line);
         presented = value;
         presentedSeq = seq;
       }

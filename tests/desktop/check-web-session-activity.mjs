@@ -19,17 +19,65 @@ async function assertNoTooltips(page) {
   assert.deepEqual(tips, [], 'Unexpected hover tips');
 }
 
+async function assertSpinnerGeometry(page, row) {
+  const result = await page.$eval(row + ' .chat-summary-status[data-state="running"]', status => {
+    const svg = status.querySelector('svg');
+    const [track, arc] = svg.querySelectorAll('circle');
+    if (!track || !arc) return {circles: svg.querySelectorAll('circle').length};
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const [spin] = status.getAnimations({subtree: true});
+    const slot = status.getBoundingClientRect(), radius = slot.width * 9 / 24;
+    let frameError = 0, radiusError = 0;
+    const offsets = [], priorTime = spin?.currentTime;
+    spin?.pause();
+    for (let phase = 0; phase < (spin ? 8 : 1); phase++) {
+      if (spin) spin.currentTime = spin.effect.getTiming().duration * phase / 8;
+      const box = svg.getBoundingClientRect();
+      frameError = Math.max(frameError, Math.abs(box.width - slot.width), Math.abs(box.height - slot.width),
+        Math.abs(box.left - slot.left), Math.abs(box.top - slot.top));
+      for (const circle of [track, arc]) {
+        const matrix = circle.getScreenCTM(), length = circle.getTotalLength();
+        for (let i = 0; i < 8; i++) {
+          const p = circle.getPointAtLength(length * i / 8).matrixTransform(matrix);
+          const distance = Math.hypot(p.x - slot.left - slot.width / 2, p.y - slot.top - slot.height / 2);
+          radiusError = Math.max(radiusError, Math.abs(distance - radius));
+        }
+      }
+      offsets.push(parseFloat(getComputedStyle(arc).strokeDashoffset));
+    }
+    if (spin) {spin.currentTime = priorTime; spin.play();}
+    return {frameError, radiusError, radius, reduce, moving: !!spin, offsets, cycle: arc.pathLength.baseVal,
+      track: getComputedStyle(track).strokeDasharray, arc: getComputedStyle(arc).strokeDasharray};
+  });
+  assert.ok(result.radius > 2 && result.frameError < .2 && result.radiusError < .2,
+    'The icon frame, track and highlight must stay concentric throughout the rotation: ' + JSON.stringify({row, result}));
+  assert.equal(result.track, 'none', 'Keep a complete stationary track behind the moving highlight');
+  const [mark, gap] = result.arc.split(/[ ,]+/).map(parseFloat);
+  assert.ok(mark > 0 && gap > 0 && Math.abs(2 * (mark + gap) - result.cycle) < .1,
+    'Opposite sides of the circle should carry equal highlights: ' + JSON.stringify(result));
+  assert.equal(result.moving, !result.reduce);
+  const {offsets} = result;
+  if (result.moving) {
+    const step = (offsets.at(-1) - offsets[0]) / 7;
+    assert.ok(Math.abs(Math.abs(step) - 12.5) < .1 && offsets.slice(1).every((offset, i) =>
+      Math.abs(offset - offsets[i] - step) < .1), 'The highlight should travel evenly around one full circle: ' + offsets);
+  }
+}
+
 async function assertActivityPreviewRevisions(page) {
   await page.click('#chatActivityToggle');
   const preview = '#chatActivitySummary .chat-activity-current';
   const rolls = await page.evaluateHandle(() => {
-    const counter = {count: 0};
+    const counter = {count: 0, statusCopies: 0};
     counter.observer = new MutationObserver(records => {
       for (const record of records) {
-        for (const node of record.addedNodes) if (node.classList?.contains('chat-activity-outgoing')) counter.count++;
+        for (const node of record.addedNodes) if (node.classList?.contains('chat-activity-outgoing')) {
+          counter.count++;
+          if (node.querySelector('.chat-summary-status')) counter.statusCopies++;
+        }
       }
     });
-    counter.observer.observe(document.getElementById('chatActivitySummary'), {childList: true});
+    counter.observer.observe(document.getElementById('chatActivitySummary'), {childList: true, subtree: true});
     return counter;
   });
   for (const [seq, kind, title] of [[1000, 'reasoning', '思考'], [1001, 'tool', 'runtime_eval']]) {
@@ -50,6 +98,7 @@ async function assertActivityPreviewRevisions(page) {
     assert.equal(await rolls.evaluate(counter => counter.count), before + 1, 'A revision must not start a second roll');
     await current.dispose();
   }
+  assert.equal(await rolls.evaluate(counter => counter.statusCopies), 0, 'Only the activity title and type should roll out');
   await rolls.evaluate(counter => counter.observer.disconnect());
   await rolls.dispose();
 }
@@ -571,6 +620,7 @@ try {
     await toggle('main');
     await page.waitForSelector(card('main') + ' .chat-turn-live:not([hidden]) .chat-summary-title');
     assert.equal(await page.$eval(card('main') + ' .chat-turn-live .chat-summary-title', n => n.textContent), 'runtime_eval');
+    await assertSpinnerGeometry(page, card('main') + ' .chat-turn-live');
     assert.deepEqual(await visibleRows('main'), [['incoming', '', '检查附件'], ['outgoing', 'commentary', '正在核对附件。']]);
     await page.focus(switcher('github-trending'));
     await page.keyboard.press('Space');
@@ -1033,6 +1083,10 @@ try {
       return node?.querySelector('.chat-summary-title')?.textContent === expected.title &&
         node.querySelector('.chat-summary-status')?.dataset.state === expected.state;
     }, {}, selector, expected);
+    if (expected.state === 'running') await assertSpinnerGeometry(shell, selector);
+    // Measure the resting text and type icon after their intentional roll.
+    await shell.$eval(selector, node => Promise.allSettled(node.getAnimations({subtree: true})
+      .filter(animation => animation.effect.getTiming().iterations !== Infinity).map(animation => animation.finished)));
     const view = await shell.$eval(selector, node => {
       const kind = node.querySelector('.activity-icon');
       const title = node.querySelector('.chat-summary-title');
@@ -1093,8 +1147,6 @@ try {
   await shell.click('#chatActivityToggle');
   await push(...liveItems);
   const runningPreview = await assertActivityPreview(running);
-  assert.ok(await shell.$eval(chatPreview + ' .chat-summary-status', node => node.getAnimations({subtree: true})
-    .some(animation => animation.effect.getTiming().iterations === Infinity)), 'Running activity should show an animated spinner');
   assert.deepEqual(activityRequests, expectedReads, 'Collapsing the activity rail must not repeat the initial page');
   const chatGeometry = () => shell.evaluate(() => {
     const rect = id => document.getElementById(id).getBoundingClientRect().toJSON();
@@ -1442,20 +1494,35 @@ try {
   async function assertPhoneHistory(width) {
     const panel = '#phoneActivityContent #chatActivityPanel';
     const newest = '#phoneActivitySummary .chat-activity-current .chat-summary-title';
+    const summary = '#phoneActivitySummary .chat-activity-current .chat-summary-row';
+    async function advanceRunning(selector, next) {
+      const before = await shell.evaluateHandle(sel => {
+        const svg = document.querySelector(sel + ' .chat-summary-status svg');
+        return {svg, spin: svg.getAnimations({subtree: true})[0]};
+      }, selector);
+      await push(next);
+      await shell.waitForFunction((sel, title) => document.querySelector(sel + ' .chat-summary-title')?.textContent === title, {}, selector, next.title);
+      assert.ok(await before.evaluate(({svg, spin}, sel) => svg === document.querySelector(sel + ' .chat-summary-status svg') &&
+        !!spin && svg.getAnimations({subtree: true})[0] === spin, selector), 'Updates should keep the same running circle and animation: ' + selector);
+      await before.dispose();
+    }
     if (width === 390) await shell.type('#messageInput', '未发送');
-    await push({...longTool, seq: 79, revision: 79});
+    await push({...longTool, seq: 79, revision: 79, status: 'running'});
     await shell.waitForFunction((sel, text) => document.querySelector(sel)?.textContent === text, {}, newest, longTool.title);
     if (width === 320) assert.ok(await shell.$eval(newest, node => node.scrollWidth > node.clientWidth &&
       getComputedStyle(node).textOverflow === 'ellipsis'), 'The latest activity should stay on one line even with a long tool name');
     const live = item(80, {title: 'runtime_eval', status: 'running'});
-    await push(live);
-    await shell.waitForFunction(sel => document.querySelector(sel)?.textContent === 'runtime_eval', {}, newest);
-    const summary = '#phoneActivitySummary .chat-activity-current .chat-summary-row';
+    await advanceRunning(summary, live);
     const preview = await assertActivityView(summary, running);
     await dragPhoneDrawer(true);
     await shell.waitForSelector(panel, {visible: true});
     assert.deepEqual(await assertActivityView(rowView(80), running), preview);
+    await advanceRunning(rowView(80), {...live, revision: 81, title: '正在核对'});
     if (width === 390) {
+      await shell.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
+      await assertSpinnerGeometry(shell, summary);
+      await assertSpinnerGeometry(shell, rowView(80));
+      await shell.emulateMediaFeatures([]);
       await shell.tap('#messageInput');
       await shell.keyboard.type('的草稿');
       assert.ok(await shell.$eval('#messageInput', node => node === document.activeElement));
@@ -1470,7 +1537,7 @@ try {
       await shell.waitForSelector(row(1));
       assert.deepEqual(await chatSequences(), [...range(1, 44), 79, 80]);
     }
-    await push({...live, revision: 81, status: 'completed', durationMs: 1250});
+    await push({...live, revision: 82, status: 'completed', durationMs: 1250});
     await assertActivityView(rowView(80), {...finished, duration: '1.25 秒'});
     const turn = {turnId: 'phone-real-turn', turnStatus: 'running'};
     await push(item(82, {...turn, kind: 'request', text: '核对录音'}),
@@ -1659,10 +1726,8 @@ try {
     const spinner = () => bar.querySelector('.chat-summary-status[data-state="running"] svg');
     const rotation = () => spinner().getAnimations({subtree: true}).find(a => a.effect.getTiming().iterations === Infinity);
     const center = () => {
-      const svg = spinner(), view = svg.viewBox.baseVal, box = bar.getBoundingClientRect();
-      const point = new DOMPoint(view.x + view.width / 2, view.y + view.height / 2)
-        .matrixTransform(svg.querySelector('path').getScreenCTM());
-      return {x: point.x - box.left, y: point.y - box.top};
+      const icon = spinner().getBoundingClientRect(), box = bar.getBoundingClientRect();
+      return {x: icon.left + icon.width / 2 - box.left, y: icon.top + icon.height / 2 - box.top};
     };
     const origin = center(), spin = rotation();
     let maxDrift = 0;

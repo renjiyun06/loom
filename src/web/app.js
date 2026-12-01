@@ -118,6 +118,61 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
 const callQueue = $("callQueue") && window.LoomCallQueue?.create({
   api, element, setText, onUnauthorized: () => leaveChat(signInExpired),
 });
+const chatRail = $("chatActivityRail");
+const chatRailSeparator = $("chatRailSeparator");
+if (chatRailSeparator) bindChatRailSeparator(chatRailSeparator);
+
+function bindChatRailSeparator(separator) {
+  const activity = $("chatActivityPanel");
+  const queue = $("callQueue");
+  const queuePanel = $("queuePanel");
+  const min = Number(separator.getAttribute("aria-valuemin"));
+  const max = Number(separator.getAttribute("aria-valuemax"));
+  let share = Number(separator.getAttribute("aria-valuenow"));
+  let drag;
+
+  function setShare(percent) {
+    share = Math.max(min, Math.min(max, Math.round(percent)));
+    chatRail.style.setProperty("--activity-share", String(share));
+    separator.setAttribute("aria-valuenow", String(share));
+    separator.setAttribute("aria-valuetext", `活动 ${share}%，队列 ${100 - share}%`);
+  }
+  function syncSeparator() {
+    separator.hidden = chatRail.hidden || activity.hidden || queue.hidden || queuePanel.hidden;
+    if (separator.hidden && drag && separator.hasPointerCapture(drag.id)) {
+      separator.releasePointerCapture(drag.id);
+      drag = undefined;
+    }
+  }
+  const observer = new MutationObserver(syncSeparator);
+  for (const node of [chatRail, activity, queue, queuePanel]) {
+    observer.observe(node, {attributes: true, attributeFilter: ["hidden"]});
+  }
+  setShare(share);
+  syncSeparator();
+
+  separator.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0 || separator.hidden) return;
+    const activityHeight = activity.getBoundingClientRect().height;
+    const total = activityHeight + queuePanel.getBoundingClientRect().height;
+    if (!total) return;
+    event.preventDefault();
+    separator.focus({preventScroll: true});
+    separator.setPointerCapture(event.pointerId);
+    drag = {id: event.pointerId, y: event.clientY, share: activityHeight / total * 100, total};
+  });
+  separator.addEventListener("pointermove", event => {
+    if (drag?.id !== event.pointerId) return;
+    setShare(drag.share + (event.clientY - drag.y) / drag.total * 100);
+  });
+  separator.addEventListener("lostpointercapture", () => { drag = undefined; });
+  separator.addEventListener("keydown", event => {
+    const next = {ArrowUp: share - 5, ArrowDown: share + 5, Home: min, End: max}[event.key];
+    if (typeof next !== "number") return;
+    event.preventDefault();
+    setShare(next);
+  });
+}
 
 function rememberChatPosition() {
   const top = messageScroll.getBoundingClientRect().top;
@@ -145,7 +200,7 @@ function syncWorkspacePage() {
   workspacePage = activity ? "activity" : "chat";
   $("chat").hidden = activity;
   $("activityPage").hidden = !activity;
-  if ($("chatActivityRail")) $("chatActivityRail").hidden = !authenticated || activity || !chatActivity;
+  if (chatRail) chatRail.hidden = !authenticated || activity || (!chatActivity && !callQueue);
   const currentLink = $(activity ? "navActivity" : "navChat");
   currentLink.setAttribute("aria-current", "page");
   $(activity ? "navChat" : "navActivity").removeAttribute("aria-current");

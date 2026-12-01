@@ -125,6 +125,13 @@ globalThis.LoomCallQueue = {
         read();
       }
     });
+    root.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || panel.hidden) return;
+      event.preventDefault();
+      panel.hidden = true;
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.focus({preventScroll: true});
+    });
 
     function hide() {
       watching = false;

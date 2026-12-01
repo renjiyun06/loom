@@ -116,6 +116,18 @@ async function assertActivityScrollContained(page) {
     'Only the activity transcript should scroll: ' + JSON.stringify(layout));
 }
 
+async function assertCompactRail(page) {
+  const headers = await page.evaluate(() => {
+    const rail = document.getElementById('chatActivityRail');
+    const activity = document.getElementById('chatActivityToggle');
+    const queue = document.getElementById('queueToggle');
+    return {inside: rail.contains(queue) && rail.contains(activity), gap: queue.getBoundingClientRect().top - activity.getBoundingClientRect().bottom,
+      expanded: [activity, queue].map(node => node.getAttribute('aria-expanded'))};
+  });
+  assert.ok(headers.inside && Math.abs(headers.gap) <= 3, 'Place both compact headers together at the top: ' + JSON.stringify(headers));
+  assert.deepEqual(headers.expanded, ['false', 'false']);
+}
+
 async function assertUsage(page, expected) {
   const usage = await page.$$eval('#toolbarContext, #toolbarWeekly', nodes => nodes.map(node => node.innerText));
   assert.deepEqual(usage, expected);
@@ -670,6 +682,8 @@ try {
   await shell.waitForFunction(() => !document.querySelector('#newConversation').disabled);
   assert.equal(contextResets, 1);
   assert.equal(await shell.$eval('#messageInput', n => n.value), '普通草稿');
+  // The temporary reset confirmation changes history height independently of the rail.
+  await shell.waitForSelector('#toolbarNotice', {hidden: true});
   await shell.$eval('#messageScroll', node => {node.scrollTop = 350;});
   await shell.waitForSelector('#jumpButton:not([hidden])');
   const top = await shell.$eval('#messageScroll', node => node.scrollTop);
@@ -732,15 +746,63 @@ try {
   const queueCaptions = () => shell.$$eval('#queueHeadlines .queue-caption', nodes => nodes.map(n => n.textContent));
   const rowLabels = () => shell.$$eval('#queueCalls .queue-row-state', nodes => nodes.map(n => n.textContent));
   const waitQueueTitle = label => shell.waitForFunction(text =>
-    document.querySelector('#callQueue').getClientRects().length > 0 &&
+    document.querySelector('#queueToggle').getClientRects().length > 0 &&
     document.querySelector('#queueHeadlines').innerText.includes(text), {}, label);
-  const waitQueueHidden = () => shell.waitForFunction(() => document.querySelector('#callQueue').getClientRects().length === 0);
+  const waitQueueHidden = () => shell.waitForFunction(() => document.querySelector('#callQueue').hidden &&
+    document.querySelector('#queueToggle').getClientRects().length === 0);
+  const separator = '#chatRailSeparator';
+  const panelSizes = () => shell.evaluate(() =>
+    ['chatActivityPanel', 'queuePanel'].map(id => document.getElementById(id).getBoundingClientRect().height));
+  const splitValue = () => shell.$eval(separator, node => Number(node.getAttribute('aria-valuenow')));
   await waitQueueTitle('拟定邮件回复');
+  await assertCompactRail(shell);
   assert.deepEqual(await queueCaptions(), ['当前', '队首']);
   assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
   await shell.focus('#queueToggle');
   await shell.keyboard.press('Enter');
   await shell.waitForSelector('#queuePanel:not([hidden])');
+  assert.equal(await shell.$eval(chatPanel, node => node.hidden), true);
+  await shell.waitForSelector(separator, {hidden: true});
+  await shell.click('#chatActivityToggle');
+  await shell.waitForSelector(chatPanel + ' [data-seq="41"]');
+  await shell.waitForSelector(separator, {visible: true});
+  assert.equal(await shell.$eval(separator, node => node.getAttribute('role')), 'separator');
+  assert.equal(await splitValue(), 60);
+  const initialSizes = await panelSizes();
+  assert.ok(initialSizes[0] > initialSizes[1] && initialSizes[1] > 0);
+  await shell.focus(separator);
+  await shell.keyboard.press('ArrowUp');
+  assert.equal(await splitValue(), 55);
+  const afterKey = await panelSizes();
+  assert.ok(afterKey[0] < initialSizes[0] && afterKey[1] > initialSizes[1]);
+  await shell.keyboard.press('End');
+  assert.equal(await splitValue(), 85);
+  await shell.keyboard.press('Home');
+  assert.equal(await splitValue(), 15);
+  const handle = await shell.$(separator);
+  const box = await handle.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  await shell.mouse.move(x, y);
+  await shell.mouse.down();
+  await shell.mouse.move(x, y + 130, {steps: 6});
+  await shell.mouse.up();
+  const dragged = await splitValue();
+  assert.ok(dragged > 15 && dragged < 85, 'Dragging must change the ratio');
+  const splitSizes = await panelSizes();
+  await assertActivityScrollContained(shell);
+  await shell.click('#queueToggle');
+  await shell.waitForSelector(separator, {hidden: true});
+  const onlyActivity = await panelSizes();
+  assert.ok(onlyActivity[0] > splitSizes[0] && onlyActivity[1] === 0);
+  await shell.click('#queueToggle');
+  await shell.waitForSelector(separator, {visible: true});
+  assert.equal(await splitValue(), dragged);
+  assert.deepEqual(await panelSizes(), splitSizes);
+  await shell.click('#chatActivityToggle');
+  await shell.waitForSelector(separator, {hidden: true});
+  const onlyQueue = await panelSizes();
+  assert.ok(onlyQueue[0] === 0 && onlyQueue[1] > splitSizes[1]);
+  assert.deepEqual(await chatGeometry(), compactChat);
   assert.deepEqual(await queueRows(), ['a', 'b']);
   assert.ok(!(await shell.$eval('#callQueue', n => n.innerText)).includes(input.title));
   const mailSummary = '#queueCalls [data-id="b"] summary';
@@ -772,15 +834,19 @@ try {
   assert.deepEqual(await queueCaptions(), ['当前']);
   assert.deepEqual(await queueRows(), [c.id]);
   assert.equal(await shell.$eval('#queueCount', n => n.hidden), true);
-  await shell.click('#queueToggle');
-  const busyHistoryHeight = await shell.$eval('#messageScroll', n => n.clientHeight);
+  await shell.click('#chatActivityToggle');
+  await shell.waitForSelector(separator, {visible: true});
+  const chatBeforeIdle = await chatGeometry();
   queue = {...blankQueue, next: input, suspended: c, pendingInputs: [input]};
   await waitQueueHidden();
-  assert.ok(await shell.$eval('#messageScroll', n => n.clientHeight) > busyHistoryHeight,
-    'Finishing the last call should return the queue strip’s space to chat history');
+  await shell.waitForSelector(separator, {hidden: true});
+  assert.equal(await shell.$eval(chatPanel, node => node.hidden), false);
+  assert.deepEqual(await chatGeometry(), chatBeforeIdle, 'An idle queue should not resize desktop chat');
   queue = {...blankQueue, current: b};
   await waitQueueTitle(b.title);
   assert.equal(await shell.$eval('#queueToggle', n => n.disabled), false);
+  assert.equal(await shell.$eval('#queueToggle', n => n.getAttribute('aria-expanded')), 'false');
+  await shell.click('#chatActivityToggle');
 
   queue = null;
   await waitQueueHidden();
@@ -823,6 +889,7 @@ try {
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await waitQueueTitle(many[0].summary);
+    await assertCompactRail(shell);
     await shell.click('#queueToggle');
     assert.equal(await shell.$eval('#queuePanel', p => p.scrollHeight > p.clientHeight), true);
     assert.equal(await shell.$eval('#queueToggle', b => b.getBoundingClientRect().bottom <=
@@ -839,6 +906,17 @@ try {
       const before = await chatGeometry();
       await shell.click('#chatActivityToggle');
       await shell.waitForSelector(chatPanel + ' [data-seq="41"]', {visible: true});
+      const phoneHandle = await shell.waitForSelector(separator, {visible: true});
+      const handleBox = await phoneHandle.boundingBox();
+      const handleX = handleBox.x + handleBox.width / 2, handleY = handleBox.y + handleBox.height / 2;
+      const previousShare = await splitValue();
+      const touch = await shell.touchscreen.touchStart(handleX, handleY);
+      await touch.move(handleX, handleY - 50);
+      await touch.end();
+      assert.ok(await splitValue() < previousShare, 'The phone divider should respond to a touch drag');
+      const activityTop = await shell.$eval(transcript, node => node.scrollTop);
+      assert.ok(await shell.$eval('#queuePanel', panel => {panel.scrollTop = 60; return panel.scrollTop >= 59;}));
+      assert.equal(await shell.$eval(transcript, node => node.scrollTop), activityTop, 'The two panes scroll independently');
       await assertActivityScrollContained(shell);
       assert.ok(await shell.$eval(chatPanel, panel => {
         const box = panel.getBoundingClientRect();

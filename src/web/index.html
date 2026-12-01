@@ -63,13 +63,25 @@
         <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
           <img class="app-logo" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
         </header>
-        <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动" hidden>
+        <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动与调用队列" hidden>
           <button class="chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="false" aria-controls="chatActivityPanel">
             <span class="activity-icon" id="chatActivityIcon" aria-hidden="true"></span>
             <span class="chat-activity-summary" id="chatActivitySummary">正在读取活动…</span>
             <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
           </button>
           <div class="chat-activity-panel" id="chatActivityPanel" hidden></div>
+          <div class="chat-rail-separator" id="chatRailSeparator" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="调整活动与队列高度" aria-controls="chatActivityPanel queuePanel" aria-valuemin="15" aria-valuemax="85" aria-valuenow="60" hidden></div>
+          <section class="call-queue" id="callQueue" aria-label="主会话调用队列" hidden>
+            <button type="button" class="queue-toggle" id="queueToggle" aria-expanded="false" aria-controls="queuePanel">
+              <span class="sr-only">调用队列 </span>
+              <span class="queue-headlines" id="queueHeadlines"></span>
+              <span class="queue-count" id="queueCount" hidden></span>
+              <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+            </button>
+            <div class="queue-panel" id="queuePanel" tabindex="0" role="region" aria-label="队列详情" hidden>
+              <ol class="queue-list" id="queueCalls" aria-label="调用顺序"></ol>
+            </div>
+          </section>
         </aside>
         <div class="message-scroll" id="messageScroll" tabindex="-1" aria-label="聊天记录">
           <div class="history">
@@ -86,17 +98,6 @@
             <button class="quiet jump" type="button" id="jumpButton" hidden>回到最新消息 ↓</button>
             <p class="error composer-error" id="composerError" role="alert" hidden></p>
             <p class="composer-notice" id="toolbarNotice" role="status" hidden></p>
-            <section class="call-queue" id="callQueue" aria-label="主会话调用队列" hidden>
-              <button type="button" class="queue-toggle" id="queueToggle" aria-expanded="false" aria-controls="queuePanel">
-                <span class="sr-only">调用队列 </span>
-                <span class="queue-headlines" id="queueHeadlines"></span>
-                <span class="queue-count" id="queueCount" hidden></span>
-                <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
-              </button>
-              <div class="queue-panel" id="queuePanel" hidden>
-                <ol class="queue-list" id="queueCalls" aria-label="调用顺序"></ol>
-              </div>
-            </section>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">
               <ul class="attachment-list draft-files" id="draftFiles" aria-label="待发送的附件" hidden></ul>
               <textarea id="messageInput" name="text" rows="2" aria-label="输入消息"></textarea>

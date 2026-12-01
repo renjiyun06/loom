@@ -165,8 +165,7 @@ conversation compile: 'assertPrioritiesHandledFor: invocation
  id ifNil: [ ^ self ].
  (mutex critical: [ currentId = id and: [
   priorityMessageId notNil or: [ (self readyPriorityFor: id) notNil ] ] ]) ifTrue: [
-  self error: ''有独立插队消息正在等待。请先执行 LoomConversation takePriorityFor: '', id printString,
-   ''，按子请求编号交回其独立回复，直到返回 nil，再交回原消息。'' ]'.
+  self error: ''有独立插队消息正在等待。请先执行 loomRun takePriority 并交回子请求结果，再继续原消息。'' ]'.
 conversation compile: 'pendingInputs ^ self storage: ''pending'''.
 conversation compile: 'readyPriorityFor: parentId
  ^ self readyInputFrom: (self storage: ''pending-priorities'' options: (Dictionary new at: ''parentId'' put: parentId; yourself))'.
@@ -191,6 +190,13 @@ conversation compile: 'notifyPendingPriority
     [ host steerPriority: (candidate at: ''id'') for: self message: parentId client: client clientKey ]
      on: Error do: [ :error | "The durable request is also checked before returning A." self traceCr: error messageText ] ] ]
  ] fork'.
+conversation compile: 'takePriorityDuring: run
+ | invocation parentId |
+ run client = client clientKey ifFalse: [ ^ nil ].
+ invocation := LoomPendingInvocations at: run callId ifAbsent: [ ^ nil ].
+ parentId := self messageIdForInvocation: invocation.
+ (parentId notNil and: [ parentId = self currentMessageId ]) ifFalse: [ ^ nil ].
+ ^ self takePriorityFor: parentId'.
 conversation compile: 'takePriorityFor: parentId
  "Run the next ready independent chat message as a nested object call in its
  parent turn. Its subrequest carries its own caller, arguments and return path."

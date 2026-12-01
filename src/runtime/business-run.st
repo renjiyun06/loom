@@ -124,6 +124,13 @@ run compile: 'parent ^ parent'.
 run compile: 'questionOrigin
  ^ lock critical: [ pending origin ]'.
 run compile: 'result ^ scope result'.
+run compile: 'pendingRequestId
+ "Only the innermost delivered question can be read and answered by this evaluation."
+ ^ enclosing ifNotNil: [ enclosing deliveredRequestId ]'.
+run compile: 'deliveredRequestId
+ ^ lock critical: [
+  (delivered == true and: [ pending notNil and: [ cancelled ~= true ] ])
+   ifTrue: [ pending id ] ifFalse: [ nil ] ]'.
 run compile: 'request: requestId
  enclosing ifNil: [ self error: ''No pending subrequest in this turn'' ].
  ^ (enclosing questionWithId: requestId) invocation'.

@@ -404,6 +404,7 @@ transport compile: 'saveObject: object from: invocation during: current
     error pass ].
    (self turnProgressLockDuring: current) critical: [
     self noteTurnProgress: ''业务结果已保存，等待轮次结束'' at: Time millisecondClockValue during: current.
+    invocation expectsTextAnswer ifTrue: [ current at: ''textAnswer'' put: object ].
     current at: ''objectSaved'' put: true ] ].
   true ]'.
 transport compile: 'threadOptions: workspace
@@ -499,7 +500,7 @@ transport compile: 'cancellationReceiptDuring: current
  ^ (self receiptFrom: current) addAll: (registry cancelledReceiptFor: (current at: ''requestId'')); yourself'.
 transport compile: 'finishSilentTurn: current
  | receipt |
- receipt := (self receiptFrom: current) at: ''ok'' put: true; at: ''text'' put: '''';
+ receipt := (self receiptFrom: current) at: ''ok'' put: true; at: ''text'' put: (current at: ''textAnswer'' ifAbsent: [ '''' ]);
   at: ''partialFailure'' put: true; at: ''releasedAfterSilence'' put: true;
   at: ''error'' put: ''Codex 轮次静默，已保存的业务结果提前交回''; yourself.
  current at: ''interruptWriteError'' ifPresent: [ :reason |
@@ -541,7 +542,7 @@ finals := rows select: [ :item | (item at: ''phase'' ifAbsent: [ nil ]) = ''fina
 text := String lf join: ((finals ifEmpty: [ rows ]) collect: [ :item | item at: ''text'' ifAbsent: [ '''' ] ] thenSelect: #isNotEmpty).
 (objectCall not and: [ text isEmpty ]) ifTrue: [
  ^ receipt at: ''ok'' put: false; at: ''error'' put: ''Completed Codex turn did not contain an assistant answer''; yourself ].
-^ receipt at: ''ok'' put: true; at: ''text'' put: text; yourself'.
+^ receipt at: ''ok'' put: true; at: ''text'' put: (current at: ''textAnswer'' ifAbsent: [ text ]); yourself'.
 transport compile: 'recoveryReceipt: receipt handoff: handoff
  handoff ifTrue: [ receipt at: ''replaceCodexSession'' put: true ].
  ^ receipt at: ''ok'' put: false; at: ''needsRecovery'' put: true; yourself'.
@@ -569,14 +570,13 @@ transport compile: 'notifyPriorityForQueue: queue
  | current |
  current := self activeForClient: queue client clientKey.
  current ifNil: [ ^ false ].
- ^ (self objectReturnLockDuring: current) critical: [ | next notices prompt |
+ ^ (self objectReturnLockDuring: current) critical: [ | next notices |
   (self canTakePriorityDuring: current) ifFalse: [ ^ false ].
   next := queue nextNestablePriorityForRequest: (current at: ''requestId'') onThread: (current at: ''threadId'').
   next ifNil: [ ^ false ].
   notices := current at: ''queuePrioritySteers'' ifAbsentPut: [ Set new ].
   (notices includes: next queueId) ifTrue: [ ^ true ].
-  prompt := ''有独立调用等待插队。先完成手上的子请求，然后用 runtime_eval 执行 loomRun takePriority。收到 subrequest 时，用 loomRun request: requestId 读取原调用、调用方和实参。按调用约定用 loomRun answer: requestId with: result 交回对象。ask: 的第一个参数是提问，交回 String 答复。处理失败时用 loomRun fail: requestId reason: errorText。逐次执行 loomRun takePriority 直到返回 nil，再继续原调用。''.
-  (self steerText: prompt during: current) ifFalse: [ ^ false ].
+  (self steerText: LMInvocation wakeText during: current) ifFalse: [ ^ false ].
   notices add: next queueId. true ]'.
 transport compile: 'steerPriority: childId for: conversation message: parentId client: key
  | current |
@@ -586,7 +586,7 @@ transport compile: 'steerPriority: childId for: conversation message: parentId c
  "Use the same admission boundary as the original message return. The caller has
  released the conversation mutex before taking this lock or waiting on the RPC."
  ^ (self objectReturnLockDuring: current) critical: [
-  | invocation attempts prompt |
+  | invocation attempts |
   ((self canHandoffDuring: current) and: [ (current at: ''objectSaved'' ifAbsent: [ false ]) not
    and: [ (current includesKey: ''completed'') not ] ]) ifFalse: [ ^ false ].
   invocation := LMInvocation pendingAt: (current at: ''requestId'').
@@ -597,9 +597,7 @@ transport compile: 'steerPriority: childId for: conversation message: parentId c
   "A timed-out RPC can still have arrived. Each child gets one notification per
    Codex turn, and the conversation store retains the independent message."
   attempts at: childId put: false.
-  prompt := ''有独立优先消息等待本轮办理。若已在办理一条优先消息，先完成它。用 runtime_eval 执行 LoomConversation takePriorityFor: '',
-   parentId printString, ''，按原发送顺序逐条办理。收到 subrequest 后用 loomRun request: requestId 读取它自己的消息、调用方和实参。如果消息名是 correctAndReplyTo:usingContext:publishCorrection:，用它的第三个参数立即发布纠正稿。按调用约定用 loomRun answer: requestId with: replyDictionary 交回该消息的独立答复，接续返回的子请求直至 completed。继续取优先消息，直到返回 nil，再继续原消息，最后用 loomReturn value: 交回原消息的答复。''.
-  (self steerText: prompt during: current) ifFalse: [ self error: ''未能确认优先请求送达原轮次。'' ].
+  (self steerText: LMInvocation wakeText during: current) ifFalse: [ self error: ''未能确认优先请求送达原轮次。'' ].
   attempts at: childId put: true.
   true ]'.
 transport compile: 'steerText: prompt during: current
@@ -632,12 +630,10 @@ transport compile: 'cancelInvocation: queueId request: id client: key
  self sendInterruptWithoutWaitingDuring: current.
  scope ifNotNil: [ [ scope close ] fork ]'.
 transport compile: 'notifyCancellationOf: invocation request: id client: key
- | current prompt |
+ | current |
  current := self activeForClient: key.
  (current notNil and: [ (current at: ''requestId'') = id and: [ self canTakePriorityDuring: current ] ]) ifFalse: [ ^ false ].
- prompt := ''用户已取消子调用 '', invocation message selector asString, ''，子请求编号 '', invocation subrequestId,
-  ''。停止办理这一项。它的等待方已收到取消，请接续尚在等待的工作。''.
- ^ self steerText: prompt during: current'.
+ ^ self steerText: LMInvocation wakeText during: current'.
 transport compile: 'requestHandoffFor: key request: requestId
  | current |
  current := self activeForClient: key.

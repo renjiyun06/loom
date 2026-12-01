@@ -213,6 +213,25 @@ async function verifyGenericCallQueue() {
     'retained-invocation-preserves-failure'), 'fixture child failure');
   assert.deepEqual(await textParent(), {ok: true, value: 'resumed text result'});
   assert.deepEqual(await queue(), {current: null, waiting: []});
+  const invalid = await submitModel(`{ ''. 7 } collect: [ :prompt |
+    [ LoomCodex ask: prompt ] on: Error do: [ :error | error messageText ] ]`, 'invalid-text-questions');
+  assert.deepEqual(await invalid(), {ok: true, value: Array(2).fill('Prompt must be a nonempty string')});
+  const recovered = await submitModel(`| answer | answer := LoomCodex ask: 'fixture recover text answer'.
+    { answer. LoomCodex lastResponse at: 'id'. LoomCodex lastResponse at: 'text' }`, 'recover-text-question');
+  const {ok, value} = await recovered();
+  assert.equal(ok, true);
+  const [answer, recoveryId, clientText] = value;
+  assert.equal(answer, 'recovered text answer');
+  assert.equal(clientText, answer);
+  const retry = read(path.join(ipc, 'codex-requests', recoveryId + '.json'));
+  const firstRequest = read(path.join(ipc, 'codex-requests', retry.originalRequestId + '.json'));
+  for (const request of [firstRequest, retry]) {
+    assert.equal(request.prompt, 'Loom 调用了你。');
+    assert.equal(request.objectInvocation, true);
+    assert.equal(request.queueId, firstRequest.queueId);
+  }
+  assert.equal(firstRequest.activityDescription.selector, 'ask:');
+  assert.equal(read(path.join(ipc, 'codex-responses', recoveryId + '.json')).text, answer);
 }
 
 async function verifyCancellation() {

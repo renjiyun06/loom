@@ -50,6 +50,9 @@ LMCodexClient compile: 'takePriority
  (run notNil and: [ run client = self clientKey ])
   ifFalse: [ self error: ''只能在接收调用的会话中办理插队。'' ].
  run enclosing ifNotNil: [ self error: ''请先交回当前子请求的结果。'' ].
+ Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
+  (conversation respondsTo: #takePriorityDuring:) ifTrue: [
+   (conversation takePriorityDuring: run) ifNotNil: [ :handled | ^ handled ] ] ].
  host := Smalltalk globals at: #LoomNativeCodexHost.
  queue := self callQueue.
  invocation := host claimFromQueue: queue forRun: run.

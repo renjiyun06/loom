@@ -33,12 +33,16 @@ clientClass compile: 'configure: settings
   [ self performRequest: (STONJSON toString: settings) action: ''configure'' ]
    ensure: [ lastResponse := previous. activeRequestId := nil ] ]'.
 clientClass compile: 'ask: prompt
+ "Read the question in loomMessage arguments first and use loomReturn to return a String."
+ | message original |
+ message := Message selector: #ask: arguments: { prompt }.
  LMBusinessProcess value ifNotNil: [ :run |
   (run ancestorFor: self clientKey) ifNotNil: [ :destination |
-   ^ run ask: (Message selector: #ask: arguments: { prompt }) caller: thisContext sender through: destination ] ].
+   ^ run ask: message caller: thisContext sender through: destination ] ].
  self assertIndependentProcess.
- ^ self scheduleMessage: (Message selector: #ask: arguments: { prompt }) caller: thisContext sender kind: #ask during: [
-  [ self performRequest: prompt action: ''ask'' ] ensure: [ activeRequestId := nil ] ]'.
+ (prompt isString and: [ prompt isNotEmpty ]) ifFalse: [ self error: ''Prompt must be a nonempty string'' ].
+ original := LMInvocation new message: message caller: thisContext sender; yourself.
+ ^ self schedule: original kind: #ask requiredThread: nil during: [ self runModelInvocation: original ]'.
 clientClass compile: 'requireThread: expected during: operation
  LMBusinessProcess value ifNotNil: [ :run |
   (run ancestorFor: self clientKey) ifNotNil: [ :destination |
@@ -48,6 +52,11 @@ clientClass compile: 'requireThread: expected during: operation
   message: (Message selector: #requireThread:during: arguments: {expected. operation}) caller: thisContext sender; yourself)
   kind: #control requiredThread: expected during: [ self withRequiredThread: expected during: operation ]'.
 clientClass compile: 'performRequest: prompt action: action
+ "A restored ask: frame can enter here with the queued live invocation."
+ action = ''ask'' ifTrue: [ self callQueue activeInvocation ifNotNil: [ :original |
+  original message selector = #ask: ifTrue: [
+   (prompt isString and: [ prompt isNotEmpty ]) ifFalse: [ self error: ''Prompt must be a nonempty string'' ].
+   ^ self runModelInvocation: original ] ] ].
  ^ self performRequest: prompt action: action invocation: nil'.
 clientClass compile: 'performRequest: prompt action: action invocation: invocation
  | receipt |

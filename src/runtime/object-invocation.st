@@ -12,6 +12,7 @@ invocation := (Object << #LMInvocation
   prioritized nestedResult nestedFailure nestedReceipt priorityRun cancelSubrequest subrequestId);
  package: 'Loom-Codex') install.
 Smalltalk globals at: #LoomPendingInvocations ifAbsentPut: [ Dictionary new ].
+invocation class compile: 'wakeText ^ ''Loom 调用了你。'''.
 invocation class compile: 'pendingAt: id
  ^ LoomPendingInvocations at: id ifAbsent: [ self error: ''This Loom object invocation is no longer active'' ]'.
 invocation compile: 'message: aMessage caller: aContext
@@ -19,6 +20,10 @@ invocation compile: 'message: aMessage caller: aContext
  caller := aContext.
  submitted := false'.
 invocation compile: 'message ^ message'.
+invocation compile: 'expectsTextAnswer
+ ^ message notNil and: [ message selector = #ask: or: [
+  (#(recover:after: continue:after:) includes: message selector) and: [
+   (message arguments first isKindOf: LMInvocation) and: [ message arguments first message selector = #ask: ] ] ] ]'.
 invocation compile: 'caller ^ caller'.
 invocation compile: 'subrequestId ^ subrequestId'.
 invocation compile: 'subrequestId: anId subrequestId := anId'.
@@ -47,6 +52,7 @@ invocation compile: 'evaluate: toolCode sessionId: sessionId returning: returnBl
 invocation compile: 'return: anObject
  self checkCancellation.
  requestId ifNil: [ self error: ''This Loom object invocation is no longer active'' ].
+ (self expectsTextAnswer and: [ anObject isString not ]) ifTrue: [ self error: ''ask: 的答复必须是 String。'' ].
  submitted ifTrue: [
   result == anObject ifFalse: [ self error: ''This invocation already has a different return object'' ].
   ^ true ].
@@ -98,7 +104,7 @@ LMCodexClient compile: 'runModelInvocation: original
 LMCodexClient compile: 'objectAttempt: invocation for: original
  | receipt |
  [
-  receipt := self requestReceipt: ''Loom 调用了你。'' action: ''ask'' invocation: invocation.
+  receipt := self requestReceipt: LMInvocation wakeText action: ''ask'' invocation: invocation.
   original recordAttempt: receipt.
   ^ { receipt. invocation }
  ] ensure: [ invocation detach. activeRequestId := nil ]'.

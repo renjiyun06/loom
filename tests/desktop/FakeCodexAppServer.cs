@@ -5,8 +5,9 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 
 public static class FakeCodexAppServer {
+    const string LoomWake = "Loom \u8c03\u7528\u4e86\u4f60\u3002";
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
-    static string threadId, turnId, lateFailureTurn, dispatchParentTurn, dispatchTextTurn, cancelChatTurn;
+    static string threadId, turnId, lateFailureTurn, dispatchParentTurn, dispatchTextTurn, cancelChatTurn, cancelChildId;
     static bool waitForHandoffRelease;
     static bool drainingPriority, priorityWakePending, checkedParentGuard, answeredLastChild;
     static volatile bool waitForSilenceRelease;
@@ -17,6 +18,22 @@ public static class FakeCodexAppServer {
         toolOwners.Add(id,Tuple.Create(threadId,turnId));
         Send(new {id,method="item/tool/call",@params=new {threadId,turnId,callId=id,
             tool="runtime_eval",arguments=new {code=source}}});
+    }
+    static string InvocationCode(Dictionary<string,object> turn) {
+        var settings = Json.Serialize(new {threadId,model=turn["model"],effort=turn["effort"],serviceTier=turn["serviceTier"]});
+        return @"loomMessage selector = #ask: ifTrue: [ | prompt |
+          prompt := loomMessage arguments first.
+          (prompt isString and: [loomCaller notNil]) ifFalse: [self error: 'expected a live text question and caller'].
+          prompt caseOf: {
+            [ 'fixture generic text parent' ] -> [ 'hold-for-text-dispatch' ].
+            [ 'mock-active' ] -> [ 'hold-for-text-interrupt' ].
+            [ 'fixture recover text answer' ] -> [
+              [ loomReturn value: 7. self error: 'accepted a nontext answer' ]
+                on: Error do: [ :e | (e messageText includesSubstring: 'String') ifFalse: [e pass] ].
+              'fail-before-return' ].
+            [ 'fixture-turn-settings' ] -> [ loomReturn value: '" + settings.Replace("'", "''") + @"'. true ]
+          } otherwise: [ loomReturn value: (prompt, ' " + "\u56de\u6267" + @"'). true ]
+        ] ifFalse: [ " + ObjectInvocationCode + " ]";
     }
     static readonly string ObjectInvocationCode = @"
 | selector input prompt action staged gate deadline result attempts previous original entries tool context activities |
@@ -86,15 +103,21 @@ input := loomMessage arguments first.
          ifFalse: [ self error: 'missing handoff receipt' ].
         loomReturn value: original arguments first ]
        ifFalse: [
-        original selector = #fixtureRecovery: ifFalse: [ self error: 'wrong original selector' ].
-        attempts size = 1
+        original selector = #ask: ifTrue: [
+          (original arguments first = 'fixture recover text answer' and: [ (previous at: 'turnStatus') = 'failed' ])
+            ifFalse: [ self error: 'lost original text question or failed receipt' ].
+          [ loomReturn value: 7. self error: 'accepted a nontext recovery answer' ]
+            on: Error do: [ :e | (e messageText includesSubstring: 'String') ifFalse: [e pass] ].
+          loomReturn value: 'recovered text answer' ] ifFalse: [
+         original selector = #fixtureRecovery: ifFalse: [ self error: 'wrong original selector' ].
+         attempts size = 1
          ifTrue: [
           (previous at: 'turnStatus') = 'failed' ifFalse: [ self error: 'missing failure receipt' ].
           'complete-without-return' ]
          ifFalse: [
           (attempts size = 2 and: [ (previous at: 'turnStatus') = 'completed' ])
            ifFalse: [ self error: 'wrong recovery attempt count' ].
-          loomReturn value: original arguments first ] ] ] }
+          loomReturn value: original arguments first ] ] ] ] }
 ] ifFalse: [
 selector = #closeBrowserUsedFor: ifTrue: [
     staged := LoomConversation storage: 'staged-browser-reply' options:
@@ -192,10 +215,10 @@ selector = #closeBrowserUsedFor: ifTrue: [
         string guard = checkedParentGuard ? "" : @"
           [ loomReturn value: 'premature parent reply'.
             self error: 'parent reply accepted while a priority message is waiting' ]
-            on: Error do: [ :error | (error messageText includesSubstring: 'takePriorityFor:') ifFalse: [ error pass ] ].";
+            on: Error do: [ :error | (error messageText includesSubstring: 'loomRun takePriority') ifFalse: [ error pass ] ].";
         checkedParentGuard=true;
         Tool("priority-take-"+(++toolSerial), PriorityGate + @" value: 'priority-claim-release'.
-          " + guard + " LoomConversation takePriorityFor: (loomMessage arguments first at: 'id')");
+          " + guard + " loomRun takePriority");
     }
     static void AnswerPriority(string requestId) {
         Tool("priority-answer-"+(++toolSerial), @"| request input prompt receipt |
@@ -223,12 +246,8 @@ selector = #closeBrowserUsedFor: ifTrue: [
         var value = (Dictionary<string,object>)Json.DeserializeObject((string)output["text"]);
         if (toolId.StartsWith("cancel-chat-claim-")) {
             if (!Equals(value["kind"],"subrequest")) throw new InvalidOperationException(Json.Serialize(value));
-            string child = Guid.Parse((string)value["requestId"]).ToString();
-            File.WriteAllText("fixture-cancel-chat-child", child);
-            AfterRelease("release-cancel-chat-parent", () => Tool("cancel-chat-parent-"+(++toolSerial),
-                "[ loomRun request: '" + child + "'. self error: 'stale child still belongs to parent' ] " +
-                "on: Error do: [:e | e messageText = 'stale child still belongs to parent' ifTrue: [e pass]]. " +
-                "loomReturn value: 'parent resumed after cancellation'. true"));
+            cancelChildId = Guid.Parse((string)value["requestId"]).ToString();
+            File.WriteAllText("fixture-cancel-chat-child", cancelChildId);
             return;
         }
         if (toolId.StartsWith("text-claim-")) {
@@ -243,7 +262,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
         }
         if (toolId.StartsWith("text-reject-")) {
             if (!Equals(value["kind"],"completed")) throw new InvalidOperationException(Json.Serialize(value));
-            Finish("resumed text result","completed");
+            Tool("finish-text-parent-"+(++toolSerial), "loomReturn value: 'resumed text result'. true");
             return;
         }
         if (toolId.StartsWith("dispatch-claim-")) {
@@ -327,11 +346,18 @@ selector = #closeBrowserUsedFor: ifTrue: [
                 break;
             case "hold-for-cancel":
                 cancelChatTurn=turnId;
+                cancelChildId=null;
                 File.WriteAllText("fixture-cancel-chat-parent",turnId);
                 break;
             case "hold-for-dispatch":
                 dispatchParentTurn=turnId;
                 File.WriteAllText("fixture-dispatch-parent-ready",turnId);
+                break;
+            case "hold-for-text-dispatch":
+                dispatchTextTurn=turnId;
+                File.WriteAllText("fixture-dispatch-text-ready",turnId);
+                break;
+            case "hold-for-text-interrupt":
                 break;
             case "hold-for-handoff":
                 waitForHandoffRelease=true;
@@ -407,38 +433,35 @@ selector = #closeBrowserUsedFor: ifTrue: [
                     var text=(string)input["text"];
                     Event("item/started",new {threadId,turnId,item=new {id="progress-"+turnId,type="agentMessage",phase="commentary",text="Starting"}});
                     Event("item/agentMessage/delta",new {threadId,turnId,itemId="progress-"+turnId,delta=" offline"});
-                    if(text=="mock-active") break;
-                    if(text=="fixture generic text parent") {
-                        dispatchTextTurn=turnId;
-                        File.WriteAllText("fixture-dispatch-text-ready",turnId);
-                        break;
-                    }
-                    if (text=="fixture-turn-settings") {
-                        Finish(Json.Serialize(new {threadId,model=args["model"],effort=args["effort"],
-                            serviceTier=args["serviceTier"]}),"completed");
-                    } else if(text=="Loom \u8c03\u7528\u4e86\u4f60\u3002") {
+                    if(text==LoomWake) {
                         Event("item/started",new {threadId,turnId,item=new {id="draft-"+turnId,type="agentMessage",phase="final_answer",text="Unpublished draft"}});
-                        Tool("tool-"+turnId,ObjectInvocationCode);
+                        Tool("tool-"+turnId,InvocationCode(args));
                     } else Finish(text+" \u56de\u6267","completed");
                     break;
                 case "turn/steer":
                     var steerInput=(Dictionary<string,object>)((System.Collections.IList)args["input"])[0];
-                    if (cancelChatTurn==turnId && Equals(args["expectedTurnId"],turnId)) {
+                    bool priorityWake = Equals(steerInput["type"],"text") && Equals(steerInput["text"],LoomWake);
+                    if (cancelChatTurn==turnId && Equals(args["threadId"],threadId)
+                        && Equals(args["expectedTurnId"],turnId) && priorityWake) {
                         Reply(id,new {turnId});
-                        if (((string)steerInput["text"]).Contains("takePriorityFor:"))
-                            Tool("cancel-chat-claim-"+(++toolSerial), "LoomConversation takePriorityFor: (loomMessage arguments first at: 'id')");
+                        if (cancelChildId==null)
+                            Tool("cancel-chat-claim-"+(++toolSerial), "loomRun takePriority");
+                        else AfterRelease("release-cancel-chat-parent", () => Tool("cancel-chat-parent-"+(++toolSerial),
+                            "loomRun pendingRequestId ifNotNil: [self error: 'cancelled child is still pending']. " +
+                            "[ loomRun request: '" + cancelChildId + "'. self error: 'stale child still belongs to parent' ] " +
+                            "on: Error do: [:e | e messageText = 'stale child still belongs to parent' ifTrue: [e pass]]. " +
+                            "loomReturn value: 'parent resumed after cancellation'. true"));
                         break;
                     }
                     if ((dispatchParentTurn==turnId || dispatchTextTurn==turnId) && Equals(args["threadId"],threadId)
-                        && Equals(args["expectedTurnId"],turnId) && ((string)steerInput["text"]).Contains("loomRun takePriority")) {
+                        && Equals(args["expectedTurnId"],turnId) && priorityWake) {
                         Reply(id,new {turnId});
                         if (dispatchTextTurn==turnId) Tool("text-claim-"+(++toolSerial), "loomRun takePriority");
                         else Tool("dispatch-claim-"+(++toolSerial), PriorityGate + " value: 'dispatch-claim-release'. loomRun takePriority");
                         break;
                     }
                     if (!File.Exists("fixture-priority-parent-ready") || !Equals(args["threadId"],threadId)
-                        || !Equals(args["expectedTurnId"],turnId) || !Equals(steerInput["type"],"text")
-                        || !((string)steerInput["text"]).Contains("takePriorityFor:")) {
+                        || !Equals(args["expectedTurnId"],turnId) || !priorityWake) {
                         Send(new {id,error=new {code=-32600,message="Wrong conversation turn"}}); break;
                     }
                     Reply(id,new {turnId});

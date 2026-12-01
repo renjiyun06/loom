@@ -73,13 +73,19 @@ request := scope evaluate: [ :run |
   on: LMInvocationCancelled do: [ :error | observed := error queueId ].
  run ask: (Message selector: #ask: arguments: { 'second' }) caller: thisContext through: run ].
 child := queue current.
+verify value: ((scope evaluate: [ :run | run pendingRequestId ]) at: 'value') = (request at: 'requestId')
+ value: 'Wake can discover the delivered request before withdrawal'.
 verify value: child cancel value: 'Managed invocation can be cancelled after a question has been delivered'.
 followUp := scope evaluate: [ :run | run answer: (request at: 'requestId') with: 'late' ].
 verify value: ((followUp at: 'kind') = 'subrequest' and: [ (followUp at: 'requestId') ~= (request at: 'requestId') ])
  value: 'Continued caller can ask a new question without a stale answer consuming it'.
+verify value: ((scope evaluate: [ :run | run pendingRequestId ]) at: 'value') = (followUp at: 'requestId')
+ value: 'Wake discovers the replacement request after withdrawal'.
 verify value: observed = child queueId value: 'Managed caller caught the typed cancellation at the call site'.
 late := scope evaluate: [ :run | run answer: (followUp at: 'requestId') with: 'new answer' ].
 verify value: (late at: 'value') = 'new answer' value: 'New question answer reaches its caller'.
+verify value: ((scope evaluate: [ :run | run pendingRequestId ]) at: 'value') isNil
+ value: 'No pending request remains after the replacement is answered'.
 verify value: queue invocations isEmpty value: 'No invocation is left stranded'.
 parent := newCall value: 'failing operation'.
 late := [ queue submit: parent during: [ self error: 'ordinary failure' ] ] on: Error do: [ :error | error ].

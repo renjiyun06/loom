@@ -1399,18 +1399,43 @@ try {
   await shell.evaluate(() => activityFeed.ready());
   await shell.waitForSelector(footer + ' [data-seq="276"]');
   assert.deepEqual(await logSeqs(footer), range(250, 276));
-  await push(turnItem(277, {kind: 'message', title: '最终回复', phase: 'final_answer', text: finalText, turnStatus: 'completed'}));
+  // Late tools retain their original order while this turn is still running.
+  await push(turnItem(277, {title: '查看图片', beforeSeq: 251, snapshotOrder: 4}),
+    turnItem(278, {title: '子代理活动', beforeSeq: 251, snapshotOrder: 3}));
+  await shell.waitForSelector(footer + ' [data-seq="278"]');
+  assert.deepEqual(await logSeqs(footer), [250, 278, 277, ...range(251, 276)]);
+  const finalItem = turnItem(279, {kind: 'message', title: '最终回复', phase: 'final_answer', text: finalText, turnStatus: 'completed'});
+  await push(finalItem);
   await shell.waitForSelector(reply + '[data-phase="final_answer"]', {visible: true});
   assert.equal((await shell.$eval(reply + '[data-phase="final_answer"]', node => node.textContent)).trim(), finalText);
   assert.equal(await shell.$(turn + ' img[data-unsafe-test]'), null);
-  await shell.waitForSelector(footer + ' summary', {hidden: true});
-  assert.deepEqual(await logSeqs(turn), range(250, 276), 'Completed turns should retain their tool history');
-  // The final snapshot supplies a tool that preceded 251, after later rows already have durable IDs.
-  await push(turnItem(278, {kind: 'tool', title: '查看图片', turnStatus: 'completed', beforeSeq: 251, snapshotOrder: 4}),
-    turnItem(279, {kind: 'tool', title: '子代理活动', turnStatus: 'completed', beforeSeq: 251, snapshotOrder: 3}));
-  await shell.waitForSelector(turn + ' [data-seq="279"]');
-  assert.deepEqual(await logSeqs(turn), [250, 279, 278, ...range(251, 276)]);
+  async function assertTurnEnded(selector, status) {
+    await shell.waitForSelector(selector + '[data-status="' + status + '"]');
+    await shell.waitForSelector(footer, {hidden: true});
+    assert.equal(await shell.$$eval(selector + ' .chat-turn-history', nodes => nodes.some(node => node.checkVisibility())), false);
+    assert.doesNotMatch(await shell.$eval(selector, node => node.innerText), /\d+\s*条活动记录/);
+  }
+  await assertTurnEnded(turn, 'completed');
+  assert.equal((await shell.$eval(reply + '[data-phase="commentary"]', node => node.textContent)).trim(), commentary);
   assert.equal(await shell.$$eval(call, nodes => nodes.length), 1, 'A contextual request and its turn prompt must render only once');
+  // A refreshed page must render stored terminal turns without bringing back the count.
+  turnPage.turns[0].status = 'completed';
+  turnPage.items = [...turnPage.items.slice(1), finalItem].map(item => ({...item, turnStatus: 'completed'}));
+  turnPage.cursor = '279-279';
+  expectedReads.push(initialRead);
+  await shell.reload();
+  await assertTurnEnded(turn, 'completed');
+  await shell.waitForSelector(reply + '[data-phase="final_answer"]', {visible: true});
+  for (const [seq, status] of [[300, 'failed'], [310, 'interrupted']]) {
+    const id = 'request-' + seq;
+    const selector = '.chat-turn[data-turn-id="' + id + '"]';
+    const progress = turnItem(seq + 1, {turnId: id, title: 'runtime_eval'});
+    await push(turnItem(seq, {turnId: id, kind: 'request', text: prompt}), progress);
+    await shell.waitForSelector(footer + ' summary', {visible: true});
+    await push({...progress, revision: seq + 2, turnStatus: status, status});
+    await assertTurnEnded(selector, status);
+    assert.equal(await shell.$eval(selector + ' [data-seq="' + seq + '"]', node => node.innerText), prompt);
+  }
   signedIn = false;
   await shell.goto(origin);
   await shell.waitForSelector('#loginForm', {visible: true});

@@ -514,7 +514,7 @@ cls compile: 'text: markdown
   view := self blockView: (next at: index). views add: view. self addChild: view ].
  specs := next.
  ^ self'.
-cls := (BrVerticalPane << #LMConversationMessageView slots: #(#controller #descriptor #body #bodyHolder #stateLabel #actions #rawShown #userMetadataLabel #voiceButton #voiceDuration #voiceStatus #voiceDetails); package: 'Loom-Interface') install.
+cls := (BrVerticalPane << #LMConversationMessageView slots: #(#controller #descriptor #body #bodyHolder #stateLabel #actions #rawShown #userMetadataLabel #userStatusGroup #voiceButton #voiceDuration #voiceStatus #voiceDetails); package: 'Loom-Interface') install.
 (cls includesSelector: #thumbnailFor:) ifTrue: [ cls removeSelector: #thumbnailFor: ].
 cls compile: 'build
  | bubble content footer role |
@@ -532,18 +532,21 @@ cls compile: 'build
   content addChild: bubble.
   self addAttachmentsTo: content.
   self addChild: content.
-  footer := BrHorizontalPane new id: #loomMessageFooter; hMatchParent; vFitContent; alignCenterRight; yourself.
+  footer := BrHorizontalPane new id: #loomMessageFooter; hExact: 200; vFitContent; alignCenterLeft;
+   margin: (BlInsets top: 3); yourself.
+  userStatusGroup := BrHorizontalPane new hMatchParent; vFitContent; layout: (BlFlowLayout horizontal
+   verticalAlignment: BlElementAlignment vertical center; yourself); yourself.
   (descriptor includesKey: ''audio'') ifTrue: [
    voiceDetails := (LMChatStyle readOnly: '''' size: 12) id: #loomRecordingDetails; yourself.
-   self addChild: voiceDetails.
+   content addChild: voiceDetails.
    voiceStatus := (LMChatStyle label: '''' size: 12) id: #voiceMessageStatus; margin: (BlInsets right: 6); yourself.
    voiceStatus aptitude foreground: (Color gray: 0.44).
-   footer addChild: voiceStatus ].
-  footer addChild: (BrHorizontalPane new id: #loomMessageQueueStatus; hFitContent; vFitContent; alignCenterRight;
-   margin: (BlInsets right: 6); visibility: BlVisibility gone; yourself).
+   userStatusGroup addChild: voiceStatus ].
+  userStatusGroup addChild: (BrHorizontalPane new id: #loomMessageQueueStatus; hFitContent; vFitContent; alignCenterLeft;
+   visibility: BlVisibility gone; yourself).
   userMetadataLabel := LMChatStyle label: '''' size: 12.
-  footer addChild: userMetadataLabel.
-  self addChild: footer.
+  footer addChildren: { userStatusGroup. userMetadataLabel }.
+  content addChild: footer.
   ^ self ].
  stateLabel := (LMChatStyle label: '''' size: 12) hMatchParent; vExact: 19; yourself.
  self addChild: stateLabel.
@@ -677,7 +680,7 @@ cls compile: 'descriptor: value
     (descriptor includesKey: ''audio'') ~= (value includesKey: ''audio'') or: [
      (descriptor at: ''attachments'' ifAbsent: [ #() ]) ~= (value at: ''attachments'' ifAbsent: [ #() ]) ] ] ] ].
  role := value at: ''role''.
- (role = ''user'' and: [ userMetadataLabel isNil or: [ userMetadataLabel parent == self ] ]) ifTrue: [ rebuild := true ].
+ (role = ''user'' and: [ userStatusGroup isNil or: [ userMetadataLabel parent == self ] ]) ifTrue: [ rebuild := true ].
  rebuild ifTrue: [ rawShown := controller ifNil: [ false ] ifNotNil: [ controller messageSourceFor: (value at: ''id'') ]. self removeChildren. descriptor := value. self build ].
  descriptor := value.
  role = ''user''
@@ -735,14 +738,14 @@ cls compile: 'toggleSource
  body := self replyBody.
  bodyHolder addChild: body'.
 cls compile: 'updateGeometry
- | inset padding ideal limit target bubble viewport |
+ | inset padding ideal limit target bubble viewport contentWidth |
  (descriptor isNil or: [ self width <= 100 ]) ifTrue: [ ^ self ].
  viewport := controller ifNil: [ self width ] ifNotNil: [ controller viewportWidth ifNil: [ self width ] ].
  inset := LMChatStyle readingInsetFor: self width viewport: viewport padding: 18 medium: 16 narrow: 12.
  padding := BlInsets top: ((descriptor at: ''role'') = ''user'' ifTrue: [ 13 ] ifFalse: [ 8 ]) right: inset bottom: 9 left: inset.
  self padding = padding ifFalse: [ self padding: padding ].
  (descriptor at: ''role'') = ''user'' ifTrue: [
-  (body isNil or: [ body parent isNil ]) ifTrue: [ ^ self ].
+  (body isNil or: [ body parent isNil or: [ userStatusGroup isNil ] ]) ifTrue: [ ^ self ].
   ideal := self userBodyText lines inject: 0 into: [ :largest :line |
    largest max: (LMChatStyle measureLabel: line size: 14) ].
   (descriptor includesKey: ''audio'') ifTrue: [
@@ -751,8 +754,24 @@ cls compile: 'updateGeometry
   target := ((ideal ceiling + 37) min: limit) max: 54.
   bubble := body parent.
   (bubble width - target) abs > 0.5 ifTrue: [ bubble hExact: target ].
+  contentWidth := bubble visibility class = BlVisibility gone class ifTrue: [ 0 ] ifFalse: [ target ].
   bubble parent children do: [ :child |
-   child == bubble ifFalse: [ self sizeAttachmentCard: child within: limit ] ] ]'.
+   (child userData includesKey: #preferredWidth) ifTrue: [
+    self sizeAttachmentCard: child within: limit.
+    contentWidth := contentWidth max: (child userData at: #width) ] ].
+  self sizeUserFooterFor: contentWidth within: limit ]'.
+cls compile: 'sizeUserFooterFor: contentWidth within: limit
+ | footer leftWidth timeWidth width spec |
+ footer := userMetadataLabel parent.
+ footer visibility class = BlVisibility gone class ifTrue: [ ^ self ].
+ spec := BlExtentMeasurementSpec unspecified.
+ leftWidth := userStatusGroup children inject: 0 into: [ :sum :child |
+  child visibility class = BlVisibility gone class ifTrue: [ sum ]
+   ifFalse: [ sum + (child measure: spec) x + child margin right ] ].
+ timeWidth := userMetadataLabel text asString isEmpty ifTrue: [ 0 ] ifFalse: [ (userMetadataLabel measure: spec) x ].
+ width := (contentWidth max: (leftWidth + timeWidth + ((leftWidth > 0 and: [ timeWidth > 0 ])
+  ifTrue: [ 8 ] ifFalse: [ 0 ])) ceiling) min: limit.
+ (footer width - width) abs > 0.5 ifTrue: [ footer hExact: width ]'.
 cls compile: 'userBodyText
  ^ String streamContents: [ :stream |
   stream nextPutAll: (descriptor at: ''text'') trimBoth.
@@ -777,15 +796,15 @@ cls compile: 'updateUserFooter
  strip removeChildren.
  state ifNil: [ strip visibility: BlVisibility gone. ^ self ].
  strip visibility: BlVisibility visible.
- strip layout cellSpacing: 4.
  label := LMChatStyle label: (state caseOf: {
-  [ #processing ] -> [ ''处理中'' ]. [ #queued ] -> [ ''等待处理'' ]. [ #priority ] -> [ ''已优先'' ] }) size: 12.
+  [ #processing ] -> [ ''处理中...'' ]. [ #queued ] -> [ ''等待处理'' ]. [ #priority ] -> [ ''已优先'' ] }) size: 12.
  label aptitude foreground: (Color gray: 0.44).
  strip addChild: label.
  target := descriptor at: ''messageId'' ifAbsent: [ nil ].
  (state = #queued and: [ target notNil ]) ifTrue: [
   strip addChild: ((LMChatStyle flatButton: ''插队'' action: [ controller ifNotNil: [ controller prioritizeMessage: target ] ])
-   id: #loomPromoteMessage; hExact: 41; vExact: 23; padding: (BlInsets left: 5 right: 5); yourself) ]'.
+   id: #loomPromoteMessage; hExact: 41; vExact: 23; margin: (BlInsets left: 4);
+   padding: (BlInsets left: 5 right: 5); yourself) ]'.
 cls compile: 'userTimestamp
  | stamp date hour minute |
  stamp := descriptor at: ''createdAt'' ifAbsent: [ '''' ].

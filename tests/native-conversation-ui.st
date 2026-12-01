@@ -194,7 +194,7 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   detectShortcutLike: (BrEditorShortcut new combination: BlKeyCombination return; yourself)
   ifPresent: [ :item | item ] ifAbsent: [ nil ].
  editor text: '仍可修改的草稿'.
- [ | open actions narrowRow correctionDraft correctionNotice correctionSend userRow userMessage bubble metadata strip border width file audio stamp voiceError longError |
+ [ | open actions narrowRow correctionDraft correctionNotice correctionSend userRow userMessage bubble metadata strip border width file audio stamp voiceError longError bounds card label button |
   actions := ui instVarNamed: 'turnActions'.
   narrowRow := ui instVarNamed: 'turnActionsRow'.
   open := actions childNamed: #loomOpenCorrection.
@@ -242,11 +242,20 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   bubble := (userRow instVarNamed: 'body') parent.
   border := bubble border. width := bubble width.
   metadata := userRow childNamed: #loomMessageFooter.
+  stamp := userRow instVarNamed: 'userMetadataLabel'.
+  bounds := [ :element | element bounds inSpace asRectangle ].
+  check value: (((bounds value: stamp) right - (bounds value: bubble) right) abs < 1)
+   value: 'a completed short message keeps its timestamp at the right edge of its bubble'.
   userRow descriptor: (userMessage copy at: 'queued' put: true; yourself); forceLayout; forceLayout.
   strip := metadata childNamed: #loomMessageQueueStatus.
-  check value: (metadata parent == userRow and: [ metadata boundsInParent top >= bubble parent boundsInParent bottom
-   and: [ userRow width = 320 and: [ bubble width = width ] ] ])
-   value: 'the footer fits below a narrow bubble without changing its width'.
+  label := strip children first. button := strip childNamed: #loomPromoteMessage.
+  check value: (metadata parent == bubble parent and: [ (bounds value: metadata) top >= (bounds value: bubble) bottom
+   and: [ bubble width = width and: [ metadata width < 160 ] ] ])
+   value: 'a short message keeps its bubble width and only expands its footer enough for promotion and time'.
+  check value: (((bounds value: label) left - (bounds value: metadata) left) abs < 1 and: [
+   ((bounds value: stamp) right - (bounds value: bubble) right) abs < 1 and: [
+   (bounds value: button) right + 4 <= (bounds value: stamp) left ] ])
+   value: 'the short footer keeps the promotion button clear of the time'.
   check value: (strip children first text asString = '等待处理' and: [
    (strip childNamed: #loomPromoteMessage) label asString = '插队' and: [ bubble children size = 1 ] ])
    value: 'a waiting message offers promotion alongside the timestamp, outside its bubble'.
@@ -257,26 +266,40 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   userRow descriptor: (userMessage copy at: 'processing' put: true; yourself).
   strip := metadata childNamed: #loomMessageQueueStatus.
   check value: (strip children size = 1 and: [ strip children first class = BrLabel
-    and: [ strip children first text asString = '处理中' and: [ bubble border == border ] ] ])
+    and: [ strip children first text asString = '处理中...' and: [ bubble border == border ] ] ])
    value: 'the active message uses only a text label and keeps the ordinary bubble border'.
+  userRow descriptor: (userMessage copy at: 'text' put: '这条较长的消息用来核对下方状态和时间是否与两侧边缘对齐';
+   at: 'processing' put: true; yourself); forceLayout; forceLayout.
+  check value: (((bounds value: strip children first) left - (bounds value: bubble) left) abs < 1 and: [
+   ((bounds value: stamp) right - (bounds value: bubble) right) abs < 1 ])
+   value: 'processing and time align with the two edges of a longer message'.
   userRow descriptor: (userMessage copy
    at: 'corrections' put: #('第一条补充' '第二条补充'); yourself).
   check value: (strip visibility class = BlVisibility gone class and: [ strip children isEmpty ])
    value: 'the processing marker disappears after completion'.
   check value: ((userRow instVarNamed: 'body') text asString lines reject: #isEmpty) = #('原' '补充' '第一条补充' '补充' '第二条补充')
    value: 'the original user row renders corrections in order after rebinding'.
-  file := Dictionary new at: 'name' put: 'fixture.txt'; at: 'relativePath' put: 'conversation.sqlite'; yourself.
-  userRow descriptor: (userMessage copy at: 'text' put: ''; at: 'attachments' put: { file }; at: 'queued' put: true; yourself).
+  file := Dictionary new at: 'name' put: 'fixture-attachment-notes.txt'; at: 'relativePath' put: 'conversation.sqlite'; yourself.
+  userRow descriptor: (userMessage copy at: 'text' put: ''; at: 'attachments' put: { file }; at: 'queued' put: true; yourself);
+   forceLayout; forceLayout.
+  card := userRow childNamed: #loomAttachmentCard. metadata := userRow childNamed: #loomMessageFooter.
   check value: ((userRow instVarNamed: 'body') parent visibility class = BlVisibility gone class and: [
    (userRow childNamed: #loomMessageFooter) visibility class = BlVisibility visible class ])
    value: 'a queued attachment has its own footer without an empty text bubble'.
+  check value: (((bounds value: card) left - (bounds value: metadata) left) abs < 1 and: [
+   ((bounds value: card) right - (bounds value: metadata) right) abs < 1 ])
+   value: 'an attachments-only footer uses the visible card width'.
   audio := Dictionary new at: 'id' put: 'sound'; at: 'duration' put: 2; at: 'status' put: '正在转录…';
    at: 'playable' put: true; at: 'playing' put: false; yourself.
-  userRow descriptor: (userMessage copy at: 'text' put: ''; at: 'audio' put: audio; at: 'queued' put: true; yourself).
+  userRow descriptor: (userMessage copy at: 'text' put: ''; at: 'audio' put: audio; at: 'queued' put: true; yourself);
+   forceLayout; forceLayout.
   metadata := userRow childNamed: #loomMessageFooter.
   check value: ((userRow childNamed: #voiceMessagePlay) parent == (userRow instVarNamed: 'body') parent and: [
    (metadata childNamed: #voiceMessageStatus) text asString = '正在转录…' ])
    value: 'audio playback belongs to the message and transcription progress belongs to its footer'.
+  check value: (((bounds value: (metadata childNamed: #voiceMessageStatus)) left - (bounds value: metadata) left) abs < 1 and: [
+   (bounds value: (metadata childNamed: #loomPromoteMessage)) right + 4 <= (bounds value: (userRow instVarNamed: 'userMetadataLabel')) left ])
+   value: 'short recording status leads the left group, with room before the time'.
   longError := String streamContents: [ :stream | 3 timesRepeat: [
    stream nextPutAll: '这段录音因为网络连接中断而转录失败，请检查连接后再试。' ] ].
   userRow descriptor: (userMessage copy at: 'text' put: ''; at: 'audio' put: (audio copy at: 'status' put: longError; yourself); yourself).
@@ -287,6 +310,7 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
    value: 'a long audio error wraps into a few readable lines below the narrow bubble'.
   check value: (stamp bounds inSpace asRectangle right <= metadata bounds inSpace asRectangle right)
    value: 'the timestamp stays within the narrow footer after a long recording error'.
+  userRow instVarNamed: 'userStatusGroup' put: nil.
   stamp removeFromParent. userRow addChild: stamp.
   userRow descriptor: (userRow instVarNamed: 'descriptor').
   check value: ((userRow childNamed: #loomMessageFooter) ~~ metadata and: [

@@ -358,7 +358,12 @@ input:focus, textarea:focus { outline: none; }
 .load-history { align-self: center; margin-bottom: .5rem; }
 .message-list { display: grid; align-content: start; gap: .8rem; margin: 0; padding: 0; list-style: none; }
 .message { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
-.message[data-role="user"] { align-items: flex-end; }
+.message[data-role="user"] {
+  justify-self: end;
+  align-items: flex-end;
+  width: fit-content;
+  max-width: min(88%, 38rem);
+}
 .message-meta {
   display: flex;
   flex-wrap: wrap;
@@ -370,8 +375,17 @@ input:focus, textarea:focus { outline: none; }
   font-size: .75rem;
   overflow-wrap: anywhere;
 }
-.message[data-role="user"] .message-meta { justify-content: flex-end; }
+.message[data-role="user"] .message-meta { align-self: stretch; }
+.message-meta-details {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: .12rem .7rem;
+}
 .message-time { white-space: nowrap; }
+.message[data-role="user"] .message-time { margin-inline-start: auto; }
 .message-body {
   min-width: 0;
   max-width: 100%;
@@ -379,7 +393,6 @@ input:focus, textarea:focus { outline: none; }
   overflow-wrap: anywhere;
 }
 .message[data-role="user"] .message-body {
-  max-width: min(88%, 38rem);
   padding: .45rem .65rem;
   border: 1px solid var(--line);
   border-radius: .5rem;
@@ -429,7 +442,7 @@ input:focus, textarea:focus { outline: none; }
 .message-voice audio { display: block; width: min(18rem, 62vw); max-width: 100%; height: 2.75rem; }
 .message-attachments:not([hidden]) + .message-voice:not([hidden]),
 .message-body > :is(.message-voice, .message-attachments):not([hidden]) ~ .message-text:not([hidden]) { margin-top: .35rem; }
-.message-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .1rem .4rem; }
+.message-state { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: .1rem .4rem; }
 .message-action {
   min-height: 1.5rem;
   padding: 0 .2rem;

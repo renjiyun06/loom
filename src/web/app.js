@@ -1132,6 +1132,7 @@ function newMessage() {
   const correctionList = element("ul");
   corrections.append(element("p", "", "补充"), correctionList);
   const footer = element("div", "message-meta");
+  const details = element("div", "message-meta-details");
   const voiceStatus = element("span", "message-voice-status");
   const state = element("div", "message-state");
   const status = element("span", "message-state-label");
@@ -1144,9 +1145,10 @@ function newMessage() {
   error.hidden = true;
   state.append(status, promote, error);
   body.append(attachments, audio, content, corrections);
-  footer.append(voiceStatus, state, time);
+  details.append(voiceStatus, state);
+  footer.append(details, time);
   row.append(body, footer);
-  const node = { row, footer, time, audio, player, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, error };
+  const node = { row, footer, details, time, audio, player, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, error };
   promote.addEventListener("click", () => promoteMessage(node));
   return node;
 }
@@ -1262,8 +1264,9 @@ function updateMessage(node, data) {
 function updateMessageState(node, processing, queued, priority) {
   node.row.classList.toggle("processing", processing);
   node.state.hidden = !queued && !processing;
-  node.footer.hidden = node.state.hidden && node.time.hidden && node.voiceStatus.hidden;
-  setText(node.status, processing ? "处理中" : queued ? (priority ? "已优先" : "等待处理") : "");
+  node.details.hidden = node.state.hidden && node.voiceStatus.hidden;
+  node.footer.hidden = node.details.hidden && node.time.hidden;
+  setText(node.status, processing ? "处理中..." : queued ? (priority ? "已优先" : "等待处理") : "");
   node.promote.hidden = !queued || priority;
   if (node.promote.hidden) node.error.hidden = true;
 }

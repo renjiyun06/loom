@@ -295,12 +295,22 @@ async function assertPhoneMessageMetadata(page) {
   compareDate('cancelled', await measure('active'));
 }
 
-async function assertPhoneRailHidden(page) {
+async function assertPhoneActivityCollapsed(page) {
   const visible = await page.$$eval('#navActivity, #activityPage, #chatActivityRail, #chatActivityToggle, #chatActivityPanel, #chatActivitySummary, #callQueue, #queueToggle, #queuePanel, #queueHeadlines, #queueCount, #chatRailSeparator',
     nodes => nodes.filter(node => node.checkVisibility()).map(node => node.id));
-  assert.deepEqual(visible, [], 'Activity and queue controls should be absent from the phone layout');
+  assert.deepEqual(visible, [], 'The desktop rail, expanded history and queue should be absent on the phone');
   assert.doesNotMatch(await page.$eval('#composer', node => node.innerText), /调用队列|活动记录/);
   assert.equal(await page.$('::-p-aria(拖动调用队列上边缘，调整活动与队列高度[role="separator"])'), null);
+  const chip = await page.$eval('#phoneActivityToggle', toggle => {
+    const box = toggle.getBoundingClientRect();
+    const input = document.querySelector('#messageInput').getBoundingClientRect();
+    const title = toggle.querySelector('.chat-summary-title');
+    return {collapsed: toggle.getAttribute('aria-expanded') === 'false', dialogClosed: !document.querySelector('#phoneActivityDialog').open,
+      beforeComposer: toggle.nextElementSibling?.id === 'composer', height: box.height, gap: input.top - box.bottom,
+      visible: box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1 && title?.checkVisibility()};
+  });
+  assert.ok(chip.visible && chip.collapsed && chip.dialogClosed && chip.beforeComposer && chip.height > 0 && chip.height <= 48 &&
+    chip.gap >= -1 && chip.gap <= 24, 'Latest activity should occupy a single row just above the input: ' + JSON.stringify(chip));
 }
 
 async function assertPhoneStatusLayout(page) {
@@ -1310,21 +1320,29 @@ try {
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
-  await shell.evaluate(() => {window.testToolbar = document.querySelector('.composer-session');});
+  await shell.evaluate(() => {
+    window.testToolbar = document.querySelector('.composer-session');
+    window.testActivityPanel = document.querySelector('#chatActivityPanel');
+  });
   await shell.waitForFunction(() => activityFeed.clients.size === 1);
   const desktopStreams = await shell.evaluate(() => activityFeed.opens);
   await shell.setViewport({width: 720, height: 760});
   await shell.waitForSelector('#phoneChatHeader .composer-session');
-  await shell.waitForFunction(() => activityFeed.clients.size === 0);
-  await assertPhoneRailHidden(shell);
+  await shell.waitForSelector('#phoneActivitySummary .chat-summary-title', {visible: true});
+  await assertPhoneActivityCollapsed(shell);
   await assertPhoneStatusLayout(shell);
   assert.ok(await shell.$eval('#phoneChatHeader .composer-session', group => group === window.testToolbar));
   assert.equal(await shell.$eval('#messageInput', node => node.value), '普通草稿');
+  await shell.click('#phoneActivityToggle');
+  await shell.waitForSelector('#phoneActivityDialog:modal #chatActivityPanel', {visible: true});
+  assert.ok(await shell.$eval('#phoneActivityContent #chatActivityPanel', panel => panel === window.testActivityPanel));
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
     shell.setViewport({width: 1280, height: 760})]);
   await shell.waitForSelector('#composer .composer-session');
-  await shell.waitForFunction(opens => activityFeed.opens === opens + 1 && activityFeed.clients.size === 1 &&
-    Boolean(activityFeed.resumes.at(-1)[1]), {}, desktopStreams);
+  assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size]), [desktopStreams, 1], 'Resizing must preserve the activity feed');
+  assert.ok(await shell.$eval('#chatActivityRail #chatActivityPanel', panel => panel === window.testActivityPanel));
+  assert.ok(await shell.$eval('#phoneActivityDialog', dialog => !dialog.open));
+  assert.equal(await shell.$eval('#phoneActivityToggle', toggle => toggle.checkVisibility()), false);
   await assertCompactRail(shell);
   assert.ok(await shell.$eval('#composer .composer-session', group => group === window.testToolbar));
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
@@ -1358,6 +1376,59 @@ try {
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
   await shell.goto(origin + 'empty-fixture');
+  async function openPhone(url) {
+    expectedReads.push(initialRead);
+    await shell.goto(url);
+    await shell.waitForFunction(() => activityFeed.clients.size === 1 && !!document.querySelector('#phoneActivitySummary .chat-summary-title'));
+  }
+  async function assertPhoneHistory(width) {
+    const dialog = '#phoneActivityDialog';
+    const newest = '#phoneActivitySummary .chat-summary-title';
+    if (width === 390) await shell.type('#messageInput', '未发送的草稿');
+    await push({...longTool, seq: 79, revision: 79});
+    await shell.waitForFunction((sel, text) => document.querySelector(sel)?.textContent === text, {}, newest, longTool.title);
+    if (width === 320) assert.ok(await shell.$eval(newest, node => node.scrollWidth > node.clientWidth &&
+      getComputedStyle(node).textOverflow === 'ellipsis'), 'The latest activity should stay on one line even with a long tool name');
+    const live = item(80, {title: 'runtime_eval', status: 'running'});
+    await push(live);
+    await shell.waitForFunction(sel => document.querySelector(sel)?.textContent === 'runtime_eval', {}, newest);
+    const summary = '#phoneActivitySummary .chat-summary-row';
+    const preview = await assertActivityView(summary, running);
+    await shell.tap('#phoneActivityToggle');
+    await shell.waitForSelector(dialog + ':modal #phoneActivityContent #chatActivityPanel', {visible: true});
+    assert.deepEqual(await assertActivityView(rowView(80), running), preview);
+    assert.equal(await shell.$eval('#queueToggle', node => node.checkVisibility()), false);
+    await shell.waitForSelector(row(20));
+    if (width === 320) {
+      expectedReads.push('/api/chat-activity?before=20');
+      await shell.click(dialog + ' .activity-more');
+      await shell.waitForSelector(row(1));
+      assert.deepEqual(await chatSequences(), [...range(1, 44), 79, 80]);
+    }
+    await push({...live, revision: 81, status: 'completed', durationMs: 1250});
+    await assertActivityView(rowView(80), {...finished, duration: '1.25 秒'});
+    const turn = {turnId: 'phone-real-turn', turnStatus: 'running'};
+    await push(item(82, {...turn, kind: 'request', text: '核对录音'}),
+      item(83, {...turn, kind: 'message', phase: 'commentary', text: '正在核对音频。'}),
+      item(84, {...turn, kind: 'tool', title: 'audio_probe'}));
+    const group = dialog + ' .chat-turn[data-turn-id="phone-real-turn"]';
+    await shell.waitForSelector(group + ' [data-side="incoming"]:not([hidden])');
+    assert.equal(await shell.$eval(group + ' [data-phase="commentary"]', node => node.textContent.trim()), '正在核对音频。');
+    await shell.waitForSelector(dialog + ' .chat-turn-live:not([hidden]) .chat-summary-title');
+    await push(item(85, {...turn, kind: 'message', phase: 'final_answer', text: '**录音已核对**', title: '完成核对', turnStatus: 'completed'}));
+    await shell.waitForSelector(group + ' [data-phase="final_answer"] strong');
+    assert.equal(await shell.$eval(group + ' [data-phase="final_answer"] strong', node => node.textContent), '录音已核对');
+    await shell.tap('#phoneActivityClose');
+    await shell.waitForSelector(dialog, {hidden: true});
+    await shell.waitForFunction(sel => document.querySelector(sel)?.textContent === '完成核对', {}, newest);
+    await assertPhoneActivityCollapsed(shell);
+    await shell.tap('#phoneActivityToggle');
+    await shell.waitForSelector(group + ' [data-phase="final_answer"] strong', {visible: true});
+    await shell.keyboard.press('Escape');
+    await shell.waitForSelector(dialog, {hidden: true});
+    assert.ok(await shell.$eval('#phoneActivityToggle', toggle => toggle === document.activeElement));
+    if (width === 390) assert.equal(await shell.$eval('#messageInput', node => node.value), '未发送的草稿');
+  }
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
     [320, 640, true, 100, 0, ['100%', '100%']],
     [390, 844, false, null, null, ['—', '—']],
@@ -1367,14 +1438,14 @@ try {
     current.fast = fast;
     usage = {contextPercent, weeklyPercent};
     if (width === 390) model.label = 'Fixture Model / Long Display Name';
-    const phoneHistoryReads = activityRequests.length;
     const phoneQueueReads = queueReads;
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
-    await shell.goto(origin + '?width=' + width + '#activity');
+    await openPhone(origin + '?width=' + width + '#activity');
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
-    await assertPhoneRailHidden(shell);
+    await assertPhoneActivityCollapsed(shell);
+    if (width === 320 || width === 390) await assertPhoneHistory(width);
     await assertPhoneStatusLayout(shell);
     await assertVoiceClock(shell, recorded, '0:00 / 1:02:03');
     if (width === 320) {
@@ -1390,7 +1461,7 @@ try {
     }
     await assertPhoneMessagesReachable(shell);
     await assertComposerLayout(shell, true);
-    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [0, 0, 0]);
+    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, 0]);
     await assertUsage(shell, expected);
     await assertModelStatus(shell, model.label, fast === true, true);
     await assertNoTooltips(shell);
@@ -1417,12 +1488,12 @@ try {
           ['queued', pending], ['priority', {...pending, priority: true}], ['short', pending]].map(([id, state], index) =>
           ({id: id + '-user', sequence: index + 1, role: 'user', text: id === 'short' ? '好' : '核对手机消息日期和状态的显示位置。',
             at: '2026-12-01T10:30:00Z', ...state}))};
-      await shell.goto(origin + '?message-status=' + width);
+      await openPhone(origin + '?message-status=' + width);
       await shell.waitForSelector('[data-id="short-user"]');
       await assertPhoneMessageMetadata(shell);
       phoneMessageState = undefined;
     }
-    assert.equal(activityRequests.length, phoneHistoryReads, 'Phone navigation and composer controls should not load activity history');
+    assert.deepEqual(activityRequests, expectedReads, 'Phone uses one recent page per navigation and only explicitly requested older pages');
     assert.equal(queueReads, phoneQueueReads, 'Phone navigation and composer controls should not read the call queue');
   }
   await shell.goto(origin + 'empty-fixture');

@@ -354,7 +354,7 @@ input:focus, textarea:focus { outline: none; }
 @media (pointer: coarse) {
   .queue-resize-edge { --edge-below: .75rem; }
 }
-.phone-chat-header { display: none; }
+.phone-chat-header, .phone-activity-toggle { display: none; }
 :is(.history, .composer-wrap) {
   width: min(100%, var(--inner-width));
   margin-inline: auto;
@@ -554,14 +554,26 @@ input:focus, textarea:focus { outline: none; }
   border-color: var(--line);
   font-size: .77rem;
 }
-.settings-dialog, .image-preview {
+.settings-dialog, .image-preview, .phone-activity-dialog {
   border: 1px solid var(--line);
   border-radius: .65rem;
   color: var(--ink);
   background: var(--surface);
   box-shadow: 0 .45rem 1.75rem #29292918;
 }
-.settings-dialog::backdrop, .image-preview::backdrop { background: #18181830; }
+.settings-dialog::backdrop, .image-preview::backdrop, .phone-activity-dialog::backdrop { background: #18181830; }
+.phone-activity-dialog {
+  width: min(32rem, calc(100% - 1.25rem));
+  height: min(38rem, calc(100dvh - 1.25rem));
+  max-height: calc(var(--visible-height, 100dvh) - 1.25rem);
+  padding: 0;
+  overflow: hidden;
+}
+.phone-activity-dialog[open] { display: flex; flex-direction: column; }
+.phone-activity-heading { display: flex; align-items: center; justify-content: space-between; padding: .2rem .4rem .2rem .85rem; }
+.phone-activity-heading h2 { margin: 0; font-size: 1rem; }
+.phone-activity-content { display: flex; flex: 1; min-height: 0; }
+.phone-activity-content > .chat-activity-panel { flex: 1; }
 .settings-dialog {
   --settings-field-padding: .75rem;
   width: min(23rem, calc(100% - 1.25rem));
@@ -1092,6 +1104,23 @@ input:focus, textarea:focus { outline: none; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
   .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .phone-activity-toggle {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    width: 100%;
+    min-width: 0;
+    min-height: 2.125rem;
+    margin-block-end: .2rem;
+    padding: .12rem .5rem;
+    border: 0;
+    border-block-start: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--ink);
+    text-align: start;
+  }
+  .phone-activity-toggle:focus-visible { outline-offset: -2px; }
+  .phone-activity-toggle .chat-summary-row { padding-block: 0; }
   .message[data-role="user"] .message-meta {
     flex-wrap: nowrap;
     align-items: flex-start;

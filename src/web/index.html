@@ -105,6 +105,11 @@
             <button class="quiet jump" type="button" id="jumpButton" hidden>回到最新消息 ↓</button>
             <p class="error composer-error" id="composerError" role="alert" hidden></p>
             <p class="composer-notice" id="toolbarNotice" role="status" hidden></p>
+            <button class="phone-activity-toggle" id="phoneActivityToggle" type="button" aria-haspopup="dialog" aria-controls="phoneActivityDialog" aria-expanded="false" hidden>
+              <span class="sr-only">查看活动记录，</span>
+              <span class="chat-activity-summary" id="phoneActivitySummary">正在读取活动…</span>
+              <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
+            </button>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">
               <ul class="attachment-list draft-files" id="draftFiles" aria-label="待发送的附件" hidden></ul>
               <textarea id="messageInput" name="text" rows="2" aria-label="输入消息"></textarea>
@@ -167,6 +172,15 @@
         </div>
       </main>
     </div>
+    <dialog class="phone-activity-dialog" id="phoneActivityDialog" aria-labelledby="phoneActivityTitle">
+      <div class="phone-activity-heading">
+        <h2 id="phoneActivityTitle">活动记录</h2>
+        <button class="quiet toolbar-icon" id="phoneActivityClose" type="button" aria-label="关闭活动记录" autofocus>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="phone-activity-content" id="phoneActivityContent"></div>
+    </dialog>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
       <form id="settingsForm" method="post">
         <div class="settings-heading">

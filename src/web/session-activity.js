@@ -350,7 +350,7 @@ globalThis.LoomSessionActivity = (() => {
     }
     toggle.addEventListener("click", () => setOpen(body.hidden));
     function keydown(event) {
-      if (event.key !== "Escape" || body.hidden) return;
+      if (event.key !== "Escape" || body.hidden || body.closest("dialog[open]")) return;
       event.preventDefault();
       setOpen(false);
       toggle.focus();
@@ -816,25 +816,29 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body}) {
+  function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body, phone}) {
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const rail = body.parentElement;
+    const afterPanel = body.nextElementSibling;
     let presented, presentedSeq, current;
+    let phoneMode = false, desktopExpanded = !body.hidden;
 
     function onSummary(latestItem, fallback, roll) {
       const seq = latestItem?.seq;
       const value = latestItem || fallback;
       if (presented !== value) {
+        const target = phoneMode ? phone.label : label;
         const old = current;
         const sameActivity = seq !== undefined && seq === presentedSeq;
         if (!sameActivity) {
           current = element("span", "chat-activity-current");
-          label.replaceChildren(current);
+          target.replaceChildren(current);
         }
         current.replaceChildren(latestItem ? chatSummaryLine(latestItem) : value);
         if (body.hidden && roll && !sameActivity && seq !== undefined && presentedSeq !== undefined && !reducedMotion.matches) {
           old.className = "chat-activity-outgoing";
           old.setAttribute("aria-hidden", "true");
-          label.append(old);
+          target.append(old);
           const transition = {duration: 210, easing: "ease-out"};
           old.animate([{transform: "translateY(0)", opacity: 1}, {transform: "translateY(-100%)", opacity: 0}], transition)
             .finished.then(() => old.remove(), () => old.remove());
@@ -843,16 +847,87 @@ globalThis.LoomSessionActivity = (() => {
         presented = value;
         presentedSeq = seq;
       }
-      toggle.setAttribute("aria-expanded", String(!body.hidden));
-      if (body.hidden) toggle.removeAttribute("aria-label");
+      const expanded = phoneMode ? desktopExpanded : !body.hidden;
+      toggle.setAttribute("aria-expanded", String(expanded));
+      if (!expanded) toggle.removeAttribute("aria-label");
       else toggle.setAttribute("aria-label", "收起活动记录");
     }
 
     const transcript = createTranscript({api, openSummaries, renderReply, onUnauthorized, body, onSummary});
     bindDisclosure(toggle, body, transcript.disclosure);
+
+    function setPanelOpen(open) {
+      body.hidden = !open;
+      transcript.disclosure(open);
+    }
+
+    function closePhone(restoreFocus = false) {
+      if (!phone?.dialog.open) return;
+      phone.dialog.close();
+      phone.toggle.setAttribute("aria-expanded", "false");
+      if (phoneMode) setPanelOpen(false);
+      if (restoreFocus && phone.toggle.getClientRects().length) phone.toggle.focus({preventScroll: true});
+    }
+
+    if (phone) {
+      phone.toggle.addEventListener("click", () => {
+        if (!phoneMode || phone.toggle.hidden || phone.dialog.open) return;
+        phone.dialog.showModal();
+        phone.toggle.setAttribute("aria-expanded", "true");
+        setPanelOpen(true);
+        phone.close.focus({preventScroll: true});
+      });
+      phone.close.addEventListener("click", () => closePhone(true));
+      phone.dialog.addEventListener("cancel", event => {
+        event.preventDefault();
+        closePhone(true);
+      });
+      phone.dialog.addEventListener("close", () => {
+        if (!phoneMode || phone.dialog.open) return;
+        phone.toggle.setAttribute("aria-expanded", "false");
+        if (!body.hidden) setPanelOpen(false);
+        if (!document.hidden && phone.toggle.getClientRects().length && document.activeElement === document.body) {
+          phone.toggle.focus({preventScroll: true});
+        }
+      });
+    }
+
+    function setPhoneMode(enabled) {
+      if (!phone || phoneMode === enabled) return;
+      const target = enabled ? phone.toggle : toggle;
+      const focus = enabled ? toggle === document.activeElement || body.contains(document.activeElement) :
+        phone.dialog.open || phone.toggle === document.activeElement;
+      const stayingOpen = !enabled && phone.dialog.open && desktopExpanded;
+      const viewport = stayingOpen && body.querySelector(".activity-transcript");
+      const previousTop = viewport && viewport.scrollTop;
+      const atEnd = viewport && viewport.scrollHeight - viewport.clientHeight - previousTop < 40;
+      if (enabled) desktopExpanded = !body.hidden;
+      phoneMode = enabled;
+      if (!enabled) closePhone();
+      // Move the already-live transcript and its newest row. History, details,
+      // pending requests and the stream cursor all belong to this one instance.
+      const destination = enabled ? phone.label : label;
+      (enabled ? label : phone.label).replaceChildren();
+      if (current) destination.replaceChildren(current);
+      if (enabled) phone.content.append(body);
+      else rail.insertBefore(body, afterPanel);
+      if (stayingOpen) viewport.scrollTop = atEnd ? viewport.scrollHeight : previousTop;
+      else setPanelOpen(!enabled && desktopExpanded);
+      if (focus && target.getClientRects().length) target.focus({preventScroll: true});
+    }
+
     return {
-      show: transcript.show, hide: transcript.hide,
-      reset() {body.hidden = false; transcript.reset();},
+      setPhoneMode, show: transcript.show,
+      hide({keepDialog = false} = {}) {
+        if (!keepDialog) closePhone();
+        transcript.hide();
+      },
+      reset() {
+        closePhone();
+        desktopExpanded = true;
+        body.hidden = phoneMode;
+        transcript.reset();
+      },
     };
   }
 

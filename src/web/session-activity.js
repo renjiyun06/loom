@@ -852,27 +852,32 @@ globalThis.LoomSessionActivity = (() => {
       if (panel.parentElement === content && height && panel.hidden) setPanelOpen(true);
     }
 
+    // Gesture distance starts at the height of the collapsed summary. When
+    // expanded, the transcript also occupies that first row under the grip.
+    function drawerTravel() {
+      return Math.max(0, drawer.getBoundingClientRect().height - parseFloat(getComputedStyle(drawer).minHeight));
+    }
+
     function measure() {
       if (drawer.hidden || panel.parentElement !== content) return;
-      const contentHeight = content.getBoundingClientRect().height;
+      const travel = drawerTravel();
       // The two rows share a fixed amount of space, regardless of the grip's
       // current position. Leave messages visible even with the keyboard open.
-      const room = messages.getBoundingClientRect().height + contentHeight;
+      const room = messages.getBoundingClientRect().height + travel;
       const viewport = window.visualViewport;
       const visibleHeight = viewport && Math.abs(viewport.scale - 1) < .01 ? viewport.height : window.innerHeight;
       const limit = Math.floor(Math.min(room * .66, visibleHeight * .55));
       if (maximum !== limit) {
         maximum = limit;
-        drawer.style.setProperty("--phone-activity-max-height", maximum + "px");
         paint(drag ? height : expanded ? maximum : 0);
       }
       // Keep the rows painted as the drawer slides shut. The observer also
       // handles an immediate close when the user prefers reduced motion.
-      if (!height && contentHeight < 1 && !panel.hidden) setPanelOpen(false);
+      if (!height && travel < 1 && !panel.hidden) setPanelOpen(false);
     }
     const observer = new ResizeObserver(measure);
     observer.observe(messages);
-    observer.observe(content);
+    observer.observe(drawer);
     window.visualViewport?.addEventListener("resize", measure);
 
     function settle(open) {
@@ -894,7 +899,7 @@ globalThis.LoomSessionActivity = (() => {
       if (document.activeElement?.matches("textarea")) event.preventDefault();
       measure();
       skipClick = false;
-      drag = {id: event.pointerId, y: event.clientY, start: content.getBoundingClientRect().height, moved: false};
+      drag = {id: event.pointerId, y: event.clientY, start: drawerTravel(), moved: false};
       toggle.setPointerCapture(event.pointerId);
     });
     function move(event) {

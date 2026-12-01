@@ -1440,7 +1440,7 @@ try {
       const content = document.querySelector('#phoneActivityContent');
       return document.querySelector('#phoneActivityToggle').getAttribute('aria-expanded') === String(open) &&
         content.inert !== open && (open ? content.clientHeight > 48 : content.clientHeight === 0) &&
-        !content.getAnimations().some(animation => animation.playState === 'running');
+        !content.parentElement.getAnimations().some(animation => animation.playState === 'running');
     }, {}, open);
     assert.equal(await shell.$eval('#phoneActivitySummary', summary => summary.checkVisibility()), !open,
       'The latest activity should appear in the grip only while collapsed');
@@ -1451,10 +1451,12 @@ try {
   async function drawerPosition() {
     return shell.evaluate(() => {
       const box = id => document.getElementById(id).getBoundingClientRect();
-      const grip = box('phoneActivityToggle'), content = box('phoneActivityContent'), input = box('messageInput');
-      return {x: grip.left + grip.width / 2, y: grip.top + grip.height / 2, top: grip.top, height: content.height,
+      const drawer = box('phoneActivityDrawer'), grip = box('phoneActivityToggle'), content = box('phoneActivityContent'), input = box('messageInput');
+      const open = document.getElementById('phoneActivityToggle').getAttribute('aria-expanded') === 'true';
+      return {x: drawer.left + drawer.width / 2, y: open ? drawer.top + 1 : grip.top + grip.height / 2,
+        top: drawer.top, height: drawer.height, open, contentTop: content.top, bottom: drawer.bottom,
         summaryVisible: document.getElementById('phoneActivitySummary').checkVisibility(),
-        join: content.top - grip.bottom, bottom: content.bottom, inputTop: input.top, headerBottom: box('phoneChatHeader').bottom,
+        inputTop: input.top, headerBottom: box('phoneChatHeader').bottom,
         inputReachable: document.elementFromPoint(input.left + input.width / 2, input.top + input.height / 2)?.id === 'messageInput',
         modal: !!document.querySelector(':modal')};
     });
@@ -1462,7 +1464,7 @@ try {
   async function dragPhoneDrawer(open) {
     const start = await drawerPosition();
     const sign = open ? -1 : 1;
-    const distance = open ? (start.top - start.headerBottom) * .35 : start.height - 2;
+    const distance = open ? (start.top - start.headerBottom) * .35 : start.height * .65;
     await touch('touchStart', start.x, start.y);
     for (const delta of [24, Math.round(distance)]) {
       await touch('touchMove', start.x, start.y + sign * delta);
@@ -1471,10 +1473,11 @@ try {
       const during = await drawerPosition();
       assert.ok(Math.abs(during.top - start.top - sign * delta) <= 3 &&
         Math.abs(during.height - start.height + sign * delta) <= 3,
-        'The grip and drawer height should track the finger before release: ' + JSON.stringify({open, delta, start, during}));
-      assert.ok(Math.abs(during.join) <= 2 && Math.abs(during.bottom - start.bottom) <= 2 &&
+        'The drawer edge should track the finger before release: ' + JSON.stringify({open, delta, start, during}));
+      assert.ok(Math.abs(during.bottom - start.bottom) <= 2 &&
         Math.abs(start.inputTop - during.inputTop) <= 2, 'The drawer must stay anchored just above the composer');
-      if (during.height > 3) assert.equal(during.summaryVisible, false, 'The grip should stay quiet while dragging the panel');
+      assert.ok(during.open && !during.summaryVisible && Math.abs(during.contentTop - during.top) <= 1,
+        'The visible panel should meet its moving top edge without an extra header');
     }
     await touch('touchEnd');
     await waitForPhoneDrawer(open);
@@ -1531,8 +1534,24 @@ try {
       for (let text = walker.nextNode(); text; text = walker.nextNode()) {
         if (text.textContent.trim() && !text.parentElement.closest('.sr-only') && text.parentElement.checkVisibility()) return false;
       }
-      return grip.querySelector('.queue-chevron').checkVisibility();
-    }), 'The expanded grip should display the collapse control without an extra title');
+      const drawer = grip.parentElement.getBoundingClientRect();
+      const content = grip.nextElementSibling;
+      const center = drawer.left + drawer.width / 2;
+      const mark = getComputedStyle(grip, '::before');
+      const width = parseFloat(mark.width), height = parseFloat(mark.height);
+      const target = grip.getBoundingClientRect();
+      const offset = (length, extent) => length.endsWith('%') ? parseFloat(length) * extent / 100 : parseFloat(length);
+      const shift = new DOMMatrixReadOnly(mark.transform);
+      const markX = target.left + offset(mark.left, target.width) + shift.e + width / 2;
+      const markY = target.top + offset(mark.top, target.height) + shift.f + height / 2;
+      return !grip.querySelector('.queue-chevron')?.checkVisibility() && mark.content !== 'none' &&
+        mark.backgroundColor !== 'rgba(0, 0, 0, 0)' && width >= 12 && width <= 48 && height > 0 && height <= 5 &&
+        Math.abs(markX - center) <= 1 && Math.abs(markY - drawer.top) <= 1 &&
+        Math.abs(drawer.top - content.getBoundingClientRect().top) <= 1 &&
+        grip.contains(document.elementFromPoint(center, drawer.top + 1)) &&
+        [drawer.left + drawer.width / 4, drawer.right - drawer.width / 4].every(x =>
+          content.contains(document.elementFromPoint(x, drawer.top + 2)));
+    }), 'Only the small centered grip should overlay the top edge; either side should hit the activity panel');
     assert.deepEqual(await assertActivityView(rowView(80), running), preview);
     await advanceRunning(rowView(80), {...live, revision: 81, title: '正在核对'});
     if (width === 390) {
@@ -1585,7 +1604,8 @@ try {
     if (width === 390) assert.ok(await shell.$eval('#messageInput', input => input === document.activeElement),
       'Touching the activity grip while composing should keep the draft focused');
     await shell.waitForSelector(group + ' [data-phase="final_answer"] strong', {visible: true});
-    await shell.tap('#phoneActivityToggle');
+    const mark = await drawerPosition();
+    await shell.touchscreen.tap(mark.x, mark.y);
     await waitForPhoneDrawer(false);
     await shell.focus('#phoneActivityToggle');
     await shell.keyboard.press('Enter');

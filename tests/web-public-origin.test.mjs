@@ -41,7 +41,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     nextBefore: null};
   const historyCalls = [];
   const queuedCall = {id: 'mail-call', title: '拟定邮件回复', source: '邮件', selector: 'replyToMail:usingContext:', summary: '报价'};
-  const queue = {current: null, next: queuedCall, waiting: [queuedCall], suspended: null, pendingInputs: []};
+  const queue = {current: null, waiting: [queuedCall]};
   let queueReads = 0;
   const syncDiagnostics = [];
   let stateFailure;
@@ -154,7 +154,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     const replies = await Promise.all([request(lan, route, {headers: {Cookie}}), request(publicOrigin, route, {headers: {Authorization}})]);
     for (const reply of replies) {
       assert.equal(reply.status, 200);
-      assert.deepEqual(JSON.parse(reply.body), queue);
+      assert.deepEqual(JSON.parse(reply.body), {...queue, next: queuedCall, suspended: null, pendingInputs: []});
     }
     assert.equal(queueReads, 1);
   });

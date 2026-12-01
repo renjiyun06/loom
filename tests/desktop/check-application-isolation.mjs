@@ -125,8 +125,14 @@ function mainObjectCalls() {
      AND json_extract(request_json,''$.objectInvocation'')=1') first asInteger ]`, 'main-object-calls');
 }
 
+async function webCallQueue(label) {
+  const queue = await gt('LMWebConversation callQueue', label);
+  assert.deepEqual(Object.keys(queue).sort(), ['current', 'waiting']);
+  return queue;
+}
+
 async function verifyGenericCallQueue() {
-  const queue = () => gt('LMWebConversation callQueue', 'generic-dispatch-queue');
+  const queue = () => webCallQueue('generic-dispatch-queue');
   const initialCalls = await mainObjectCalls();
   const checkpoint = (name, check) => until(name, async () => {
     const state = await queue();
@@ -162,18 +168,16 @@ async function verifyGenericCallQueue() {
     'promote-same-object-twice'), [true, childId, true, true, true]);
   const promoted = await queue();
   assert.equal(promoted.current.id, parentId);
-  assert.equal(promoted.suspended, null);
-  assert.equal(promoted.next.id, childId);
   assert.deepEqual(promoted.waiting.map(item => item.id), [childId, firstId, lastId]);
+  assert.equal(await gt('LoomCodex callQueue suspended ifNotNil: #queueId', 'parent-before-claim'), null);
 
   fs.writeFileSync(path.join(fixture, 'dispatch-claim-release'), '');
   assert.equal(await until('model claims the same invocation inside parent turn', () =>
     read(path.join(fixture, 'dispatch-claimed.json'))), childId);
   const nested = await queue();
   assert.equal(nested.current.id, childId);
-  assert.equal(nested.suspended.id, parentId);
-  assert.equal(nested.next.id, parentId);
   assert.deepEqual(nested.waiting.map(item => item.id), [firstId, lastId]);
+  assert.equal(await gt('LoomCodex callQueue suspended queueId', 'suspended-dispatch-parent'), parentId);
   fs.writeFileSync(path.join(fixture, 'dispatch-answer-release'), '');
   assert.deepEqual(await childDone(), {ok: true, value: true});
   assert.equal(await gt('LoomTestDispatchChild result == LoomTestDispatchChild message arguments first',
@@ -183,9 +187,8 @@ async function verifyGenericCallQueue() {
     fs.existsSync(answerIdFile) && fs.readFileSync(answerIdFile, 'utf8')), childId);
   const resumed = await queue();
   assert.equal(resumed.current.id, parentId);
-  assert.equal(resumed.suspended, null);
-  assert.equal(resumed.next.id, firstId);
   assert.deepEqual(resumed.waiting.map(item => item.id), [firstId, lastId]);
+  assert.equal(await gt('LoomCodex callQueue suspended ifNotNil: #queueId', 'dispatch-parent-resumed'), null);
   for (const name of ['generic-parent', 'generic-fifo-first', 'generic-fifo-last']) {
     assert.equal(fs.existsSync(path.join(fixture, name + '.json')), false);
   }
@@ -197,7 +200,7 @@ async function verifyGenericCallQueue() {
   assert.equal(await mainObjectCalls(), initialCalls + 3, 'Only the parent and the two FIFO callers should start top-level turns');
   assert.deepEqual(await gt('LoomTestDispatchOrder asArray', 'generic-parent-and-fifo-order'), ['parent', 'first', 'last']);
   assert.equal(await gt('LoomTestDispatchChild prioritize', 'completed-invocation-cannot-be-promoted'), false);
-  assert.deepEqual(await queue(), {current: null, next: null, suspended: null, waiting: [], pendingInputs: []});
+  assert.deepEqual(await queue(), {current: null, waiting: []});
 
   const textParent = await submitModel("LoomCodex ask: 'fixture generic text parent'", 'generic-text-parent');
   await until('plain text parent is active', () => fs.existsSync(path.join(fixture, 'workspace/fixture-dispatch-text-ready')));
@@ -209,7 +212,7 @@ async function verifyGenericCallQueue() {
   assert.equal(await gt('[ LoomTestRejectedQuestion result ] on: Error do: [:error | error messageText]',
     'retained-invocation-preserves-failure'), 'fixture child failure');
   assert.deepEqual(await textParent(), {ok: true, value: 'resumed text result'});
-  assert.deepEqual(await queue(), {current: null, next: null, suspended: null, waiting: [], pendingInputs: []});
+  assert.deepEqual(await queue(), {current: null, waiting: []});
 }
 
 async function run() {
@@ -1096,17 +1099,17 @@ async function run() {
     const activeId = await gt("LoomConversation submit: 'priority parent fixture'", 'start-priority-parent');
     await until('parent ready to be steered', () => fs.existsSync(path.join(fixture, 'workspace', 'fixture-priority-parent-ready')));
     const queuedId = await gt("LoomConversation submit: 'ordinary queued message'", 'queue-ordinary-chat-message');
-    const callQueue = () => gt('LMWebConversation callQueue', 'read-main-call-queue');
+    const callQueue = () => webCallQueue('read-main-call-queue');
     const before = await callQueue();
     assert.equal(before.current.messageId, activeId);
-    assert.equal(before.next.messageId, queuedId);
-    assert.deepEqual(before.pendingInputs.map(item => item.messageId), [queuedId]);
+    assert.deepEqual(before.waiting, []);
+    assert.equal((await webMessagePair(queuedId, 'ordinary-message-awaits-worker')).user.queued, true);
     // The conversation worker is holding main. Two independent clients reach
     // that same model entrance before the worker can submit its next chat item.
     await gt('Smalltalk globals at: #LoomTestQueueOrder put: OrderedCollection new. true', 'track-queue-order');
     const objectDone = await submitModel(`LoomCodex fixtureQueueProbe: 'private-queue-argument'.
       LoomTestQueueOrder add: 'object'. true`, 'queued-independent-object');
-    await until('object waits at main entrance', async () => (await callQueue()).next?.selector === 'fixtureQueueProbe:');
+    await until('object waits at main entrance', async () => (await callQueue()).waiting[0]?.selector === 'fixtureQueueProbe:');
     const askDone = await submitModel(`LoomCodex ask: 'fixture second model call'.
       LoomTestQueueOrder add: 'ask'. true`, 'queued-independent-ask');
     const admitted = await until('both model calls visible in order', async () => {
@@ -1114,7 +1117,6 @@ async function run() {
       return queue.waiting.length === 2 && queue;
     });
     assert.deepEqual(admitted.waiting.map(item => item.selector), ['fixtureQueueProbe:', 'ask:']);
-    assert.equal(admitted.next.id, admitted.waiting[0].id);
     assert.ok(!JSON.stringify(admitted.waiting[0]).includes('private-queue-argument'));
     const mailDone = [];
     for (const subject of ['Travel dates', 'Invoice July']) {
@@ -1137,10 +1139,9 @@ async function run() {
     assert.equal((await gt(`LoomConversation prioritizeMessage: '${activeId}'`, 'reject-active-promotion')).ok, false);
     const promotedQueue = await callQueue();
     assert.equal(promotedQueue.current.messageId, activeId);
-    assert.equal(promotedQueue.suspended, null);
-    assert.equal(promotedQueue.next.messageId, priorityOne);
-    assert.deepEqual(promotedQueue.waiting.slice(0, 2).map(item => item.messageId), [priorityOne, priorityTwo]);
-    assert.deepEqual(promotedQueue.waiting.slice(2).map(item => item.id), fifo.map(item => item.id));
+    assert.deepEqual(promotedQueue.waiting.map(item => item.id), fifo.map(item => item.id));
+    assert.equal(await gt(`(LoomConversation readyPriorityFor: '${activeId}') at: 'id'`,
+      'first-promoted-chat-message'), priorityOne);
     fs.writeFileSync(path.join(fixture, 'priority-claim-release'), '');
     assert.equal(await until('priority subrequest opens', () => read(path.join(fixture, 'priority-child-active.json'))),
       priorityOne);
@@ -1149,8 +1150,8 @@ async function run() {
     assert.equal(priorityState.suspendedMessageId, activeId);
     const nestedQueue = await callQueue();
     assert.equal(nestedQueue.current.messageId, priorityOne);
-    assert.equal(nestedQueue.suspended.id, before.current.id);
-    assert.equal(nestedQueue.next.messageId, priorityTwo);
+    assert.deepEqual(nestedQueue.waiting.map(item => item.id), fifo.map(item => item.id));
+    assert.equal(await gt('LoomCodex callQueue suspended queueId', 'chat-parent-suspended'), before.current.id);
     const rowFor = id => priorityState.messages.find(row => row.id === id + '-user');
     assert.equal(rowFor(activeId).waitingToResume, true);
     assert.equal(rowFor(priorityOne).processing, true);
@@ -1180,8 +1181,8 @@ async function run() {
     const waitingVoice = await webMessagePair(priorityVoice, 'priority-voice-awaits-transcript');
     assert.ok(waitingVoice.user.queued && waitingVoice.user.priority && !waitingVoice.user.processing);
     const notReady = await callQueue();
-    assert.ok(notReady.pendingInputs.some(item => item.messageId === priorityVoice));
-    assert.equal(notReady.next.id, admitted.waiting[0].id);
+    assert.equal(notReady.current.messageId, activeId);
+    assert.deepEqual(notReady.waiting.map(item => item.id), fifo.map(item => item.id));
     await gt(`| manager job | manager := LoomGtVoice. job := manager job: '${priorityAudio}'.
       job at: 'state' put: 'completed'; at: 'transcript' put: 'priority voice'.
       manager save: job; wakeConversation. true`, 'finish-priority-voice-transcription');
@@ -1190,7 +1191,8 @@ async function run() {
     const correctedVoice = await webMessagePair(priorityVoice, 'priority-voice-before-reply');
     const resumeQueue = await callQueue();
     assert.equal(resumeQueue.current.messageId, priorityVoice);
-    assert.equal(resumeQueue.next.id, resumeQueue.suspended.id);
+    assert.deepEqual(resumeQueue.waiting.map(item => item.id), fifo.map(item => item.id));
+    assert.equal(await gt('LoomCodex callQueue suspended queueId', 'voice-held-parent'), before.current.id);
     assert.deepEqual([correctedVoice.user.processing, correctedVoice.user.text, correctedVoice.assistant],
       [true, 'priority voice corrected', undefined]);
     fs.writeFileSync(path.join(fixture, 'priority-voice-release'), '');
@@ -1223,7 +1225,7 @@ async function run() {
     assert.equal(await mainObjectCalls(), callsBeforePriority + 5);
     await until('no completed calls remain in queue', async () => {
       const queue = await callQueue();
-      return !queue.current && !queue.next && !queue.waiting.length && !queue.pendingInputs.length;
+      return queue.current === null && !queue.waiting.length;
     });
     assert.equal((await gt(`LoomConversation prioritizeMessage: '${priorityOne}'`, 'reject-completed-child')).ok, false);
     assert.equal((await gt(`LoomConversation prioritizeMessage: '${queuedId}'`, 'reject-completed-promotion')).ok, false);

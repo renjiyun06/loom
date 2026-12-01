@@ -486,7 +486,9 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, value);
     } else if (method === 'GET' && url.pathname === '/api/call-queue') {
       const queue = await observeSync('call-queue', channel, response, () => readSnapshot(queueCache, () => bridge.callQueue()));
-      if (!response.destroyed) respond(response, 200, queue);
+      // Already-open tabs still read these three fields from the previous queue format.
+      if (!response.destroyed) respond(response, 200, {current: queue.current, waiting: queue.waiting,
+        next: queue.waiting[0] ?? null, suspended: null, pendingInputs: []});
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
         const value = await readSnapshot(stateCache, () => bridge.state());

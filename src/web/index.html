@@ -76,18 +76,14 @@
             <p class="error composer-error" id="composerError" role="alert" hidden></p>
             <p class="composer-notice" id="toolbarNotice" role="status" hidden></p>
             <section class="call-queue" id="callQueue" aria-label="主会话调用队列" hidden>
-              <button type="button" class="queue-toggle" id="queueToggle" aria-expanded="false" aria-controls="queuePanel" disabled>
+              <button type="button" class="queue-toggle" id="queueToggle" aria-expanded="false" aria-controls="queuePanel">
                 <span class="sr-only">调用队列 </span>
                 <span class="queue-headlines" id="queueHeadlines"></span>
                 <span class="queue-count" id="queueCount" hidden></span>
-                <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true" hidden><path d="m4 6 4 4 4-4"/></svg>
+                <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
               </button>
               <div class="queue-panel" id="queuePanel" hidden>
                 <ol class="queue-list" id="queueCalls" aria-label="调用顺序"></ol>
-                <section id="queuePending" hidden>
-                  <h3>待对话提交</h3>
-                  <ul class="queue-list" id="queueInputs" aria-label="待提交的消息"></ul>
-                </section>
               </div>
             </section>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">

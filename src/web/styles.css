@@ -603,8 +603,7 @@ input:focus, textarea:focus { outline: none; }
   color: inherit;
   text-align: start;
 }
-.queue-toggle:disabled { min-height: 1.45rem; cursor: default; }
-.queue-toggle:not(:disabled):hover { background: var(--active); }
+.queue-toggle:hover { background: var(--active); }
 .queue-headlines { display: flex; flex: 1; gap: .1rem 1.1rem; min-width: 0; }
 .queue-field { display: flex; align-items: baseline; gap: .35rem; min-width: 0; }
 .queue-caption, .queue-count { flex: none; }
@@ -625,7 +624,6 @@ input:focus, textarea:focus { outline: none; }
   border-block: 1px solid var(--line);
   scrollbar-gutter: stable;
 }
-.queue-panel h3 { margin: .45rem 0 .1rem; font-size: inherit; font-weight: 600; }
 .queue-list { margin: 0; padding: 0; list-style: none; }
 .queue-list summary {
   display: flex;

@@ -231,10 +231,10 @@ try {
   let contextResets = 0;
   const a = {id: 'a', title: '回复语音消息', source: '主对话', selector: 'replyTo:usingContext:', summary: '整理会议记录'};
   const b = {id: 'b', title: '拟定邮件回复', source: '邮件', selector: 'replyToMail:usingContext:', summary: '<img data-queue-test>'};
-  const c = {id: 'c', title: '回复插队消息', source: '主对话', selector: 'replyTo:usingContext:', summary: '先查交付时间', kind: 'priority'};
+  const c = {id: 'c', title: '核对交付时间', source: '主对话', selector: 'replyTo:usingContext:', summary: '先查交付时间', kind: 'priority'};
   const input = {id: 'input', title: '回复用户消息', summary: '确认草稿', kind: 'pendingInput'};
-  const blankQueue = {current: null, suspended: null, waiting: [], next: null, pendingInputs: []};
-  let queue = {...blankQueue, current: a, next: b, waiting: [b], pendingInputs: [input]};
+  const blankQueue = {current: null, waiting: []};
+  let queue = {current: a, waiting: [b], next: input, suspended: input, pendingInputs: [input]};
   let queueReads = 0;
   shell.on('request', request => {
     const pathname = new URL(request.url()).pathname;
@@ -315,45 +315,52 @@ try {
   const top = await shell.$eval('#messageScroll', node => node.scrollTop);
   assert.ok(top > 0);
   const queueRows = () => shell.$$eval('#queueCalls > li', rows => rows.map(row => row.dataset.id));
+  const queueCaptions = () => shell.$$eval('#queueHeadlines .queue-caption', nodes => nodes.map(n => n.textContent));
+  const rowLabels = () => shell.$$eval('#queueCalls .queue-row-state', nodes => nodes.map(n => n.textContent));
   const waitQueueTitle = label => shell.waitForFunction(text =>
     document.querySelector('#callQueue').getClientRects().length > 0 &&
     document.querySelector('#queueHeadlines').innerText.includes(text), {}, label);
   const waitQueueHidden = () => shell.waitForFunction(() => document.querySelector('#callQueue').getClientRects().length === 0);
   await waitQueueTitle('拟定邮件回复');
+  assert.deepEqual(await queueCaptions(), ['当前', '队首']);
   assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
   await shell.focus('#queueToggle');
   await shell.keyboard.press('Enter');
   await shell.waitForSelector('#queuePanel:not([hidden])');
   assert.deepEqual(await queueRows(), ['a', 'b']);
-  assert.equal(await shell.$eval('#queueInputs > li', row => row.dataset.id), input.id);
+  assert.ok(!(await shell.$eval('#callQueue', n => n.innerText)).includes(input.title));
   const mailSummary = '#queueCalls [data-id="b"] summary';
   await shell.click(mailSummary);
   assert.equal(await shell.$eval('#queueCalls [data-id="b"] details', node => node.open), true);
   assert.match(await shell.$eval('#queueCalls [data-id="b"] dl', node => node.innerText), /replyToMail:usingContext:/);
   assert.equal(await shell.$('[data-queue-test]'), null);
-  queue = {...blankQueue, current: a, next: c, waiting: [c, b]};
+  queue = {current: a, waiting: [c, b]};
   await waitQueueTitle(c.title);
   assert.deepEqual(await queueRows(), ['a', 'c', 'b']);
-  queue = {...blankQueue, current: c, suspended: a, next: a, waiting: [b]};
-  await waitQueueTitle('待接续');
-  assert.match(await shell.$eval('#queueHeadlines', node => node.innerText), /当前插队/);
-  assert.deepEqual(await queueRows(), ['c', 'a', 'b']);
+  assert.deepEqual(await rowLabels(), ['当前', '等待 1', '等待 2']);
+  queue = {current: c, waiting: [b], suspended: a, next: a};
+  await waitQueueTitle(b.title);
+  assert.deepEqual(await queueCaptions(), ['当前', '队首']);
+  assert.deepEqual(await queueRows(), ['c', 'b']);
+  assert.deepEqual(await rowLabels(), ['当前', '等待 1']);
   assert.ok(await shell.$eval('#queueCalls [data-id="b"] details', node => node.open));
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
   assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
-  assert.equal(await shell.$eval('#queuePending', n => n.hidden), true);
-  queue = {...blankQueue, next: input, pendingInputs: [input]};
-  await waitQueueTitle('预计下一项');
-  assert.deepEqual(await queueRows(), []);
-  assert.equal(await shell.$eval('#queueCount', n => n.hidden), true);
-
-  queue = {...blankQueue, current: a};
+  queue = {current: null, waiting: [a]};
   await waitQueueTitle(a.title);
-  assert.deepEqual(await queueRows(), [a.id]);
+  assert.deepEqual(await queueCaptions(), ['队首']);
+  assert.deepEqual(await queueRows(), ['a']);
+  assert.deepEqual(await rowLabels(), ['等待 1']);
+
+  queue = {current: c, waiting: []};
+  await waitQueueTitle(c.title);
+  assert.deepEqual(await queueCaptions(), ['当前']);
+  assert.deepEqual(await queueRows(), [c.id]);
+  assert.equal(await shell.$eval('#queueCount', n => n.hidden), true);
   await shell.click('#queueToggle');
   const busyHistoryHeight = await shell.$eval('#messageScroll', n => n.clientHeight);
-  queue = blankQueue;
+  queue = {...blankQueue, next: input, suspended: c, pendingInputs: [input]};
   await waitQueueHidden();
   assert.ok(await shell.$eval('#messageScroll', n => n.clientHeight) > busyHistoryHeight,
     'Finishing the last call should return the queue strip’s space to chat history');
@@ -362,7 +369,7 @@ try {
   assert.equal(await shell.$eval('#queueToggle', n => n.disabled), false);
 
   queue = null;
-  await waitQueueTitle('暂未同步');
+  await waitQueueHidden();
   assert.equal(await shell.$eval('#queuePanel', n => n.hidden), true);
   queue = blankQueue;
   await shell.click('#navActivity');
@@ -377,7 +384,7 @@ try {
 
   const desktopOpens = streamOpens;
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
-  queue = {...blankQueue, current: a, next: many[0], waiting: many};
+  queue = {current: a, waiting: many};
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
     [320, 640, true, 0, 100, ['0%', '0%']],
     [390, 844, false, null, null, ['—', '—']],

@@ -6,7 +6,7 @@ using System.Web.Script.Serialization;
 
 public static class FakeCodexAppServer {
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
-    static string threadId, turnId, lateFailureTurn, dispatchParentTurn, dispatchTextTurn;
+    static string threadId, turnId, lateFailureTurn, dispatchParentTurn, dispatchTextTurn, cancelChatTurn;
     static bool waitForHandoffRelease;
     static bool drainingPriority, priorityWakePending, checkedParentGuard, answeredLastChild;
     static volatile bool waitForSilenceRelease;
@@ -22,8 +22,8 @@ public static class FakeCodexAppServer {
 | selector input prompt action staged gate deadline result attempts previous original entries tool context activities |
 selector := loomMessage selector.
 input := loomMessage arguments first.
-(selector = #replyTo:usingContext: and: [ (input at: 'text') = 'priority parent fixture' ])
- ifTrue: [ 'hold-for-priority' ] ifFalse: [
+(selector = #replyTo:usingContext: and: [ #('priority parent fixture' 'cancel chat fixture') includes: (input at: 'text') ])
+ ifTrue: [ (input at: 'text') = 'cancel chat fixture' ifTrue: [ 'hold-for-cancel' ] ifFalse: [ 'hold-for-priority' ] ] ifFalse: [
  selector = #replyToSessionMessage:usingConversation: ifTrue: [
   loomSessionId = 'isolation-check' ifFalse: [ self error: 'wrong internal conversation recipient' ].
   prompt := input at: 'text'.
@@ -221,6 +221,16 @@ selector = #closeBrowserUsedFor: ifTrue: [
         }
         var output = (Dictionary<string,object>)((System.Collections.IList)result["contentItems"])[0];
         var value = (Dictionary<string,object>)Json.DeserializeObject((string)output["text"]);
+        if (toolId.StartsWith("cancel-chat-claim-")) {
+            if (!Equals(value["kind"],"subrequest")) throw new InvalidOperationException(Json.Serialize(value));
+            string child = Guid.Parse((string)value["requestId"]).ToString();
+            File.WriteAllText("fixture-cancel-chat-child", child);
+            AfterRelease("release-cancel-chat-parent", () => Tool("cancel-chat-parent-"+(++toolSerial),
+                "[ loomRun request: '" + child + "'. self error: 'stale child still belongs to parent' ] " +
+                "on: Error do: [:e | e messageText = 'stale child still belongs to parent' ifTrue: [e pass]]. " +
+                "loomReturn value: 'parent resumed after cancellation'. true"));
+            return;
+        }
         if (toolId.StartsWith("text-claim-")) {
             if (!Equals(value["kind"],"subrequest") || !Equals(value["selector"],"ask:"))
                 throw new InvalidOperationException("Expected an external text question: "+Json.Serialize(value));
@@ -314,6 +324,10 @@ selector = #closeBrowserUsedFor: ifTrue: [
                 Finish("","interrupted"); break;
             case "hold-for-priority":
                 File.WriteAllText("fixture-priority-parent-ready",turnId);
+                break;
+            case "hold-for-cancel":
+                cancelChatTurn=turnId;
+                File.WriteAllText("fixture-cancel-chat-parent",turnId);
                 break;
             case "hold-for-dispatch":
                 dispatchParentTurn=turnId;
@@ -409,6 +423,12 @@ selector = #closeBrowserUsedFor: ifTrue: [
                     break;
                 case "turn/steer":
                     var steerInput=(Dictionary<string,object>)((System.Collections.IList)args["input"])[0];
+                    if (cancelChatTurn==turnId && Equals(args["expectedTurnId"],turnId)) {
+                        Reply(id,new {turnId});
+                        if (((string)steerInput["text"]).Contains("takePriorityFor:"))
+                            Tool("cancel-chat-claim-"+(++toolSerial), "LoomConversation takePriorityFor: (loomMessage arguments first at: 'id')");
+                        break;
+                    }
                     if ((dispatchParentTurn==turnId || dispatchTextTurn==turnId) && Equals(args["threadId"],threadId)
                         && Equals(args["expectedTurnId"],turnId) && ((string)steerInput["text"]).Contains("loomRun takePriority")) {
                         Reply(id,new {turnId});

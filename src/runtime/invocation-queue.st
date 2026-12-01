@@ -16,6 +16,21 @@ LMInvocation compile: 'nestedReceipt: receipt nestedReceipt := receipt'.
 LMInvocation compile: 'queueDescriptor ^ queueDescriptor copy'.
 LMInvocation compile: 'isPrioritized ^ prioritized == true'.
 LMInvocation compile: 'prioritize ^ queue notNil and: [ queue prioritize: self ]'.
+LMInvocation compile: 'cancel ^ queue notNil and: [ queue cancel: self ]'.
+LMInvocation compile: 'isCancellationRequested ^ admissionState == #cancelled'.
+LMInvocation compile: 'checkCancellation
+ self isCancellationRequested ifTrue: [ LMInvocationCancelled signalFor: self ]'.
+LMInvocation compile: 'shouldStopTransport
+ ^ self isCancellationRequested and: [ queue canStopTransportFor: self ]'.
+LMInvocation compile: 'markCancelled
+ admissionState := #cancelled. admissionGate signal'.
+LMInvocation compile: 'canCancel
+ ^ #(waiting running) includes: admissionState'.
+LMInvocation compile: 'notifyAdmission
+ LMInvocationAdmission value ifNotNil: [ :observe | observe value: self ]'.
+LMInvocation compile: 'onSubrequestCancellation: aBlock cancelSubrequest := aBlock'.
+LMInvocation compile: 'withdrawSubrequest
+ cancelSubrequest ifNotNil: [ cancelSubrequest value ]'.
 LMInvocation compile: 'markPrioritized prioritized := true'.
 LMInvocation compile: 'canNestOnThread: thread
  ^ (#(object ask) includes: queueKind) and: [ requiredThreadId isNil or: [ requiredThreadId = thread ] ]'.
@@ -31,8 +46,16 @@ LMInvocation compile: 'admit
 LMInvocation compile: 'waitForAdmission
  admissionGate wait. ^ admissionState = #running'.
 LMInvocation compile: 'performScheduled: operation
- [ nestedResult := operation value. admissionState := #completed. ^ nestedResult ] on: Error do: [ :error |
-  nestedFailure := error messageText. admissionState := #failed. error pass ]'.
+ | value |
+ self checkCancellation.
+ value := operation on: Error do: [ :error |
+  queue synchronize: [
+   self checkCancellation.
+   ((error isKindOf: LMInvocationCancelled) and: [ error queueId = self queueId ])
+    ifTrue: [ self markCancelled ]
+    ifFalse: [ nestedFailure := error messageText. admissionState := #failed ] ].
+  error pass ].
+ ^ queue synchronize: [ self checkCancellation. admissionState := #completed. nestedResult := value ]'.
 LMInvocation compile: 'abandonIfUnfinished
  (#(waiting running) includes: admissionState) ifTrue: [
   nestedFailure := ''Model call cancelled''. admissionState := #failed ]'.
@@ -47,6 +70,12 @@ scheduler class compile: 'forClient: aClient
 scheduler class compile: 'existingForClientKey: key
  ^ LoomInvocationQueuesLock critical: [
   LoomInvocationQueues values detect: [ :entry | entry client clientKey = key ] ifNone: [ nil ] ]'.
+scheduler class compile: 'restoreCancelledFor: host
+ "A restored checkpoint may still contain a sender that was cancelled after that checkpoint."
+ (LoomInvocationQueuesLock critical: [ LoomInvocationQueues values asArray ]) do: [ :queue |
+  queue invocations do: [ :invocation |
+   (host registry cancelledInvocation: invocation queueId request: nil client: queue client clientKey)
+    ifTrue: [ invocation cancel ] ] ]'.
 scheduler compile: 'initializeFor: aClient
  client := aClient. lock := Mutex new. waiting := OrderedCollection new. managed := OrderedCollection new.
  client hasLegacyTransportWork ifTrue: [
@@ -57,6 +86,16 @@ scheduler compile: 'initializeFor: aClient
    self cancelDetached: abandoned ] newProcess.
   legacyBarrier resume ]'.
 scheduler compile: 'client ^ client'.
+scheduler compile: 'synchronize: operation ^ lock critical: operation'.
+scheduler compile: 'activeInvocation ^ lock critical: [ active ]'.
+scheduler compile: 'canStopTransportFor: invocation
+ ^ lock critical: [ active ~~ invocation or: [ child isNil ] ]'.
+scheduler compile: 'invocations
+ ^ lock critical: [ | entries |
+  entries := self entries.
+  entries fourth, (entries first ifNil: [ #() ] ifNotNil: [ :top | { top } ]), entries third ]'.
+scheduler compile: 'invocationAt: queueId
+ ^ self invocations detect: [ :each | each queueId = queueId ] ifNone: [ nil ]'.
 scheduler compile: 'orderedWaiting
  ^ (waiting select: #isPrioritized), (waiting reject: #isPrioritized)'.
 scheduler compile: 'advance
@@ -77,11 +116,12 @@ scheduler compile: 'cancelDetached: invocation
 scheduler compile: 'submit: invocation during: operation
  client ownsModelTransport ifTrue: [ | previous abandoned |
   previous := lock critical: [ | outer | outer := active. active := invocation. outer ].
-  ^ [ invocation performScheduled: operation ] ensure: [
+  ^ [ invocation notifyAdmission. invocation performScheduled: operation ] ensure: [
    lock critical: [ abandoned := self endChild. active := previous. invocation abandonIfUnfinished ].
    self cancelDetached: abandoned ] ].
  ^ [
   lock critical: [ waiting add: invocation. self advance ].
+  invocation notifyAdmission.
   invocation waitForAdmission
    ifTrue: [ invocation performScheduled: [ client withModelTransport: operation ] ]
    ifFalse: [ invocation nestedAnswer ]
@@ -92,6 +132,29 @@ scheduler compile: 'submit: invocation during: operation
    active == invocation ifTrue: [ abandoned := self endChild. active := nil. self advance ].
    child == invocation ifTrue: [ child := nil. cancelling := true. abandoned := invocation ] ].
   self cancelDetached: abandoned ]'.
+scheduler compile: 'cancel: invocation
+ | action request |
+ action := lock critical: [
+  invocation isCancellationRequested ifTrue: [ ^ true ].
+  invocation canCancel ifFalse: [ ^ false ].
+  (waiting includes: invocation)
+   ifTrue: [ waiting remove: invocation. invocation markCancelled. #waiting ]
+   ifFalse: [ request := client activeRequestId. (managed includes: invocation)
+    ifTrue: [ invocation markCancelled. #managed ]
+    ifFalse: [ child == invocation
+     ifTrue: [ child := nil. cancelling := true. invocation markCancelled. #child ]
+     ifFalse: [
+      (active == invocation and: [ #(object ask) includes: invocation queueKind ]) ifFalse: [ ^ false ].
+      invocation markCancelled. child ifNil: [ #transport ] ifNotNil: [ #afterChild ] ] ] ] ].
+ (#(managed child) includes: action) ifTrue: [
+  [ client recordQueueCancellation: invocation ] ensure: [
+   action = #managed ifTrue: [ invocation withdrawSubrequest ] ifFalse: [
+    self cancelDetached: invocation. self continueAfterChild ].
+   invocation subrequestId ifNotNil: [ client notifyCancellationOf: invocation request: request ] ] ].
+ action = #afterChild ifTrue: [ client recordQueueCancellation: invocation ].
+ (#(transport waiting) includes: action) ifTrue: [ client cancelTransportFor: invocation ].
+ action = #waiting ifTrue: [ self notifyNextPriority ].
+ ^ true'.
 scheduler compile: 'prioritize: invocation
  lock critical: [
   (waiting includes: invocation) ifFalse: [ ^ false ].
@@ -101,7 +164,7 @@ scheduler compile: 'prioritize: invocation
  ^ true'.
 scheduler compile: 'mayNestDuring: request
  ^ request notNil and: [ request = client activeRequestId and: [
-  active isNil or: [ active queueKind ~= #control ] ] ]'.
+  active isNil or: [ active isCancellationRequested not and: [ active queueKind ~= #control ] ] ] ]'.
 scheduler compile: 'notifyNextPriority
  (self nextNestablePriorityForRequest: client activeRequestId) ifNotNil: [ :invocation |
   client notifyPriorityFor: invocation ]'.
@@ -126,7 +189,8 @@ scheduler compile: 'duringSubrequest: invocation forRequest: request do: operati
  observed := lock critical: [
   (request notNil and: [ request = client activeRequestId ])
    ifTrue: [ managed add: invocation. true ] ifFalse: [ false ] ].
- ^ [ invocation performScheduled: operation ] ensure: [ invocation abandonIfUnfinished. observed ifTrue: [
+ ^ [ observed ifTrue: [ invocation notifyAdmission ]. invocation performScheduled: operation ] ensure: [
+  invocation onSubrequestCancellation: nil. invocation abandonIfUnfinished. observed ifTrue: [
   lock critical: [ managed remove: invocation ifAbsent: [] ]. self notifyNextPriority ] ]'.
 scheduler compile: 'finishPriority: invocation result: value
  ^ self settle: invocation value: value failure: nil'.
@@ -136,8 +200,13 @@ scheduler compile: 'settle: invocation value: value failure: reason
  lock critical: [
   child == invocation ifFalse: [ ^ false ].
   child := nil. invocation deliverNested: value failure: reason ].
- self notifyNextPriority.
+ self continueAfterChild.
  ^ true'.
+scheduler compile: 'continueAfterChild
+ | parent |
+ parent := self activeInvocation.
+ (parent notNil and: [ parent shouldStopTransport ])
+  ifTrue: [ client cancelTransportFor: parent ] ifFalse: [ self notifyNextPriority ]'.
 scheduler compile: 'legacyEntry: pair
  | descriptor id |
  pair ifNil: [ ^ nil ].
@@ -181,6 +250,9 @@ scheduler compile: 'snapshot
      nestable ifTrue: [ row at: ''kind'' put: ''priority'' ] ].
     row ]); yourself ]'.
 LMCodexClient compile: 'callQueue ^ LMInvocationQueue forClient: self'.
+LMCodexClient compile: 'recordQueueCancellation: invocation
+ (Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ]) ifNotNil: [ :host |
+  host registry recordCancellationOf: invocation queueId request: nil client: clientKey ]'.
 LMCodexClient compile: 'callQueueSnapshot ^ self callQueue snapshot'.
 LMCodexClient compile: 'priorityThreadForRequest: request
  | host |

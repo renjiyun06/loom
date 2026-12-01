@@ -4,7 +4,7 @@
 (DynamicVariable << #LMBusinessProcess slots: #(); package: 'Loom-Codex') install.
 question := (Object << #LMBusinessQuestion slots: #(id origin invocation gate answer failure); package: 'Loom-Codex') install.
 scope := (Object << #LMBusinessScope slots: #(client threadId call parent record lock execution result completed closed toolLock); package: 'Loom-Codex') install.
-run := (Object << #LMBusinessRun slots: #(id scope worker events lock pending delivered cancelled toolCallId enclosing parent stagedAnswer outcome checkpointId checkpointAt); package: 'Loom-Codex') install.
+run := (Object << #LMBusinessRun slots: #(id scope worker events lock pending delivered cancelled toolCallId enclosing parent stagedAnswer outcome checkpointId checkpointAt resumeAfterCancellation); package: 'Loom-Codex') install.
 question compile: 'initialize
  super initialize. id := UUID new asString. gate := Semaphore new'.
 question compile: 'id ^ id'.
@@ -18,6 +18,7 @@ question compile: 'description
   at: ''originExecutionId'' put: origin id; at: ''selector'' put: invocation message selector asString; yourself'.
 question compile: 'wait
  gate wait.
+ invocation checkCancellation.
  failure ifNotNil: [ self error: failure ].
  ^ answer'.
 question compile: 'answer: anObject answer := anObject'.
@@ -61,7 +62,14 @@ scope compile: 'record: phase run: run question: aQuestion
 scope compile: 'evaluate: aBlock
  | serial |
  serial := lock critical: [ toolLock ifNil: [ toolLock := Mutex new ] ].
- ^ serial critical: [ | run |
+ ^ serial critical: [ | run withdrawn resumed |
+  "A question can be withdrawn by its caller between two model tool calls.
+   Consume the next event from its worker just as answer:with: would have done."
+  [ withdrawn := lock critical: [
+    execution ifNotNil: [ :current | current takeCancelledContinuation ifTrue: [ current ] ] ].
+   withdrawn notNil ] whileTrue: [
+    resumed := withdrawn nextEvent.
+    (resumed at: ''kind'') = ''subrequest'' ifTrue: [ ^ resumed ] ].
   run := lock critical: [ | next |
    closed = true ifTrue: [ self error: ''This turn has ended'' ].
    (execution notNil and: [ execution awaitsProgram ]) ifTrue: [ self error: ''Business execution is busy'' ].
@@ -140,6 +148,7 @@ run compile: 'ancestorFor: key
 run compile: 'ask: message caller: caller through: destination
  | q queue complete |
  q := LMBusinessQuestion new from: self message: message caller: caller; yourself.
+ q invocation onSubrequestCancellation: [ destination withdraw: q ].
  complete := [ destination publish: q. q wait ].
  queue := (Smalltalk globals at: #LMInvocationQueue ifAbsent: [ nil ])
   ifNotNil: [ :type | type existingForClientKey: destination client ].
@@ -147,10 +156,29 @@ run compile: 'ask: message caller: caller through: destination
   queue duringSubrequest: q invocation forRequest: destination callId do: complete ]'.
 run compile: 'publish: q
  lock critical: [
+  q invocation checkCancellation.
   (cancelled = true or: [ pending notNil ]) ifTrue: [ self error: ''Business execution cannot accept a second pending subrequest'' ].
+  q invocation subrequestId: q id.
   pending := q.
   scope record: ''subrequest'' run: self question: q.
   events nextPut: q description ]'.
+run compile: 'withdraw: question
+ ^ scope withdraw: question from: self'.
+run compile: 'withdrawPending: question
+ ^ lock critical: [
+  pending == question ifFalse: [ false ] ifTrue: [
+   delivered == true ifTrue: [ resumeAfterCancellation := true ].
+   pending := nil. delivered := false. question signalAnswer. true ] ]'.
+run compile: 'takeCancelledContinuation
+ ^ lock critical: [ resumeAfterCancellation == true ifTrue: [ resumeAfterCancellation := false. true ] ifFalse: [ false ] ]'.
+scope compile: 'withdraw: question from: target
+ | descendants |
+ descendants := lock critical: [ | current children |
+  current := execution. children := OrderedCollection new.
+  [ current notNil and: [ current ~~ target ] ] whileTrue: [ children add: current. current := current enclosing ].
+  (current isNil or: [ (target withdrawPending: question) not ]) ifTrue: [ ^ self ].
+  execution := target. children ].
+ descendants do: [ :each | each cancel. self record: ''cancelled'' run: each question: nil ]'.
 run compile: 'questionWithId: requestId
  ^ lock critical: [
   (pending notNil and: [ pending id = requestId and: [ delivered = true ] ])
@@ -188,8 +216,11 @@ run compile: 'nextEvent
  | event |
  event := events next.
  event isDictionary ifTrue: [
-  lock critical: [ cancelled = true ifTrue: [ self error: ''Owning turn ended'' ]. delivered := true ].
-  ^ event copy at: ''executionId'' put: id; yourself ].
+  lock critical: [
+   cancelled = true ifTrue: [ self error: ''Owning turn ended'' ].
+   (pending notNil and: [ pending id = (event at: ''requestId'') ]) ifTrue: [
+    delivered := true. ^ event copy at: ''executionId'' put: id; yourself ] ].
+  ^ self nextEvent ].
  event first = #failed
   ifTrue: [ outcome := LMExecutionActivity preview: event second ]
   ifFalse: [ outcome ifNil: [

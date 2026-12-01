@@ -34,6 +34,8 @@ conversation compile: 'storage: action options: options
  action = ''replace-project-ids'' ifTrue: [
   ^ store replaceProjectIds: (options at: ''projectIds'') forMessage: (options at: ''id'') ].
  action = ''pending'' ifTrue: [ ^ store pending ].
+ action = ''cancel'' ifTrue: [ ^ store cancelMessage: (options at: ''id'') ].
+ action = ''cancelled'' ifTrue: [ ^ store isMessageCancelled: (options at: ''id'') ].
  action = ''prioritize'' ifTrue: [ ^ store prioritizeMessage: (options at: ''id'') during: (options at: ''parentId'' ifAbsent: [ nil ]) ].
  action = ''pending-priorities'' ifTrue: [ ^ store pendingPrioritiesFor: (options at: ''parentId'') ].
  action = ''audio-messages'' ifTrue: [ ^ store audioMessages ].
@@ -125,6 +127,27 @@ conversation compile: 'prioritizeMessage: id
   Dictionary new at: ''ok'' put: true; yourself
  ] on: Error do: [ :error |
   Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ]'.
+conversation compile: 'cancelMessage: id
+ ^ [ | defer |
+  (id isString and: [ id isNotEmpty ]) ifFalse: [ self error: ''消息标识无效。'' ].
+  defer := mutex critical: [
+   self storage: ''cancel'' options: (Dictionary new at: ''id'' put: id; yourself).
+   currentId = id and: [ priorityMessageId notNil ] ].
+  defer ifFalse: [ self cancelInvocationsForMessage: id ].
+  gate signal.
+  self notifyPendingPriority.
+  Dictionary new at: ''ok'' put: true; yourself
+ ] on: Error do: [ :error |
+  Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ]'.
+conversation compile: 'isMessageCancelled: id
+ ^ self storage: ''cancelled'' options: (Dictionary new at: ''id'' put: id; yourself)'.
+conversation compile: 'cancelInvocationsForMessage: id
+ client callQueue invocations do: [ :invocation |
+  (self invocation: invocation belongsToMessage: id) ifTrue: [ invocation cancel ] ]'.
+conversation compile: 'invocation: invocation belongsToMessage: id
+ invocation message selector = #closeBrowserUsedFor: ifTrue: [
+  ^ (invocation queueDescriptor at: ''messageId'' ifAbsent: [ nil ]) = id ].
+ ^ (self messageIdForInvocation: invocation) = id'.
 conversation compile: 'messageIdForInvocation: invocation
  | message context |
  message := invocation message.
@@ -156,9 +179,12 @@ conversation compile: 'notifyPendingPriority
  parentId ifNil: [ ^ self ].
  "RPC acknowledgements may need the Codex reader or a runtime checkpoint.
  Never wait for the transport while holding the conversation mutex."
- [ | candidate host |
+ [ | candidate host cancelParent |
   candidate := mutex critical: [
-   (currentId = parentId and: [ priorityMessageId isNil ]) ifTrue: [ self readyPriorityFor: parentId ] ].
+   (currentId = parentId and: [ priorityMessageId isNil ]) ifTrue: [
+    cancelParent := self isMessageCancelled: parentId.
+    cancelParent ifFalse: [ self readyPriorityFor: parentId ] ] ].
+  cancelParent == true ifTrue: [ self cancelInvocationsForMessage: parentId ].
   candidate ifNotNil: [
    host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ].
    host ifNotNil: [
@@ -292,8 +318,12 @@ conversation compile: 'processClaimed: message
   mutex critical: [ currentId := nil. priorityMessageId := nil. priorityRun := nil ].
   self publishWebConversationState ]'.
 conversation compile: 'completedReplyFor: message
- ^ LMPriorityReplyReceipt value: ((message at: ''id'') -> nil)
-  during: [ self completeReplyAndBrowserFor: message ]'.
+ | id |
+ id := message at: ''id''.
+ ^ LMInvocationAdmission value: [ :call |
+    ((self invocation: call belongsToMessage: id) and: [ self isMessageCancelled: id ])
+     ifTrue: [ call cancel ] ]
+  during: [ LMPriorityReplyReceipt value: (id -> nil) during: [ self completeReplyAndBrowserFor: message ] ]'.
 conversation compile: 'completeReplyAndBrowserFor: message
  | reply id |
  id := message at: ''id''.
@@ -301,8 +331,10 @@ conversation compile: 'completeReplyAndBrowserFor: message
   reply ifNil: [
    reply := [ self captureReplyTo: message ] on: Error do: [ :error |
     LMBusinessProcess value ifNotNil: [ :run | run isCancelled ifTrue: [ error pass ] ].
-    Dictionary new at: ''ok'' put: false; at: ''text'' put: error messageText;
-     at: ''invocation'' put: (self replyInvocationFor: message); yourself ].
+    (error isKindOf: LMInvocationCancelled)
+     ifTrue: [ Dictionary new at: ''ok'' put: false; at: ''cancelled'' put: true; at: ''text'' put: ''已取消''; yourself ]
+     ifFalse: [ Dictionary new at: ''ok'' put: false; at: ''text'' put: error messageText;
+      at: ''invocation'' put: (self replyInvocationFor: message); yourself ] ].
    reply at: ''id'' put: id.
    (reply at: ''browserAction'' ifAbsent: [ ''none'' ]) = ''close'' ifTrue: [
     self storage: ''stage-browser-reply'' options: (Dictionary new at: ''reply'' put: reply; yourself).
@@ -325,6 +357,8 @@ conversation compile: 'run
 conversation compile: 'start
  self directory.
  self publishWebConversationState.
+ self displayMessageId ifNotNil: [ :id |
+  (self isMessageCancelled: id) ifTrue: [ self cancelInvocationsForMessage: id ] ].
  (worker isNil or: [ worker isTerminated ]) ifTrue: [
   worker := [ self run ] fork.
   worker name: ''Loom conversation loop'' ].

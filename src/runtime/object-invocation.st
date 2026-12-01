@@ -1,9 +1,15 @@
 "An intercepted Smalltalk send. The arguments and result stay in this image."
-| invocation |
+| invocation cancelled |
+cancelled := (Error << #LMInvocationCancelled slots: #(queueId); package: 'Loom-Codex') install.
+cancelled compile: 'queueId ^ queueId'.
+cancelled compile: 'queueId: anId queueId := anId'.
+cancelled class compile: 'signalFor: invocation
+ ^ self new queueId: invocation queueId; signal: ''调用已取消'' '.
+(DynamicVariable << #LMInvocationAdmission slots: #(); package: 'Loom-Codex') install.
 invocation := (Object << #LMInvocation
  slots: #(message caller requestId submitted result attempts originalRequestId replacesRequestId
   queue queueId queueKind queueDescriptor requiredThreadId originatingRun admissionGate admissionState
-  prioritized nestedResult nestedFailure nestedReceipt priorityRun);
+  prioritized nestedResult nestedFailure nestedReceipt priorityRun cancelSubrequest subrequestId);
  package: 'Loom-Codex') install.
 Smalltalk globals at: #LoomPendingInvocations ifAbsentPut: [ Dictionary new ].
 invocation class compile: 'pendingAt: id
@@ -14,6 +20,8 @@ invocation compile: 'message: aMessage caller: aContext
  submitted := false'.
 invocation compile: 'message ^ message'.
 invocation compile: 'caller ^ caller'.
+invocation compile: 'subrequestId ^ subrequestId'.
+invocation compile: 'subrequestId: anId subrequestId := anId'.
 invocation compile: 'attempts ^ attempts ifNil: [ #() ] ifNotNil: [ attempts asArray ]'.
 invocation compile: 'activities
  "The activity registry. Scope the history by the request IDs in attempts."
@@ -37,6 +45,7 @@ invocation compile: 'detach
 invocation compile: 'evaluate: toolCode sessionId: sessionId returning: returnBlock
  ^ toolCode valueWithArguments: { caller. message. sessionId. returnBlock }'.
 invocation compile: 'return: anObject
+ self checkCancellation.
  requestId ifNil: [ self error: ''This Loom object invocation is no longer active'' ].
  submitted ifTrue: [
   result == anObject ifFalse: [ self error: ''This invocation already has a different return object'' ].
@@ -48,6 +57,7 @@ invocation compile: 'discardUnsavedResult
  submitted := false.
  result := nil'.
 invocation compile: 'result
+ self checkCancellation.
  (#(completed delivered failed) includes: admissionState) ifTrue: [
   nestedFailure ifNotNil: [ self error: nestedFailure ]. ^ nestedResult ].
  submitted ifFalse: [ self error: ''Codex did not return a GT object for '', message selector asString ].
@@ -74,6 +84,7 @@ LMCodexClient compile: 'runModelInvocation: original
    outcome := self objectAttempt: original for: original.
    receipt := outcome first.
    [ self shouldContinueAfter: receipt ] whileTrue: [
+    original checkCancellation.
     outcome := self recover: original after: receipt.
     receipt := outcome first ].
    (receipt at: ''ok'') ifFalse: [ self error: (receipt at: ''error'') ].

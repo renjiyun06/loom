@@ -126,6 +126,7 @@ LMConversation compile: 'speechCorrectionAt: messageId
  ^ file exists ifTrue: [ STONJSON fromString: file contents ] ifFalse: [ nil ]'.
 LMConversation compile: 'recordSpeechCorrection: receipt for: messageId
  ^ mutex critical: [
+  (self isMessageCancelled: messageId) ifTrue: [ LMInvocationCancelled signal: ''消息已取消。'' ].
   (self speechCorrectionAt: messageId) ifNil: [ | file |
    file := self speechCorrectionFile: messageId.
    file parent ensureCreateDirectory.

@@ -1308,37 +1308,46 @@ function newMessage() {
   const promote = element("button", "quiet message-action message-promote", "插队");
   promote.type = "button";
   promote.setAttribute("aria-description", "排到普通待处理消息前面");
+  const cancel = element("button", "quiet message-action message-cancel", "取消");
+  cancel.type = "button";
+  cancel.setAttribute("aria-label", "取消这条消息的调用");
   const error = element("span", "error message-state-error");
   error.setAttribute("role", "alert");
   error.hidden = true;
-  state.append(status, promote, error);
+  state.append(status, promote, cancel, error);
   body.append(attachments, audio, content, corrections);
   details.append(voiceStatus, state);
   footer.append(details, time);
   row.append(body, footer);
-  const node = { row, footer, details, time, audio, player, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, error };
-  promote.addEventListener("click", () => promoteMessage(node));
+  const node = { row, footer, details, time, audio, player, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, cancel, error };
+  promote.addEventListener("click", () => actOnMessage(node, "promote"));
+  cancel.addEventListener("click", () => actOnMessage(node, "cancel"));
   return node;
 }
 
-async function promoteMessage(node) {
-  if (!authenticated || node.promote.hidden || node.promote.disabled) return;
+async function actOnMessage(node, action) {
+  if (!authenticated || node[action].hidden || node[action].disabled) return;
   const generation = session;
   const messageId = node.row.dataset.id.slice(0, -"-user".length);
-  node.promote.disabled = true;
+  node.promote.disabled = node.cancel.disabled = true;
   node.error.hidden = true;
   try {
-    await api("messages/promote", {
+    await api(`messages/${action}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messageId }),
-      failure: "插队失败，请重试。",
+      failure: action === "cancel" ? "取消失败，请重试。" : "插队失败，请重试。",
     });
-    if (generation === session && !node.promote.hidden) {
+    if (generation !== session) return;
+    if (action === "cancel") {
+      node.cancelled = true;
+      node.unanswered = node.cancellable = false;
+      updateMessageState(node, false, false);
+    } else if (!node.promote.hidden) {
       setText(node.status, "优先排队中");
       node.promote.hidden = true;
     }
-    if (generation === session) callQueue?.refresh();
+    callQueue?.refresh();
   } catch (error) {
     if (generation !== session) return;
     if (error.status === 401) leaveChat(signInExpired);
@@ -1350,7 +1359,7 @@ async function promoteMessage(node) {
     if (generation === session) {
       stopPolling();
       await refreshState();
-      node.promote.disabled = false;
+      node.promote.disabled = node.cancel.disabled = false;
     }
   }
 }
@@ -1424,7 +1433,9 @@ function updateMessage(node, data) {
   node.voiceStatus.hidden = !voiceStatus;
   node.voiceFallback.hidden = !audio || Boolean(source || text || node.attachments.childElementCount || corrections.length);
   node.audio.hidden = !source && node.voiceFallback.hidden;
-  node.unanswered = user && (data.queued === true || data.processing === true || data.waitingToResume === true);
+  node.cancelled = user && data.cancelled === true;
+  node.cancellable = user && data.cancellable === true;
+  node.unanswered = node.cancellable || (user && (data.queued === true || data.processing === true || data.waitingToResume === true));
   const processing = node.unanswered && data.id === `${activeMessageId}-user`;
   const waiting = node.unanswered && data.id === `${suspendedMessageId}-user`;
   const queued = node.unanswered && data.queued === true && !processing && !waiting;
@@ -1434,12 +1445,13 @@ function updateMessage(node, data) {
 function updateMessageState(node, processing, queued, priority, waiting = false) {
   node.row.classList.toggle("processing", processing);
   node.row.classList.toggle("waiting-to-resume", waiting);
-  node.state.hidden = !queued && !processing && !waiting;
+  node.cancel.hidden = !node.cancellable;
+  node.state.hidden = !queued && !processing && !waiting && !node.cancelled && node.cancel.hidden;
   node.details.hidden = node.state.hidden && node.voiceStatus.hidden;
   node.footer.hidden = node.details.hidden && node.time.hidden;
-  setText(node.status, processing ? "处理中..." : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "");
+  setText(node.status, node.cancelled ? "已取消" : processing ? "处理中..." : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "");
   node.promote.hidden = !queued || priority;
-  if (node.promote.hidden) node.error.hidden = true;
+  if (node.promote.hidden && node.cancel.hidden) node.error.hidden = true;
 }
 
 function removeMessage(row) {

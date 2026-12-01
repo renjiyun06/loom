@@ -307,6 +307,9 @@ web class compile: 'messagesFromRecords: rows displayIds: ids
    at: ''attachments'' put: attachments;
    at: ''corrections'' put: (corrections isArray ifTrue: [ corrections select: #isString ] ifFalse: [ #() ]);
    yourself.
+  reply ifNil: [ user at: ''cancellable'' put: true ].
+  (reply notNil and: [ reply at: ''cancelled'' ifAbsent: [ false ] ])
+   ifTrue: [ user at: ''cancelled'' put: true ].
   (reply isNil and: [ current = id ]) ifTrue: [ user at: ''processing'' put: true ].
   (reply isNil and: [ suspended = id ]) ifTrue: [ user at: ''waitingToResume'' put: true ].
   canQueue := true.
@@ -321,7 +324,7 @@ web class compile: 'messagesFromRecords: rows displayIds: ids
    user at: ''queued'' put: true.
    (message at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ user at: ''priority'' put: true ] ].
   messages add: user.
-  reply ifNotNil: [
+  (reply notNil and: [ (reply at: ''cancelled'' ifAbsent: [ false ]) not ]) ifTrue: [
     messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
      at: ''sequence'' put: sequence;
      at: ''text'' put: (reply at: ''text'' ifAbsent: [ '''' ]);
@@ -358,6 +361,8 @@ web class compile: 'submitText: text files: paths priority: priority
 (web class includesSelector: #correctMessage:text:) ifTrue: [ web class removeSelector: #correctMessage:text: ].
 web class compile: 'prioritizeMessage: id
  ^ self conversation prioritizeMessage: id'.
+web class compile: 'cancelMessage: id
+ ^ self conversation cancelMessage: id'.
 web class compile: 'submitAudioFile: path text: text
  ^ self submitAudioFile: path text: text files: #()'.
 web class compile: 'submitAudioFile: path text: text files: paths

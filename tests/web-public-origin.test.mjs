@@ -52,6 +52,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   let switches = 0;
   const saved = [];
   const submissions = [];
+  const cancellations = [];
   const readUpload = async file => ({name: path.basename(file), content: await fs.readFile(file, 'utf8')});
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
@@ -78,6 +79,10 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       if (messageId !== 'queued') return {ok: false, error: '该消息已结束。'};
       state = {...state, messages: state.messages.map(message => message.queued ? {...message, priority: true} : message)};
       return {ok: true};
+    },
+    cancelMessage: messageId => {
+      cancellations.push(messageId);
+      return messageId === 'queued' ? {ok: true} : {ok: false, error: '消息已完成。'};
     },
     toolbarStatus,
     settings: () => settings,
@@ -300,6 +305,19 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal(JSON.parse((await olderRead).body).messages[1].priority, undefined);
     const refreshed = await request(publicOrigin, '/api/state', {headers: {Authorization}});
     assert.equal(JSON.parse(refreshed.body).messages[1].priority, true);
+  });
+
+  await t.test('cancellation targets a single message and requires the authenticated origin', async () => {
+    const headers = {Authorization, Origin: publicOrigin, 'Content-Type': 'application/json'};
+    const send = (id, auth = headers) => request(publicOrigin, '/api/messages/cancel',
+      {method: 'POST', headers: auth, body: JSON.stringify({messageId: id})});
+    assert.equal((await send('queued', {Origin: publicOrigin})).status, 401);
+    assert.equal((await send('queued', {...headers, Origin: otherPort})).status, 403);
+    assert.equal((await send('../queued')).status, 400);
+    assert.deepEqual(cancellations, []);
+    assert.equal((await send('queued')).status, 200);
+    assert.equal((await send('finished')).status, 409);
+    assert.deepEqual(cancellations, ['queued', 'finished']);
   });
 
   await t.test('toolbar and session settings use the authenticated origin and reflect changes', async () => {

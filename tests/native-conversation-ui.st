@@ -241,6 +241,16 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
   userRow descriptor: (userMessage copy at: 'waitingToResume' put: true; yourself).
   check value: (strip children size = 1 and: [ strip children first text asString = '等待继续' ])
    value: 'a suspended message has its own status and no promotion action'.
+  #('queued' 'processing' 'waitingToResume') do: [ :flag |
+   userRow descriptor: (userMessage copy at: flag put: true; at: 'cancellable' put: true; yourself).
+   check value: (strip childWithId: #loomCancelMessage ifFound: [ :element | element isKindOf: BrButton ] ifNone: [ false ])
+    value: 'a cancellable ', flag, ' row offers its own cancel action' ].
+  userRow descriptor: (userMessage copy at: 'cancellable' put: true; yourself).
+  check value: (strip children size = 1 and: [ strip children first == (strip childNamed: #loomCancelMessage) ])
+   value: 'a submitted recording can be cancelled before transcription is ready'.
+  userRow descriptor: (userMessage copy at: 'cancelled' put: true; yourself).
+  check value: (strip children size = 1 and: [ strip children first text asString = '已取消' ])
+   value: 'cancellation replaces both actions with a terminal status on the original row'.
   userRow descriptor: (userMessage copy at: 'text' put: '这条较长的消息用来核对下方状态和时间是否与两侧边缘对齐';
    at: 'processing' put: true; yourself); forceLayout; forceLayout.
   check value: (((bounds value: strip children first) left - (bounds value: bubble) left) abs < 1 and: [

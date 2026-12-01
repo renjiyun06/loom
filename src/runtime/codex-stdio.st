@@ -84,6 +84,7 @@ transport compile: 'executionAt: id
  self error: ''Parent business execution is no longer active'''.
 transport compile: 'businessScopeDuring: current
  ^ self turnsLock critical: [
+  (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ self error: ''调用已取消'' ].
   current at: ''businessScope'' ifAbsentPut: [
    LMBusinessScope new client: (current at: ''clientKey'') call: (current at: ''requestId'')
     parent: (current at: ''parentExecution'' ifAbsent: [ nil ])
@@ -157,7 +158,9 @@ transport compile: 'receiveRPC: message id: id
    current at: ''turnId'' put: (turn at: ''id'').
    self noteTurnProgress: ''轮次已开始'' at: Time millisecondClockValue during: current.
    events := current removeKey: ''earlyTurnEvents''.
-   events do: [ :event | self receive: event ] ] ].
+   events do: [ :event | self receive: event ].
+   (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [
+    self sendInterruptWithoutWaitingDuring: current ] ] ].
  (message at: ''result'' ifAbsent: [ nil ]) ifNotNil: [ :response |
   (response isDictionary and: [ response includesKey: ''turnId'' ]) ifTrue: [
    self activeCalls do: [ :each | | steer |
@@ -195,7 +198,8 @@ usage ifNotNil: [
     (item at: ''type'') = ''agentMessage'' ifTrue: [ (current at: ''messages'') at: (item at: ''id'') put: item ] ] ].
   (method = ''turn/completed'' and: [ turnId notNil ]) ifTrue: [
    current at: ''completed'' ifAbsentPut: [ params at: ''turn'' ].
-   (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) ifTrue: [
+   ((current at: ''releasedAfterSilence'' ifAbsent: [ false ]) or: [
+    current at: ''cancelRequested'' ifAbsent: [ false ] ]) ifTrue: [
     self removeTurn: current ] ] ] ].
 id ifNotNil: [
  [
@@ -347,13 +351,14 @@ transport compile: 'recordNetworkWait: probe during: current title: title status
  [ registry recordNetworkWait: (probe at: ''waitActivity'') during: current title: title status: status ]
   on: Error do: [ :error | Smalltalk globals at: #LoomActivityWriteError put: error messageText ]'.
 transport compile: 'permitsTool: params during: current
- ^ current notNil and: [ (self isActive: current) and: [ (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not and: [
+ ^ current notNil and: [ (current at: ''cancelRequested'' ifAbsent: [ false ]) not and: [
+ (self isActive: current) and: [ (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not and: [
  (current at: ''turnId'') notNil and: [
  (params at: ''tool'' ifAbsent: [ nil ]) = ''runtime_eval'' and: [
  (params at: ''threadId'' ifAbsent: [ nil ]) = (current at: ''threadId'') and: [
  | turn |
  turn := params at: ''turnId'' ifAbsent: [ nil ].
- turn isNil or: [ turn = (current at: ''turnId'') ] ] ] ] ] ] ]'.
+ turn isNil or: [ turn = (current at: ''turnId'') ] ] ] ] ] ] ] ]'.
 transport compile: 'evaluateTool: raw during: current
  | arguments scope event |
 Processor activeProcess == LoomMailboxProcess ifTrue: [
@@ -381,6 +386,7 @@ transport compile: 'objectReturnLockDuring: current
  ^ self turnsLock critical: [ current at: ''objectReturnLock'' ifAbsentPut: [ Mutex new ] ]'.
 transport compile: 'saveObject: object from: invocation during: current
  ^ (self objectReturnLockDuring: current) critical: [
+  (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ self error: ''调用已取消'' ].
   ((self isActive: current) and: [ (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not and: [
    (current includesKey: ''completed'') not ] ])
    ifFalse: [ self error: ''This Codex turn has already ended'' ].
@@ -437,23 +443,30 @@ thread ifNil: [
 ^ thread'.
 transport compile: 'ask: request settings: settings workspace: workspace
  | current result previous |
-"An early business result leaves the App Server turn busy until its terminal event."
-[ (previous := self activeForClient: (request at: ''clientKey'')) notNil and: [ previous at: ''releasedAfterSilence'' ifAbsent: [ false ] ] ] whileTrue: [
+"A released caller can submit the next invocation before the old App Server turn has drained."
+[ (previous := self activeForClient: (request at: ''clientKey'')) notNil and: [
+ (previous at: ''releasedAfterSilence'' ifAbsent: [ false ]) or: [ previous at: ''cancelRequested'' ifAbsent: [ false ] ] ] ] whileTrue: [
  self checkAlive.
  (Delay forMilliseconds: 25) wait ].
 current := Dictionary new at: ''requestId'' put: (request at: ''id''); at: ''clientKey'' put: (request at: ''clientKey'');
+ at: ''queueId'' put: (request at: ''queueId'' ifAbsent: [ nil ]);
  at: ''threadId'' put: nil; at: ''turnId'' put: nil; at: ''objectInvocation'' put: (request at: ''objectInvocation'' ifAbsent: [ false ]);
  at: ''messages'' put: OrderedDictionary new; at: ''startedAt'' put: registry now; yourself.
-request at: ''parentExecutionId'' ifPresent: [ :id | current at: ''parentExecution'' put: (self executionAt: id) ].
 self registerTurn: current.
 [
  result := [
   | thread turn params |
+  (registry cancelledInvocation: (current at: ''queueId'') request: (current at: ''requestId'') client: (current at: ''clientKey''))
+   ifTrue: [ current at: ''cancelRequested'' put: true ].
+  (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
+  request at: ''parentExecutionId'' ifPresent: [ :id | current at: ''parentExecution'' put: (self executionAt: id) ].
   thread := self openThreadFor: current request: request in: workspace.
   params := (settings turnParamsForThread: thread) at: ''threadId'' put: thread;
    at: ''input'' put: {Dictionary new at: ''type'' put: ''text''; at: ''text'' put: (request at: ''prompt'');
     at: ''text_elements'' put: #(); yourself}; yourself.
+  (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
   self rpc: ''turn/start'' params: params.
+  (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
   (LMInvocationQueue existingForClientKey: (current at: ''clientKey'')) ifNotNil: [ :queue |
    (queue nextNestablePriorityForRequest: (current at: ''requestId'') onThread: thread) ifNotNil: [ :priority |
     queue client notifyPriorityFor: priority ] ].
@@ -465,18 +478,25 @@ self registerTurn: current.
   [ (turn := current at: ''completed'' ifAbsent: [ nil ]) isNil and: [
    (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not ] ] whileTrue: [
    self checkAlive.
+   (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
    self recordTurnSilenceDuring: current at: Time millisecondClockValue.
    (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) ifFalse: [ (Delay forMilliseconds: 25) wait ] ].
   (current at: ''releasedAfterSilence'' ifAbsent: [ false ])
    ifTrue: [ self finishSilentTurn: current ]
    ifFalse: [ self finishTurn: turn active: current model: (params at: ''model'' ifAbsent: [ models at: thread ifAbsent: [ nil ] ]) ]
  ] on: Error do: [ :error |
+  (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
   [ self interruptDuring: current ] on: Error do: [ :ignored | nil ].
   (self receiptFrom: current) at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ].
  ^ result
 ] ensure: [
  (current at: ''businessScope'' ifAbsent: [ nil ]) ifNotNil: #close.
- (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) ifFalse: [ self removeTurn: current ] ]'.
+ ((current at: ''releasedAfterSilence'' ifAbsent: [ false ]) or: [
+   (current at: ''cancelRequested'' ifAbsent: [ false ]) and: [
+    (current at: ''turnId'') notNil and: [ (current includesKey: ''completed'') not ] ] ])
+  ifFalse: [ self removeTurn: current ] ]'.
+transport compile: 'cancellationReceiptDuring: current
+ ^ (self receiptFrom: current) addAll: (registry cancelledReceiptFor: (current at: ''requestId'')); yourself'.
 transport compile: 'finishSilentTurn: current
  | receipt |
  receipt := (self receiptFrom: current) at: ''ok'' put: true; at: ''text'' put: '''';
@@ -493,6 +513,7 @@ transport compile: 'finishTurn: turn active: current model: model
  | receipt status objectCall saved handoff error rows finals text messages |
 status := turn at: ''status''.
 receipt := self receiptFrom: current.
+(current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
 receipt at: ''turnStatus'' put: status; at: ''model'' put: model.
 objectCall := current at: ''objectInvocation''.
 handoff := current at: ''handoffRequested'' ifAbsent: [ false ].
@@ -592,12 +613,31 @@ transport compile: 'steerText: prompt during: current
 transport compile: 'canHandoffDuring: current
  ^ (self canSteerDuring: current) and: [ current at: ''objectInvocation'' ifAbsent: [ false ] ]'.
 transport compile: 'canSteerDuring: current
- ^ current notNil and: [ (self isActive: current) and: [
+ ^ current notNil and: [ (current at: ''cancelRequested'' ifAbsent: [ false ]) not and: [ (self isActive: current) and: [
   (current at: ''turnId'') notNil and: [
   (current at: ''turnProgressEnded'' ifAbsent: [ false ]) not and: [
   (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not and: [
   (current at: ''handoffRequested'' ifAbsent: [ false ]) not and: [
-  (current at: ''interruptionSent'' ifAbsent: [ false ]) not ] ] ] ] ] ]'.
+  (current at: ''interruptionSent'' ifAbsent: [ false ]) not ] ] ] ] ] ] ]'.
+transport compile: 'cancelInvocation: queueId request: id client: key
+ | current scope |
+ current := self activeForClient: key.
+ current ifNil: [ ^ self ].
+ (current at: ''queueId'' ifAbsent: [ nil ])
+  ifNil: [ (current at: ''requestId'') = id ifFalse: [ ^ self ] ]
+  ifNotNil: [ :scheduled | scheduled = queueId ifFalse: [ ^ self ] ].
+ scope := self turnsLock critical: [
+  current at: ''cancelRequested'' put: true.
+  current at: ''businessScope'' ifAbsent: [ nil ] ].
+ self sendInterruptWithoutWaitingDuring: current.
+ scope ifNotNil: [ [ scope close ] fork ]'.
+transport compile: 'notifyCancellationOf: invocation request: id client: key
+ | current prompt |
+ current := self activeForClient: key.
+ (current notNil and: [ (current at: ''requestId'') = id and: [ self canTakePriorityDuring: current ] ]) ifFalse: [ ^ false ].
+ prompt := ''用户已取消子调用 '', invocation message selector asString, ''，子请求编号 '', invocation subrequestId,
+  ''。停止办理这一项。它的等待方已收到取消，请接续尚在等待的工作。''.
+ ^ self steerText: prompt during: current'.
 transport compile: 'requestHandoffFor: key request: requestId
  | current |
  current := self activeForClient: key.

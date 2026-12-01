@@ -42,6 +42,7 @@ answer: message
   (self speechCorrectionAt: (input at: 'id')) ifNil: [ self error: '语音回复缺少纠正后的文字' ].
   reply
  ] on: Error do: [ :error |
+  (error isKindOf: LMInvocationCancelled) ifTrue: [ error pass ].
   LMBusinessProcess value ifNotNil: [ :run | run isCancelled ifTrue: [ error pass ] ].
   self recordSpeechCorrection: (Dictionary new at: 'ok' put: false; at: 'error' put: error messageText; yourself)
    for: (input at: 'id').

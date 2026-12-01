@@ -740,4 +740,57 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
  verify value: (((read value: 'web-call-request') at: 'revision') > before and: [
   ((read value: 'result') at: 'revision') > before ]) value: 'a receipt wakes readers of both the request and the final reply'.
 ] value.
+[ | store transportClass transport queueId id key current rpc response request tool |
+ store := LMNativeSessionRegistry new initializeAt: base / 'cancelled-calls'; yourself.
+ transportClass := (LMNativeCodexTransport << #LMTransportCancellationFixture
+  slots: #(writes); package: 'Loom-Tests') install.
+ transportClass compile: 'writes ^ writes ifNil: [ writes := OrderedCollection new ]'.
+ transportClass compile: 'send: message self writes add: message'.
+ transport := transportClass new.
+ transport instVarNamed: #registry put: store; instVarNamed: #serial put: 0.
+ key := 'cancel-client'. id := UUID new asString. queueId := UUID new asString.
+ request := Dictionary new at: 'clientKey' put: key; at: 'id' put: id; at: 'queueId' put: queueId;
+  at: 'action' put: 'ask'; at: 'prompt' put: 'cancel fixture'; yourself.
+ store beginCall: request.
+ store recordCancellationOf: queueId request: id client: key.
+ store := LMNativeSessionRegistry new initializeAt: base / 'cancelled-calls'; yourself.
+ transport instVarNamed: #registry put: store.
+ verify value: (store cancelledInvocation: queueId request: UUID new asString client: key)
+  value: 'the original queue id remains cancelled across recovery attempts and a registry reopen'.
+ verify value: (store cancelledInvocation: queueId request: id client: 'different-client') not
+  value: 'a different client cannot use the cancellation'.
+ verify value: ((store cancelledInvocation: UUID new asString request: id client: key) not and: [
+  store cancelledInvocation: nil request: id client: key ])
+  value: 'only legacy requests without queue ids fall back to the stored request id'.
+ store recoverActivities.
+ verify value: (store database: [ :db |
+  (db execute: 'SELECT state FROM calls WHERE request_id=?' values: {id}) first = 'completed' and: [
+  (db execute: 'SELECT json_extract(data,''$.status'') FROM loom_activities WHERE call_id=? AND item_id=''summary''' values: {id}) first = 'cancelled' ] ])
+  value: 'interrupted delivery becomes a durable cancelled receipt and activity on restart'.
+ response := transport ask: request settings: nil workspace: nil.
+ verify value: ((response at: 'turnStatus') = 'cancelled' and: [ transport writes isEmpty and: [ transport active isNil ] ])
+  value: 'a previously cancelled request can never issue turn/start after a restart'.
+ current := Dictionary new at: 'queueId' put: queueId; at: 'requestId' put: id; at: 'clientKey' put: key;
+  at: 'threadId' put: 'thread'; at: 'turnId' put: nil; at: 'startRpcId' put: 2;
+  at: 'earlyTurnEvents' put: OrderedCollection new; yourself.
+ transport registerTurn: current.
+ transport instVarNamed: #pending put: (Dictionary new at: 2 put: nil; yourself).
+ transport cancelInvocation: 'different-queue-id' request: id client: key.
+ verify value: (current includesKey: 'cancelRequested') not value: 'a stale queue handle cannot cancel another turn'.
+ transport cancelInvocation: queueId request: id client: key.
+ verify value: (transport writes isEmpty and: [ current at: 'cancelRequested' ])
+  value: 'the interrupt waits for the exact turn/start reply'.
+ transport receive: (STONJSON fromString: '{"id":2,"result":{"turn":{"id":"turn"}}}').
+ transport cancelInvocation: queueId request: id client: key.
+ rpc := transport writes first.
+ verify value: (transport writes size = 1 and: [ (rpc at: 'method') = 'turn/interrupt' and: [
+  (rpc at: 'params') = (STONJSON fromString: '{"threadId":"thread","turnId":"turn"}') ] ])
+  value: 'a cancel during turn/start sends one interrupt for the exact acknowledged turn'.
+ tool := STONJSON fromString: '{"threadId":"thread","turnId":"turn","tool":"runtime_eval"}'.
+ verify value: (transport permitsTool: tool during: current) not value: 'a cancelled turn cannot execute a late tool'.
+ transport receive: (STONJSON fromString: '{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"older-turn","status":"interrupted"}}}').
+ verify value: (transport active == current) value: 'an unrelated terminal event cannot release the current turn'.
+ transport receive: (STONJSON fromString: '{"method":"turn/completed","params":{"threadId":"thread","turn":{"id":"turn","status":"interrupted"}}}').
+ verify value: transport active isNil value: 'the cancelled turn releases its physical slot after its own terminal event'.
+] value.
 'GT Codex contract passed'

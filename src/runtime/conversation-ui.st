@@ -279,6 +279,13 @@ ui compile: 'prioritizeMessage: id
    ifTrue: [ self refresh ]
    ifFalse: [ self voiceNotice: (result at: ''error'') ] ]
  ] fork'.
+ui compile: 'cancelMessage: id
+ [ | result |
+  result := LoomConversation cancelMessage: id.
+  self defer: [ (result at: ''ok'')
+   ifTrue: [ self refresh ]
+   ifFalse: [ self voiceNotice: (result at: ''error'') ] ]
+ ] fork'.
 ui compile: 'canSendMessage
  ^ composerBusy ~= true and: [ lastPayload ifNil: [ true ] ifNotNil: [
   lastPayload at: ''sendAllowed'' ifAbsent: [ true ] ] ]'.
@@ -318,6 +325,9 @@ ui compile: 'collectUpdate
   entry := Dictionary new at: ''id'' put: id, ''-user''; at: ''messageId'' put: id;
    at: ''role'' put: ''user''; at: ''text'' put: (record at: ''text'');
    at: ''createdAt'' put: (record at: ''createdAt'' ifAbsent: [ '''' ]); yourself.
+  response ifNil: [ entry at: ''cancellable'' put: true ].
+  (response notNil and: [ response at: ''cancelled'' ifAbsent: [ false ] ])
+   ifTrue: [ entry at: ''cancelled'' put: true ].
   (response isNil and: [ current = id ]) ifTrue: [ entry at: ''processing'' put: true ].
   (response isNil and: [ suspended = id ]) ifTrue: [ entry at: ''waitingToResume'' put: true ].
   queued := response isNil and: [ current ~= id and: [ suspended ~= id ] ].
@@ -335,7 +345,7 @@ ui compile: 'collectUpdate
    entry at: ''queued'' put: true.
    (record at: ''priority'' ifAbsent: [ false ]) ifTrue: [ entry at: ''priority'' put: true ] ].
   messages add: entry.
-  response ifNotNil: [
+  (response notNil and: [ (response at: ''cancelled'' ifAbsent: [ false ]) not ]) ifTrue: [
    entry := Dictionary new at: ''id'' put: id, ''-assistant'';
     at: ''role'' put: ''assistant''; at: ''text'' put: (response at: ''text'');
     at: ''pending'' put: false; at: ''ok'' put: (response at: ''ok''); yourself.
@@ -346,7 +356,8 @@ ui compile: 'collectUpdate
  records ifEmpty: [ statusText := ''等待消息'' ].
  current ifNil: [
   records ifNotEmpty: [ reply := records last at: ''reply'' ifAbsent: [ nil ].
-   (reply notNil and: [ (reply at: ''ok'') not ]) ifTrue: [ statusText := ''本轮未完成'' ] ] ].
+   (reply notNil and: [ (reply at: ''ok'') not ]) ifTrue: [
+    statusText := (reply at: ''cancelled'' ifAbsent: [ false ]) ifTrue: [ ''已取消'' ] ifFalse: [ ''本轮未完成'' ] ] ] ].
  phase = ''starting'' ifTrue: [ statusText := ''正在打开对话存储…'' ].
  phase = ''failed'' ifTrue: [ statusText := ''对话存储不可用：'', (storage at: ''error'') ].
  ^ Dictionary new at: ''messages'' put: messages asArray;

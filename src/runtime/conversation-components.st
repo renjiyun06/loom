@@ -780,32 +780,44 @@ cls compile: 'userBodyText
    stream nextPutAll: ''补充''; cr; nextPutAll: correction ] ]'.
 (cls includesSelector: #userMetadata) ifTrue: [ cls removeSelector: #userMetadata ].
 (cls includesSelector: #updateQueueStatus) ifTrue: [ cls removeSelector: #updateQueueStatus ].
+cls compile: 'userQueueState
+ (descriptor at: ''cancelled'' ifAbsent: [ false ]) ifTrue: [ ^ #cancelled ].
+ (descriptor at: ''processing'' ifAbsent: [ false ]) ifTrue: [ ^ #processing ].
+ (descriptor at: ''waitingToResume'' ifAbsent: [ false ]) ifTrue: [ ^ #suspended ].
+ (descriptor at: ''queued'' ifAbsent: [ false ]) ifTrue: [
+  ^ (descriptor at: ''priority'' ifAbsent: [ false ]) ifTrue: [ #priority ] ifFalse: [ #queued ] ].
+ ^ (descriptor at: ''cancellable'' ifAbsent: [ false ]) ifTrue: [ #pending ]'.
 cls compile: 'updateUserFooter
- | footer state strip label target |
+ | footer state strip label target cancellable key caption |
  footer := userMetadataLabel parent.
- state := (descriptor at: ''processing'' ifAbsent: [ false ])
-  ifTrue: [ #processing ]
-  ifFalse: [ (descriptor at: ''waitingToResume'' ifAbsent: [ false ]) ifTrue: [ #suspended ] ifFalse: [
-   (descriptor at: ''queued'' ifAbsent: [ false ]) ifTrue: [
-    (descriptor at: ''priority'' ifAbsent: [ false ]) ifTrue: [ #priority ] ifFalse: [ #queued ] ] ] ].
+ state := self userQueueState.
  footer visibility: ((state notNil or: [ userMetadataLabel text asString notEmpty or: [
   (descriptor includesKey: ''audio'') and: [ voiceStatus text asString notEmpty ] ] ])
    ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ]).
- (footer userData at: #queueState ifAbsent: [ nil ]) = state ifTrue: [ ^ self ].
- footer userData at: #queueState put: state.
+ cancellable := descriptor at: ''cancellable'' ifAbsent: [ false ].
+ target := descriptor at: ''messageId'' ifAbsent: [ nil ].
+ key := { state. cancellable. target }.
+ (footer userData at: #queueState ifAbsent: [ nil ]) = key ifTrue: [ ^ self ].
+ footer userData at: #queueState put: key.
  strip := footer childNamed: #loomMessageQueueStatus.
  strip removeChildren.
  state ifNil: [ strip visibility: BlVisibility gone. ^ self ].
  strip visibility: BlVisibility visible.
- label := LMChatStyle label: (state caseOf: {
+ caption := state caseOf: {
   [ #processing ] -> [ ''处理中...'' ]. [ #suspended ] -> [ ''等待继续'' ].
-  [ #queued ] -> [ ''等待处理'' ]. [ #priority ] -> [ ''优先排队中'' ] }) size: 12.
- label aptitude foreground: (Color gray: 0.44).
- strip addChild: label.
- target := descriptor at: ''messageId'' ifAbsent: [ nil ].
+  [ #queued ] -> [ ''等待处理'' ]. [ #priority ] -> [ ''优先排队中'' ].
+  [ #cancelled ] -> [ ''已取消'' ]. [ #pending ] -> [ '''' ] }.
+ caption ifNotEmpty: [
+  label := LMChatStyle label: caption size: 12.
+  label aptitude foreground: (Color gray: 0.44).
+  strip addChild: label ].
  (state = #queued and: [ target notNil ]) ifTrue: [
   strip addChild: ((LMChatStyle flatButton: ''插队'' action: [ controller ifNotNil: [ controller prioritizeMessage: target ] ])
    id: #loomPromoteMessage; hExact: 41; vExact: 23; margin: (BlInsets left: 4);
+   padding: (BlInsets left: 5 right: 5); yourself) ].
+ (cancellable and: [ target notNil ]) ifTrue: [
+  strip addChild: ((LMChatStyle flatButton: ''取消'' action: [ controller ifNotNil: [ controller cancelMessage: target ] ])
+   id: #loomCancelMessage; hExact: 41; vExact: 23; margin: (BlInsets left: 4);
    padding: (BlInsets left: 5 right: 5); yourself) ]'.
 cls compile: 'userTimestamp
  | stamp date hour minute |

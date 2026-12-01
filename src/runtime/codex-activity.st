@@ -211,6 +211,12 @@ registry compile: 'finishCallActivity: call result: result on: db
  | request original recovering partial ok row |
  request := self record: ''SELECT request_json FROM calls WHERE request_id=?'' values: {call} on: db.
  original := request at: ''originalRequestId'' ifAbsent: [ call ].
+ (result at: ''turnStatus'' ifAbsent: [ nil ]) = ''cancelled'' ifTrue: [
+  self interruptActivity: call on: db.
+  row := self recoveryRowFor: original on: db.
+  row at: ''phase'' put: ''callCancelled''; at: ''status'' put: ''cancelled'';
+   at: ''title'' put: ''调用已取消''; at: ''text'' put: ''''.
+  ^ self putActivity: row call: original item: ''summary'' on: db ].
  recovering := result at: ''needsRecovery'' ifAbsent: [ false ].
  partial := result at: ''partialFailure'' ifAbsent: [ false ].
  ok := result at: ''ok''.
@@ -250,8 +256,11 @@ registry compile: 'interruptActivity: call on: db
  running ifTrue: [ self putActivity: data call: call item: (item at: ''id'') on: db ] ]'.
 registry compile: 'recoverActivities
  self database: [ :db | db transaction: [
-  (db execute: ''SELECT request_id FROM calls WHERE state=''''started'''''') do: [ :id |
-   self finishCallActivity: id result: (self callResult: id on: db) on: db ].
+  (db execute: ''SELECT request_id FROM calls WHERE state=''''started'''''') do: [ :id | | result |
+   result := self callResult: id on: db.
+   (result at: ''turnStatus'' ifAbsent: [ nil ]) = ''cancelled''
+    ifTrue: [ self completeCall: id result: result on: db ]
+    ifFalse: [ self finishCallActivity: id result: result on: db ] ].
   (db execute: ''SELECT call_id FROM loom_activities WHERE item_id=?
    AND json_extract(data,''''$.phase'''')=? AND json_extract(data,''''$.status'''')=?''
    values: { ''summary''. ''callRecovery''. ''recovering'' }) do: [ :id |

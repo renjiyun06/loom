@@ -44,6 +44,7 @@ const recordsSql = (selection) => `
     CASE WHEN json_type(m.data, '$.corrections') = 'array'
       THEN json_extract(m.data, '$.corrections') ELSE '[]' END AS corrections,
     r.id IS NOT NULL AS replied,
+    json_type(r.data, '$.cancelled') = 'true' AS cancelled,
     json_extract(r.data, '$.text') AS replyText,
     json_extract(r.data, '$.completedAt') AS completedAt,
     COALESCE(json_extract(r.data, '$.ok'), 1) AS replyOk,
@@ -95,8 +96,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       const isPending = id => id && (pending ? pending.some(row => row.id === id) : queries.isPending.get(id));
       const parentPending = isPending(suspendedId);
       // A committed priority answer can become visible before the runtime writes its next snapshot.
-      const activeMessageId = isPending(currentId) && (!suspendedId || parentPending)
-        ? currentId : parentPending ? suspendedId : null;
+      const activeMessageId = isPending(currentId) ? currentId : parentPending ? suspendedId : null;
       const suspendedMessageId = parentPending && activeMessageId !== suspendedId ? suspendedId : null;
       let result;
       if (before === undefined) {
@@ -146,6 +146,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
     };
     if (!row.replied && row.id === activeMessageId) user.processing = true;
     if (!row.replied && row.id === suspendedMessageId) user.waitingToResume = true;
+    if (!row.replied) user.cancellable = true;
     let canQueue = true;
     if (row.audioId != null) {
       const [job, correction] = await Promise.all([
@@ -172,6 +173,10 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       if (transcript) user.text = user.text ? user.text + '\n' + transcript : transcript;
       const playable = job ? await isPlayable(path.join(audioDirectory, row.audioId), job.original) : false;
       user.audio = {id: row.audioId, state, error, playable};
+    }
+    if (row.cancelled) {
+      user.cancelled = true;
+      return [user];
     }
     if (row.replied) {
       return [user, {

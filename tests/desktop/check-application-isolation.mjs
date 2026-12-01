@@ -215,11 +215,73 @@ async function verifyGenericCallQueue() {
   assert.deepEqual(await queue(), {current: null, waiting: []});
 }
 
+async function verifyCancellation() {
+  const wrapped = code => `[ ${code} ] on: LMInvocationCancelled do: [ :cancel | cancel class name asString ]`;
+  const running = await submitModel(wrapped("LoomCodex ask: 'mock-active'"), 'cancel-running-call');
+  await until('running call has a turn id', () => gt(`((LoomNativeCodexHost instVarNamed: #transport)
+    activeForClient: LoomCodex clientKey) ifNotNil: [ :call | call at: 'turnId' ]`, 'cancel-running-ready'));
+  const waiting = await submitModel(wrapped("LoomCodex ask: 'cancel-before-admission'"), 'cancel-waiting-call');
+  await until('unadmitted call visible', async () => (await webCallQueue('cancel-await-admission')).waiting.length === 1);
+  const cancelled = {ok: true, value: 'LMInvocationCancelled'};
+  assert.deepEqual(await gt(`| target | target := LoomCodex callQueue waiting first.
+    {target cancel. target cancel}`, 'cancel-queued-twice'), [true, true]);
+  assert.deepEqual(await waiting(), cancelled);
+  assert.equal(await gt('LoomCodex callQueue current cancel', 'cancel-running'), true);
+  assert.deepEqual(await running(), cancelled);
+  assert.deepEqual(await webCallQueue('cancel-queue-drained'), {current: null, waiting: []});
+
+  const flag = name => path.join(fixture, 'workspace', name);
+  const submit = text => gt(`LoomConversation submit: '${text}'`, 'send-chat-' + text);
+  const cancel = id => gt(`LMWebConversation cancelMessage: '${id}'`, 'cancel-one-chat-message');
+  const replyFor = id => gt(`(LoomConversation records detect: [ :r | (r at: 'id') = '${id}' ])
+    at: 'reply' ifAbsent: [ nil ]`, 'cancel-chat-result');
+  const parentId = await submit('cancel chat fixture');
+  await until('active chat parent', () => fs.existsSync(flag('fixture-cancel-chat-parent')));
+  const queuedId = await submit('cancel queued fixture');
+  assert.equal((await cancel(queuedId)).ok, true);
+  assert.equal((await cancel(queuedId)).ok, true);
+  assert.equal((await replyFor(queuedId)).cancelled, true);
+  const childId = await submit('cancel priority fixture');
+  assert.equal((await gt(`LoomConversation prioritizeMessage: '${childId}'`, 'promote-cancel-child')).ok, true);
+  await until('independent chat subrequest claimed', () => fs.existsSync(flag('fixture-cancel-chat-child')));
+  assert.equal((await cancel(childId)).ok, true);
+  assert.equal((await replyFor(childId)).cancelled, true);
+  fs.writeFileSync(flag('release-cancel-chat-parent'), '');
+  const parentReply = await until('same parent answers after child cancellation', () => replyFor(parentId));
+  assert.equal(parentReply.text, 'parent resumed after cancellation');
+  assert.equal((await cancel(parentId)).ok, false);
+  assert.equal((await replyFor(childId)).cancelled, true);
+  const nextId = await submit('next after cancellation');
+  assert.equal((await until('following message answered', () => replyFor(nextId))).text, 'next after cancellation reply');
+  await verifySuspendedChatCancellation({flag, submit, cancel, replyFor});
+}
+
+async function verifySuspendedChatCancellation({flag, submit, cancel, replyFor}) {
+  const parent = await submit('priority parent fixture');
+  await until('parent waits for a priority message', () => fs.existsSync(flag('fixture-priority-parent-ready')));
+  const child = await submit('first priority message');
+  assert.equal((await gt(`LMWebConversation prioritizeMessage: '${child}'`, 'promote-preserved-child')).ok, true);
+  fs.writeFileSync(path.join(fixture, 'priority-claim-release'), '');
+  await until('independent child starts', () => read(path.join(fixture, 'priority-child-active.json')) === child);
+  assert.equal((await cancel(parent)).ok, true);
+  assert.equal((await replyFor(parent)).cancelled, true);
+  assert.equal((await webCallQueue('child-continues-after-parent-cancel')).current.messageId, child);
+  fs.writeFileSync(path.join(fixture, 'priority-child-release'), '');
+  const childReply = await until('independent child finishes after parent cancellation', () => replyFor(child));
+  assert.equal(childReply.text, 'first priority message reply');
+  assert.equal(childReply.invocation.parentMessageId, parent);
+  const next = await submit('next after parent cancellation');
+  assert.equal((await until('next message after preserved child', () => replyFor(next))).text,
+    'next after parent cancellation reply');
+  assert.equal((await replyFor(parent)).cancelled, true);
+}
+
 async function run() {
   fs.cpSync(path.join(root, 'src'), path.join(fixture, 'src'), {recursive: true});
   fs.mkdirSync(path.join(fixture, 'tests'));
   fs.copyFileSync(path.join(root, 'tests/gt-voice-recovery.st'), path.join(fixture, 'tests/gt-voice-recovery.st'));
   fs.copyFileSync(path.join(root, 'tests/gt-codex-contract.st'), path.join(fixture, 'tests/gt-codex-contract.st'));
+  fs.copyFileSync(path.join(root, 'tests/gt-invocation-cancellation.st'), path.join(fixture, 'tests/gt-invocation-cancellation.st'));
   fs.copyFileSync(path.join(root, 'tests/gt-scheduler.st'), path.join(fixture, 'tests/gt-scheduler.st'));
   fs.mkdirSync(path.join(fixture, 'config'));
   fs.mkdirSync(path.join(fixture, 'runtime'));
@@ -247,10 +309,13 @@ async function run() {
   if (genericQueueOnly) {
     await waitForApplication('conversation', 'ready');
     await waitForApplication('web-conversation', 'ready');
+    assert.equal(await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-invocation-cancellation.st') contents",
+      'isolated-cancellation-contract'), true);
     await verifyGenericCallQueue();
+    await verifyCancellation();
     await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-generic-queue-fixture');
     await stoppedAfter(false);
-    console.log('Supervised generic call queue, in-turn promotion, independent result and FIFO passed.');
+    console.log('Supervised call queue, promotion, independent results, cancellation and FIFO passed.');
     return;
   }
   const lockedId = '000-locked-command';

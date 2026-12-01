@@ -74,8 +74,9 @@ store compile: 'saveReply: reply
 ^ true'.
 store compile: 'stageBrowserReply: reply
  ^ self database: [ :db |
-  db execute: ''INSERT INTO staged_browser_replies VALUES (?, ?) ON CONFLICT(id) DO NOTHING'' values:
-   { reply at: ''id''. STONJSON toString: reply } ]'.
+  db execute: ''INSERT INTO staged_browser_replies
+   SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM replies WHERE id=?) ON CONFLICT(id) DO NOTHING'' values:
+   { reply at: ''id''. STONJSON toString: reply. reply at: ''id'' } ]'.
 store compile: 'stagedBrowserReplyAt: id
  ^ self database: [ :db |
   (db execute: ''SELECT data FROM staged_browser_replies WHERE id=?'' values: {id})
@@ -162,6 +163,24 @@ store compile: 'pending
  ^ self database: [ :db | self all: ''SELECT m.data FROM messages m
   WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
   ORDER BY coalesce(json_extract(m.data, ''''$.priority''''), 0) DESC, m.sequence'' on: db ]'.
+store compile: 'isMessageCancelled: id
+ ^ self database: [ :db |
+  (db execute: ''SELECT 1 FROM replies WHERE id=? AND json_extract(data, ''''$.cancelled'''')=1''
+   values: { id }) isNotEmpty ]'.
+store compile: 'cancelMessage: id
+ ^ self database: [ :db |
+  db transaction: [ | rows reply |
+   rows := db execute: ''SELECT CASE WHEN r.id IS NULL THEN 0 WHEN json_extract(r.data, ''''$.cancelled'''')=1
+     THEN 1 ELSE 2 END FROM messages m LEFT JOIN replies r ON r.id=m.id WHERE m.id=?'' values: { id }.
+   rows ifEmpty: [ self error: ''找不到这条消息。'' ].
+   rows first asInteger = 2 ifTrue: [ self error: ''这条消息已经结束。'' ].
+   rows first asInteger = 0 ifTrue: [
+    reply := Dictionary new at: ''id'' put: id; at: ''ok'' put: false;
+     at: ''cancelled'' put: true; at: ''text'' put: ''已取消''; at: ''completedAt'' put: DateAndTime now asUTC asString; yourself.
+    self saveReply: reply on: db.
+    db execute: ''DELETE FROM staged_browser_replies WHERE id=?'' values: { id } ] ].
+  revision := UUID new asString.
+  true ]'.
 store compile: 'prioritizeMessage: id
  ^ self prioritizeMessage: id during: nil'.
 store compile: 'prioritizeMessage: id during: parentId
@@ -179,6 +198,7 @@ store compile: 'pendingPrioritiesFor: parentId
   (db execute: ''SELECT m.data FROM messages m
     WHERE json_extract(m.data, ''''$.priorityParentId'''')=? AND m.id<>?
     AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
+    AND NOT EXISTS (SELECT 1 FROM replies p WHERE p.id=json_extract(m.data, ''''$.priorityParentId''''))
     ORDER BY m.sequence'' values: { parentId. parentId })
    collect: [ :row | STONJSON fromString: row ] ]'.
 store compile: 'audioMessages

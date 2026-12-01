@@ -55,7 +55,7 @@ clientClass compile: 'performRequest: prompt action: action invocation: invocati
  (receipt at: ''ok'') ifFalse: [ self error: (receipt at: ''error'') ].
  ^ receipt at: ''text'''.
 clientClass compile: 'requestReceipt: prompt action: action invocation: invocation
- | id request outgoing responseFile ready |
+ | id request outgoing responseFile ready scheduled host |
  self assertIndependentProcess.
  ready := LoomIPC / ''runtime-status.json''.
  ready exists ifFalse: [ self error: ''Loom runtime is not running'' ].
@@ -70,6 +70,8 @@ clientClass compile: 'requestReceipt: prompt action: action invocation: invocati
   ifFalse: [ self error: ''Conversation client key is missing'' ].
  id := UUID new asString.
  activeRequestId := id.
+ scheduled := self callQueue activeInvocation.
+ scheduled ifNotNil: [ scheduled shouldStopTransport ifTrue: [ LMInvocationCancelled signalFor: scheduled ] ].
  request := Dictionary new
   at: ''id'' put: id;
   at: ''prompt'' put: prompt;
@@ -77,6 +79,7 @@ clientClass compile: 'requestReceipt: prompt action: action invocation: invocati
   at: ''action'' put: action;
   at: ''threadId'' put: threadId;
   yourself.
+ scheduled ifNotNil: [ request at: ''queueId'' put: scheduled queueId ].
  LMBusinessProcess value ifNotNil: [ :run | request at: ''parentExecutionId'' put: run id ].
  requiredThreadId ifNotNil: [ request at: ''requiredThreadId'' put: requiredThreadId ].
  invocation ifNotNil: [
@@ -88,6 +91,11 @@ clientClass compile: 'requestReceipt: prompt action: action invocation: invocati
   request at: ''objectInvocation'' put: true.
   invocation queueDescriptor ifNotNil: [ :description | request at: ''activityDescription'' put: description ] ].
  LMExecution checkpoint.
+ scheduled ifNotNil: [
+  host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ].
+  (scheduled shouldStopTransport or: [ host notNil and: [
+   host registry cancelledInvocation: scheduled queueId request: id client: clientKey ] ])
+   ifTrue: [ LMInvocationCancelled signalFor: scheduled ] ].
  (LoomIPC / ''codex-requests'' / (id , ''.json'')) exists ifFalse: [
   outgoing := LoomIPC / ''codex-requests'' / (id , ''.tmp'').
   outgoing writeStreamDo: [ :s | s nextPutAll: (STONJSON toString: request) ].
@@ -97,12 +105,29 @@ clientClass compile: 'requestReceipt: prompt action: action invocation: invocati
     [ host registry queueWebOverview: request ] on: Error do: [ :error | nil ] ] ] ].
  responseFile := LoomIPC / ''codex-responses'' / (id , ''.json'').
  [ responseFile exists ] whileFalse: [
+  scheduled ifNotNil: [ scheduled shouldStopTransport ifTrue: [ LMInvocationCancelled signalFor: scheduled ] ].
   (Delay forMilliseconds: 30) wait ].
  lastResponse := STONJSON fromString: responseFile contents.
  (lastResponse includesKey: ''threadId'') ifTrue: [ threadId := lastResponse at: ''threadId'' ].
+ (scheduled notNil and: [ scheduled shouldStopTransport or: [
+  (lastResponse at: ''turnStatus'' ifAbsent: [ nil ]) = ''cancelled'' ] ])
+   ifTrue: [ LMInvocationCancelled signalFor: scheduled ].
  (invocation notNil and: [ invocation replacesRequestId notNil and: [ requiredThreadId notNil ] ])
   ifTrue: [ requiredThreadId := threadId ].
  ^ lastResponse'.
+clientClass compile: 'cancelTransportFor: invocation
+ | id host |
+ host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ ^ self ].
+ host ifNil: [ ^ self ].
+ id := activeRequestId.
+ self callQueue activeInvocation == invocation ifFalse: [ id := nil ].
+ host cancelInvocation: invocation queueId request: id client: clientKey'.
+clientClass compile: 'notifyCancellationOf: invocation request: id
+ | host |
+ id ifNil: [ ^ self ].
+ host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ].
+ host ifNotNil: [
+  [ [ host notifyCancellationOf: invocation request: id client: clientKey ] on: Error do: [ :ignored | nil ] ] fork ]'.
 clientClass compile: 'activeRequestId ^ activeRequestId'.
 clientClass compile: 'assertIndependentProcess
  | host |

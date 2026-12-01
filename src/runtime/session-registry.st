@@ -38,7 +38,7 @@ create ifTrue: [
    ''PRAGMA user_version=1'') do: [ :sql | db execute: sql ].
  db execute: ''INSERT INTO meta VALUES (?,?)'' values: {''installation_id''. UUID new asString} ].
 version := (db execute: ''PRAGMA user_version'') first asNumber.
-(#(1 2 3 4 5 6 7 8 9 10 11) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
+(#(1 2 3 4 5 6 7 8 9 10 11 12) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
 version < 2 ifTrue: [
  db execute: ''CREATE TABLE calls(request_id TEXT PRIMARY KEY,state TEXT NOT NULL,request_json TEXT NOT NULL,result_json TEXT)'' ].
 version < 3 ifTrue: [
@@ -82,7 +82,28 @@ version < 11 ifTrue: [
   first_session_id TEXT NOT NULL, second_session_id TEXT NOT NULL, sequence INTEGER NOT NULL, data TEXT NOT NULL,
   PRIMARY KEY(first_session_id,second_session_id,sequence))''.
  db execute: ''PRAGMA user_version=11'' ].
+version < 12 ifTrue: [
+ self ensureInvocationCancellationsOn: db.
+ db execute: ''PRAGMA user_version=12'' ].
  self ensureWebOverviewOn: db'.
+registry compile: 'ensureInvocationCancellationsOn: db
+ db execute: ''CREATE TABLE IF NOT EXISTS invocation_cancellations(
+  queue_id TEXT PRIMARY KEY, client_key TEXT NOT NULL, request_id TEXT, created_at TEXT NOT NULL)''.
+ db execute: ''CREATE INDEX IF NOT EXISTS loom_cancelled_request ON invocation_cancellations(request_id) WHERE request_id IS NOT NULL'''.
+registry compile: 'recordCancellationOf: queueId request: id client: key
+ self database: [ :db |
+  db execute: ''INSERT OR IGNORE INTO invocation_cancellations(queue_id,client_key,request_id,created_at) VALUES(?,?,?,?)''
+   values: {queueId. key. id. self now} ]'.
+registry compile: 'cancelledInvocation: queueId request: id client: key
+ ^ self database: [ :db | self cancelledInvocation: queueId request: id client: key on: db ]'.
+registry compile: 'cancelledInvocation: queueId request: id client: key on: db
+ queueId ifNotNil: [ ^ (db execute: ''SELECT 1 FROM invocation_cancellations WHERE queue_id=? AND client_key=?''
+  values: {queueId. key}) notEmpty ].
+ ^ id notNil and: [ (db execute: ''SELECT 1 FROM invocation_cancellations WHERE request_id=? AND client_key=? LIMIT 1''
+  values: {id. key}) notEmpty ]'.
+registry compile: 'cancelledReceiptFor: id
+ ^ Dictionary new at: ''ok'' put: false; at: ''id'' put: id;
+  at: ''turnStatus'' put: ''cancelled''; at: ''error'' put: ''调用已取消''; yourself'.
 registry compile: 'ensureWebSessionOverviewIndexOn: db
  db execute: ''CREATE INDEX IF NOT EXISTS loom_calls_by_client
   ON calls(CAST(json_extract(request_json,''''$.clientKey'''') AS TEXT))'''.
@@ -201,8 +222,8 @@ registry compile: 'webOverviewTerminalSummary: result
  (result at: ''needsRecovery'' ifAbsent: [ false ]) ifTrue: [ ^ ''等待恢复'' ].
  (result at: ''partialFailure'' ifAbsent: [ false ]) ifTrue: [ ^ ''已交回结果'' ].
  (result at: ''ok'' ifAbsent: [ false ]) ifTrue: [ ^ ''处理完成'' ].
- (#(''interrupted'' ''cancelled'') includes: (result at: ''turnStatus'' ifAbsent: [ nil ]))
-  ifTrue: [ ^ ''处理已中断'' ].
+ (result at: ''turnStatus'' ifAbsent: [ nil ]) = ''cancelled'' ifTrue: [ ^ ''调用已取消'' ].
+ (result at: ''turnStatus'' ifAbsent: [ nil ]) = ''interrupted'' ifTrue: [ ^ ''处理已中断'' ].
  ^ ''处理未完成'''.
 registry compile: 'seedWebOverviewOn: db running: requests
  | rows |
@@ -478,6 +499,8 @@ info ifNil: [ ^ nil ].
 result := info at: ''result''.
 result ifNotNil: [ ^ STONJSON fromString: result ].
 request := STONJSON fromString: (info at: ''request'').
+(self cancelledInvocation: (request at: ''queueId'' ifAbsent: [ nil ]) request: id client: (request at: ''clientKey'') on: db)
+ ifTrue: [ ^ self cancelledReceiptFor: id ].
 binding := self binding: (request at: ''clientKey'') on: db.
 ^ Dictionary new at: ''ok'' put: false; at: ''id'' put: id;
  at: ''threadId'' put: (binding ifNotNil: [ binding at: ''threadId'' ]);
@@ -531,11 +554,12 @@ registry compile: 'prepareHandoffFrom: previous for: request on: db
  db execute: ''UPDATE bindings SET generation=?,state=''''unbound'''',thread_id=NULL,request_id=?,updated_at=? WHERE client_key=?''
   values: { generation. request at: ''id''. self now. key }'.
 registry compile: 'completeCall: id result: result
- self database: [ :db | db transaction: [
+ self database: [ :db | db transaction: [ self completeCall: id result: result on: db ] ]'.
+registry compile: 'completeCall: id result: result on: db
  db execute: ''UPDATE calls SET state=''''completed'''',result_json=? WHERE request_id=?'' values: {STONJSON toString: result. id}.
  self revisePublishedActivitiesFor: id on: db.
  self finishCallActivity: id result: result on: db.
- self completeWebOverview: id result: result on: db ] ]'.
+ self completeWebOverview: id result: result on: db'.
 registry compile: 'reset: request
  | key id |
 key := request at: ''clientKey''.

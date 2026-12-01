@@ -50,6 +50,7 @@ checkpointWorker name: ''Loom execution checkpoints''.
    Smalltalk globals at: #LoomApplicationLoadTrace put: (error signalerContext stack collect: #printString) ]
 ] fork.'.
 host compile: 'restoreWaitingCallers
+ LMInvocationQueue restoreCancelledFor: self.
  (Smalltalk globals at: #LoomExecutionCheckpoint ifAbsent: [ nil ])
   ifNotNil: [ :state | (state at: ''gate'') signal ].
 LMExecution restoreNativeAction'.
@@ -62,6 +63,11 @@ host compile: 'isCurrent
 host compile: 'isToolProcess
  ^ transport notNil and: [ transport isToolProcess ]'.
 host compile: 'registry ^ registry'.
+host compile: 'cancelInvocation: queueId request: id client: key
+ registry recordCancellationOf: queueId request: id client: key.
+ transport cancelInvocation: queueId request: id client: key'.
+host compile: 'notifyCancellationOf: invocation request: id client: key
+ ^ transport notifyCancellationOf: invocation request: id client: key'.
 host compile: 'steerPriority: childId for: conversation message: parentId client: key
  ^ transport steerPriority: childId for: conversation message: parentId client: key'.
 host compile: 'notifyPriorityForQueue: queue
@@ -145,6 +151,9 @@ host compile: 'performRequest: request
 id := request at: ''id''.
 action := request at: ''action''.
 key := request at: ''clientKey''.
+((request includesKey: ''queueId'') and: [ action ~= ''ask'' and: [
+ registry cancelledInvocation: (request at: ''queueId'') request: id client: key ] ])
+  ifTrue: [ ^ registry cancelledReceiptFor: id ].
 action = ''configure'' ifTrue: [
  | values thread |
  values := STONJSON fromString: (request at: ''prompt'').

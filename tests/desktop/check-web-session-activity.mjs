@@ -691,6 +691,7 @@ try {
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
+  const cancellable = Object.assign(messages.at(-2), {id: 'target-user', queued: true, cancellable: true});
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
   const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
   let usage = {contextPercent: 37, weeklyPercent: 18};
@@ -754,6 +755,12 @@ try {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
+    if (pathname === '/api/messages/cancel') {
+      assert.equal(request.method(), 'POST');
+      assert.deepEqual(JSON.parse(request.postData()), {messageId: 'target'});
+      Object.assign(cancellable, {queued: false, cancellable: false, cancelled: true});
+      return request.respond({contentType: 'application/json', body: JSON.stringify({ok: true})});
+    }
     if (pathname === '/api/messages' && request.method() === 'POST') {
       sentMessage = request.postData();
       return request.respond({contentType: 'application/json', body: '{}'});
@@ -780,6 +787,13 @@ try {
   }
   await expectInitialPage(() => shell.goto(origin));
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
+  const target = '[data-id="target-user"]';
+  await shell.click(target + ' .message-cancel');
+  await shell.waitForFunction(selector => {
+    const row = document.querySelector(selector);
+    return row.querySelector('.message-state-label').textContent === '已取消' &&
+      row.querySelector('.message-cancel').hidden && row.querySelector('.message-promote').hidden;
+  }, {}, target);
   await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
   assert.ok(await shell.$('::-p-aria(主会话[role="link"])'));
   assert.ok(await shell.$('::-p-aria(会话活动[role="link"])'));

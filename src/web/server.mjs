@@ -128,6 +128,7 @@ const liveActions = {
   submit: (text, files, priority = false) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 30_000),
   submitAudio: (file, text, files, priority = false) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 90_000),
   prioritizeMessage: id => gt(`LMWebConversation prioritizeMessage: ${smalltalkJson(id)}`),
+  cancelMessage: id => gt(`LMWebConversation cancelMessage: ${smalltalkJson(id)}`),
   attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
   audio: id => gt(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
 };
@@ -563,14 +564,16 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       stateCache = {};
       queueCache = {};
       respond(response, 201, {id});
-    } else if (method === 'POST' && url.pathname === '/api/messages/promote') {
-      const messageId = targetMessageId(await jsonBody(request, 4096, '插队'));
-      const result = await bridge.prioritizeMessage(messageId);
+    } else if (method === 'POST' && ['/api/messages/promote', '/api/messages/cancel'].includes(url.pathname)) {
+      const cancel = url.pathname === '/api/messages/cancel';
+      const action = cancel ? '取消' : '插队';
+      const messageId = targetMessageId(await jsonBody(request, 4096, action));
+      const result = cancel ? await bridge.cancelMessage(messageId) : await bridge.prioritizeMessage(messageId);
       stateCache = {};
       queueCache = {};
       if (result?.ok !== true) {
         throw new WebError(409, typeof result?.error === 'string' && result.error
-          ? result.error.slice(0, 240) : '该消息当前无法插队。');
+          ? result.error.slice(0, 240) : `该消息当前无法${action}。`);
       }
       respond(response, 200, result);
     } else {

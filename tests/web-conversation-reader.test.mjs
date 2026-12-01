@@ -131,7 +131,7 @@ test('out-of-page active and completed rows keep their corrections without chang
   ]);
   assert.deepEqual(active.olderActiveMessages, [
     {id: 'first-user', role: 'user', sequence: 1, text: 'original', at: null, attachments: [],
-      corrections: ['first correction', 'second correction'], processing: true},
+      corrections: ['first correction', 'second correction'], processing: true, cancellable: true},
   ]);
   const past = await reader.history(active.nextBefore);
   assert.deepEqual(past.messages.map(({id}) => id), ['first-user', 'second-user']);
@@ -171,6 +171,28 @@ test('a taken priority message suspends and then restores its original message a
   assert.equal(resumed.olderActiveMessages[0].processing, true);
   assert.equal(resumed.olderLatestReplyMessages[1].text, 'its own priority answer');
   assert.equal((await reader.history(2)).messages[0].processing, true);
+});
+
+test('cancellation settles only its own message, even across pages and stale activity snapshots', async t => {
+  const {reader, setupRuntime, submit, reply} = await fixture(t, 1);
+  submit('parent', 1);
+  submit('child', 2, {priority: true});
+  await setupRuntime('s', 's', 'child', 'ready', 'parent');
+  assert.equal((await reader.state()).messages[0].cancellable, true);
+  reply('parent', {cancelled: true, ok: false, text: '已取消'});
+  const running = await reader.state();
+  assert.equal(running.activeMessageId, 'child');
+  assert.equal(running.suspendedMessageId, undefined);
+  assert.equal(running.olderLatestReplyMessages.length, 1);
+  assert.equal(running.olderLatestReplyMessages[0].cancelled, true);
+  assert.equal(running.olderLatestReplyMessages[0].cancellable, undefined);
+  reply('child', {cancelled: true, ok: false, text: '已取消'});
+  const done = await reader.state();
+  assert.equal(done.messages.length, 1);
+  assert.equal(done.messages[0].cancelled, true);
+  assert.equal(done.activeMessageId, null);
+  assert.equal(done.busy, false);
+  assert.deepEqual((await reader.history(2)).messages, running.olderLatestReplyMessages);
 });
 
 test('audio projection keeps correction visibility, actionability and playback path rules', async t => {

@@ -138,7 +138,27 @@ async function assertNeutralChrome(page, selector) {
   }
 }
 
+async function assertRepositoryLink(page, phone = false) {
+  const href = 'a[href="https://github.com/renjiyun06/loom"]';
+  assert.equal(await page.$('#settingsDialog ' + href), null);
+  const placement = await page.$eval((phone ? '#phoneChatHeader' : '.workspace-nav') + ' ' + href, (link, phone) => {
+    const area = link.closest(phone ? '#phoneChatHeader' : '.workspace-nav');
+    const bounds = area.getBoundingClientRect(), box = link.getBoundingClientRect();
+    const padding = getComputedStyle(area);
+    const reset = document.querySelector('#newConversation').getBoundingClientRect();
+    return {width: box.width, height: box.height, name: link.getAttribute('aria-label') || link.textContent,
+      external: link.target === '_blank' && link.relList.contains('noopener'),
+      reachable: link.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)),
+      aligned: phone ? box.left >= reset.right - 1 && Math.abs(bounds.right - box.right - parseFloat(padding.paddingRight)) <= 1 :
+        bounds.left <= 1 && Math.abs(bounds.bottom - box.bottom - parseFloat(padding.paddingBottom)) <= 1};
+  }, phone);
+  assert.match(placement.name, /GitHub/i);
+  assert.ok(placement.width > 0 && placement.height > 0 && placement.external && placement.reachable && placement.aligned,
+    'The repository link should be accessible at the end of the ' + (phone ? 'phone header' : 'desktop sidebar') + ': ' + JSON.stringify(placement));
+}
+
 async function assertComposerLayout(page, phone = false) {
+  await assertRepositoryLink(page, phone);
   const controls = ['toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
   const layout = await page.evaluate(ids => {
     const composer = document.getElementById('composer');
@@ -1054,7 +1074,7 @@ try {
   assert.ok(rail.width > 0 && rail.width <= 64, JSON.stringify(rail));
   assert.equal(rail.text, '');
   assert.ok(rail.logo > 0);
-  assert.ok(rail.icons.length === 2 && rail.icons.every(width => width > 0));
+  assert.ok(rail.icons.length === 3 && rail.icons.every(width => width > 0));
   const logoFilters = await shell.$$eval('.app-logo', logos => logos.flatMap(logo => {
     const filters = [];
     for (let node = logo; node; node = node.parentElement) filters.push(getComputedStyle(node).filter);
@@ -1079,22 +1099,51 @@ try {
   await assertComposerLayout(shell);
   await assertModelStatus(shell, model.label, true);
   assert.ok(await shell.$('::-p-aria(重置模型上下文[role="button"])'));
-  settingsRead = Promise.withResolvers();
-  await shell.click('#openSettings');
-  await shell.waitForSelector('#settingsNote .loom-loading-spinner', {visible: true});
-  assert.equal(await shell.$eval('#settingsNote', node => node.textContent), '正在读取设置…');
-  settingsRead.resolve('设置读取失败');
-  await shell.waitForSelector('#settingsError', {visible: true});
-  assert.equal(await shell.$eval('#settingsError', node => node.textContent), '设置读取失败');
-  assert.equal(await shell.$('#settingsDialog .loom-loading-spinner'), null);
+  async function openSettings(error) {
+    const bounds = () => shell.$$eval('#settingsDialog, #settingsModel, #notificationToggle, #saveSettings', nodes =>
+      nodes.map(node => {
+        const {x, y, width, height} = node.getBoundingClientRect();
+        return {id: node.id, edges: [x, y, width, height]};
+      }));
+    settingsRead = Promise.withResolvers();
+    await shell.click('#openSettings');
+    await shell.waitForSelector('#settingsNote .loom-loading-spinner', {visible: true});
+    assert.equal(await shell.$eval('#settingsNote', node => node.textContent), '正在读取设置…');
+    assert.deepEqual(await shell.$eval('#settingsFields', fields => ({
+      disabled: fields.disabled, model: fields.querySelector('#settingsModel').value,
+      effort: fields.querySelector('#settingsEffort').value, fast: fields.querySelector('#settingsFast').checked,
+    })), {disabled: true, model: current.model, effort: current.effort, fast: current.fast === true});
+    const opening = await bounds();
+    settingsRead.resolve(error);
+    if (error) {
+      await shell.waitForSelector('#settingsError', {visible: true});
+      assert.equal(await shell.$eval('#settingsError', node => node.textContent), error);
+    } else {
+      await shell.waitForSelector('#settingsFields:not([disabled]) #settingsModel option');
+      const ready = await bounds();
+      assert.equal(opening.length, 4);
+      for (const [i, {id, edges}] of opening.entries()) {
+        assert.equal(ready[i].id, id);
+        assert.ok(edges.every((value, j) => Math.abs(value - ready[i].edges[j]) <= 1),
+          id + ' moved while reading model options: ' + JSON.stringify({opening: edges, ready: ready[i].edges}));
+      }
+    }
+    settingsRead = undefined;
+    assert.equal(await shell.$('#settingsDialog .loom-loading-spinner'), null);
+  }
+  await openSettings();
+  const actionStyles = await shell.$$eval('#notificationToggle, #saveSettings', buttons => buttons.map(button => {
+    const style = getComputedStyle(button);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.borderRadius, style.borderWidth, style.borderStyle, style.borderColor];
+  }));
+  assert.equal(actionStyles.length, 2);
+  assert.deepEqual(actionStyles[0], actionStyles[1], 'Save and notification actions should share typography, corners and border treatment');
+  await shell.keyboard.press('Escape');
+  assert.ok(await shell.$eval('#openSettings', button => document.activeElement === button));
+  await openSettings('设置读取失败');
   await shell.click('#closeSettings');
-  settingsRead = Promise.withResolvers();
-  await shell.click('#openSettings');
-  await shell.waitForSelector('#settingsNote .loom-loading-spinner', {visible: true});
-  settingsRead.resolve();
-  await shell.waitForFunction(() => document.querySelector('#settingsDialog').open && document.querySelector('#settingsFast').checked);
-  settingsRead = undefined;
-  assert.equal(await shell.$('#settingsDialog .loom-loading-spinner'), null);
+  await openSettings();
+  assert.ok(await shell.$eval('#settingsFast', input => input.checked));
   assert.equal(await shell.$eval('#settingsModel', n => n.value), current.model);
   await shell.click('#settingsFast');
   await shell.click('#saveSettings');
@@ -1458,6 +1507,7 @@ try {
   queue = blankQueue;
   await shell.click('#navActivity');
   await shell.waitForSelector('#activityPage:not([hidden])');
+  await assertRepositoryLink(shell);
   assert.equal(await shell.$eval('#navActivity', n => n.getAttribute('aria-current')), 'page');
   const otherCard = '.activity-card[data-session="other"]';
   await shell.waitForSelector(otherCard);
@@ -1793,8 +1843,7 @@ try {
     await assertNoTooltips(shell);
     if (width === 320) {
       await shell.type('#messageInput', '从手机发送');
-      await shell.click('#openSettings');
-      await shell.waitForFunction(() => document.querySelector('#settingsDialog').open);
+      await openSettings();
       await shell.click('#settingsFast');
       await shell.click('#saveSettings');
       await shell.waitForFunction(() => !document.querySelector('#settingsDialog').open && document.querySelector('#toolbarFast').hidden);
@@ -1806,6 +1855,11 @@ try {
       await shell.click('#sendButton');
       await shell.waitForFunction(() => document.querySelector('#messageInput').value === '');
       assert.match(sentMessage, /从手机发送/);
+    }
+    if (width === 932) {
+      await shell.setViewport({width: 667, height: 300, hasTouch: true, isMobile: true});
+      await openSettings();
+      await shell.click('#closeSettings');
     }
     if (width === 320 || width === 390) {
       const pending = {queued: true, cancellable: true};

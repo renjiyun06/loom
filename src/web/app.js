@@ -12,6 +12,7 @@ const passwordToggle = $("passwordToggle");
 const composer = $("composer");
 const phoneChatHeader = $("phoneChatHeader");
 const sessionToolbar = $("sessionToolbar");
+const repoLink = $("repoLink");
 const messageInput = $("messageInput");
 const fileInput = $("fileInput");
 const sendButton = $("sendButton");
@@ -208,8 +209,13 @@ function syncWorkspacePage() {
   if (phoneChatHeader && sessionToolbar) {
     const parent = phoneNavigation.matches ? phoneChatHeader : composer;
     if (sessionToolbar.parentElement !== parent) {
-      const focused = sessionToolbar.contains(document.activeElement) ? document.activeElement : null;
+      const active = document.activeElement;
+      const focused = sessionToolbar.contains(active) || active === repoLink ? active : null;
       parent.append(sessionToolbar);
+      if (repoLink) {
+        const links = phoneNavigation.matches ? newConversationButton.parentElement : $("navChat").parentElement;
+        links.append(repoLink);
+      }
       focused?.focus({preventScroll: true});
     }
   }
@@ -502,9 +508,10 @@ function updateToolbarControls() {
 async function showSettings() {
   if (settingsDialog.open || !authenticated) return;
   settingsOptions = undefined;
-  settingsModel.replaceChildren();
-  settingsEffort.replaceChildren();
-  settingsFast.checked = false;
+  const {model = "", effort = "", fast} = toolbarStatus?.current ?? {};
+  fillSelect(settingsModel, [{value: model, label: toolbarStatus?.modelLabel || model || "—"}], model);
+  fillSelect(settingsEffort, [{value: effort, label: effortLabel(effort)}], effort);
+  settingsFast.checked = fast === true;
   showError("settingsError");
   showError("settingsNote", "正在读取设置…", true);
   renderNotificationSetting();

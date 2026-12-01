@@ -197,6 +197,7 @@ input:focus, textarea:focus { outline: none; }
   text-decoration: none;
 }
 .workspace-link[aria-current="page"] { background: #e3e3e3; color: var(--ink); }
+.workspace-nav > .repo-link { margin-block-start: auto; }
 .workspace-link svg {
   width: 1.15rem;
   height: 1.15rem;
@@ -580,7 +581,7 @@ input:focus, textarea:focus { outline: none; }
 }
 .settings-dialog form { display: grid; gap: .9rem; }
 .settings-heading, .settings-actions, .image-preview-header { display: flex; align-items: center; }
-.settings-heading, .settings-actions { justify-content: space-between; }
+.settings-heading { justify-content: space-between; }
 .settings-heading h2, .image-preview-header h2 { margin: 0; font-size: 1.05rem; }
 .settings-heading h2:focus { outline: none; }
 .settings-dialog fieldset {
@@ -625,7 +626,6 @@ input:focus, textarea:focus { outline: none; }
   stroke-linejoin: round;
   pointer-events: none;
 }
-.settings-dialog select:focus { outline: none; border-color: #888; }
 .settings-dialog :is(select, input):disabled,
 .settings-dialog fieldset:disabled .settings-select svg { opacity: .6; }
 .settings-dialog input[type="checkbox"] {
@@ -633,23 +633,28 @@ input:focus, textarea:focus { outline: none; }
   display: grid;
   align-items: center;
   width: 2.25rem;
-  height: 1.3rem;
+  height: 1.375rem;
   margin: 0;
-  padding: .17rem;
+  padding: 2px;
+  border: 1px solid var(--line);
   border-radius: 1rem;
-  background: #a7a7a7;
+  background: var(--active);
   cursor: pointer;
 }
 .settings-dialog input[type="checkbox"]::after {
   content: "";
-  width: .96rem;
-  height: .96rem;
+  width: 1rem;
+  height: 1rem;
   border-radius: 50%;
-  background: var(--surface);
+  background: var(--muted);
 }
-.settings-dialog input[type="checkbox"]:checked { background: var(--accent); }
-.settings-dialog input[type="checkbox"]:checked::after { justify-self: end; }
+.settings-dialog input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
+.settings-dialog input[type="checkbox"]:checked::after { justify-self: end; background: var(--surface); }
 .settings-dialog input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); }
+@media (forced-colors: active) {
+  .settings-dialog input[type="checkbox"] { appearance: auto; width: 1.375rem; }
+  .settings-dialog input[type="checkbox"]::after { content: none; }
+}
 .settings-note, .settings-error { margin: 0; font-size: .8rem; }
 .settings-note { color: var(--muted); }
 .notification-setting {
@@ -660,11 +665,10 @@ input:focus, textarea:focus { outline: none; }
   padding-block-start: .65rem;
   border-block-start: 1px solid var(--line);
 }
-.notification-setting .quiet { flex: none; min-width: 3.25rem; border-color: var(--line); }
-.settings-actions { justify-content: space-between; }
-.repo-link { text-decoration: none; font-size: .8rem; }
-.repo-link svg { width: .95rem; height: .95rem; }
-.settings-actions .primary { min-height: 2.75rem; padding-inline: .85rem; }
+.settings-action { flex: none; min-width: 3.25rem; padding-inline: .75rem; border-color: var(--line); color: var(--ink); }
+.settings-actions { gap: .75rem; }
+.settings-feedback { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.settings-actions .settings-action { background: var(--active); }
 .message-scroll { overflow: auto; scrollbar-gutter: stable both-edges; overscroll-behavior: contain; overflow-anchor: none; }
 .message-scroll:focus-visible { outline: none; }
 .history {
@@ -1266,6 +1270,7 @@ input:focus, textarea:focus { outline: none; }
   .phone-chat-header .composer-session-actions { grid-area: actions; gap: .05rem; }
   .phone-chat-header .composer-session-actions .quiet { min-height: 2.75rem; }
   .phone-chat-header .toolbar-icon { width: 2.5rem; }
+  .phone-chat-header .repo-link { width: 2.5rem; height: 2.75rem; }
   .phone-chat-header .reset-qualifier { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1281,7 +1286,7 @@ input:focus, textarea:focus { outline: none; }
   .attachment-remove { min-width: 2rem; }
 }
 
-@media (max-width: 24rem) {
+@media (max-width: 26rem) {
   .phone-chat-header {
     column-gap: .35rem;
     padding-inline: max(.35rem, env(safe-area-inset-left)) max(.35rem, env(safe-area-inset-right));
@@ -1290,5 +1295,18 @@ input:focus, textarea:focus { outline: none; }
   .phone-chat-header .composer-usage > div { column-gap: .12rem; }
   .phone-chat-header #newConversation { width: 2.9rem; padding-inline: .15rem; white-space: normal; line-height: 1.2; }
   .phone-chat-header .reset-subject { display: block; }
+  .phone-chat-header :is(.toolbar-icon, .repo-link) { width: 2rem; }
+}
+@media (max-width: 24rem) {
   .recording-wave { gap: 1px; }
+}
+
+@media (max-width: 22rem) {
+  .phone-chat-header {
+    column-gap: .15rem;
+    padding-inline: max(.2rem, env(safe-area-inset-left)) max(.2rem, env(safe-area-inset-right));
+  }
+  .phone-chat-header .composer-usage { column-gap: .2rem; }
+  .phone-chat-header .composer-usage > div { column-gap: .08rem; }
+  .phone-chat-header #newConversation { width: 2.3rem; padding-inline: 0; border-inline-width: 0; }
 }

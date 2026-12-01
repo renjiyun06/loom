@@ -2,13 +2,20 @@
 | usage registry |
 registry := LMNativeSessionRegistry.
 registry compile: 'initializeUsageStorage
- self database: [ :db | db execute: ''CREATE TABLE IF NOT EXISTS loom_thread_usage (thread_id TEXT PRIMARY KEY, data TEXT NOT NULL)'' ]'.
+ self database: [ :db |
+  db execute: ''CREATE TABLE IF NOT EXISTS loom_thread_usage (thread_id TEXT PRIMARY KEY, data TEXT NOT NULL)''.
+  db execute: ''CREATE INDEX IF NOT EXISTS loom_bindings_by_thread ON bindings(thread_id) WHERE thread_id IS NOT NULL'' ]'.
 registry compile: 'tokenUsageAt: thread
  ^ self database: [ :db | self record: ''SELECT data FROM loom_thread_usage WHERE thread_id=?'' values: { thread } on: db ]'.
 registry compile: 'saveTokenUsage: snapshot for: thread
- self database: [ :db |
+ self database: [ :db | db transaction: [ | previous |
+  previous := self record: ''SELECT data FROM loom_thread_usage WHERE thread_id=?'' values: {thread} on: db.
   db execute: ''INSERT INTO loom_thread_usage(thread_id,data) VALUES (?,?)
-   ON CONFLICT(thread_id) DO UPDATE SET data=excluded.data'' values: { thread. STONJSON toString: snapshot } ]'.
+   ON CONFLICT(thread_id) DO UPDATE SET data=excluded.data'' values: { thread. STONJSON toString: snapshot }.
+  (previous isNil or: [ (previous at: ''recent'' ifAbsent: [ nil ]) ~= (snapshot at: ''recent'' ifAbsent: [ nil ]) or: [
+   (previous at: ''window'' ifAbsent: [ nil ]) ~= (snapshot at: ''window'' ifAbsent: [ nil ]) ] ]) ifTrue: [
+    self touchWebOverviewWhere: ''session_id IN (SELECT s.id FROM bindings b JOIN loom_sessions s
+     ON s.client_key=b.client_key WHERE b.thread_id=?)'' values: {thread} on: db ] ] ]'.
 usage := (Object << #LMCodexUsage slots: #(transport registry threads account nextRead generation); package: 'Loom-Codex') install.
 #(refreshDaily refresh:every: recentDays:) do: [ :selector |
  (usage includesSelector: selector) ifTrue: [ usage removeSelector: selector ] ].
@@ -32,8 +39,8 @@ usage compile: 'acceptTokenUsage: event
  snapshot := Dictionary new at: ''recent'' put: recent; at: ''total'' put: cumulative;
   at: ''window'' put: ((window isInteger and: [ window > 0 ]) ifTrue: [ window ] ifFalse: [ nil ]); yourself.
  (threads at: thread ifAbsent: [ nil ]) = snapshot ifTrue: [ ^ self ].
- threads at: thread put: snapshot.
- registry saveTokenUsage: snapshot for: thread'.
+ registry saveTokenUsage: snapshot for: thread.
+ threads at: thread put: snapshot'.
 usage compile: 'threadSnapshot: thread
  ^ thread ifNotNil: [ threads at: thread ifAbsentPut: [ registry tokenUsageAt: thread ] ]'.
 usage compile: 'resetAccount

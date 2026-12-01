@@ -168,8 +168,8 @@ input:focus, textarea:focus { outline: none; }
 :root[data-visual-viewport] :is(.entry, .shell) {
   position: absolute;
   inset-inline: 0;
-  top: var(--visible-top);
-  height: var(--visible-height);
+  top: var(--visible-top, 0px);
+  height: var(--visible-height, 100dvh);
   min-height: 0;
 }
 :root[data-visual-viewport] .entry { overflow-y: auto; overscroll-behavior: contain; }
@@ -210,6 +210,7 @@ input:focus, textarea:focus { outline: none; }
 }
 
 .chat { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
+.phone-chat-header { display: none; }
 :is(.history, .composer-wrap) {
   width: min(100%, var(--inner-width));
   margin-inline: auto;
@@ -239,6 +240,7 @@ input:focus, textarea:focus { outline: none; }
   min-height: 0;
   padding: 1rem clamp(.8rem, 1.5vw, 1.5rem) 2rem;
   overflow-y: auto;
+  overflow-anchor: none;
   scrollbar-gutter: stable;
   container-type: inline-size;
 }
@@ -254,6 +256,8 @@ input:focus, textarea:focus { outline: none; }
   margin-inline: auto;
 }
 .activity-card {
+  --preview-height: 5.15rem;
+  container: activity-card / inline-size;
   grid-column: var(--column, 1);
   grid-row: span var(--card-rows, 31);
   min-width: 0;
@@ -279,11 +283,13 @@ input:focus, textarea:focus { outline: none; }
 .activity-card[data-expanded="true"] { border-color: #aaa; }
 .activity-card-heading { margin: 0; font: inherit; }
 .activity-card-toggle {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto fit-content(43%) minmax(0, 1fr) auto;
+  grid-template-areas: "state name model chevron" ". context context .";
   align-items: center;
-  gap: .4rem;
+  gap: .13rem .4rem;
   width: 100%;
-  min-height: 2.48rem;
+  min-height: 3rem;
   padding: .45rem .7rem;
   border: 0;
   border-radius: .55rem .55rem 0 0;
@@ -294,6 +300,7 @@ input:focus, textarea:focus { outline: none; }
 .activity-card-toggle:hover { background: var(--subtle); }
 .activity-card-toggle:focus-visible { outline-offset: -3px; }
 .session-state {
+  grid-area: state;
   display: inline-flex;
   flex: none;
 }
@@ -307,26 +314,34 @@ input:focus, textarea:focus { outline: none; }
 .session-state[data-state="running"]::before { background: #218448; }
 .session-state[data-state="queued"]::before { background: #a06b1a; }
 .session-state[data-state="unbound"]::before { background: transparent; border: 1px solid #979797; }
-.session-name {
+.session-name, .session-model {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: .91rem;
-  font-weight: 650;
+  font-size: .78rem;
+  font-weight: 400;
+  line-height: 1.4;
 }
-.activity-card[data-expanded="true"] .session-name { white-space: normal; overflow-wrap: anywhere; }
-.session-model {
-  max-width: 55%;
-  min-width: 0;
-  margin-inline-start: auto;
+.session-name { grid-area: name; }
+.session-model { grid-area: model; }
+.session-context {
+  grid-area: context;
   color: var(--muted);
   font-size: .72rem;
   line-height: 1.35;
-  text-align: end;
-  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@container activity-card (min-width: 25rem) {
+  .activity-card-toggle {
+    grid-template-columns: auto fit-content(32%) minmax(0, 1fr) auto auto;
+    grid-template-areas: "state name model context chevron";
+    min-height: 2.48rem;
+  }
 }
 .activity-card-chevron {
+  grid-area: chevron;
   flex: none;
   width: .39rem;
   height: .39rem;
@@ -335,7 +350,6 @@ input:focus, textarea:focus { outline: none; }
   border-width: 0 1.35px 1.35px 0;
   transform: rotate(45deg);
 }
-.session-model[hidden] + .activity-card-chevron { margin-inline-start: auto; }
 .activity-card-toggle[aria-expanded="true"] .activity-card-chevron {
   margin-top: .2rem;
   transform: rotate(225deg);
@@ -350,7 +364,7 @@ input:focus, textarea:focus { outline: none; }
   overflow: hidden;
 }
 .activity-preview, .activity-preview-empty {
-  min-height: 5.15rem;
+  min-height: var(--preview-height);
   margin: 0 .7rem;
   border-block-start: 1px solid var(--line);
   cursor: pointer;
@@ -395,7 +409,11 @@ input:focus, textarea:focus { outline: none; }
   .activity-preview-line.is-new { animation: activity-roll .26s ease-out; }
   @keyframes activity-roll { from { opacity: .25; transform: translateY(.9rem); } }
 }
-.activity-card-body { border-block-start: 1px solid var(--line); }
+.activity-card-body {
+  /* Loading the first history page must not shrink the card between a tap and the response. */
+  min-block-size: var(--preview-height);
+  border-block-start: 1px solid var(--line);
+}
 .activity-transcript {
   max-height: min(68vh, 37rem);
   overflow: auto;
@@ -935,8 +953,39 @@ input:focus, textarea:focus { outline: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .shell { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav, .activity-page { display: none; }
-  .composer-session-actions .quiet { min-height: 2.5rem; }
-  .composer-session-actions .toolbar-icon { width: 2.5rem; }
+  .chat:has(> .phone-chat-header) { grid-template-rows: auto minmax(0, 1fr) auto; }
+  .phone-chat-header {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    min-width: 0;
+    padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));
+    border-block-end: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .phone-chat-header .composer-session {
+    flex: 1;
+    display: grid;
+    grid-template: "model actions" auto "usage actions" auto / minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .14rem .35rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .phone-chat-header .composer-model { grid-area: model; line-height: 1.25; }
+  .phone-chat-header .composer-usage { grid-area: usage; font-size: .71rem; line-height: 1.25; }
+  .phone-chat-header .composer-session-actions { grid-area: actions; gap: .05rem; }
+  .phone-chat-header .composer-session-actions .quiet { min-height: 2.75rem; }
+  .phone-chat-header .toolbar-icon { width: 2.5rem; }
+  .phone-chat-header .reset-qualifier { display: none; }
+}
+@media (min-width: 36rem) {
+  .phone-chat-header .composer-session {
+    grid-template: "model usage actions" auto / fit-content(44%) minmax(0, 1fr) auto;
+    column-gap: 1rem;
+  }
 }
 @media (max-width: 52rem) {
   :root { --inner-width: 49rem; --chat-padding: .65rem; }
@@ -949,17 +998,7 @@ input:focus, textarea:focus { outline: none; }
   .message-scroll { scrollbar-gutter: auto; }
 }
 
-@media (max-width: 38rem) {
-  .composer-session { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem .45rem; padding-block: .25rem; }
-  .composer-model, .composer-usage { grid-column: 1; }
-  .composer-session-actions { grid-column: 2; grid-row: 1 / 3; }
-}
 @media (max-width: 24rem) {
-  .composer-session { gap: 0 .3rem; padding-block: 0; }
-  .composer-model { grid-area: 1 / 1 / 2 / -1; padding-inline-end: 2.75rem; }
-  .composer-usage { grid-row: 2; }
-  .composer-session-actions { display: contents; }
-  .composer-session-actions #openSettings { grid-area: 1 / 2; justify-self: end; }
-  .composer-session-actions #newConversation { grid-area: 2 / 2; justify-self: end; padding-inline: 0; }
+  .phone-chat-header { gap: .4rem; }
   .recording-wave { gap: 1px; }
 }

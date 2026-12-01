@@ -10,6 +10,8 @@ const usernameInput = $("username");
 const passwordInput = $("password");
 const passwordToggle = $("passwordToggle");
 const composer = $("composer");
+const phoneChatHeader = $("phoneChatHeader");
+const sessionToolbar = $("sessionToolbar");
 const messageInput = $("messageInput");
 const fileInput = $("fileInput");
 const sendButton = $("sendButton");
@@ -118,6 +120,14 @@ function rememberChatPosition() {
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
+  if (phoneChatHeader && sessionToolbar) {
+    const parent = phoneNavigation.matches ? phoneChatHeader : composer;
+    if (sessionToolbar.parentElement !== parent) {
+      const focused = sessionToolbar.contains(document.activeElement) ? document.activeElement : null;
+      parent.append(sessionToolbar);
+      focused?.focus({preventScroll: true});
+    }
+  }
   if (phoneNavigation.matches && location.hash === "#activity") {
     history.replaceState(history.state, "", location.pathname + location.search + "#chat");
   }
@@ -1793,14 +1803,19 @@ function sizeToViewport() {
   const root = document.documentElement;
   const followingViewport = visualViewport && Math.abs(visualViewport.scale - 1) < .01 &&
     visualViewport.height > 0 && (mobileLayout.matches || touchLayout.matches);
-  root.toggleAttribute("data-visual-viewport", Boolean(followingViewport));
-  if (!followingViewport) return;
+  if (!followingViewport) {
+    root.removeAttribute("data-visual-viewport");
+    return;
+  }
 
   // The app is positioned in page coordinates. The keyboard can pan the
   // visual viewport while also reducing its height.
   const top = Math.max(0, visualViewport.pageTop ?? window.scrollY + visualViewport.offsetTop);
+  const height = visualViewport.height;
   root.style.setProperty("--visible-top", `${top}px`);
-  root.style.setProperty("--visible-height", `${visualViewport.height}px`);
+  root.style.setProperty("--visible-height", `${height}px`);
+  // Activate the phone viewport after it has dimensions, so chat history keeps its scroll range.
+  root.setAttribute("data-visual-viewport", "");
   revealLoginField();
 }
 

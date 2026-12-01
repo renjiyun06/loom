@@ -18,6 +18,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
     CREATE TABLE loom_sessions(id TEXT PRIMARY KEY,client_key TEXT);
     CREATE TABLE bindings(client_key TEXT PRIMARY KEY,thread_id TEXT);
     CREATE TABLE thread_settings(thread_id TEXT PRIMARY KEY,settings_json TEXT);
+    CREATE TABLE loom_thread_usage(thread_id TEXT PRIMARY KEY,data TEXT);
     CREATE TABLE loom_web_model_options(id INTEGER PRIMARY KEY,defaults TEXT,labels TEXT);
     INSERT INTO loom_sessions VALUES('main','default'),('cedar','cedar-client');
     INSERT INTO bindings VALUES('default','main-thread'),('cedar-client',NULL);`);
@@ -27,6 +28,8 @@ test('overview uses authenticated snapshots and sends session changes in increas
   db.prepare('INSERT INTO loom_web_model_options VALUES(1,?,?)').run(JSON.stringify(standard), JSON.stringify(labels));
   const saveThread = db.prepare('INSERT OR REPLACE INTO thread_settings VALUES(?,?)');
   saveThread.run('main-thread', JSON.stringify(override));
+  const saveUsage = db.prepare('INSERT OR REPLACE INTO loom_thread_usage VALUES(?,?)');
+  saveUsage.run('main-thread', JSON.stringify({recent: 1, total: 40000, window: 3}));
   const setState = db.prepare('INSERT OR REPLACE INTO loom_web_overview(session_id, state, summary) VALUES (?, ?, ?)');
   const append = db.prepare('INSERT INTO loom_web_recent VALUES(?,?,?,?,?)');
   const prune = db.prepare('DELETE FROM loom_web_recent WHERE session_id=? AND seq NOT IN (SELECT seq FROM loom_web_recent WHERE session_id=? ORDER BY seq DESC LIMIT 3)');
@@ -107,8 +110,10 @@ test('overview uses authenticated snapshots and sends session changes in increas
   crossSite.resume();
 
   const [fromLan, fromPublic] = await Promise.all([stream(origin, {Cookie}), stream(publicOrigin, {Authorization})]);
-  function session(id, state, settings, recent) {
-    return {id, state, ...settings, modelLabel: labels[settings.model], recent, activity: recent.at(-1) ?? null};
+  const unknown = {contextUsed: null, contextWindow: null, contextPercent: null};
+  const initialUsage = {contextUsed: 1, contextWindow: 3, contextPercent: 33};
+  function session(id, state, settings, recent, usage = id === 'main' ? initialUsage : unknown) {
+    return {id, state, ...settings, ...usage, modelLabel: labels[settings.model], recent, activity: recent.at(-1) ?? null};
   }
   const first = {seq: 1, text: '准备回复', kind: 'message'};
   const tool = {seq: 3, text: '读取消息', kind: 'tool', tool: 'runtime_eval'};
@@ -151,5 +156,16 @@ test('overview uses authenticated snapshots and sends session changes in increas
       data: session('main', 'idle', reconfigured, [first, tool, done])});
     assert.deepEqual(await next(), {type: 'session', seq: 7,
       data: session('cedar', 'idle', standard, [cedarStart, cedarDone])});
+  }
+  // Token updates have their own SSE cursors and preserve the three actual activities.
+  for (const [contextUsed, contextWindow, contextPercent] of [[0, 100, 0], [5, null, null], [120, 100, 100]]) {
+    db.exec('BEGIN');
+    saveUsage.run('main-thread', JSON.stringify({recent: contextUsed, total: 50000, window: contextWindow}));
+    const {lastInsertRowid} = setState.run('main', 'idle', done.text);
+    db.exec('COMMIT');
+    const expected = session('main', 'idle', reconfigured, [first, tool, done], {contextUsed, contextWindow, contextPercent});
+    for (const next of [fromLan, connectedLater]) {
+      assert.deepEqual(await next(), {type: 'session', seq: lastInsertRowid, data: expected});
+    }
   }
 });

@@ -30,26 +30,39 @@ async function assertNeutralChrome(page, selector) {
   }
 }
 
-async function assertComposerLayout(page) {
+async function assertComposerLayout(page, phone = false) {
   const controls = ['toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
   const layout = await page.evaluate(ids => {
     const composer = document.getElementById('composer');
+    const header = document.getElementById('phoneChatHeader');
     const inputRect = document.getElementById('messageInput').getBoundingClientRect();
+    const scroll = document.getElementById('messageScroll').getBoundingClientRect();
     const compactControls = ids.map(id => {
       const control = document.getElementById(id);
       const rect = control.getBoundingClientRect();
-      return {id, inside: composer.contains(control), visible: rect.width > 0 && rect.height > 0,
+      return {id, inside: composer.contains(control), inHeader: header.contains(control),
+        aboveHistory: rect.bottom <= scroll.top + 1, visible: rect.width > 0 && rect.height > 0,
         belowInput: rect.top >= inputRect.bottom - 1,
         inViewport: rect.left >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1,
         reachable: control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))};
     });
-    return {compactControls, width: document.documentElement.scrollWidth, viewport: innerWidth,
-      scrollTop: document.getElementById('messageScroll').getBoundingClientRect().top};
+    const logo = header.querySelector('img');
+    return {compactControls, width: document.documentElement.scrollWidth, viewport: innerWidth, scrollTop: scroll.top,
+      headerHeight: header.getBoundingClientRect().height, logo: logo?.naturalWidth && logo.getBoundingClientRect().width,
+      bottomActions: ['sendButton', 'attachButton'].every(id => composer.contains(document.getElementById(id)))};
   }, controls);
   assert.ok(layout.width <= layout.viewport, 'The shell overflows horizontally');
-  assert.ok(layout.scrollTop <= 1, 'A chat header is taking space above the history');
+  assert.ok(layout.bottomActions);
+  if (phone) {
+    assert.ok(layout.logo > 0 && layout.headerHeight > 0 && layout.headerHeight <= 112, JSON.stringify(layout));
+    assert.ok(Math.abs(layout.scrollTop - layout.headerHeight) <= 2, 'Mobile history must begin below its top bar');
+  } else {
+    assert.ok(layout.headerHeight === 0 && layout.scrollTop <= 1, 'Desktop chat history starts at the top');
+  }
   for (const control of layout.compactControls) {
-    assert.ok(control.inside && control.visible && control.belowInput && control.inViewport, JSON.stringify(control));
+    assert.ok(control.visible && control.inViewport, JSON.stringify(control));
+    if (phone) assert.ok(control.inHeader && control.aboveHistory && !control.inside, JSON.stringify(control));
+    else assert.ok(control.inside && control.belowInput && !control.inHeader, JSON.stringify(control));
     if (['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.reachable, control.id);
   }
 }
@@ -74,7 +87,7 @@ async function assertWhiteSurfaces(page) {
 }
 
 async function assertUsage(page, expected) {
-  const usage = await page.$$eval('#composer #toolbarContext, #composer #toolbarWeekly', nodes => nodes.map(node => node.innerText));
+  const usage = await page.$$eval('#toolbarContext, #toolbarWeekly', nodes => nodes.map(node => node.innerText));
   assert.deepEqual(usage, expected);
   const footer = await page.$eval('.composer-session', node => node.innerText);
   assert.match(footer, /上下文占用/);
@@ -82,7 +95,7 @@ async function assertUsage(page, expected) {
   assert.doesNotMatch(footer, /[·•]/);
 }
 
-async function assertModelStatus(page, label, fastEnabled) {
+async function assertModelStatus(page, label, fastEnabled, phone = false) {
   const status = await page.$eval('.composer-model', group => {
     const fast = group.querySelector('#toolbarFast');
     const visible = group.cloneNode(true);
@@ -105,7 +118,7 @@ async function assertModelStatus(page, label, fastEnabled) {
   assert.equal(status.fastVisible, fastEnabled);
   assert.ok(status.weights.every(weight => weight === '400'), JSON.stringify(status.weights));
   assert.deepEqual(status.assistiveLabels, ['模型', '思考强度']);
-  assert.ok(status.groupGap > status.innerGap, JSON.stringify(status));
+  if (!phone) assert.ok(status.groupGap > status.innerGap, JSON.stringify(status));
 }
 
 const browser = await puppeteer.launch({executablePath, headless: true, pipe: true});
@@ -131,10 +144,10 @@ try {
     const fixture = {latest: 4, rev: 1, connections: 0, failAt: null, detailReads: 0, historyReads: []};
     window.fixture = fixture;
     const sessions = [
-      {id: 'main', state: 'running', model: 'gpt-6.2-astra', modelLabel: 'GPT-6.2-Astra', effort: 'ultra', fast: true,
+      {id: 'main', state: 'running', model: 'gpt-6.2-astra', modelLabel: 'GPT-6.2-Astra', effort: 'ultra', fast: true, contextPercent: 37,
         recent: [{seq: 2, text: '调用工具 runtime_eval', kind: 'tool', tool: 'runtime_eval'},
           {seq: 3, text: '<img data-injected>', kind: 'file'}, {seq: 4, text: '完成摘要', kind: 'response'}]},
-      {id: 'github-trending', state: 'idle', model: 'gpt-6.2-sol', modelLabel: 'GPT-6.2-Sol', effort: 'medium', fast: false,
+      {id: 'github-trending', state: 'idle', model: 'gpt-6.2-sol', modelLabel: 'GPT-6.2-Sol', effort: 'medium', fast: false, contextPercent: 0,
         recent: [{seq: 1, text: '今日榜单已推送', kind: 'response'}]},
       {id: 'empty', state: 'unbound', recent: []},
     ];
@@ -150,6 +163,7 @@ try {
     };
     fixture.update = (index, recent) => {sessions[index].recent = recent; fixture.notify(index);};
     fixture.setEffort = (index, effort) => {sessions[index].effort = effort; fixture.notify(index);};
+    fixture.setContext = (index, value) => {sessions[index].contextPercent = value; fixture.notify(index);};
     fixture.addSession = (id, fields = {}) => {
       sessions.push({id, state: 'idle', recent: [], ...fields});
       fixture.notify(sessions.length - 1);
@@ -171,6 +185,9 @@ try {
         return {text: '详情 ' + fixture.rev};
       }
       fixture.historyReads.push(id);
+      if (id === 'worker-08' && fixture.delayHistory) {
+        await new Promise(resolve => {fixture.releaseDelayedHistory = resolve;});
+      }
       if (id === 'empty') return new Promise(resolve => {
         fixture.release = () => resolve({items: [{seq: 99, title: '过期响应'}], nextBefore: null});
       });
@@ -221,6 +238,16 @@ try {
   assert.match(await modelText(github), /GPT-6.2-Sol\s+Medium/);
   assert.doesNotMatch(await modelText(github), /Fast/);
   assert.equal(await modelText(empty), '');
+  const contextText = card => page.$eval(card + ' .session-context', node => node.innerText);
+  assert.equal(await contextText(main), '上下文 37%');
+  assert.equal(await contextText(github), '上下文 0%');
+  assert.equal(await contextText(empty), '上下文 —');
+  assert.doesNotMatch(await page.$eval('#activitySessions', node => node.innerText), /本周|周用量|周额度/);
+  assert.equal(await page.$eval(main + ' .session-name', node => node.textContent), 'main');
+  const type = await page.$$eval(main + ' .session-name,' + main + ' .session-model', nodes =>
+    nodes.map(node => [getComputedStyle(node).fontWeight, getComputedStyle(node).fontSize]));
+  assert.deepEqual(type[0], type[1]);
+  assert.equal(type[0][0], '400');
   const iconNames = selector => page.$$eval(selector + ' .activity-icon', icons => icons.map(icon => {
     const svg = icon.querySelector('svg');
     return svg && svg.getBoundingClientRect().width > 0 ? icon.dataset.icon : null;
@@ -251,6 +278,7 @@ try {
     fixture.update(0, [{seq: 3, text: '<img data-injected>', kind: 'file'}, {seq: 4, text: '完成摘要', kind: 'response'},
       {seq: 5, text: '收到下一次调用', kind: 'request'}]);
     fixture.setEffort(1, 'high');
+    fixture.setContext(0, 42);
   });
   await waitPreview(main, '收到下一次调用');
   assert.deepEqual(await preview(main), ['<img data-injected>', '完成摘要', '收到下一次调用']);
@@ -258,6 +286,8 @@ try {
   assert.equal(await page.$$eval('.activity-card', nodes => nodes.length), 4);
   assert.deepEqual(await iconNames(main + ' .activity-preview'), ['file', 'response', 'request']);
   assert.match(await modelText(github), /GPT-6.2-Sol\s+High/);
+  assert.equal(await contextText(main), '上下文 42%');
+  assert.equal(await contextText(github), '上下文 0%');
   assert.doesNotMatch(await visiblePageHeading(), /实时更新|会话活动|\d+ 个会话/);
   await page.evaluate(() => {
     for (const [id, state, kind, text] of [
@@ -382,6 +412,39 @@ try {
   const lastToggle = '[data-session="worker-19"] .activity-card-toggle';
   await page.waitForSelector(lastToggle);
   assert.equal(await page.$$eval('.activity-card', nodes => nodes.length), 28);
+  await page.setViewport({width: 1280, height: 540});
+  await settleLayout();
+  await page.evaluate(() => {
+    const board = document.querySelector('.activity-workspace');
+    const target = document.querySelector('[data-session="worker-08"]');
+    const neighbor = document.querySelector('[data-session="worker-09"]');
+    target.scrollIntoView({block: 'center'});
+    fixture.delayHistory = true;
+    fixture.positions = [];
+    let sampling = true;
+    const sample = () => {
+      fixture.positions.push({top: target.getBoundingClientRect().top, height: target.getBoundingClientRect().height,
+        neighbor: neighbor.getBoundingClientRect().top, scroll: board.scrollTop});
+      if (sampling) requestAnimationFrame(sample);
+    };
+    fixture.stopSampling = () => {sampling = false;};
+    requestAnimationFrame(sample);
+  });
+  await page.waitForFunction(() => fixture.positions.length >= 4);
+  await page.$eval('[data-session="worker-08"] .activity-card-toggle', node => node.click());
+  await page.waitForFunction(() => typeof fixture.releaseDelayedHistory === 'function' && fixture.positions.length >= 12);
+  const beforeContent = await page.evaluate(() => fixture.positions.slice());
+  assert.ok(beforeContent[0].scroll > 0, 'Exercise a board that is already scrolled');
+  assert.ok(beforeContent.every(frame => Math.abs(frame.height - beforeContent[0].height) < 2),
+    'A pending expansion should keep the compact card’s space');
+  await page.evaluate(() => fixture.releaseDelayedHistory());
+  await waitTitles('[data-session="worker-08"]', ['活动 178', '活动 179', '活动 180']);
+  await settleLayout();
+  const frames = await page.evaluate(() => {fixture.stopSampling(); return fixture.positions;});
+  assert.ok(frames.at(-1).height > frames[0].height);
+  assert.ok(frames.every(f => Math.abs(f.top - frames[0].top) <= 2 && Math.abs(f.neighbor - frames[0].neighbor) <= 2 &&
+    Math.abs(f.scroll - frames[0].scroll) <= 2), 'Expanding a delayed card shifted its neighbors or the board');
+  assert.ok(frames.every((f, i) => !i || f.height >= frames[i - 1].height - 1), 'The card shrank and grew while opening');
   await page.focus(lastToggle);
   assert.ok(await page.$eval(lastToggle, node => {
     const box = node.getBoundingClientRect();
@@ -406,6 +469,7 @@ try {
   let usage = {contextPercent: 37, weeklyPercent: 18};
   let streamOpens = 0;
   let contextResets = 0;
+  let sentMessage;
   const a = {id: 'a', title: '回复语音消息', source: '主对话', selector: 'replyTo:usingContext:', summary: '整理会议记录'};
   const b = {id: 'b', title: '拟定邮件回复', source: '邮件', selector: 'replyToMail:usingContext:', summary: '<img data-queue-test>'};
   const c = {id: 'c', title: '核对交付时间', source: '主对话', selector: 'replyTo:usingContext:', summary: '先查交付时间', kind: 'priority'};
@@ -424,6 +488,10 @@ try {
     if (pathname === '/api/overview/events') {
       streamOpens++;
       return request.respond({contentType: 'text/event-stream', body: 'event: snapshot\ndata: {"sessions":[]}\n\n'});
+    }
+    if (pathname === '/api/messages' && request.method() === 'POST') {
+      sentMessage = request.postData();
+      return request.respond({contentType: 'application/json', body: '{}'});
     }
     if (pathname === '/api/new-conversation' && request.method() === 'POST') {
       contextResets++;
@@ -560,6 +628,17 @@ try {
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
   const desktopOpens = streamOpens;
+  await shell.evaluate(() => {window.testToolbar = document.querySelector('.composer-session');});
+  await shell.setViewport({width: 720, height: 760});
+  await shell.waitForSelector('#phoneChatHeader .composer-session');
+  assert.ok(await shell.$eval('#phoneChatHeader .composer-session', group => group === window.testToolbar));
+  assert.equal(await shell.$eval('#messageInput', node => node.value), '普通草稿');
+  await shell.setViewport({width: 1280, height: 760});
+  await shell.waitForSelector('#composer .composer-session');
+  assert.ok(await shell.$eval('#composer .composer-session', group => group === window.testToolbar));
+  assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
+    document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
+  await assertComposerLayout(shell);
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
@@ -583,10 +662,26 @@ try {
     assert.deepEqual(await shell.evaluate(() => [document.querySelector('#chat').hidden,
       document.querySelector('#activityPage').hidden, document.querySelector('#navActivity').getClientRects().length]),
     [false, true, 0]);
-    await assertComposerLayout(shell);
+    await assertComposerLayout(shell, true);
     await assertUsage(shell, expected);
-    await assertModelStatus(shell, model.label, fast === true);
+    await assertModelStatus(shell, model.label, fast === true, true);
     await assertNoTooltips(shell);
+    if (width === 320) {
+      await shell.click('#queueToggle');
+      await shell.type('#messageInput', '从手机发送');
+      await shell.click('#openSettings');
+      await shell.waitForFunction(() => document.querySelector('#settingsDialog').open);
+      await shell.click('#settingsFast');
+      await shell.click('#saveSettings');
+      await shell.waitForFunction(() => !document.querySelector('#settingsDialog').open && document.querySelector('#toolbarFast').hidden);
+      await shell.click('#newConversation');
+      await shell.waitForFunction(() => !document.querySelector('#newConversation').disabled);
+      assert.equal(contextResets, 2);
+      assert.equal(await shell.$eval('#messageInput', n => n.value), '从手机发送');
+      await shell.click('#sendButton');
+      await shell.waitForFunction(() => document.querySelector('#messageInput').value === '');
+      assert.match(sentMessage, /从手机发送/);
+    }
   }
   assert.equal(streamOpens, desktopOpens);
   assert.ok(queueReads >= 6);

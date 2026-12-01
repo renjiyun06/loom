@@ -60,6 +60,9 @@
         </a>
       </nav>
       <main class="chat" id="chat" aria-label="主会话">
+        <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
+          <img class="app-logo" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
+        </header>
         <div class="message-scroll" id="messageScroll" tabindex="-1" aria-label="聊天记录">
           <div class="history">
             <button class="quiet load-history" type="button" id="loadHistory" hidden>加载更早的消息</button>
@@ -119,7 +122,7 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 15 22l-4-9-9-4Z"/><path d="m22 2-11 11"/></svg>
                 </button>
               </div>
-              <div class="composer-session">
+              <div class="composer-session" id="sessionToolbar">
                 <div class="composer-model" role="group" aria-label="当前模型配置">
                   <span><span class="sr-only">模型 </span><span id="toolbarModel">—</span></span>
                   <span><span class="sr-only">思考强度 </span><span id="toolbarEffort">—</span></span>
@@ -133,7 +136,7 @@
                   <button class="quiet toolbar-icon" type="button" id="openSettings" aria-label="会话设置" aria-haspopup="dialog" aria-controls="settingsDialog">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.67 4.14a2.34 2.34 0 0 1 4.66 0 2.34 2.34 0 0 0 3.32 1.91 2.34 2.34 0 0 1 2.33 4.03 2.34 2.34 0 0 0 0 3.84 2.34 2.34 0 0 1-2.33 4.03 2.34 2.34 0 0 0-3.32 1.91 2.34 2.34 0 0 1-4.66 0 2.34 2.34 0 0 0-3.32-1.91 2.34 2.34 0 0 1-2.33-4.03 2.34 2.34 0 0 0 0-3.84 2.34 2.34 0 0 1 2.33-4.03 2.34 2.34 0 0 0 3.32-1.91Z"/><circle cx="12" cy="12" r="3"/></svg>
                   </button>
-                  <button class="quiet" type="button" id="newConversation" disabled>重置模型上下文</button>
+                  <button class="quiet" type="button" id="newConversation" aria-label="重置模型上下文" disabled><span>重置<span class="reset-qualifier">模型</span>上下文</span></button>
                 </div>
               </div>
             </form>

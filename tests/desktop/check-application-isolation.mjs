@@ -468,6 +468,15 @@ async function run() {
     const afterSettings = settingsOverview();
     assert.ok(afterSettings.revision > beforeSettings.revision, 'A changed thread preference should reach open cards');
     assert.deepEqual(afterSettings.recent, beforeSettings.recent, 'Changing a preference should not create a fictional activity');
+    const saveUsage = (thread, recent) => gt(`LoomNativeCodexHost registry saveTokenUsage: (Dictionary new
+      at: 'recent' put: ${recent}; at: 'window' put: 10000; yourself) for: '${thread}'. true`, 'save-session-usage');
+    await saveUsage(scopedThread, 3180);
+    const afterUsage = settingsOverview();
+    assert.ok(afterUsage.revision > afterSettings.revision, 'Changed context use should reach the bound session card');
+    assert.deepEqual(afterUsage.recent, beforeSettings.recent);
+    await saveUsage(scopedThread, 3180);
+    await saveUsage('fixture-unbound-usage-thread', 7000);
+    assert.deepEqual(settingsOverview(), afterUsage);
     assert.equal(await turnSettings(scopedSession, 'settings-overridden-turn', override), scopedThread);
     assert.notEqual(await turnSettings('settings-independent-fixture', 'settings-independent-thread', defaults), scopedThread);
     const rotated = await gt(`LoomSessions rotate: '${scopedSession}'`, 'settings-rotate-thread');

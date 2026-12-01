@@ -174,7 +174,7 @@ registry compile: 'writeWebOverview: id state: state summary: summary kind: kind
   SELECT ?,?,?,?,? WHERE NOT EXISTS (
    SELECT 1 FROM loom_web_overview WHERE session_id=? AND state=? AND summary IS ? AND kind=? AND tool IS ?)''
   values: {id. state. summary. kind. tool. id. state. summary. kind. tool}'.
-registry compile: 'touchWebModelsWhere: predicate values: values on: db
+registry compile: 'touchWebOverviewWhere: predicate values: values on: db
  "Publish a new SSE cursor, keeping the most recent real activity unchanged."
  db execute: ''INSERT OR REPLACE INTO loom_web_overview(session_id,state,summary,kind,tool,activity_seq)
   SELECT session_id,state,summary,kind,tool,COALESCE(activity_seq,seq) FROM loom_web_overview WHERE '', predicate
@@ -190,7 +190,7 @@ registry compile: 'saveWebModelOptions: options
   (previous isNil or: [ (previous at: ''defaults'') ~= defaults or: [ (previous at: ''labels'') ~= labels ] ]) ifTrue: [
    db execute: ''INSERT OR REPLACE INTO loom_web_model_options VALUES(1,?,?)'' values:
     {STONJSON toString: defaults. STONJSON toString: labels}.
-   self touchWebModelsWhere: ''1'' values: #() on: db ] ] ]'.
+   self touchWebOverviewWhere: ''1'' values: #() on: db ] ] ]'.
 registry compile: 'webOverviewLatestCallFor: key
  ^ ''SELECT recent.rowid FROM calls recent
   WHERE CAST(json_extract(recent.request_json,''''$.clientKey'''') AS TEXT)='', key,
@@ -440,7 +440,7 @@ registry compile: 'saveThreadSettings: value forClient: key thread: thread
   db execute: ''INSERT INTO thread_settings(thread_id,settings_json) VALUES (?,?)
    ON CONFLICT(thread_id) DO UPDATE SET settings_json=excluded.settings_json''
    values: { thread. STONJSON toString: value }.
-  self touchWebModelsWhere: ''session_id=(SELECT id FROM loom_sessions WHERE client_key=?)'' values: {key} on: db.
+  self touchWebOverviewWhere: ''session_id=(SELECT id FROM loom_sessions WHERE client_key=?)'' values: {key} on: db.
   value ] ]'.
 registry compile: 'sessions
  ^ self database: [ :db |

@@ -7,12 +7,18 @@ const batchSize = 128;
 function sessionView(row, options) {
   const settings = row.settings ? JSON.parse(row.settings) : options.defaults;
   const model = settings?.model ?? null;
+  const usage = row.usage ? JSON.parse(row.usage) : null;
+  const contextUsed = Number.isSafeInteger(usage?.recent) && usage.recent >= 0 ? usage.recent : null;
+  const contextWindow = Number.isSafeInteger(usage?.window) && usage.window > 0 ? usage.window : null;
+  const contextPercent = contextUsed !== null && contextWindow !== null ?
+    Math.min(100, Math.round(100 * contextUsed / contextWindow)) : null;
   const recent = JSON.parse(row.recent).map(entry => {
     if (!entry.tool) delete entry.tool;
     return entry;
   });
   return {id: row.id, state: row.state, recent,
     model, modelLabel: options.labels[model] || model, effort: settings?.effort ?? null, fast: settings?.fast ?? null,
+    contextUsed, contextWindow, contextPercent,
     activity: recent.at(-1) ?? null};
 }
 
@@ -42,11 +48,12 @@ export function createOverviewStream(database, {fallbackMs = 2000, heartbeatMs =
     if (db) return;
     db = new DatabaseSync(database, {readOnly: true});
     try {
-      const select = `SELECT o.seq, o.session_id AS id, o.state, t.settings_json AS settings,
+      const select = `SELECT o.seq, o.session_id AS id, o.state, t.settings_json AS settings, u.data AS usage,
         (SELECT json_group_array(json_object('seq',seq,'text',summary,'kind',kind,'tool',tool)) FROM
           (SELECT seq,summary,kind,tool FROM loom_web_recent WHERE session_id=o.session_id ORDER BY seq)) AS recent
         FROM loom_web_overview o LEFT JOIN loom_sessions s ON s.id=o.session_id
-        LEFT JOIN bindings b ON b.client_key=s.client_key LEFT JOIN thread_settings t ON t.thread_id=b.thread_id`;
+        LEFT JOIN bindings b ON b.client_key=s.client_key LEFT JOIN thread_settings t ON t.thread_id=b.thread_id
+        LEFT JOIN loom_thread_usage u ON u.thread_id=b.thread_id`;
       snapshot = db.prepare(select + ' ORDER BY o.seq');
       changes = db.prepare(select + ' WHERE o.seq > ? ORDER BY o.seq LIMIT ?');
       modelOptions = db.prepare('SELECT defaults,labels FROM loom_web_model_options WHERE id=1');

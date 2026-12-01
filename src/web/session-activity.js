@@ -7,7 +7,7 @@ globalThis.LoomSessionActivity = (() => {
     failed: "失败", error: "失败", interrupted: "已中断", cancelled: "已取消",
     canceled: "已取消", pending: "等待中",
   }));
-  const names = new Map([["main", "主会话"], ["github-trending", "GitHub Trending"], ["zhihu-recommendations", "知乎推荐"]]);
+  const names = new Map([["github-trending", "GitHub Trending"], ["zhihu-recommendations", "知乎推荐"]]);
   const dateFormat = new Intl.DateTimeFormat("zh-CN", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"});
 
   function element(tag, className) {
@@ -160,15 +160,15 @@ globalThis.LoomSessionActivity = (() => {
     const listNotice = byId("activityListNotice");
     const cards = new Map();
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    function fitCard(card, height = card.getBoundingClientRect().height) {
+      if (height <= 0) return;
+      // Each grid row is 4px. Leave 12px below the measured card.
+      const rows = String(Math.ceil((height + 12) / 4));
+      if (card.style.getPropertyValue("--card-rows") !== rows) card.style.setProperty("--card-rows", rows);
+    }
     const layout = new ResizeObserver(entries => {
       for (const entry of entries) {
-        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.target.offsetHeight;
-        if (height <= 0) continue;
-        // The grid uses 4px rows, with 12px reserved after each card.
-        const rows = String(Math.ceil((height + 12) / 4));
-        if (entry.target.style.getPropertyValue("--card-rows") !== rows) {
-          entry.target.style.setProperty("--card-rows", rows);
-        }
+        fitCard(entry.target, entry.borderBoxSize?.[0]?.blockSize);
       }
     });
     let visible = false;
@@ -188,9 +188,10 @@ globalThis.LoomSessionActivity = (() => {
       const stateLabel = element("span", "sr-only");
       state.append(stateLabel);
       const model = element("span", "session-model");
+      const context = element("span", "session-context");
       const chevron = element("span", "activity-card-chevron");
       chevron.setAttribute("aria-hidden", "true");
-      toggle.append(state, name, model, chevron);
+      toggle.append(state, name, model, context, chevron);
       heading.append(toggle);
       const preview = element("ol", "activity-preview");
       preview.setAttribute("aria-label", "最近活动");
@@ -202,7 +203,7 @@ globalThis.LoomSessionActivity = (() => {
       toggle.setAttribute("aria-controls", body.id);
       const history = createHistory(id, body);
       root.append(heading, preview, empty, body);
-      const card = {root, toggle, state, stateLabel, model, preview, empty, body, history};
+      const card = {root, toggle, state, stateLabel, model, context, preview, empty, body, history};
       layout.observe(root, {box: "border-box"});
       toggle.addEventListener("click", () => {
         const open = body.hidden;
@@ -213,6 +214,7 @@ globalThis.LoomSessionActivity = (() => {
         empty.hidden = open || !!preview.childElementCount;
         if (open) history.resume();
         else history.clear();
+        fitCard(root);
       });
       preview.addEventListener("click", () => toggle.click());
       empty.addEventListener("click", () => toggle.click());
@@ -278,6 +280,8 @@ globalThis.LoomSessionActivity = (() => {
       text(card.stateLabel, states.get(session.state) || session.state || "状态未知");
       const effort = session.effort ? session.effort.charAt(0).toUpperCase() + session.effort.slice(1) : "";
       notice(card.model, [session.modelLabel || session.model, effort, session.fast === true ? "Fast" : ""].filter(Boolean).join(" "));
+      const used = session.contextPercent;
+      text(card.context, "上下文 " + (Number.isFinite(used) && used >= 0 && used <= 100 ? Math.round(used) + "%" : "—"));
       card.history.state = session.state;
       const recent = session.recent ?? (session.activity ? [session.activity] : []);
       renderPreview(card, recent, live);
@@ -559,6 +563,7 @@ globalThis.LoomSessionActivity = (() => {
           if (request === pageRequest) {
             pageRequest = undefined;
             more.disabled = !retry.hidden;
+            if (!body.hidden) fitCard(body.parentElement);
             if (refreshWanted) refresh();
             else if (history.state === "running" || history.state === "queued") refresh(7000);
             refreshWanted = false;

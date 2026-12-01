@@ -5,10 +5,11 @@ globalThis.LoomSessionActivity = (() => {
     running: "运行中", queued: "排队中", idle: "空闲", unbound: "未绑定",
     inProgress: "进行中", started: "已开始", completed: "已完成", done: "已完成",
     failed: "失败", error: "失败", interrupted: "已中断", cancelled: "已取消",
-    canceled: "已取消", pending: "等待中",
+    canceled: "已取消", pending: "等待中", unknown: "未知",
   }));
   const names = new Map([["github-trending", "GitHub Trending"], ["zhihu-recommendations", "知乎推荐"]]);
   const dateFormat = new Intl.DateTimeFormat("zh-CN", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"});
+  const liveWindowLimit = 120;
 
   function element(tag, className) {
     const node = document.createElement(tag);
@@ -128,7 +129,7 @@ globalThis.LoomSessionActivity = (() => {
   }
 
   // The public origin authenticates with a bearer header, so consume SSE over fetch.
-  async function readOverview(response, onEvent) {
+  async function readEventStream(response, types, onEvent) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "", type = "", data = [];
@@ -142,7 +143,7 @@ globalThis.LoomSessionActivity = (() => {
           const line = buffer.slice(0, end).replace(/\r$/, "");
           buffer = buffer.slice(end + 1);
           if (!line) {
-            if (data.length && (type === "snapshot" || type === "session")) onEvent(type, JSON.parse(data.join("\n")));
+            if (data.length && types.includes(type)) onEvent(type, JSON.parse(data.join("\n")));
             type = ""; data = [];
           } else if (line.startsWith("event:")) type = line.slice(6).trim();
           else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
@@ -153,14 +154,14 @@ globalThis.LoomSessionActivity = (() => {
     }
   }
 
-  function createOverviewFeed({openOverview, onUnauthorized, onStatus, onFrame}) {
+  function createEventFeed({openStream, types, onUnauthorized, onStatus, onFrame}) {
     let current, timer, failures = 0;
 
     async function connect() {
       const request = new AbortController();
       current = request;
       try {
-        const response = await openOverview(request.signal);
+        const response = await openStream(request.signal);
         if (request !== current) return;
         if (response.status === 401) {
           stop();
@@ -168,13 +169,13 @@ globalThis.LoomSessionActivity = (() => {
           return;
         }
         if (!response.ok || !response.body) throw new Error("无法连接会话活动");
-        await readOverview(response, (type, payload) => {
+        await readEventStream(response, types, (type, payload) => {
           if (request !== current) return;
           onFrame(type, payload, failures > 0);
           failures = 0;
           onStatus("");
         });
-      } catch { /* A fresh snapshot restores updates after a lost connection. */ }
+      } catch { /* Reconnect after a failed or interrupted stream. */ }
       finally {
         request.abort();
         if (request === current) {
@@ -340,8 +341,8 @@ globalThis.LoomSessionActivity = (() => {
       if (!card.body.hidden && live) card.history.refresh();
     }
 
-    const feed = createOverviewFeed({
-      openOverview, onUnauthorized,
+    const feed = createEventFeed({
+      openStream: openOverview, types: ["snapshot", "session"], onUnauthorized,
       onStatus: value => notice(connection, value),
       onFrame(type, payload, reconnecting) {
         if (type === "snapshot") {
@@ -388,7 +389,7 @@ globalThis.LoomSessionActivity = (() => {
     return {show, hide, reset};
   }
 
-  function createHistory(sessionId, body, {api, onUnauthorized, isVisible, onLayout, chat = false}) {
+  function createHistory(sessionId, body, {api, onUnauthorized, isVisible, onLayout}) {
     const transcript = element("div", "activity-transcript");
     transcript.setAttribute("role", "region");
     transcript.setAttribute("aria-label", (names.get(sessionId) || sessionId) + "的活动记录");
@@ -407,7 +408,7 @@ globalThis.LoomSessionActivity = (() => {
     const live = element("button", "quiet activity-live");
     live.type = "button";
     live.hidden = true;
-    text(live, chat ? "回到最新" : "查看最新活动");
+    text(live, "查看最新活动");
     body.append(transcript, live);
     const events = new Map();
     let pageRequest, refreshTimer, refreshDue, refreshWanted = false;
@@ -458,11 +459,6 @@ globalThis.LoomSessionActivity = (() => {
 
     function nearEnd() {
       return transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 40;
-    }
-
-    function newActivity() {
-      if (events.size && (pagedBack || !nearEnd() || timeline.querySelector("details[open]"))) live.hidden = false;
-      else refresh();
     }
 
     function newRow(item) {
@@ -570,7 +566,6 @@ globalThis.LoomSessionActivity = (() => {
         let cursor = before;
         let page;
         let overlap;
-        let currentCall;
         const limit = options.reopening || options.jump ? 1 : 2;
         for (let i = 0; i < limit; i++) {
           const params = new URLSearchParams({session: sessionId});
@@ -579,34 +574,17 @@ globalThis.LoomSessionActivity = (() => {
           timeout = setTimeout(() => request.abort(), 15000);
           page = await api("activity?" + params, {signal: request.signal});
           if (request !== pageRequest) return;
-          // Start Chat at the latest call. Keep a cursor for every preceding row,
-          // even when two calls share a page or a priority call interrupts another.
-          let reachedPreviousCall = false;
-          if (chat && before === null && (!pagedBack || options.jump)) {
-            currentCall ??= page.items[0]?.callId;
-            const previous = currentCall ? page.items.findIndex(item => item.callId !== currentCall) : -1;
-            if (previous >= 0) {
-              const recent = page.items.slice(0, previous);
-              page = {items: recent, nextBefore: recent.at(-1)?.seq ?? cursor};
-              reachedPreviousCall = true;
-            }
-          }
           overlap = page.items.some(item => events.has(item.seq));
           items.push(...page.items);
-          if (before !== null || !known || overlap || reachedPreviousCall || page.nextBefore === null) break;
+          if (before !== null || !known || overlap || page.nextBefore === null) break;
           if (page.nextBefore === cursor) throw new Error("无效的活动分页");
           cursor = page.nextBefore;
         }
         // Capture the current reading position after the asynchronous fetch.
         const atEnd = !known || nearEnd();
         const discontinuous = known && before === null && !overlap;
-        const windowLimit = 120;
         const added = items.reduce((n, item) => n + Number(!events.has(item.seq)), 0);
-        if (chat && before === null && !options.jump && (!live.hidden || (known && !atEnd && added))) {
-          live.hidden = false;
-          return;
-        }
-        const exceedsWindow = known && before === null && added > 0 && events.size + added > windowLimit;
+        const exceedsWindow = known && before === null && added > 0 && events.size + added > liveWindowLimit;
         if (!options.jump && (discontinuous || exceedsWindow) &&
             (!atEnd || pagedBack || timeline.querySelector("details[open]"))) {
           notice(message, "");
@@ -626,7 +604,7 @@ globalThis.LoomSessionActivity = (() => {
         if (before !== null || !known || page.nextBefore === null) nextBefore = page.nextBefore;
         if (before !== null) pagedBack = true;
         if (exceedsWindow && known) {
-          while (events.size > windowLimit) {
+          while (events.size > liveWindowLimit) {
             const oldest = timeline.firstElementChild;
             events.delete(Number(oldest.dataset.seq));
             oldest.remove();
@@ -665,26 +643,50 @@ globalThis.LoomSessionActivity = (() => {
     more.addEventListener("click", () => {if (nextBefore !== null) loadPage(nextBefore);});
     retry.addEventListener("click", () => loadPage(failedBefore, failedOptions));
     live.addEventListener("click", () => loadPage(null, {jump: true}));
-    const history = {clear, stop, resume, refresh, newActivity};
+    const history = {clear, stop, resume, refresh};
     return history;
   }
 
-  function createChat({api, openOverview, onUnauthorized, toggle, label, icon, body}) {
-    const sessionId = "main";
-    let visible = false, latest, connection = "", hasSnapshot = false;
-    const history = createHistory(sessionId, body, {api, onUnauthorized, isVisible: () => visible, chat: true});
+  function createChat({api, openSummaries, onUnauthorized, toggle, label, icon, body}) {
+    let visible = false, ready = false, connection = "", pageRequest, nextBefore;
+    const rows = new Map();
+    const glyphKind = {reasoning: "thinking", compaction: "context"};
+    const summaryTime = new Intl.DateTimeFormat("zh-CN", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
+    const transcript = element("div", "activity-transcript");
+    transcript.setAttribute("role", "region");
+    transcript.setAttribute("aria-label", "主会话的活动记录");
+    transcript.tabIndex = 0;
+    const timeline = element("ol", "activity-timeline chat-summary-list");
+    timeline.setAttribute("aria-label", "按时间排列的活动摘要");
+    const more = element("button", "quiet activity-more");
+    more.type = "button";
+    text(more, "加载更早的活动");
+    const message = element("p", "activity-message");
+    message.setAttribute("role", "status");
+    const live = element("button", "quiet activity-live");
+    live.type = "button";
+    live.hidden = true;
+    text(live, "回到最新");
     const connectionNotice = element("p", "activity-message");
     connectionNotice.setAttribute("role", "status");
     connectionNotice.hidden = true;
-    body.prepend(connectionNotice);
+    transcript.append(more, message, timeline);
+    body.append(connectionNotice, transcript, live);
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     const current = element("span", "chat-activity-current");
     label.replaceChildren(current);
     let outgoing;
 
+    function setSummaryIcon(node, item) {
+      setActivityIcon(node, {kind: glyphKind[item?.kind] || item?.kind || "status", tool: item?.title});
+    }
+
     function summary(roll = false) {
-      const result = latest?.kind === "response" && latest.text === "处理完成" ? "已完成" : latest?.text;
-      const value = connection || result || (hasSnapshot ? "暂无活动" : "正在连接…");
+      const latest = rows.get(Number(timeline.lastElementChild?.dataset.seq))?.item;
+      const result = latest && [
+        latest.title, states.get(latest.status), Number.isFinite(latest.durationMs) ? formatDuration(latest.durationMs) : "",
+      ].filter(Boolean).join(" · ");
+      const value = connection || result || (ready ? "等待新活动" : "正在连接…");
       notice(connectionNotice, body.hidden ? "" : connection);
       const previous = current.textContent;
       if (previous !== value) {
@@ -704,45 +706,152 @@ globalThis.LoomSessionActivity = (() => {
           current.animate([{transform: "translateY(100%)", opacity: 0}, {transform: "translateY(0)", opacity: 1}], transition);
         }
       }
-      setActivityIcon(icon, latest || {kind: "status"});
+      setSummaryIcon(icon, latest);
       toggle.setAttribute("aria-expanded", String(!body.hidden));
       toggle.setAttribute("aria-label", body.hidden ? "展开活动记录，" + value : "收起活动记录");
     }
 
-    const feed = createOverviewFeed({
-      openOverview, onUnauthorized,
+    function updateRow(item) {
+      if (!Number.isSafeInteger(item?.seq) || !Number.isSafeInteger(item.revision)) return false;
+      let row = rows.get(item.seq);
+      if (row && row.item.revision >= item.revision) return false;
+      if (!row) {
+        const li = element("li", "chat-summary-row");
+        li.dataset.seq = String(item.seq);
+        const time = element("time");
+        const iconNode = element("span", "activity-icon");
+        iconNode.setAttribute("aria-hidden", "true");
+        const title = element("span", "chat-summary-title");
+        const state = element("span");
+        const duration = element("span");
+        const meta = element("span", "chat-summary-meta");
+        meta.append(time, state, duration);
+        li.append(iconNode, title, meta);
+        let above = timeline.lastElementChild;
+        while (above && Number(above.dataset.seq) > item.seq) above = above.previousElementSibling;
+        timeline.insertBefore(li, above ? above.nextElementSibling : timeline.firstElementChild);
+        row = {li, time, icon: iconNode, title, state, duration};
+        rows.set(item.seq, row);
+      }
+      row.item = item;
+      row.li.dataset.kind = item.kind;
+      setSummaryIcon(row.icon, item);
+      text(row.title, item.title);
+      status(row.state, item.status);
+      notice(row.duration, Number.isFinite(item.durationMs) ? formatDuration(item.durationMs) : "");
+      const date = new Date(item.at);
+      row.time.dateTime = item.at || "";
+      text(row.time, item.at && Number.isFinite(+date) ? summaryTime.format(date) : "");
+      return true;
+    }
+
+    function nearEnd() {
+      return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+    }
+
+    function merge(items, earlierPage) {
+      const history = earlierPage !== undefined;
+      const following = !history && (body.hidden || (live.hidden && nearEnd()));
+      const top = transcript.getBoundingClientRect().top;
+      const anchor = !body.hidden && !following &&
+        [...timeline.children].find(node => node.getBoundingClientRect().bottom > top);
+      const anchorTop = anchor && anchor.getBoundingClientRect().top;
+      let changed = false;
+      for (const item of items) if (updateRow(item)) changed = true;
+      if (!history && !changed) return;
+      if (history) nextBefore = earlierPage;
+      // Bound the live window while following it. A manual page stays in place
+      // while someone is reading it, and can be fetched again after trimming.
+      if (following && rows.size > liveWindowLimit) {
+        while (rows.size > liveWindowLimit) {
+          const oldest = timeline.firstElementChild;
+          rows.delete(Number(oldest.dataset.seq));
+          oldest.remove();
+        }
+        nextBefore = Number(timeline.firstElementChild.dataset.seq);
+      }
+      more.hidden = nextBefore === null;
+      notice(message, rows.size ? "" : (history ? "还没有活动记录。" : "等待新活动。"));
+      if (!body.hidden) {
+        if (following || (!anchor && history)) transcript.scrollTop = transcript.scrollHeight;
+        else if (anchor) {
+          if (!history) live.hidden = false;
+          transcript.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+        }
+      }
+      summary(!history);
+    }
+
+    function cancelPage() {
+      pageRequest?.abort();
+      pageRequest = undefined;
+      more.disabled = false;
+    }
+
+    async function loadEarlier() {
+      if (!visible || body.hidden || pageRequest || nextBefore === null) return;
+      const cursor = nextBefore ?? timeline.firstElementChild?.dataset.seq;
+      const path = cursor === undefined ? "chat-activity" : "chat-activity?before=" + encodeURIComponent(cursor);
+      const request = new AbortController();
+      pageRequest = request;
+      more.disabled = true;
+      const timeout = setTimeout(() => request.abort(), 15000);
+      try {
+        const page = await api(path, {signal: request.signal});
+        if (pageRequest !== request) return;
+        merge(page.items, page.nextBefore);
+      } catch (error) {
+        if (pageRequest !== request) return;
+        if (error.status === 401) {onUnauthorized(); return;}
+        notice(message, "暂时无法读取更早的活动，请重试。");
+      } finally {
+        clearTimeout(timeout);
+        if (pageRequest === request) {pageRequest = undefined; more.disabled = false;}
+      }
+    }
+
+    more.addEventListener("click", loadEarlier);
+    live.addEventListener("click", () => {
+      live.hidden = true;
+      transcript.scrollTop = transcript.scrollHeight;
+    });
+    transcript.addEventListener("scroll", () => {
+      if (!body.hidden && nearEnd()) live.hidden = true;
+    });
+    const feed = createEventFeed({
+      openStream: openSummaries, types: ["ready", "activity"], onUnauthorized,
       onStatus(value) {
         if (connection === value) return;
         connection = value;
         summary();
       },
-      onFrame(type, payload, reconnecting) {
-        const snapshot = type === "snapshot";
-        if (!snapshot && payload.id !== sessionId) return;
-        const session = snapshot ? payload.sessions.find(row => row.id === sessionId) : payload;
-        const entry = session?.activity ?? session?.recent?.at(-1);
-        const changed = latest?.seq !== entry?.seq || latest?.text !== entry?.text || history.state !== session?.state;
-        latest = entry;
-        hasSnapshot = true;
-        history.state = session?.state;
+      onFrame(type, payload) {
+        ready = true;
         connection = "";
-        summary(changed && !snapshot);
-        if (body.hidden) return;
-        if (changed) history.newActivity();
-        else if (reconnecting) history.resume();
+        if (type === "activity") merge([payload]);
+        else {
+          if (!rows.size) {
+            // A reconnected empty view may now have older events on the server.
+            nextBefore = undefined;
+            more.hidden = false;
+            notice(message, "等待新活动。");
+          }
+          summary();
+        }
       },
     });
 
     function collapse() {
       body.hidden = true;
-      history.clear();
+      cancelPage();
+      live.hidden = true;
       summary();
     }
     toggle.addEventListener("click", () => {
       if (!body.hidden) { collapse(); return; }
       body.hidden = false;
       summary();
-      history.resume();
+      transcript.scrollTop = transcript.scrollHeight;
     });
     function keydown(event) {
       if (event.key === "Escape" && !body.hidden) {
@@ -758,18 +867,20 @@ globalThis.LoomSessionActivity = (() => {
       visible = true;
       summary();
       feed.start();
-      if (!body.hidden) history.resume();
     }
     function hide() {
       visible = false;
       feed.stop();
-      history.stop();
+      cancelPage();
     }
     function reset() {
       hide();
-      hasSnapshot = false;
-      latest = undefined;
-      history.state = undefined;
+      ready = false;
+      nextBefore = undefined;
+      rows.clear();
+      timeline.replaceChildren();
+      more.hidden = false;
+      notice(message, "");
       connection = "";
       collapse();
     }

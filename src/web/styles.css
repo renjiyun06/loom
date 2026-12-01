@@ -280,7 +280,26 @@ input:focus, textarea:focus { outline: none; }
 }
 .chat-activity-panel .activity-transcript { flex: 1; min-height: 0; max-height: none; }
 .chat-activity-panel > .activity-message { margin-inline: .6rem; }
-.chat-activity-panel .activity-event[data-side="incoming"] details { background: var(--surface); border-color: var(--line); }
+.chat-activity-panel .chat-summary-list { gap: 0; }
+.chat-summary-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: .06rem .45rem;
+  padding: .4rem .15rem;
+}
+.chat-summary-row + .chat-summary-row { border-block-start: 1px solid var(--line); }
+.chat-summary-title { font-size: .82rem; overflow-wrap: anywhere; }
+.chat-summary-meta {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .1rem .5rem;
+  color: var(--muted);
+  font-size: .72rem;
+  font-variant-numeric: tabular-nums;
+}
 .chat-activity-panel .activity-live { flex: none; }
 .chat-rail-separator {
   display: grid;

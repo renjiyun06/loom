@@ -10,6 +10,7 @@ import {paths, root} from '../tools/paths.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
 import {createOverviewStream} from './overview-stream.mjs';
+import {createChatActivityStream} from './chat-activity-stream.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 
@@ -319,6 +320,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
   const overview = createOverviewStream(overviewDatabase);
+  const chatActivity = createChatActivityStream(overviewDatabase);
   let stateCache = {};
   let queueCache = {};
 
@@ -456,22 +458,34 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const session = authorized(request, publicRequest, requestOrigin);
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     const channel = publicRequest ? 'public' : 'lan';
-    if (method === 'GET' && ['/api/overview/events', '/api/activity', '/api/activity/detail', '/api/call-queue'].includes(url.pathname) &&
+    if (method === 'GET' && ['/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
+      '/api/activity', '/api/activity/detail', '/api/call-queue'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
     if (method === 'POST' && url.pathname === '/api/logout') {
       loginSessions.revoke(session.token, requestOrigin);
       overview.revoke(session.token, requestOrigin);
+      chatActivity.revoke(session.token, requestOrigin);
       assetSessions.delete(session.assetId);
       if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
-    } else if (method === 'GET' && url.pathname === '/api/overview/events') {
+    } else if (method === 'GET' && (url.pathname === '/api/overview/events' || url.pathname === '/api/chat-activity/events')) {
+      const stream = url.pathname === '/api/overview/events' ? overview : chatActivity;
       try {
-        overview.subscribe(response, session, requestOrigin, () => Boolean(loginSessions.expiry(session.token, requestOrigin)));
+        stream.subscribe(response, session, requestOrigin, () => Boolean(loginSessions.expiry(session.token, requestOrigin)));
       } catch {
-        throw new WebError(503, '会话总览暂未就绪，请稍后重试。');
+        throw new WebError(503, '活动推送暂未就绪，请稍后重试。');
       }
+    } else if (method === 'GET' && url.pathname === '/api/chat-activity') {
+      const before = url.searchParams.get('before');
+      if (before !== null && (!/^[1-9][0-9]*$/.test(before) || !Number.isSafeInteger(Number(before)))) {
+        throw new WebError(400, '活动位置无效。');
+      }
+      let page;
+      try { page = chatActivity.read(reader => reader.page(before === null ? null : Number(before))); }
+      catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
+      respond(response, 200, page);
     } else if (method === 'GET' && (url.pathname === '/api/activity' || url.pathname === '/api/activity/detail')) {
       const id = url.searchParams.get('session');
       if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id)) throw new WebError(400, '会话标识无效。');

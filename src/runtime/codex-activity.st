@@ -242,6 +242,10 @@ registry compile: 'recoverActivities
     self endRecoveryActivity: id because: ''Loom 已重启，之前的恢复未完成'' on: db ] ] ]'.
 registry compile: 'acceptActivity: event call: call
  self database: [ :db | self acceptActivity: event call: call at: self now on: db ]'.
+registry compile: 'finishObservedDurationFor: row at: ended
+ (row at: ''durationMs'' ifAbsent: [ nil ]) ifNotNil: [ ^ self ].
+ row at: ''startedAt'' ifPresent: [ :started |
+  row at: ''durationMs'' put: (((DateAndTime fromString: ended) - (DateAndTime fromString: started)) asMilliSeconds max: 0) ]'.
 registry compile: 'acceptActivity: event call: call at: at on: db
  | method params id item type row text firstWebReport |
 method := event at: ''method''.
@@ -254,6 +258,7 @@ method = ''item/tool/call'' ifTrue: [
  firstWebReport := (self one: ''SELECT 1 FROM loom_activities WHERE call_id=? AND item_id=?''
   values: { call. id } on: db) isNil.
  row := self entryFor: id call: call type: ''dynamicToolCall'' at: at on: db.
+ row at: ''startedAt'' ifAbsentPut: [ at ].
  row at: ''tool'' put: (params at: ''tool''); at: ''arguments'' put: (self masked: (params at: ''arguments'')).
  self putActivity: row call: call item: id on: db.
  ^ firstWebReport ifTrue: [ self updateWebOverviewFor: row call: call on: db ] ].
@@ -282,16 +287,22 @@ type = ''agentMessage'' ifTrue: [
 type = ''reasoning'' ifTrue: [ item at: ''summary'' ifPresent: [ :summary |
  summary ifNotEmpty: [ row at: ''text'' put: (String lf join: summary) ] ] ].
 type = ''plan'' ifTrue: [ item at: ''text'' ifPresent: [ :plan | row at: ''text'' put: plan ] ].
-#(''tool'' ''server'' ''arguments'' ''command'' ''aggregatedOutput'' ''exitCode'' ''durationMs'' ''success'' ''error'' ''result'' ''contentItems'' ''changes'' ''action'')
+#(''tool'' ''server'' ''arguments'' ''command'' ''aggregatedOutput'' ''exitCode'' ''success'' ''error'' ''result'' ''contentItems'' ''changes'' ''action'')
  do: [ :key | item at: key ifPresent: [ :value | row at: key put: (self masked: value) ] ].
+(item at: ''durationMs'' ifAbsent: [ nil ]) ifNotNil: [ :ms | row at: ''durationMs'' put: ms ].
+method = ''item/started''
+ ifTrue: [ row at: ''startedAt'' ifAbsentPut: [ at ] ]
+ ifFalse: [ self finishObservedDurationFor: row at: at ].
 self putActivity: row call: call item: id on: db.
 (firstWebReport or: [ method = ''item/completed'' and: [
  type = ''agentMessage'' and: [ (row at: ''phase'' ifAbsent: [ nil ]) = ''commentary'' ] ] ])
  ifTrue: [ self updateWebOverviewFor: row call: call on: db ]'.
 registry compile: 'completeToolActivity: id call: call result: result
  self database: [ :db |
- | row |
- row := self entryFor: id call: call type: ''dynamicToolCall'' at: self now on: db.
+ | row ended |
+ ended := self now.
+ row := self entryFor: id call: call type: ''dynamicToolCall'' at: ended on: db.
+ self finishObservedDurationFor: row at: ended.
  row at: ''status'' put: ''completed''; at: ''success'' put: (result at: ''ok'');
   at: ''result'' put: (self masked: result).
  self putActivity: row call: call item: id on: db ]'.

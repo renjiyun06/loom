@@ -1,0 +1,88 @@
+// The GT Codex activity view reads these items from loom_activities. The owner
+// index includes historical calls whose session is recovered from bindings.
+const types = new Map([
+  ['dynamicToolCall', ['tool', '工具调用']],
+  ['mcpToolCall', ['tool', 'MCP 工具调用']],
+  ['commandExecution', ['command', '执行命令']],
+  ['fileChange', ['file', '修改文件']],
+  ['webSearch', ['search', '网页搜索']],
+  ['reasoning', ['reasoning', '思考']],
+  ['contextCompaction', ['compaction', '压缩上下文']],
+  ['agentMessage', ['message', '助手消息']],
+  ['plan', ['plan', '更新计划']],
+]);
+const statuses = new Map([
+  ['inProgress', 'running'], ['running', 'running'], ['started', 'running'],
+  ['pending', 'pending'], ['queued', 'pending'], ['waiting', 'pending'],
+  ['completed', 'completed'], ['done', 'completed'], ['success', 'completed'],
+  ['failed', 'failed'], ['error', 'failed'], ['interrupted', 'interrupted'],
+  ['cancelled', 'interrupted'], ['canceled', 'interrupted'], ['declined', 'interrupted'],
+]);
+const mainKey = "(SELECT client_key FROM loom_sessions WHERE id='main')";
+const toolName = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+const visible = `a.visible=1 AND json_extract(a.data, '$.type') IN (${[...types.keys()].map(t => "'" + t + "'").join(',')})`;
+// Extract only these metadata fields in SQLite. Text, arguments, command lines,
+// outputs, results and execution summaries never leave the database reader.
+const columns = `a.seq, a.change_revision AS revision,
+  json_extract(a.data, '$.type') AS type,
+  substr(json_extract(a.data, '$.tool'), 1, 129) AS tool,
+  substr(json_extract(a.data, '$.server'), 1, 129) AS server,
+  substr(json_extract(a.data, '$.phase'), 1, 32) AS phase,
+  substr(json_extract(a.data, '$.status'), 1, 32) AS itemStatus,
+  substr(json_extract(a.data, '$.execution.status'), 1, 32) AS executionStatus,
+  json_type(a.data, '$.success') AS successType,
+  CASE WHEN json_type(a.data, '$.exitCode')='integer' THEN json_extract(a.data, '$.exitCode') END AS exitCode,
+  substr(json_extract(a.data, '$.at'), 1, 40) AS at,
+  CASE WHEN json_type(a.data, '$.durationMs') IN ('integer','real') THEN json_extract(a.data, '$.durationMs')
+    WHEN json_type(a.data, '$.execution.durationMs') IN ('integer','real') THEN json_extract(a.data, '$.execution.durationMs')
+  END AS durationMs`;
+
+function publicItem(row) {
+  const [kind, category] = types.get(row.type);
+  let title = category;
+  if (kind === 'tool' && row.tool && toolName.test(row.tool)) {
+    title = row.type === 'mcpToolCall' && row.server && toolName.test(row.server) ? row.server + '.' + row.tool : row.tool;
+  } else if (kind === 'message') {
+    if (row.phase === 'commentary') title = '更新进度';
+    if (row.phase === 'final_answer') title = '生成回复';
+  }
+  const states = [statuses.get(row.itemStatus), statuses.get(row.executionStatus)];
+  let status = states[0] ?? states[1] ?? 'unknown';
+  if (states.includes('interrupted')) status = 'interrupted';
+  else if (states.includes('failed') || row.successType === 'false' || (row.exitCode != null && row.exitCode !== 0)) status = 'failed';
+  const time = typeof row.at === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(row.at) ? Date.parse(row.at) : NaN;
+  const item = {seq: row.seq, revision: row.revision, kind, title, status, at: Number.isFinite(time) ? new Date(time).toISOString() : null};
+  if (Number.isFinite(row.durationMs) && row.durationMs >= 0) item.durationMs = Math.round(row.durationMs);
+  return item;
+}
+
+export function createChatActivityReader(db) {
+  const history = before => db.prepare(`SELECT ${columns}
+    FROM loom_web_activity_owner o CROSS JOIN loom_activities a ON a.seq=o.seq
+    WHERE o.client_key=${mainKey} ${before ? 'AND o.seq < ?' : ''} AND ${visible}
+    ORDER BY o.seq DESC LIMIT ?`);
+  const latest = history(false);
+  const earlier = history(true);
+  const head = db.prepare('SELECT change_revision AS revision, seq FROM loom_activities ORDER BY change_revision DESC, seq DESC LIMIT 1');
+  const delta = db.prepare(`SELECT ${columns} FROM loom_activities a
+    WHERE (a.change_revision,a.seq) > (?,?) AND EXISTS (
+      SELECT 1 FROM loom_web_activity_owner o WHERE o.client_key=${mainKey} AND o.seq=a.seq)
+      AND ${visible}
+    ORDER BY a.change_revision, a.seq LIMIT ?`);
+  return {
+    page(before = null) {
+      const limit = 40;
+      const rows = before === null ? latest.all(limit + 1) : earlier.all(before, limit + 1);
+      const items = rows.slice(0, limit).reverse().map(publicItem);
+      return {items, nextBefore: rows.length > limit ? items[0].seq : null};
+    },
+    highWater() {
+      const row = head.get();
+      return row ? {revision: row.revision, seq: row.seq} : {revision: 0, seq: 0};
+    },
+    changes({revision, seq}, limit = 64) {
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new RangeError('Invalid Codex activity batch size');
+      return delta.all(revision, seq, limit).map(publicItem);
+    },
+  };
+}

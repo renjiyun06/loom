@@ -548,25 +548,29 @@ try {
   await shell.setRequestInterception(true);
   // Request interception can return a finite response, but live updates need an open stream.
   await shell.evaluateOnNewDocument(() => {
-    const sessions = new Map();
     const clients = new Set();
     const frame = (event, data) => new TextEncoder().encode('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
-    const feed = window.activityFeed = {clients, opens: 0, update(id, state, recent) {
-      const session = {id, state, recent, activity: recent.at(-1) ?? null};
-      sessions.set(id, session);
-      for (const client of clients) client.enqueue(frame('session', session));
+    const feed = window.activityFeed = {clients, opens: 0, overviewOpens: 0, resumes: [], send(item) {
+      for (const client of clients) client.enqueue(frame('activity', item));
+    }, disconnect() {
+      for (const client of clients) client.close();
+      clients.clear();
     }};
-    feed.update('main', 'running', [{seq: 39, text: '已收到请求', kind: 'request'},
-      {seq: 40, text: '正在读取报价单', kind: 'file'}]);
-    feed.update('other', 'idle', [{seq: 100, text: '其他会话的活动', kind: 'response'}]);
     const fetch = window.fetch.bind(window);
     window.fetch = (resource, options) => {
-      if (new URL(resource, location.href).pathname !== '/api/overview/events') return fetch(resource, options);
-      feed.opens++;
+      const url = new URL(resource, location.href);
+      const chat = url.pathname === '/api/chat-activity/events';
+      if (!chat && url.pathname !== '/api/overview/events') return fetch(resource, options);
+      if (chat) {
+        feed.opens++;
+        feed.resumes.push([url.search, new Headers(options.headers).get('Last-Event-ID')]);
+      } else feed.overviewOpens++;
       return Promise.resolve(new Response(new ReadableStream({start(controller) {
-        clients.add(controller);
-        controller.enqueue(frame('snapshot', {sessions: [...sessions.values()]}));
-        options.signal.addEventListener('abort', () => {clients.delete(controller); controller.close();}, {once: true});
+        if (chat) {
+          clients.add(controller);
+          controller.enqueue(frame('ready', {}));
+        } else controller.enqueue(frame('snapshot', {sessions: [{id: 'other', state: 'idle', recent: []}]}));
+        options.signal.addEventListener('abort', () => {if (!chat || clients.delete(controller)) controller.close();}, {once: true});
       }}), {headers: {'Content-Type': 'text/event-stream'}}));
     };
   });
@@ -580,7 +584,12 @@ try {
   const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
   let usage = {contextPercent: 37, weeklyPercent: 18};
   const activityRequests = [];
-  let newestEvent = 40;
+  const item = (seq, values = {}) => ({seq, revision: seq, kind: 'tool', title: 'exec_command', status: 'completed',
+    at: '2026-12-01T10:30:00Z', durationMs: 123, ...values});
+  const liveItems = Array.from({length: 60}, (_, i) => item(i + 20));
+  liveItems[liveItems.length - 1] = item(79, {title: 'web_search', status: 'running', durationMs: undefined});
+  liveItems.push(item(80, {kind: 'reasoning', title: '思考'}), item(81, {kind: 'compaction', title: '上下文压缩'}),
+    item(82, {title: 'runtime_eval', status: 'running', durationMs: undefined}));
   let signedIn = true;
   let contextResets = 0;
   let sentMessage;
@@ -599,21 +608,14 @@ try {
       queueReads++;
       return request.respond(queue ? {contentType: 'application/json', body: JSON.stringify(queue)} : {status: 503});
     }
-    if (pathname === '/api/activity' || pathname === '/api/activity/detail') {
-      const params = new URL(request.url()).searchParams;
-      activityRequests.push({pathname, session: params.get('session'), seq: params.get('seq')});
-      if (pathname.endsWith('/detail')) {
-        const text = ['活动详情 ' + params.get('seq'), ...Array.from({length: 70}, (_, i) => '报价明细 ' + (i + 1))].join('\n');
-        return request.respond({contentType: 'application/json', body: JSON.stringify({text})});
-      }
-      const end = Math.min(newestEvent, Number(params.get('before') || newestEvent + 1) - 1);
-      const items = Array.from({length: Math.min(30, end)}, (_, i) => {
-        const seq = end - i;
-        return {seq, callId: seq >= 17 ? 'main-quote' : 'prior-call',
-          role: seq === 17 ? 'request' : seq === 41 ? 'response' : 'activity',
-          type: 'dynamicToolCall', status: 'completed', title: '核对报价 ' + seq, at: '2026-12-01T10:30:00Z'};
-      });
-      return request.respond({contentType: 'application/json', body: JSON.stringify({items, nextBefore: end > 30 ? items.at(-1).seq : null})});
+    if (pathname === '/api/chat-activity' || pathname === '/api/activity' || pathname === '/api/activity/detail') {
+      const before = new URL(request.url()).searchParams.get('before');
+      activityRequests.push({pathname, before});
+      if (pathname !== '/api/chat-activity') return request.respond({status: 403});
+      const end = Number(before ?? 83) - 1;
+      const start = Math.max(1, end - 9);
+      const items = Array.from({length: end - start + 1}, (_, i) => item(start + i));
+      return request.respond({contentType: 'application/json', body: JSON.stringify({items, nextBefore: start > 1 ? start : null})});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
     if (pathname === '/api/messages' && request.method() === 'POST') {
@@ -711,11 +713,23 @@ try {
       for (const label of labels) assert.ok(visible.includes(label) && accessible.includes(label), JSON.stringify({visible, accessible, label}));
     }
   }
-  const waitSummary = text => shell.waitForFunction(value => document.querySelector('#chatActivitySummary').innerText.includes(value), {}, text);
-  await waitSummary('正在读取报价单');
-  await assertRailHeader('#chatActivityToggle', false, '正在读取报价单');
+  const waitSummary = text => shell.waitForFunction(value => document.querySelector('#chatActivitySummary').innerText.trim() === value, {}, text);
+  const push = (...items) => shell.evaluate(rows => rows.forEach(row => activityFeed.send(row)), items);
+  const running = 'runtime_eval · 运行中';
+  const finished = 'runtime_eval · 已完成 · 1.2 秒';
+  const chatPanel = '#chatActivityPanel';
+  const transcript = chatPanel + ' .activity-transcript';
+  const row = seq => chatPanel + ' [data-seq="' + seq + '"]';
+  await shell.waitForFunction(() => activityFeed.clients.size === 1);
+  await shell.click('#chatActivityToggle');
+  await assertRailHeader('#chatActivityToggle', true, '活动记录');
+  assert.equal(await shell.$(chatPanel + ' [data-seq]'), null, 'A new live stream may start empty');
+  assert.deepEqual(activityRequests, [], 'Opening an empty panel must not automatically request past events');
+  await shell.click('#chatActivityToggle');
+  await push(...liveItems);
+  await waitSummary(running);
+  await assertRailHeader('#chatActivityToggle', false, running);
   assert.deepEqual(activityRequests, [], 'Collapsed chat activity should not load any history');
-  await shell.evaluate(() => activityFeed.update('other', 'running', [{seq: 101, text: '其他会话正在执行', kind: 'tool'}]));
   const chatGeometry = () => shell.evaluate(() => {
     const rect = id => document.getElementById(id).getBoundingClientRect().toJSON();
     return [rect('messageScroll'), rect('composer'), document.getElementById('messageScroll').scrollTop];
@@ -725,43 +739,59 @@ try {
     toggle.getBoundingClientRect().left >= document.getElementById('messageScroll').getBoundingClientRect().right - 1));
   const railWidth = await shell.$eval('#chatActivityRail', rail => rail.clientWidth);
   assert.ok(railWidth > 320 && railWidth < compactChat[0].width, 'Keep a readable desktop activity column beside the wider chat');
-  assert.equal(await shell.$eval('#chatActivitySummary', node => node.innerText.includes('其他会话')), false);
   await shell.focus('#chatActivityToggle');
   await shell.keyboard.press('Enter');
-  const chatPanel = '#chatActivityPanel';
-  const transcript = chatPanel + ' .activity-transcript';
-  await shell.waitForSelector(chatPanel + ' [data-seq="40"]');
+  await shell.waitForSelector(row(82));
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
-  assert.equal(await shell.$eval(chatPanel + ' .activity-event', row => row.dataset.seq), '17',
-    'Chat should initially show only the latest call when the history page also contains an earlier call');
-  assert.equal(await shell.$eval(chatPanel + ' [data-side="incoming"] details', node =>
-    getComputedStyle(node).backgroundColor), 'rgb(255, 255, 255)');
+  assert.match(await shell.$eval(row(80), node => node.innerText), /思考/);
+  assert.match(await shell.$eval(row(81), node => node.innerText), /上下文压缩/);
+  assert.match(await shell.$eval(row(82), node => node.innerText), /runtime_eval/);
+  assert.equal(await shell.$(chatPanel + ' :is(details, [data-seq] button, [data-seq] a)'), null);
   assert.deepEqual(await chatGeometry(), compactChat, 'Opening activity shifted the chat');
   assert.ok(await shell.$eval(transcript, node => node.scrollHeight - node.clientHeight - node.scrollTop < 4),
     'Opening the panel should reveal the newest activity');
-  await shell.click(chatPanel + ' [data-seq="40"] summary');
-  await shell.waitForFunction(() => document.querySelector('#chatActivityPanel [data-seq="40"]').innerText.includes('活动详情 40'));
+  await shell.click(row(82));
+  const failedTool = item(79, {revision: 83, title: 'web_search', status: 'failed', durationMs: 90});
+  await push(failedTool);
+  await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('失败'), {}, row(79));
+  const failureText = await shell.$eval(row(79), node => node.innerText);
+  assert.match(failureText, /90\s*毫秒/);
+  assert.equal(await shell.$$eval(row(79), nodes => nodes.length), 1);
   await assertActivityScrollContained(shell);
-  await shell.click(chatPanel + ' [data-seq="40"] summary');
   const readingTop = await shell.$eval(transcript, node => {node.scrollTop = 100; return node.scrollTop;});
   assert.ok(readingTop > 0);
-  newestEvent++;
-  await shell.evaluate(() => activityFeed.update('main', 'idle', [{seq: 41, text: '处理完成', kind: 'response'}]));
+  await push(item(82, {revision: 84, title: 'runtime_eval', durationMs: 1200}),
+    item(82, {revision: 82, title: 'runtime_eval', status: 'running', durationMs: undefined}),
+    item(83, {revision: 85, kind: 'plan', title: '更新计划'}));
   const jump = chatPanel + ' .activity-live';
   await shell.waitForSelector(jump, {visible: true});
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
   assert.ok(Math.abs((await shell.$eval(transcript, node => node.scrollTop)) - readingTop) < 2,
     'A live activity interrupted reading older entries');
   await shell.click(jump);
-  await shell.waitForSelector(chatPanel + ' [data-seq="41"]');
+  const completedTool = await shell.$eval(row(82), node => node.innerText);
+  assert.match(completedTool, /已完成/);
+  assert.match(completedTool, /1\.2\s*秒/);
+  assert.equal(await shell.$$eval(row(82), nodes => nodes.length), 1, 'Tool lifecycle updates must update the same row');
   assert.ok(await shell.$eval(transcript, node => node.scrollHeight - node.scrollTop - node.clientHeight < 4));
+  await shell.evaluate(() => activityFeed.disconnect());
+  await shell.waitForFunction(() => activityFeed.opens >= 2 && activityFeed.clients.size === 1);
+  assert.deepEqual(await shell.evaluate(() => activityFeed.resumes), [['', null], ['', null]]);
+  // Sequence 84 was missed while offline. Only a user's history request may read older rows.
+  await push(item(85, {revision: 87, title: 'runtime_eval', durationMs: 1200}));
+  await shell.waitForSelector(row(85));
+  assert.deepEqual(activityRequests, [], 'Receiving, opening, clicking rows and reconnecting must not request history or details');
   await shell.click(chatPanel + ' .activity-more');
-  await shell.waitForSelector(chatPanel + ' [data-seq="16"]');
+  await shell.waitForSelector(row(19));
+  await shell.click(chatPanel + ' .activity-more');
+  await shell.waitForSelector(row(9));
+  const allSeq = await shell.$$eval(chatPanel + ' [data-seq]', nodes => nodes.map(node => Number(node.dataset.seq)));
+  assert.deepEqual(allSeq, [...new Set(allSeq)].sort((a, b) => a - b));
+  assert.deepEqual(activityRequests, [{pathname: '/api/chat-activity', before: '20'}, {pathname: '/api/chat-activity', before: '10'}]);
   await assertActivityScrollContained(shell);
-  assert.ok(activityRequests.every(read => read.session === 'main'));
   await shell.click('#chatActivityToggle');
-  await waitSummary('已完成');
-  await assertRailHeader('#chatActivityToggle', false, '已完成');
+  await waitSummary(finished);
+  await assertRailHeader('#chatActivityToggle', false, finished);
   assert.deepEqual(await chatGeometry(), compactChat, 'Closing activity shifted the chat');
   const queueRows = () => shell.$$eval('#queueCalls > li', rows => rows.map(row => row.dataset.id));
   const queueCaptions = () => shell.$$eval('#queueHeadlines .queue-caption', nodes => nodes.map(n => n.textContent));
@@ -788,11 +818,11 @@ try {
   await shell.keyboard.press('Enter');
   await shell.waitForSelector('#queuePanel:not([hidden])');
   await assertRailHeader('#queueToggle', true, '调用队列');
-  await assertRailHeader('#chatActivityToggle', false, '已完成');
+  await assertRailHeader('#chatActivityToggle', false, finished);
   assert.equal(await shell.$eval(chatPanel, node => node.hidden), true);
   await shell.waitForSelector(separator, {hidden: true});
   await shell.click('#chatActivityToggle');
-  await shell.waitForSelector(chatPanel + ' [data-seq="41"]');
+  await shell.waitForSelector(row(82));
   await shell.waitForSelector(separator, {visible: true});
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
   await assertRailHeader('#queueToggle', true, '调用队列');
@@ -922,6 +952,8 @@ try {
     await shell.goto(origin + '?width=' + width + '#activity');
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
+    await shell.waitForFunction(() => activityFeed.clients.size === 1);
+    await push(...liveItems);
     await waitQueueTitle(many[0].summary);
     await assertCompactRail(shell);
     await shell.click('#queueToggle');
@@ -933,13 +965,13 @@ try {
       document.querySelector('#activityPage').hidden, document.querySelector('#navActivity').getClientRects().length]),
     [false, true, 0]);
     await assertComposerLayout(shell, true);
-    await waitSummary('正在读取报价单');
-    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size]), [1, 1],
-      'Phone chat should use a single live activity connection');
+    await waitSummary(running);
+    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, 0],
+      'Phone chat should use only its compact live stream');
     if (width === 390) {
       const before = await chatGeometry();
       await shell.click('#chatActivityToggle');
-      await shell.waitForSelector(chatPanel + ' [data-seq="41"]', {visible: true});
+      await shell.waitForSelector(row(82), {visible: true});
       const phoneHandle = await shell.waitForSelector(separator, {visible: true});
       await assertRailHeader('#chatActivityToggle', true, '活动记录');
       await assertRailHeader('#queueToggle', true, '调用队列');
@@ -961,7 +993,7 @@ try {
       }), 'Narrow layout should open activity over the chat');
       assert.deepEqual(await chatGeometry(), before);
       await shell.click('#chatActivityToggle');
-      await assertRailHeader('#chatActivityToggle', false, '正在读取报价单');
+      await assertRailHeader('#chatActivityToggle', false, running);
       await assertRailHeader('#queueToggle', true, '调用队列');
     }
     await assertUsage(shell, expected);
@@ -984,6 +1016,15 @@ try {
       assert.match(sentMessage, /从手机发送/);
     }
   }
+  await shell.goto(origin);
+  await shell.waitForFunction(() => activityFeed.clients.size === 1);
+  await shell.click('#chatActivityToggle');
+  assert.equal(await shell.$(chatPanel + ' [data-seq]'), null);
+  assert.equal(activityRequests.length, 2, 'Navigation and fresh connections must not issue new history reads');
+  await shell.click(chatPanel + ' .activity-more');
+  await shell.waitForSelector(row(82));
+  assert.deepEqual(activityRequests.slice(2), [{pathname: '/api/chat-activity', before: null}],
+    'In an empty panel the first manual page should start from the latest stored summaries');
   signedIn = false;
   await shell.goto(origin);
   await shell.waitForSelector('#loginForm', {visible: true});

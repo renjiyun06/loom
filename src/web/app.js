@@ -109,7 +109,8 @@ const activityClient = {
 };
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
-  ...activityClient,
+  api, onUnauthorized: activityClient.onUnauthorized,
+  openSummaries: signal => fetchApi("chat-activity/events", {signal, headers: {Accept: "text/event-stream"}}),
   toggle: $("chatActivityToggle"),
   label: $("chatActivitySummary"),
   icon: $("chatActivityIcon"),

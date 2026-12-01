@@ -51,6 +51,8 @@ verify value: (change size = 1 and: [ (change first at: 'seq') = sequence
 verify value: ((change first keys includesAny: #('arguments' 'result' 'contentItems' 'aggregatedOutput')) not)
  value: 'the summary does not carry full tool data'.
 detail := (registry activityDetailAt: sequence) at: 'data'.
+verify value: ((detail at: 'durationMs') isInteger and: [ (detail at: 'durationMs') >= 0 ])
+ value: 'a dynamic tool without a native duration records its observed elapsed time'.
 verify value: ((detail at: 'result') at: 'value') = savedText value: 'selected detail includes the full saved result'.
 older := reader pageOf: 2 session: 'Fixture-1'.
 verify value: (((older at: 'items') at: 2) == progress and: [ ((older at: 'items') last at: 'status') = 'completed' ])

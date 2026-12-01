@@ -76,8 +76,8 @@ test('overview uses authenticated snapshots and sends session changes in increas
     });
   }
 
-  async function stream(base, headers) {
-    const response = await request(base, headers);
+  async function stream(base, headers, pathname) {
+    const response = await request(base, headers, pathname);
     assert.equal(response.statusCode, 200);
     assert.match(response.headers['content-type'], /^text\/event-stream/);
     assert.equal(response.headers['x-accel-buffering'], 'no');
@@ -95,7 +95,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
       const lines = buffer.slice(0, boundary).split('\n');
       buffer = buffer.slice(boundary + 2);
       const values = lines.map(line => line.slice(line.indexOf(':') + 2));
-      return {type: values[0], seq: Number(values[1]), data: JSON.parse(values[2])};
+      return {type: values[0], seq: /^\d+$/.test(values[1]) ? Number(values[1]) : values[1], data: JSON.parse(values[2])};
     };
   }
 
@@ -108,6 +108,67 @@ test('overview uses authenticated snapshots and sends session changes in increas
   const crossSite = await request(origin, {Cookie, 'Sec-Fetch-Site': 'cross-site'});
   assert.equal(crossSite.statusCode, 403);
   crossSite.resume();
+
+  await t.test('chat streams ordered native lifecycle changes with no snapshot, replay or full payload', async () => {
+    const url = '/api/chat-activity';
+    const chatToken = {Authorization: 'Bearer ' + loginSessions.issue(publicOrigin)};
+    for (const endpoint of [url, url + '/events']) {
+      for (const [headers, code] of [[{}, 401], [{...chatToken, Origin: origin}, 403]]) {
+        const rejected = await request(publicOrigin, headers, endpoint);
+        assert.equal(rejected.statusCode, code);
+        rejected.resume();
+      }
+    }
+    const badCursor = await request(publicOrigin, chatToken, url + '?before=0');
+    assert.equal(badCursor.statusCode, 400);
+    badCursor.resume();
+    db.exec(`CREATE TABLE loom_activities(seq INTEGER PRIMARY KEY, visible INTEGER, data TEXT, change_revision INTEGER);
+      CREATE INDEX loom_activity_revision ON loom_activities(change_revision);
+      CREATE TABLE loom_web_activity_owner(client_key TEXT, seq INTEGER, PRIMARY KEY(client_key,seq)) WITHOUT ROWID;`);
+    const insert = db.prepare('INSERT OR REPLACE INTO loom_activities VALUES(?,1,?,?)');
+    const owner = db.prepare('INSERT OR IGNORE INTO loom_web_activity_owner VALUES(?,?)');
+    const privateText = 'PRIVATE-BODY'.repeat(8000);
+    const at = '2026-12-01T09:00:00.000Z';
+    function store(seq, revision, item, key = 'default') {
+      db.exec('BEGIN');
+      insert.run(seq, JSON.stringify({at, ...item}), revision);
+      owner.run(key, seq);
+      db.exec('COMMIT');
+    }
+    const item = {type: 'dynamicToolCall', tool: 'runtime_eval', status: 'inProgress', arguments: {code: privateText}};
+    store(1, 1, {type: 'reasoning', status: 'completed', text: privateText});
+    const first = await stream(publicOrigin, chatToken, url + '/events');
+    assert.deepEqual(await first(), {type: 'ready', seq: '1-1', data: {}});
+    store(2, 2, item);
+    const started = await first();
+    assert.deepEqual(started, {type: 'activity', seq: '2-2', data: {seq: 2, revision: 2, kind: 'tool',
+      title: 'runtime_eval', status: 'running', at}});
+    const second = await stream(publicOrigin, {...chatToken, 'Last-Event-ID': '0-0'}, url + '/events');
+    assert.deepEqual(await second(), {type: 'ready', seq: '2-2', data: {}});
+    store(2, 3, {...item, arguments: {code: 'changed private body'}});
+    store(3, 4, item, 'cedar-client');
+    store(4, 5, {type: 'contextCompaction', status: 'completed'});
+    for (const next of [first, second]) {
+      const compacted = await next();
+      assert.equal(compacted.seq, '5-4');
+      assert.equal(compacted.data.kind, 'compaction');
+    }
+    store(2, 6, {...item, status: 'completed', success: false, durationMs: 1250, result: privateText});
+    for (const next of [first, second]) {
+      assert.deepEqual(await next(), {type: 'activity', seq: '6-2', data: {...started.data, revision: 6, status: 'failed', durationMs: 1250}});
+    }
+    const history = await request(publicOrigin, chatToken, url + '?before=4');
+    let body = '';
+    for await (const chunk of history) body += chunk;
+    assert.equal(history.statusCode, 200);
+    assert.ok(Buffer.byteLength(body) < 1000);
+    assert.deepEqual(JSON.parse(body).items.map(row => row.seq), [1, 2]);
+    assert.ok(!body.includes('PRIVATE-BODY'));
+    const logout = await request(publicOrigin, {...chatToken, Origin: publicOrigin}, '/api/logout', 'POST');
+    logout.resume();
+    assert.equal(await first(), undefined);
+    assert.equal(await second(), undefined);
+  });
 
   const [fromLan, fromPublic] = await Promise.all([stream(origin, {Cookie}), stream(publicOrigin, {Authorization})]);
   const unknown = {contextUsed: null, contextWindow: null, contextPercent: null};

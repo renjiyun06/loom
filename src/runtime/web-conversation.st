@@ -11,6 +11,101 @@ web class compile: 'codexHost
  host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ self error: ''Codex 配置正在加载。'' ].
  host isStopping ifTrue: [ self error: ''Loom 正在退出。'' ].
  ^ host'.
+web class compile: 'activityPageFor: session before: cursor
+ | registry rows limit items next scope where args |
+ registry := self codexHost registry.
+ registry validateSession: session.
+ limit := 30. scope := registry activityScopeFor: session managedOnly: true.
+ where := registry activityVisibility, scope first. args := scope second.
+ cursor ifNotNil: [ where := where, '' AND a.seq<?''. args := args, {cursor} ].
+ rows := registry database: [ :db |
+  (registry one: ''SELECT 1 FROM loom_sessions WHERE id=?'' values: {session} on: db) ifNil: [ ^ nil ].
+  registry activitySummariesWhere: where, '' ORDER BY a.seq DESC LIMIT ?'' values: args, {limit + 1} on: db ].
+ items := (rows first: (rows size min: limit)) collect: [ :row | self publicActivity: row ].
+ rows size > limit ifTrue: [ next := items last at: ''seq'' ].
+ ^ Dictionary new at: ''items'' put: items asArray; at: ''nextBefore'' put: next; yourself'.
+web class compile: 'publicActivity: row
+ | item kind title status note tool |
+ item := Dictionary new.
+ #(''seq'' ''revision'' ''at'' ''type'' ''durationMs'') do: [ :key | item at: key put: (row at: key) ].
+ kind := row at: ''type''. status := row at: ''status''.
+ (row at: ''success'') == false ifTrue: [ status := ''failed'' ].
+ title := row at: ''title''. tool := row at: ''tool''.
+ title ifNil: [ title := kind caseOf: {
+  [ ''agentMessage'' ] -> [
+   (row at: ''phase'') = ''commentary'' ifTrue: [
+    note := (row at: ''text'') trimBoth lines.
+    note ifEmpty: [ ''更新进度'' ] ifNotEmpty: [ note first truncateTo: 100 ] ] ifFalse: [ ''整理回复'' ] ].
+  [ ''reasoning'' ] -> [ ''分析任务'' ].
+  [ ''plan'' ] -> [ ''更新计划'' ].
+  [ ''contextCompaction'' ] -> [ ''整理上下文'' ].
+  [ ''commandExecution'' ] -> [ ''运行命令'' ].
+  [ ''fileChange'' ] -> [ ''更新文件'' ].
+  [ ''webSearch'' ] -> [ ''检索资料'' ].
+  [ ''dynamicToolCall'' ] -> [ (''调用工具 '', tool) trimRight ].
+  [ ''mcpToolCall'' ] -> [ (''调用工具 '', tool) trimRight ] } otherwise: [ ''会话活动'' ] ].
+ ^ item at: ''title'' put: title; at: ''status'' put: status; yourself'.
+web class compile: 'activityDetailFor: session sequence: sequence
+ | registry entry scope |
+ registry := self codexHost registry.
+ registry validateSession: session.
+ scope := registry activityScopeFor: session managedOnly: true.
+ "Only return user-facing text and structured operation metadata. Raw tool arguments,
+  outputs, commands and reasoning bodies stay in the native activity store."
+ entry := registry database: [ :db | registry record: ''SELECT json_object(
+  ''''type'''',json_extract(a.data,''''$.type''''),
+  ''''phase'''',json_extract(a.data,''''$.phase''''),
+  ''''owner'''',s.id,''''origin'''','', registry activityOriginSession, '',
+  ''''text'''', CASE WHEN json_extract(a.data,''''$.type'''')=''''plan'''' OR
+   (json_extract(a.data,''''$.type'''')=''''agentMessage'''' AND json_extract(a.data,''''$.phase'''')=''''commentary'''') OR
+   (json_extract(a.data,''''$.type'''')=''''loomActivity'''' AND json_extract(a.data,''''$.phase'''') IN (''''turnSilence'''',''''turnNetworkWait''''))
+   THEN substr(json_extract(a.data,''''$.text''''),1,8000) END,
+  ''''tool'''',substr(json_extract(a.data,''''$.tool''''),1,160),
+  ''''server'''',substr(json_extract(a.data,''''$.server''''),1,128),
+  ''''action'''',substr(COALESCE(json_extract(a.data,''''$.execution.action''''),json_extract(a.data,''''$.title'''')),1,160),
+  ''''exit'''',json_extract(a.data,''''$.exitCode''''),
+  ''''files'''',CASE WHEN json_type(a.data,''''$.changes'''')=''''array'''' THEN json_array_length(a.data,''''$.changes'''') END,
+  ''''names'''',(SELECT json_group_array(path) FROM (SELECT substr(json_extract(f.value,''''$.path''''),-280) AS path
+   FROM json_each(a.data,''''$.changes'''') f WHERE f.type=''''object'''' LIMIT 5)),
+  ''''started'''',COALESCE(json_extract(a.data,''''$.execution.startedAt''''),json_extract(a.data,''''$.at'''')),
+  ''''ended'''',json_extract(a.data,''''$.execution.endedAt''''),
+  ''''checkpointAt'''',json_extract(a.data,''''$.execution.checkpointAt''''),
+  ''''questions'''',CASE WHEN json_type(a.data,''''$.execution.questions'''')=''''array'''' THEN json_array_length(a.data,''''$.execution.questions'''') END,
+  ''''status'''',CASE WHEN json_extract(a.data,''''$.success'''')=0 THEN ''''failed'''' ELSE
+   coalesce(json_extract(a.data,''''$.execution.status''''),json_extract(a.data,''''$.status'''')) END,
+  ''''selector'''',substr(json_extract(a.data,''''$.selector''''),1,160),
+  ''''recoveryCount'''',json_extract(a.data,''''$.recoveryCount'''')
+  )'', registry activitySource, '' WHERE a.seq=? AND '', registry activityVisibility, scope first
+  values: {sequence}, scope second on: db ].
+ entry ifNil: [ ^ nil ].
+ ^ Dictionary new at: ''seq'' put: sequence; at: ''text'' put: (self publicActivityDetail: entry); yourself'.
+web class compile: 'publicActivityDetail: entry
+ | lines status phase origin owner |
+ lines := OrderedCollection new.
+ phase := entry at: ''phase''. origin := entry at: ''origin''. owner := entry at: ''owner''.
+ (entry at: ''text'') ifNotNil: [ :text | text trimBoth ifNotEmpty: [ :note | lines add: note ] ].
+ (entry at: ''action'') ifNotNil: [ :action | lines add: action ].
+ (origin notNil and: [ owner notNil and: [ #(''subrequest'' ''answered'') includes: phase ] ]) ifTrue: [
+  lines add: (phase = ''subrequest'' ifTrue: [ origin, '' 向 '', owner, '' 提问'' ] ifFalse: [ owner, '' 已答复 '', origin ]) ].
+ (entry at: ''tool'') ifNotNil: [ :name | lines add: ''工具　'', name ].
+ (entry at: ''server'') ifNotNil: [ :name | lines add: ''服务　'', name ].
+ (entry at: ''selector'') ifNotNil: [ :name | lines add: ''消息名　'', name ].
+ (entry at: ''exit'') ifNotNil: [ :code | lines add: ''退出码　'', code asString ].
+ (entry at: ''files'') ifNotNil: [ :count | lines add: ''变更文件　'', count asString, '' 个'' ].
+ (entry at: ''names'') do: [ :path | path ifNotNil: [ (path findTokens: ''/\'') ifNotEmpty: [ :parts | lines add: parts last ] ] ].
+ (entry at: ''questions'') ifNotNil: [ :count | count > 0 ifTrue: [ lines add: ''子请求　'', count asString, '' 个'' ] ].
+ (entry at: ''recoveryCount'') ifNotNil: [ :count | lines add: ''恢复次数　'', count asString ].
+ (entry at: ''checkpointAt'') ifNotNil: [ :time | lines add: ''检查点已保存　'', (LMExecutionActivity localTime: time) ].
+ (entry at: ''started'') ifNotNil: [ :time | lines add: ''开始　'', (LMExecutionActivity localTime: time) ].
+ (entry at: ''ended'') ifNotNil: [ :time | lines add: ''结束　'', (LMExecutionActivity localTime: time) ].
+ status := entry at: ''status''.
+ lines add: (status caseOf: {
+  [ ''completed'' ] -> [ ''已完成'' ]. [ ''inProgress'' ] -> [ ''进行中'' ].
+  [ ''pending'' ] -> [ ''等待中'' ]. [ ''failed'' ] -> [ ''执行失败'' ].
+  [ ''interrupted'' ] -> [ ''已中断'' ]. [ ''cancelled'' ] -> [ ''已取消'' ].
+  [ ''recovering'' ] -> [ ''正在恢复'' ]. [ ''warning'' ] -> [ ''执行有异常'' ] }
+  otherwise: [ status ifNil: [ ''状态未记录'' ] ]).
+ ^ String lf join: lines'.
 web class compile: 'settings
  ^ self codexHost settingsForClient: LoomCodex clientKey'.
 web class compile: 'toolbarStatus

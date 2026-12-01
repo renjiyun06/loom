@@ -58,6 +58,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       return state;
     },
     history: before => { historyCalls.push(before); return page; },
+    activityPage: (id, before) => id === 'sample' ? {items: [], nextBefore: before} : null,
+    activityDetail: (id, seq) => id === 'sample' && seq === 7 ? {seq, text: '正在读取榜单'} : null,
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: id => attachmentFiles.get(id),
     submit: async (text, files, priority) => {
@@ -138,6 +140,20 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('activity history and detail are read-only, authenticated and session-scoped', async () => {
+    const list = '/api/activity?session=sample';
+    const detail = '/api/activity/detail?session=sample&seq=7';
+    assert.equal((await request(publicOrigin, list)).status, 401);
+    assert.equal((await request(lan, detail, {headers: {Authorization}})).status, 401);
+    assert.equal((await request(lan, detail, {headers: {Cookie, Origin: publicOrigin}})).status, 403);
+    assert.deepEqual(JSON.parse((await request(publicOrigin, list + '&before=12', {headers: {Authorization}})).body),
+      {items: [], nextBefore: 12});
+    assert.deepEqual(JSON.parse((await request(lan, detail, {headers: {Cookie}})).body), {seq: 7, text: '正在读取榜单'});
+    assert.equal((await request(lan, detail.replace('sample', 'other'), {headers: {Cookie}})).status, 404);
+    assert.equal((await request(lan, list + '&before=-1', {headers: {Cookie}})).status, 400);
+    assert.equal((await request(lan, '/api/activity/detail?session=sample', {headers: {Cookie}})).status, 400);
+    assert.equal((await request(lan, '/api/activity?session=invalid%2Fid', {headers: {Cookie}})).status, 400);
+  });
   const stored = loginSessions.db.prepare('SELECT digest, origin, expires FROM sessions ORDER BY origin').all();
   assert.deepEqual(stored.map(row => [row.origin, row.digest]), [[lan, digest(lanToken)], [publicOrigin, digest(token)]]);
   assert(stored.every(row => row.expires >= start + sessionLifetime * 1000 && row.expires <= Date.now() + sessionLifetime * 1000));

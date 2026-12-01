@@ -17,6 +17,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
   ['/icons/apple-touch-icon.png', ['icons/apple-touch-icon.png', 'image/png']],
   ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
@@ -114,6 +115,8 @@ async function readConversation(read) {
 }
 
 const liveActions = {
+  activityPage: (session, before) => gt(`LMWebConversation activityPageFor: ${smalltalkString(session)} before: ${before ?? 'nil'}`),
+  activityDetail: (session, seq) => gt(`LMWebConversation activityDetailFor: ${smalltalkString(session)} sequence: ${seq}`),
   toolbarStatus: () => gt('LMWebConversation toolbarStatus'),
   settings: () => gt('LMWebConversation settings'),
   saveSettings: values => gt(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
@@ -455,6 +458,22 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       } catch {
         throw new WebError(503, '会话总览暂未就绪，请稍后重试。');
       }
+    } else if (method === 'GET' && (url.pathname === '/api/activity' || url.pathname === '/api/activity/detail')) {
+      if (request.headers['sec-fetch-site'] === 'cross-site' ||
+          (request.headers.origin && request.headers.origin !== requestOrigin)) {
+        throw new WebError(403, '请求来源不匹配。');
+      }
+      const id = url.searchParams.get('session');
+      if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id)) throw new WebError(400, '会话标识无效。');
+      const detail = url.pathname.endsWith('/detail');
+      const index = url.searchParams.get(detail ? 'seq' : 'before');
+      if ((detail || index !== null) && (!/^[1-9][0-9]*$/.test(index) || !Number.isSafeInteger(Number(index)))) {
+        throw new WebError(400, '活动位置无效。');
+      }
+      const value = detail ? await bridge.activityDetail(id, Number(index)) :
+        await bridge.activityPage(id, index === null ? null : Number(index));
+      if (!value) throw new WebError(404, detail ? '找不到这条活动。' : '找不到这个会话。');
+      respond(response, 200, value);
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
         const cache = stateCache;

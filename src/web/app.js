@@ -38,6 +38,7 @@ const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap
   Array.from({ length: 12 }, () => wave.appendChild(document.createElement("span"))));
 const composerStatus = $("composerStatus");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
+const phoneNavigation = window.matchMedia("(max-width: 52rem), (pointer: coarse) and (max-height: 32rem)");
 const touchLayout = window.matchMedia("(any-pointer: coarse)");
 const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder);
 const publicSession = document.documentElement.dataset.publicSession === "true";
@@ -60,6 +61,8 @@ const voiceLabels = new Map(Object.entries({
 }));
 let session = 0;
 let authenticated = false;
+let workspacePage = "chat";
+let chatReadingPosition;
 let busy = false;
 let activeMessageId;
 let suspendedMessageId;
@@ -96,6 +99,54 @@ let diagramPan;
 try { notificationsEnabled = window.localStorage.getItem(notificationPreferenceKey) === "on"; } catch {}
 if (publicSession) {
   try { publicToken = window.localStorage.getItem(storageKey); } catch {}
+}
+const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create({
+  api,
+  openOverview: signal => fetchApi("overview/events", {signal, headers: {Accept: "text/event-stream"}}),
+  onUnauthorized: () => leaveChat(signInExpired),
+});
+
+function rememberChatPosition() {
+  const top = messageScroll.getBoundingClientRect().top;
+  const anchor = Array.from(messageList.children).find(row => row.getBoundingClientRect().bottom > top);
+  return {anchor, offset: anchor && anchor.getBoundingClientRect().top - top, scrollTop: messageScroll.scrollTop};
+}
+
+function syncWorkspacePage() {
+  // A tab that was loading during an update can still be displaying the previous chat shell.
+  if (!$("activityPage")) return;
+  if (phoneNavigation.matches && location.hash === "#activity") {
+    history.replaceState(history.state, "", location.pathname + location.search + "#chat");
+  }
+  const activity = authenticated && !phoneNavigation.matches && location.hash === "#activity";
+  const changed = workspacePage !== (activity ? "activity" : "chat");
+  if (changed && activity && !following) chatReadingPosition = rememberChatPosition();
+  workspacePage = activity ? "activity" : "chat";
+  $("chat").hidden = activity;
+  $("activityPage").hidden = !activity;
+  const currentLink = $(activity ? "navActivity" : "navChat");
+  currentLink.setAttribute("aria-current", "page");
+  $(activity ? "navChat" : "navActivity").removeAttribute("aria-current");
+  document.title = activity ? "会话活动 · Loom" : "Loom 主会话";
+  if (activity && !sessionActivity) {
+    const notice = $("activityNotice");
+    notice.textContent = "会话活动暂未加载，请刷新页面重试。";
+    notice.hidden = false;
+  } else if (activity && !document.hidden) sessionActivity.show();
+  else sessionActivity?.hide();
+  if (changed && !activity && authenticated) {
+    resizeComposer();
+    if (chatReadingPosition && !following) {
+      const {anchor, offset, scrollTop} = chatReadingPosition;
+      if (anchor?.isConnected) {
+        messageScroll.scrollTop += anchor.getBoundingClientRect().top - messageScroll.getBoundingClientRect().top - offset;
+      } else {
+        messageScroll.scrollTop = scrollTop;
+      }
+      updateFollowing();
+    }
+    chatReadingPosition = undefined;
+  }
 }
 
 function setPublicToken(token) {
@@ -140,11 +191,15 @@ function setPasswordVisible(visible) {
   passwordToggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
 }
 
+function fetchApi(path, options) {
+  const headers = publicToken ? {...options.headers, Authorization: `Bearer ${publicToken}`} : options.headers;
+  return fetch(`/api/${path}`, {credentials: publicSession ? "omit" : "same-origin", cache: "no-store", ...options, headers});
+}
+
 async function api(path, { failure, blob, ...options } = {}) {
-  if (publicToken) options.headers = { ...options.headers, Authorization: `Bearer ${publicToken}` };
   let response;
   try {
-    response = await fetch(`/api/${path}`, { credentials: publicSession ? "omit" : "same-origin", cache: "no-store", ...options });
+    response = await fetchApi(path, options);
   } catch (cause) {
     if (options.signal?.aborted) throw cause;
     const error = new Error(cause.message, { cause });
@@ -311,6 +366,10 @@ function observeReplyCompletion(replyId) {
       notification.close();
       if (!authenticated) return;
       window.focus();
+      if (workspacePage === "activity") {
+        location.hash = "chat";
+        syncWorkspacePage();
+      }
       messageNodes.get(`${replyId}-assistant`)?.row.scrollIntoView({ block: "nearest" });
     };
     notification.onclose = () => {
@@ -476,6 +535,9 @@ function leaveChat(message = "") {
   closeReplyNotification();
   clearRecording();
   authenticated = false;
+  chatReadingPosition = undefined;
+  sessionActivity?.reset();
+  syncWorkspacePage();
   busy = false;
   activeMessageId = undefined;
   suspendedMessageId = undefined;
@@ -553,6 +615,7 @@ async function refreshState() {
     suspendedMessageId = state.suspendedMessageId || undefined;
     $("shell").hidden = false;
     $("entry").hidden = true;
+    if (opening) syncWorkspacePage();
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
     if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
@@ -678,7 +741,7 @@ async function loadOlderMessages() {
     historyBefore = page.nextBefore;
     updateHistoryButton();
     // Keep the former first row at the same position as history is prepended.
-    if (anchor) messageScroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+    if (anchor && workspacePage === "chat") messageScroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
     updateFollowing();
   } catch (error) {
     if (request !== historyRequest) return;
@@ -728,12 +791,14 @@ loginForm.addEventListener("submit", async (event) => {
 });
 
 function scrollToLatest() {
+  if (workspacePage !== "chat") return;
   following = true;
   messageScroll.scrollTop = messageScroll.scrollHeight;
   $("jumpButton").hidden = true;
 }
 
 function updateFollowing() {
+  if (workspacePage !== "chat") return;
   following = messageScroll.scrollHeight - messageScroll.scrollTop - messageScroll.clientHeight < 64;
   $("jumpButton").hidden = following;
 }
@@ -1688,17 +1753,22 @@ $("jumpButton").addEventListener("click", () => {
   messageScroll.focus({ preventScroll: true });
 });
 messageScroll.addEventListener("scroll", () => {
+  if (workspacePage !== "chat") return;
   updateFollowing();
   if (!following && !historyFailed && messageScroll.scrollTop < 96) loadOlderMessages();
 }, { passive: true });
 new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageScroll);
 document.addEventListener("visibilitychange", () => {
+  syncWorkspacePage();
   if (!document.hidden && authenticated) refreshState();
 });
 window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", clearRecording);
+window.addEventListener("pagehide", () => sessionActivity?.hide());
+window.addEventListener("hashchange", syncWorkspacePage);
+window.addEventListener("pageshow", syncWorkspacePage);
 
 const visualViewport = window.visualViewport;
 let viewportFrame = 0;
@@ -1749,6 +1819,7 @@ window.addEventListener("scroll", scheduleViewportLayout, { passive: true });
 window.addEventListener("resize", scheduleViewportLayout);
 window.addEventListener("pageshow", scheduleViewportLayout);
 mobileLayout.addEventListener("change", scheduleViewportLayout);
+phoneNavigation.addEventListener("change", syncWorkspacePage);
 touchLayout.addEventListener("change", scheduleViewportLayout);
 document.addEventListener("focusin", settleViewportAfterFocus);
 document.addEventListener("focusout", settleViewportAfterFocus);

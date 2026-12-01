@@ -363,6 +363,22 @@ try {
       ['dynamicToolCall', null, '结果　{argument = 活对象，session = isolation-check}'],
       ['agentMessage', 'final_answer', 'object callback completed'],
     ]);
+    const browserActivities = await gt("LMWebConversation activityPageFor: 'isolation-check' before: nil", 'web-activities');
+    assert.equal(browserActivities.nextBefore, null);
+    assert.deepEqual(browserActivities.items.map(item => item.type), activity.map(row => row[0]).reverse());
+    assert.ok(browserActivities.items.every((item, i, rows) => Number.isSafeInteger(item.revision) &&
+      (!i || item.seq < rows[i - 1].seq)));
+    assert.ok(!JSON.stringify(browserActivities).includes('Unpublished draft'));
+    const progressSeq = browserActivities.items.at(-1).seq;
+    const webProgress = await gt(`LMWebConversation activityDetailFor: 'isolation-check' sequence: ${progressSeq}`, 'web-progress-detail');
+    assert.match(webProgress.text, /Starting offline/);
+    assert.equal(await gt(`LMWebConversation activityDetailFor: 'main' sequence: ${progressSeq}`, 'web-activity-ownership'), null);
+    const toolSeq = browserActivities.items.find(item => item.type === 'dynamicToolCall').seq;
+    const webTool = await gt(`LMWebConversation activityDetailFor: 'isolation-check' sequence: ${toolSeq}`, 'web-tool-detail');
+    assert.match(webTool.text, /runtime_eval/);
+    assert.doesNotMatch(webTool.text, /活对象|loomReturn/);
+    const earlier = await gt(`LMWebConversation activityPageFor: 'isolation-check' before: ${toolSeq}`, 'web-activity-cursor');
+    assert.deepEqual(earlier.items, browserActivities.items.filter(item => item.seq < toolSeq));
     await waitForApplication('session-conversations', 'ready');
     assert.deepEqual(await gt(`| context conversation |
      context := LoomApplications replyContextFor: (Dictionary new at: 'id' put: 'internal-context'; yourself)
@@ -434,6 +450,17 @@ try {
     assert.equal(jokeEvents[0].requestId, jokeEvents[1].requestId);
     assert.equal(jokeEvents[0].question, '请讲一个笑话。');
     assert.equal(jokeEvents[1].answer, 'fixture joke from main');
+    const sharedQuestion = await gt(`| page row seq |
+     page := LMWebConversation activityPageFor: 'joke-fixture' before: nil.
+     row := (page at: 'items') detect: [ :item | (item at: 'title') = '子请求已发出' ].
+     seq := row at: 'seq'.
+     { LMWebConversation activityDetailFor: 'joke-fixture' sequence: seq.
+       LMWebConversation activityDetailFor: 'main' sequence: seq.
+       LMWebConversation activityDetailFor: 'isolation-check' sequence: seq }`, 'web-shared-question-scope');
+    assert.deepEqual(sharedQuestion[0], sharedQuestion[1]);
+    assert.equal(sharedQuestion[2], null);
+    assert.match(sharedQuestion[0].text, /joke-fixture 向 main 提问/);
+    assert.doesNotMatch(sharedQuestion[0].text, /请讲一个笑话/);
 
     const recovery = await submitModel(`| session original result receipt |
       session := LoomSessions session: 'recovery-fixture'.

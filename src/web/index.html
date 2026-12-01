@@ -11,6 +11,7 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
     <link rel="stylesheet" href="/styles.css">
+    <script src="/session-activity.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -48,31 +49,38 @@
     </main>
 
     <div class="shell" id="shell" hidden>
+      <nav class="workspace-nav" aria-label="主导航">
+        <div class="workspace-brand">
+          <img class="app-logo" src="/icons/icon-192.png" alt="" width="30" height="30">
+          <span lang="en">Loom</span>
+        </div>
+        <a class="workspace-link" id="navChat" href="#chat" aria-current="page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H8l-4.5 2 1.2-4A8 8 0 1 1 20 11.5Z"/></svg>
+          主会话
+        </a>
+        <a class="workspace-link" id="navActivity" href="#activity">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+          会话活动
+        </a>
+      </nav>
       <main class="chat" id="chat" aria-label="主会话">
         <header class="chat-toolbar" aria-label="会话顶栏">
           <div class="toolbar-inner">
-            <img class="app-logo toolbar-logo" src="/icons/icon-192.png" alt="Loom" width="26" height="26">
-            <div class="toolbar-status">
+            <div class="toolbar-identity">
+              <h1>主会话</h1>
               <div class="toolbar-model-status" aria-label="模型设置">
                 <strong class="toolbar-model" id="toolbarModel">—</strong>
                 <strong id="toolbarEffort" title="思考强度">—</strong>
                 <strong id="toolbarFast" title="Fast 已开启" hidden>Fast</strong>
               </div>
-              <div class="toolbar-usage" aria-label="用量">
-                <span title="上下文占用率">上下文 <strong id="toolbarContext">—</strong></span>
-                <span title="本周剩余用量占比">周剩余 <strong id="toolbarWeekly">—</strong></span>
-              </div>
             </div>
             <div class="toolbar-actions">
-              <a class="quiet toolbar-icon" href="https://github.com/renjiyun06/loom" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 打开 Loom 仓库" title="GitHub 仓库">
-                <!-- GitHub Octicons, copyright (c) 2026 GitHub Inc., MIT, https://github.com/primer/octicons/blob/main/LICENSE -->
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>
-              </a>
               <button class="quiet toolbar-icon" type="button" id="openSettings" aria-label="会话设置" title="会话设置">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.67 4.14a2.34 2.34 0 0 1 4.66 0 2.34 2.34 0 0 0 3.32 1.91 2.34 2.34 0 0 1 2.33 4.03 2.34 2.34 0 0 0 0 3.84 2.34 2.34 0 0 1-2.33 4.03 2.34 2.34 0 0 0-3.32 1.91 2.34 2.34 0 0 1-4.66 0 2.34 2.34 0 0 0-3.32-1.91 2.34 2.34 0 0 1-2.33-4.03 2.34 2.34 0 0 0 0-3.84 2.34 2.34 0 0 1 2.33-4.03 2.34 2.34 0 0 0 3.32-1.91Z"/><circle cx="12" cy="12" r="3"/></svg>
               </button>
               <button class="quiet toolbar-icon" type="button" id="newConversation" aria-label="新开会话" title="新开会话" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.83a2 2 0 0 0-1.42.59l-2.2 2.2a.71.71 0 0 1-1.21-.5V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2zM12 8v6m-3-3h6"/></svg>
+                <span class="toolbar-action-label">新开会话</span>
               </button>
             </div>
             <p class="toolbar-notice" id="toolbarNotice" role="status" hidden></p>
@@ -129,6 +137,36 @@
           </div>
         </div>
       </main>
+      <main class="activity-page" id="activityPage" aria-labelledby="activityHeading" hidden>
+        <header class="activity-heading">
+          <h1 id="activityHeading">会话活动</h1>
+          <span id="activityConnection" class="activity-connection" role="status"></span>
+        </header>
+        <div class="activity-workspace">
+          <section class="activity-directory" aria-labelledby="activityDirectoryHeading">
+            <div class="activity-directory-heading">
+              <h2 id="activityDirectoryHeading">会话</h2>
+              <span id="activitySessionCount"></span>
+            </div>
+            <p id="activityListNotice" class="activity-message" role="status" hidden></p>
+            <div id="activitySessions" class="activity-sessions"></div>
+          </section>
+          <section class="activity-inspector" aria-labelledby="activityName">
+            <header class="activity-session-heading">
+              <div>
+                <h2 id="activityName">选择会话</h2>
+                <p id="activitySessionId" class="activity-session-id" hidden></p>
+              </div>
+              <span id="activityState" class="session-state" hidden></span>
+            </header>
+            <div class="activity-timeline-heading"><h3>最近活动</h3><span>最新在前</span></div>
+            <p id="activityNotice" class="activity-message" role="status" hidden></p>
+            <button id="activityRetry" class="quiet activity-page-action" type="button" hidden>重试</button>
+            <ol id="activityTimeline" class="activity-timeline" aria-label="活动时间线"></ol>
+            <button id="activityMore" class="quiet activity-page-action" type="button" hidden>加载更早的活动</button>
+          </section>
+        </div>
+      </main>
     </div>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
       <form id="settingsForm" method="post">
@@ -152,6 +190,10 @@
           <label for="settingsFast">Fast 模式</label>
           <input id="settingsFast" type="checkbox" role="switch">
         </fieldset>
+        <dl class="toolbar-usage" aria-label="当前用量">
+          <div><dt>上下文占用</dt><dd id="toolbarContext">—</dd></div>
+          <div><dt>本周剩余用量</dt><dd id="toolbarWeekly">—</dd></div>
+        </dl>
         <p class="settings-note" id="settingsNote" role="status" hidden></p>
         <p class="error settings-error" id="settingsError" role="alert" hidden></p>
         <div class="notification-setting">
@@ -162,6 +204,11 @@
           <button class="quiet" id="notificationToggle" type="button" aria-describedby="notificationNote" disabled>开启</button>
         </div>
         <div class="settings-actions">
+          <a class="quiet repo-link" href="https://github.com/renjiyun06/loom" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 打开 Loom 仓库" title="GitHub 仓库">
+            <!-- GitHub Octicons, copyright (c) 2026 GitHub Inc., MIT, https://github.com/primer/octicons/blob/main/LICENSE -->
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>
+            GitHub 仓库
+          </a>
           <button class="primary" type="submit" id="saveSettings" disabled>保存设置</button>
         </div>
       </form>

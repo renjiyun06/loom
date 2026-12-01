@@ -85,7 +85,8 @@ clientClass compile: 'requestReceipt: prompt action: action invocation: invocati
   invocation replacesRequestId ifNotNil: [ :previous |
    request at: ''replacesRequestId'' put: previous.
    request removeKey: ''requiredThreadId'' ifAbsent: [ ] ].
-  request at: ''objectInvocation'' put: true ].
+  request at: ''objectInvocation'' put: true.
+  invocation queueDescriptor ifNotNil: [ :description | request at: ''activityDescription'' put: description ] ].
  LMExecution checkpoint.
  (LoomIPC / ''codex-requests'' / (id , ''.json'')) exists ifFalse: [
   outgoing := LoomIPC / ''codex-requests'' / (id , ''.tmp'').

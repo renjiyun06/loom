@@ -501,11 +501,19 @@ async function run() {
     ]);
     const browserActivities = await gt("LMWebConversation activityPageFor: 'isolation-check' before: nil", 'web-activities');
     assert.equal(browserActivities.nextBefore, null);
-    assert.deepEqual(browserActivities.items.map(item => item.type), activity.map(row => row[0]).reverse());
+    const inbound = browserActivities.items.filter(item => item.role === 'request');
+    assert.equal(inbound.length, 1);
+    assert.equal(inbound[0].phase, 'callRequest');
+    assert.ok(inbound[0].callId);
+    assert.deepEqual(browserActivities.items.filter(item => item !== inbound[0]).map(item => item.type),
+      activity.map(row => row[0]).reverse());
     assert.ok(browserActivities.items.every((item, i, rows) => Number.isSafeInteger(item.revision) &&
       (!i || item.seq < rows[i - 1].seq)));
     assert.ok(!JSON.stringify(browserActivities).includes('Unpublished draft'));
-    const progressSeq = browserActivities.items.at(-1).seq;
+    const response = browserActivities.items.find(item => item.role === 'response');
+    assert.equal(response?.callId, inbound[0].callId);
+    assert.match(response.text, /object callback completed/);
+    const progressSeq = browserActivities.items.find(item => item.phase === 'commentary').seq;
     const webProgress = await gt(`LMWebConversation activityDetailFor: 'isolation-check' sequence: ${progressSeq}`, 'web-progress-detail');
     assert.match(webProgress.text, /Starting offline/);
     assert.equal(await gt(`LMWebConversation activityDetailFor: 'main' sequence: ${progressSeq}`, 'web-activity-ownership'), null);

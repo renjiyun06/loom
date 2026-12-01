@@ -142,32 +142,15 @@
       </main>
       <main class="activity-page" id="activityPage" aria-labelledby="activityHeading" hidden>
         <header class="activity-heading">
-          <h1 id="activityHeading">会话活动</h1>
+          <div class="activity-title">
+            <h1 id="activityHeading">会话活动</h1>
+            <span id="activitySessionCount" aria-label="会话数量"></span>
+          </div>
           <span id="activityConnection" class="activity-connection" role="status"></span>
         </header>
-        <div class="activity-workspace">
-          <section class="activity-directory" aria-labelledby="activityDirectoryHeading">
-            <div class="activity-directory-heading">
-              <h2 id="activityDirectoryHeading">会话</h2>
-              <span id="activitySessionCount"></span>
-            </div>
-            <p id="activityListNotice" class="activity-message" role="status" hidden></p>
-            <div id="activitySessions" class="activity-sessions"></div>
-          </section>
-          <section class="activity-inspector" aria-labelledby="activityName">
-            <header class="activity-session-heading">
-              <div>
-                <h2 id="activityName">选择会话</h2>
-                <p id="activitySessionId" class="activity-session-id" hidden></p>
-              </div>
-              <span id="activityState" class="session-state" hidden></span>
-            </header>
-            <div class="activity-timeline-heading"><h3>最近活动</h3><span>最新在前</span></div>
-            <p id="activityNotice" class="activity-message" role="status" hidden></p>
-            <button id="activityRetry" class="quiet activity-page-action" type="button" hidden>重试</button>
-            <ol id="activityTimeline" class="activity-timeline" aria-label="活动时间线"></ol>
-            <button id="activityMore" class="quiet activity-page-action" type="button" hidden>加载更早的活动</button>
-          </section>
+        <div class="activity-workspace" tabindex="-1" aria-label="会话卡片">
+          <p id="activityListNotice" class="activity-message" role="status" hidden></p>
+          <div id="activitySessions" class="activity-sessions"></div>
         </div>
       </main>
     </div>

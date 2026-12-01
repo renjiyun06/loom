@@ -22,19 +22,54 @@ web class compile: 'callQueue
  (web class includesSelector: s) ifTrue: [ web class removeSelector: s ] ].
 (LMConversation includesSelector: #webCallQueue) ifTrue: [ LMConversation removeSelector: #webCallQueue ].
 (LMBusinessRun includesSelector: #callQueuePendingSelector) ifTrue: [ LMBusinessRun removeSelector: #callQueuePendingSelector ].
+web class compile: 'webActivityVisibility: registry
+ ^ ''('', registry activityVisibility, '' OR a.item_id=''''web-call-request'''')'''.
 web class compile: 'activityPageFor: session before: cursor
- | registry rows limit items next scope where args |
- registry := self codexHost registry.
- registry validateSession: session.
- limit := 30. scope := registry activityScopeFor: session managedOnly: true.
- where := registry activityVisibility, scope first. args := scope second.
- cursor ifNotNil: [ where := where, '' AND a.seq<?''. args := args, {cursor} ].
- rows := registry database: [ :db |
-  (registry one: ''SELECT 1 FROM loom_sessions WHERE id=?'' values: {session} on: db) ifNil: [ ^ nil ].
-  registry activitySummariesWhere: where, '' ORDER BY a.seq DESC LIMIT ?'' values: args, {limit + 1} on: db ].
- items := (rows first: (rows size min: limit)) collect: [ :row | self publicActivity: row ].
- rows size > limit ifTrue: [ next := items last at: ''seq'' ].
+ | registry limit items next |
+ registry := self codexHost registry. registry validateSession: session. limit := 30.
+ items := registry database: [ :db | | key sequences rows sql scope |
+  key := registry one: ''SELECT client_key FROM loom_sessions WHERE id=?'' values: {session} on: db.
+  key ifNil: [ ^ nil ].
+  sequences := self activitySequencesFor: key before: cursor limit: limit + 1 on: db registry: registry.
+  sequences ifEmpty: [ #() ] ifNotEmpty: [
+   next := sequences size > limit ifTrue: [ (sequences at: limit) asInteger ].
+   sequences := sequences first: (limit min: sequences size).
+   sql := ''a.seq IN ('', ('','' join: (sequences collect: [ :each | ''?'' ])), '')''.
+   scope := registry activityScopeFor: session managedOnly: true.
+   rows := registry activitySummariesWhere: sql, scope first, '' ORDER BY a.seq DESC'' values: sequences, scope second on: db.
+   rows collect: [ :row | self publicActivity: row on: db registry: registry ] ] ].
  ^ Dictionary new at: ''items'' put: items asArray; at: ''nextBefore'' put: next; yourself'.
+web class compile: 'activitySequencesFor: key before: cursor limit: limit on: db registry: registry
+ | own related visibility ownerCursor originCursor args |
+ visibility := self webActivityVisibility: registry.
+ ownerCursor := cursor ifNil: [ '''' ] ifNotNil: [ '' AND o.seq<?'' ].
+ originCursor := cursor ifNil: [ '''' ] ifNotNil: [ '' AND a.seq<?'' ].
+ own := ''SELECT o.seq FROM loom_web_activity_owner o CROSS JOIN loom_activities a ON a.seq=o.seq
+  WHERE o.client_key=?'', ownerCursor, '' AND '', visibility, '' ORDER BY o.seq DESC LIMIT ?''.
+ related := ''SELECT a.seq FROM loom_activities a WHERE a.visible=0 AND json_extract(a.data,''''$.originClientKey'''')=?'',
+  originCursor, '' AND json_extract(a.data,''''$.type'''')=''''loomActivity'''' AND '', visibility,
+  '' ORDER BY a.seq DESC LIMIT ?''.
+ args := cursor ifNil: [ {key. limit. key. limit. limit} ] ifNotNil: [ {key. cursor. limit. key. cursor. limit. limit} ].
+ ^ db execute: ''SELECT seq FROM ('', own, '') UNION SELECT seq FROM ('', related, '') ORDER BY seq DESC LIMIT ?'' values: args'.
+web class compile: 'publishedAnswerCondition
+ "Only show the final item that also became the completed result. Earlier final-phase drafts stay private."
+ ^ ''(c.state=''''completed'''' AND json_extract(c.result_json,''''$.ok'''')=1
+  AND json_extract(c.result_json,''''$.text'''')=json_extract(a.data,''''$.text''''))'''.
+web class compile: 'publishedAnswerAt: seq registry: registry on: db
+ ^ (registry one: ''SELECT 1 FROM loom_activities a JOIN calls c ON a.call_id=c.request_id
+  WHERE a.seq=? AND '', self publishedAnswerCondition values: {seq} on: db) notNil'.
+web class compile: 'publicActivity: row on: db registry: registry
+ | item kind phase role preview |
+ item := self publicActivity: row. kind := row at: ''type''. phase := row at: ''phase''. role := ''activity''.
+ (#(''callRequest'' ''subrequest'') includes: phase) ifTrue: [ role := ''request'' ].
+ phase = ''answered'' ifTrue: [ role := ''response'' ].
+ (kind = ''agentMessage'' and: [ phase = ''final_answer'' and: [
+  self publishedAnswerAt: (row at: ''seq'') registry: registry on: db ] ]) ifTrue: [
+   role := ''response''. item at: ''title'' put: ''最终答复'' ].
+ (phase = ''callRequest'' or: [ kind = ''plan'' or: [ kind = ''agentMessage'' and: [
+  phase = ''commentary'' or: [ role = ''response'' ] ] ] ]) ifTrue: [ preview := row at: ''text'' ].
+ ^ item at: ''role'' put: role; at: ''phase'' put: phase; at: ''callId'' put: ((row at: ''id'') copyUpTo: $/);
+  at: ''text'' put: preview; yourself'.
 web class compile: 'publicActivity: row
  | item kind title status note tool |
  item := Dictionary new.
@@ -69,7 +104,9 @@ web class compile: 'activityDetailFor: session sequence: sequence
   ''''owner'''',s.id,''''origin'''','', registry activityOriginSession, '',
   ''''text'''', CASE WHEN json_extract(a.data,''''$.type'''')=''''plan'''' OR
    (json_extract(a.data,''''$.type'''')=''''agentMessage'''' AND json_extract(a.data,''''$.phase'''')=''''commentary'''') OR
-   (json_extract(a.data,''''$.type'''')=''''loomActivity'''' AND json_extract(a.data,''''$.phase'''') IN (''''turnSilence'''',''''turnNetworkWait''''))
+   (json_extract(a.data,''''$.type'''')=''''agentMessage'''' AND json_extract(a.data,''''$.phase'''')=''''final_answer''''
+    AND '', self publishedAnswerCondition, '') OR
+   (json_extract(a.data,''''$.type'''')=''''loomActivity'''' AND json_extract(a.data,''''$.phase'''') IN (''''callRequest'''',''''turnSilence'''',''''turnNetworkWait''''))
    THEN substr(json_extract(a.data,''''$.text''''),1,8000) END,
   ''''tool'''',substr(json_extract(a.data,''''$.tool''''),1,160),
   ''''server'''',substr(json_extract(a.data,''''$.server''''),1,128),
@@ -86,7 +123,7 @@ web class compile: 'activityDetailFor: session sequence: sequence
    coalesce(json_extract(a.data,''''$.execution.status''''),json_extract(a.data,''''$.status'''')) END,
   ''''selector'''',substr(json_extract(a.data,''''$.selector''''),1,160),
   ''''recoveryCount'''',json_extract(a.data,''''$.recoveryCount'''')
-  )'', registry activitySource, '' WHERE a.seq=? AND '', registry activityVisibility, scope first
+  )'', registry activitySource, '' WHERE a.seq=? AND '', (self webActivityVisibility: registry), scope first
   values: {sequence}, scope second on: db ].
  entry ifNil: [ ^ nil ].
  ^ Dictionary new at: ''seq'' put: sequence; at: ''text'' put: (self publicActivityDetail: entry); yourself'.

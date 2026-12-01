@@ -56,7 +56,7 @@ async function assertComposerLayout(page) {
 
 async function assertWhiteSurfaces(page) {
   const surfaces = await page.evaluate(() => {
-    const selectors = ['body', '.entry', '.workspace-nav', '#messageScroll', '.chat-bottom', '.activity-directory', '.activity-inspector'];
+    const selectors = ['body', '.entry', '.workspace-nav', '#messageScroll', '.chat-bottom', '.activity-page', '.activity-workspace'];
     return selectors.map(selector => {
       let node = document.querySelector(selector);
       while (node && getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)') node = node.parentElement;
@@ -122,26 +122,31 @@ try {
     'Fast must be absent before the first toolbar response');
   await page.addScriptTag({path: path.join(root, 'src/web/session-activity.js')});
   await page.evaluate(() => {
+    document.getElementById('entry').hidden = true;
     document.getElementById('shell').hidden = false;
     document.getElementById('chat').hidden = true;
     document.getElementById('activityPage').hidden = false;
-    const fixture = {latest: 3, rev: 1, connections: 0, failAt: null, detailReads: 0};
+    document.getElementById('navChat').removeAttribute('aria-current');
+    document.getElementById('navActivity').setAttribute('aria-current', 'page');
+    const fixture = {latest: 4, rev: 1, connections: 0, failAt: null, detailReads: 0, historyReads: []};
     window.fixture = fixture;
-    const schedule = window.setTimeout.bind(window);
-    fixture.periodicReads = 0;
-    window.setTimeout = (callback, delay, ...args) => {
-      if (delay === 7000) fixture.periodicReads++;
-      return schedule(callback, delay, ...args);
-    };
-    const sessions = [{id: 'main', state: 'running', activity: {seq: 1, text: '<img data-injected>'}},
-      {id: 'other', state: 'idle', activity: null}];
+    const sessions = [
+      {id: 'main', state: 'running', recent: [{seq: 2, text: '调用工具 runtime_eval'}, {seq: 3, text: '<img data-injected>'}, {seq: 4, text: '完成摘要'}]},
+      {id: 'github-trending', state: 'idle', recent: [{seq: 1, text: '今日榜单已推送'}]},
+      {id: 'empty', state: 'unbound', recent: []},
+    ];
     fixture.send = (type, value) => {
       const bytes = new TextEncoder().encode('event: ' + type + '\r\ndata: ' + JSON.stringify(value) + '\r\n\r\n');
-      // Split framing and Unicode text across arbitrary network reads.
+      // Split both SSE framing and multibyte text across arbitrary network reads.
       for (let i = 0; i < bytes.length; i += 7) fixture.stream.enqueue(bytes.slice(i, i + 7));
     };
-    fixture.notify = () => fixture.send('session', sessions[0]);
-    fixture.idle = () => {sessions[0].state = 'idle'; fixture.notify();};
+    fixture.notify = (index = 0) => {
+      const session = sessions[index];
+      session.activity = session.recent.at(-1) || null;
+      fixture.send('session', session);
+    };
+    fixture.update = (index, recent) => {sessions[index].recent = recent; fixture.notify(index);};
+    fixture.addSession = id => {sessions.push({id, state: 'idle', recent: []}); fixture.notify(sessions.length - 1);};
     const openOverview = async signal => {
       fixture.connections++;
       return new Response(new ReadableStream({start(controller) {
@@ -150,6 +155,7 @@ try {
         signal.addEventListener('abort', () => {try {controller.close();} catch {}}, {once: true});
       }}));
     };
+    const titles = ['整理附件', '调用工具 runtime_eval', '读取附件', '回复摘要'];
     const api = async endpoint => {
       const url = new URL(endpoint, 'https://fixture.invalid/');
       const id = url.searchParams.get('session');
@@ -157,13 +163,21 @@ try {
         fixture.detailReads++;
         return {text: '详情 ' + fixture.rev};
       }
-      if (id === 'other') return new Promise(resolve => {fixture.release = () => resolve({items: [{seq: 99, title: '过期响应'}], nextBefore: null});});
+      fixture.historyReads.push(id);
+      if (id === 'empty') return new Promise(resolve => {
+        fixture.release = () => resolve({items: [{seq: 99, title: '过期响应'}], nextBefore: null});
+      });
+      if (id === 'github-trending') return {items: [{seq: 1, role: 'response', type: 'agentMessage', phase: 'final_answer',
+        title: '榜单已生成', text: '已收录 3 个项目。'}], nextBefore: null};
       const before = Number(url.searchParams.get('before')) || fixture.latest + 1;
       if (before === fixture.failAt) throw Error('暂时不可用');
       const items = [];
-      for (let seq = Math.min(before - 1, fixture.latest); seq >= 1 && items.length < 2; seq--) {
-        items.push({seq, revision: fixture.legacy ? null : fixture.rev, title: seq === 8 && fixture.title || '活动 ' + seq,
-          at: '2026-12-01T10:30:00.000+08:00', status: 'completed'});
+      for (let seq = Math.min(before - 1, fixture.latest); seq >= 1 && items.length < 3; seq--) {
+        const role = seq === 1 ? 'request' : seq === 4 ? 'response' : 'activity';
+        const type = seq === 2 || seq === 8 ? 'dynamicToolCall' : seq === 1 ? 'loomActivity' : 'agentMessage';
+        items.push({seq, role, type, phase: seq === 4 ? 'final_answer' : null, callId: 'attachment-call',
+          revision: fixture.legacy ? null : fixture.rev, title: seq === 8 && fixture.title || titles[seq-1] || '活动 ' + seq,
+          text: seq === 4 ? '附件里有两项待确认。' : '', at: '2026-12-01T10:30:00.000+08:00', status: 'completed'});
       }
       const last = items.at(-1)?.seq;
       return {items, nextBefore: last > 1 ? last : null};
@@ -171,47 +185,119 @@ try {
     fixture.activity = LoomSessionActivity.create({api, openOverview, onUnauthorized() {throw Error('unexpected expiry');}});
     fixture.activity.show();
   });
-  const titles = () => page.$$eval('.event-title', nodes => nodes.map(node => node.textContent));
-  await page.waitForSelector('.event-title');
-  assert.deepEqual(await titles(), ['活动 3', '活动 2']);
+  const main = '.activity-card[data-session="main"]';
+  const github = '.activity-card[data-session="github-trending"]';
+  const empty = '.activity-card[data-session="empty"]';
+  const toggle = card => page.click(card + ' .activity-card-toggle');
+  const titles = (card = main) => page.$$eval(card + ' .event-title', nodes => nodes.map(node => node.textContent));
+  const preview = card => page.$$eval(card + ' .preview-text', nodes => nodes.map(node => node.textContent));
+  const waitPreview = (card, text) => page.waitForFunction((selector, text) =>
+    [...document.querySelectorAll(selector + ' .preview-text')].some(node => node.textContent === text), {}, card, text);
+  const waitTitles = (card, expected) => page.waitForFunction((selector, titles) =>
+    JSON.stringify([...document.querySelectorAll(selector + ' .event-title')].map(node => node.textContent)) === JSON.stringify(titles),
+  {}, card, expected);
+  await waitPreview(main, '完成摘要');
+  assert.deepEqual(await preview(main), ['调用工具 runtime_eval', '<img data-injected>', '完成摘要']);
+  assert.deepEqual(await preview(github), ['今日榜单已推送']);
   assert.equal(await page.$('[data-injected]'), null);
-  assert.equal(await page.$eval('#activitySessionId', n => n.hidden), false);
+  assert.deepEqual(await page.evaluate(() => fixture.historyReads), []);
+  assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="false"]', nodes => nodes.length), 3);
+  assert.equal(await page.$eval(empty + ' .session-state', node => node.textContent), '未绑定');
+  assert.equal(await page.$('#activityPage :is(textarea, input, [contenteditable="true"])'), null);
   await assertNoTooltips(page);
-  await assertNeutralChrome(page, '.activity-session, .session-state, .event-status');
+  await assertNeutralChrome(page, '.activity-card, .session-state');
 
-  await page.evaluate(() => {fixture.latest = 8; fixture.failAt = 7; fixture.notify();});
-  await page.waitForSelector('#activityRetry:not([hidden])');
-  assert.deepEqual(await titles(), ['活动 3', '活动 2']);
-  await page.evaluate(() => {fixture.failAt = null; document.getElementById('activityRetry').click();});
-  await page.waitForFunction(() => document.querySelectorAll('.event-title').length === 7);
-  await page.click('#activityMore');
-  await page.waitForFunction(() => document.querySelectorAll('.event-title').length === 8);
-  assert.deepEqual(await titles(), Array.from({length: 8}, (_, i) => '活动 ' + (8-i)));
+  await page.evaluate(() => {
+    fixture.addSession('newly-registered-session');
+    fixture.update(0, [{seq: 3, text: '<img data-injected>'}, {seq: 4, text: '完成摘要'}, {seq: 5, text: '收到下一次调用'}]);
+  });
+  await waitPreview(main, '收到下一次调用');
+  assert.deepEqual(await preview(main), ['<img data-injected>', '完成摘要', '收到下一次调用']);
+  assert.deepEqual(await preview(github), ['今日榜单已推送']);
+  assert.equal(await page.$$eval('.activity-card', nodes => nodes.length), 4);
+  assert.equal(await page.$eval('#activitySessionCount', node => node.textContent), '4 个会话');
+  for (const width of [1280, 850]) {
+    await page.setViewport({width, height: 760});
+    const layout = await page.$$eval('.activity-card', cards => {
+      const [first, second] = cards.map(card => card.getBoundingClientRect());
+      return {columns: first.top === second.top, right: Math.max(...cards.map(card => card.getBoundingClientRect().right)),
+        pageWidth: document.documentElement.scrollWidth, viewport: innerWidth};
+    });
+    if (width === 1280) assert.ok(layout.columns, 'Desktop should spread several cards across each row');
+    assert.ok(layout.right <= width + 1 && layout.pageWidth <= width, JSON.stringify(layout));
+  }
+  await page.setViewport({width: 1280, height: 760});
+  await page.focus(main + ' .activity-card-toggle');
+  await page.keyboard.press('Enter');
+  await waitTitles(main, ['调用工具 runtime_eval', '读取附件', '回复摘要']);
+  await page.click(main + ' .activity-more');
+  await waitTitles(main, ['整理附件', '调用工具 runtime_eval', '读取附件', '回复摘要']);
+  assert.deepEqual(await page.$$eval(main + ' .activity-event', nodes => nodes.map(n => n.dataset.side)),
+    ['incoming', 'outgoing', 'outgoing', 'outgoing']);
+  assert.ok((await page.$eval(main + ' .activity-timeline', n => n.innerText)).includes('附件里有两项待确认。'));
+  const [compact, expanded] = await Promise.all([page.$eval(empty, n => n.clientHeight), page.$eval(main, n => n.clientHeight)]);
+  assert.ok(expanded > compact, 'An expanded card must gain usable space independently');
+  await toggle(github);
+  await waitTitles(github, ['榜单已生成']);
+  assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="true"]', nodes => nodes.length), 2);
+  await page.focus(github + ' .activity-card-toggle');
+  await page.keyboard.press('Space');
+  await page.waitForSelector(github + ' [aria-expanded="false"]');
 
-  await page.click('.activity-event summary');
-  await page.waitForFunction(() => document.querySelector('details[open] .event-detail')?.textContent === '详情 1');
+  await page.evaluate(() => {fixture.latest = 8; fixture.failAt = 6; fixture.notify();});
+  await page.waitForSelector(main + ' .activity-retry:not([hidden])');
+  assert.deepEqual(await titles(), ['整理附件', '调用工具 runtime_eval', '读取附件', '回复摘要']);
+  await page.evaluate(() => {fixture.failAt = null;});
+  await page.click(main + ' .activity-retry');
+  await waitTitles(main, ['整理附件', '调用工具 runtime_eval', '读取附件', '回复摘要', '活动 5', '活动 6', '活动 7', '活动 8']);
+
+  await page.click(main + ' .activity-event[data-seq="8"] summary');
+  const detailText = value => page.waitForFunction((selector, text) =>
+    document.querySelector(selector + ' details[open] .event-detail')?.textContent === text, {}, main, value);
+  await detailText('详情 1');
   await page.evaluate(() => {fixture.rev = 2; fixture.notify();});
-  await page.waitForFunction(() => document.querySelector('details[open] .event-detail')?.textContent === '详情 2');
+  await detailText('详情 2');
   assert.equal(await page.evaluate(() => fixture.detailReads), 2);
   await page.evaluate(() => fixture.stream.close());
   await page.waitForFunction(() => fixture.connections >= 2 && document.querySelector('#activityConnection').textContent === '实时更新');
+  await detailText('详情 2');
 
-  await page.click('[data-session="other"]');
+  await toggle(empty);
   await page.waitForFunction(() => typeof fixture.release === 'function');
-  await page.click('[data-session="main"]');
+  await toggle(empty);
   await page.evaluate(() => fixture.release());
-  await page.waitForFunction(() => document.querySelector('.event-title')?.textContent === '活动 8');
-  assert.deepEqual(await titles(), ['活动 8', '活动 7']);
-  await page.evaluate(() => {fixture.periodicReads = 0; fixture.legacy = true; fixture.title = '原始标题'; fixture.idle();});
-  await page.waitForFunction(() => document.querySelector('.event-title')?.textContent === '原始标题');
-  await page.evaluate(() => {fixture.title = '已更新的标题'; fixture.notify();});
-  await page.waitForFunction(() => document.querySelector('.event-title')?.textContent === '已更新的标题');
-  assert.equal(await page.evaluate(() => fixture.periodicReads), 0);
+  assert.ok(!(await page.$eval('#activitySessions', n => n.innerText)).includes('过期响应'));
+  assert.equal((await titles()).at(-1), '活动 8');
+  await page.evaluate(() => {fixture.legacy = true; fixture.title = '原始标题'; fixture.notify();});
+  await page.waitForFunction(selector => [...document.querySelectorAll(selector + ' .event-title')].at(-1)?.textContent === '原始标题', {}, main);
+  await page.evaluate(() => {fixture.title = '更新后的标题'; fixture.notify();});
+  await page.waitForFunction(selector => [...document.querySelectorAll(selector + ' .event-title')].at(-1)?.textContent === '更新后的标题', {}, main);
+  // Activity can advance by many pages while the reader has a tool's detail open.
+  await page.evaluate(() => {fixture.historyReads = []; fixture.latest = 50; fixture.notify();});
+  await page.waitForSelector(main + ' .activity-live:not([hidden])');
+  assert.ok((await page.evaluate(() => fixture.historyReads.length)) <= 2, 'Background updates should not replay every skipped page');
+  assert.equal((await titles()).at(-1), '更新后的标题');
+  await detailText('详情 2');
+  await page.click(main + ' .activity-live');
+  await waitTitles(main, ['活动 48', '活动 49', '活动 50']);
+  await page.evaluate(() => {fixture.historyReads = []; fixture.latest = 65; fixture.notify();});
+  await waitTitles(main, Array.from({length: 6}, (_, i) => '活动 ' + (60 + i)));
+  assert.ok((await page.evaluate(() => fixture.historyReads.length)) <= 2);
   await page.evaluate(() => {fixture.activity.hide(); fixture.latest = 180; fixture.activity.show();});
-  await page.waitForFunction(() => document.querySelector('.event-title')?.textContent === '活动 180');
-  assert.deepEqual(await titles(), ['活动 180', '活动 179']);
+  await waitTitles(main, ['活动 178', '活动 179', '活动 180']);
+  await page.evaluate(() => {
+    for (let i = 0; i < 20; i++) fixture.addSession('worker-' + String(i).padStart(2, '0'));
+  });
+  const lastToggle = '[data-session="worker-19"] .activity-card-toggle';
+  await page.waitForSelector(lastToggle);
+  assert.equal(await page.$$eval('.activity-card', nodes => nodes.length), 24);
+  await page.focus(lastToggle);
+  assert.ok(await page.$eval(lastToggle, node => {
+    const box = node.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight + 1 && node === document.activeElement;
+  }));
   await page.evaluate(() => fixture.activity.reset());
-  assert.equal(await page.$$eval('#activitySessions > *, #activityTimeline > *', n => n.length), 0);
+  assert.equal(await page.$$eval('#activitySessions > *', nodes => nodes.length), 0);
   await page.close();
 
   const shell = await browser.newPage();

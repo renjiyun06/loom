@@ -4,11 +4,7 @@ registry := LMNativeSessionRegistry.
 registry compile: 'activitySource
  ^ '' FROM loom_activities a
  LEFT JOIN calls c ON c.request_id=a.call_id
- LEFT JOIN loom_sessions s ON s.client_key=COALESCE(json_extract(c.request_json,''''$.clientKey''''),
- (SELECT e.client_key FROM events e WHERE e.event=''''explicit-new-conversation''''
-  AND (e.request_id=a.call_id OR ''''legacy-switch-''''||e.id=a.call_id) ORDER BY e.id LIMIT 1),
- (SELECT e.client_key FROM events e WHERE e.event IN (''''initialize'''',''''bound'''')
-  AND e.thread_id=json_extract(c.result_json,''''$.threadId'''') ORDER BY e.id LIMIT 1))'''.
+ LEFT JOIN loom_sessions s ON s.client_key='', self activityOwnerClientKey'.
 registry compile: 'activityTypes
  ^ #(''agentMessage'' ''reasoning'' ''contextCompaction'' ''plan'' ''dynamicToolCall'' ''mcpToolCall'' ''commandExecution'' ''fileChange'' ''webSearch'')'.
 registry compile: 'masked: value
@@ -24,6 +20,7 @@ value isArray ifTrue: [ ^ value collect: [ :entry | self masked: entry ] ].
 registry compile: 'visibleActivity: row
  | type |
 type := row at: ''type''.
+ (type = ''loomActivity'' and: [ (row at: ''phase'' ifAbsent: [ nil ]) = ''callRequest'' ]) ifTrue: [ ^ false ].
  (type = ''loomActivity'' and: [ row includesKey: ''executionId'' ]) ifTrue: [ ^ false ].
 type = ''agentMessage'' ifTrue: [
  ^ (row at: ''phase'' ifAbsent: [ nil ]) caseOf: {
@@ -288,7 +285,9 @@ type = ''plan'' ifTrue: [ item at: ''text'' ifPresent: [ :plan | row at: ''text'
 #(''tool'' ''server'' ''arguments'' ''command'' ''aggregatedOutput'' ''exitCode'' ''durationMs'' ''success'' ''error'' ''result'' ''contentItems'' ''changes'' ''action'')
  do: [ :key | item at: key ifPresent: [ :value | row at: key put: (self masked: value) ] ].
 self putActivity: row call: call item: id on: db.
-firstWebReport ifTrue: [ self updateWebOverviewFor: row call: call on: db ]'.
+(firstWebReport or: [ method = ''item/completed'' and: [
+ type = ''agentMessage'' and: [ (row at: ''phase'' ifAbsent: [ nil ]) = ''commentary'' ] ] ])
+ ifTrue: [ self updateWebOverviewFor: row call: call on: db ]'.
 registry compile: 'completeToolActivity: id call: call result: result
  self database: [ :db |
  | row |
@@ -359,7 +358,8 @@ registry compile: 'activitySummariesBefore: sequence limit: limit session: sessi
  scope := self activityScopeFor: session managedOnly: managed.
  ^ self activitySummariesBefore: sequence limit: limit where: self activityVisibility, scope first values: scope second'.
 registry compile: 'activitySummariesForCall: requestId before: sequence limit: limit
- ^ self activitySummariesBefore: sequence limit: limit where: ''a.call_id=?'' values: { requestId }'.
+ ^ self activitySummariesBefore: sequence limit: limit where: ''a.call_id=? AND a.item_id<>''''web-call-request''''''
+  values: { requestId }'.
 registry compile: 'activitySummariesBefore: sequence limit: limit where: where values: values
  ^ self database: [ :db |
   | predicate args rows |

@@ -6,6 +6,7 @@ const batchSize = 128;
 
 function sessionView(row) {
   return {id: row.id, state: row.state,
+    recent: JSON.parse(row.recent),
     activity: row.summary === null ? null : {seq: row.seq, text: row.summary}};
 }
 
@@ -34,7 +35,10 @@ export function createOverviewStream(database, {fallbackMs = 2000, heartbeatMs =
     if (db) return;
     db = new DatabaseSync(database, {readOnly: true});
     try {
-      const select = 'SELECT seq, session_id AS id, state, summary FROM loom_web_overview';
+      const select = `SELECT o.seq, o.session_id AS id, o.state, o.summary,
+        (SELECT json_group_array(json_object('seq',seq,'text',summary)) FROM
+          (SELECT seq,summary FROM loom_web_recent WHERE session_id=o.session_id ORDER BY seq)) AS recent
+        FROM loom_web_overview o`;
       snapshot = db.prepare(select + ' ORDER BY seq');
       changes = db.prepare(select + ' WHERE seq > ? ORDER BY seq LIMIT ?');
     } catch (error) {

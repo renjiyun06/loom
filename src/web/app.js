@@ -132,7 +132,7 @@ function syncWorkspacePage() {
   $(activity ? "navChat" : "navActivity").removeAttribute("aria-current");
   document.title = activity ? "会话活动 · Loom" : "Loom 主会话";
   if (activity && !sessionActivity) {
-    const notice = $("activityNotice");
+    const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";
     notice.hidden = false;
   } else if (activity && !document.hidden) sessionActivity.show();

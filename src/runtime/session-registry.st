@@ -90,8 +90,57 @@ registry compile: 'ensureWebOverviewOn: db
  db execute: ''CREATE TABLE IF NOT EXISTS loom_web_overview(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL UNIQUE,
   state TEXT NOT NULL, summary TEXT)''.
+ db execute: ''CREATE TABLE IF NOT EXISTS loom_web_recent(
+  session_id TEXT NOT NULL,seq INTEGER NOT NULL,summary TEXT NOT NULL,PRIMARY KEY(session_id,seq)) WITHOUT ROWID''.
+ db execute: ''CREATE TRIGGER IF NOT EXISTS loom_web_recent_after_insert AFTER INSERT ON loom_web_overview
+  WHEN NEW.summary IS NOT NULL BEGIN
+   INSERT INTO loom_web_recent VALUES(NEW.session_id,NEW.seq,NEW.summary);
+   DELETE FROM loom_web_recent WHERE session_id=NEW.session_id AND seq<=(
+    SELECT seq FROM loom_web_recent WHERE session_id=NEW.session_id ORDER BY seq DESC LIMIT 1 OFFSET 3);
+  END''.
+ db execute: ''INSERT OR IGNORE INTO loom_web_recent
+  SELECT session_id,seq,summary FROM loom_web_overview WHERE summary IS NOT NULL''.
  db execute: ''DELETE FROM loom_web_overview
-  WHERE session_id NOT IN (SELECT id FROM loom_sessions)'''.
+  WHERE session_id NOT IN (SELECT id FROM loom_sessions)''.
+ db execute: ''DELETE FROM loom_web_recent WHERE session_id NOT IN (SELECT id FROM loom_sessions)''.
+ self ensureWebActivityIndexOn: db'.
+registry compile: 'activityOwnerClientKey
+ ^ ''COALESCE(json_extract(c.request_json,''''$.clientKey''''),
+  (SELECT e.client_key FROM events e WHERE e.event=''''explicit-new-conversation''''
+   AND (e.request_id=a.call_id OR ''''legacy-switch-''''||e.id=a.call_id) ORDER BY e.id LIMIT 1),
+  (SELECT e.client_key FROM events e WHERE e.event IN (''''initialize'''',''''bound'''')
+   AND e.thread_id=json_extract(c.result_json,''''$.threadId'''') ORDER BY e.id LIMIT 1))'''.
+registry compile: 'ensureWebActivityIndexOn: db
+ | source |
+ (self one: ''SELECT 1 FROM sqlite_schema WHERE name=''''loom_web_activity_owner_insert'''''' values: #() on: db)
+  ifNotNil: [ ^ self ].
+ source := '' FROM loom_activities a LEFT JOIN calls c ON c.request_id=a.call_id''.
+ db execute: ''CREATE TABLE IF NOT EXISTS loom_web_activity_owner(
+  client_key TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(client_key,seq)) WITHOUT ROWID''.
+ db execute: ''CREATE INDEX IF NOT EXISTS loom_activity_web_origin ON loom_activities(
+  json_extract(data,''''$.originClientKey''''),seq) WHERE visible=0''.
+ db execute: ''INSERT OR IGNORE INTO loom_web_activity_owner SELECT '', self activityOwnerClientKey, '',a.seq'', source.
+ db execute: ''CREATE TRIGGER loom_web_activity_owner_insert AFTER INSERT ON loom_activities BEGIN
+  INSERT OR IGNORE INTO loom_web_activity_owner SELECT '', self activityOwnerClientKey, '',a.seq'', source,
+  '' WHERE a.seq=NEW.seq; END''.
+ self seedRecentWebActivitiesOn: db'.
+registry compile: 'seedRecentWebActivitiesOn: db
+ "Give existing inactive cards a recent history too. The overview readers observe only the committed snapshot."
+ (db execute: ''SELECT json_object(''''id'''',s.id,''''key'''',s.client_key,''''state'''',o.state,''''last'''',o.summary)
+  FROM loom_sessions s JOIN loom_web_overview o ON o.session_id=s.id WHERE o.summary IS NOT NULL'') do: [ :line |
+  | session events summaries latest write |
+  session := STONJSON fromString: line. latest := session at: ''last''.
+  events := db execute: ''SELECT json_object(''''type'''',json_extract(a.data,''''$.type''''),
+   ''''phase'''',json_extract(a.data,''''$.phase''''),''''tool'''',json_extract(a.data,''''$.tool''''),
+   ''''text'''',CASE WHEN json_extract(a.data,''''$.phase'''')=''''commentary'''' THEN substr(json_extract(a.data,''''$.text''''),1,160) ELSE '''''''' END)
+   FROM loom_web_activity_owner o CROSS JOIN loom_activities a ON a.seq=o.seq
+   WHERE o.client_key=? AND a.visible=1 ORDER BY o.seq DESC LIMIT 8'' values: {session at: ''key''}.
+  summaries := OrderedCollection new.
+  events reverseDo: [ :event | (self webOverviewSummaryFor: (STONJSON fromString: event)) ifNotNil: [ :brief |
+   ((summaries isEmpty or: [ summaries last ~= brief ]) and: [ brief ~= latest ]) ifTrue: [ summaries add: brief ] ] ].
+  write := [ :brief | self writeWebOverview: (session at: ''id'') state: (session at: ''state'') summary: brief on: db ].
+  (summaries last: (2 min: summaries size)) do: write.
+  write value: latest ]'.
 registry compile: 'prepareWebOverviewForRunning: requests
  self database: [ :db | db transaction: [
   self ensureWebOverviewOn: db.
@@ -162,9 +211,19 @@ registry compile: 'queueWebOverview: request
    values: { key. id } on: db) ifNotNil: [ :sessionId |
     self writeWebOverview: sessionId state: ''queued'' summary: ''等待处理'' on: db ] ] ]'.
 registry compile: 'beginWebOverview: request on: db
- | summary |
- summary := (request includesKey: ''originalRequestId'')
-  ifTrue: [ ''正在恢复任务'' ] ifFalse: [ ''正在处理消息'' ].
+ | summary description row prompt |
+ description := request at: ''activityDescription'' ifAbsent: [ Dictionary new ].
+ summary := description at: ''title'' ifAbsent: [ (request includesKey: ''originalRequestId'')
+  ifTrue: [ ''正在恢复任务'' ] ifFalse: [ ''收到 Loom 调用'' ] ].
+ (request at: ''action'' ifAbsent: [ nil ]) = ''ask'' ifTrue: [
+  prompt := description at: ''summary'' ifAbsent: [
+   (request at: ''objectInvocation'' ifAbsent: [ false ])
+    ifTrue: [ '''' ] ifFalse: [ ''文本提问，共 '', (request at: ''prompt'' ifAbsent: [ '''' ]) size asString, '' 字符'' ] ].
+  row := Dictionary new at: ''type'' put: ''loomActivity''; at: ''phase'' put: ''callRequest'';
+   at: ''title'' put: summary; at: ''text'' put: prompt; at: ''status'' put: ''completed'';
+   at: ''at'' put: self now; yourself.
+  description at: ''selector'' ifPresent: [ :name | row at: ''selector'' put: name ].
+  self putActivity: row call: (request at: ''id'') item: ''web-call-request'' on: db ].
  self updateRunningWebOverview: (request at: ''id'') summary: summary on: db'.
 registry compile: 'updateRunningWebOverview: call summary: summary on: db
  (self webOverviewSessionForCall: call state: ''started'' on: db) ifNotNil: [ :session |
@@ -174,21 +233,24 @@ registry compile: 'completeWebOverview: id result: result on: db
   self writeWebOverview: (session at: ''id'')
    state: (self webOverviewBaseStateFor: (session at: ''binding''))
    summary: (self webOverviewTerminalSummary: result) on: db ]'.
-registry compile: 'updateWebOverviewFor: row call: call on: db
+registry compile: 'webOverviewSummaryFor: row
  | summary |
  summary := (row at: ''type'') caseOf: {
   [ ''reasoning'' ] -> [ ''正在思考'' ].
-  [ ''agentMessage'' ] -> [ (row at: ''phase'' ifAbsent: [ nil ]) = ''final_answer''
-   ifTrue: [ ''正在整理回复'' ] ifFalse: [ ''正在更新进度'' ] ].
+  [ ''agentMessage'' ] -> [ (row at: ''phase'' ifAbsent: [ nil ]) = ''commentary''
+   ifTrue: [ (row at: ''text'') trimBoth lines ifEmpty: [ nil ] ifNotEmpty: [ :lines | lines first ] ]
+   ifFalse: [ ''正在整理回复'' ] ].
   [ ''plan'' ] -> [ ''正在规划'' ].
-  [ ''dynamicToolCall'' ] -> [ ''正在使用工具'' ].
-  [ ''mcpToolCall'' ] -> [ ''正在使用工具'' ].
+  [ ''dynamicToolCall'' ] -> [ ''调用工具 '', ((row at: ''tool'' ifAbsent: [ '''' ]) ifNil: [ '''' ]) ].
+  [ ''mcpToolCall'' ] -> [ ''调用工具 '', ((row at: ''tool'' ifAbsent: [ '''' ]) ifNil: [ '''' ]) ].
   [ ''commandExecution'' ] -> [ ''正在运行命令'' ].
   [ ''fileChange'' ] -> [ ''正在更新文件'' ].
   [ ''webSearch'' ] -> [ ''正在检索资料'' ].
   [ ''contextCompaction'' ] -> [ ''正在整理上下文'' ] }
   otherwise: [ nil ].
- summary ifNotNil: [ self updateRunningWebOverview: call summary: summary on: db ]'.
+ ^ summary ifNotNil: [ summary trimRight truncateTo: 160 ]'.
+registry compile: 'updateWebOverviewFor: row call: call on: db
+ (self webOverviewSummaryFor: row) ifNotNil: [ :brief | self updateRunningWebOverview: call summary: brief on: db ]'.
 registry compile: 'upgradeActivityTracking
  self database: [ :db |
   db transaction: [ self upgrade: db create: false ].

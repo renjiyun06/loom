@@ -14,9 +14,16 @@ test('overview uses authenticated snapshots and sends session changes in increas
   const overviewDatabase = path.join(folder, 'sessions.sqlite');
   const db = new DatabaseSync(overviewDatabase);
   db.exec('PRAGMA journal_mode=WAL; CREATE TABLE loom_web_overview(seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL UNIQUE, state TEXT NOT NULL, summary TEXT);');
-  const write = db.prepare('INSERT OR REPLACE INTO loom_web_overview(session_id, state, summary) VALUES (?, ?, ?)');
-  write.run('main', 'running', '准备回复');
-  write.run('cedar', 'unbound', null);
+  db.exec('CREATE TABLE loom_web_recent(session_id TEXT, seq INTEGER, summary TEXT, PRIMARY KEY(session_id,seq)) WITHOUT ROWID');
+  const setState = db.prepare('INSERT OR REPLACE INTO loom_web_overview(session_id, state, summary) VALUES (?, ?, ?)');
+  const append = db.prepare('INSERT INTO loom_web_recent VALUES(?,?,?)');
+  const prune = db.prepare('DELETE FROM loom_web_recent WHERE session_id=? AND seq NOT IN (SELECT seq FROM loom_web_recent WHERE session_id=? ORDER BY seq DESC LIMIT 3)');
+  function write(id, state, summary) {
+    const {lastInsertRowid} = setState.run(id, state, summary);
+    if (summary) {append.run(id, lastInsertRowid, summary); prune.run(id, id);}
+  }
+  write('main', 'running', '准备回复');
+  write('cedar', 'unbound', null);
 
   const origin = 'https://127.0.0.1:8443';
   const publicOrigin = 'https://public.example.test';
@@ -89,23 +96,24 @@ test('overview uses authenticated snapshots and sends session changes in increas
 
   const [fromLan, fromPublic] = await Promise.all([stream(origin, {Cookie}), stream(publicOrigin, {Authorization})]);
   const snapshot = {type: 'snapshot', seq: 2, data: {sessions: [
-    {id: 'main', state: 'running', activity: {seq: 1, text: '准备回复'}},
-    {id: 'cedar', state: 'unbound', activity: null},
+    {id: 'main', state: 'running', activity: {seq: 1, text: '准备回复'}, recent: [{seq: 1, text: '准备回复'}]},
+    {id: 'cedar', state: 'unbound', activity: null, recent: []},
   ]}};
   assert.deepEqual(await fromLan(), snapshot);
   assert.deepEqual(await fromPublic(), snapshot);
 
   db.exec('BEGIN');
-  write.run('main', 'running', '处理中');
-  write.run('main', 'idle', '处理完成');
-  write.run('cedar', 'running', '准备回复');
+  write('main', 'running', '处理中');
+  write('main', 'idle', '处理完成');
+  write('cedar', 'running', '准备回复');
   db.exec('COMMIT');
 
   for (const next of [fromLan, fromPublic]) {
     assert.deepEqual(await next(), {type: 'session', seq: 4,
-      data: {id: 'main', state: 'idle', activity: {seq: 4, text: '处理完成'}}});
+      data: {id: 'main', state: 'idle', activity: {seq: 4, text: '处理完成'},
+        recent: [{seq: 1, text: '准备回复'}, {seq: 3, text: '处理中'}, {seq: 4, text: '处理完成'}]}});
     assert.deepEqual(await next(), {type: 'session', seq: 5,
-      data: {id: 'cedar', state: 'running', activity: {seq: 5, text: '准备回复'}}});
+      data: {id: 'cedar', state: 'running', activity: {seq: 5, text: '准备回复'}, recent: [{seq: 5, text: '准备回复'}]}});
   }
 
   const connectedLater = await stream(origin, {Cookie});
@@ -114,9 +122,10 @@ test('overview uses authenticated snapshots and sends session changes in increas
   assert.equal(logout.statusCode, 200);
   logout.resume();
   assert.equal(await fromPublic(), undefined);
-  write.run('cedar', 'idle', '处理完成');
+  write('cedar', 'idle', '处理完成');
   for (const next of [fromLan, connectedLater]) {
     assert.deepEqual(await next(), {type: 'session', seq: 6,
-      data: {id: 'cedar', state: 'idle', activity: {seq: 6, text: '处理完成'}}});
+      data: {id: 'cedar', state: 'idle', activity: {seq: 6, text: '处理完成'},
+        recent: [{seq: 5, text: '准备回复'}, {seq: 6, text: '处理完成'}]}});
   }
 });

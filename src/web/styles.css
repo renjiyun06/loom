@@ -1136,6 +1136,8 @@ input:focus, textarea:focus { outline: none; }
   }
   .phone-activity-drawer[data-dragging="true"] .phone-activity-toggle { cursor: grabbing; }
   .phone-activity-toggle:focus-visible { outline-offset: -2px; }
+  .phone-activity-drawer:has(.chat-activity-panel:not([hidden])) .chat-activity-summary { display: none; }
+  .phone-activity-toggle .queue-chevron { margin-inline-start: auto; }
   .phone-activity-toggle[aria-expanded="true"] .queue-chevron { transform: rotate(180deg); }
   .phone-activity-toggle .chat-summary-row { padding-block: 0; }
   .phone-activity-content {

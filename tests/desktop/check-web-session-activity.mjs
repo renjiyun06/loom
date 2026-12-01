@@ -1442,6 +1442,8 @@ try {
         content.inert !== open && (open ? content.clientHeight > 48 : content.clientHeight === 0) &&
         !content.getAnimations().some(animation => animation.playState === 'running');
     }, {}, open);
+    assert.equal(await shell.$eval('#phoneActivitySummary', summary => summary.checkVisibility()), !open,
+      'The latest activity should appear in the grip only while collapsed');
   }
   const touch = (type, x, y) => ax.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
@@ -1451,6 +1453,7 @@ try {
       const box = id => document.getElementById(id).getBoundingClientRect();
       const grip = box('phoneActivityToggle'), content = box('phoneActivityContent'), input = box('messageInput');
       return {x: grip.left + grip.width / 2, y: grip.top + grip.height / 2, top: grip.top, height: content.height,
+        summaryVisible: document.getElementById('phoneActivitySummary').checkVisibility(),
         join: content.top - grip.bottom, bottom: content.bottom, inputTop: input.top, headerBottom: box('phoneChatHeader').bottom,
         inputReachable: document.elementFromPoint(input.left + input.width / 2, input.top + input.height / 2)?.id === 'messageInput',
         modal: !!document.querySelector(':modal')};
@@ -1471,6 +1474,7 @@ try {
         'The grip and drawer height should track the finger before release: ' + JSON.stringify({open, delta, start, during}));
       assert.ok(Math.abs(during.join) <= 2 && Math.abs(during.bottom - start.bottom) <= 2 &&
         Math.abs(start.inputTop - during.inputTop) <= 2, 'The drawer must stay anchored just above the composer');
+      if (during.height > 3) assert.equal(during.summaryVisible, false, 'The grip should stay quiet while dragging the panel');
     }
     await touch('touchEnd');
     await waitForPhoneDrawer(open);
@@ -1514,13 +1518,25 @@ try {
     const live = item(80, {title: 'runtime_eval', status: 'running'});
     await advanceRunning(summary, live);
     const preview = await assertActivityView(summary, running);
+    if (width === 390) {
+      await shell.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
+      await assertSpinnerGeometry(shell, summary);
+      await shell.emulateMediaFeatures([]);
+    }
     await dragPhoneDrawer(true);
     await shell.waitForSelector(panel, {visible: true});
+    assert.equal(await shell.$eval('::-p-aria(收起活动记录[role="button"])', node => node.id), 'phoneActivityToggle');
+    assert.ok(await shell.$eval('#phoneActivityToggle', grip => {
+      const walker = document.createTreeWalker(grip, NodeFilter.SHOW_TEXT);
+      for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+        if (text.textContent.trim() && !text.parentElement.closest('.sr-only') && text.parentElement.checkVisibility()) return false;
+      }
+      return grip.querySelector('.queue-chevron').checkVisibility();
+    }), 'The expanded grip should display the collapse control without an extra title');
     assert.deepEqual(await assertActivityView(rowView(80), running), preview);
     await advanceRunning(rowView(80), {...live, revision: 81, title: '正在核对'});
     if (width === 390) {
       await shell.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
-      await assertSpinnerGeometry(shell, summary);
       await assertSpinnerGeometry(shell, rowView(80));
       await shell.emulateMediaFeatures([]);
       await shell.tap('#messageInput');
@@ -1541,18 +1557,28 @@ try {
     await assertActivityView(rowView(80), {...finished, duration: '1.25 秒'});
     const turn = {turnId: 'phone-real-turn', turnStatus: 'running'};
     await push(item(82, {...turn, kind: 'request', text: '核对录音'}),
-      item(83, {...turn, kind: 'message', phase: 'commentary', text: '正在核对音频。'}),
-      item(84, {...turn, kind: 'tool', title: 'audio_probe'}));
+      item(83, {...turn, kind: 'message', phase: 'commentary', text: '正在核对音频。'}));
     const group = panel + ' .chat-turn[data-turn-id="phone-real-turn"]';
     await shell.waitForSelector(group + ' [data-side="incoming"]:not([hidden])');
     assert.equal(await shell.$eval(group + ' [data-phase="commentary"]', node => node.textContent.trim()), '正在核对音频。');
-    await shell.waitForSelector(panel + ' .chat-turn-live:not([hidden]) .chat-summary-title');
-    await push(item(85, {...turn, kind: 'message', phase: 'final_answer', text: '**录音已核对**', title: '完成核对', turnStatus: 'completed'}));
+    const liveTitle = panel + ' .chat-turn-live .chat-summary-title';
+    for (const [seq, title] of [[84, 'audio_probe'], [85, 'audio_decode']]) {
+      await push(item(seq, {...turn, kind: 'tool', title, status: 'running'}));
+      await shell.waitForFunction((sel, title) => document.querySelector(sel)?.textContent === title, {}, liveTitle, title);
+      const locations = await shell.$$eval('#phoneActivityDrawer .chat-summary-title', (nodes, title) => nodes
+        .filter(node => node.textContent === title && node.checkVisibility()).map(node => !!node.closest('.chat-turn-live')), title);
+      assert.deepEqual(locations, [true], 'A live activity should appear once, in the drawer footer: ' + title);
+    }
+    await push(item(86, {...turn, kind: 'message', phase: 'final_answer', text: '**录音已核对**', title: '完成核对', turnStatus: 'completed'}));
     await shell.waitForSelector(group + ' [data-phase="final_answer"] strong');
     assert.equal(await shell.$eval(group + ' [data-phase="final_answer"] strong', node => node.textContent), '录音已核对');
     await dragPhoneDrawer(false);
     await shell.waitForFunction(sel => document.querySelector(sel)?.textContent === '完成核对', {}, newest);
     await assertPhoneActivityCollapsed(shell);
+    const grip = await shell.$('#phoneActivityToggle');
+    const {nodes} = await ax.send('Accessibility.getPartialAXTree', {backendNodeId: await grip.backendNodeId(), fetchRelatives: false});
+    assert.match(nodes[0].name.value, /^展开活动记录.*完成核对/);
+    await grip.dispose();
     if (width === 390) await shell.focus('#messageInput');
     await shell.tap('#phoneActivityToggle');
     await waitForPhoneDrawer(true);

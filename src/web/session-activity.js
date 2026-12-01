@@ -847,6 +847,8 @@ globalThis.LoomSessionActivity = (() => {
       drawer.style.setProperty("--phone-activity-height", height + "px");
       content.inert = !height;
       toggle.setAttribute("aria-expanded", String(height > 0));
+      if (height > 0) toggle.setAttribute("aria-label", "收起活动记录");
+      else toggle.removeAttribute("aria-label");
       if (panel.parentElement === content && height && panel.hidden) setPanelOpen(true);
     }
 

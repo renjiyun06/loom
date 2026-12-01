@@ -109,7 +109,7 @@ const activityClient = {
   onUnauthorized: () => leaveChat(signInExpired),
 };
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
-const phoneActivityToggle = $("phoneActivityToggle");
+const phoneActivityDrawer = $("phoneActivityDrawer");
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
   api, onUnauthorized: activityClient.onUnauthorized,
   openSummaries: (signal, cursor) => fetchApi("chat-activity/events", {signal,
@@ -118,9 +118,9 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
   toggle: $("chatActivityToggle"),
   label: $("chatActivitySummary"),
   body: $("chatActivityPanel"),
-  phone: phoneActivityToggle && {
-    toggle: phoneActivityToggle, label: $("phoneActivitySummary"),
-    dialog: $("phoneActivityDialog"), close: $("phoneActivityClose"), content: $("phoneActivityContent"),
+  phone: phoneActivityDrawer && {
+    drawer: phoneActivityDrawer, toggle: $("phoneActivityToggle"), label: $("phoneActivitySummary"),
+    content: $("phoneActivityContent"), messages: messageScroll,
   },
 });
 const callQueue = $("callQueue") && window.LoomCallQueue?.create({
@@ -224,8 +224,8 @@ function syncWorkspacePage() {
   const showRail = authenticated && !activity && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
   if (chatRail) chatRail.hidden = !showRail;
   const showPhoneActivity = authenticated && !activity && phoneNavigation.matches &&
-    Boolean(phoneActivityToggle && chatActivity?.setPhoneMode);
-  if (phoneActivityToggle) phoneActivityToggle.hidden = !showPhoneActivity;
+    Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
+  if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
   const currentLink = $(activity ? "navActivity" : "navChat");
   currentLink.setAttribute("aria-current", "page");
@@ -238,7 +238,7 @@ function syncWorkspacePage() {
   } else if (activity && !document.hidden) sessionActivity.show();
   else sessionActivity?.hide();
   if ((showRail || showPhoneActivity) && !document.hidden) chatActivity?.show();
-  else chatActivity?.hide({keepDialog: showPhoneActivity});
+  else chatActivity?.hide({keepDrawer: showPhoneActivity});
   if (showRail && !document.hidden) callQueue?.show();
   else callQueue?.hide();
   if (changed && !activity && authenticated) {

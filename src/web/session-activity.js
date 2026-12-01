@@ -350,7 +350,7 @@ globalThis.LoomSessionActivity = (() => {
     }
     toggle.addEventListener("click", () => setOpen(body.hidden));
     function keydown(event) {
-      if (event.key !== "Escape" || body.hidden || body.closest("dialog[open]")) return;
+      if (event.key !== "Escape" || body.hidden || !toggle.getClientRects().length) return;
       event.preventDefault();
       setOpen(false);
       toggle.focus();
@@ -816,6 +816,108 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
+  function bindPhoneDrawer({drawer, toggle, content, messages}, panel, setPanelOpen) {
+    let expanded = false, height = 0, maximum = 0, drag, skipClick = false;
+
+    function paint(value) {
+      height = Math.max(0, Math.min(maximum, value));
+      drawer.style.setProperty("--phone-activity-height", height + "px");
+      content.inert = !height;
+      toggle.setAttribute("aria-expanded", String(height > 0));
+      if (panel.parentElement === content && height && panel.hidden) setPanelOpen(true);
+    }
+
+    function measure() {
+      if (drawer.hidden || panel.parentElement !== content) return;
+      const contentHeight = content.getBoundingClientRect().height;
+      // The two rows share a fixed amount of space, regardless of the grip's
+      // current position. Leave messages visible even with the keyboard open.
+      const room = messages.getBoundingClientRect().height + contentHeight;
+      const viewport = window.visualViewport;
+      const visibleHeight = viewport && Math.abs(viewport.scale - 1) < .01 ? viewport.height : window.innerHeight;
+      const limit = Math.floor(Math.min(room * .66, visibleHeight * .55));
+      if (maximum !== limit) {
+        maximum = limit;
+        drawer.style.setProperty("--phone-activity-max-height", maximum + "px");
+        paint(drag ? height : expanded ? maximum : 0);
+      }
+      // Keep the rows painted as the drawer slides shut. The observer also
+      // handles an immediate close when the user prefers reduced motion.
+      if (!height && contentHeight < 1 && !panel.hidden) setPanelOpen(false);
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(messages);
+    observer.observe(content);
+    window.visualViewport?.addEventListener("resize", measure);
+
+    function settle(open) {
+      expanded = open;
+      paint(open ? maximum : 0);
+    }
+    function endDrag() {
+      if (!drag) return;
+      const {id, moved} = drag;
+      drag = undefined;
+      if (moved) skipClick = true;
+      delete drawer.dataset.dragging;
+      if (toggle.hasPointerCapture(id)) toggle.releasePointerCapture(id);
+    }
+    toggle.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button !== 0 || drawer.hidden) return;
+      // A tap can otherwise transfer focus after touchend and dismiss the
+      // keyboard while the drawer is settling above the draft.
+      if (document.activeElement?.matches("textarea")) event.preventDefault();
+      measure();
+      skipClick = false;
+      drag = {id: event.pointerId, y: event.clientY, start: content.getBoundingClientRect().height, moved: false};
+      toggle.setPointerCapture(event.pointerId);
+    });
+    function move(event) {
+      if (drag?.id !== event.pointerId) return;
+      const delta = drag.y - event.clientY;
+      if (!drag.moved && Math.abs(delta) < 5) return;
+      drag.moved = true;
+      drawer.dataset.dragging = "true";
+      paint(drag.start + delta);
+    }
+    toggle.addEventListener("pointermove", move);
+    toggle.addEventListener("pointerup", event => {
+      if (drag?.id !== event.pointerId) return;
+      move(event);
+      const delta = drag.y - event.clientY;
+      const threshold = Math.min(maximum * .35, 56);
+      const open = drag.moved && Math.abs(delta) >= threshold ? delta > 0 : expanded;
+      endDrag();
+      settle(open);
+    });
+    function cancel(event) {
+      if (drag?.id !== event.pointerId) return;
+      endDrag();
+      settle(expanded);
+    }
+    toggle.addEventListener("pointercancel", cancel);
+    toggle.addEventListener("lostpointercapture", cancel);
+    toggle.addEventListener("click", event => {
+      if (drawer.hidden) return;
+      if (skipClick && event.detail) {skipClick = false; return;}
+      measure();
+      settle(!expanded);
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !height || drawer.hidden ||
+          document.querySelector("dialog:modal")) return;
+      event.preventDefault();
+      endDrag();
+      settle(false);
+      toggle.focus({preventScroll: true});
+    });
+
+    return {
+      get open() {return height > 0;},
+      collapse() {endDrag(); settle(false);},
+    };
+  }
+
   function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body, phone}) {
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     const rail = body.parentElement;
@@ -861,49 +963,23 @@ globalThis.LoomSessionActivity = (() => {
       transcript.disclosure(open);
     }
 
-    function closePhone(restoreFocus = false) {
-      if (!phone?.dialog.open) return;
-      phone.dialog.close();
-      phone.toggle.setAttribute("aria-expanded", "false");
-      if (phoneMode) setPanelOpen(false);
-      if (restoreFocus && phone.toggle.getClientRects().length) phone.toggle.focus({preventScroll: true});
-    }
-
-    if (phone) {
-      phone.toggle.addEventListener("click", () => {
-        if (!phoneMode || phone.toggle.hidden || phone.dialog.open) return;
-        phone.dialog.showModal();
-        phone.toggle.setAttribute("aria-expanded", "true");
-        setPanelOpen(true);
-        phone.close.focus({preventScroll: true});
-      });
-      phone.close.addEventListener("click", () => closePhone(true));
-      phone.dialog.addEventListener("cancel", event => {
-        event.preventDefault();
-        closePhone(true);
-      });
-      phone.dialog.addEventListener("close", () => {
-        if (!phoneMode || phone.dialog.open) return;
-        phone.toggle.setAttribute("aria-expanded", "false");
-        if (!body.hidden) setPanelOpen(false);
-        if (!document.hidden && phone.toggle.getClientRects().length && document.activeElement === document.body) {
-          phone.toggle.focus({preventScroll: true});
-        }
-      });
-    }
+    const drawer = phone && bindPhoneDrawer(phone, body, setPanelOpen);
+    const viewport = body.querySelector(".activity-transcript");
+    let phoneTop = 0, phoneAtEnd = true;
+    viewport.addEventListener("scroll", () => {
+      if (phoneMode && !body.hidden && viewport.clientHeight) {
+        phoneTop = viewport.scrollTop;
+        phoneAtEnd = viewport.scrollHeight - viewport.clientHeight - phoneTop < 40;
+      }
+    });
 
     function setPhoneMode(enabled) {
       if (!phone || phoneMode === enabled) return;
       const target = enabled ? phone.toggle : toggle;
-      const focus = enabled ? toggle === document.activeElement || body.contains(document.activeElement) :
-        phone.dialog.open || phone.toggle === document.activeElement;
-      const stayingOpen = !enabled && phone.dialog.open && desktopExpanded;
-      const viewport = stayingOpen && body.querySelector(".activity-transcript");
-      const previousTop = viewport && viewport.scrollTop;
-      const atEnd = viewport && viewport.scrollHeight - viewport.clientHeight - previousTop < 40;
-      if (enabled) desktopExpanded = !body.hidden;
+      const focus = body.contains(document.activeElement) || document.activeElement === (enabled ? toggle : phone.toggle);
+      const stayingOpen = !enabled && drawer.open && desktopExpanded;
+      if (enabled) {desktopExpanded = !body.hidden; phoneAtEnd = true;}
       phoneMode = enabled;
-      if (!enabled) closePhone();
       // Move the already-live transcript and its newest row. History, details,
       // pending requests and the stream cursor all belong to this one instance.
       const destination = enabled ? phone.label : label;
@@ -911,19 +987,21 @@ globalThis.LoomSessionActivity = (() => {
       if (current) destination.replaceChildren(current);
       if (enabled) phone.content.append(body);
       else rail.insertBefore(body, afterPanel);
-      if (stayingOpen) viewport.scrollTop = atEnd ? viewport.scrollHeight : previousTop;
+      drawer.collapse();
+      // On a wide breakpoint the phone drawer is already display:none.
+      if (stayingOpen) viewport.scrollTop = phoneAtEnd ? viewport.scrollHeight : phoneTop;
       else setPanelOpen(!enabled && desktopExpanded);
       if (focus && target.getClientRects().length) target.focus({preventScroll: true});
     }
 
     return {
       setPhoneMode, show: transcript.show,
-      hide({keepDialog = false} = {}) {
-        if (!keepDialog) closePhone();
+      hide({keepDrawer = false} = {}) {
+        if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();
       },
       reset() {
-        closePhone();
+        if (phoneMode) drawer.collapse();
         desktopExpanded = true;
         body.hidden = phoneMode;
         transcript.reset();

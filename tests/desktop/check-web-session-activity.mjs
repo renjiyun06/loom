@@ -296,7 +296,7 @@ async function assertPhoneMessageMetadata(page) {
 }
 
 async function assertPhoneActivityCollapsed(page) {
-  const visible = await page.$$eval('#navActivity, #activityPage, #chatActivityRail, #chatActivityToggle, #chatActivityPanel, #chatActivitySummary, #callQueue, #queueToggle, #queuePanel, #queueHeadlines, #queueCount, #chatRailSeparator',
+  const visible = await page.$$eval('#navActivity, #activityPage, #chatActivityRail, #chatActivityToggle, #chatActivitySummary, #callQueue, #queueToggle, #queuePanel, #queueHeadlines, #queueCount, #chatRailSeparator',
     nodes => nodes.filter(node => node.checkVisibility()).map(node => node.id));
   assert.deepEqual(visible, [], 'The desktop rail, expanded history and queue should be absent on the phone');
   assert.doesNotMatch(await page.$eval('#composer', node => node.innerText), /调用队列|活动记录/);
@@ -305,11 +305,14 @@ async function assertPhoneActivityCollapsed(page) {
     const box = toggle.getBoundingClientRect();
     const input = document.querySelector('#messageInput').getBoundingClientRect();
     const title = toggle.querySelector('.chat-summary-title');
-    return {collapsed: toggle.getAttribute('aria-expanded') === 'false', dialogClosed: !document.querySelector('#phoneActivityDialog').open,
-      beforeComposer: toggle.nextElementSibling?.id === 'composer', height: box.height, gap: input.top - box.bottom,
+    const content = toggle.nextElementSibling;
+    return {collapsed: toggle.getAttribute('aria-expanded') === 'false' && content?.inert && content.getBoundingClientRect().height <= 1,
+      drawer: toggle.parentElement.id === 'phoneActivityDrawer' && toggle.parentElement.nextElementSibling?.id === 'composer' &&
+        toggle.getAttribute('aria-controls') === content?.id && content.getAttribute('role') === 'region',
+      height: box.height, gap: input.top - box.bottom,
       visible: box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1 && title?.checkVisibility()};
   });
-  assert.ok(chip.visible && chip.collapsed && chip.dialogClosed && chip.beforeComposer && chip.height > 0 && chip.height <= 48 &&
+  assert.ok(chip.visible && chip.collapsed && chip.drawer && chip.height > 0 && chip.height <= 48 &&
     chip.gap >= -1 && chip.gap <= 24, 'Latest activity should occupy a single row just above the input: ' + JSON.stringify(chip));
 }
 
@@ -1334,14 +1337,13 @@ try {
   assert.ok(await shell.$eval('#phoneChatHeader .composer-session', group => group === window.testToolbar));
   assert.equal(await shell.$eval('#messageInput', node => node.value), '普通草稿');
   await shell.click('#phoneActivityToggle');
-  await shell.waitForSelector('#phoneActivityDialog:modal #chatActivityPanel', {visible: true});
+  await waitForPhoneDrawer(true);
   assert.ok(await shell.$eval('#phoneActivityContent #chatActivityPanel', panel => panel === window.testActivityPanel));
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
     shell.setViewport({width: 1280, height: 760})]);
   await shell.waitForSelector('#composer .composer-session');
   assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size]), [desktopStreams, 1], 'Resizing must preserve the activity feed');
   assert.ok(await shell.$eval('#chatActivityRail #chatActivityPanel', panel => panel === window.testActivityPanel));
-  assert.ok(await shell.$eval('#phoneActivityDialog', dialog => !dialog.open));
   assert.equal(await shell.$eval('#phoneActivityToggle', toggle => toggle.checkVisibility()), false);
   await assertCompactRail(shell);
   assert.ok(await shell.$eval('#composer .composer-session', group => group === window.testToolbar));
@@ -1381,10 +1383,66 @@ try {
     await shell.goto(url);
     await shell.waitForFunction(() => activityFeed.clients.size === 1 && !!document.querySelector('#phoneActivitySummary .chat-summary-title'));
   }
+  async function waitForPhoneDrawer(open) {
+    await shell.waitForFunction(open => {
+      const content = document.querySelector('#phoneActivityContent');
+      return document.querySelector('#phoneActivityToggle').getAttribute('aria-expanded') === String(open) &&
+        content.inert !== open && (open ? content.clientHeight > 48 : content.clientHeight === 0) &&
+        !content.getAnimations().some(animation => animation.playState === 'running');
+    }, {}, open);
+  }
+  const touch = (type, x, y) => ax.send('Input.dispatchTouchEvent', {
+    type, touchPoints: type === 'touchEnd' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
+  });
+  async function drawerPosition() {
+    return shell.evaluate(() => {
+      const box = id => document.getElementById(id).getBoundingClientRect();
+      const grip = box('phoneActivityToggle'), content = box('phoneActivityContent'), input = box('messageInput');
+      return {x: grip.left + grip.width / 2, y: grip.top + grip.height / 2, top: grip.top, height: content.height,
+        join: content.top - grip.bottom, bottom: content.bottom, inputTop: input.top, headerBottom: box('phoneChatHeader').bottom,
+        inputReachable: document.elementFromPoint(input.left + input.width / 2, input.top + input.height / 2)?.id === 'messageInput',
+        modal: !!document.querySelector(':modal')};
+    });
+  }
+  async function dragPhoneDrawer(open) {
+    const start = await drawerPosition();
+    const sign = open ? -1 : 1;
+    const distance = open ? (start.top - start.headerBottom) * .35 : start.height - 2;
+    await touch('touchStart', start.x, start.y);
+    for (const delta of [24, Math.round(distance)]) {
+      await touch('touchMove', start.x, start.y + sign * delta);
+      // Chromium may coalesce the touch event until the next rendered frame.
+      await shell.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const during = await drawerPosition();
+      assert.ok(Math.abs(during.top - start.top - sign * delta) <= 3 &&
+        Math.abs(during.height - start.height + sign * delta) <= 3,
+        'The grip and drawer height should track the finger before release: ' + JSON.stringify({open, delta, start, during}));
+      assert.ok(Math.abs(during.join) <= 2 && Math.abs(during.bottom - start.bottom) <= 2 &&
+        Math.abs(start.inputTop - during.inputTop) <= 2, 'The drawer must stay anchored just above the composer');
+    }
+    await touch('touchEnd');
+    await waitForPhoneDrawer(open);
+    const end = await drawerPosition();
+    assert.ok(end.inputReachable && !end.modal && Math.abs(end.bottom - start.bottom) <= 2 &&
+      end.top >= end.headerBottom - 1, 'Opening or closing should leave the input and chat header reachable: ' + JSON.stringify(end));
+  }
+  async function scrollPhoneDrawer() {
+    const start = await shell.$eval(transcript, pane => {
+      pane.scrollTop = Math.floor((pane.scrollHeight - pane.clientHeight) / 2);
+      const box = pane.getBoundingClientRect();
+      return {top: pane.scrollTop, x: box.left + box.width / 2, y: box.top + box.height / 2};
+    });
+    const before = await drawerPosition();
+    await touch('touchStart', start.x, start.y);
+    for (const delta of [12, 28, 48]) await touch('touchMove', start.x, start.y - delta);
+    await touch('touchEnd');
+    await shell.waitForFunction((sel, prior) => document.querySelector(sel).scrollTop > prior + 8, {}, transcript, start.top);
+    assert.equal((await drawerPosition()).height, before.height, 'Swiping on the activity list should only scroll its contents');
+  }
   async function assertPhoneHistory(width) {
-    const dialog = '#phoneActivityDialog';
-    const newest = '#phoneActivitySummary .chat-summary-title';
-    if (width === 390) await shell.type('#messageInput', '未发送的草稿');
+    const panel = '#phoneActivityContent #chatActivityPanel';
+    const newest = '#phoneActivitySummary .chat-activity-current .chat-summary-title';
+    if (width === 390) await shell.type('#messageInput', '未发送');
     await push({...longTool, seq: 79, revision: 79});
     await shell.waitForFunction((sel, text) => document.querySelector(sel)?.textContent === text, {}, newest, longTool.title);
     if (width === 320) assert.ok(await shell.$eval(newest, node => node.scrollWidth > node.clientWidth &&
@@ -1392,16 +1450,23 @@ try {
     const live = item(80, {title: 'runtime_eval', status: 'running'});
     await push(live);
     await shell.waitForFunction(sel => document.querySelector(sel)?.textContent === 'runtime_eval', {}, newest);
-    const summary = '#phoneActivitySummary .chat-summary-row';
+    const summary = '#phoneActivitySummary .chat-activity-current .chat-summary-row';
     const preview = await assertActivityView(summary, running);
-    await shell.tap('#phoneActivityToggle');
-    await shell.waitForSelector(dialog + ':modal #phoneActivityContent #chatActivityPanel', {visible: true});
+    await dragPhoneDrawer(true);
+    await shell.waitForSelector(panel, {visible: true});
     assert.deepEqual(await assertActivityView(rowView(80), running), preview);
+    if (width === 390) {
+      await shell.tap('#messageInput');
+      await shell.keyboard.type('的草稿');
+      assert.ok(await shell.$eval('#messageInput', node => node === document.activeElement));
+      await waitForPhoneDrawer(true);
+    }
     assert.equal(await shell.$eval('#queueToggle', node => node.checkVisibility()), false);
     await shell.waitForSelector(row(20));
+    await scrollPhoneDrawer();
     if (width === 320) {
       expectedReads.push('/api/chat-activity?before=20');
-      await shell.click(dialog + ' .activity-more');
+      await shell.click(panel + ' .activity-more');
       await shell.waitForSelector(row(1));
       assert.deepEqual(await chatSequences(), [...range(1, 44), 79, 80]);
     }
@@ -1411,21 +1476,29 @@ try {
     await push(item(82, {...turn, kind: 'request', text: '核对录音'}),
       item(83, {...turn, kind: 'message', phase: 'commentary', text: '正在核对音频。'}),
       item(84, {...turn, kind: 'tool', title: 'audio_probe'}));
-    const group = dialog + ' .chat-turn[data-turn-id="phone-real-turn"]';
+    const group = panel + ' .chat-turn[data-turn-id="phone-real-turn"]';
     await shell.waitForSelector(group + ' [data-side="incoming"]:not([hidden])');
     assert.equal(await shell.$eval(group + ' [data-phase="commentary"]', node => node.textContent.trim()), '正在核对音频。');
-    await shell.waitForSelector(dialog + ' .chat-turn-live:not([hidden]) .chat-summary-title');
+    await shell.waitForSelector(panel + ' .chat-turn-live:not([hidden]) .chat-summary-title');
     await push(item(85, {...turn, kind: 'message', phase: 'final_answer', text: '**录音已核对**', title: '完成核对', turnStatus: 'completed'}));
     await shell.waitForSelector(group + ' [data-phase="final_answer"] strong');
     assert.equal(await shell.$eval(group + ' [data-phase="final_answer"] strong', node => node.textContent), '录音已核对');
-    await shell.tap('#phoneActivityClose');
-    await shell.waitForSelector(dialog, {hidden: true});
+    await dragPhoneDrawer(false);
     await shell.waitForFunction(sel => document.querySelector(sel)?.textContent === '完成核对', {}, newest);
     await assertPhoneActivityCollapsed(shell);
+    if (width === 390) await shell.focus('#messageInput');
     await shell.tap('#phoneActivityToggle');
+    await waitForPhoneDrawer(true);
+    if (width === 390) assert.ok(await shell.$eval('#messageInput', input => input === document.activeElement),
+      'Touching the activity grip while composing should keep the draft focused');
     await shell.waitForSelector(group + ' [data-phase="final_answer"] strong', {visible: true});
+    await shell.tap('#phoneActivityToggle');
+    await waitForPhoneDrawer(false);
+    await shell.focus('#phoneActivityToggle');
+    await shell.keyboard.press('Enter');
+    await waitForPhoneDrawer(true);
     await shell.keyboard.press('Escape');
-    await shell.waitForSelector(dialog, {hidden: true});
+    await waitForPhoneDrawer(false);
     assert.ok(await shell.$eval('#phoneActivityToggle', toggle => toggle === document.activeElement));
     if (width === 390) assert.equal(await shell.$eval('#messageInput', node => node.value), '未发送的草稿');
   }
@@ -1446,6 +1519,11 @@ try {
     await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
     await assertPhoneActivityCollapsed(shell);
     if (width === 320 || width === 390) await assertPhoneHistory(width);
+    if (width === 932) {
+      await dragPhoneDrawer(true);
+      await assertPhoneMessagesReachable(shell);
+      await dragPhoneDrawer(false);
+    }
     await assertPhoneStatusLayout(shell);
     await assertVoiceClock(shell, recorded, '0:00 / 1:02:03');
     if (width === 320) {

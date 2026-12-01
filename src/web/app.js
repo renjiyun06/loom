@@ -170,8 +170,6 @@ function bindChatRailSeparator(separator) {
     const activityHeight = activity.getBoundingClientRect().height;
     const total = activityHeight + queuePanel.getBoundingClientRect().height;
     if (!total) return;
-    event.preventDefault();
-    separator.focus({preventScroll: true});
     separator.setPointerCapture(event.pointerId);
     drag = {id: event.pointerId, y: event.clientY, share: activityHeight / total * 100, total};
   });

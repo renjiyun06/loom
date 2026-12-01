@@ -683,10 +683,24 @@ try {
   const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
   let usage = {contextPercent: 37, weeklyPercent: 18};
   const activityRequests = [];
+  const expectedReads = [];
+  const initialRead = '/api/chat-activity?limit=25';
+  const range = (first, last) => Array.from({length: last - first + 1}, (_, i) => first + i);
+  const chatSequences = () => shell.$$eval('#chatActivityPanel li[data-seq]', nodes => nodes.map(node => Number(node.dataset.seq)));
+  let storedLatest = 44;
+  let delayedHistory;
+  function pauseHistory(path) {
+    const arrival = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const timeout = setTimeout(() => arrival.reject(new Error('Expected a history request at ' + path)), 10000);
+    delayedHistory = {path, wait: release.promise, arrived() {clearTimeout(timeout); arrival.resolve();}};
+    return {requested: arrival.promise,
+      resume() {delayedHistory = undefined; release.resolve();}};
+  }
   const item = (seq, values = {}) => ({seq, revision: seq, kind: 'tool', title: 'exec_command', status: 'completed',
     at: '2026-12-01T10:30:00Z', durationMs: 123, ...values});
   const longTool = item(78, {title: 'mcp__project_materials__search_registered_document_sessions_and_list_recent_activity', durationMs: 1200});
-  const liveItems = Array.from({length: 54}, (_, i) => item(i + 20));
+  const liveItems = range(45, 73).map(seq => item(seq));
   liveItems.push(item(74, {status: 'interrupted'}), item(75, {durationMs: undefined}),
     item(76, {durationMs: 0}), item(77, {durationMs: 62000}), longTool,
     item(79, {title: 'web_search', status: 'running', durationMs: undefined}),
@@ -702,8 +716,8 @@ try {
   const blankQueue = {current: null, waiting: []};
   let queue = {current: a, waiting: [b], next: input, suspended: input, pendingInputs: [input]};
   let queueReads = 0;
-  shell.on('request', request => {
-    const pathname = new URL(request.url()).pathname;
+  shell.on('request', async request => {
+    const {pathname, search, searchParams} = new URL(request.url());
     const asset = assets.get(pathname);
     if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});
     if (pathname === '/api/call-queue') {
@@ -711,12 +725,18 @@ try {
       return request.respond(queue ? {contentType: 'application/json', body: JSON.stringify(queue)} : {status: 503});
     }
     if (pathname === '/api/chat-activity' || pathname === '/api/activity' || pathname === '/api/activity/detail') {
-      const before = new URL(request.url()).searchParams.get('before');
-      activityRequests.push({pathname, before});
+      activityRequests.push(pathname + search);
+      if (!signedIn) return request.respond({status: 401});
       if (pathname !== '/api/chat-activity') return request.respond({status: 403});
-      const end = Number(before ?? 83) - 1;
-      const start = Math.max(1, end - 9);
-      const items = Array.from({length: end - start + 1}, (_, i) => item(start + i));
+      const before = searchParams.get('before');
+      const end = before === null ? storedLatest : Number(before) - 1;
+      const size = Number(searchParams.get('limit') ?? 40);
+      const start = Math.max(1, end - size + 1);
+      const items = range(start, end).map(seq => item(seq));
+      if (delayedHistory?.path === pathname + search) {
+        delayedHistory.arrived();
+        await delayedHistory.wait;
+      }
       return request.respond({contentType: 'application/json', body: JSON.stringify({items, nextBefore: start > 1 ? start : null})});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
@@ -735,7 +755,16 @@ try {
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
   const origin = 'https://loom.fixture.test/';
-  await shell.goto(origin);
+  async function expectInitialPage(navigate) {
+    expectedReads.push(initialRead);
+    await navigate();
+    await shell.waitForSelector('#chatActivityPanel li[data-seq="' + storedLatest + '"]');
+    assert.deepEqual(await chatSequences(), range(storedLatest - 24, storedLatest));
+    assert.ok(await shell.$eval('#chatActivityPanel .activity-transcript', scroll =>
+      scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 2), 'The initial page should reveal the latest stored activity');
+    assert.deepEqual(activityRequests, expectedReads, 'Each authenticated page load should fetch just the latest 25 activities');
+  }
+  await expectInitialPage(() => shell.goto(origin));
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
   await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
   assert.ok(await shell.$('::-p-aria(主会话[role="link"])'));
@@ -897,14 +926,13 @@ try {
   assert.equal(await splitValue(), 60, 'A fresh browser starts with the default split');
   await shell.click('#queueToggle');
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
-  assert.equal(await shell.$(chatPanel + ' [data-seq]'), null, 'A new live stream may start empty');
-  assert.deepEqual(activityRequests, [], 'Opening an empty panel must not automatically request past events');
+  assert.deepEqual(await chatSequences(), range(20, 44), 'Stored activity should already be visible without any live frame');
   await shell.click('#chatActivityToggle');
   await push(...liveItems);
   const runningPreview = await assertActivityPreview(running);
   assert.ok(await shell.$eval(chatPreview + ' .chat-summary-status', node => node.getAnimations({subtree: true})
     .some(animation => animation.effect.getTiming().iterations === Infinity)), 'Running activity should show an animated spinner');
-  assert.deepEqual(activityRequests, [], 'Collapsed chat activity should not load any history');
+  assert.deepEqual(activityRequests, expectedReads, 'Collapsing the activity rail must not repeat the initial page');
   const chatGeometry = () => shell.evaluate(() => {
     const rect = id => document.getElementById(id).getBoundingClientRect().toJSON();
     return [rect('messageScroll'), rect('composer'), document.getElementById('messageScroll').scrollTop];
@@ -978,14 +1006,14 @@ try {
   await push(item(85, {revision: 87, title: 'runtime_eval', durationMs: 1200}));
   await shell.waitForSelector(row(85));
   const latest = await assertActivityView(rowView(85), finished);
-  assert.deepEqual(activityRequests, [], 'Receiving, opening, clicking rows and reconnecting must not request history or details');
+  assert.deepEqual(activityRequests, expectedReads, 'Receiving, opening, clicking rows and reconnecting must not request extra history or details');
+  assert.equal(await shell.$(row(84)), null, 'Reconnect must not silently backfill the offline gap');
   await shell.click(chatPanel + ' .activity-more');
-  await shell.waitForSelector(row(19));
-  await shell.click(chatPanel + ' .activity-more');
-  await shell.waitForSelector(row(9));
-  const allSeq = await shell.$$eval(chatPanel + ' [data-seq]', nodes => nodes.map(node => Number(node.dataset.seq)));
-  assert.deepEqual(allSeq, [...new Set(allSeq)].sort((a, b) => a - b));
-  assert.deepEqual(activityRequests, [{pathname: '/api/chat-activity', before: '20'}, {pathname: '/api/chat-activity', before: '10'}]);
+  await shell.waitForSelector(row(1));
+  assert.deepEqual(await chatSequences(), [...range(1, 83), 85]);
+  await shell.waitForSelector(chatPanel + ' .activity-more', {hidden: true});
+  expectedReads.push('/api/chat-activity?before=20');
+  assert.deepEqual(activityRequests, expectedReads);
   await assertActivityScrollContained(shell);
   await shell.click('#chatActivityToggle');
   assert.deepEqual(await assertActivityPreview(finished), latest, 'Loading earlier pages should preserve the collapsed latest activity');
@@ -1140,11 +1168,30 @@ try {
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
   await assertComposerLayout(shell);
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
-    shell.reload()]);
+    expectInitialPage(() => shell.reload())]);
   await assertBothExpanded();
   assert.equal(await splitValue(), dragged, 'Reloading the desktop should restore the dragged split');
   assert.equal(await shell.$eval('#queuePanel', panel => panel.innerText.trim()), '');
   assert.deepEqual(await panelSizes(), splitSizes, 'The empty queue should get the same height after reload');
+  const reloadedDivider = await shell.$(separator);
+  const dividerBox = await reloadedDivider.boundingBox();
+  const dividerX = dividerBox.x + dividerBox.width / 2, dividerY = dividerBox.y + dividerBox.height / 2;
+  await shell.mouse.move(dividerX, dividerY);
+  await shell.mouse.down();
+  await shell.mouse.move(dividerX, dividerY + (splitSizes[0] + splitSizes[1]) * .05, {steps: 4});
+  await shell.mouse.up();
+  assert.equal(await splitValue(), dragged + 5);
+  assert.equal(await reloadedDivider.evaluate(node => getComputedStyle(node).outlineStyle), 'none',
+    'The first mouse drag after reload should not leave a keyboard focus ring');
+  await shell.keyboard.press('Tab');
+  await shell.keyboard.down('Shift');
+  await shell.keyboard.press('Tab');
+  await shell.keyboard.up('Shift');
+  assert.ok(await reloadedDivider.evaluate(node => node.matches(':focus-visible') && getComputedStyle(node).outlineStyle !== 'none'),
+    'Tab navigation should visibly focus the divider');
+  await shell.keyboard.press('ArrowUp');
+  assert.equal(await splitValue(), dragged);
+  await reloadedDivider.dispose();
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
@@ -1156,7 +1203,7 @@ try {
     usage = {contextPercent, weeklyPercent};
     if (width === 390) model.label = 'Fixture Model / Long Display Name';
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
-    await shell.goto(origin + '?width=' + width + '#activity');
+    await expectInitialPage(() => shell.goto(origin + '?width=' + width + '#activity'));
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(() => activityFeed.clients.size === 1);
@@ -1229,7 +1276,7 @@ try {
       await shell.click('#chatActivityToggle');
       assert.deepEqual(await assertActivityView(rowView(82), phoneFailure), failurePreview);
       await shell.click('#chatActivityToggle');
-      await shell.reload();
+      await expectInitialPage(() => shell.reload());
       await assertBothExpanded();
       assert.equal(await splitValue(), phoneShare, 'Reloading the phone should restore its touch adjustment');
       await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
@@ -1254,19 +1301,61 @@ try {
       assert.match(sentMessage, /从手机发送/);
     }
   }
+  // Hold the stored snapshot while newer revisions arrive over the independent stream.
+  storedLatest = 150;
+  const initial = pauseHistory(initialRead);
+  expectedReads.push(initialRead);
   await shell.goto(origin);
-  await shell.waitForFunction(() => activityFeed.clients.size === 1);
+  await Promise.all([initial.requested, shell.waitForFunction(() => activityFeed.clients.size === 1)]);
   await assertBothExpanded();
-  assert.equal(await shell.$(chatPanel + ' [data-seq]'), null);
-  assert.equal(activityRequests.length, 2, 'Navigation and fresh connections must not issue new history reads');
-  await shell.click(chatPanel + ' .activity-more');
-  await shell.waitForSelector(row(82));
-  assert.deepEqual(activityRequests.slice(2), [{pathname: '/api/chat-activity', before: null}],
-    'In an empty panel the first manual page should start from the latest stored summaries');
+  await shell.click('#chatActivityToggle');
+  await shell.click('#chatActivityToggle');
+  assert.equal(await shell.$eval(chatPanel + ' .activity-more', button => button.disabled), true,
+    'Opening the panel while the initial request is pending must not issue an overlapping page request');
+  const revised = {title: '实时工具', state: 'failed', statusLabel: '失败', duration: ''};
+  await push(item(150, {revision: 200, title: revised.title, status: 'failed'}), ...range(151, 185).map(seq => item(seq)));
+  await shell.waitForSelector(row(185));
+  assert.deepEqual(await chatSequences(), range(150, 185));
+  await assertActivityView(rowView(150), revised);
+  const rowTop = seq => shell.$eval(row(seq), node => node.getBoundingClientRect().top);
+  async function readRow(seq) {
+    const position = await shell.$eval(row(seq), node => {
+      const scroll = node.closest('.activity-transcript'), viewport = scroll.getBoundingClientRect();
+      scroll.scrollTop += node.getBoundingClientRect().top - viewport.top - 3;
+      const bounds = node.getBoundingClientRect();
+      return {top: bounds.top, visible: Math.min(bounds.bottom, viewport.bottom) - Math.max(bounds.top, viewport.top)};
+    });
+    assert.ok(position.visible >= 8, 'The reading anchor must actually be visible');
+    return position.top;
+  }
+  const readingLive = await readRow(158);
+  initial.resume();
+  await shell.waitForSelector(row(126));
+  assert.deepEqual(await chatSequences(), range(126, 185), 'The snapshot and overlapping live events should form one chronological list');
+  await assertActivityView(rowView(150), revised);
+  assert.ok(Math.abs(await rowTop(158) - readingLive) <= 2, 'A late initial page should preserve the live row being read');
+  assert.deepEqual(activityRequests, expectedReads);
+
+  for (const before of [126, 86]) {
+    await shell.$eval(transcript, node => {node.scrollTop = 0;});
+    const path = '/api/chat-activity?before=' + before;
+    const older = pauseHistory(path);
+    await shell.click(chatPanel + ' .activity-more');
+    await older.requested;
+    const readingOldest = await readRow(before);
+    older.resume();
+    await shell.waitForSelector(row(before - 40));
+    expectedReads.push(path);
+    assert.deepEqual(activityRequests, expectedReads, 'Manual paging should continue before the previous oldest row at the default page size');
+    assert.deepEqual(await chatSequences(), range(before - 40, 185));
+    const afterPage = await rowTop(before);
+    assert.ok(Math.abs(afterPage - readingOldest) <= 2, `Loading before ${before} moved the oldest row from ${readingOldest} to ${afterPage}`);
+  }
   await assertActivityPreviewRevisions(shell);
   signedIn = false;
   await shell.goto(origin);
   await shell.waitForSelector('#loginForm', {visible: true});
+  assert.deepEqual(activityRequests, expectedReads, 'A signed-out page must not request chat activity history');
   assert.equal(await shell.$eval('#chatActivityRail', node => node.getClientRects().length), 0);
   assert.equal(await shell.evaluate(() => activityFeed.opens), 0);
   assert.ok(queueReads >= 6);

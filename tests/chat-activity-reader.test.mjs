@@ -69,6 +69,14 @@ test('history pages are bounded, chronological and do not overlap', t => {
   assert.equal(older.items.length, 40);
   assert.equal(oldest.nextBefore, null);
   assert.deepEqual([...oldest.items,...older.items,...latest.items].map(row => row.seq), Array.from({length: 100}, (_, i) => i + 1));
+  const initial = reader.page(null, 25);
+  assert.equal(initial.items.length, 25);
+  assert.equal(initial.nextBefore, 76);
+  const previous = reader.page(initial.nextBefore);
+  assert.equal(previous.items.length, 40);
+  assert.equal(previous.items.at(-1).seq, 75);
+  assert.equal(reader.page(26, 25).nextBefore, null);
+  for (const size of [0, -1, 41, 1.5]) assert.throws(() => reader.page(null, size), RangeError);
 });
 
 test('incremental cursor uses revision plus stable sequence, including in-place completions', t => {

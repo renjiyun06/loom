@@ -20,6 +20,7 @@ const statuses = new Map([
 ]);
 const mainKey = "(SELECT client_key FROM loom_sessions WHERE id='main')";
 const toolName = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+export const maxChatActivityPageSize = 40;
 const visible = `a.visible=1 AND json_extract(a.data, '$.type') IN (${[...types.keys()].map(t => "'" + t + "'").join(',')})`;
 // Extract only these metadata fields in SQLite. Text, arguments, command lines,
 // outputs, results and execution summaries never leave the database reader.
@@ -70,8 +71,8 @@ export function createChatActivityReader(db) {
       AND ${visible}
     ORDER BY a.change_revision, a.seq LIMIT ?`);
   return {
-    page(before = null) {
-      const limit = 40;
+    page(before = null, limit = maxChatActivityPageSize) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > maxChatActivityPageSize) throw new RangeError('Invalid Codex activity page size');
       const rows = before === null ? latest.all(limit + 1) : earlier.all(before, limit + 1);
       const items = rows.slice(0, limit).reverse().map(publicItem);
       return {items, nextBefore: rows.length > limit ? items[0].seq : null};

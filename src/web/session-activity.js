@@ -692,6 +692,7 @@ globalThis.LoomSessionActivity = (() => {
 
   function createChat({api, openSummaries, onUnauthorized, toggle, label, body}) {
     let visible = false, ready = false, connection = "", pageRequest, nextBefore;
+    let needsRecentPage = true;
     const rows = new Map();
     const transcript = element("div", "activity-transcript");
     transcript.setAttribute("role", "region");
@@ -770,9 +771,9 @@ globalThis.LoomSessionActivity = (() => {
       return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
     }
 
-    function merge(items, earlierPage) {
+    function merge(items, earlierPage, recent = false) {
       const history = earlierPage !== undefined;
-      const following = !history && (body.hidden || (live.hidden && nearEnd()));
+      const following = (!history || recent) && (body.hidden || (live.hidden && nearEnd()));
       const top = transcript.getBoundingClientRect().top;
       const anchor = !body.hidden && !following &&
         [...timeline.children].find(node => node.getBoundingClientRect().bottom > top);
@@ -809,29 +810,35 @@ globalThis.LoomSessionActivity = (() => {
       more.disabled = false;
     }
 
-    async function loadEarlier() {
-      if (!visible || body.hidden || pageRequest || nextBefore === null) return;
+    async function loadPage() {
+      const recent = needsRecentPage;
+      if (!visible || pageRequest || (!recent && (body.hidden || nextBefore === null))) return;
       const cursor = nextBefore ?? timeline.firstElementChild?.dataset.seq;
-      const path = cursor === undefined ? "chat-activity" : "chat-activity?before=" + encodeURIComponent(cursor);
+      const params = new URLSearchParams();
+      if (recent) params.set("limit", "25");
+      else if (cursor !== undefined) params.set("before", cursor);
+      const path = params.size ? "chat-activity?" + params : "chat-activity";
       const request = new AbortController();
       pageRequest = request;
       more.disabled = true;
+      if (recent && !rows.size) notice(message, "正在读取最近的活动…");
       const timeout = setTimeout(() => request.abort(), 15000);
       try {
         const page = await api(path, {signal: request.signal});
         if (pageRequest !== request) return;
-        merge(page.items, page.nextBefore);
+        merge(page.items, page.nextBefore, recent);
+        if (recent) needsRecentPage = false;
       } catch (error) {
         if (pageRequest !== request) return;
         if (error.status === 401) {onUnauthorized(); return;}
-        notice(message, "暂时无法读取更早的活动，请重试。");
+        notice(message, recent ? "暂时无法读取最近的活动，请重试。" : "暂时无法读取更早的活动，请重试。");
       } finally {
         clearTimeout(timeout);
         if (pageRequest === request) {pageRequest = undefined; more.disabled = false;}
       }
     }
 
-    more.addEventListener("click", loadEarlier);
+    more.addEventListener("click", loadPage);
     live.addEventListener("click", () => {
       live.hidden = true;
       transcript.scrollTop = transcript.scrollHeight;
@@ -846,12 +853,12 @@ globalThis.LoomSessionActivity = (() => {
         connection = value;
         summary();
       },
-      onFrame(type, payload) {
+      onFrame(type, payload, reconnecting) {
         ready = true;
         connection = "";
         if (type === "activity") merge([payload]);
         else {
-          if (!rows.size) {
+          if (!rows.size && !needsRecentPage && reconnecting) {
             // A reconnected empty view may now have older events on the server.
             nextBefore = undefined;
             more.hidden = false;
@@ -864,7 +871,7 @@ globalThis.LoomSessionActivity = (() => {
 
     function collapse() {
       body.hidden = true;
-      cancelPage();
+      if (!needsRecentPage) cancelPage();
       live.hidden = true;
       summary();
     }
@@ -888,6 +895,7 @@ globalThis.LoomSessionActivity = (() => {
       visible = true;
       summary();
       feed.start();
+      if (needsRecentPage) loadPage();
     }
     function hide() {
       visible = false;
@@ -896,6 +904,7 @@ globalThis.LoomSessionActivity = (() => {
     }
     function reset() {
       hide();
+      needsRecentPage = true;
       ready = false;
       nextBefore = undefined;
       rows.clear();

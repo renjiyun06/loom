@@ -119,9 +119,11 @@ test('overview uses authenticated snapshots and sends session changes in increas
         rejected.resume();
       }
     }
-    const badCursor = await request(publicOrigin, chatToken, url + '?before=0');
-    assert.equal(badCursor.statusCode, 400);
-    badCursor.resume();
+    for (const query of ['before=0', 'limit=0', 'limit=41', 'limit=1.5', 'limit=2x', 'limit=']) {
+      const rejected = await request(publicOrigin, chatToken, url + '?' + query);
+      assert.equal(rejected.statusCode, 400);
+      rejected.resume();
+    }
     db.exec(`CREATE TABLE loom_activities(seq INTEGER PRIMARY KEY, visible INTEGER, data TEXT, change_revision INTEGER);
       CREATE INDEX loom_activity_revision ON loom_activities(change_revision);
       CREATE TABLE loom_web_activity_owner(client_key TEXT, seq INTEGER, PRIMARY KEY(client_key,seq)) WITHOUT ROWID;`);
@@ -164,6 +166,13 @@ test('overview uses authenticated snapshots and sends session changes in increas
     assert.ok(Buffer.byteLength(body) < 1000);
     assert.deepEqual(JSON.parse(body).items.map(row => row.seq), [1, 2]);
     assert.ok(!body.includes('PRIVATE-BODY'));
+    const limited = await request(publicOrigin, chatToken, url + '?before=4&limit=1');
+    let limitedBody = '';
+    for await (const chunk of limited) limitedBody += chunk;
+    assert.equal(limited.statusCode, 200);
+    const page = JSON.parse(limitedBody);
+    assert.deepEqual(page.items.map(row => row.seq), [2]);
+    assert.equal(page.nextBefore, 2);
     const logout = await request(publicOrigin, {...chatToken, Origin: publicOrigin}, '/api/logout', 'POST');
     logout.resume();
     assert.equal(await first(), undefined);

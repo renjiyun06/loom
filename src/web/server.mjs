@@ -11,6 +11,7 @@ import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
 import {createOverviewStream} from './overview-stream.mjs';
 import {createChatActivityStream} from './chat-activity-stream.mjs';
+import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 
@@ -479,11 +480,16 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
     } else if (method === 'GET' && url.pathname === '/api/chat-activity') {
       const before = url.searchParams.get('before');
+      const rawLimit = url.searchParams.get('limit');
+      const limit = rawLimit === null ? maxChatActivityPageSize : Number(rawLimit);
       if (before !== null && (!/^[1-9][0-9]*$/.test(before) || !Number.isSafeInteger(Number(before)))) {
         throw new WebError(400, '活动位置无效。');
       }
+      if (rawLimit !== null && (!/^[1-9][0-9]*$/.test(rawLimit) || limit > maxChatActivityPageSize)) {
+        throw new WebError(400, '活动条数无效。');
+      }
       let page;
-      try { page = chatActivity.read(reader => reader.page(before === null ? null : Number(before))); }
+      try { page = chatActivity.read(reader => reader.page(before === null ? null : Number(before), limit)); }
       catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
       respond(response, 200, page);
     } else if (method === 'GET' && (url.pathname === '/api/activity' || url.pathname === '/api/activity/detail')) {

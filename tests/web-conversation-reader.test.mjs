@@ -30,9 +30,9 @@ async function fixture(t, pageSize = 30) {
   });
 
   const writeJson = (file, data) => fs.writeFile(file, JSON.stringify(data));
-  const setupRuntime = (sessionControl, session, currentId, status = 'ready') => Promise.all([
+  const setupRuntime = (sessionControl, session, currentId, status = 'ready', suspendedMessageId) => Promise.all([
     writeJson(path.join(runtimeDirectory, 'runtime-status.json'), {status, sessionControl}),
-    writeJson(path.join(runtimeDirectory, 'web-conversation-state.json'), {session, currentId}),
+    writeJson(path.join(runtimeDirectory, 'web-conversation-state.json'), {session, currentId, suspendedMessageId}),
   ]);
   const submit = (id, sequence, data = {}, audioId = null) => writer.prepare('INSERT INTO messages VALUES (?, ?, ?, ?)')
     .run(id, sequence, audioId, JSON.stringify({id, sequence, ...data}));
@@ -148,6 +148,29 @@ test('out-of-page active and completed rows keep their corrections without chang
   assert.equal(next.olderLatestReplyMessages[1].pending, undefined);
   assert.deepEqual(next.olderLatestReplyMessages[0].corrections, ['first correction', 'second correction']);
   assert.equal(next.nextBefore, 3);
+});
+
+test('a taken priority message suspends and then restores its original message across pages', async t => {
+  const {reader, setupRuntime, submit, reply} = await fixture(t, 1);
+  submit('parent', 1);
+  submit('priority', 2, {priority: true});
+  submit('ordinary', 3);
+  await setupRuntime('s', 's', 'priority', 'ready', 'parent');
+  const taken = await reader.state();
+  assert.equal(taken.suspendedMessageId, 'parent');
+  assert.equal(taken.activeMessageId, 'priority');
+  assert.deepEqual(taken.messages.map(row => [row.id, row.queued]), [['ordinary-user', true]]);
+  const status = row => [row.id, row.waitingToResume, row.processing, row.queued];
+  assert.deepEqual(taken.olderSuspendedMessages.map(status), [['parent-user', true, undefined, undefined]]);
+  assert.deepEqual(taken.olderActiveMessages.map(status), [['priority-user', undefined, true, undefined]]);
+  assert.deepEqual((await reader.history(2)).messages.map(status), taken.olderSuspendedMessages.map(status));
+  reply('priority', {text: 'its own priority answer'});
+  const resumed = await reader.state();
+  assert.equal(resumed.suspendedMessageId, undefined);
+  assert.equal(resumed.activeMessageId, 'parent');
+  assert.equal(resumed.olderActiveMessages[0].processing, true);
+  assert.equal(resumed.olderLatestReplyMessages[1].text, 'its own priority answer');
+  assert.equal((await reader.history(2)).messages[0].processing, true);
 });
 
 test('audio projection keeps correction visibility, actionability and playback path rules', async t => {

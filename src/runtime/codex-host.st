@@ -63,6 +63,8 @@ host compile: 'isToolProcess
 host compile: 'registry ^ registry'.
 host compile: 'steerConversation: conversation message: id client: key text: text
  ^ transport steerConversation: conversation message: id client: key text: text'.
+host compile: 'steerPriority: childId for: conversation message: parentId client: key
+ ^ transport steerPriority: childId for: conversation message: parentId client: key'.
 host compile: 'settingsForClient: key
  | thread |
  thread := registry database: [ :db |

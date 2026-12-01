@@ -42,6 +42,31 @@ async function gt(source, label, timeout = 20000) {
   return result.value;
 }
 
+// A recovered parent may be on a different Codex thread from the one which
+// published this child's transcript before the original turn was interrupted.
+async function verifySavedPriorityVoice(parentId) {
+  const id = await gt(`| job id |
+    job := LoomGtVoice makeJob: 'saved priority transcript' original: 'original.webm'.
+    job at: 'state' put: 'completed'; at: 'transcript' put: 'uncorrected fixture speech'.
+    LoomGtVoice save: job.
+    id := LoomConversation submitAudio: (job at: 'id') text: ''.
+    LoomConversation recordSpeechCorrection: (Dictionary new at: 'ok' put: true;
+      at: 'text' put: 'previously corrected speech'; at: 'threadId' put: 'retired-fixture-thread'; yourself) for: id.
+    id`, 'seed-priority-correction-from-earlier-thread');
+  assert.deepEqual(await gt(`LMWebConversation prioritizeMessage: '${id}'`, 'promote-previously-corrected-voice'), {ok: true});
+  const reply = await until('saved transcript answered on the parent thread', () => gt(`
+    (LoomConversation records detect: [ :record | (record at: 'id') = '${id}' ])
+      at: 'reply' ifAbsent: [ nil ]`, 'answer-for-saved-priority-correction'));
+  assert.equal(reply.ok, true, reply.text);
+  assert.equal(reply.text, 'previously corrected speech reply');
+  assert.equal(reply.invocation.parentMessageId, parentId);
+  assert.notEqual(reply.invocation.threadId, 'retired-fixture-thread');
+  const receipt = await gt(`LoomConversation speechCorrectionAt: '${id}'`, 'original-priority-transcript-receipt');
+  assert.equal(receipt.threadId, 'retired-fixture-thread');
+  assert.equal(receipt.text, 'previously corrected speech');
+  return id;
+}
+
 async function waitForApplication(name, phase) {
   const deadline = Date.now() + 30000;
   while (Date.now() < deadline) {
@@ -858,7 +883,8 @@ try {
       assert.deepEqual(user.attachments, [{id: attachmentId, name: voiceAttachment}]);
       return [user.audio.state, user.text, assistant?.text ?? null, Boolean(user.processing)];
     };
-    assert.equal(await gt('LoomConversation nextInput isNil', 'pending-audio-waits-for-transcription'), true);
+    const unexpectedInput = await gt('LoomConversation nextInput', 'pending-audio-waits-for-transcription');
+    assert.equal(unexpectedInput, null, 'Unexpected ready message while the recording awaits transcription: ' + JSON.stringify(unexpectedInput));
     const voiceUi = () => gt(`| messages user assistant |
       messages := LoomTestEchoView collectUpdate at: 'messages'.
       user := messages detect: [ :row | (row at: 'id') = '${messageId}-user' ].
@@ -907,8 +933,11 @@ try {
       if (Date.now() >= voiceDeadline) throw Error('The restored conversation did not correct and answer the recording');
       await sleep(200);
     }
+    const callsBeforePriority = await mainObjectCalls();
     const activeId = await gt("LoomConversation submit: 'chat correction fixture'", 'start-chat-correction-fixture');
     await until('chat ready to be steered', () => fs.existsSync(path.join(fixture, 'workspace', 'fixture-chat-correction-ready')));
+    assert.deepEqual(await gt(`LoomConversation correctMessage: '${activeId}' text: 'First amendment'`,
+      'first-chat-amendment'), {ok: true});
     const queuedId = await gt("LoomConversation submit: 'ordinary queued message'", 'queue-ordinary-chat-message');
     const priorityOne = await gt("LoomConversation submit: 'first priority message'", 'queue-chat-message');
     const priorityTwo = await gt("LoomConversation submit: 'second priority message'", 'queue-next-chat-message');
@@ -918,23 +947,80 @@ try {
     assert.equal((await gt(`LoomConversation prioritizeMessage: '${activeId}'`, 'reject-active-promotion')).ok, false);
     assert.equal((await gt(`LoomConversation correctMessage: '${queuedId}' text: 'wrong target'`,
       'reject-amendment-to-queued-message')).ok, false);
-    assert.deepEqual(await gt(`LoomConversation correctMessage: '${activeId}' text: 'First amendment'`,
-      'first-chat-amendment'), {ok: true});
+    fs.writeFileSync(path.join(fixture, 'priority-claim-release'), '');
+    assert.equal(await until('priority subrequest opens', () => read(path.join(fixture, 'priority-child-active.json'))),
+      priorityOne);
+    const priorityState = await gt('LMWebConversation stateWithLimit: 100', 'priority-foreground-state');
+    assert.equal(priorityState.activeMessageId, priorityOne);
+    assert.equal(priorityState.suspendedMessageId, activeId);
+    const rowFor = id => priorityState.messages.find(row => row.id === id + '-user');
+    assert.equal(rowFor(activeId).waitingToResume, true);
+    assert.equal(rowFor(priorityOne).processing, true);
+    assert.ok(!rowFor(priorityOne).queued && !rowFor(activeId).queued && rowFor(queuedId).queued);
+    assert.equal((await gt(`LoomConversation prioritizeMessage: '${priorityOne}'`,
+      'reject-foreground-priority')).ok, false);
+    assert.equal((await gt(`LoomConversation correctMessage: '${priorityOne}' text: 'wrong child amendment'`,
+      'reject-amendment-to-independent-child')).ok, false);
+    fs.writeFileSync(path.join(fixture, 'priority-child-release'), '');
+    await until('two independent replies during the original turn', async () =>
+      (await webMessagePair(priorityTwo, 'second-priority-reply')).assistant);
+    assert.equal((await webMessagePair(priorityOne, 'first-priority-reply')).assistant.text, 'first priority message reply');
+    await until('original message resumes', async () => (await webMessagePair(activeId, 'original-chat-resumed')).user.processing);
+    assert.equal((await webMessagePair(queuedId, 'ordinary-still-queued')).assistant, undefined);
+    assert.equal(await mainObjectCalls(), callsBeforePriority + 1);
+
+    const [priorityAudio, priorityVoice] = await gt(`| manager job message record |
+      manager := LoomGtVoice.
+      (manager instVarNamed: #poller) terminate.
+      [ message := LMWebConversation submitAudioFile: (ExperimentRoot / 'browser-recording.webm') fullName
+          text: '' files: #().
+        record := LoomConversation records detect: [ :item | (item at: 'id') = message ].
+        job := manager job: (record at: 'audioId').
+        job at: 'state' put: 'processing'; at: 'nextPoll' put: 9999999999999.
+        manager save: job ] ensure: [ manager start ].
+      { job at: 'id'. message }`, 'queue-untranscribed-priority-voice');
+    assert.deepEqual(await gt(`LMWebConversation prioritizeMessage: '${priorityVoice}'`,
+      'promote-untranscribed-voice'), {ok: true});
+    const waitingVoice = await webMessagePair(priorityVoice, 'priority-voice-awaits-transcript');
+    assert.ok(waitingVoice.user.queued && waitingVoice.user.priority && !waitingVoice.user.processing);
+    await gt(`| manager job | manager := LoomGtVoice. job := manager job: '${priorityAudio}'.
+      job at: 'state' put: 'completed'; at: 'transcript' put: 'priority voice'.
+      manager save: job; wakeConversation. true`, 'finish-priority-voice-transcription');
+    await until('priority voice correction published in original turn', () =>
+      read(path.join(fixture, 'state/conversation/corrections', priorityVoice + '.json')));
+    const correctedVoice = await webMessagePair(priorityVoice, 'priority-voice-before-reply');
+    assert.deepEqual([correctedVoice.user.processing, correctedVoice.user.text, correctedVoice.assistant],
+      [true, 'priority voice corrected', undefined]);
+    fs.writeFileSync(path.join(fixture, 'priority-voice-release'), '');
+    await until('independent voice reply', async () => (await webMessagePair(priorityVoice, 'priority-voice-reply')).assistant);
+    await until('original resumes after priority voice', async () => {
+      const original = await webMessagePair(activeId, 'original-chat-after-voice');
+      assert.equal(original.assistant, undefined);
+      return original.user.processing;
+    });
+    const savedPriorityVoice = await verifySavedPriorityVoice(activeId);
+    assert.equal(await mainObjectCalls(), callsBeforePriority + 1);
     assert.deepEqual(await gt(`LoomConversation correctMessage: '${activeId}' text: 'Second amendment'`,
       'second-chat-amendment-during-return'), {ok: true});
     const repliesInPublicationOrder = await until('chat fixture replies', async () => {
       const rows = await gt(`LoomConversationStore database: [ :db |
        (db execute: 'SELECT json_array(json(m.data),json(r.data)) FROM replies r
-         JOIN messages m ON m.id=r.id WHERE m.id IN (?, ?, ?, ?) ORDER BY r.rowid'
-        values: #('${activeId}' '${queuedId}' '${priorityOne}' '${priorityTwo}'))
+         JOIN messages m ON m.id=r.id WHERE m.id IN (?, ?, ?, ?, ?, ?) ORDER BY r.rowid'
+        values: #('${activeId}' '${queuedId}' '${priorityOne}' '${priorityTwo}' '${priorityVoice}' '${savedPriorityVoice}'))
         collect: [ :row | STONJSON fromString: row ] ]`, 'chat-replies-in-publication-order');
-      return rows.length === 4 && rows;
+      return rows.length === 6 && rows;
     }, 120000);
     assert.deepEqual(repliesInPublicationOrder.map(([message, reply]) => [message.id, reply.text]), [
-      [activeId, 'First amendment, Second amendment'], [priorityOne, 'first priority message reply'],
-      [priorityTwo, 'second priority message reply'], [queuedId, 'ordinary queued message reply'],
+      [priorityOne, 'first priority message reply'], [priorityTwo, 'second priority message reply'],
+      [priorityVoice, 'priority voice corrected reply'], [savedPriorityVoice, 'previously corrected speech reply'],
+      [activeId, 'First amendment, Second amendment'],
+      [queuedId, 'ordinary queued message reply'],
     ]);
-    assert.deepEqual(repliesInPublicationOrder[0][0].corrections, ['First amendment', 'Second amendment']);
+    for (const [message] of repliesInPublicationOrder) {
+      assert.deepEqual(message.corrections ?? [], message.id === activeId ? ['First amendment', 'Second amendment'] : []);
+    }
+    assert.equal(await mainObjectCalls(), callsBeforePriority + 2);
+    assert.equal((await gt(`LoomConversation prioritizeMessage: '${priorityOne}'`, 'reject-completed-child')).ok, false);
     assert.equal((await gt(`LoomConversation prioritizeMessage: '${queuedId}'`, 'reject-completed-promotion')).ok, false);
     assert.equal((await gt(`LoomConversation correctMessage: '${activeId}' text: 'too late'`,
       'reject-amendment-to-finished-message')).ok, false);

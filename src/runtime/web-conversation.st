@@ -87,30 +87,35 @@ web class compile: 'recordsWithLimit: limit before: before
    LEFT JOIN replies r ON r.id=m.id ORDER BY m.sequence'' values: parameters)
    collect: [ :row | STONJSON fromString: row ] ]'.
 web class compile: 'stateWithLimit: limit
- | conversation page |
- page := self pageWithLimit: limit before: nil.
+ | conversation ids page |
  conversation := self conversation.
+ ids := conversation displayMessageIds.
+ page := self pageWithLimit: limit before: nil displayIds: ids.
  ^ page at: ''activities'' put: (Array new: 0);
   at: ''busy'' put: (conversation isProcessing or: [ conversation nextInput notNil ]);
-  at: ''activeMessageId'' put: conversation currentMessageId;
+  at: ''activeMessageId'' put: ids first; at: ''suspendedMessageId'' put: ids second;
   at: ''latestReplyId'' put: self latestReplyId; yourself'.
 web class compile: 'latestReplyId
  ^ self store database: [ :db |
   (db execute: ''SELECT id FROM replies ORDER BY rowid DESC LIMIT 1'')
    ifEmpty: [ nil ] ifNotEmpty: [ :rows | rows first ] ]'.
 web class compile: 'pageWithLimit: limit before: before
+ ^ self pageWithLimit: limit before: before displayIds: self conversation displayMessageIds'.
+web class compile: 'pageWithLimit: limit before: before displayIds: ids
  | rows count nextBefore |
  count := limit isInteger ifTrue: [ (limit max: 1) min: 200 ] ifFalse: [ 50 ].
  rows := self recordsWithLimit: count + 1 before: before.
  rows size > count ifTrue: [
   rows := rows allButFirst.
   nextBefore := rows first at: ''sequence'' ].
- ^ Dictionary new at: ''messages'' put: (self messagesFromRecords: rows);
+ ^ Dictionary new at: ''messages'' put: (self messagesFromRecords: rows displayIds: ids);
   at: ''nextBefore'' put: nextBefore; yourself'.
 web class compile: 'messagesFromRecords: rows
- | conversation current jobs messages |
+ ^ self messagesFromRecords: rows displayIds: self conversation displayMessageIds'.
+web class compile: 'messagesFromRecords: rows displayIds: ids
+ | conversation current suspended jobs messages |
  conversation := self conversation.
- current := conversation currentMessageId.
+ current := ids first. suspended := ids second.
  messages := OrderedCollection new.
  rows do: [ :row | | message id sequence user reply audioId attachments corrections canQueue |
   message := row at: ''message''.
@@ -127,6 +132,7 @@ web class compile: 'messagesFromRecords: rows
    at: ''corrections'' put: (corrections isArray ifTrue: [ corrections select: #isString ] ifFalse: [ #() ]);
    yourself.
   (reply isNil and: [ current = id ]) ifTrue: [ user at: ''processing'' put: true ].
+  (reply isNil and: [ suspended = id ]) ifTrue: [ user at: ''waitingToResume'' put: true ].
   canQueue := true.
   audioId := message at: ''audioId'' ifAbsent: [ nil ].
   audioId ifNotNil: [ | job audio |
@@ -135,7 +141,7 @@ web class compile: 'messagesFromRecords: rows
    audio := self addAudio: job id: audioId
     correction: (conversation speechCorrectionAt: id) awaitingReply: reply isNil to: user.
    canQueue := (audio at: ''state'') ~= ''correctionFailed'' and: [ LMVoice canQueueJob: job ] ].
-  (reply isNil and: [ current ~= id and: [ canQueue ] ]) ifTrue: [
+  (reply isNil and: [ current ~= id and: [ suspended ~= id and: [ canQueue ] ] ]) ifTrue: [
    user at: ''queued'' put: true.
    (message at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ user at: ''priority'' put: true ] ].
   messages add: user.

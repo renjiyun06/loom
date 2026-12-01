@@ -8,6 +8,7 @@ public static class FakeCodexAppServer {
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static string threadId, turnId, lateFailureTurn;
     static bool waitForHandoffRelease;
+    static bool drainingPriority, priorityWakePending;
     static volatile bool waitForSilenceRelease;
     static int serial, toolSerial;
     static readonly Dictionary<string,Tuple<string,string>> toolOwners =
@@ -177,13 +178,56 @@ selector = #closeBrowserUsedFor: ifTrue: [
         release.IsBackground=true;
         release.Start();
     }
-    static void CompleteTool(Dictionary<string,object> result) {
+    // The test driver releases these gates after inspecting both sides of the
+    // handoff. The fake model answers B as a real subrequest of A's open turn.
+    static readonly string PriorityGate = @"[ :name | | file deadline |
+      file := ExperimentRoot / name. deadline := DateAndTime now + 45 seconds.
+      [ file exists or: [ DateAndTime now >= deadline ] ] whileFalse: [ (Delay forMilliseconds: 50) wait ].
+      file exists ifFalse: [ self error: 'priority gate timed out: ', name ] ]";
+    static void ClaimPriority() {
+        Tool("priority-take-"+(++toolSerial), PriorityGate + @" value: 'priority-claim-release'.
+          LoomConversation takePriorityFor: (loomMessage arguments first at: 'id')");
+    }
+    static void AnswerPriority(string requestId) {
+        Tool("priority-answer-"+(++toolSerial), @"| request input prompt receipt |
+          request := loomRun request: '" + requestId + @"'.
+          input := request message arguments first.
+          prompt := input at: 'text'.
+          (request message arguments second messageId = (input at: 'id'))
+            ifFalse: [ self error: 'wrong independent message context' ].
+          prompt = 'first priority message' ifTrue: [
+            LMPlatformTools writeJSON: (input at: 'id') to: ExperimentRoot / 'priority-child-active.json'.
+            " + PriorityGate + @" value: 'priority-child-release' ].
+          request message selector = #correctAndReplyTo:usingContext:publishCorrection: ifTrue: [
+            prompt := request message arguments third value: (prompt, ' corrected').
+            " + PriorityGate + @" value: 'priority-voice-release' ].
+          receipt := Dictionary new at: 'text' put: prompt, ' reply'; at: 'browserAction' put: 'none'; yourself.
+          loomRun answer: '" + requestId + @"' with: receipt");
+    }
+    static void CompleteTool(string toolId, Dictionary<string,object> result) {
         if (!Object.Equals(result["success"],true)) {
+            Console.Error.WriteLine(toolId+" failed: "+Json.Serialize(result["contentItems"]));
             Finish("object callback failed","failed");
             return;
         }
         var output = (Dictionary<string,object>)((System.Collections.IList)result["contentItems"])[0];
         var value = (Dictionary<string,object>)Json.DeserializeObject((string)output["text"]);
+        if (toolId.StartsWith("priority-")) {
+            if (Object.Equals(value["kind"],"subrequest")) {
+                var selector=(string)value["selector"];
+                if (selector!="replyTo:usingContext:" && selector!="correctAndReplyTo:usingContext:publishCorrection:")
+                    throw new InvalidOperationException("Unexpected priority subrequest: "+selector);
+                AnswerPriority(Guid.Parse((string)value["requestId"]).ToString());
+            } else if (!Object.Equals(value["kind"],"completed")) {
+                throw new InvalidOperationException("Priority callback failed: "+Json.Serialize(value));
+            } else if (value["value"] != null || priorityWakePending) {
+                priorityWakePending=false;
+                ClaimPriority();
+            } else {
+                drainingPriority=false;
+            }
+            return;
+        }
         if (Object.Equals(value["kind"],"subrequest")) {
             var requestId=Guid.Parse((string)value["requestId"]).ToString();
             if (Object.Equals(value["selector"],"ask:")) {
@@ -262,7 +306,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
                 if (toolOwners.TryGetValue((string)id,out owner)) {
                     threadId=owner.Item1; turnId=owner.Item2; toolOwners.Remove((string)id);
                 }
-                CompleteTool((Dictionary<string,object>)query["result"]);
+                CompleteTool((string)id,(Dictionary<string,object>)query["result"]);
                 continue;
             }
             var method = (string)offered;
@@ -314,7 +358,17 @@ selector = #closeBrowserUsedFor: ifTrue: [
                         || !Equals(args["expectedTurnId"],turnId) || !Equals(steerInput["type"],"text")) {
                         Send(new {id,error=new {code=-32600,message="Wrong conversation turn"}}); break;
                     }
-                    bool secondAmendment=((string)steerInput["text"]).EndsWith("Second amendment");
+                    string steerText=(string)steerInput["text"];
+                    if (steerText.Contains("takePriorityFor:")) {
+                        Reply(id,new {turnId});
+                        if (drainingPriority) priorityWakePending=true;
+                        else {
+                            drainingPriority=true;
+                            ClaimPriority();
+                        }
+                        break;
+                    }
+                    bool secondAmendment=steerText.EndsWith("Second amendment");
                     if (secondAmendment)
                         Tool("stale-chat-"+turnId, @"[ loomReturn value: 'stale original response'. false ]
                           on: Error do: [ :error |

@@ -364,7 +364,7 @@ event := scope evaluate: [ :run |
 (event at: ''kind'') = ''subrequest'' ifTrue: [ event at: ''value'' put: event copy ].
 ^ event at: ''ok'' put: (event at: ''kind'') ~= ''failed''; yourself'.
 transport compile: 'objectReturnLockDuring: current
- ^ current at: ''objectReturnLock'' ifAbsentPut: [ Mutex new ]'.
+ ^ self turnsLock critical: [ current at: ''objectReturnLock'' ifAbsentPut: [ Mutex new ] ]'.
 transport compile: 'saveObject: object from: invocation during: current
  ^ (self objectReturnLockDuring: current) critical: [
   ((self isActive: current) and: [ (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not and: [
@@ -436,6 +436,11 @@ self registerTurn: current.
    at: ''input'' put: {Dictionary new at: ''type'' put: ''text''; at: ''text'' put: (request at: ''prompt'');
     at: ''text_elements'' put: #(); yourself}; yourself.
   self rpc: ''turn/start'' params: params.
+  (current at: ''objectInvocation'') ifTrue: [
+   Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
+    ((conversation respondsTo: #notifyPendingPriority) and: [
+     (conversation messageIdForInvocation: (LMInvocation pendingAt: (current at: ''requestId''))) notNil ]) ifTrue: [
+     conversation notifyPendingPriority ] ] ].
   [ (turn := current at: ''completed'' ifAbsent: [ nil ]) isNil and: [
    (current at: ''releasedAfterSilence'' ifAbsent: [ false ]) not ] ] whileTrue: [
    self checkAlive.
@@ -505,26 +510,55 @@ transport compile: 'steerConversation: conversation message: id client: key text
  "Serialize correction admission with the first saved reply. RPC responses are received
  by the independent reader, so it can acknowledge while the reply waits on this lock."
  ^ (self objectReturnLockDuring: current) critical: [
-  | invocation turnId prompt response |
+  | invocation prompt |
   (self canHandoffDuring: current) ifFalse: [ self error: ''本轮暂时无法接收补充，稍后可重试。'' ].
   ((current at: ''objectSaved'' ifAbsent: [ false ]) or: [
     conversation currentMessageId ~= id ]) ifTrue: [
    self error: ''原消息的回复已确定或该轮已结束。'' ].
+  conversation priorityMessageId ifNotNil: [
+   self error: ''正在办理一条独立优先消息，原消息恢复后可补充。'' ].
   invocation := LMInvocation pendingAt: (current at: ''requestId'').
   (conversation messageIdForInvocation: invocation) = id ifFalse: [
    self error: ''原消息当前未在生成回复。'' ].
-  turnId := current at: ''turnId''.
   prompt := ''用户给正在处理的消息补充了要求。请重新核对当前任务，在原消息的唯一回复中纳入已保存的补充，不为补充单独回复。用 runtime_eval 读取 LoomConversation correctionsForMessage: '',
    id printString,
    '' 获取按接收顺序保存的补充。交回原消息的回复字典时，把 correctionCount 设为你已经纳入的全部补充条数。最新提交内容如下，收到保存后按它继续。'',
    String lf, String lf, text.
-  response := self rpc: ''turn/steer'' params: (Dictionary new
-   at: ''threadId'' put: (current at: ''threadId''); at: ''expectedTurnId'' put: turnId;
-   at: ''input'' put: { Dictionary new at: ''type'' put: ''text''; at: ''text'' put: prompt;
-    at: ''text_elements'' put: #(); yourself }; yourself) timeout: 5.
-  (response at: ''turnId'' ifAbsent: [ nil ]) = turnId ifFalse: [
+  (self steerText: prompt during: current) ifFalse: [
    self error: ''未能确认补充送达原轮次。'' ].
   conversation appendCorrection: text forMessage: id ]'.
+transport compile: 'steerPriority: childId for: conversation message: parentId client: key
+ | current |
+ (childId isString and: [ parentId isString and: [ childId ~= parentId ] ]) ifFalse: [ ^ false ].
+ current := self activeForClient: key.
+ current ifNil: [ ^ false ].
+ "Use the same admission boundary as the original message return. The caller has
+ released the conversation mutex before taking this lock or waiting on the RPC."
+ ^ (self objectReturnLockDuring: current) critical: [
+  | invocation attempts prompt |
+  ((self canHandoffDuring: current) and: [ (current at: ''objectSaved'' ifAbsent: [ false ]) not
+   and: [ (current includesKey: ''completed'') not ] ]) ifFalse: [ ^ false ].
+  invocation := LMInvocation pendingAt: (current at: ''requestId'').
+  (conversation messageIdForInvocation: invocation) = parentId ifFalse: [ ^ false ].
+  (conversation maySteerPriority: childId for: parentId) ifFalse: [ ^ false ].
+  attempts := current at: ''prioritySteers'' ifAbsentPut: [ Dictionary new ].
+  attempts at: childId ifPresent: [ :confirmed | ^ confirmed ].
+  "A timed-out RPC can still have arrived. Each child gets one notification per
+   Codex turn, and the conversation store retains the independent message."
+  attempts at: childId put: false.
+  prompt := ''有独立优先消息等待本轮办理。若已在办理一条优先消息，先完成它。用 runtime_eval 执行 LoomConversation takePriorityFor: '',
+   parentId printString, ''，按原发送顺序逐条办理。收到 subrequest 后用 loomRun request: requestId 读取它自己的消息、调用方和实参。如果消息名是 correctAndReplyTo:usingContext:publishCorrection:，用它的第三个参数立即发布纠正稿。按调用约定用 loomRun answer: requestId with: replyDictionary 交回该消息的独立答复，接续返回的子请求直至 completed。继续取优先消息，直到返回 nil，再继续原消息，最后用 loomReturn value: 交回原消息的答复。''.
+  (self steerText: prompt during: current) ifFalse: [ self error: ''未能确认优先请求送达原轮次。'' ].
+  attempts at: childId put: true.
+  true ]'.
+transport compile: 'steerText: prompt during: current
+ | turnId response |
+ turnId := current at: ''turnId''.
+ response := self rpc: ''turn/steer'' params: (Dictionary new
+  at: ''threadId'' put: (current at: ''threadId''); at: ''expectedTurnId'' put: turnId;
+  at: ''input'' put: { Dictionary new at: ''type'' put: ''text''; at: ''text'' put: prompt;
+   at: ''text_elements'' put: #(); yourself }; yourself) timeout: 5.
+ ^ response isDictionary and: [ (response at: ''turnId'' ifAbsent: [ nil ]) = turnId ]'.
 transport compile: 'canHandoffDuring: current
  ^ current notNil and: [ (self isActive: current) and: [
   (current at: ''objectInvocation'' ifAbsent: [ false ]) and: [ (current at: ''turnId'') notNil and: [

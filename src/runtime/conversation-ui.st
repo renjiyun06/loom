@@ -275,6 +275,11 @@ ui compile: 'prioritizeMessage: id
  ] fork'.
 ui compile: 'currentMessageId
  ^ lastPayload ifNotNil: [ lastPayload at: ''currentMessageId'' ifAbsent: [ nil ] ]'.
+ui compile: 'suspendedMessageId
+ ^ lastPayload ifNotNil: [ lastPayload at: ''suspendedMessageId'' ifAbsent: [ nil ] ]'.
+ui compile: 'correctionTargetId
+ self suspendedMessageId ifNotNil: [ ^ nil ].
+ ^ self currentMessageId'.
 ui compile: 'correctionButton
  ^ (self button: ''补充当前消息'' action: [ self openCorrection ])
   id: #loomOpenCorrection; hExact: 96; vExact: 28; yourself'.
@@ -308,7 +313,7 @@ ui compile: 'rememberCorrectionDraft
  correctionDrafts at: correctionMessageId put: correctionInput text asString'.
 ui compile: 'openCorrection
  | id message preview |
- id := self currentMessageId.
+ id := self correctionTargetId.
  (id isNil or: [ correctionPending = true ]) ifTrue: [ ^ self ].
  correctionMessageId = id ifTrue: [ correctionInput requestFocus. ^ self ].
  correctionMessageId ifNotNil: [ self rememberCorrectionDraft ].
@@ -331,7 +336,7 @@ ui compile: 'closeCorrection
  input requestFocus'.
 ui compile: 'canSendCorrection
  ^ correctionMessageId notNil and: [ correctionPending ~= true and: [
-  correctionMessageId = self currentMessageId and: [ correctionInput text asString trimBoth isNotEmpty ] ] ]'.
+  correctionMessageId = self correctionTargetId and: [ correctionInput text asString trimBoth isNotEmpty ] ] ]'.
 ui compile: 'updateCorrectionAvailability
  | notice allowed |
  correctionMessageId ifNil: [ ^ self ].
@@ -339,7 +344,9 @@ ui compile: 'updateCorrectionAvailability
  correctionSend states isEnabled = allowed ifFalse: [ correctionSend enabled: allowed ].
  notice := correctionError ifNil: [ correctionPending = true
   ifTrue: [ ''正在发送补充…'' ]
-  ifFalse: [ correctionMessageId = self currentMessageId ifTrue: [ '''' ] ifFalse: [ ''原消息已切换或结束。'' ] ] ].
+  ifFalse: [ correctionMessageId = self suspendedMessageId
+   ifTrue: [ ''等原消息继续处理后，可以发送这条补充。'' ]
+   ifFalse: [ correctionMessageId = self correctionTargetId ifTrue: [ '''' ] ifFalse: [ ''原消息已切换或结束。'' ] ] ] ].
  correctionNotice text asString = notice ifFalse: [ correctionNotice text: notice ]'.
 ui compile: 'sendCorrection
  | id text |
@@ -378,8 +385,8 @@ ui compile: 'updateSendAvailability
    button states isEnabled = allowed ifFalse: [ button enabled: allowed ] ] ifNone: [ ] ].
  turnActions ifNotNil: [
   turnActions childWithId: #loomOpenCorrection ifFound: [ :button | | correctionAllowed |
-   button visibility: (self currentMessageId ifNil: [ BlVisibility gone ] ifNotNil: [ BlVisibility visible ]).
-   correctionAllowed := self currentMessageId notNil and: [ correctionPending ~= true ].
+   button visibility: (self correctionTargetId ifNil: [ BlVisibility gone ] ifNotNil: [ BlVisibility visible ]).
+   correctionAllowed := self correctionTargetId notNil and: [ correctionPending ~= true ].
    button states isEnabled = correctionAllowed ifFalse: [ button enabled: correctionAllowed ] ] ifNone: [ ].
   self updateTurnActionsVisibility ].
  self updateCorrectionAvailability.
@@ -389,7 +396,9 @@ ui compile: 'closed
  voiceComposer ifNotNil: [ voiceComposer close ].
  self stopRefreshing'.
 ui compile: 'collectUpdate
- | key current records messages statusText reply reader page limit audioIndex jobs storage phase |
+ | key ids current suspended records messages statusText reply reader page limit audioIndex jobs storage phase |
+ ids := LoomConversation displayMessageIds.
+ current := ids first. suspended := ids second.
  storage := LoomConversation storageStatus.
  phase := storage at: ''phase''.
  phase = ''ready'' ifTrue: [
@@ -397,7 +406,6 @@ ui compile: 'collectUpdate
   (recordCache isNil or: [ recordKey ~= key ]) ifTrue: [
    recordCache := LoomConversation records asArray. recordKey := key ] ].
  records := recordCache ifNil: [ #() ].
- current := LoomConversation currentMessageId.
  limit := bodyPane userData at: #activityHistoryLimit ifAbsent: [ self activityPageSize ].
  reader := bodyPane userData at: #activityTimeline ifAbsentPut: [ LMActivityReader new ].
  page := reader pageOf: limit session: LoomSessions mainId.
@@ -410,7 +418,8 @@ ui compile: 'collectUpdate
    at: ''role'' put: ''user''; at: ''text'' put: (record at: ''text'');
    at: ''createdAt'' put: (record at: ''createdAt'' ifAbsent: [ '''' ]); yourself.
   (response isNil and: [ current = id ]) ifTrue: [ entry at: ''processing'' put: true ].
-  queued := response isNil and: [ current ~= id ].
+  (response isNil and: [ suspended = id ]) ifTrue: [ entry at: ''waitingToResume'' put: true ].
+  queued := response isNil and: [ current ~= id and: [ suspended ~= id ] ].
   record at: ''attachments'' ifPresent: [ :attachments | entry at: ''attachments'' put: attachments ].
   record at: ''corrections'' ifPresent: [ :corrections | entry at: ''corrections'' put: corrections ].
   audioId ifNotNil: [
@@ -445,7 +454,8 @@ ui compile: 'collectUpdate
   at: ''hasOlderActivities'' put: (page notNil and: [ page at: ''older'' ]);
  at: ''codexUsage'' put: self codexUsage;
   at: ''status'' put: statusText; at: ''processing'' put: current notNil;
-  at: ''currentMessageId'' put: current; at: ''sendAllowed'' put: phase = ''ready''; yourself'.
+  at: ''currentMessageId'' put: current; at: ''suspendedMessageId'' put: suspended;
+  at: ''sendAllowed'' put: phase = ''ready''; yourself'.
 ui compile: 'addRecording: job id: id playing: playing correction: correction awaitingReply: awaitingReply to: entry
  | transcript caption original stage state |
  transcript := LMVoice transcribedText: job.
@@ -585,7 +595,7 @@ ui compile: 'layoutTurnActionsForWidth: width
  self updateTurnActionsVisibility'.
 ui compile: 'updateTurnActionsVisibility
  | available separate |
- available := self currentMessageId notNil.
+ available := self correctionTargetId notNil.
  separate := turnActions parent == turnActionsRow.
  turnActions visibility: (available ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ]).
  turnActionsRow visibility: ((available and: [ separate ]) ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ])'.
@@ -977,7 +987,7 @@ ui compile: 'updateResponsiveGeometry
 ui compile: 'viewportWidth
  bodyPane ifNil: [ ^ nil ].
  ^ bodyPane width > 0 ifTrue: [ bodyPane width ] ifFalse: [ nil ]'.
-ui class compile: 'featureVersion ^ 32'.
+ui class compile: 'featureVersion ^ 33'.
 ui class compile: 'openConversation
  | view |
  (Smalltalk globals at: #LoomGuiEnabled ifAbsent: [ false ]) ifFalse: [ self error: ''请使用桌面织境入口打开界面'' ].

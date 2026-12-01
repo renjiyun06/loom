@@ -161,15 +161,24 @@ store compile: 'pending
   WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
   ORDER BY coalesce(json_extract(m.data, ''''$.priority''''), 0) DESC, m.sequence'' on: db ]'.
 store compile: 'prioritizeMessage: id
+ ^ self prioritizeMessage: id during: nil'.
+store compile: 'prioritizeMessage: id during: parentId
  ^ self database: [ :db |
-  db execute: ''UPDATE messages SET data=json_set(data, ''''$.priority'''', json(''''true''''))
+  db execute: ''UPDATE messages SET data=json_set(data, ''''$.priority'''', json(''''true''''), ''''$.priorityParentId'''', ?)
    WHERE id=? AND NOT EXISTS (SELECT 1 FROM replies WHERE id=messages.id)
     AND NOT EXISTS (SELECT 1 FROM staged_browser_replies WHERE id=messages.id)''
-   values: { id }.
+   values: { parentId. id }.
   ((db execute: ''SELECT changes()'') first asInteger = 1)
    ifFalse: [ self error: ''这条消息已离开等待队列。'' ].
   revision := UUID new asString.
   true ]'.
+store compile: 'pendingPrioritiesFor: parentId
+ ^ self database: [ :db |
+  (db execute: ''SELECT m.data FROM messages m
+    WHERE json_extract(m.data, ''''$.priorityParentId'''')=? AND m.id<>?
+    AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
+    ORDER BY m.sequence'' values: { parentId. parentId })
+   collect: [ :row | STONJSON fromString: row ] ]'.
 store compile: 'correctionsForMessage: id
  ^ self database: [ :db | db execute: ''SELECT value FROM messages, json_each(data, ''''$.corrections'''')
   WHERE messages.id=? ORDER BY json_each.key'' values: { id } ]'.
@@ -244,6 +253,7 @@ committed := false.
     message := Dictionary new at: ''id'' put: id; at: ''sequence'' put: sequence;
      at: ''text'' put: text; at: ''createdAt'' put: (request at: ''createdAt''); yourself.
     (request at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ message at: ''priority'' put: true ].
+    request at: ''priorityParentId'' ifPresent: [ :parentId | message at: ''priorityParentId'' put: parentId ].
     audioId ifNotNil: [ message at: ''audioId'' put: audioId ].
     attachments ifNotEmpty: [ message at: ''attachmentIds'' put: (attachments collect: [ :entry | entry at: ''id'' ]) asArray ].
     self insertMessage: message on: db.

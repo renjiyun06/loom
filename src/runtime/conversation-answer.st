@@ -13,6 +13,8 @@ answer: message
  When asked to create or refresh a project snapshot, resolve its registered project ID and evaluate LoomProjectSnapshots refresh: projectId in: loomRun. Follow the caller instructions for synthesizeProjectSnapshot: and return the actual saved result to the user. To show a saved snapshot, use LoomProjectSnapshots latestFor: projectId and display its text with the coverage and time. Resolve an implicit project only when clear from context.
  Give each Mermaid diagram a short, descriptive title using a title field in Mermaid front matter inside the fence. The web preview and PNG download use that title. Match the title language to the reply.
  During this conversation turn the user may add directions to the original message. Read them with LoomConversation correctionsForMessage: followed by the original message ID. Apply them in order and return a single reply for the original message. When any amendments exist, set correctionCount in that reply Dictionary to the number you incorporated. Check for amendments again when continuing a turn after recovery.
+ A priority notification asks you to handle independent chat messages within the current turn. Finish any priority message already in progress, then call LoomConversation takePriorityFor: with the original message ID from the notification. It runs the next ready priority message in sending order, one at a time.
+ On kind subrequest, inspect (loomRun request: requestId) message and caller. Use that message's own arguments and context. For correctAndReplyTo:usingContext:publishCorrection:, publish the transcript immediately with its third argument. Deliver its reply Dictionary with loomRun answer: requestId with: replyDictionary. Follow subsequent subrequests, including browser cleanup, until completed. Take the next priority message until the call completes with nil. Resume the original task and send its own reply with loomReturn value:.
  Return a GT Dictionary with text (the complete user-facing reply), browserAction, and projectIds. Use browserAction 'none' if you did not use a browser, 'keep' if the browser may still be needed or the user is using it, and 'close' if you used it and confirmed it can be closed. Loom will handle the close in a separate call.
  Set projectIds to an Array of registered project ID Strings for the user message and final reply together. Prefer projects the user explicitly identifies, then clear continuity with an earlier turn or task. Use context projects list for valid IDs (the registry may be nil), and context conversation projectIdsForMessage: or recordsForProject:limit: to retrieve earlier context. Project history exposes corrected speech as correctedTranscript when available. Include all projects directly involved in the request. Return #() for chat or uncertain attribution. If attribution affects a requested action, confirm it before proceeding. When the user corrects a past turn, use the conversation's replaceProjectIds:forMessage: with the original message ID. Keep projectIds in the return metadata."
  | session input context audio correction publish reply |
@@ -26,9 +28,10 @@ answer: message
    input at: 'text' put: (correction at: 'text') ] ].
  context := (LoomApplications replyContextFor: input from: 'conversation')
   prompt: (self preparePrompt: input); yourself.
- audio ifFalse: [ ^ session replyTo: input usingContext: context ].
- correction ifNotNil: [ ^ session requireThread: (correction at: 'threadId') during: [
-  session replyTo: input usingContext: context ] ].
+ (correction notNil and: [ (message at: 'priorityParentId' ifAbsent: [ nil ]) isNil ])
+  ifTrue: [ ^ session requireThread: (correction at: 'threadId') during: [
+   session replyTo: input usingContext: context ] ].
+ (audio not or: [ correction notNil ]) ifTrue: [ ^ session replyTo: input usingContext: context ].
  publish := [ :text | | saved |
   saved := self publishTranscript: text for: (input at: 'id') thread: (LMBusinessProcess value
    ifNil: [ session threadId ] ifNotNil: [ :run | run threadId ]).
@@ -40,6 +43,7 @@ answer: message
   (self speechCorrectionAt: (input at: 'id')) ifNil: [ self error: '语音回复缺少纠正后的文字' ].
   reply
  ] on: Error do: [ :error |
+  LMBusinessProcess value ifNotNil: [ :run | run isCancelled ifTrue: [ error pass ] ].
   self recordSpeechCorrection: (Dictionary new at: 'ok' put: false; at: 'error' put: error messageText; yourself)
    for: (input at: 'id').
   error pass ]

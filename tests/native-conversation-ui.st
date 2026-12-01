@@ -224,6 +224,13 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
    value: 'a rejected correction preserves its draft and shows the error'.
   ui closeCorrection; openCorrection.
   check value: correctionDraft text asString = '补充草稿' value: 'closing preserves the correction draft for the same message'.
+  ui applyUpdate: (payload copy at: 'currentMessageId' put: 'test-priority'; at: 'suspendedMessageId' put: 'test-active'; yourself).
+  ui openCorrection.
+  check value: (open visibility class = BlVisibility gone class and: [ correctionSend states isDisabled and: [
+   (ui instVarNamed: 'correctionMessageId') = 'test-active' and: [ correctionDraft text asString = '补充草稿' ] ] ])
+   value: 'a priority message suspends the open correction without retargeting its draft'.
+  ui applyUpdate: (payload copy at: 'currentMessageId' put: 'test-active'; at: 'suspendedMessageId' put: nil; yourself).
+  check value: correctionSend states isEnabled value: 'the original message accepts its draft again when it resumes'.
   ui applyUpdate: (payload copy at: 'status' put: '正在处理'; at: 'processing' put: true;
    at: 'currentMessageId' put: 'test-next'; at: 'sendAllowed' put: true; yourself).
   check value: (correctionSend states isDisabled and: [ correctionDraft text asString = '补充草稿' ])
@@ -261,13 +268,16 @@ check := [ :condition :name | condition ifFalse: [ self error: name ]. checks ad
    value: 'a waiting message offers promotion alongside the timestamp, outside its bubble'.
   userRow descriptor: (userMessage copy at: 'queued' put: true; at: 'priority' put: true; yourself).
   strip := metadata childNamed: #loomMessageQueueStatus.
-  check value: (strip children size = 1 and: [ strip children first text asString = '已优先' ])
+  check value: (strip children size = 1 and: [ strip children first text asString = '优先排队中' ])
    value: 'an already promoted message shows its new state'.
   userRow descriptor: (userMessage copy at: 'processing' put: true; yourself).
   strip := metadata childNamed: #loomMessageQueueStatus.
   check value: (strip children size = 1 and: [ strip children first class = BrLabel
     and: [ strip children first text asString = '处理中...' and: [ bubble border == border ] ] ])
    value: 'the active message uses only a text label and keeps the ordinary bubble border'.
+  userRow descriptor: (userMessage copy at: 'waitingToResume' put: true; yourself).
+  check value: (strip children size = 1 and: [ strip children first text asString = '等待继续' ])
+   value: 'a suspended message has its own status and no promotion action'.
   userRow descriptor: (userMessage copy at: 'text' put: '这条较长的消息用来核对下方状态和时间是否与两侧边缘对齐';
    at: 'processing' put: true; yourself); forceLayout; forceLayout.
   check value: (((bounds value: strip children first) left - (bounds value: bubble) left) abs < 1 and: [

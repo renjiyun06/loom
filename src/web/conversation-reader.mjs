@@ -77,6 +77,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         latest: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages ORDER BY sequence DESC LIMIT ?')),
         history: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE sequence < ? ORDER BY sequence DESC LIMIT ?')),
         message: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE id = ?')),
+        isPending: database.prepare('SELECT 1 FROM messages m WHERE id=? AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)'),
         pending: database.prepare('SELECT m.id, m.audio_id AS audioId FROM messages m WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id = m.id)'),
         latestReply: database.prepare('SELECT id FROM replies ORDER BY rowid DESC LIMIT 1'),
       };
@@ -86,36 +87,43 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
     }
   }
 
-  function snapshot(before, currentId) {
+  function snapshot(before, {currentId, suspendedId}) {
     open();
     database.exec('BEGIN');
     try {
+      const pending = before === undefined ? queries.pending.all() : null;
+      const isPending = id => id && (pending ? pending.some(row => row.id === id) : queries.isPending.get(id));
+      const parentPending = isPending(suspendedId);
+      // A committed priority answer can become visible before the runtime writes its next snapshot.
+      const activeMessageId = isPending(currentId) && (!suspendedId || parentPending)
+        ? currentId : parentPending ? suspendedId : null;
+      const suspendedMessageId = parentPending && activeMessageId !== suspendedId ? suspendedId : null;
       let result;
       if (before === undefined) {
         const rows = queries.latest.all(count + 1);
-        const pending = queries.pending.all();
         const latestReplyId = queries.latestReply.get()?.id ?? null;
-        const activeMessageId = pending.some(row => row.id === currentId) ? currentId : null;
         const pageIds = new Set(rows.slice(Math.max(rows.length - count, 0)).map(row => row.id));
         const olderMessage = id => id && !pageIds.has(id) ? queries.message.get(id) : null;
         // The newest page stays contiguous so its history cursor and DOM reconciliation are unchanged.
-        result = {rows, pending, latestReplyId, activeMessageId,
-          olderActive: olderMessage(activeMessageId), olderLatestReply: olderMessage(latestReplyId)};
+        result = {rows, pending, latestReplyId, olderActive: olderMessage(activeMessageId),
+          olderSuspended: olderMessage(suspendedMessageId), olderLatestReply: olderMessage(latestReplyId)};
       } else {
         result = {rows: queries.history.all(before, count + 1)};
       }
       database.exec('COMMIT');
-      return result;
+      return {...result, activeMessageId, suspendedMessageId};
     } catch (error) {
       database.exec('ROLLBACK');
       throw error;
     }
   }
 
-  async function activeMessage() {
+  async function activeMessages() {
     const [runtime, active] = await Promise.all([optionalJson(statusPath), optionalJson(activePath)]);
-    return runtime?.status === 'ready' && typeof runtime.sessionControl === 'string' &&
-      active?.session === runtime.sessionControl && typeof active.currentId === 'string' ? active.currentId : null;
+    if (runtime?.status !== 'ready' || typeof runtime.sessionControl !== 'string' ||
+        active?.session !== runtime.sessionControl || typeof active.currentId !== 'string') return {};
+    return {currentId: active.currentId,
+      suspendedId: typeof active.suspendedMessageId === 'string' ? active.suspendedMessageId : null};
   }
 
   function jobReader() {
@@ -130,13 +138,14 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
     };
   }
 
-  async function renderRow(row, currentId, jobFor) {
+  async function renderRow(row, {activeMessageId, suspendedMessageId}, jobFor) {
     const user = {
       id: row.id + '-user', role: 'user', sequence: row.sequence, text: row.text ?? '',
       at: row.createdAt, attachments: JSON.parse(row.attachments),
       corrections: JSON.parse(row.corrections).filter(text => typeof text === 'string'),
     };
-    if (!row.replied && row.id === currentId) user.processing = true;
+    if (!row.replied && row.id === activeMessageId) user.processing = true;
+    if (!row.replied && row.id === suspendedMessageId) user.waitingToResume = true;
     let canQueue = true;
     if (row.audioId != null) {
       const [job, correction] = await Promise.all([
@@ -170,23 +179,23 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         at: row.completedAt, ok: Boolean(row.replyOk),
       }];
     }
-    if (!user.processing && canQueue) {
+    if (!user.processing && !user.waitingToResume && canQueue) {
       user.queued = true;
       if (row.priority) user.priority = true;
     }
     return [user];
   }
 
-  async function renderPage(rows, currentId, jobFor) {
+  async function renderPage({rows, ...activity}, jobFor) {
     const hasOlder = rows.length > count;
     const page = hasOlder ? rows.slice(1) : rows;
-    const messages = (await Promise.all(page.map(row => renderRow(row, currentId, jobFor)))).flat();
+    const messages = (await Promise.all(page.map(row => renderRow(row, activity, jobFor)))).flat();
     return {messages, nextBefore: hasOlder ? page[0].sequence : null};
   }
 
   async function state() {
-    const currentId = await activeMessage();
-    const {rows, pending, latestReplyId, activeMessageId, olderActive, olderLatestReply} = snapshot(undefined, currentId);
+    const data = snapshot(undefined, await activeMessages());
+    const {pending, latestReplyId, activeMessageId, suspendedMessageId, olderActive, olderSuspended, olderLatestReply} = data;
     const jobFor = jobReader();
     let busy = activeMessageId !== null || pending.some(row => row.audioId == null);
     if (!busy) {
@@ -197,20 +206,22 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         }
       }
     }
-    const [page, olderActiveMessages, olderLatestReplyMessages] = await Promise.all([
-      renderPage(rows, activeMessageId, jobFor),
-      olderActive ? renderRow(olderActive, activeMessageId, jobFor) : null,
-      olderLatestReply ? renderRow(olderLatestReply, activeMessageId, jobFor) : null,
+    const [page, olderActiveMessages, olderSuspendedMessages, olderLatestReplyMessages] = await Promise.all([
+      renderPage(data, jobFor),
+      olderActive ? renderRow(olderActive, data, jobFor) : null,
+      olderSuspended ? renderRow(olderSuspended, data, jobFor) : null,
+      olderLatestReply ? renderRow(olderLatestReply, data, jobFor) : null,
     ]);
     return {...page, activities: [], busy, latestReplyId, activeMessageId,
+      ...(suspendedMessageId ? {suspendedMessageId} : {}),
       ...(olderActiveMessages ? {olderActiveMessages} : {}),
+      ...(olderSuspendedMessages ? {olderSuspendedMessages} : {}),
       ...(olderLatestReplyMessages ? {olderLatestReplyMessages} : {})};
   }
 
   async function history(before) {
     if (!Number.isSafeInteger(before) || before < 1) throw new RangeError('Invalid history cursor');
-    const currentId = await activeMessage();
-    return renderPage(snapshot(before).rows, currentId, jobReader());
+    return renderPage(snapshot(before, await activeMessages()), jobReader());
   }
 
   return {state, history, close};

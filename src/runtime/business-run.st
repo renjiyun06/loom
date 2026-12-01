@@ -30,6 +30,7 @@ question compile: 'fail: reason
 scope compile: 'client: aKey call: aCall parent: aRun events: aBlock
  client := aKey. call := aCall. parent := aRun. record := aBlock. lock := Mutex new'.
 scope compile: 'client ^ client'.
+scope compile: 'callId ^ call'.
 scope compile: 'threadId: id threadId := id'.
 scope compile: 'threadId ^ threadId'.
 scope compile: 'requireThread: expected during: operation
@@ -91,6 +92,8 @@ run compile: 'scope: aScope
  scope := aScope. toolCallId := LMBusinessToolCall value. id := UUID new asString. events := SharedQueue new. lock := Mutex new'.
 run compile: 'id ^ id'.
 run compile: 'client ^ scope client'.
+run compile: 'callId ^ scope callId'.
+run compile: 'isCancelled ^ lock critical: [ cancelled = true ]'.
 run compile: 'threadId ^ scope threadId'.
 run compile: 'returned: object
  ((object class == Dictionary or: [ object class == OrderedDictionary ]) and: [ (object includesKey: ''browserAction'') and: [

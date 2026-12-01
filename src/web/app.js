@@ -68,6 +68,7 @@ let session = 0;
 let authenticated = false;
 let busy = false;
 let activeMessageId;
+let suspendedMessageId;
 let correctionMessageId;
 let stateFailures = 0;
 let stateRetryNotice = "";
@@ -485,6 +486,7 @@ function leaveChat(message = "") {
   authenticated = false;
   busy = false;
   activeMessageId = undefined;
+  suspendedMessageId = undefined;
   correctionMessageId = undefined;
   stateFailures = 0;
   stateRetryNotice = "";
@@ -554,21 +556,28 @@ async function refreshState() {
     const opening = !authenticated;
     const wasBusy = busy;
     const previousActiveId = activeMessageId;
+    const previousSuspendedId = suspendedMessageId;
     if (opening) historyBefore = state.nextBefore;
     authenticated = true;
     busy = Boolean(state.busy);
     activeMessageId = state.activeMessageId || undefined;
+    suspendedMessageId = state.suspendedMessageId || undefined;
     $("shell").hidden = false;
     $("entry").hidden = true;
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
     if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
+    if (state.olderSuspendedMessages?.length) renderMessagePage(state.olderSuspendedMessages);
     if (state.olderLatestReplyMessages?.length) renderMessagePage(state.olderLatestReplyMessages);
     if (previousActiveId && previousActiveId !== activeMessageId) {
       const previous = messageNodes.get(`${previousActiveId}-user`);
       if (previous?.row.classList.contains("processing")) {
         updateMessageState(previous, false, false);
       }
+    }
+    if (previousSuspendedId && previousSuspendedId !== suspendedMessageId) {
+      const previous = messageNodes.get(`${previousSuspendedId}-user`);
+      if (previous?.row.classList.contains("waiting-to-resume")) updateMessageState(previous, false, false);
     }
     observeReplyCompletion(state.latestReplyId);
     latestSequence = state.messages.at(-1)?.sequence;
@@ -613,7 +622,7 @@ async function readMessagePage(path, signal) {
 }
 
 async function refreshOlderUnansweredMessages(previousId, state, missing, request) {
-  const pages = [state.messages, state.olderActiveMessages ?? [], state.olderLatestReplyMessages ?? [], ...missing];
+  const pages = [state.messages, state.olderActiveMessages ?? [], state.olderSuspendedMessages ?? [], state.olderLatestReplyMessages ?? [], ...missing];
   const refreshed = new Set(pages.flatMap((page) => page.map((message) => message.sequence)));
   const recentStart = state.messages[0]?.sequence ?? Infinity;
   const tracked = new Set();
@@ -669,7 +678,14 @@ async function loadOlderMessages() {
     if (request !== historyRequest) return;
     const anchor = messageList.firstElementChild;
     const anchorTop = anchor?.getBoundingClientRect().top;
-    renderMessagePage(page.messages);
+    // State polling may already have refreshed an out-of-page active message while history was loading.
+    // Keep that row unless this page supplies a committed reply that has not yet appeared.
+    for (let i = 0; i < page.messages.length;) {
+      const start = i++;
+      while (i < page.messages.length && page.messages[i].sequence === page.messages[start].sequence) i++;
+      const messages = page.messages.slice(start, i);
+      if (messages.some(message => !messageNodes.has(message.id))) renderMessagePage(messages);
+    }
     historyBefore = page.nextBefore;
     updateHistoryButton();
     // Keep the former first row at the same position as history is prepended.
@@ -1167,7 +1183,7 @@ async function promoteMessage(node) {
       failure: "插队失败，请重试。",
     });
     if (generation === session && !node.promote.hidden) {
-      setText(node.status, "已优先");
+      setText(node.status, "优先排队中");
       node.promote.hidden = true;
     }
   } catch (error) {
@@ -1255,18 +1271,20 @@ function updateMessage(node, data) {
   node.voiceStatus.hidden = !voiceStatus;
   node.voiceFallback.hidden = !audio || Boolean(source || text || node.attachments.childElementCount || corrections.length);
   node.audio.hidden = !source && node.voiceFallback.hidden;
-  const processing = user && data.processing === true && data.id === `${activeMessageId}-user`;
-  const queued = user && data.queued === true;
-  node.unanswered = queued || data.processing === true;
-  updateMessageState(node, processing, queued, data.priority === true);
+  node.unanswered = user && (data.queued === true || data.processing === true || data.waitingToResume === true);
+  const processing = node.unanswered && data.id === `${activeMessageId}-user`;
+  const waiting = node.unanswered && data.id === `${suspendedMessageId}-user`;
+  const queued = node.unanswered && data.queued === true && !processing && !waiting;
+  updateMessageState(node, processing, queued, data.priority === true, waiting);
 }
 
-function updateMessageState(node, processing, queued, priority) {
+function updateMessageState(node, processing, queued, priority, waiting = false) {
   node.row.classList.toggle("processing", processing);
-  node.state.hidden = !queued && !processing;
+  node.row.classList.toggle("waiting-to-resume", waiting);
+  node.state.hidden = !queued && !processing && !waiting;
   node.details.hidden = node.state.hidden && node.voiceStatus.hidden;
   node.footer.hidden = node.details.hidden && node.time.hidden;
-  setText(node.status, processing ? "处理中..." : queued ? (priority ? "已优先" : "等待处理") : "");
+  setText(node.status, processing ? "处理中..." : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "");
   node.promote.hidden = !queued || priority;
   if (node.promote.hidden) node.error.hidden = true;
 }
@@ -1344,7 +1362,7 @@ function updateComposer() {
   const canSend = canSendMessage();
   sendButton.disabled = !canSend || !(messageInput.value.trim() || files.length);
   setButtonLabel(sendButton, textLocked ? "发送中…" : "发送");
-  openCorrectionButton.hidden = !activeMessageId;
+  openCorrectionButton.hidden = !activeMessageId || Boolean(suspendedMessageId);
   openCorrectionButton.disabled = !canSend;
   recordButton.hidden = Boolean(recording);
   recordingStrip.hidden = !recording;
@@ -1369,9 +1387,10 @@ function updateComposer() {
 function updateCorrectionDialog() {
   if (!correctionDialog.open) return;
   const pending = sending === "correction";
-  const current = Boolean(correctionMessageId && correctionMessageId === activeMessageId);
+  const current = Boolean(correctionMessageId && correctionMessageId === activeMessageId && !suspendedMessageId);
   const status = $("correctionStatus");
-  setText(status, current || pending ? "" : "这条消息已结束处理。补充内容仍可复制。");
+  setText(status, current || pending ? "" : correctionMessageId === suspendedMessageId
+    ? "等原消息继续处理后，可以发送这条补充。" : "这条消息已结束处理。补充内容仍可复制。");
   status.hidden = current || pending;
   sendCorrectionButton.disabled = !current || !canSendMessage() || !correctionInput.value.trim();
   setText(sendCorrectionButton, pending ? "正在发送…" : "发送补充");

@@ -375,9 +375,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       ...(Array.isArray(message.attachments) ? {attachments: message.attachments.map(item => view(item, 'attachment'))} : {}),
       ...(message.audio ? {audio: view(message.audio, 'audio')} : {}),
     }));
-    const {messages, olderActiveMessages, olderLatestReplyMessages} = state;
+    const {messages, olderActiveMessages, olderSuspendedMessages, olderLatestReplyMessages} = state;
     return {...state, messages: withMedia(messages),
       ...(olderActiveMessages ? {olderActiveMessages: withMedia(olderActiveMessages)} : {}),
+      ...(olderSuspendedMessages ? {olderSuspendedMessages: withMedia(olderSuspendedMessages)} : {}),
       ...(olderLatestReplyMessages ? {olderLatestReplyMessages: withMedia(olderLatestReplyMessages)} : {})};
   }
 

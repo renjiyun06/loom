@@ -785,8 +785,9 @@ cls compile: 'updateUserFooter
  footer := userMetadataLabel parent.
  state := (descriptor at: ''processing'' ifAbsent: [ false ])
   ifTrue: [ #processing ]
-  ifFalse: [ (descriptor at: ''queued'' ifAbsent: [ false ]) ifTrue: [
-   (descriptor at: ''priority'' ifAbsent: [ false ]) ifTrue: [ #priority ] ifFalse: [ #queued ] ] ].
+  ifFalse: [ (descriptor at: ''waitingToResume'' ifAbsent: [ false ]) ifTrue: [ #suspended ] ifFalse: [
+   (descriptor at: ''queued'' ifAbsent: [ false ]) ifTrue: [
+    (descriptor at: ''priority'' ifAbsent: [ false ]) ifTrue: [ #priority ] ifFalse: [ #queued ] ] ] ].
  footer visibility: ((state notNil or: [ userMetadataLabel text asString notEmpty or: [
   (descriptor includesKey: ''audio'') and: [ voiceStatus text asString notEmpty ] ] ])
    ifTrue: [ BlVisibility visible ] ifFalse: [ BlVisibility gone ]).
@@ -797,7 +798,8 @@ cls compile: 'updateUserFooter
  state ifNil: [ strip visibility: BlVisibility gone. ^ self ].
  strip visibility: BlVisibility visible.
  label := LMChatStyle label: (state caseOf: {
-  [ #processing ] -> [ ''处理中...'' ]. [ #queued ] -> [ ''等待处理'' ]. [ #priority ] -> [ ''已优先'' ] }) size: 12.
+  [ #processing ] -> [ ''处理中...'' ]. [ #suspended ] -> [ ''等待继续'' ].
+  [ #queued ] -> [ ''等待处理'' ]. [ #priority ] -> [ ''优先排队中'' ] }) size: 12.
  label aptitude foreground: (Color gray: 0.44).
  strip addChild: label.
  target := descriptor at: ''messageId'' ifAbsent: [ nil ].

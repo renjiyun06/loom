@@ -113,7 +113,6 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
   openSummaries: signal => fetchApi("chat-activity/events", {signal, headers: {Accept: "text/event-stream"}}),
   toggle: $("chatActivityToggle"),
   label: $("chatActivitySummary"),
-  icon: $("chatActivityIcon"),
   body: $("chatActivityPanel"),
 });
 const callQueue = $("callQueue") && window.LoomCallQueue?.create({

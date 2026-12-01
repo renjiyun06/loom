@@ -96,6 +96,10 @@ globalThis.LoomSessionActivity = (() => {
     const [label, outline] = glyphs.get(kind);
     const alt = element("span", "sr-only");
     text(alt, label);
+    node.replaceChildren(alt, outlineIcon(outline));
+  }
+
+  function outlineIcon(outline) {
     const ns = "http://www.w3.org/2000/svg";
     const svg = document.createElementNS(ns, "svg");
     svg.setAttribute("aria-hidden", "true");
@@ -111,7 +115,7 @@ globalThis.LoomSessionActivity = (() => {
     const path = document.createElementNS(ns, "path");
     path.setAttribute("d", outline);
     svg.append(path);
-    node.replaceChildren(alt, svg);
+    return svg;
   }
 
   function text(node, value) {
@@ -647,11 +651,43 @@ globalThis.LoomSessionActivity = (() => {
     return history;
   }
 
-  function createChat({api, openSummaries, onUnauthorized, toggle, label, icon, body}) {
+  const chatStatusIcons = new Map([
+    ["running", ["运行中", "M12 3a9 9 0 1 1-9 9"]],
+    ["completed", ["成功", "m4.5 12 5 5 10-11"]],
+    ["failed", ["失败", "m6 6 12 12 M18 6 6 18"]],
+    ["interrupted", ["已中断", "M8 5v14 M16 5v14"]],
+    ["pending", ["等待中", "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18 M12 7v5l3 2"]],
+    ["unknown", ["未知", "M8.5 8a3.5 3.5 0 1 1 6.5 2q-.5 1-2 2-1 .7-1 2.5 M12 18h.01"]],
+  ]);
+
+  function chatSummaryLine(item) {
+    const line = element("span", "chat-summary-row");
+    const icon = element("span", "activity-icon");
+    icon.setAttribute("aria-hidden", "true");
+    const kind = item.kind === "compaction" ? "context" : typeKinds.get(item.kind) || item.kind;
+    setActivityIcon(icon, {kind, tool: item.title});
+    const title = element("span", "chat-summary-title");
+    text(title, item.title);
+    const meta = element("span", "chat-summary-meta");
+    const state = element("span", "chat-summary-status");
+    const [name, outline] = chatStatusIcons.get(item.status) || chatStatusIcons.get("unknown");
+    state.dataset.state = item.status;
+    const alt = element("span", "sr-only");
+    text(alt, name);
+    state.append(alt, outlineIcon(outline));
+    meta.append(state);
+    if (["completed", "failed", "interrupted"].includes(item.status) && Number.isFinite(item.durationMs)) {
+      const duration = element("span", "chat-summary-duration");
+      text(duration, (item.durationMs / 1000) + " 秒");
+      meta.append(duration);
+    }
+    line.append(icon, title, meta);
+    return line;
+  }
+
+  function createChat({api, openSummaries, onUnauthorized, toggle, label, body}) {
     let visible = false, ready = false, connection = "", pageRequest, nextBefore;
     const rows = new Map();
-    const glyphKind = {reasoning: "thinking", compaction: "context"};
-    const summaryTime = new Intl.DateTimeFormat("zh-CN", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit"});
     const transcript = element("div", "activity-transcript");
     transcript.setAttribute("role", "region");
     transcript.setAttribute("aria-label", "主会话的活动记录");
@@ -673,75 +709,49 @@ globalThis.LoomSessionActivity = (() => {
     transcript.append(more, message, timeline);
     body.append(connectionNotice, transcript, live);
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-    const current = element("span", "chat-activity-current");
-    label.replaceChildren(current);
-    let outgoing;
-
-    function setSummaryIcon(node, item) {
-      setActivityIcon(node, {kind: glyphKind[item?.kind] || item?.kind || "status", tool: item?.title});
-    }
+    let presented, current;
 
     function summary(roll = false) {
-      const latest = rows.get(Number(timeline.lastElementChild?.dataset.seq))?.item;
-      const result = latest && [
-        latest.title, states.get(latest.status), Number.isFinite(latest.durationMs) ? formatDuration(latest.durationMs) : "",
-      ].filter(Boolean).join(" · ");
-      const value = connection || result || (ready ? "等待新活动" : "正在连接…");
+      const latest = timeline.lastElementChild?.firstElementChild;
+      const value = latest || connection || (ready ? "等待新活动" : "正在连接…");
       notice(connectionNotice, body.hidden ? "" : connection);
-      const previous = current.textContent;
-      if (previous !== value) {
-        outgoing?.remove();
-        outgoing = undefined;
-        for (const animation of current.getAnimations()) animation.cancel();
-        text(current, value);
-        if (body.hidden && roll && previous && !reducedMotion.matches) {
-          const old = element("span", "chat-activity-outgoing");
-          text(old, previous);
+      if (presented !== value) {
+        const old = current;
+        current = element("span", "chat-activity-current");
+        current.append(latest ? latest.cloneNode(true) : value);
+        label.replaceChildren(current);
+        if (body.hidden && roll && old && !reducedMotion.matches) {
+          old.className = "chat-activity-outgoing";
           old.setAttribute("aria-hidden", "true");
           label.append(old);
-          outgoing = old;
           const transition = {duration: 210, easing: "ease-out"};
           old.animate([{transform: "translateY(0)", opacity: 1}, {transform: "translateY(-100%)", opacity: 0}], transition)
             .finished.then(() => old.remove(), () => old.remove());
           current.animate([{transform: "translateY(100%)", opacity: 0}, {transform: "translateY(0)", opacity: 1}], transition);
         }
+        presented = value;
       }
-      setSummaryIcon(icon, latest);
       toggle.setAttribute("aria-expanded", String(!body.hidden));
-      toggle.setAttribute("aria-label", body.hidden ? "展开活动记录，" + value : "收起活动记录");
+      if (body.hidden) toggle.removeAttribute("aria-label");
+      else toggle.setAttribute("aria-label", "收起活动记录");
     }
 
     function updateRow(item) {
       if (!Number.isSafeInteger(item?.seq) || !Number.isSafeInteger(item.revision)) return false;
       let row = rows.get(item.seq);
-      if (row && row.item.revision >= item.revision) return false;
+      if (row && row.revision >= item.revision) return false;
       if (!row) {
-        const li = element("li", "chat-summary-row");
+        const li = element("li");
         li.dataset.seq = String(item.seq);
-        const time = element("time");
-        const iconNode = element("span", "activity-icon");
-        iconNode.setAttribute("aria-hidden", "true");
-        const title = element("span", "chat-summary-title");
-        const state = element("span");
-        const duration = element("span");
-        const meta = element("span", "chat-summary-meta");
-        meta.append(time, state, duration);
-        li.append(iconNode, title, meta);
         let above = timeline.lastElementChild;
         while (above && Number(above.dataset.seq) > item.seq) above = above.previousElementSibling;
         timeline.insertBefore(li, above ? above.nextElementSibling : timeline.firstElementChild);
-        row = {li, time, icon: iconNode, title, state, duration};
+        row = {li};
         rows.set(item.seq, row);
       }
-      row.item = item;
+      row.revision = item.revision;
       row.li.dataset.kind = item.kind;
-      setSummaryIcon(row.icon, item);
-      text(row.title, item.title);
-      status(row.state, item.status);
-      notice(row.duration, Number.isFinite(item.durationMs) ? formatDuration(item.durationMs) : "");
-      const date = new Date(item.at);
-      row.time.dateTime = item.at || "";
-      text(row.time, item.at && Number.isFinite(+date) ? summaryTime.format(date) : "");
+      row.li.replaceChildren(chatSummaryLine(item));
       return true;
     }
 

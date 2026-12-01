@@ -121,38 +121,36 @@ async function assertSingleLineActivities(page, longTool) {
     const rows = [...transcript.querySelectorAll('.chat-summary-row')];
     const overflow = [document.scrollingElement, transcript, ...rows].find(node => node.scrollWidth > node.clientWidth + 1);
     const badRows = rows.filter(row => {
-      const cells = [row.querySelector('.activity-icon svg'), row.querySelector('.chat-summary-title'),
-        ...row.querySelectorAll('.chat-summary-meta > :not([hidden])')];
-      if (cells.some(cell => !cell) || cells.length < 4) return true;
+      const cells = [row.querySelector('.activity-icon'), row.querySelector('.chat-summary-title'),
+        row.querySelector('.chat-summary-status'), ...row.querySelectorAll('.chat-summary-duration:not([hidden])')];
+      if (cells.some(cell => !cell)) return true;
       const boxes = cells.map(node => node.getBoundingClientRect());
       const bounds = row.getBoundingClientRect();
       const sameLine = Math.max(...boxes.map(box => box.top)) < Math.min(...boxes.map(box => box.bottom));
       return !sameLine || boxes.some((box, i) => !box.width || !box.height || box.left < bounds.left - 1 ||
         box.right > bounds.right + 1 || (i && box.left < boxes[i - 1].right - 1));
-    }).map(row => row.dataset.seq);
-    const row = rows.find(node => Number(node.dataset.seq) === tool.seq);
+    }).map(row => row.closest('li').dataset.seq);
+    const row = transcript.querySelector(`li[data-seq="${tool.seq}"] .chat-summary-row`);
     const title = row.querySelector('.chat-summary-title');
-    const meta = [...row.querySelectorAll('.chat-summary-meta > *')];
-    // Measure painted text too: a narrow metadata cell might otherwise hide part of its value.
-    const metadataFits = meta.every(node => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const rects = [...range.getClientRects()];
-      const box = node.getBoundingClientRect();
-      return rects.length === 1 && rects[0].width > 0 && rects[0].left >= box.left - 1 && rects[0].right <= box.right + 1;
-    });
+    const duration = row.querySelector('.chat-summary-duration');
+    const range = document.createRange();
+    range.selectNodeContents(duration);
+    const rects = [...range.getClientRects()];
+    const box = duration.getBoundingClientRect();
     return {overflow: overflow?.tagName, badRows, title: title.textContent, ellipsis: getComputedStyle(title).textOverflow,
       titleClipped: title.scrollWidth > title.clientWidth && getComputedStyle(title).overflowX === 'hidden',
-      metadata: meta.map(node => node.innerText), metadataFits};
+      duration: duration.innerText, durationFits: rects.length === 1 && rects[0].width > 0 &&
+        rects[0].left >= box.left - 1 && rects[0].right <= box.right + 1,
+      hasTime: !!transcript.querySelector('time') || /\d{1,2}:\d{2}/.test(transcript.innerText)};
   }, longTool);
   assert.equal(layout.overflow, undefined, 'Activity rows, transcript and viewport must fit horizontally');
   assert.deepEqual(layout.badRows, [], 'Every activity should keep its icon, title and metadata together on one line');
   assert.equal(layout.title, longTool.title);
   assert.equal(layout.ellipsis, 'ellipsis');
   assert.ok(layout.titleClipped, 'The long tool name should use the space left by the metadata');
-  assert.match(layout.metadata[0], /\d+:\d{2}/);
-  assert.deepEqual(layout.metadata.slice(1), ['已完成', '1.2 秒']);
-  assert.ok(layout.metadataFits, 'Time, status and duration must remain fully visible');
+  assert.equal(layout.duration, '1.2 秒');
+  assert.ok(layout.durationFits, 'The duration beside a clipped tool name must remain fully visible');
+  assert.equal(layout.hasTime, false, 'Chat activity should omit wall-clock timestamps');
 }
 
 async function assertCompactRail(page) {
@@ -589,8 +587,11 @@ try {
   await shell.evaluateOnNewDocument(() => {
     const clients = new Set();
     const frame = (event, data) => new TextEncoder().encode('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
-    const feed = window.activityFeed = {clients, opens: 0, overviewOpens: 0, resumes: [], send(item) {
+    const feed = window.activityFeed = {clients, opens: 0, overviewOpens: 0, resumes: [], holdReady: false, send(item) {
       for (const client of clients) client.enqueue(frame('activity', item));
+    }, ready() {
+      this.holdReady = false;
+      for (const client of clients) client.enqueue(frame('ready', {}));
     }, disconnect() {
       for (const client of clients) client.close();
       clients.clear();
@@ -607,7 +608,7 @@ try {
       return Promise.resolve(new Response(new ReadableStream({start(controller) {
         if (chat) {
           clients.add(controller);
-          controller.enqueue(frame('ready', {}));
+          if (!feed.holdReady) controller.enqueue(frame('ready', {}));
         } else controller.enqueue(frame('snapshot', {sessions: [{id: 'other', state: 'idle', recent: []}]}));
         options.signal.addEventListener('abort', () => {if (!chat || clients.delete(controller)) controller.close();}, {once: true});
       }}), {headers: {'Content-Type': 'text/event-stream'}}));
@@ -626,10 +627,11 @@ try {
   const item = (seq, values = {}) => ({seq, revision: seq, kind: 'tool', title: 'exec_command', status: 'completed',
     at: '2026-12-01T10:30:00Z', durationMs: 123, ...values});
   const longTool = item(78, {title: 'mcp__project_materials__search_registered_document_sessions_and_list_recent_activity', durationMs: 1200});
-  const liveItems = Array.from({length: 58}, (_, i) => item(i + 20));
-  liveItems.push(longTool, item(79, {title: 'web_search', status: 'running', durationMs: undefined}),
+  const liveItems = Array.from({length: 56}, (_, i) => item(i + 20));
+  liveItems.push(item(76, {durationMs: 0}), item(77, {durationMs: 62000}), longTool,
+    item(79, {title: 'web_search', status: 'running', durationMs: undefined}),
     item(80, {kind: 'reasoning', title: '思考'}), item(81, {kind: 'compaction', title: '上下文压缩'}),
-    item(82, {title: 'runtime_eval', status: 'running', durationMs: undefined}));
+    item(82, {title: 'runtime_eval', status: 'running', durationMs: 750}));
   let signedIn = true;
   let contextResets = 0;
   let sentMessage;
@@ -738,7 +740,7 @@ try {
       const parts = [];
       for (let text = walker.nextNode(); text; text = walker.nextNode()) {
         const parent = text.parentElement;
-        if (!parent.closest('.sr-only, svg') && parent.checkVisibility()) parts.push(text.textContent);
+        if (!parent.closest('.sr-only, svg, [aria-hidden="true"]') && parent.checkVisibility()) parts.push(text.textContent);
       }
       return parts.join(' ').replace(/\s+/g, ' ').trim();
     });
@@ -749,17 +751,57 @@ try {
       assert.equal(visible, labels[0]);
       assert.ok([labels[0], '收起' + labels[0]].includes(accessible), accessible);
     } else {
-      if (selector === '#chatActivityToggle') assert.equal(visible, labels[0]);
+      if (selector === '#chatActivityToggle') assert.equal(visible, labels.join(' '));
       for (const label of labels) assert.ok(visible.includes(label) && accessible.includes(label), JSON.stringify({visible, accessible, label}));
     }
+    return accessible;
   }
-  const waitSummary = text => shell.waitForFunction(value => document.querySelector('#chatActivitySummary').innerText.trim() === value, {}, text);
   const push = (...items) => shell.evaluate(rows => rows.forEach(row => activityFeed.send(row)), items);
-  const running = 'runtime_eval · 运行中';
-  const finished = 'runtime_eval · 已完成 · 1.2 秒';
+  const running = {title: 'runtime_eval', state: 'running', statusLabel: '运行中', duration: ''};
+  const finished = {title: 'runtime_eval', state: 'completed', statusLabel: '成功', duration: '1.2 秒'};
+  const failed = {title: 'web_search', state: 'failed', statusLabel: '失败', duration: '0.09 秒'};
   const chatPanel = '#chatActivityPanel';
   const transcript = chatPanel + ' .activity-transcript';
   const row = seq => chatPanel + ' [data-seq="' + seq + '"]';
+  const rowView = seq => row(seq) + ' .chat-summary-row';
+  const chatPreview = '#chatActivityToggle .chat-activity-current .chat-summary-row';
+  async function assertActivityView(selector, expected) {
+    await shell.waitForFunction((selector, expected) => {
+      const node = document.querySelector(selector);
+      return node?.querySelector('.chat-summary-title')?.textContent === expected.title &&
+        node.querySelector('.chat-summary-status')?.dataset.state === expected.state;
+    }, {}, selector, expected);
+    const view = await shell.$eval(selector, node => {
+      const kind = node.querySelector('.activity-icon');
+      const title = node.querySelector('.chat-summary-title');
+      const status = node.querySelector('.chat-summary-status');
+      const duration = node.querySelector('.chat-summary-duration');
+      const label = status.querySelector('.sr-only');
+      const icon = status.querySelector('svg');
+      const cells = [kind, title, status];
+      if (duration?.checkVisibility()) cells.push(duration);
+      const boxes = cells.map(child => child.getBoundingClientRect());
+      const bounds = node.getBoundingClientRect();
+      const oneLine = Math.max(...boxes.map(box => box.top)) < Math.min(...boxes.map(box => box.bottom)) &&
+        boxes.every((box, i) => box.width > 0 && box.right <= bounds.right + 1 && box.left >= (i ? boxes[i - 1].right : bounds.left) - 1);
+      return {oneLine, hasTime: !!node.querySelector('time') || /\d{1,2}:\d{2}/.test(node.textContent),
+        decorative: [kind.querySelector('svg'), icon].every(svg => svg?.closest('[aria-hidden="true"]') && svg.getBoundingClientRect().width > 0),
+        signature: {kindIcon: kind.dataset.icon, statusIcon: icon?.innerHTML, title: title.textContent,
+          state: status.dataset.state, statusLabel: label?.textContent, duration: duration?.checkVisibility() ? duration.textContent : ''}};
+    });
+    assert.ok(view.oneLine && view.decorative && !view.hasTime, JSON.stringify(view));
+    const {kindIcon, statusIcon, ...values} = view.signature;
+    assert.ok(kindIcon && statusIcon, 'Both the activity type and its status should have a glyph');
+    assert.deepEqual(values, expected);
+    return view.signature;
+  }
+  async function assertActivityPreview(expected) {
+    const view = await assertActivityView(chatPreview, expected);
+    const labels = expected.duration ? [expected.title, expected.duration] : [expected.title];
+    const name = await assertRailHeader('#chatActivityToggle', false, ...labels);
+    assert.ok(name.includes(expected.statusLabel), name);
+    return view;
+  }
   await shell.waitForFunction(() => activityFeed.clients.size === 1);
   await shell.click('#chatActivityToggle');
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
@@ -767,8 +809,9 @@ try {
   assert.deepEqual(activityRequests, [], 'Opening an empty panel must not automatically request past events');
   await shell.click('#chatActivityToggle');
   await push(...liveItems);
-  await waitSummary(running);
-  await assertRailHeader('#chatActivityToggle', false, running);
+  const runningPreview = await assertActivityPreview(running);
+  assert.ok(await shell.$eval(chatPreview + ' .chat-summary-status', node => node.getAnimations({subtree: true})
+    .some(animation => animation.effect.getTiming().iterations === Infinity)), 'Running activity should show an animated spinner');
   assert.deepEqual(activityRequests, [], 'Collapsed chat activity should not load any history');
   const chatGeometry = () => shell.evaluate(() => {
     const rect = id => document.getElementById(id).getBoundingClientRect().toJSON();
@@ -783,6 +826,9 @@ try {
   await shell.keyboard.press('Enter');
   await shell.waitForSelector(row(82));
   await assertSingleLineActivities(shell, longTool);
+  assert.deepEqual(await assertActivityView(rowView(82), running), runningPreview);
+  assert.deepEqual(await shell.$$eval([20, 76, 77, 78].map(seq => rowView(seq) + ' .chat-summary-duration').join(','),
+    nodes => nodes.map(node => node.innerText)), ['0.123 秒', '0 秒', '62 秒', '1.2 秒']);
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
   assert.match(await shell.$eval(row(80), node => node.innerText), /思考/);
   assert.match(await shell.$eval(row(81), node => node.innerText), /上下文压缩/);
@@ -794,33 +840,53 @@ try {
   await shell.click(row(82));
   const failedTool = item(79, {revision: 83, title: 'web_search', status: 'failed', durationMs: 90});
   await push(failedTool);
-  await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('失败'), {}, row(79));
-  const failureText = await shell.$eval(row(79), node => node.innerText);
-  assert.match(failureText, /90\s*毫秒/);
+  const failedView = await assertActivityView(rowView(79), failed);
+  assert.notEqual(failedView.statusIcon, runningPreview.statusIcon);
   assert.equal(await shell.$$eval(row(79), nodes => nodes.length), 1);
   await assertActivityScrollContained(shell);
   const readingTop = await shell.$eval(transcript, node => {node.scrollTop = 100; return node.scrollTop;});
   assert.ok(readingTop > 0);
   await push(item(82, {revision: 84, title: 'runtime_eval', durationMs: 1200}),
-    item(82, {revision: 82, title: 'runtime_eval', status: 'running', durationMs: undefined}),
-    item(83, {revision: 85, kind: 'plan', title: '更新计划'}));
+    item(82, {revision: 82, title: 'runtime_eval', status: 'running', durationMs: undefined}));
   const jump = chatPanel + ' .activity-live';
   await shell.waitForSelector(jump, {visible: true});
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
   assert.ok(Math.abs((await shell.$eval(transcript, node => node.scrollTop)) - readingTop) < 2,
     'A live activity interrupted reading older entries');
   await shell.click(jump);
-  const completedTool = await shell.$eval(row(82), node => node.innerText);
-  assert.match(completedTool, /已完成/);
-  assert.match(completedTool, /1\.2\s*秒/);
+  const completedView = await assertActivityView(rowView(82), finished);
+  assert.equal(new Set([runningPreview.statusIcon, failedView.statusIcon, completedView.statusIcon]).size, 3,
+    'Spinner, failure cross and success check should be distinct glyphs');
   assert.equal(await shell.$$eval(row(82), nodes => nodes.length), 1, 'Tool lifecycle updates must update the same row');
   assert.ok(await shell.$eval(transcript, node => node.scrollHeight - node.scrollTop - node.clientHeight < 4));
-  await shell.evaluate(() => activityFeed.disconnect());
+  await shell.click('#chatActivityToggle');
+  assert.deepEqual(await assertActivityPreview(finished), completedView, 'A revision of the latest tool must appear immediately on collapse');
+  await shell.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
+  const planRunning = {...running, title: '更新计划'};
+  const planFailed = {...failed, title: '更新计划', duration: '0 秒'};
+  await push(item(83, {revision: 85, kind: 'plan', title: planRunning.title, status: 'running'}));
+  await assertActivityPreview(planRunning);
+  assert.deepEqual(await shell.$eval('#chatActivityToggle', node => node.getAnimations({subtree: true}).map(a => a.playState)), [],
+    'Reduced motion should keep the running indicator and rolling preview still');
+  await push(item(83, {revision: 86, kind: 'plan', title: planFailed.title, status: 'failed', durationMs: 0}));
+  const failedPreview = await assertActivityPreview(planFailed);
+  await shell.evaluate(() => {activityFeed.holdReady = true; activityFeed.disconnect();});
   await shell.waitForFunction(() => activityFeed.opens >= 2 && activityFeed.clients.size === 1);
   assert.deepEqual(await shell.evaluate(() => activityFeed.resumes), [['', null], ['', null]]);
+  assert.deepEqual(await assertActivityPreview(planFailed), failedPreview, 'Disconnection should preserve the latest activity');
+  await shell.emulateMediaFeatures([]);
+  await shell.click('#chatActivityToggle');
+  assert.deepEqual(await assertActivityView(rowView(83), planFailed), failedPreview);
+  const connectionNotice = chatPanel + ' > [role="status"]';
+  assert.match(await shell.$eval(connectionNotice, node => node.checkVisibility() ? node.innerText : ''), /重连/,
+    'An expanded panel should report the disconnected stream separately from its rows');
+  await shell.evaluate(() => activityFeed.ready());
+  await shell.waitForSelector(connectionNotice, {hidden: true});
+  assert.deepEqual(await assertActivityView(rowView(83), planFailed), failedPreview);
   // Sequence 84 was missed while offline. Only a user's history request may read older rows.
   await push(item(85, {revision: 87, title: 'runtime_eval', durationMs: 1200}));
   await shell.waitForSelector(row(85));
+  const latest = await assertActivityView(rowView(85), finished);
   assert.deepEqual(activityRequests, [], 'Receiving, opening, clicking rows and reconnecting must not request history or details');
   await shell.click(chatPanel + ' .activity-more');
   await shell.waitForSelector(row(19));
@@ -831,8 +897,7 @@ try {
   assert.deepEqual(activityRequests, [{pathname: '/api/chat-activity', before: '20'}, {pathname: '/api/chat-activity', before: '10'}]);
   await assertActivityScrollContained(shell);
   await shell.click('#chatActivityToggle');
-  await waitSummary(finished);
-  await assertRailHeader('#chatActivityToggle', false, finished);
+  assert.deepEqual(await assertActivityPreview(finished), latest, 'Loading earlier pages should preserve the collapsed latest activity');
   assert.deepEqual(await chatGeometry(), compactChat, 'Closing activity shifted the chat');
   const queueRows = () => shell.$$eval('#queueCalls > li', rows => rows.map(row => row.dataset.id));
   const queueCaptions = () => shell.$$eval('#queueHeadlines .queue-caption', nodes => nodes.map(n => n.textContent));
@@ -859,7 +924,7 @@ try {
   await shell.keyboard.press('Enter');
   await shell.waitForSelector('#queuePanel:not([hidden])');
   await assertRailHeader('#queueToggle', true, '调用队列');
-  await assertRailHeader('#chatActivityToggle', false, finished);
+  await assertActivityPreview(finished);
   assert.equal(await shell.$eval(chatPanel, node => node.hidden), true);
   await shell.waitForSelector(separator, {hidden: true});
   await shell.click('#chatActivityToggle');
@@ -1006,19 +1071,26 @@ try {
       document.querySelector('#activityPage').hidden, document.querySelector('#navActivity').getClientRects().length]),
     [false, true, 0]);
     await assertComposerLayout(shell, true);
-    await waitSummary(running);
+    const phonePreview = await assertActivityPreview(running);
     assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, 0],
       'Phone chat should use only its compact live stream');
     if (width === 320) {
       await shell.click('#chatActivityToggle');
       await shell.waitForSelector(row(82), {visible: true});
+      assert.deepEqual(await assertActivityView(rowView(82), running), phonePreview);
       await assertSingleLineActivities(shell, longTool);
       await shell.click('#chatActivityToggle');
+      await push({...longTool, seq: 83, revision: 83});
+      await assertActivityPreview({...finished, title: longTool.title});
+      assert.ok(await shell.$eval(chatPreview + ' .chat-summary-title', title =>
+        title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis'),
+      'A long name must also truncate in the collapsed phone preview');
     }
     if (width === 390) {
       const before = await chatGeometry();
       await shell.click('#chatActivityToggle');
       await shell.waitForSelector(row(82), {visible: true});
+      assert.deepEqual(await assertActivityView(rowView(82), running), phonePreview);
       await assertSingleLineActivities(shell, longTool);
       const phoneHandle = await shell.waitForSelector(separator, {visible: true});
       await assertRailHeader('#chatActivityToggle', true, '活动记录');
@@ -1041,7 +1113,7 @@ try {
       }), 'Narrow layout should open activity over the chat');
       assert.deepEqual(await chatGeometry(), before);
       await shell.click('#chatActivityToggle');
-      await assertRailHeader('#chatActivityToggle', false, running);
+      assert.deepEqual(await assertActivityPreview(running), phonePreview);
       await assertRailHeader('#queueToggle', true, '调用队列');
     }
     await assertUsage(shell, expected);

@@ -211,7 +211,7 @@ input:focus, textarea:focus { outline: none; }
 
 .chat { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
 .chat:has(> .chat-activity-rail:not([hidden])) {
-  grid-template-columns: minmax(0, 1fr) clamp(17rem, 23vw, 20rem);
+  grid-template-columns: minmax(0, 1fr) clamp(19rem, 27vw, 24rem);
 }
 .chat > :is(.message-scroll, .chat-bottom) { grid-column: 1; }
 .chat-activity-rail {
@@ -222,7 +222,7 @@ input:focus, textarea:focus { outline: none; }
   min-width: 0;
   min-height: 0;
   border-inline-start: 1px solid var(--line);
-  background: var(--subtle);
+  background: var(--surface);
 }
 .chat-activity-toggle {
   display: flex;
@@ -233,20 +233,13 @@ input:focus, textarea:focus { outline: none; }
   min-height: 2.75rem;
   padding: .5rem .85rem;
   border: 0;
-  background: transparent;
+  background: var(--surface);
   color: var(--ink);
   text-align: start;
 }
-.chat-activity-toggle:hover { background: var(--active); }
+.chat-activity-toggle:hover .chat-activity-summary { text-decoration: underline; text-underline-offset: .2em; }
 .chat-activity-toggle:focus-visible { outline-offset: -3px; }
 .chat-activity-toggle[aria-expanded="true"] .queue-chevron { transform: rotate(180deg); }
-.chat-activity-label {
-  flex: none;
-  padding-inline-end: .55rem;
-  border-inline-end: 1px solid var(--line);
-  color: var(--muted);
-  font-size: .75rem;
-}
 .chat-activity-toggle .activity-icon { align-self: center; }
 .chat-activity-toggle .activity-icon:empty { display: none; }
 .chat-activity-summary {
@@ -273,6 +266,7 @@ input:focus, textarea:focus { outline: none; }
   background: var(--surface);
 }
 .chat-activity-panel .activity-transcript { flex: 1; min-height: 0; max-height: none; }
+.chat-activity-panel .activity-event[data-side="incoming"] details { background: var(--surface); border-color: var(--line); }
 .chat-activity-panel .activity-live { flex: none; }
 .phone-chat-header { display: none; }
 :is(.history, .composer-wrap) {
@@ -486,6 +480,8 @@ input:focus, textarea:focus { outline: none; }
   border-block-start: 1px solid var(--line);
 }
 .activity-transcript {
+  /* Keep absolutely positioned screen-reader labels inside the scrolling history. */
+  position: relative;
   max-height: min(68vh, 37rem);
   overflow: auto;
   overscroll-behavior: contain;
@@ -1043,11 +1039,10 @@ input:focus, textarea:focus { outline: none; }
   .chat-activity-toggle {
     padding-inline: max(.7rem, env(safe-area-inset-left)) max(.7rem, env(safe-area-inset-right));
     border-block-end: 1px solid var(--line);
-    background: var(--subtle);
   }
   .chat-activity-panel {
     justify-self: end;
-    width: min(100%, 22rem);
+    width: min(100%, 25rem);
     border: 1px solid var(--line);
     border-width: 0 0 1px 1px;
     box-shadow: -.25rem .3rem .9rem #0001;

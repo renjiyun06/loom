@@ -72,7 +72,8 @@ async function assertComposerLayout(page, phone = false) {
 
 async function assertWhiteSurfaces(page) {
   const surfaces = await page.evaluate(() => {
-    const selectors = ['body', '.entry', '.workspace-nav', '#messageScroll', '.chat-bottom', '.activity-page', '.activity-workspace'];
+    const selectors = ['body', '.entry', '.workspace-nav', '#messageScroll', '.chat-bottom', '#chatActivityRail',
+      '#chatActivityToggle', '#chatActivityPanel', '.activity-page', '.activity-workspace'];
     return selectors.map(selector => {
       let node = document.querySelector(selector);
       while (node && getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)') node = node.parentElement;
@@ -87,6 +88,32 @@ async function assertWhiteSurfaces(page) {
   assert.deepEqual(divider.slice(0, 2), ['1px', 'solid']);
   assert.notEqual(divider[2], 'rgb(255, 255, 255)');
   assert.equal(await page.$eval('#chat', chat => getComputedStyle(chat).borderInlineStartWidth), '0px');
+}
+
+async function assertActivityScrollContained(page) {
+  const layout = await page.evaluate(() => {
+    const root = document.scrollingElement;
+    const transcript = document.querySelector('#chatActivityPanel .activity-transcript');
+    const panel = document.getElementById('chatActivityPanel');
+    const rail = document.getElementById('chatActivityRail');
+    const history = document.getElementById('messageScroll');
+    const previous = transcript.scrollTop;
+    const historyTop = history.scrollTop;
+    transcript.scrollTop = previous > 60 ? previous - 60 : previous + 60;
+    const movement = Math.abs(previous - transcript.scrollTop);
+    window.scrollTo(0, root.scrollHeight);
+    const result = {rootHeight: root.scrollHeight, viewportHeight: root.clientHeight, rootTop: root.scrollTop,
+      movement, panelTop: panel.scrollTop, railTop: rail.scrollTop, chatMovement: history.scrollTop - historyTop,
+      overshoot: panel.getBoundingClientRect().bottom - innerHeight,
+      scrollStyle: getComputedStyle(transcript).overflowY};
+    transcript.scrollTop = previous;
+    return result;
+  });
+  assert.ok(layout.rootHeight <= layout.viewportHeight + 1 && layout.overshoot <= 1,
+    'Expanded activity must fit the viewport: ' + JSON.stringify(layout));
+  assert.deepEqual([layout.rootTop, layout.panelTop, layout.railTop, layout.chatMovement], [0, 0, 0, 0]);
+  assert.ok(layout.movement >= 59 && ['auto', 'scroll'].includes(layout.scrollStyle),
+    'Only the activity transcript should scroll: ' + JSON.stringify(layout));
 }
 
 async function assertUsage(page, expected) {
@@ -563,7 +590,10 @@ try {
     if (pathname === '/api/activity' || pathname === '/api/activity/detail') {
       const params = new URL(request.url()).searchParams;
       activityRequests.push({pathname, session: params.get('session'), seq: params.get('seq')});
-      if (pathname.endsWith('/detail')) return request.respond({contentType: 'application/json', body: JSON.stringify({text: '活动详情 ' + params.get('seq')})});
+      if (pathname.endsWith('/detail')) {
+        const text = ['活动详情 ' + params.get('seq'), ...Array.from({length: 70}, (_, i) => '报价明细 ' + (i + 1))].join('\n');
+        return request.respond({contentType: 'application/json', body: JSON.stringify({text})});
+      }
       const end = Math.min(newestEvent, Number(params.get('before') || newestEvent + 1) - 1);
       const items = Array.from({length: Math.min(30, end)}, (_, i) => {
         const seq = end - i;
@@ -646,6 +676,11 @@ try {
   assert.ok(top > 0);
   const waitSummary = text => shell.waitForFunction(value => document.querySelector('#chatActivitySummary').innerText.includes(value), {}, text);
   await waitSummary('正在读取报价单');
+  assert.equal(await shell.$eval('#chatActivityToggle', toggle => {
+    const remaining = toggle.cloneNode(true);
+    remaining.querySelectorAll('#chatActivitySummary, .sr-only, svg').forEach(node => node.remove());
+    return remaining.textContent.trim();
+  }), '', 'The compact row should have no static text beside the activity summary');
   assert.equal(await shell.$eval('#chatActivityToggle', node => node.getAttribute('aria-expanded')), 'false');
   assert.deepEqual(activityRequests, [], 'Collapsed chat activity should not load any history');
   await shell.evaluate(() => activityFeed.update('other', 'running', [{seq: 101, text: '其他会话正在执行', kind: 'tool'}]));
@@ -656,6 +691,8 @@ try {
   const compactChat = await chatGeometry();
   assert.ok(await shell.$eval('#chatActivityToggle', toggle =>
     toggle.getBoundingClientRect().left >= document.getElementById('messageScroll').getBoundingClientRect().right - 1));
+  const railWidth = await shell.$eval('#chatActivityRail', rail => rail.clientWidth);
+  assert.ok(railWidth > 320 && railWidth < compactChat[0].width, 'Keep a readable desktop activity column beside the wider chat');
   assert.equal(await shell.$eval('#chatActivitySummary', node => node.innerText.includes('其他会话')), false);
   await shell.focus('#chatActivityToggle');
   await shell.keyboard.press('Enter');
@@ -664,11 +701,14 @@ try {
   await shell.waitForSelector(chatPanel + ' [data-seq="40"]');
   assert.equal(await shell.$eval(chatPanel + ' .activity-event', row => row.dataset.seq), '17',
     'Chat should initially show only the latest call when the history page also contains an earlier call');
+  assert.equal(await shell.$eval(chatPanel + ' [data-side="incoming"] details', node =>
+    getComputedStyle(node).backgroundColor), 'rgb(255, 255, 255)');
   assert.deepEqual(await chatGeometry(), compactChat, 'Opening activity shifted the chat');
   assert.ok(await shell.$eval(transcript, node => node.scrollHeight - node.clientHeight - node.scrollTop < 4),
     'Opening the panel should reveal the newest activity');
   await shell.click(chatPanel + ' [data-seq="40"] summary');
   await shell.waitForFunction(() => document.querySelector('#chatActivityPanel [data-seq="40"]').innerText.includes('活动详情 40'));
+  await assertActivityScrollContained(shell);
   await shell.click(chatPanel + ' [data-seq="40"] summary');
   const readingTop = await shell.$eval(transcript, node => {node.scrollTop = 100; return node.scrollTop;});
   assert.ok(readingTop > 0);
@@ -684,6 +724,7 @@ try {
   assert.ok(await shell.$eval(transcript, node => node.scrollHeight - node.scrollTop - node.clientHeight < 4));
   await shell.click(chatPanel + ' .activity-more');
   await shell.waitForSelector(chatPanel + ' [data-seq="16"]');
+  await assertActivityScrollContained(shell);
   assert.ok(activityRequests.every(read => read.session === 'main'));
   await shell.click('#chatActivityToggle');
   assert.deepEqual(await chatGeometry(), compactChat, 'Closing activity shifted the chat');
@@ -798,6 +839,7 @@ try {
       const before = await chatGeometry();
       await shell.click('#chatActivityToggle');
       await shell.waitForSelector(chatPanel + ' [data-seq="41"]', {visible: true});
+      await assertActivityScrollContained(shell);
       assert.ok(await shell.$eval(chatPanel, panel => {
         const box = panel.getBoundingClientRect();
         const history = document.getElementById('messageScroll').getBoundingClientRect();

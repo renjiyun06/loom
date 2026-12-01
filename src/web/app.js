@@ -567,8 +567,7 @@ async function refreshState() {
     if (previousActiveId && previousActiveId !== activeMessageId) {
       const previous = messageNodes.get(`${previousActiveId}-user`);
       if (previous?.row.classList.contains("processing")) {
-        previous.row.classList.remove("processing");
-        previous.state.hidden = true;
+        updateMessageState(previous, false, false);
       }
     }
     observeReplyCompletion(state.latestReplyId);
@@ -1124,27 +1123,30 @@ function newMessage() {
   player.controls = true;
   player.preload = "none";
   player.setAttribute("aria-label", "播放原始录音");
-  const voiceStatus = element("p");
-  audio.append(player, voiceStatus);
+  const voiceFallback = element("span", "", "语音消息");
+  audio.append(player, voiceFallback);
   const content = element("div", "message-text");
   const attachments = element("ul", "attachment-list message-attachments");
   attachments.setAttribute("aria-label", "附件");
   const corrections = element("div", "message-corrections");
   const correctionList = element("ul");
   corrections.append(element("p", "", "补充"), correctionList);
+  const footer = element("div", "message-meta");
+  const voiceStatus = element("span", "message-voice-status");
   const state = element("div", "message-state");
   const status = element("span", "message-state-label");
   status.setAttribute("role", "status");
-  const promote = element("button", "quiet message-promote", "插队");
+  const promote = element("button", "quiet message-action message-promote", "插队");
   promote.type = "button";
   promote.title = "排到普通待处理消息前面";
   const error = element("span", "error message-state-error");
   error.setAttribute("role", "alert");
   error.hidden = true;
   state.append(status, promote, error);
-  body.append(attachments, audio, content, corrections, state);
-  row.append(body, time);
-  const node = { row, time, audio, player, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, error };
+  body.append(attachments, audio, content, corrections);
+  footer.append(voiceStatus, state, time);
+  row.append(body, footer);
+  const node = { row, footer, time, audio, player, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, error };
   promote.addEventListener("click", () => promoteMessage(node));
   return node;
 }
@@ -1249,14 +1251,20 @@ function updateMessage(node, data) {
   node.player.hidden = !source;
   setText(node.voiceStatus, voiceStatus);
   node.voiceStatus.hidden = !voiceStatus;
-  node.audio.hidden = !source && !voiceStatus;
+  node.voiceFallback.hidden = !audio || Boolean(source || text || node.attachments.childElementCount || corrections.length);
+  node.audio.hidden = !source && node.voiceFallback.hidden;
   const processing = user && data.processing === true && data.id === `${activeMessageId}-user`;
   const queued = user && data.queued === true;
   node.unanswered = queued || data.processing === true;
+  updateMessageState(node, processing, queued, data.priority === true);
+}
+
+function updateMessageState(node, processing, queued, priority) {
   node.row.classList.toggle("processing", processing);
   node.state.hidden = !queued && !processing;
-  setText(node.status, processing ? "处理中" : queued ? (data.priority ? "已优先" : "等待处理") : "");
-  node.promote.hidden = !queued || data.priority === true;
+  node.footer.hidden = node.state.hidden && node.time.hidden && node.voiceStatus.hidden;
+  setText(node.status, processing ? "处理中" : queued ? (priority ? "已优先" : "等待处理") : "");
+  node.promote.hidden = !queued || priority;
   if (node.promote.hidden) node.error.hidden = true;
 }
 

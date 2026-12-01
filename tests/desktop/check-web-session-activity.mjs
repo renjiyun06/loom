@@ -233,21 +233,27 @@ try {
   assert.equal(await page.$('#activityPage :is(textarea, input, [contenteditable="true"])'), null);
   await assertNoTooltips(page);
   await assertNeutralChrome(page, '.activity-card');
-  const modelText = card => page.$eval(card + ' .activity-card-toggle', toggle => toggle.querySelector('.session-model')?.innerText || '');
-  assert.match(await modelText(main), /GPT-6.2-Astra\s+Ultra\s+Fast/);
-  assert.match(await modelText(github), /GPT-6.2-Sol\s+Medium/);
-  assert.doesNotMatch(await modelText(github), /Fast/);
-  assert.equal(await modelText(empty), '');
+  const settingsText = card => page.$eval(card + ' .activity-card-toggle', toggle =>
+    ['.session-model', '.session-effort', '.session-fast'].map(selector => {
+      const node = toggle.querySelector(selector);
+      return node?.getClientRects().length ? node.innerText : '';
+    }));
+  assert.deepEqual(await settingsText(main), ['GPT-6.2-Astra', '思考 Ultra', 'Fast']);
+  assert.deepEqual(await settingsText(github), ['GPT-6.2-Sol', '思考 Medium', '']);
+  assert.deepEqual(await settingsText(empty), ['', '', '']);
   const contextText = card => page.$eval(card + ' .session-context', node => node.innerText);
   assert.equal(await contextText(main), '上下文 37%');
   assert.equal(await contextText(github), '上下文 0%');
   assert.equal(await contextText(empty), '上下文 —');
   assert.doesNotMatch(await page.$eval('#activitySessions', node => node.innerText), /本周|周用量|周额度/);
   assert.equal(await page.$eval(main + ' .session-name', node => node.textContent), 'main');
-  const type = await page.$$eval(main + ' .session-name,' + main + ' .session-model', nodes =>
-    nodes.map(node => [getComputedStyle(node).fontWeight, getComputedStyle(node).fontSize]));
-  assert.deepEqual(type[0], type[1]);
-  assert.equal(type[0][0], '400');
+  const type = await page.$eval(main, card =>
+    ['name', 'context', 'context-value', 'model', 'effort', 'fast'].map(field => {
+      const style = getComputedStyle(card.querySelector('.session-' + field));
+      return [style.fontWeight, style.fontSize];
+    }));
+  assert.deepEqual(type.map(([weight]) => weight), ['550', '400', '400', '400', '400', '400']);
+  assert.equal(new Set(type.map(([, size]) => size)).size, 1);
   const iconNames = selector => page.$$eval(selector + ' .activity-icon', icons => icons.map(icon => {
     const svg = icon.querySelector('svg');
     return svg && svg.getBoundingClientRect().width > 0 ? icon.dataset.icon : null;
@@ -285,7 +291,7 @@ try {
   assert.deepEqual(await preview(github), ['今日榜单已推送']);
   assert.equal(await page.$$eval('.activity-card', nodes => nodes.length), 4);
   assert.deepEqual(await iconNames(main + ' .activity-preview'), ['file', 'response', 'request']);
-  assert.match(await modelText(github), /GPT-6.2-Sol\s+High/);
+  assert.deepEqual(await settingsText(github), ['GPT-6.2-Sol', '思考 High', '']);
   assert.equal(await contextText(main), '上下文 42%');
   assert.equal(await contextText(github), '上下文 0%');
   assert.doesNotMatch(await visiblePageHeading(), /实时更新|会话活动|\d+ 个会话/);
@@ -293,10 +299,26 @@ try {
     for (const [id, state, kind, text] of [
       ['mail-review', 'running', 'search', '正在检索发票邮件'], ['weekly-report', 'idle', 'file', '本周报告已保存'],
       ['zhihu-recommendations', 'idle', 'response', '已筛选最新推荐'], ['monthly-close', 'queued', 'status', '等待处理'],
-    ]) fixture.addSession(id, {state, recent: [{seq: 1, kind, text}], model: 'gpt-6.2-sol', effort: 'high'});
+    ]) fixture.addSession(id, {state, recent: [{seq: 1, kind, text}], model: 'gpt-6.2-sol', effort: 'high',
+      modelLabel: id === 'monthly-close' ? 'Long model display name with an extended context window' : null,
+      fast: id === 'monthly-close'});
   });
   await waitPreview('[data-session="monthly-close"]', '等待处理');
-  for (const width of [1440, 1280, 850]) {
+  const headerBoxes = (card = main) => page.$eval(card + ' .activity-card-toggle', toggle => {
+    const box = node => {
+      const {left, right, top, bottom, height} = node.getBoundingClientRect();
+      return {left, right, top, bottom, height};
+    };
+    return {toggle: box(toggle), name: box(toggle.querySelector('.session-name')),
+      context: box(toggle.querySelector('.session-context')), arrow: box(toggle.querySelector('.activity-card-chevron')),
+      model: box(toggle.querySelector('.session-model')), effort: box(toggle.querySelector('.session-effort')),
+      fast: box(toggle.querySelector('.session-fast'))};
+  });
+  const updateContext = async percent => {
+    await page.evaluate(value => fixture.setContext(0, value), percent);
+    await page.waitForFunction(value => document.querySelector('[data-session="main"] .session-context-value').innerText === value + '%', {}, percent);
+  };
+  for (const width of [1680, 1280, 850]) {
     await page.setViewport({width, height: 760});
     const layout = await page.$$eval('.activity-card', cards => {
       const bounds = cards.map(card => card.getBoundingClientRect());
@@ -306,7 +328,23 @@ try {
     });
     assert.ok(layout.columns >= (width >= 1280 ? 3 : 2) && layout.columns <= 4, JSON.stringify(layout));
     assert.ok(layout.right <= width + 1 && layout.pageWidth <= width, JSON.stringify(layout));
+    await updateContext(9);
+    const before = await headerBoxes();
+    await updateContext(100);
+    const after = await headerBoxes();
+    assert.deepEqual(after.arrow, before.arrow, 'Updating context usage moved the chevron');
+    assert.deepEqual(after.toggle, before.toggle);
+    assert.ok(Math.abs(after.name.top - after.context.top) <= 1 && after.context.right <= after.arrow.left);
+    assert.ok(after.name.bottom <= after.model.top && Math.abs(after.name.left - after.model.left) <= 1);
+    assert.ok(Math.abs(after.model.top - after.effort.top) <= 1 && Math.abs(after.effort.top - after.fast.top) <= 1);
+    assert.ok(after.model.right <= after.effort.left + 1 && after.effort.right <= after.fast.left + 1);
+    const clipped = await page.$eval('[data-session="monthly-close"] .session-model', model => {
+      return {ellipsis: getComputedStyle(model).textOverflow, overflow: model.scrollWidth - model.clientWidth};
+    });
+    assert.equal(clipped.ellipsis, 'ellipsis');
+    if (width === 850) assert.ok(clipped.overflow > 0);
   }
+  await updateContext(42);
   await page.setViewport({width: 1280, height: 760});
   const cardBounds = () => page.$$eval('.activity-card', cards => cards.map(card => {
     const {x, width, top, height} = card.getBoundingClientRect();
@@ -316,6 +354,7 @@ try {
     requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await settleLayout();
   const compactBounds = await cardBounds();
+  const compactHeader = await headerBoxes();
   await page.focus(main + ' .activity-card-toggle');
   await page.keyboard.press('Enter');
   await waitTitles(main, ['调用工具 runtime_eval', '读取附件', '回复摘要']);
@@ -326,6 +365,10 @@ try {
   assert.ok((await page.$eval(main + ' .activity-timeline', n => n.innerText)).includes('附件里有两项待确认。'));
   await settleLayout();
   const openBounds = await cardBounds();
+  const openHeader = await headerBoxes();
+  for (const field of ['toggle', 'name', 'context', 'model', 'effort', 'fast']) {
+    assert.deepEqual(openHeader[field], compactHeader[field], 'Expansion moved header field ' + field);
+  }
   assert.deepEqual(openBounds.map(({id, x, width}) => [id, x, width]), compactBounds.map(({id, x, width}) => [id, x, width]));
   assert.ok(openBounds[0].height > compactBounds[0].height);
   const neighborsBelow = compactBounds.filter(card => card.x !== compactBounds[0].x && card.top > compactBounds[0].top + 1);
@@ -358,12 +401,15 @@ try {
   assert.match(narrow.text, /最后一次修订/);
   await page.setViewport({width: 1280, height: 760});
   await settleLayout();
+  const beforeToggle = await headerBoxes(github);
   await toggle(github);
   await waitTitles(github, ['榜单已生成']);
   assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="true"]', nodes => nodes.length), 2);
   await page.focus(github + ' .activity-card-toggle');
   await page.keyboard.press('Space');
   await page.waitForSelector(github + ' [aria-expanded="false"]');
+  await settleLayout();
+  assert.deepEqual(await headerBoxes(github), beforeToggle, 'Collapsing a card changed its header');
 
   await page.evaluate(() => {fixture.latest = 8; fixture.failAt = 6; fixture.notify();});
   await page.waitForSelector(main + ' .activity-retry:not([hidden])');

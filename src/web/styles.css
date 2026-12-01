@@ -257,7 +257,6 @@ input:focus, textarea:focus { outline: none; }
 }
 .activity-card {
   --preview-height: 5.15rem;
-  container: activity-card / inline-size;
   grid-column: var(--column, 1);
   grid-row: span var(--card-rows, 31);
   min-width: 0;
@@ -284,8 +283,9 @@ input:focus, textarea:focus { outline: none; }
 .activity-card-heading { margin: 0; font: inherit; }
 .activity-card-toggle {
   display: grid;
-  grid-template-columns: auto fit-content(43%) minmax(0, 1fr) auto;
-  grid-template-areas: "state name model chevron" ". context context .";
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: repeat(2, 1.4em);
+  grid-template-areas: "state name context chevron" ". config config config";
   align-items: center;
   gap: .13rem .4rem;
   width: 100%;
@@ -295,6 +295,9 @@ input:focus, textarea:focus { outline: none; }
   border-radius: .55rem .55rem 0 0;
   background: transparent;
   color: var(--ink);
+  font-size: .78rem;
+  font-weight: 400;
+  line-height: 1.4;
   text-align: start;
 }
 .activity-card-toggle:hover { background: var(--subtle); }
@@ -319,26 +322,30 @@ input:focus, textarea:focus { outline: none; }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: .78rem;
-  font-weight: 400;
-  line-height: 1.4;
 }
-.session-name { grid-area: name; }
-.session-model { grid-area: model; }
+.session-name { grid-area: name; font-weight: 550; }
+.session-config {
+  grid-area: config;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: .5rem;
+  min-width: 0;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.session-model { flex: 1; }
+.session-effort, .session-fast { flex: none; }
 .session-context {
   grid-area: context;
   color: var(--muted);
-  font-size: .72rem;
-  line-height: 1.35;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-@container activity-card (min-width: 25rem) {
-  .activity-card-toggle {
-    grid-template-columns: auto fit-content(32%) minmax(0, 1fr) auto auto;
-    grid-template-areas: "state name model context chevron";
-    min-height: 2.48rem;
-  }
+.session-context-value {
+  display: inline-block;
+  min-width: calc(3ch + 1em);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
 }
 .activity-card-chevron {
   grid-area: chevron;

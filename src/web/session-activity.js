@@ -187,11 +187,18 @@ globalThis.LoomSessionActivity = (() => {
       const state = element("span", "session-state");
       const stateLabel = element("span", "sr-only");
       state.append(stateLabel);
-      const model = element("span", "session-model");
       const context = element("span", "session-context");
+      const contextValue = element("span", "session-context-value");
+      context.append("上下文 ", contextValue);
+      const config = element("span", "session-config");
+      const model = element("span", "session-model");
+      const effort = element("span", "session-effort");
+      const fast = element("span", "session-fast");
+      text(fast, "Fast");
+      config.append(model, effort, fast);
       const chevron = element("span", "activity-card-chevron");
       chevron.setAttribute("aria-hidden", "true");
-      toggle.append(state, name, model, context, chevron);
+      toggle.append(state, name, context, chevron, config);
       heading.append(toggle);
       const preview = element("ol", "activity-preview");
       preview.setAttribute("aria-label", "最近活动");
@@ -203,7 +210,7 @@ globalThis.LoomSessionActivity = (() => {
       toggle.setAttribute("aria-controls", body.id);
       const history = createHistory(id, body);
       root.append(heading, preview, empty, body);
-      const card = {root, toggle, state, stateLabel, model, context, preview, empty, body, history};
+      const card = {root, toggle, state, stateLabel, contextValue, model, effort, fast, preview, empty, body, history};
       layout.observe(root, {box: "border-box"});
       toggle.addEventListener("click", () => {
         const open = body.hidden;
@@ -279,9 +286,11 @@ globalThis.LoomSessionActivity = (() => {
       card.state.dataset.state = session.state || "";
       text(card.stateLabel, states.get(session.state) || session.state || "状态未知");
       const effort = session.effort ? session.effort.charAt(0).toUpperCase() + session.effort.slice(1) : "";
-      notice(card.model, [session.modelLabel || session.model, effort, session.fast === true ? "Fast" : ""].filter(Boolean).join(" "));
+      notice(card.model, session.modelLabel || session.model || "");
+      notice(card.effort, effort ? "思考 " + effort : "");
+      card.fast.hidden = session.fast !== true;
       const used = session.contextPercent;
-      text(card.context, "上下文 " + (Number.isFinite(used) && used >= 0 && used <= 100 ? Math.round(used) + "%" : "—"));
+      text(card.contextValue, Number.isFinite(used) && used >= 0 && used <= 100 ? Math.round(used) + "%" : "—");
       card.history.state = session.state;
       const recent = session.recent ?? (session.activity ? [session.activity] : []);
       renderPreview(card, recent, live);

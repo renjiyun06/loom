@@ -1023,7 +1023,7 @@ try {
   await shell.emulateMediaFeatures([]);
   await shell.click('#chatActivityToggle');
   assert.deepEqual(await assertActivityView(rowView(83), planFailed), failedPreview);
-  const connectionNotice = chatPanel + ' > [role="status"]';
+  const connectionNotice = chatPanel + ' > .activity-message[role="status"]';
   assert.match(await shell.$eval(connectionNotice, node => node.checkVisibility() ? node.innerText : ''), /重连/,
     'An expanded panel should report the disconnected stream separately from its rows');
   await push(item(84, {revision: 87}));
@@ -1415,8 +1415,9 @@ try {
     return {left: box.left, right: box.right};
   }), call, reply);
   assert.ok(edges[0].left > edges[1].left && edges[0].right > edges[1].right, 'Invocation should sit on the right, replies on the left');
+  const liveLine = footer + ' > .chat-summary-row';
+  await shell.waitForSelector(liveLine, {visible: true});
   const liveLayout = await shell.$eval(footer, async (bar, update) => {
-    const heading = bar.querySelector('summary');
     const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
     const hasScrollbar = () => ['auto', 'scroll'].includes(getComputedStyle(bar).overflowY) &&
       bar.scrollHeight > bar.clientHeight;
@@ -1429,34 +1430,33 @@ try {
       await nextFrame();
       overflowDuringUpdate ||= hasScrollbar();
     } while (performance.now() - started < 220);
-    return {initialOverflow, overflowDuringUpdate, border: getComputedStyle(bar).borderTopWidth,
-      title: heading.querySelector('.chat-summary-title').textContent};
-  }, turnItem(274, {revision: 275, title: 'runtime_eval'}));
-  assert.deepEqual(liveLayout, {initialOverflow: false, overflowDuringUpdate: false, border: '0px', title: 'runtime_eval'},
-    'Refreshing the live tool should not flash a scrollbar or draw a divider below the conversation');
-  await shell.click(footer + ' summary');
-  const logSeqs = selector => shell.$$eval(selector + ' .chat-turn-log [data-seq]', nodes => nodes.map(node => Number(node.dataset.seq)));
-  assert.deepEqual(await logSeqs(footer), range(250, 274));
-  assert.ok(await shell.$eval(footer + ' .chat-turn-log', log => {
-    const transcript = document.querySelector('#chatActivityPanel .activity-transcript');
-    const top = transcript.scrollTop;
-    log.scrollTop = 0;
-    log.scrollTop = 24;
-    return log.scrollTop >= 23 && transcript.scrollTop === top;
-  }), 'The expanded log should still scroll independently');
+    const style = getComputedStyle(bar);
+    return {initialOverflow, overflowDuringUpdate, borderVisible: parseFloat(style.borderTopWidth) > 0 &&
+      style.borderTopStyle !== 'none' && style.borderTopColor !== 'rgba(0, 0, 0, 0)',
+      title: bar.querySelector('.chat-summary-title').textContent};
+  }, turnItem(274, {revision: 275, title: 'runtime_eval', status: 'running', durationMs: undefined}));
+  assert.deepEqual(liveLayout, {initialOverflow: false, overflowDuringUpdate: false, borderVisible: true, title: 'runtime_eval'},
+    'The live status should have a visible top border and update without flashing a scrollbar');
+  await assertActivityView(liveLine, running);
+  await shell.click(liveLine);
+  assert.equal(await shell.$(footer + ' :is(details, summary, button, ol, [aria-expanded])'), null,
+    'The live tool status is a single line without a dropdown');
+  assert.equal(await shell.$$eval(footer + ' .chat-summary-row', nodes => nodes.length), 1);
   await shell.evaluate(() => {activityFeed.holdReady = true; activityFeed.disconnect();});
-  await push(turnItem(275, {revision: 276, kind: 'reasoning', title: '思考'}), turnItem(276, {revision: 277, kind: 'tool', title: 'runtime_eval'}));
+  await push(turnItem(275, {revision: 276, kind: 'reasoning', title: '思考'}),
+    turnItem(276, {revision: 277, title: 'web_search', durationMs: 1200}));
   await shell.waitForFunction(() => activityFeed.opens >= 2 && activityFeed.clients.size === 1);
   assert.deepEqual(await shell.evaluate(() => activityFeed.resumes.at(-1)), ['', '275-274']);
   await shell.evaluate(() => activityFeed.ready());
-  await shell.waitForSelector(footer + ' [data-seq="276"]');
-  assert.deepEqual(await logSeqs(footer), range(250, 276));
-  // Late tools retain their original order while this turn is still running.
+  await assertActivityView(liveLine, {...finished, title: 'web_search'});
+  // A later reply confirms both recovered tools have been applied before checking the live line.
   await push(turnItem(277, {title: '查看图片', beforeSeq: 251, snapshotOrder: 4}),
-    turnItem(278, {title: '子代理活动', beforeSeq: 251, snapshotOrder: 3}));
-  await shell.waitForSelector(footer + ' [data-seq="278"]');
-  assert.deepEqual(await logSeqs(footer), [250, 278, 277, ...range(251, 276)]);
-  const finalItem = turnItem(279, {kind: 'message', title: '最终回复', phase: 'final_answer', text: finalText, turnStatus: 'completed'});
+    turnItem(278, {title: '子代理活动', beforeSeq: 251, snapshotOrder: 3}),
+    turnItem(279, {kind: 'message', phase: 'commentary', text: '继续核对。'}));
+  await shell.waitForSelector(turn + ' [data-seq="279"]', {visible: true});
+  assert.equal(await shell.$eval(liveLine + ' .chat-summary-title', node => node.textContent), 'web_search',
+    'A backfilled tool should not replace a newer tool in the status line');
+  const finalItem = turnItem(280, {kind: 'message', title: '最终回复', phase: 'final_answer', text: finalText, turnStatus: 'completed'});
   await push(finalItem);
   await shell.waitForSelector(reply + '[data-phase="final_answer"]', {visible: true});
   assert.equal((await shell.$eval(reply + '[data-phase="final_answer"]', node => node.textContent)).trim(), finalText);
@@ -1473,7 +1473,7 @@ try {
   // A refreshed page must render stored terminal turns without bringing back the count.
   turnPage.turns[0].status = 'completed';
   turnPage.items = [...turnPage.items.slice(1), finalItem].map(item => ({...item, turnStatus: 'completed'}));
-  turnPage.cursor = '279-279';
+  turnPage.cursor = '280-280';
   expectedReads.push(initialRead);
   await shell.reload();
   await assertTurnEnded(turn, 'completed');
@@ -1483,7 +1483,7 @@ try {
     const selector = '.chat-turn[data-turn-id="' + id + '"]';
     const progress = turnItem(seq + 1, {turnId: id, title: 'runtime_eval'});
     await push(turnItem(seq, {turnId: id, kind: 'request', text: prompt}), progress);
-    await shell.waitForSelector(footer + ' summary', {visible: true});
+    await shell.waitForSelector(liveLine, {visible: true});
     await push({...progress, revision: seq + 2, turnStatus: status, status});
     await assertTurnEnded(selector, status);
     assert.equal(await shell.$eval(selector + ' [data-seq="' + seq + '"]', node => node.innerText), prompt);

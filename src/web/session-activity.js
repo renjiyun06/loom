@@ -697,7 +697,7 @@ globalThis.LoomSessionActivity = (() => {
     const rows = new Map();
     const turns = new Map();
     const displayOrder = new WeakMap();
-    let latestItem, activeTurn;
+    let latestItem, activeTurn, footerItem;
     const transcript = element("div", "activity-transcript");
     transcript.setAttribute("role", "region");
     transcript.setAttribute("aria-label", "主会话的活动记录");
@@ -717,6 +717,8 @@ globalThis.LoomSessionActivity = (() => {
     connectionNotice.setAttribute("role", "status");
     connectionNotice.hidden = true;
     const footer = element("div", "chat-turn-live");
+    footer.setAttribute("role", "status");
+    footer.setAttribute("aria-label", "本轮工具活动");
     footer.hidden = true;
     transcript.append(more, message, timeline);
     body.append(connectionNotice, transcript, live, footer);
@@ -781,17 +783,9 @@ globalThis.LoomSessionActivity = (() => {
       prompt.setAttribute("aria-label", "发给 Codex 的消息");
       prompt.hidden = true;
       messages.append(prompt);
-      const history = element("details", "chat-turn-history");
-      const heading = element("summary");
-      const log = element("ol", "chat-turn-log");
-      log.setAttribute("aria-label", "本轮工具与活动");
-      history.append(heading, log);
       group.append(messages);
-      const turn = {group, messages, prompt, history, heading, log, firstSeq: Infinity, lastSeq: 0, statusRevision: -1};
+      const turn = {group, messages, prompt, activities: new Map(), firstSeq: Infinity, lastSeq: 0, statusRevision: -1};
       turns.set(id, turn);
-      history.addEventListener("toggle", () => {
-        if (history.open && activeTurn === turn) log.scrollTop = log.scrollHeight;
-      });
       return turn;
     }
 
@@ -801,28 +795,25 @@ globalThis.LoomSessionActivity = (() => {
         if (turn.lastSeq && (!newest || turn.firstSeq > newest.firstSeq)) newest = turn;
       }
       const running = newest?.status === "running" ? newest : undefined;
-      if (activeTurn !== running) {
-        if (activeTurn) {
-          activeTurn.history.open = false;
-          activeTurn.history.remove();
+      let latest;
+      if (running) {
+        for (const item of running.activities.values()) {
+          if (!latest || compareItems(item, latest) > 0) latest = item;
         }
-        activeTurn = running;
-        if (running) footer.append(running.history);
-        footer.hidden = !running;
       }
-      if (running) updateHeading(running);
-    }
-
-    function updateHeading(turn) {
-      const latest = turn.latestActivity;
-      if (turn.preview === latest && turn.heading.firstElementChild) return;
-      turn.preview = latest;
+      if (activeTurn === running && footerItem === latest) return;
+      activeTurn = running;
+      footerItem = latest;
+      footer.hidden = !running;
+      if (!running) {
+        footer.replaceChildren();
+        return;
+      }
       const line = chatSummaryLine(latest || {kind: "status", title: "正在运行", status: "running"});
-      if (latest && turn.heading.firstElementChild && !reducedMotion.matches) {
+      if (latest && footer.firstElementChild && !reducedMotion.matches) {
         line.animate([{opacity: 0, transform: "translateY(.45em)"}, {opacity: 1, transform: "none"}], {duration: 150});
       }
-      turn.heading.replaceChildren(line);
-      turn.heading.setAttribute("aria-label", "本轮活动 · " + (latest?.title || "正在运行"));
+      footer.replaceChildren(line);
     }
 
     function setTurnMetadata(turn, data, revision) {
@@ -846,30 +837,33 @@ globalThis.LoomSessionActivity = (() => {
       let row = rows.get(item.seq);
       if (row && row.revision >= item.revision) return false;
       if (!row) {
-        row = {li: element("li")};
-        row.li.dataset.seq = String(item.seq);
+        row = {};
         rows.set(item.seq, row);
       }
       row.revision = item.revision;
       row.item = item;
-      const node = row.li;
-      node.dataset.kind = item.kind;
       if (latestItem?.seq === item.seq && compareItems(item, latestItem) < 0) {
         latestItem = item;
         for (const existing of rows.values()) if (compareItems(existing.item, latestItem) > 0) latestItem = existing.item;
       } else if (!latestItem || compareItems(item, latestItem) >= 0) latestItem = item;
-      if (!turn) {
-        insertInOrder(timeline, node, item);
-        node.replaceChildren(chatSummaryLine(item));
-        return true;
-      }
-      turn.firstSeq = Math.min(turn.firstSeq, item.beforeSeq ?? item.seq);
-      turn.lastSeq = Math.max(turn.lastSeq, item.seq);
-      turn.group.dataset.firstSeq = String(turn.firstSeq);
-      insertInOrder(timeline, turn.group, {seq: turn.firstSeq});
       const request = item.kind === "request";
       const reply = item.kind === "message" && (item.text || ["commentary", "partial_answer", "final_answer"].includes(item.phase));
-      if (request || reply) {
+      if (turn) {
+        turn.firstSeq = Math.min(turn.firstSeq, item.beforeSeq ?? item.seq);
+        turn.lastSeq = Math.max(turn.lastSeq, item.seq);
+        turn.group.dataset.firstSeq = String(turn.firstSeq);
+        insertInOrder(timeline, turn.group, {seq: turn.firstSeq});
+        if (!request && !reply) {
+          turn.activities.set(item.seq, item);
+          row.li?.remove();
+          return true;
+        }
+        turn.activities.delete(item.seq);
+      }
+      const node = row.li ??= element("li");
+      node.dataset.seq = String(item.seq);
+      node.dataset.kind = item.kind;
+      if (turn) {
         node.className = "chat-turn-message message-text";
         node.dataset.side = request ? "incoming" : "outgoing";
         node.dataset.phase = item.phase || "";
@@ -886,11 +880,9 @@ globalThis.LoomSessionActivity = (() => {
         }
         insertInOrder(turn.messages, node, item);
       } else {
-        node.hidden = false;
+        insertInOrder(timeline, node, item);
         node.replaceChildren(chatSummaryLine(item));
-        insertInOrder(turn.log, node, item);
       }
-      turn.latestActivity = rows.get(Number(turn.log.lastElementChild?.dataset.seq))?.item;
       return true;
     }
 
@@ -907,7 +899,7 @@ globalThis.LoomSessionActivity = (() => {
           if (turn === activeTurn || group.dataset.turnId === latestItem.turnId ||
               !["completed", "failed", "interrupted"].includes(turn.status)) continue;
           for (const node of group.querySelectorAll("li[data-seq]")) rows.delete(Number(node.dataset.seq));
-          for (const node of turn.log.children) rows.delete(Number(node.dataset.seq));
+          for (const seq of turn.activities.keys()) rows.delete(seq);
           turns.delete(group.dataset.turnId);
         } else {
           if (Number(group.dataset.seq) === latestItem.seq) continue;
@@ -931,8 +923,6 @@ globalThis.LoomSessionActivity = (() => {
           return rect.height && rect.bottom > top;
         });
       const anchorTop = anchor && anchor.getBoundingClientRect().top;
-      const log = activeTurn?.log;
-      const followLog = log && log.scrollHeight - log.scrollTop - log.clientHeight < 30;
       if (history) {
         nextBefore = page.nextBefore;
         if (!recent) readingEarlier = true;
@@ -943,7 +933,6 @@ globalThis.LoomSessionActivity = (() => {
       for (const item of items) updateRow(item, !history);
       updateFooter();
       if (following) trimHistory();
-      if (followLog && activeTurn?.log === log) log.scrollTop = log.scrollHeight;
       more.hidden = nextBefore === null;
       notice(message, rows.size ? "" : (history ? "还没有活动记录。" : "等待新活动。"));
       if (!body.hidden) {
@@ -1073,7 +1062,7 @@ globalThis.LoomSessionActivity = (() => {
       ready = false;
       nextBefore = undefined;
       cursor = undefined;
-      latestItem = activeTurn = undefined;
+      latestItem = activeTurn = footerItem = undefined;
       rows.clear();
       turns.clear();
       timeline.replaceChildren();

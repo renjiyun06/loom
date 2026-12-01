@@ -88,7 +88,8 @@ applications class compile: 'resetAfterRuntimeRestart
  (Smalltalk globals removeKey: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #retire.
  (Smalltalk globals removeKey: #LoomWebTunnel ifAbsent: [ nil ]) ifNotNil: #retire.
  Smalltalk globals removeKey: #LoomWebProcess ifAbsent: [ ].
- (Smalltalk globals at: #LoomActivityDashboardWindow ifAbsent: [ nil ]) ifNotNil: #stopRefreshing.
+ #(LoomConversationWindow LoomActivityDashboardWindow) do: [ :key |
+  (Smalltalk globals at: key ifAbsent: [ nil ]) ifNotNil: [ :view | self stopRetiredViewUpdates: view ] ].
  Smalltalk globals removeKey: #LoomDesktopTrayState ifAbsent: [ ].
  Smalltalk globals removeKey: #LoomDesktopTrayMutex ifAbsent: [ ].
  (Smalltalk globals at: #LMVoice ifAbsent: [ nil ]) ifNotNil: [ :voice |
@@ -100,7 +101,6 @@ applications class compile: 'resetAfterRuntimeRestart
 applications class compile: 'prepareShutdown
  self stopWebTunnel.
  self stopWeb.
- (Smalltalk globals at: #LoomActivityDashboardWindow ifAbsent: [ nil ]) ifNotNil: #stopRefreshing.
  (Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtMail ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #close.
@@ -138,18 +138,6 @@ applications class compile: 'install
    self attempt: ''conversation'' during: [ self initializeConversationStorage ].
    self attempt: ''voice'' during: [ self initializeVoice ].
    self attempt: ''web-conversation'' during: [ self load: ''web-conversation.st'' ].
-   self attempt: ''conversation-view'' during: [
-    self load: ''conversation-stream.st''.
-    self load: ''activity-timeline.st''.
-    self load: ''conversation-mermaid.st''.
-    self load: ''conversation-components.st''.
-    self load: ''codex-settings-ui.st''.
-    self load: ''conversation-ui.st'' ].
-   self attempt: ''activity-dashboard-view'' during: [
-    self load: ''activity-dashboard-session.st''.
-    self load: ''activity-dashboard-reader.st''.
-    self load: ''activity-dashboard-card.st''.
-    self load: ''activity-dashboard.st'' ].
    ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LoomConversation start ] ]
   ifFalse: [ self statuses at: ''conversation'' put: (self statusFor: ''conversation-model'') ].
  self initializeWeb.
@@ -274,25 +262,59 @@ applications class compile: 'initializeWeixin
 applications class compile: 'restoreIn: world
  self dismissRestoredShutdownPromptIn: world.
  self attempt: ''desktop-toolbar'' during: [
-  self removeRetiredDesktopViews.
-  (world instVarNamed: #worldElement) updateToolbarActions ].
- self attempt: ''conversation-window'' during: [
-  (Smalltalk globals at: #LoomConversationWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restore ] ].
- self attempt: ''activity-dashboard-window'' during: [
-  (Smalltalk globals at: #LoomActivityDashboardWindow ifAbsent: [ nil ]) ifNotNil: [ :view | view restoreIn: world ] ]'.
-applications class compile: 'removeRetiredDesktopViews
- "Close retired standalone tabs restored from older images."
- #(loomSessionsActionFor: loomActivityOverviewActionFor:) do: [ :selector |
+  self removeRetiredDesktopViewsIn: world ]'.
+(applications class includesSelector: #removeRetiredDesktopViews) ifTrue: [
+ applications class removeSelector: #removeRetiredDesktopViews ].
+applications class compile: 'removeRetiredDesktopViewsIn: world
+ | worlds |
+ worlds := GtWorld allOpenWorlds asSet.
+ worlds add: world.
+ #(loomSessionsActionFor: loomActivityOverviewActionFor: loomConversationActionFor: loomActivityDashboardActionFor:) do: [ :selector |
   (GtWorldElement includesSelector: selector) ifTrue: [ GtWorldElement removeSelector: selector ] ].
- #(LoomSessionManagerWindow LoomActivityOverviewWindow) do: [ :key |
+ #(LoomSessionManagerWindow LoomActivityOverviewWindow LoomConversationWindow LoomActivityDashboardWindow) do: [ :key |
   (Smalltalk globals at: key ifAbsent: [ nil ]) ifNotNil: [ :view |
-   (view instVarNamed: #poller) ifNotNil: #terminate.
-   view tab ifNotNil: [ :tab | (view instVarNamed: #world) tabGroup viewModel removeTab: tab ].
+   key = #LoomConversationWindow ifTrue: [ self preserveDraftFrom: view ].
+   self closeRetiredView: view in: worlds.
    Smalltalk globals removeKey: key ] ].
- #(LMSessionManagerUI LMActivityOverviewUI LMActivityOverviewRow) do: [ :key |
+ worlds do: [ :each | (each instVarNamed: #worldElement) updateToolbarActions ].
+ Smalltalk globals removeKey: #LoomChatMermaidRenderer ifAbsent: [ ].
+ #(LMSessionManagerUI LMActivityOverviewUI LMActivityOverviewRow
+   LMConversationUI LMActivityDashboardUI LMActivityDashboardCard LMActivityDashboardSession
+   LMConversationMessageView LMConversationActivityView LMMarkdownView LMChatStyle
+   LMVoiceComposer LMCodexSettingsPanel LMChatMermaidBlock LMChatMermaidRenderer) do: [ :key |
   (Smalltalk globals at: key ifAbsent: [ nil ]) ifNotNil: #removeFromSystem ].
- #(''session-view'' ''session-window'' ''activity-view'' ''activity-window'') do: [ :name |
+ (Smalltalk globals at: #LMNativeCodexHost ifAbsent: [ nil ]) ifNotNil: [ :hostClass |
+  (hostClass includesSelector: #activityDashboardDescriptors) ifTrue: [ hostClass removeSelector: #activityDashboardDescriptors ] ].
+ #(''session-view'' ''session-window'' ''activity-view'' ''activity-window''
+   ''conversation-view'' ''conversation-window'' ''activity-dashboard-view'' ''activity-dashboard-window'') do: [ :name |
   self statuses removeKey: name ifAbsent: [ ] ]'.
+applications class compile: 'closeRetiredView: view in: worlds
+ | space slots |
+ slots := view class allInstVarNames.
+ (slots includes: #world) ifTrue: [ (view instVarNamed: #world) ifNotNil: [ :owner | worlds add: owner ] ].
+ (view respondsTo: #closed)
+  ifTrue: [ view closed ]
+  ifFalse: [ self stopRetiredViewUpdates: view ].
+ space := view instVarNamed: #space.
+ space ifNotNil: [
+  worlds do: [ :each |
+   each tabGroup tabs copy do: [ :tab | tab model == space ifTrue: [ each tabGroup viewModel removeTab: tab ] ] ].
+  space isOpened ifTrue: [ (BlParallelUniverse forHost: space host class) closeSpaceSynchronously: space ] ].
+ (view respondsTo: #releaseCards) ifTrue: [ view releaseCards ]'.
+applications class compile: 'stopRetiredViewUpdates: view
+ (view respondsTo: #stopRefreshing) ifTrue: [ ^ view stopRefreshing ].
+ (view instVarNamed: #poller) ifNotNil: #terminate'.
+applications class compile: 'preserveDraftFrom: view
+ "An old checkpoint can still contain input that was never submitted."
+ | slots text files audioId |
+ slots := view class allInstVarNames.
+ text := (slots includes: #input) ifTrue: [ (view instVarNamed: #input) ifNotNil: [ :editor | editor text asString ] ].
+ files := (slots includes: #draftAttachments) ifTrue: [ view instVarNamed: #draftAttachments ].
+ audioId := (slots includes: #voiceComposer) ifTrue: [ (view instVarNamed: #voiceComposer) ifNotNil: [ :voice | voice instVarNamed: #audioId ] ].
+ ((text ifNil: [ '''' ]) notEmpty or: [ (files ifNil: [ #() ]) notEmpty or: [ audioId notNil ] ]) ifTrue: [
+  Smalltalk globals at: #LoomRetiredConversationDraft put: (Dictionary new
+   at: ''text'' put: (text ifNil: [ '''' ]); at: ''attachments'' put: (files ifNil: [ #() ] ifNotNil: [ files asArray ]);
+   at: ''audioId'' put: audioId; yourself) ]'.
 (applications class includesSelector: #removeSessionManager) ifTrue: [
  applications class removeSelector: #removeSessionManager ].
 applications class compile: 'dismissRestoredShutdownPromptIn: world

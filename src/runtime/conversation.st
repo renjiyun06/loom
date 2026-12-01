@@ -1,11 +1,11 @@
-"The conversation belongs to the image; GT provides its view."
+"Persistent conversation model and message-processing worker."
 | conversation existing |
 existing := Smalltalk globals at: #LoomConversation ifAbsent: [ nil ].
 conversation := (Object << #LMConversation
  slots: { #client. #gate. #worker. #currentId. #mutex. #pendingReply. #closingBrowser. #priorityMessageId. #priorityRun };
  package: 'Loom-Conversation') install.
 conversation comment: 'A persistent conversation program living in the GT image. SQLite stores messages and replies. The worker waits on a semaphore between messages. Inspect the LoomConversation global for live state.'.
-#(correctMessage:text: appendCorrection:forMessage: correctionsForMessage: validateReply:forInvocation:) do: [ :selector |
+#(open correctMessage:text: appendCorrection:forMessage: correctionsForMessage: validateReply:forInvocation:) do: [ :selector |
  (conversation includesSelector: selector) ifTrue: [ conversation removeSelector: selector ] ].
 conversation compile: 'initialize
  super initialize. client := LoomCodex session: #main. gate := Semaphore new. mutex := Mutex new'.
@@ -410,10 +410,5 @@ conversation compile: 'statusText
     ifNotNil: [ :reply |
      stream nextPutAll: ((reply at: ''ok'') ifTrue: [ ''CODEX'' ] ifFalse: [ ''ERROR'' ]);
       cr; nextPutAll: (reply at: ''text''); cr; cr ] ] ]' ].
-conversation compile: 'open
- (Smalltalk globals at: #LoomGuiEnabled ifAbsent: [ false ]) ifFalse: [ self error: ''Start with start.ps1 -Gui to open the native window'' ].
- ^ (Smalltalk globals at: #LMConversationUI) openConversation'.
-
-
 Smalltalk globals at: #LoomConversation put: (existing ifNil: [ conversation new ]).
 'conversation model installed'

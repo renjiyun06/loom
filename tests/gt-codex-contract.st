@@ -171,7 +171,7 @@ verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation
  verify value: (account ~~ (usage instVarNamed: 'account') and: [ (usage threadSnapshot: 'fixture-thread') notNil ])
   value: 'changing accounts clears quota without replacing thread usage' ] value.
 [ | directory store file settings catalog defaults updatedDefaults override owner other ownerKey otherKey
-    bindThread effective requestFor options settingsView panel original interrupted retry |
+    bindThread effective requestFor options original interrupted retry |
  directory := base / 'thread-settings-registry'.
  store := LMNativeSessionRegistry new initializeAt: directory; yourself.
  store initializeDefault: 'legacy-settings-thread'.
@@ -211,11 +211,6 @@ verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation
  verify value: ((options at: 'threadId') = 'owner-settings-thread' and: [
   (options at: 'current') = override and: [ (options at: 'models') isNotEmpty ] ])
   value: 'the settings panel receives the selected native thread and its current values'.
- settingsView := LMConversationUI new.
- panel := BrVerticalPane new.
- settingsView renderCodexSettings: options in: panel close: [ ].
- verify value: ((panel childNamed: #codexSave) states isEnabled)
-  value: 'the settings panel allows edits once a native thread is bound'.
  verify value: ((effective value: 'owner-settings-thread') = #('fixture-alternate' 'high' 'priority') and: [
   (effective value: 'other-settings-thread') = #('fixture' 'medium' 'default') and: [ settings current = defaults ] ])
   value: 'a thread override selects the requested model, effort and tier for that thread alone'.
@@ -230,9 +225,8 @@ verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation
  verify value: (((settings optionsForThread: nil) at: 'current') = updatedDefaults and: [
   (effective value: 'owner-settings-thread') = #('fixture-alternate' 'high' 'priority') ])
   value: 'changing global defaults preserves a configured thread'.
- settingsView renderCodexSettings: (settings optionsForThread: nil) in: panel close: [ ].
- verify value: (#(#codexModelOptions #codexEffortOptions #codexFast #codexSave) allSatisfy: [ :id |
-  (panel childNamed: id) states isDisabled ]) value: 'the unbound settings panel shows read-only defaults'.
+ verify value: (((settings optionsForThread: nil) at: 'threadId') isNil)
+  value: 'unbound settings identify that only the defaults are available'.
 
  requestFor := [ :action | Dictionary new at: 'id' put: UUID new asString;
   at: 'action' put: action; at: 'clientKey' put: ownerKey; yourself ].
@@ -287,7 +281,7 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
   at: 'partialFailure' put: true; yourself).
  warning := ((registry activitySummariesBefore: nil limit: 1 session: 'Fixture-1' managedOnly: true) at: 'items') first.
  verify value: ((warning at: 'title') = 'Codex 轮次异常，结果已交回' and: [
-  (LMConversationActivityView new descriptor: warning; yourself) activityIconName = 'triangle-alert' ])
+  (warning at: 'status') = 'warning' ])
   value: 'a saved result with a failed turn has a warning activity'.
  abandoned := UUID new asString.
  activeRequest := UUID new asString.
@@ -369,7 +363,7 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
  verify value: (((prior at: 'items') first at: 'seq') = sequence)
   value: 'request-scoped paging retains the cursor for stored tool details'
 ] value.
-[ | call current transport entries view reasoning savedRevision migrated compacting compacted reopened |
+[ | call current transport entries reasoning savedRevision migrated compacting compacted reopened |
  call := UUID new asString.
  registry beginCall: (Dictionary new at: 'id' put: call; at: 'clientKey' put: (roster at: 'clientKey');
   at: 'action' put: 'ask'; yourself).
@@ -380,12 +374,10 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
  entries := [ :store | (store activitySummariesForCall: call before: nil limit: 10) at: 'items' ].
  transport receive: (STONJSON fromString: '{"method":"item/started","params":{"threadId":"fixture-thread","turnId":"activity-turn","item":{"id":"thinking","type":"reasoning","summary":[],"content":["private reasoning"]}}}').
  reasoning := (entries value: registry) first.
- view := LMConversationActivityView new descriptor: reasoning; yourself.
  verify value: ((reasoning at: 'visible') = 1 and: [ (reasoning at: 'text') isEmpty and: [
-  view actionTitle = '思考中' and: [ view hasDetails not ] ] ]) value: 'empty reasoning appears without a detail expander'.
+  (reasoning at: 'status') = 'inProgress' ] ]) value: 'empty reasoning is visible while in progress'.
  transport receive: (STONJSON fromString: '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"activity-turn","item":{"id":"thinking","type":"reasoning","summary":[],"content":["private reasoning"]}}}').
- view descriptor: (entries value: registry) first.
- verify value: view actionTitle = '思考已结束' value: 'an empty completed reasoning row retains its status'.
+ verify value: (((entries value: registry) first at: 'status') = 'completed') value: 'an empty completed reasoning row retains its status'.
  verify value: ((((registry activityDetailAt: (reasoning at: 'seq')) at: 'data') includesKey: 'content') not)
   value: 'reasoning internals are not copied into activity storage'.
  registry database: [ :db |
@@ -398,15 +390,13 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
   value: 'schema upgrade reveals an old empty reasoning row at its original sequence'.
  transport receive: (STONJSON fromString: '{"method":"item/started","params":{"threadId":"fixture-thread","turnId":"activity-turn","item":{"id":"compaction","type":"contextCompaction"}}}').
  compacting := (entries value: registry) last.
- view descriptor: compacting.
- verify value: ((compacting at: 'status') = 'inProgress' and: [ (compacting at: 'visible') = 1 and: [
-  view actionTitle = '压缩上下文' and: [ view isRunning ] ] ]) value: 'a compaction start is stored and shown as running'.
+ verify value: ((compacting at: 'status') = 'inProgress' and: [ (compacting at: 'visible') = 1 ])
+  value: 'a compaction start is visible and in progress'.
  transport receive: (STONJSON fromString: '{"method":"item/completed","params":{"threadId":"fixture-thread","turnId":"activity-turn","item":{"id":"compaction","type":"contextCompaction"}}}').
  reopened := LMNativeSessionRegistry new initializeAt: base / 'registry'; yourself.
  compacted := (entries value: reopened) last.
- view descriptor: compacted.
  verify value: ((entries value: reopened) size = 2 and: [ (compacted at: 'seq') = (compacting at: 'seq') and: [
-  (compacted at: 'status') = 'completed' and: [ view actionTitle = '上下文压缩已结束' ] ] ])
+  (compacted at: 'status') = 'completed' ] ])
   value: 'the same compaction row shows completion after reopening the activity store'
 ] value.
 [ | scope other client original feedback id log newScope displayClass transport textTurn evaluateTool |
@@ -610,11 +600,10 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
   (visible first at: 'id') = (pending first at: 'id') ])
   value: 'each event owns a stable row identity and sequence number'.
  visible with: #('fixture event question' 'fixture event answer' 'fixture execution finished')
-  do: [ :row :phrase | | view details |
-   view := LMConversationActivityView new descriptor: row; yourself.
+  do: [ :row :phrase | | details |
    details := (history activityDetailAt: (row at: 'seq')) at: 'data'.
-   verify value: (view hasDetails and: [ (view detailTextFrom: details mode: #text) includesSubstring: phrase ])
-    value: 'opening the activity details shows the corresponding question, answer, or result' ].
+   verify value: ((details at: 'text') includesSubstring: phrase)
+    value: 'the stored activity detail contains its question, answer, or result' ].
  reopened := LMNativeSessionRegistry new initializeAt: base / 'business-event-history'; yourself.
  visible := eventRows value: ((reopened activitySummariesBefore: nil limit: 20 session: 'Activity-events' managedOnly: true) at: 'items').
  verify value: (((visible collect: [ :row | { row at: 'id'. row at: 'seq' } ]) asArray) = rawIds)

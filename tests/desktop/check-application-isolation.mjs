@@ -382,15 +382,18 @@ async function run() {
     assert.ok(models.some(model => model.id === 'offline' && model.label === 'Offline fixture'));
   } else assert.ok(fs.existsSync(path.join(codexHome, 'state_5.sqlite')));
   await waitForApplication('conversation-model', 'ready');
-  await waitForApplication('conversation', 'failed');
+  const brokenConversation = await waitForApplication('conversation', 'failed');
+  assert.ok(brokenConversation.error?.length, 'The isolated application failure should give a diagnostic');
   await waitForApplication('voice', 'ready');
-  await waitForApplication('conversation-view', 'ready');
+  await waitForApplication('web-conversation', 'ready');
   await waitForApplication('scheduler', 'ready');
   assert.equal(await gt('LoomScheduler isRunning and: [ LoomScheduler tasks isEmpty ]', 'empty-live-scheduler'), true);
   assert.equal(await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-scheduler.st') contents",
     'scheduler-contract'), 'GT scheduler contract passed');
-  const text = await gt("(LMConversationUI new build collectUpdate) at: 'status'", 'conversation-error-status');
-  assert.match(text, /对话存储不可用/);
+  const desktopPagesAbsent = `#(LoomConversationWindow LoomActivityDashboardWindow) noneSatisfy: [ :name | Smalltalk globals includesKey: name ]`;
+  const desktopActionsAbsent = `#(loomConversationActionFor: loomActivityDashboardActionFor:) noneSatisfy: [ :selector | GtWorldElement includesSelector: selector ]`;
+  assert.deepEqual(await gt(`{ ${desktopPagesAbsent}. ${desktopActionsAbsent}. (LMConversation includesSelector: #open) not }`,
+    'cold-start-without-loom-pages'), [true, true, true]);
   const named = await gt("LoomSessions register: 'isolation-check'", 'independent-session');
   assert.equal(named.id, 'isolation-check');
   const description = '隔离测试会话';
@@ -441,7 +444,7 @@ async function run() {
   }
   await waitForApplication('conversation', 'ready');
   await waitForApplication('voice', 'ready');
-  await waitForApplication('conversation-view', 'ready');
+  await waitForApplication('web-conversation', 'ready');
   assert.deepEqual(await gt(`{
     LMProject includesSelector: #reloadFixtureProjectMarker.
     LoomProjects == LoomTestProjectsAnchor first.
@@ -453,32 +456,27 @@ async function run() {
   const history = await gt("LoomConversation records collect: [ :record | { record at: 'text'. (record at: 'reply') at: 'text' } ]", 'migrated-history');
   assert.deepEqual(history, [["旧记录'内容", 'old reply']]);
   fs.writeFileSync(path.join(fixture, 'fixture.txt'), 'attachment example');
-  const attachment = await gt(`| id record reference view payload before waiting queued busy after |
+  const attachment = await gt(`| id record reference state waiting queued active after |
    (LoomConversation instVarNamed: #worker) ifNotNil: [ :worker | worker terminate ].
-   view := LMConversationUI new build.
-   view applyUpdate: view collectUpdate.
-   before := view canSendMessage.
-   id := LoomConversation submit: '' files: { (ExperimentRoot / 'fixture.txt') fullName }.
+   id := LMWebConversation submitText: '' files: { (ExperimentRoot / 'fixture.txt') fullName }.
    (ExperimentRoot / 'fixture.txt') delete.
-   payload := view collectUpdate.
-   waiting := (payload at: 'sendAllowed') and: [ (((payload at: 'messages') last) at: 'role') = 'user' ].
-   queued := LoomConversation submit: 'queue before the worker claims the first message'.
+   state := LMWebConversation stateWithLimit: 10.
+   waiting := ((state at: 'messages') last at: 'queued') and: [ state at: 'busy' ].
    record := LoomConversation nextInput.
    reference := LoomConversation attachment: (record at: 'attachmentIds') first.
    LoomConversation instVarNamed: #currentId put: id.
    [
-    view applyUpdate: view collectUpdate.
-    busy := ((view instVarNamed: #status) parent childNamed: #loomSendMessage) states isEnabled.
+    active := (LMWebConversation stateWithLimit: 10) at: 'activeMessageId'.
+    queued := LMWebConversation submitText: 'queue while the worker is processing' files: #().
    ] ensure: [ LoomConversation instVarNamed: #currentId put: nil ].
    LoomConversation storage: 'reply' options: (Dictionary new at: 'reply' put:
     (Dictionary new at: 'id' put: id; at: 'ok' put: true; at: 'text' put: 'fixture'; yourself); yourself).
    LoomConversation storage: 'reply' options: (Dictionary new at: 'reply' put:
     (Dictionary new at: 'id' put: queued; at: 'ok' put: true; at: 'text' put: 'queued fixture'; yourself); yourself).
-   view applyUpdate: view collectUpdate.
-   after := ((view instVarNamed: #status) parent childNamed: #loomSendMessage) states isEnabled.
+   after := LMWebConversation stateWithLimit: 10.
    { reference at: 'name'. (LoomConversation fileForAttachment: reference) contents.
-     before. waiting. queued notNil. busy. after }`, 'attachment-and-queued-send-after-reload');
-  assert.deepEqual(attachment, ['fixture.txt', 'attachment example', true, true, true, true, true]);
+     waiting. queued notNil. active = id. after at: 'busy' }`, 'attachment-and-queued-send-after-reload');
+  assert.deepEqual(attachment, ['fixture.txt', 'attachment example', true, true, true, false]);
   fs.writeFileSync(path.join(fixture, 'valid.txt'), 'partial import fixture');
   const rejected = await gt(`[
    LoomConversation storage: 'submit' options: (Dictionary new
@@ -521,6 +519,8 @@ async function run() {
   };
   let thread, uncertain, savedConversationHistory;
   if (mockCodex) {
+    await gt(`#('activity-timeline.st' 'activity-dashboard-reader.st') do: [ :name |
+      Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / name) contents ]. true`, 'load-standalone-activity-readers');
     const nativeContract = await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-codex-contract.st') contents",
       'native-codex-contract');
     assert.equal(nativeContract, 'GT Codex contract passed');
@@ -685,17 +685,15 @@ async function run() {
     }
     assert.notEqual(events[5].executionId,events[4].executionId);
     assert.equal(events[9].parentExecutionId,events[8].executionId);
-    const executionDetail = await gt(`| page row entry view |
+    const executionDetail = await gt(`| page row entry |
       page := LoomNativeCodexHost registry activitySummariesBefore: nil limit: 40 session: 'debate-a' managedOnly: true.
       row := (page at: 'items') detect: [ :item |
        (item at: 'id') endsWith: '/${events[4].toolCallId}' ].
       entry := (LoomNativeCodexHost registry activityDetailAt: (row at: 'seq')) at: 'data'.
-      view := LMConversationActivityView new descriptor: row; yourself.
-      { view selectedDetailMode asString. view detailTextFrom: entry mode: #execution }`, 'execution-panel-detail');
-    assert.equal(executionDetail[0], 'execution');
-    assert.match(executionDetail[1], /debate-c 向 debate-a 提问/);
-    assert.match(executionDetail[1], /debate-a 答复　rollback-followup-answered/);
-    assert.match(executionDetail[1], /执行编号/);
+      LMExecutionActivity detailFor: (entry at: 'execution')`, 'execution-activity-detail');
+    assert.match(executionDetail, /debate-c 向 debate-a 提问/);
+    assert.match(executionDetail, /debate-a 答复　rollback-followup-answered/);
+    assert.match(executionDetail, /执行编号/);
     const joke = await submitModel("LoomCodex fixtureBusiness: 'joke-main'", 'cross-session-joke');
     assert.deepEqual(await joke(), {ok: true, value: 'fixture joke from main'});
     const jokeEvents = (await gt(`LoomNativeCodexHost registry database: [ :db |
@@ -977,26 +975,39 @@ async function run() {
   await waitForApplication('session-conversations', 'ready');
   await gt(`LoomSessions register: 'legacy-history-fixture'. ${seedLegacyHistory} true`, 'save-legacy-image-conversation');
   assert.deepEqual(storedConversationHistory('legacy-history-fixture', 'main'), []);
-  // Simulate a checkpoint with both of the retired desktop tabs open.
+  // Keep actual tab and process references across the checkpoint, including one unrelated GT tab.
   const retiredViews = `#(
    (LMSessionManagerUI LoomSessionManagerWindow '会话管理' loomSessionsActionFor: loomSessionManagerEntry)
-   (LMActivityOverviewUI LoomActivityOverviewWindow '运行活动' loomActivityOverviewActionFor: loomActivityOverviewEntry))`;
-  assert.equal(await gt(`| world |
+   (LMActivityOverviewUI LoomActivityOverviewWindow '运行活动' loomActivityOverviewActionFor: loomActivityOverviewEntry)
+   (LMConversationUI LoomConversationWindow '织境对话' loomConversationActionFor: loomConversationEntry)
+   (LMActivityDashboardUI LoomActivityDashboardWindow '会话活动' loomActivityDashboardActionFor: loomActivityDashboardEntry))`;
+  assert.equal(await gt(`| world developer views |
    world := GtWorld new.
+   developer := BlSpace new title: 'GT development tool'; yourself.
+   developer root addChild: (BrEditor new aptitude: BrGlamorousEditorAptitude new; yourself).
+   world showSpace: developer.
+   views := OrderedCollection new.
    ${retiredViews} doWithIndex: [ :spec :index | | presentation viewClass view |
     presentation := BlSpace new title: spec third; yourself.
-    viewClass := (Object << spec first slots: #(world space poller); package: 'Loom-Tests') install.
+    viewClass := (Object << spec first slots: #(world space poller input draftAttachments); package: 'Loom-Tests') install.
     viewClass compile: 'tab ^ world tabGroup tabs detect: [ :entry | entry model == space ] ifNone: [ nil ]'.
     view := viewClass new.
     view instVarNamed: #world put: world.
     view instVarNamed: #space put: presentation.
     view instVarNamed: #poller put: [ Semaphore new wait ] fork.
+    spec second = #LoomConversationWindow ifTrue: [
+     view instVarNamed: #input put: (BrEditor new text: 'legacy unsent draft'; yourself).
+     view instVarNamed: #draftAttachments put: #('draft-file.txt') ].
+    views add: view.
     Smalltalk globals at: spec second put: view.
     GtWorldElement compile: (spec fourth asString, ' action', String lf, '<gtWorldAction>', String lf,
      '^ action explicit priority: ', (35 + index) asString, '; stencil: [ BlElement new id: #',
      (spec at: 5) asString, '; yourself ]').
     world showSpace: presentation ].
-   ${retiredViews} allSatisfy: [ :spec | (Smalltalk globals at: spec second) tab notNil ]`, 'save-retired-desktop-tabs'), true);
+   Smalltalk globals at: #LoomTestLegacyDesktop put: {
+    world. views collect: #tab. views collect: [ :view | view instVarNamed: #poller ].
+    world tabGroup tabs detect: [ :tab | tab model == developer ] }.
+   views allSatisfy: [ :view | view tab notNil ]`, 'save-retired-desktop-tabs'), true);
   fs.writeFileSync(path.join(ipc, 'stop.json'), '{}');
   await stoppedAfter(true);
   const sealed = new CheckpointStorage(fixture).verify();
@@ -1034,11 +1045,9 @@ async function run() {
    LMConversation comment includesSubstring: 'conversation program'
   }`, 'restored-applications');
   assert.deepEqual(restored, [3, true, 'isolation-check', description, true]);
-  const recoveredTabs = await gt(`| legacyViews legacyTabs legacyPollers world contents tabs before after freshPrompt |
-   legacyViews := ${retiredViews} collect: [ :spec | Smalltalk globals at: spec second ].
-   legacyTabs := legacyViews collect: #tab.
-   legacyPollers := legacyViews collect: [ :view | view instVarNamed: #poller ].
-   world := legacyViews first instVarNamed: #world.
+  const recoveredTabs = await gt(`| fixture world contents tabs before after freshPrompt draft |
+   fixture := Smalltalk globals at: #LoomTestLegacyDesktop.
+   world := fixture first.
    contents := world instVarNamed: #worldElement.
    tabs := contents childNamed: #'gt-world--tabs'.
    contents userData at: #loomDesktopSession put: 'previous-runtime'.
@@ -1049,14 +1058,18 @@ async function run() {
    contents showShutdownPrompt.
    LoomApplications restoreIn: world.
    freshPrompt := contents childWithId: GtWorldShutdownPromptId ifFound: [ :prompt | true ] ifNone: [ false ].
+   draft := Smalltalk globals at: #LoomRetiredConversationDraft.
    { before. after. world tabGroup == tabs. freshPrompt.
-     legacyTabs allSatisfy: [ :tab | tab notNil and: [ (world tabGroup tabs includes: tab) not ] ].
-     legacyPollers allSatisfy: #isTerminated.
+     fixture second allSatisfy: [ :tab | (world tabGroup tabs includes: tab) not ].
+     fixture third allSatisfy: #isTerminated.
+     world tabGroup tabs includes: fixture fourth.
+     (draft at: 'text') = 'legacy unsent draft'. (draft at: 'attachments') = #('draft-file.txt').
+     (LMConversation includesSelector: #open) not.
      ${retiredViews} allSatisfy: [ :spec | (GtWorldElement includesSelector: spec fourth) not ].
      ${retiredViews} allSatisfy: [ :spec | (Smalltalk globals includesKey: spec second) not ].
      ${retiredViews} allSatisfy: [ :spec | (Smalltalk globals includesKey: spec first) not ] }
   `, 'tabs-behind-restored-shutdown-prompt');
-  assert.deepEqual(recoveredTabs, Array(9).fill(true));
+  assert.deepEqual(recoveredTabs, Array(13).fill(true));
   fs.appendFileSync(path.join(fixture, 'src/runtime/conversation-db.st'), ".\nLMConversationStore compile: 'reloadFixtureMarker ^ 7'.\n");
   await gt(`| changes |
    changes := SourceFiles changesFileStream.
@@ -1103,16 +1116,11 @@ async function run() {
       activitySummariesBefore: nil limit: 1 session: LoomSessions mainId managedOnly: false.
      (page at: 'items') ifEmpty: [ 0 ] ifNotEmpty: [ :items | items last at: 'seq' ]`,
     'activity-before-restored-echo');
-    await gt(`| view |
-     view := LMConversationUI new build.
-     Smalltalk globals at: #LoomTestEchoView put: view.
-     (view instVarNamed: #input) text: 'fixture echo after restart'.
-     view sendMessage.
-     true`, 'send-from-restored-runtime');
+    await gt("LMWebConversation submitText: 'fixture echo after restart' files: #()", 'send-from-restored-runtime');
     const echoDeadline = Date.now() + 30000;
     for (;;) {
       const messages = await gt(`| messages |
-       messages := LoomTestEchoView collectUpdate at: 'messages'.
+       messages := (LMWebConversation stateWithLimit: 10) at: 'messages'.
        (messages last: 2) collect: [ :item | { item at: 'role'. item at: 'text' } ]`, 'read-echo-and-reply');
       if (messages[1][1] === 'fixture echo after restart reply') {
         assert.deepEqual(messages, [['user', 'fixture echo after restart'], ['assistant', 'fixture echo after restart reply']]);
@@ -1121,16 +1129,12 @@ async function run() {
       if (Date.now() >= echoDeadline) throw Error('The restored conversation did not echo the message and reply: ' + JSON.stringify(messages));
       await sleep(200);
     }
-    const resumedActivity = await gt(`| view reader |
-     view := LoomTestEchoView.
-     view applyUpdate: view collectUpdate.
-     reader := (view instVarNamed: #bodyPane) userData at: #activityTimeline.
-     { ((view instVarNamed: #activityPane) childNamed: #loomActivityToolbar) notNil.
-      reader registry == (Smalltalk globals at: #LoomNativeCodexHost) registry.
-      (view instVarNamed: #activityItems) anySatisfy: [ :item |
-       (item at: 'seq') > ${activityBeforeEcho} and: [ (item at: 'type') = 'dynamicToolCall' ] ] }`,
+    const resumedActivity = await gt(`| page |
+     page := LoomNativeCodexHost registry activitySummariesBefore: nil limit: 25 session: LoomSessions mainId managedOnly: false.
+     (page at: 'items') anySatisfy: [ :item |
+       (item at: 'seq') > ${activityBeforeEcho} and: [ (item at: 'type') = 'dynamicToolCall' ] ]`,
     'live-activity-after-restored-echo');
-    assert.deepEqual(resumedActivity, [true, true, true]);
+    assert.equal(resumedActivity, true);
     const browserRecording = path.join(fixture, 'browser-recording.webm');
     const voiceAttachment = 'voice-attachment.txt';
     const voiceAttachmentContent = 'Fixture file sent with the recording';
@@ -1170,14 +1174,7 @@ async function run() {
     };
     const unexpectedInput = await gt('LoomConversation nextInput', 'pending-audio-waits-for-transcription');
     assert.equal(unexpectedInput, null, 'Unexpected ready message while the recording awaits transcription: ' + JSON.stringify(unexpectedInput));
-    const voiceUi = () => gt(`| messages user assistant |
-      messages := LoomTestEchoView collectUpdate at: 'messages'.
-      user := messages detect: [ :row | (row at: 'id') = '${messageId}-user' ].
-      assistant := messages detect: [ :row | (row at: 'id') = '${messageId}-assistant' ] ifNone: [ nil ].
-      { (user at: 'audio') at: 'status'. user at: 'text'. assistant ifNotNil: [ assistant at: 'text' ].
-        user at: 'processing' ifAbsent: [ false ] }`, 'voice-ui');
     const callsBeforeVoice = await mainObjectCalls();
-    assert.deepEqual(await voiceUi(), ['正在转录…', '', null, false]);
     assert.deepEqual(await voiceWeb('web-audio-processing'), ['processing', '', null, false]);
     await gt(`| manager job |
      manager := Smalltalk globals at: #LoomGtVoice.
@@ -1187,11 +1184,9 @@ async function run() {
      LoomConversation start.
      true`, 'complete-fixture-transcription');
     assert.equal(await until('speech turn begins', () => read(path.join(fixture, 'voice-turn-started.json'))), messageId);
-    assert.deepEqual(await voiceUi(), ['正在纠正…', '', null, true]);
     assert.deepEqual(await voiceWeb('web-audio-correcting'), ['correcting', '', null, true]);
     fs.writeFileSync(path.join(fixture, 'voice-correction-release'), '');
     await until('corrected text before reply', () => read(path.join(fixture, 'state/conversation/corrections', messageId + '.json')));
-    assert.deepEqual(await voiceUi(), ['', 'voice fixture corrected', null, true]);
     assert.deepEqual(await voiceWeb('web-audio-corrected'), ['corrected', 'voice fixture corrected', null, true]);
     fs.writeFileSync(path.join(fixture, 'voice-reply-release'), '');
     const voiceDeadline = Date.now() + 30000;
@@ -1367,19 +1362,15 @@ async function run() {
         const started = await until('browser cleanup callback', () => read(closeStartedFile), 30000);
         assert.equal(started[0], 'main');
         originalInvocation = started[1];
-        const beforePublish = await gt(`| payload last staged request |
-         payload := LoomTestEchoView collectUpdate.
-         last := (payload at: 'messages') last.
+        const beforePublish = await gt(`| staged request |
          staged := LoomConversation storage: 'staged-browser-reply' options: (Dictionary new at: 'id' put: '${id}'; yourself).
          request := (LoomConversation instVarNamed: #client) activeRequestId.
-         { last at: 'id'. last at: 'text'. last at: 'processing'. payload at: 'sendAllowed'.
-           staged at: 'text'. (staged at: 'invocation') at: 'id'.
+         { staged at: 'text'. (staged at: 'invocation') at: 'id'.
            ((Smalltalk globals at: #LoomNativeCodexHost) registry activityAnswerFor: request) includesSubstring: 'Unpublished draft' }`,
         'browser-cleanup-holds-reply');
-        assert.deepEqual(beforePublish, [id + '-user', prompt, true, true,
-          prompt + ' reply', originalInvocation, true]);
+        assert.deepEqual(beforePublish, [prompt + ' reply', originalInvocation, true]);
         const web = await webMessagePair(id, 'web-browser-cleanup-holds-reply-' + variant);
-        assert.deepEqual([web.busy, web.user.processing, web.assistant], [true, true, undefined]);
+        assert.deepEqual([web.busy, web.user.text, web.user.processing, web.assistant], [true, prompt, true, undefined]);
         fs.writeFileSync(closeReleaseFile, '');
       }
       const deadline = Date.now() + 30000;
@@ -1388,9 +1379,9 @@ async function run() {
          record := LoomConversation records detect: [ :item | (item at: 'id') = '${id}' ].
          reply := record at: 'reply' ifAbsent: [ nil ].
          reply ifNotNil: [
-          presented := (LoomTestEchoView collectUpdate at: 'messages') last.
+          presented := ((LMWebConversation stateWithLimit: 10) at: 'messages') last.
           { reply at: 'ok'. reply at: 'text'. reply at: 'browserAction'. reply at: 'browserClose' ifAbsent: [ nil ].
-           (reply at: 'invocation') at: 'id'. presented at: 'status' ifAbsent: [ nil ].
+           (reply at: 'invocation') at: 'id'. presented at: 'text'.
            (LoomConversation storage: 'staged-browser-reply' options: (Dictionary new at: 'id' put: '${id}'; yourself)) isNil } ]`,
         'published-browser-' + variant);
         if (result) {
@@ -1398,7 +1389,7 @@ async function run() {
             {ok: false, error: 'fixture could not close browser'} : null;
           assert.deepEqual(result.slice(0, 4), [true, prompt + ' reply', action, browserClose]);
           if (originalInvocation) assert.equal(result[4], originalInvocation);
-          assert.deepEqual(result.slice(5), [variant === 'close-failed' ? '浏览器关闭未确认' : null, true]);
+          assert.deepEqual(result.slice(5), [prompt + ' reply', true]);
           break;
         }
         if (Date.now() >= deadline) throw Error('The browser fixture reply was not published: ' + variant);

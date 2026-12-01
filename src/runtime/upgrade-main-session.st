@@ -1,4 +1,4 @@
-"Upgrade the built-in session without reinstalling the saved conversation or its UI."
+"Upgrade the built-in session in the saved conversation."
 | source |
 source := (LMConversation >> #initialize) sourceCode.
 (source includesSubstring: 'client := LoomCodex.') ifTrue: [
@@ -12,9 +12,4 @@ source := (LMConversation >> #answer:) sourceCode.
  LMConversation compile: (source copyReplaceAll: 'reply := client replyTo:' with: 'reply := (LoomCodex session: #main) replyTo:') ].
 (source includesSubstring: 'LoomCodex session: #conversation') ifTrue: [
  LMConversation compile: (source copyReplaceAll: 'LoomCodex session: #conversation' with: 'LoomCodex session: #main') ].
-(Smalltalk globals at: #LMConversationUI ifAbsent: [ nil ]) ifNotNil: [ :ui |
- (ui includesSelector: #collectUpdate) ifTrue: [
-  source := (ui >> #collectUpdate) sourceCode.
-  (source includesSubstring: 'session: ''conversation''') ifTrue: [
-   ui compile: (source copyReplaceAll: 'session: ''conversation''' with: 'session: LoomSessions mainId') ] ] ].
 true

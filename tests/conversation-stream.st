@@ -1,5 +1,7 @@
 "Display-only stream regression. Uses a fixture, never calls a model."
-| model envelope start delta complete file bytes split before report failure |
+| streamClass model envelope start delta complete file bytes split before report failure |
+Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'conversation-stream.st') contents.
+streamClass := Smalltalk globals at: #LMConversationStream.
 report := Dictionary new.
 [
  envelope := [ :method :params | Dictionary new
@@ -16,7 +18,7 @@ report := Dictionary new.
   at: 'threadId' put: 'thread-test'; at: 'turnId' put: 'turn-test';
   at: 'item' put: (Dictionary new at: 'id' put: 'answer'; at: 'type' put: 'agentMessage';
    at: 'phase' put: 'final_answer'; at: 'text' put: '你好'; yourself); yourself).
- model := LMConversationStream new requestId: 'fixture'; yourself.
+ model := streamClass new requestId: 'fixture'; yourself.
  file := ExperimentRoot / 'tests' / 'results' / 'conversation-stream-fixture.jsonl'.
  model instVarNamed: 'file' put: file.
  bytes := ((STONJSON toString: start), String lf, (STONJSON toString: delta), String lf) utf8Encoded.

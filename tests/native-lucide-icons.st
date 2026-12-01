@@ -1,10 +1,12 @@
 "Check the bundled catalog after changing Lucide or the Bloc conversion."
-| files failures result |
-files := LMIcons assetDirectory files select: [ :file | file extension = 'svg' ].
+| icons files failures result |
+Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'icons.st') contents.
+icons := Smalltalk globals at: #LMIcons.
+files := icons assetDirectory files select: [ :file | file extension = 'svg' ].
 failures := OrderedCollection new.
 files do: [ :file |
  [ | icon |
-  icon := LMIcons iconNamed: file basenameWithoutExtension.
+  icon := icons iconNamed: file basenameWithoutExtension.
   icon contentElement children ifEmpty: [ self error: 'Empty icon' ]
  ] on: Error do: [ :error | failures add: { file basename. error messageText } ] ].
 result := Dictionary new

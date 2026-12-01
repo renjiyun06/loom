@@ -181,3 +181,24 @@ test('incremental cursor uses revision plus stable sequence, including in-place 
   assert.deepEqual(reader.changes(second[0], 1), []);
   assert.deepEqual(reader.highWater(), {revision: 5, seq: 4});
 });
+
+test('named session pages, their turn context, and subsequent revisions stay with the requested session', t => {
+  const {reader, add, update, db} = fixture(t);
+  const insert = db.prepare("INSERT INTO calls VALUES(?,'started',?,NULL)");
+  insert.run('other-turn', JSON.stringify({clientKey: 'other-key', action: 'ask', prompt: 'other input'}));
+  insert.run('new-main', JSON.stringify({clientKey: 'main-key', action: 'ask', prompt: 'main input'}));
+  const addOther = (seq, data) => add(seq, data, {owner: 'other-key', call: 'other-turn'});
+  addOther(1, {type: 'agentMessage', phase: 'commentary', text: 'other progress'});
+  add(2, {type: 'agentMessage', phase: 'commentary', text: 'main progress'}, {call: 'new-main'});
+  addOther(3, {type: 'reasoning'});
+  const page = reader.page(null, 1, 'other');
+  assert.deepEqual(page.items.map(row => row.seq), [3]);
+  assert.deepEqual(page.turns, [{id: 'other-turn', status: 'running', prompt: 'other input'}]);
+  assert.deepEqual(page.context.map(row => row.text), ['other progress']);
+  assert.deepEqual(reader.page(page.nextBefore, 1, 'other').items.map(row => row.seq), [1]);
+  assert.equal(reader.page(null, 1, 'unregistered'), null);
+  update(2, 4, {text: 'latest main progress'});
+  update(1, 5, {text: 'latest other progress'});
+  const changes = reader.changes({revision: 3, seq: 3}, 32, 'other');
+  assert.deepEqual(changes.map(row => [row.seq, row.text, row.prompt]), [[1, 'latest other progress', 'other input']]);
+});

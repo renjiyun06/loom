@@ -26,7 +26,7 @@ const statuses = new Map([
   ['failed', 'failed'], ['error', 'failed'], ['interrupted', 'interrupted'],
   ['cancelled', 'interrupted'], ['canceled', 'interrupted'], ['declined', 'interrupted'],
 ]);
-const mainKey = "(SELECT client_key FROM loom_sessions WHERE id='main')";
+const sessionKey = '(SELECT client_key FROM loom_sessions WHERE id=:sessionId)';
 const toolName = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 export const maxChatActivityPageSize = 40;
 const initialRequest = "a.item_id='web-call-request' AND json_extract(a.data,'$.type')='loomActivity' AND json_extract(a.data,'$.phase')='callRequest'";
@@ -39,11 +39,11 @@ const published = `c.state='completed' AND json_extract(c.result_json,'$.ok')=1
 const legacyFinal = `(${isMessage} AND ${phase} IS NULL AND ${published})`;
 const partial = `(${isMessage} AND ${phase}='partial_answer')`;
 const visible = `((a.visible=1 AND json_extract(a.data,'$.type') NOT IN ('loomActivity','userMessage')) OR ${isRequest} OR ${partial} OR ${legacyFinal})`;
-// Native main calls run serially. A historical crash may leave a 'started'
+// Calls in each session run serially. A historical crash may leave a 'started'
 // receipt behind even though a later ask has already used the same session.
-const latestMainAsk = `(SELECT rowid FROM calls WHERE CAST(json_extract(request_json,'$.clientKey') AS TEXT)=${mainKey}
+const latestSessionAsk = `(SELECT rowid FROM calls WHERE CAST(json_extract(request_json,'$.clientKey') AS TEXT)=${sessionKey}
   AND json_extract(request_json,'$.action')='ask' ORDER BY rowid DESC LIMIT 1)`;
-const turnStatus = `CASE WHEN c.state='started' AND c.rowid<${latestMainAsk} THEN 'interrupted'
+const turnStatus = `CASE WHEN c.state='started' AND c.rowid<${latestSessionAsk} THEN 'interrupted'
   WHEN c.state='started' THEN 'running'
   WHEN json_extract(c.result_json,'$.turnStatus') IN ('interrupted','cancelled','canceled') THEN 'interrupted'
   WHEN json_extract(c.result_json,'$.ok')=0 THEN 'failed' ELSE 'completed' END`;
@@ -103,11 +103,13 @@ function publicItem(row) {
 }
 
 export function createChatActivityReader(db) {
+  const session = db.prepare('SELECT 1 FROM loom_sessions WHERE id=?');
+  const hasSession = id => Boolean(session.get(id));
   const joinCall = 'LEFT JOIN calls c ON c.request_id=a.call_id';
-  const owned = `EXISTS (SELECT 1 FROM loom_web_activity_owner o WHERE o.client_key=${mainKey} AND o.seq=a.seq)`;
+  const owned = `EXISTS (SELECT 1 FROM loom_web_activity_owner o WHERE o.client_key=${sessionKey} AND o.seq=a.seq)`;
   const history = before => db.prepare(`SELECT ${columns}
     FROM loom_web_activity_owner o CROSS JOIN loom_activities a ON a.seq=o.seq ${joinCall}
-    WHERE o.client_key=${mainKey} ${before ? 'AND o.seq < ?' : ''} AND ${visible}
+    WHERE o.client_key=${sessionKey} ${before ? 'AND o.seq < ?' : ''} AND ${visible}
     ORDER BY o.seq DESC LIMIT ?`);
   const latest = history(false);
   const earlier = history(true);
@@ -128,28 +130,31 @@ export function createChatActivityReader(db) {
     return row ? {revision: row.revision, seq: row.seq} : {revision: 0, seq: 0};
   }
   return {
-    page(before = null, limit = maxChatActivityPageSize) {
+    hasSession,
+    page(before = null, limit = maxChatActivityPageSize, sessionId = 'main') {
       if (!Number.isInteger(limit) || limit < 1 || limit > maxChatActivityPageSize) throw new RangeError('Invalid Codex activity page size');
       db.exec('BEGIN');
       try {
         // Pin the page, its turn context and the stream handoff to one WAL snapshot.
+        if (!hasSession(sessionId)) return null;
+        const scope = {sessionId};
         const high = highWater();
-        const rows = before === null ? latest.all(limit + 1) : earlier.all(before, limit + 1);
+        const rows = before === null ? latest.all(scope, limit + 1) : earlier.all(scope, before, limit + 1);
         const items = rows.slice(0, limit).reverse().map(publicItem);
         const turns = [], context = [];
         for (const id of new Set(items.map(item => item.turnId))) {
-          const info = turn.get(id);
+          const info = turn.get(scope, id);
           if (info) turns.push({...info});
-          for (const row of preceding.iterate(id, items[0].seq)) context.push(publicItem(row));
+          for (const row of preceding.iterate(scope, id, items[0].seq)) context.push(publicItem(row));
         }
         context.sort((left, right) => left.seq - right.seq);
         return {items, nextBefore: rows.length > limit ? items[0].seq : null, turns, context, cursor: high.revision + '-' + high.seq};
       } finally { db.exec('ROLLBACK'); }
     },
     highWater,
-    changes({revision, seq}, limit = 64) {
+    changes({revision, seq}, limit = 64, sessionId = 'main') {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new RangeError('Invalid Codex activity batch size');
-      const items = delta.all(revision, seq, limit).map(publicItem);
+      const items = delta.all({sessionId}, revision, seq, limit).map(publicItem);
       // Older turns can lack an initial marker. A reconnect may first encounter
       // one of their tools, so supply the actual input on the first frame per batch.
       const seen = new Set();

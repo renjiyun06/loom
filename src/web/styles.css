@@ -277,9 +277,7 @@ input:focus, textarea:focus { outline: none; }
   border-block-start: 1px solid var(--line);
   background: var(--surface);
 }
-.chat-activity-panel .activity-transcript { flex: 1; min-height: 0; max-height: none; }
-.chat-activity-panel > .activity-message { margin-inline: .6rem; }
-.chat-activity-panel .chat-summary-list { grid-template-columns: minmax(0, 1fr); gap: 0; }
+:is(.chat-activity-panel, .activity-card-body) > .activity-message { margin-inline: .6rem; }
 .chat-summary-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -332,7 +330,7 @@ input:focus, textarea:focus { outline: none; }
   .chat-summary-status[data-state="running"] svg { animation: chat-activity-spin .9s linear infinite; }
   @keyframes chat-activity-spin { to { transform: rotate(1turn); } }
 }
-.chat-activity-panel .activity-live { flex: none; }
+.activity-live { flex: none; }
 .queue-resize-edge {
   /* Straddle the queue's top border without inserting a row between the panes. */
   --edge-above: .25rem;
@@ -402,9 +400,9 @@ input:focus, textarea:focus { outline: none; }
   margin-inline: auto;
 }
 .activity-card {
-  --preview-height: 5.15rem;
+  container-type: inline-size;
   grid-column: var(--column, 1);
-  grid-row: span var(--card-rows, 31);
+  grid-row: span var(--card-rows, 13);
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: .55rem;
@@ -428,28 +426,26 @@ input:focus, textarea:focus { outline: none; }
 .activity-card[data-expanded="true"] { border-color: #aaa; }
 .activity-card-heading { margin: 0; font: inherit; }
 .activity-card-toggle {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  grid-template-rows: repeat(2, 1.4em);
-  grid-template-areas: "state name context chevron" ". config config config";
+  display: flex;
   align-items: center;
-  gap: .13rem .4rem;
+  gap: .35rem;
   width: 100%;
-  min-height: 3rem;
-  padding: .45rem .7rem;
+  min-height: 2.4rem;
+  padding: .44rem .55rem;
   border: 0;
-  border-radius: .55rem .55rem 0 0;
+  border-radius: .5rem;
   background: transparent;
   color: var(--ink);
   font-size: .78rem;
   font-weight: 400;
   line-height: 1.4;
   text-align: start;
+  white-space: nowrap;
 }
+.activity-card-toggle[aria-expanded="true"] { border-end-start-radius: 0; border-end-end-radius: 0; }
 .activity-card-toggle:hover { background: var(--subtle); }
 .activity-card-toggle:focus-visible { outline-offset: -3px; }
 .session-state {
-  grid-area: state;
   display: inline-flex;
   flex: none;
 }
@@ -469,23 +465,20 @@ input:focus, textarea:focus { outline: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.session-name { grid-area: name; font-weight: 550; }
+.session-name { flex: 1 1 auto; min-width: 3ch; font-weight: 550; }
 .session-config {
-  grid-area: config;
   display: flex;
+  flex: 0 1 auto;
   align-items: baseline;
-  justify-content: flex-end;
-  gap: .5rem;
+  gap: .3rem;
   min-width: 0;
   color: var(--muted);
-  white-space: nowrap;
 }
-.session-model { flex: 1; }
+.session-model { flex: 0 1 auto; }
 .session-effort, .session-fast { flex: none; }
 .session-context {
-  grid-area: context;
+  flex: none;
   color: var(--muted);
-  white-space: nowrap;
 }
 .session-context-value {
   display: inline-block;
@@ -493,8 +486,18 @@ input:focus, textarea:focus { outline: none; }
   text-align: end;
   font-variant-numeric: tabular-nums;
 }
+@container (width < 21rem) {
+  .activity-card-toggle { gap: .26rem; padding-inline: .4rem; }
+  .session-config { gap: .25rem; }
+  .session-context-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 .activity-card-chevron {
-  grid-area: chevron;
   flex: none;
   width: .39rem;
   height: .39rem;
@@ -507,31 +510,6 @@ input:focus, textarea:focus { outline: none; }
   margin-top: .2rem;
   transform: rotate(225deg);
 }
-.activity-preview {
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: .22rem;
-  padding: .44rem 0 .56rem;
-  list-style: none;
-  overflow: hidden;
-}
-.activity-preview, .activity-preview-empty {
-  min-height: var(--preview-height);
-  margin: 0 .7rem;
-  border-block-start: 1px solid var(--line);
-  cursor: pointer;
-}
-.activity-preview-line {
-  display: flex;
-  align-items: center;
-  gap: .44rem;
-  min-width: 0;
-  color: var(--muted);
-  font-size: .80rem;
-  line-height: 1.45;
-}
-.activity-preview-line:last-child { color: var(--ink); }
 .activity-icon {
   display: inline-flex;
   flex: none;
@@ -551,86 +529,25 @@ input:focus, textarea:focus { outline: none; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.preview-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.activity-preview-empty {
-  display: flex;
-  align-items: center;
-  color: var(--muted);
-  font-size: .8rem;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .activity-preview-line.is-new { animation: activity-roll .26s ease-out; }
-  @keyframes activity-roll { from { opacity: .25; transform: translateY(.9rem); } }
-}
 .activity-card-body {
-  /* Loading the first history page must not shrink the card between a tap and the response. */
-  min-block-size: var(--preview-height);
+  display: flex;
+  flex-direction: column;
+  height: min(55vh, 26rem);
   border-block-start: 1px solid var(--line);
 }
 .activity-transcript {
   /* Keep absolutely positioned screen-reader labels inside the scrolling history. */
   position: relative;
-  max-height: min(68vh, 37rem);
+  flex: 1;
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding: .65rem .58rem;
 }
 .activity-message { margin: .5rem 0; font-size: .82rem; color: var(--muted); overflow-wrap: anywhere; }
-.activity-timeline { display: grid; gap: .48rem; margin: 0; padding: 0; list-style: none; }
-.activity-event {
-  justify-self: start;
-  width: fit-content;
-  min-width: 0;
-  max-width: 90%;
-}
-.activity-event details {
-  padding: .3rem .38rem;
-  border: 1px solid transparent;
-  border-radius: .5rem;
-}
-.activity-event[data-side="incoming"] { justify-self: end; }
-.activity-event[data-side="incoming"] details { background: #f2f2f2; }
-.activity-event[data-role="response"] details { border-color: var(--line); }
-.activity-event summary {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: .08rem .36rem;
-  list-style: none;
-  cursor: pointer;
-}
-.activity-event summary::-webkit-details-marker { display: none; }
-.activity-event summary .activity-icon { grid-column: 1; grid-row: 1; }
-.event-title, .event-text, .event-meta { grid-column: 2; }
-.event-title { min-width: 0; overflow-wrap: anywhere; font-size: .83rem; }
-.activity-event summary:hover .event-title { text-decoration: underline; text-underline-offset: .2em; }
-.event-text, .event-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
-.event-text { font-size: .84rem; line-height: 1.5; }
-.event-meta {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: .12rem .38rem;
-  margin-top: .1rem;
-  color: var(--muted);
-  font-size: .68rem;
-  font-variant-numeric: tabular-nums;
-}
-.event-meta::after {
-  content: "";
-  align-self: center;
-  width: .3rem;
-  height: .3rem;
-  border: solid currentColor;
-  border-width: 1px 1px 0 0;
-  transform: rotate(45deg);
-}
-.activity-event details[open] .event-meta::after { transform: rotate(135deg); }
-.event-detail { margin: .36rem 0 .06rem; padding-top: .3rem; border-top: 1px solid var(--line); font-size: .77rem; color: var(--muted); }
-.event-detail > :first-child { margin-block-start: 0; }
-.event-detail > :last-child { margin-block-end: 0; }
-.activity-more, .activity-retry, .activity-live {
+.activity-timeline { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
+.activity-more, .activity-live {
   display: flex;
   min-height: 1.75rem;
   margin: .2rem auto .6rem;
@@ -1008,6 +925,7 @@ input:focus, textarea:focus { outline: none; }
   line-height: 1.4;
 }
 .composer-model { color: var(--ink); }
+.composer-mode { display: contents; }
 .composer-model > span { max-width: 100%; overflow-wrap: anywhere; }
 .composer-usage > div { display: inline-flex; align-items: baseline; gap: .22rem; }
 .composer-usage dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -1114,75 +1032,43 @@ input:focus, textarea:focus { outline: none; }
 
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .shell { grid-template-columns: minmax(0, 1fr); }
-  .workspace-nav, .activity-page { display: none; }
-  .chat:has(> .phone-chat-header) { grid-template-rows: auto minmax(0, 1fr) auto; }
-  .chat:has(> .chat-activity-rail:not([hidden])) {
-    grid-template: auto var(--summary-space, var(--summary-height)) minmax(0, 1fr) auto / minmax(0, 1fr);
-  }
-  .chat:has(.call-queue:not([hidden])) { --summary-space: calc(2 * var(--summary-height)); }
-  .chat:has(> .chat-activity-rail:not([hidden])) > .message-scroll { grid-row: 3; }
-  .chat-activity-rail {
-    grid-column: 1;
-    grid-row: 2 / 4;
-    /* Keep both summary rows and cover at most 60% of the message history. */
-    max-block-size: calc(60% + .4 * var(--summary-space, var(--summary-height)));
-    z-index: 2;
-    border: 0;
-    background: transparent;
-    pointer-events: none;
-  }
-  .chat-activity-rail :is(.chat-activity-toggle, .queue-toggle, .chat-activity-panel, .queue-panel, .queue-resize-edge) { pointer-events: auto; }
-  .chat-activity-toggle, .queue-toggle {
-    padding-inline: max(.7rem, env(safe-area-inset-left)) max(.7rem, env(safe-area-inset-right));
-    border-block-end: 1px solid var(--line);
-  }
-  .queue-toggle { border-block-start: 0; }
-  /* Keep both controls in view. Their panels share only the history area below. */
-  .chat-activity-panel { order: 1; overflow: hidden; }
-  .queue-resize-edge { order: 2; }
-  .queue-panel { order: 3; }
-  .chat-activity-panel, .queue-panel, .queue-resize-edge {
-    align-self: flex-end;
-    width: min(100%, 25rem);
-  }
-  .chat-activity-panel, .queue-panel {
-    border: 1px solid var(--line);
-    border-width: 0 0 1px 1px;
-    box-shadow: -.25rem .3rem .9rem #0001;
-  }
-  .chat-activity-panel .activity-transcript, .queue-panel { padding-inline-end: max(.6rem, env(safe-area-inset-right)); }
+  .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
+  .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   .phone-chat-header {
-    display: flex;
+    --phone-logo-size: 1.75rem;
+    display: grid;
+    grid-template: "logo model usage actions" auto / auto minmax(0, max-content) minmax(max-content, 1fr) auto;
     align-items: center;
-    gap: .6rem;
+    column-gap: .55rem;
     min-width: 0;
     padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));
     border-block-end: 1px solid var(--line);
     background: var(--surface);
   }
-  .phone-chat-header .composer-session {
-    flex: 1;
-    display: grid;
-    grid-template: "model actions" auto "usage actions" auto / minmax(0, 1fr) auto;
-    align-items: center;
-    gap: .14rem .35rem;
-    min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
+  .phone-chat-header .app-logo {
+    grid-area: logo;
+    inline-size: var(--phone-logo-size);
+    block-size: var(--phone-logo-size);
   }
-  .phone-chat-header .composer-model { grid-area: model; line-height: 1.25; }
-  .phone-chat-header .composer-usage { grid-area: usage; font-size: .71rem; line-height: 1.25; }
+  .phone-chat-header .composer-session { display: contents; }
+  .phone-chat-header .composer-model {
+    grid-area: model;
+    display: grid;
+    grid-template: repeat(2, 1fr) / minmax(0, 1fr);
+    gap: 0;
+    block-size: var(--phone-logo-size);
+    font-size: .75rem;
+    font-weight: 400;
+    line-height: calc(var(--phone-logo-size) / 2);
+    white-space: nowrap;
+  }
+  .phone-chat-header .composer-model > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .phone-chat-header .composer-mode { display: flex; gap: .4rem; }
+  .phone-chat-header .composer-usage { grid-area: usage; display: grid; gap: 0 .4rem; font-size: .71rem; line-height: 1.25; }
   .phone-chat-header .composer-session-actions { grid-area: actions; gap: .05rem; }
   .phone-chat-header .composer-session-actions .quiet { min-height: 2.75rem; }
   .phone-chat-header .toolbar-icon { width: 2.5rem; }
   .phone-chat-header .reset-qualifier { display: none; }
-}
-@media (min-width: 36rem) {
-  .phone-chat-header .composer-session {
-    grid-template: "model usage actions" auto / fit-content(44%) minmax(0, 1fr) auto;
-    column-gap: 1rem;
-  }
 }
 @media (max-width: 52rem) {
   :root { --inner-width: 49rem; --chat-padding: .65rem; }
@@ -1196,6 +1082,10 @@ input:focus, textarea:focus { outline: none; }
 }
 
 @media (max-width: 24rem) {
-  .phone-chat-header { gap: .4rem; }
+  .phone-chat-header {
+    grid-template: "logo model actions" auto ". usage usage" auto / auto minmax(0, 1fr) auto;
+    gap: 0 .4rem;
+  }
+  .phone-chat-header .composer-usage { display: flex; gap: .6rem; }
   .recording-wave { gap: 1px; }
 }

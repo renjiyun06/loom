@@ -119,7 +119,8 @@ test('overview uses authenticated snapshots and sends session changes in increas
         rejected.resume();
       }
     }
-    for (const query of ['before=0', 'limit=0', 'limit=41', 'limit=1.5', 'limit=2x', 'limit=']) {
+    for (const query of ['before=0', 'limit=0', 'limit=41', 'limit=1.5', 'limit=2x', 'limit=', 'session=../',
+      'after=a', 'after=0-0&before=2', 'after=0-0&limit=2']) {
       const rejected = await request(publicOrigin, chatToken, url + '?' + query);
       assert.equal(rejected.statusCode, 400);
       rejected.resume();
@@ -133,20 +134,28 @@ test('overview uses authenticated snapshots and sends session changes in increas
         call_id TEXT DEFAULT 'turn', item_id TEXT);
       CREATE TABLE calls(request_id TEXT PRIMARY KEY,state TEXT,request_json TEXT,result_json TEXT);
       INSERT INTO calls VALUES('turn','started','{"prompt":"Loom called"}',NULL);
+      INSERT INTO calls VALUES('cedar-turn','started','{"prompt":"Cedar input","clientKey":"cedar-client","action":"ask"}',NULL);
       CREATE INDEX loom_activity_revision ON loom_activities(change_revision);
       CREATE TABLE loom_web_activity_owner(client_key TEXT, seq INTEGER, PRIMARY KEY(client_key,seq)) WITHOUT ROWID;`);
-    const insert = db.prepare('INSERT OR REPLACE INTO loom_activities(seq,visible,data,change_revision,item_id) VALUES(?,1,?,?,?)');
+    const insert = db.prepare('INSERT OR REPLACE INTO loom_activities(seq,visible,data,change_revision,item_id,call_id) VALUES(?,1,?,?,?,?)');
     const owner = db.prepare('INSERT OR IGNORE INTO loom_web_activity_owner VALUES(?,?)');
     const privateText = 'PRIVATE-BODY'.repeat(8000);
     const at = '2026-12-01T09:00:00.000Z';
     function store(seq, revision, item, key = 'default') {
       db.exec('BEGIN');
-      insert.run(seq, JSON.stringify({at, ...item}), revision, String(seq));
+      insert.run(seq, JSON.stringify({at, ...item}), revision, String(seq), key === 'default' ? 'turn' : 'cedar-turn');
       owner.run(key, seq);
       db.exec('COMMIT');
     }
     const item = {type: 'dynamicToolCall', tool: 'runtime_eval', status: 'inProgress', arguments: {code: privateText}};
     store(1, 1, {type: 'reasoning', status: 'completed', text: privateText});
+    for (const endpoint of [url, url + '/events']) {
+      const unknown = await request(publicOrigin, chatToken, endpoint + '?session=unregistered');
+      assert.equal(unknown.statusCode, 404);
+      unknown.resume();
+    }
+    const cedar = await stream(publicOrigin, chatToken, url + '/events?session=cedar');
+    assert.equal((await cedar()).seq, '1-1');
     const first = await stream(publicOrigin, chatToken, url + '/events');
     assert.deepEqual(await first(), {type: 'ready', seq: '1-1', data: {}});
     store(2, 2, item);
@@ -164,6 +173,21 @@ test('overview uses authenticated snapshots and sends session changes in increas
     store(2, 3, {...item, arguments: {code: 'changed private body'}});
     store(3, 4, item, 'cedar-client');
     store(4, 5, {type: 'contextCompaction', status: 'completed'});
+    const cedarEvent = await cedar();
+    assert.equal(cedarEvent.seq, '4-3');
+    assert.equal(cedarEvent.data.prompt, 'Cedar input');
+    async function getPage(query) {
+      const response = await request(publicOrigin, chatToken, url + '?' + query);
+      assert.equal(response.statusCode, 200);
+      let text = '';
+      for await (const chunk of response) text += chunk;
+      return JSON.parse(text);
+    }
+    const cedarPage = await getPage('session=cedar&limit=25');
+    assert.deepEqual(cedarPage.items.map(row => row.seq), [3]);
+    assert.deepEqual(cedarPage.turns.map(row => row.prompt), ['Cedar input']);
+    const cedarDelta = await getPage('session=cedar&after=1-1');
+    assert.deepEqual(cedarDelta, {items: [cedarEvent.data], cursor:'5-4', more:false});
     for (const next of [first, second]) {
       const revised = await next();
       assert.equal(revised.seq, '3-2');
@@ -195,6 +219,13 @@ test('overview uses authenticated snapshots and sends session changes in increas
     // subscriber can cross a batch boundary and socket backpressure without a gap.
     for (let seq = 5; seq <= 143; seq++) store(seq, seq + 2, {type:'agentMessage',phase:'commentary',
       text:seq === 5 ? 'x'.repeat(130000) : 'public update', status:'completed'});
+    const firstBatch = await getPage('session=main&after=' + page.cursor);
+    const lastBatch = await getPage('session=main&after=' + firstBatch.cursor);
+    assert.equal(firstBatch.more, true);
+    assert.equal(lastBatch.more, false);
+    assert.deepEqual([...firstBatch.items, ...lastBatch.items].map(i => i.seq),
+      Array.from({length:139}, (_, i) => 5 + i));
+    assert.deepEqual(await getPage('session=cedar&after=5-4'), {items:[], cursor:'145-143', more:false});
     const resumed = await stream(publicOrigin, chatToken, url + '/events?after=' + page.cursor);
     assert.deepEqual(await resumed(), {type:'ready',seq:page.cursor,data:{}});
     await Promise.all([first, second, resumed].map(async next => {
@@ -206,7 +237,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
     }));
     const logout = await request(publicOrigin, {...chatToken, Origin: publicOrigin}, '/api/logout', 'POST');
     logout.resume();
-    for (const next of [first, second, resumed]) assert.equal(await next(), undefined);
+    for (const next of [first, second, resumed, cedar]) assert.equal(await next(), undefined);
   });
 
   const [fromLan, fromPublic] = await Promise.all([stream(origin, {Cookie}), stream(publicOrigin, {Authorization})]);

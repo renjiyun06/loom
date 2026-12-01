@@ -14,7 +14,8 @@ const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles, proc
 
 async function assertNoTooltips(page) {
   const tips = await page.$$eval('body [title]:not([title=""]), [role="tooltip"], svg title', nodes =>
-    nodes.map(node => node.id || node.className || node.tagName));
+    nodes.filter(node => !node.matches('.activity-card-toggle :is(.session-name, .session-model, .session-context)[title]'))
+      .map(node => node.id || node.className || node.tagName));
   assert.deepEqual(tips, [], 'Unexpected hover tips');
 }
 
@@ -72,7 +73,6 @@ async function assertComposerLayout(page, phone = false) {
     const header = document.getElementById('phoneChatHeader');
     const inputRect = document.getElementById('messageInput').getBoundingClientRect();
     const scroll = document.getElementById('messageScroll').getBoundingClientRect();
-    const activity = document.getElementById('chatActivityToggle').getBoundingClientRect();
     const compactControls = ids.map(id => {
       const control = document.getElementById(id);
       const rect = control.getBoundingClientRect();
@@ -84,7 +84,7 @@ async function assertComposerLayout(page, phone = false) {
     });
     const logo = header.querySelector('img');
     return {compactControls, width: document.documentElement.scrollWidth, viewport: innerWidth, scrollTop: scroll.top,
-      activityTop: activity.top, activityBottom: activity.bottom,
+      headerBottom: header.getBoundingClientRect().bottom,
       headerHeight: header.getBoundingClientRect().height, logo: logo?.naturalWidth && logo.getBoundingClientRect().width,
       bottomActions: ['sendButton', 'attachButton'].every(id => composer.contains(document.getElementById(id)))};
   }, controls);
@@ -92,8 +92,8 @@ async function assertComposerLayout(page, phone = false) {
   assert.ok(layout.bottomActions);
   if (phone) {
     assert.ok(layout.logo > 0 && layout.headerHeight > 0 && layout.headerHeight <= 112, JSON.stringify(layout));
-    assert.ok(layout.activityTop >= layout.headerHeight - 1 && layout.activityBottom <= layout.scrollTop + 1,
-      'Mobile activity should sit between the header and chat history: ' + JSON.stringify(layout));
+    assert.ok(Math.abs(layout.headerBottom - layout.scrollTop) <= 1,
+      'Phone chat history should begin directly under the session header: ' + JSON.stringify(layout));
   } else {
     assert.ok(layout.headerHeight === 0 && layout.scrollTop <= 1, 'Desktop chat history starts at the top');
   }
@@ -204,24 +204,53 @@ async function assertPhoneMessagesReachable(page) {
   const history = '#messageScroll';
   const target = await page.$eval(history, scroll => {
     const viewport = scroll.getBoundingClientRect();
-    const panelsEnd = Math.max(...['chatActivityPanel', 'queuePanel'].map(id =>
-      document.getElementById(id).getBoundingClientRect().bottom));
-    const available = viewport.bottom - Math.max(viewport.top, panelsEnd);
     for (const message of scroll.querySelectorAll('.message-body')) {
       const rect = message.getBoundingClientRect();
-      const top = Math.max(rect.top, panelsEnd, viewport.top);
+      const top = Math.max(rect.top, viewport.top);
       const bottom = Math.min(rect.bottom, viewport.bottom);
       if (bottom - top < 8) continue;
       const x = (rect.left + rect.right) / 2, y = (top + bottom) / 2;
-      if (message.contains(document.elementFromPoint(x, y))) return {x, y, available, scrollTop: scroll.scrollTop};
+      if (message.contains(document.elementFromPoint(x, y))) return {x, y, scrollTop: scroll.scrollTop};
     }
-    return {available};
+    return {};
   });
-  assert.ok(target.available >= 32 && Number.isFinite(target.x),
-    'Opening both phone panes should leave message text readable and reachable: ' + JSON.stringify(target));
+  assert.ok(Number.isFinite(target.x), 'Phone messages should be readable and reachable');
   await page.mouse.move(target.x, target.y);
   await page.mouse.wheel({deltaY: target.scrollTop > 32 ? -64 : 64});
   await page.waitForFunction(previous => Math.abs(document.getElementById('messageScroll').scrollTop - previous) > 8, {}, target.scrollTop);
+}
+
+async function assertPhoneRailHidden(page) {
+  const visible = await page.$$eval('#navActivity, #activityPage, #chatActivityRail, #chatActivityToggle, #chatActivityPanel, #chatActivitySummary, #callQueue, #queueToggle, #queuePanel, #queueHeadlines, #queueCount, #chatRailSeparator',
+    nodes => nodes.filter(node => node.checkVisibility()).map(node => node.id));
+  assert.deepEqual(visible, [], 'Activity and queue controls should be absent from the phone layout');
+  assert.doesNotMatch(await page.$eval('#composer', node => node.innerText), /调用队列|活动记录/);
+  assert.equal(await page.$('::-p-aria(拖动调用队列上边缘，调整活动与队列高度[role="separator"])'), null);
+}
+
+async function assertPhoneModelLayout(page) {
+  const layout = await page.$eval('#phoneChatHeader', header => {
+    const box = node => {
+      const {left, right, top, bottom, height} = node.getBoundingClientRect();
+      return {left, right, top, bottom, height};
+    };
+    const [model, effort, fast] = ['toolbarModel', 'toolbarEffort', 'toolbarFast'].map(id => document.getElementById(id));
+    const font = node => {
+      const style = getComputedStyle(node);
+      return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight];
+    };
+    return {header: box(header), logo: box(header.querySelector('.app-logo')), group: box(model.closest('.composer-model')),
+      model: box(model), effort: box(effort), fast: fast.hidden ? null : box(fast), fonts: [model, effort, fast].map(font)};
+  });
+  const {header, logo, group, model, effort, fast, fonts} = layout;
+  const close = (a, b) => Math.abs(a - b) <= 1;
+  assert.ok(logo.left - header.left <= 16 && group.left >= logo.right && group.left - logo.right <= 16, JSON.stringify(layout));
+  assert.ok(close(logo.top, group.top) && close(logo.bottom, group.bottom), 'Phone model stack must match logo height: ' + JSON.stringify(layout));
+  assert.ok(close(model.left, effort.left) && effort.top > model.top && model.bottom <= effort.bottom, JSON.stringify(layout));
+  assert.ok(close(effort.top - model.top, logo.height / 2), 'Each model line should occupy half the logo height: ' + JSON.stringify(layout));
+  if (fast) assert.ok(close(effort.top, fast.top) && fast.left >= effort.right - 1, JSON.stringify(layout));
+  assert.deepEqual(fonts[1], fonts[0]);
+  assert.deepEqual(fonts[2], fonts[0]);
 }
 
 async function assertUsage(page, expected) {
@@ -279,32 +308,71 @@ try {
     document.getElementById('activityPage').hidden = false;
     document.getElementById('navChat').removeAttribute('aria-current');
     document.getElementById('navActivity').setAttribute('aria-current', 'page');
-    const fixture = {latest: 4, rev: 1, connections: 0, failAt: null, detailReads: 0, historyReads: []};
-    window.fixture = fixture;
+    const fixture = window.fixture = {connections: 0, reads: [], held: null};
     const sessions = [
-      {id: 'main', state: 'running', model: 'gpt-6.2-astra', modelLabel: 'GPT-6.2-Astra', effort: 'ultra', fast: true, contextPercent: 37,
-        recent: [{seq: 2, text: '调用工具 runtime_eval', kind: 'tool', tool: 'runtime_eval'},
-          {seq: 3, text: '<img data-injected>', kind: 'file'}, {seq: 4, text: '完成摘要', kind: 'response'}]},
-      {id: 'github-trending', state: 'idle', model: 'gpt-6.2-sol', modelLabel: 'GPT-6.2-Sol', effort: 'medium', fast: false, contextPercent: 0,
-        recent: [{seq: 1, text: '今日榜单已推送', kind: 'response'}]},
-      {id: 'empty', state: 'unbound', recent: []},
+      {id: 'main', state: 'running', modelLabel: 'GPT-6.2-Astra', effort: 'ultra', fast: true, contextPercent: 37},
+      {id: 'github-trending', state: 'idle', modelLabel: 'GPT-6.2-Sol', effort: 'medium', fast: false, contextPercent: 0},
+      {id: 'empty', state: 'unbound'},
+      {id: 'monthly-close', state: 'idle', modelLabel: 'Long model display name with an extended context window', effort: 'high'},
+      {id: 'session-check', state: 'idle', modelLabel: 'GPT-6.2-Sol', effort: 'ultra', fast: false, contextPercent: 6},
     ];
+    const workerId = n => 'worker-' + String(n).padStart(2, '0');
+    for (let i = 0; i < 80; i++) sessions.push({id: workerId(i), state: 'idle'});
+    const row = (seq, kind, fields) => ({seq, revision: seq, kind, title: kind, status: 'completed', ...fields});
+    const onMain = (seq, kind, fields) => row(seq, kind, {turnId: 'main-current', turnStatus: 'running', ...fields});
+    const initial = onMain(3, 'request', {text: '检查附件'});
+    const progress = onMain(4, 'message', {phase: 'commentary', text: '正在核对附件。'});
+    const tool = onMain(5, 'tool', {title: 'runtime_eval', status: 'running'});
+    const older = row(1, 'request', {turnId: 'main-earlier', turnStatus: 'completed', text: '上一次请求'});
+    const olderReply = row(2, 'message', {turnId: 'main-earlier', turnStatus: 'completed', phase: 'final_answer', text: '上次已完成'});
+    const mainItems = [initial, progress, tool];
+    const report = row(1, 'message', {turnId: 'report', turnStatus: 'completed', phase: 'final_answer', text: '已收录 3 个项目。'});
+    const cursorFor = items => {
+      const last = items.at(-1);
+      return last ? last.revision + '-' + last.seq : '0-0';
+    };
+    const api = async endpoint => {
+      const url = new URL(endpoint, 'https://fixture.invalid/api/');
+      const id = url.searchParams.get('session');
+      const after = url.searchParams.get('after');
+      const before = url.searchParams.get('before');
+      const limit = url.searchParams.get('limit');
+      if (url.pathname !== '/api/chat-activity' || !sessions.some(session => session.id === id)) {
+        throw Error('Unexpected activity endpoint ' + endpoint);
+      }
+      fixture.reads.push({id, after, before, limit});
+      if (after !== null) {
+        const [revision, seq] = after.split('-').map(Number);
+        const available = id === 'main' ? mainItems : [];
+        const items = available.filter(item => item.revision > revision || item.revision === revision && item.seq > seq);
+        return {items, cursor: items.length ? cursorFor(items) : after, more: false};
+      }
+      if (fixture.held === id) await new Promise(resolve => {fixture.release = resolve;});
+      if (before) {
+        if (id !== 'main' || before !== '4') throw Error('Unexpected older page ' + endpoint);
+        return {items: [older, olderReply, initial], context: [], turns: [], cursor: cursorFor(mainItems), nextBefore: null};
+      }
+      if (limit !== '25') throw Error('Unexpected recent page ' + endpoint);
+      if (id === 'main') return {items: mainItems.slice(1), context: [initial],
+        turns: [{id: 'main-current', prompt: initial.text, status: mainItems.at(-1).turnStatus}], cursor: cursorFor(mainItems), nextBefore: 4};
+      if (id === 'github-trending') return {items: [report], turns: [{id: 'report', prompt: '查看今日榜单', status: 'completed'}],
+        context: [], cursor: '1-1', nextBefore: null};
+      const items = id === 'empty' ? [] : [row(1, 'message', {turnId: id, turnStatus: 'completed', phase: 'final_answer', text: id + ' 已完成'})];
+      return {items, turns: [], context: [], cursor: cursorFor(items), nextBefore: null};
+    };
     fixture.send = (type, value) => {
       const bytes = new TextEncoder().encode('event: ' + type + '\r\ndata: ' + JSON.stringify(value) + '\r\n\r\n');
       // Split both SSE framing and multibyte text across arbitrary network reads.
-      for (let i = 0; i < bytes.length; i += 7) fixture.stream.enqueue(bytes.slice(i, i + 7));
+      for (let i = 0; i < bytes.length; i += 53) fixture.stream.enqueue(bytes.slice(i, i + 53));
     };
-    fixture.notify = (index = 0) => {
-      const session = sessions[index];
-      session.activity = session.recent.at(-1) || null;
+    fixture.notify = (id, changes = {}) => {
+      const session = sessions.find(session => session.id === id);
+      Object.assign(session, changes);
       fixture.send('session', session);
     };
-    fixture.update = (index, recent) => {sessions[index].recent = recent; fixture.notify(index);};
-    fixture.setEffort = (index, effort) => {sessions[index].effort = effort; fixture.notify(index);};
-    fixture.setContext = (index, value) => {sessions[index].contextPercent = value; fixture.notify(index);};
-    fixture.addSession = (id, fields = {}) => {
-      sessions.push({id, state: 'idle', recent: [], ...fields});
-      fixture.notify(sessions.length - 1);
+    fixture.finish = () => {
+      mainItems.push(onMain(6, 'message', {turnStatus: 'completed', phase: 'final_answer', text: '附件已核对。<img data-injected>'}));
+      fixture.notify('main', {state: 'idle', contextPercent: 42});
     };
     const openOverview = async signal => {
       fixture.connections++;
@@ -314,328 +382,162 @@ try {
         signal.addEventListener('abort', () => {try {controller.close();} catch {}}, {once: true});
       }}));
     };
-    const titles = ['整理附件', '调用工具 runtime_eval', '读取附件', '回复摘要'];
-    const api = async endpoint => {
-      const url = new URL(endpoint, 'https://fixture.invalid/');
-      const id = url.searchParams.get('session');
-      if (url.pathname.endsWith('/detail')) {
-        fixture.detailReads++;
-        return {text: '详情 ' + fixture.rev};
-      }
-      fixture.historyReads.push(id);
-      if (id === 'worker-08' && fixture.delayHistory) {
-        await new Promise(resolve => {fixture.releaseDelayedHistory = resolve;});
-      }
-      if (id === 'empty') return new Promise(resolve => {
-        fixture.release = () => resolve({items: [{seq: 99, title: '过期响应'}], nextBefore: null});
-      });
-      if (id === 'github-trending') return {items: [{seq: 1, role: 'response', type: 'agentMessage', phase: 'final_answer',
-        title: '榜单已生成', text: '已收录 3 个项目。'}], nextBefore: null};
-      const before = Number(url.searchParams.get('before')) || fixture.latest + 1;
-      if (before === fixture.failAt) throw Error('暂时不可用');
-      const items = [];
-      for (let seq = Math.min(before - 1, fixture.latest); seq >= 1 && items.length < 3; seq--) {
-        const role = seq === 1 ? 'request' : seq === 4 ? 'response' : 'activity';
-        const type = seq === 2 || seq === 8 ? 'dynamicToolCall' : seq === 1 ? 'loomActivity' : 'agentMessage';
-        items.push({seq, role, type, tool: type === 'dynamicToolCall' ? 'runtime_eval' : null,
-          phase: seq === 4 ? 'final_answer' : null, callId: 'attachment-call',
-          revision: fixture.legacy ? null : fixture.rev, title: seq === 8 && fixture.title || titles[seq-1] || '活动 ' + seq,
-          text: seq === 4 ? '附件里有两项待确认。请核对报价表的交付日期，以及采购清单的最后一次修订。'
-            : seq === 1 ? '请整理今天收到的两份采购附件，并标出需要再次确认的日期。' : '',
-          at: '2026-12-01T10:30:00.000+08:00', status: 'completed'});
-      }
-      const last = items.at(-1)?.seq;
-      return {items, nextBefore: last > 1 ? last : null};
-    };
-    fixture.activity = LoomSessionActivity.create({api, openOverview, onUnauthorized() {throw Error('unexpected expiry');}});
+    fixture.activity = LoomSessionActivity.create({api, openOverview,
+      renderReply(node, value) {node.textContent = value; node.dataset.renderedReply = 'true';},
+      onUnauthorized() {throw Error('unexpected expiry');}});
     fixture.activity.show();
   });
-  const main = '.activity-card[data-session="main"]';
-  const github = '.activity-card[data-session="github-trending"]';
-  const empty = '.activity-card[data-session="empty"]';
-  const toggle = card => page.click(card + ' .activity-card-toggle');
-  const titles = (card = main) => page.$$eval(card + ' .event-title', nodes => nodes.map(node => node.textContent));
-  const preview = card => page.$$eval(card + ' .preview-text', nodes => nodes.map(node => node.textContent));
-  const waitPreview = (card, text) => page.waitForFunction((selector, text) =>
-    [...document.querySelectorAll(selector + ' .preview-text')].some(node => node.textContent === text), {}, card, text);
-  const waitTitles = (card, expected) => page.waitForFunction((selector, titles) =>
-    JSON.stringify([...document.querySelectorAll(selector + ' .event-title')].map(node => node.textContent)) === JSON.stringify(titles),
-  {}, card, expected);
-  await waitPreview(main, '完成摘要');
-  assert.deepEqual(await preview(main), ['调用工具 runtime_eval', '<img data-injected>', '完成摘要']);
-  assert.deepEqual(await preview(github), ['今日榜单已推送']);
-  assert.equal(await page.$('[data-injected]'), null);
-  assert.deepEqual(await page.evaluate(() => fixture.historyReads), []);
-  assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="false"]', nodes => nodes.length), 3);
-  assert.equal(await page.$eval(empty + ' .session-state', node => node.textContent), '未绑定');
-  assert.equal(await page.$('#activityPage :is(textarea, input, [contenteditable="true"])'), null);
-  await assertNoTooltips(page);
-  await assertNeutralChrome(page, '.activity-card');
-  const settingsText = card => page.$eval(card + ' .activity-card-toggle', toggle =>
-    ['.session-model', '.session-effort', '.session-fast'].map(selector => {
-      const node = toggle.querySelector(selector);
-      return node?.getClientRects().length ? node.innerText : '';
+  {
+    const card = id => '.activity-card[data-session="' + id + '"]';
+    const switcher = id => card(id) + ' .activity-card-toggle';
+    const visibleRows = id => page.$$eval(card(id) + ' .chat-turn-message:not([hidden])', nodes =>
+      nodes.map(node => [node.dataset.side, node.dataset.phase || '', node.innerText]));
+    const toggle = id => page.$eval(switcher(id), node => node.click());
+    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const settings = id => page.$eval(switcher(id), node =>
+      ['model', 'effort', 'fast', 'context'].map(field => {
+        const label = node.querySelector('.session-' + field);
+        return label.getClientRects().length ? label.textContent : '';
+      }));
+    await page.waitForSelector(switcher('worker-79'));
+    assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Collapsed cards must load only the shared overview');
+    assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="false"]', nodes => nodes.length), 85);
+    assert.deepEqual(await settings('main'), ['GPT-6.2-Astra', 'Ultra', 'Fast', '上下文 37%']);
+    assert.deepEqual(await settings('github-trending'), ['GPT-6.2-Sol', 'Medium', '', '上下文 0%']);
+    assert.deepEqual(await settings('empty'), ['', '', '', '上下文 —']);
+    assert.equal(await page.$eval(card('empty') + ' .session-state', n => n.textContent), '未绑定');
+    assert.equal(await page.$('#activityPage :is(textarea, input, [contenteditable="true"], .activity-preview)'), null);
+    await assertNoTooltips(page);
+    await assertNeutralChrome(page, '.activity-card');
+
+    const cdp = await page.createCDPSession();
+    for (const [width, columns] of [[1680, 4], [1280, 4], [1258, 4], [850, 3]]) {
+      await page.setViewport({width, height: 760});
+      await settle();
+      const metrics = await page.$$eval('.activity-card', cards => {
+        const boxes = cards.map(node => node.getBoundingClientRect());
+        const widths = [...new Set(boxes.map(box => box.left))];
+        const header = cards.find(card => card.dataset.session === 'main').querySelector('.activity-card-toggle');
+        const fields = ['.session-name', '.session-model', '.session-effort', '.session-fast', '.session-context'].map(sel => {
+          const {left, right, top, bottom, width} = header.querySelector(sel).getBoundingClientRect();
+          return {left, right, center: (top + bottom) / 2, width};
+        });
+        return {columns: widths.length, right: Math.max(...boxes.map(box => box.right)), fields, header: header.offsetHeight,
+          card: header.closest('.activity-card').offsetHeight, overflow: document.documentElement.scrollWidth - innerWidth};
+      });
+      assert.equal(metrics.columns, columns, 'Columns at ' + width);
+      assert.ok(metrics.right <= width && metrics.overflow <= 0, 'Cards overflow at ' + width);
+      assert.ok(metrics.card <= metrics.header + 2, 'A collapsed card should contain only its header');
+      assert.ok(metrics.fields.every((field, i) => field.width > 0 && Math.abs(field.center - metrics.fields[0].center) < 3 &&
+        (!i || field.left >= metrics.fields[i - 1].right - 1)), 'Header should read on one line at ' + width + ': ' + JSON.stringify(metrics.fields));
+      if (width === 1258 || width === 1280) {
+        for (const id of ['main', 'session-check']) {
+          const clipped = await page.$eval(switcher(id), toggle => {
+            const range = document.createRange();
+            return ['name', 'model', 'effort', 'fast', 'context-value'].flatMap(field => {
+              const node = toggle.querySelector('.session-' + field);
+              if (node.hidden) return [];
+              range.selectNodeContents(node);
+              const content = range.getBoundingClientRect();
+              const box = node.getBoundingClientRect();
+              return content.width === 0 || content.left < box.left - .5 || content.right > box.right + .5 ? [field] : [];
+            });
+          });
+          assert.deepEqual(clipped, [], id + ' has clipped fields at ' + width);
+        }
+        const {nodes} = await cdp.send('Accessibility.getFullAXTree');
+        const labels = nodes.filter(node => node.role.value === 'button').map(node => node.name.value);
+        assert.ok(labels.some(text => /\bmain\b.*上下文\s*37%/.test(text)), 'Compact cards must announce context usage');
+      }
+    }
+    await cdp.detach();
+    await page.setViewport({width: 1280, height: 760});
+    await settle();
+    await page.evaluate(() => fixture.notify('github-trending', {effort: 'high'}));
+    await page.waitForFunction(selector => document.querySelector(selector).textContent === 'High', {}, card('github-trending') + ' .session-effort');
+    assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Metadata updates must not fetch closed histories');
+    await toggle('main');
+    await page.waitForSelector(card('main') + ' .chat-turn-live:not([hidden]) .chat-summary-title');
+    assert.equal(await page.$eval(card('main') + ' .chat-turn-live .chat-summary-title', n => n.textContent), 'runtime_eval');
+    assert.deepEqual(await visibleRows('main'), [['incoming', '', '检查附件'], ['outgoing', 'commentary', '正在核对附件。']]);
+    await page.focus(switcher('github-trending'));
+    await page.keyboard.press('Space');
+    await page.waitForSelector(card('github-trending') + ' [data-rendered-reply]');
+    assert.deepEqual(await visibleRows('github-trending'), [['incoming', '', '查看今日榜单'], ['outgoing', 'final_answer', '已收录 3 个项目。']]);
+    assert.equal(await page.$$eval('.activity-card[data-expanded="true"]', cards => cards.length), 2);
+    assert.equal(await page.$eval(card('github-trending') + ' .chat-turn-live', n => n.hidden), true);
+    await page.click(card('main') + ' .activity-more');
+    await page.waitForSelector(card('main') + ' [data-turn-id="main-earlier"]');
+    assert.deepEqual(await page.$$eval(card('main') + ' .chat-turn', nodes => nodes.map(n => n.dataset.turnId)), ['main-earlier', 'main-current']);
+    assert.deepEqual((await visibleRows('main')).map(r => r[2]), ['上一次请求', '上次已完成', '检查附件', '正在核对附件。']);
+    assert.equal(await page.$eval(card('main') + ' .activity-more', n => n.hidden), true);
+    await page.evaluate(() => fixture.finish());
+    await page.waitForSelector(card('main') + ' [data-turn-id="main-current"] [data-phase="final_answer"]');
+    assert.equal(await page.$eval(card('main') + ' .chat-turn-live', n => n.hidden), true);
+    assert.deepEqual((await visibleRows('main')).at(-1), ['outgoing', 'final_answer', '附件已核对。<img data-injected>']);
+    assert.equal(await page.$('[data-injected]'), null);
+    assert.deepEqual(await settings('main'), ['GPT-6.2-Astra', 'Ultra', 'Fast', '上下文 42%']);
+    assert.deepEqual(await settings('github-trending'), ['GPT-6.2-Sol', 'High', '', '上下文 0%']);
+    const reads = await page.evaluate(() => fixture.reads);
+    assert.deepEqual(reads.filter(r => r.limit).map(r => r.id), ['main', 'github-trending']);
+    assert.deepEqual(reads.filter(r => r.before).map(r => [r.id, r.before]), [['main', '4']]);
+    assert.ok(reads.some(r => r.id === 'main' && r.after === '5-5'));
+    await page.evaluate(() => fixture.stream.close());
+    await page.waitForFunction(() => fixture.connections === 2 && fixture.reads.some(r => r.id === 'main' && r.after === '6-6'));
+    await toggle('main');
+    await toggle('github-trending');
+    await toggle('empty');
+    await page.waitForFunction(selector => document.querySelector(selector).innerText.includes('还没有活动记录'), {}, card('empty'));
+    await toggle('empty');
+
+    // Emulate a delayed history response while scrolled well below the first row.
+    await page.setViewport({width: 1280, height: 540});
+    await settle();
+    const target = card('worker-40');
+    const neighbor = card('worker-41');
+    await page.$eval(target, n => n.scrollIntoView({block: 'center'}));
+    await page.evaluate(() => {fixture.held = 'worker-40';});
+    const position = () => page.evaluate((target, neighbor) => {
+      const rect = document.querySelector(target).getBoundingClientRect();
+      return {top: rect.top, height: rect.height, neighbor: document.querySelector(neighbor).getBoundingClientRect().top,
+        scroll: document.querySelector('.activity-workspace').scrollTop};
+    }, target, neighbor);
+    const compact = await position();
+    assert.ok(compact.scroll > 0, 'The board must be scrolled before toggling the card');
+    await toggle('worker-40');
+    await page.waitForFunction(() => typeof fixture.release === 'function');
+    await settle();
+    const pending = await position();
+    await page.evaluate(() => fixture.release());
+    await page.waitForSelector(target + ' [data-rendered-reply]');
+    await settle();
+    const expanded = await position();
+    assert.ok(expanded.height > compact.height);
+    for (const p of [pending, expanded]) {
+      for (const prop of ['top', 'neighbor', 'scroll']) {
+        assert.ok(Math.abs(p[prop] - compact[prop]) <= 2, 'Expansion changed ' + prop + ': ' + JSON.stringify({compact, p}));
+      }
+    }
+    await toggle('worker-40');
+    await settle();
+    assert.deepEqual(await position(), compact);
+    // Closing during a request discards the stale result, including when reopening other cards.
+    await page.evaluate(() => {fixture.held = 'worker-41'; fixture.release = undefined;});
+    await toggle('worker-41');
+    await page.waitForFunction(() => typeof fixture.release === 'function');
+    await toggle('worker-41');
+    await page.evaluate(() => fixture.release());
+    await settle();
+    assert.equal(await page.$(neighbor + ' .chat-turn'), null);
+    assert.equal(await page.$eval(neighbor, n => n.dataset.expanded), 'false');
+    await page.focus(switcher('worker-79'));
+    assert.ok(await page.$eval(switcher('worker-79'), n => {
+      const rect = n.getBoundingClientRect();
+      return document.activeElement === n && rect.top >= 0 && rect.bottom <= innerHeight + 1;
     }));
-  assert.deepEqual(await settingsText(main), ['GPT-6.2-Astra', '思考 Ultra', 'Fast']);
-  assert.deepEqual(await settingsText(github), ['GPT-6.2-Sol', '思考 Medium', '']);
-  assert.deepEqual(await settingsText(empty), ['', '', '']);
-  const contextText = card => page.$eval(card + ' .session-context', node => node.innerText);
-  assert.equal(await contextText(main), '上下文 37%');
-  assert.equal(await contextText(github), '上下文 0%');
-  assert.equal(await contextText(empty), '上下文 —');
-  assert.doesNotMatch(await page.$eval('#activitySessions', node => node.innerText), /本周|周用量|周额度/);
-  assert.equal(await page.$eval(main + ' .session-name', node => node.textContent), 'main');
-  const type = await page.$eval(main, card =>
-    ['name', 'context', 'context-value', 'model', 'effort', 'fast'].map(field => {
-      const style = getComputedStyle(card.querySelector('.session-' + field));
-      return [style.fontWeight, style.fontSize];
-    }));
-  assert.deepEqual(type.map(([weight]) => weight), ['550', '400', '400', '400', '400', '400']);
-  assert.equal(new Set(type.map(([, size]) => size)).size, 1);
-  const iconNames = selector => page.$$eval(selector + ' .activity-icon', icons => icons.map(icon => {
-    const svg = icon.querySelector('svg');
-    return svg && svg.getBoundingClientRect().width > 0 ? icon.dataset.icon : null;
-  }));
-  assert.deepEqual(await iconNames(main + ' .activity-preview'), ['runtime', 'file', 'response']);
-  const indicator = await page.$$eval(main + ' .session-state, ' + github + ' .session-state', nodes => nodes.map(node => {
-    const box = node.getBoundingClientRect();
-    const label = node.parentElement.querySelector('.session-name').getBoundingClientRect();
-    const sr = node.querySelector('.sr-only');
-    const dot = getComputedStyle(node, '::before').backgroundColor;
-    return {before: box.right <= label.left + 1, height: box.height, width: box.width, color: dot,
-      label: sr?.textContent, hiddenLabel: sr && sr.getBoundingClientRect().width <= 1};
-  }));
-  assert.deepEqual(indicator.map(item => item.label), ['运行中', '空闲']);
-  assert.ok(indicator.every(item => item.before && item.hiddenLabel && item.width <= 14 && item.height <= 16), JSON.stringify(indicator));
-  const [red, green, blue] = (indicator[0].color || '').match(/\d+/g)?.map(Number) || [];
-  assert.ok(green > red && green > blue, 'Running indicator should be green: ' + JSON.stringify(indicator[0]));
-  assert.notEqual(indicator[0].color, indicator[1].color);
-  const visiblePageHeading = () => page.$eval('#activityPage', node => {
-    const header = node.cloneNode(true);
-    header.querySelectorAll('[hidden], .sr-only, #activitySessions').forEach(el => el.remove());
-    return header.textContent.replace(/\s+/g, ' ').trim();
-  });
-  assert.doesNotMatch(await visiblePageHeading(), /实时更新|会话活动|\d+ 个会话/);
-
-  await page.evaluate(() => {
-    fixture.addSession('newly-registered-session');
-    fixture.update(0, [{seq: 3, text: '<img data-injected>', kind: 'file'}, {seq: 4, text: '完成摘要', kind: 'response'},
-      {seq: 5, text: '收到下一次调用', kind: 'request'}]);
-    fixture.setEffort(1, 'high');
-    fixture.setContext(0, 42);
-  });
-  await waitPreview(main, '收到下一次调用');
-  assert.deepEqual(await preview(main), ['<img data-injected>', '完成摘要', '收到下一次调用']);
-  assert.deepEqual(await preview(github), ['今日榜单已推送']);
-  assert.equal(await page.$$eval('.activity-card', nodes => nodes.length), 4);
-  assert.deepEqual(await iconNames(main + ' .activity-preview'), ['file', 'response', 'request']);
-  assert.deepEqual(await settingsText(github), ['GPT-6.2-Sol', '思考 High', '']);
-  assert.equal(await contextText(main), '上下文 42%');
-  assert.equal(await contextText(github), '上下文 0%');
-  assert.doesNotMatch(await visiblePageHeading(), /实时更新|会话活动|\d+ 个会话/);
-  await page.evaluate(() => {
-    for (const [id, state, kind, text] of [
-      ['mail-review', 'running', 'search', '正在检索发票邮件'], ['weekly-report', 'idle', 'file', '本周报告已保存'],
-      ['zhihu-recommendations', 'idle', 'response', '已筛选最新推荐'], ['monthly-close', 'queued', 'status', '等待处理'],
-    ]) fixture.addSession(id, {state, recent: [{seq: 1, kind, text}], model: 'gpt-6.2-sol', effort: 'high',
-      modelLabel: id === 'monthly-close' ? 'Long model display name with an extended context window' : null,
-      fast: id === 'monthly-close'});
-  });
-  await waitPreview('[data-session="monthly-close"]', '等待处理');
-  const headerBoxes = (card = main) => page.$eval(card + ' .activity-card-toggle', toggle => {
-    const box = node => {
-      const {left, right, top, bottom, height} = node.getBoundingClientRect();
-      return {left, right, top, bottom, height};
-    };
-    return {toggle: box(toggle), name: box(toggle.querySelector('.session-name')),
-      context: box(toggle.querySelector('.session-context')), arrow: box(toggle.querySelector('.activity-card-chevron')),
-      model: box(toggle.querySelector('.session-model')), effort: box(toggle.querySelector('.session-effort')),
-      fast: box(toggle.querySelector('.session-fast'))};
-  });
-  const updateContext = async percent => {
-    await page.evaluate(value => fixture.setContext(0, value), percent);
-    await page.waitForFunction(value => document.querySelector('[data-session="main"] .session-context-value').innerText === value + '%', {}, percent);
-  };
-  for (const width of [1680, 1280, 850]) {
-    await page.setViewport({width, height: 760});
-    const layout = await page.$$eval('.activity-card', cards => {
-      const bounds = cards.map(card => card.getBoundingClientRect());
-      return {columns: bounds.filter(box => Math.abs(box.top - bounds[0].top) < 1).length,
-        right: Math.max(...bounds.map(box => box.right)),
-        pageWidth: document.documentElement.scrollWidth, viewport: innerWidth};
-    });
-    assert.ok(layout.columns >= (width >= 1280 ? 3 : 2) && layout.columns <= 4, JSON.stringify(layout));
-    assert.ok(layout.right <= width + 1 && layout.pageWidth <= width, JSON.stringify(layout));
-    await updateContext(9);
-    const before = await headerBoxes();
-    await updateContext(100);
-    const after = await headerBoxes();
-    assert.deepEqual(after.arrow, before.arrow, 'Updating context usage moved the chevron');
-    assert.deepEqual(after.toggle, before.toggle);
-    assert.ok(Math.abs(after.name.top - after.context.top) <= 1 && after.context.right <= after.arrow.left);
-    assert.ok(after.name.bottom <= after.model.top && Math.abs(after.name.left - after.model.left) <= 1);
-    assert.ok(Math.abs(after.model.top - after.effort.top) <= 1 && Math.abs(after.effort.top - after.fast.top) <= 1);
-    assert.ok(after.model.right <= after.effort.left + 1 && after.effort.right <= after.fast.left + 1);
-    const clipped = await page.$eval('[data-session="monthly-close"] .session-model', model => {
-      return {ellipsis: getComputedStyle(model).textOverflow, overflow: model.scrollWidth - model.clientWidth};
-    });
-    assert.equal(clipped.ellipsis, 'ellipsis');
-    if (width === 850) assert.ok(clipped.overflow > 0);
+    await page.evaluate(() => fixture.activity.reset());
+    assert.equal(await page.$$eval('#activitySessions > *', nodes => nodes.length), 0);
   }
-  await updateContext(42);
-  await page.setViewport({width: 1280, height: 760});
-  const cardBounds = () => page.$$eval('.activity-card', cards => cards.map(card => {
-    const {x, width, top, height} = card.getBoundingClientRect();
-    return {id: card.dataset.session, x, width, top, height};
-  }));
-  const settleLayout = () => page.evaluate(() => new Promise(resolve =>
-    requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await settleLayout();
-  const compactBounds = await cardBounds();
-  const compactHeader = await headerBoxes();
-  await page.focus(main + ' .activity-card-toggle');
-  await page.keyboard.press('Enter');
-  await waitTitles(main, ['调用工具 runtime_eval', '读取附件', '回复摘要']);
-  await page.click(main + ' .activity-more');
-  await waitTitles(main, ['整理附件', '调用工具 runtime_eval', '读取附件', '回复摘要']);
-  assert.deepEqual(await page.$$eval(main + ' .activity-event', nodes => nodes.map(n => n.dataset.side)),
-    ['incoming', 'outgoing', 'outgoing', 'outgoing']);
-  assert.ok((await page.$eval(main + ' .activity-timeline', n => n.innerText)).includes('附件里有两项待确认。'));
-  await settleLayout();
-  const openBounds = await cardBounds();
-  const openHeader = await headerBoxes();
-  for (const field of ['toggle', 'name', 'context', 'model', 'effort', 'fast']) {
-    assert.deepEqual(openHeader[field], compactHeader[field], 'Expansion moved header field ' + field);
-  }
-  assert.deepEqual(openBounds.map(({id, x, width}) => [id, x, width]), compactBounds.map(({id, x, width}) => [id, x, width]));
-  assert.ok(openBounds[0].height > compactBounds[0].height);
-  const neighborsBelow = compactBounds.filter(card => card.x !== compactBounds[0].x && card.top > compactBounds[0].top + 1);
-  assert.ok(neighborsBelow.length, 'The fixture must include occupied second rows in neighboring columns');
-  for (const neighbor of neighborsBelow) {
-    const after = openBounds.find(card => card.id === neighbor.id);
-    assert.ok(Math.abs(after.top - neighbor.top) < 2, 'Expansion unexpectedly moved ' + neighbor.id);
-  }
-  const rightAligned = await page.$$eval(main + ' .activity-event', rows => rows.map(row => {
-    const timeline = row.parentElement.getBoundingClientRect();
-    const box = row.getBoundingClientRect();
-    return timeline.right - box.right < box.left - timeline.left;
-  }));
-  assert.deepEqual(rightAligned, [true, false, false, false], 'Incoming requests belong to the right, tool actions and replies to the left');
-  assert.deepEqual(await iconNames(main + ' .activity-timeline'), ['request', 'runtime', 'message', 'response']);
-  await page.setViewport({width: 850, height: 760});
-  await settleLayout();
-  const narrow = await page.$eval(main, card => {
-    const rows = [...card.querySelectorAll('.activity-event')];
-    const bubbles = rows.map(row => row.getBoundingClientRect());
-    const body = rows.at(-1).querySelector('.event-text');
-    const range = document.createRange();
-    range.selectNodeContents(body);
-    return {cardWidth: card.clientWidth, scrollWidth: card.scrollWidth, viewport: innerWidth,
-      pageWidth: document.documentElement.scrollWidth, lines: range.getClientRects().length,
-      text: body.innerText, minBubbleWidth: Math.min(...bubbles.map(box => box.width))};
-  });
-  assert.ok(narrow.cardWidth > 130 && narrow.cardWidth < 420 && narrow.scrollWidth <= narrow.cardWidth + 1, JSON.stringify(narrow));
-  assert.ok(narrow.pageWidth <= narrow.viewport && narrow.minBubbleWidth > 50 && narrow.lines >= 2, JSON.stringify(narrow));
-  assert.match(narrow.text, /最后一次修订/);
-  await page.setViewport({width: 1280, height: 760});
-  await settleLayout();
-  const beforeToggle = await headerBoxes(github);
-  await toggle(github);
-  await waitTitles(github, ['榜单已生成']);
-  assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="true"]', nodes => nodes.length), 2);
-  await page.focus(github + ' .activity-card-toggle');
-  await page.keyboard.press('Space');
-  await page.waitForSelector(github + ' [aria-expanded="false"]');
-  await settleLayout();
-  assert.deepEqual(await headerBoxes(github), beforeToggle, 'Collapsing a card changed its header');
-
-  await page.evaluate(() => {fixture.latest = 8; fixture.failAt = 6; fixture.notify();});
-  await page.waitForSelector(main + ' .activity-retry:not([hidden])');
-  assert.deepEqual(await titles(), ['整理附件', '调用工具 runtime_eval', '读取附件', '回复摘要']);
-  await page.evaluate(() => {fixture.failAt = null;});
-  await page.click(main + ' .activity-retry');
-  await waitTitles(main, ['整理附件', '调用工具 runtime_eval', '读取附件', '回复摘要', '活动 5', '活动 6', '活动 7', '活动 8']);
-
-  await page.click(main + ' .activity-event[data-seq="8"] summary');
-  const detailText = value => page.waitForFunction((selector, text) =>
-    document.querySelector(selector + ' details[open] .event-detail')?.textContent === text, {}, main, value);
-  await detailText('详情 1');
-  await page.evaluate(() => {fixture.rev = 2; fixture.notify();});
-  await detailText('详情 2');
-  assert.equal(await page.evaluate(() => fixture.detailReads), 2);
-  await page.evaluate(() => fixture.stream.close());
-  await page.waitForFunction(() => fixture.connections >= 2 && !document.querySelector('#activityConnection:not([hidden])')?.textContent?.trim());
-  await detailText('详情 2');
-
-  await toggle(empty);
-  await page.waitForFunction(() => typeof fixture.release === 'function');
-  await toggle(empty);
-  await page.evaluate(() => fixture.release());
-  assert.ok(!(await page.$eval('#activitySessions', n => n.innerText)).includes('过期响应'));
-  assert.equal((await titles()).at(-1), '活动 8');
-  await page.evaluate(() => {fixture.legacy = true; fixture.title = '原始标题'; fixture.notify();});
-  await page.waitForFunction(selector => [...document.querySelectorAll(selector + ' .event-title')].at(-1)?.textContent === '原始标题', {}, main);
-  await page.evaluate(() => {fixture.title = '更新后的标题'; fixture.notify();});
-  await page.waitForFunction(selector => [...document.querySelectorAll(selector + ' .event-title')].at(-1)?.textContent === '更新后的标题', {}, main);
-  // Activity can advance by many pages while the reader has a tool's detail open.
-  await page.evaluate(() => {fixture.historyReads = []; fixture.latest = 50; fixture.notify();});
-  await page.waitForSelector(main + ' .activity-live:not([hidden])');
-  assert.ok((await page.evaluate(() => fixture.historyReads.length)) <= 2, 'Background updates should not replay every skipped page');
-  assert.equal((await titles()).at(-1), '更新后的标题');
-  await detailText('详情 2');
-  await page.click(main + ' .activity-live');
-  await waitTitles(main, ['活动 48', '活动 49', '活动 50']);
-  await page.evaluate(() => {fixture.historyReads = []; fixture.latest = 65; fixture.notify();});
-  await waitTitles(main, Array.from({length: 6}, (_, i) => '活动 ' + (60 + i)));
-  assert.ok((await page.evaluate(() => fixture.historyReads.length)) <= 2);
-  await page.evaluate(() => {fixture.activity.hide(); fixture.latest = 180; fixture.activity.show();});
-  await waitTitles(main, ['活动 178', '活动 179', '活动 180']);
-  await page.evaluate(() => {
-    for (let i = 0; i < 20; i++) fixture.addSession('worker-' + String(i).padStart(2, '0'));
-  });
-  const lastToggle = '[data-session="worker-19"] .activity-card-toggle';
-  await page.waitForSelector(lastToggle);
-  assert.equal(await page.$$eval('.activity-card', nodes => nodes.length), 28);
-  await page.setViewport({width: 1280, height: 540});
-  await settleLayout();
-  await page.evaluate(() => {
-    const board = document.querySelector('.activity-workspace');
-    const target = document.querySelector('[data-session="worker-08"]');
-    const neighbor = document.querySelector('[data-session="worker-09"]');
-    target.scrollIntoView({block: 'center'});
-    fixture.delayHistory = true;
-    fixture.positions = [];
-    let sampling = true;
-    const sample = () => {
-      fixture.positions.push({top: target.getBoundingClientRect().top, height: target.getBoundingClientRect().height,
-        neighbor: neighbor.getBoundingClientRect().top, scroll: board.scrollTop});
-      if (sampling) requestAnimationFrame(sample);
-    };
-    fixture.stopSampling = () => {sampling = false;};
-    requestAnimationFrame(sample);
-  });
-  await page.waitForFunction(() => fixture.positions.length >= 4);
-  await page.$eval('[data-session="worker-08"] .activity-card-toggle', node => node.click());
-  await page.waitForFunction(() => typeof fixture.releaseDelayedHistory === 'function' && fixture.positions.length >= 12);
-  const beforeContent = await page.evaluate(() => fixture.positions.slice());
-  assert.ok(beforeContent[0].scroll > 0, 'Exercise a board that is already scrolled');
-  assert.ok(beforeContent.every(frame => Math.abs(frame.height - beforeContent[0].height) < 2),
-    'A pending expansion should keep the compact card’s space');
-  await page.evaluate(() => fixture.releaseDelayedHistory());
-  await waitTitles('[data-session="worker-08"]', ['活动 178', '活动 179', '活动 180']);
-  await settleLayout();
-  const frames = await page.evaluate(() => {fixture.stopSampling(); return fixture.positions;});
-  assert.ok(frames.at(-1).height > frames[0].height);
-  assert.ok(frames.every(f => Math.abs(f.top - frames[0].top) <= 2 && Math.abs(f.neighbor - frames[0].neighbor) <= 2 &&
-    Math.abs(f.scroll - frames[0].scroll) <= 2), 'Expanding a delayed card shifted its neighbors or the board');
-  assert.ok(frames.every((f, i) => !i || f.height >= frames[i - 1].height - 1), 'The card shrank and grew while opening');
-  await page.focus(lastToggle);
-  assert.ok(await page.$eval(lastToggle, node => {
-    const box = node.getBoundingClientRect();
-    return box.top >= 0 && box.bottom <= innerHeight + 1 && node === document.activeElement;
-  }));
-  await page.evaluate(() => fixture.activity.reset());
-  assert.equal(await page.$$eval('#activitySessions > *', nodes => nodes.length), 0);
   await page.close();
 
   const shell = await browser.newPage();
@@ -732,6 +634,7 @@ try {
   let queueReads = 0;
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
+    if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
     const asset = assets.get(pathname);
     if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});
     if (pathname === '/api/call-queue') {
@@ -739,6 +642,14 @@ try {
       return request.respond(queue ? {contentType: 'application/json', body: JSON.stringify(queue)} : {status: 503});
     }
     if (pathname === '/api/chat-activity' || pathname === '/api/activity' || pathname === '/api/activity/detail') {
+      if (pathname === '/api/chat-activity' && searchParams.has('session')) {
+        if (!signedIn) return request.respond({status: 401});
+        assert.equal(searchParams.get('session'), 'other');
+        const other = item(1, {kind: 'message', phase: 'final_answer', text: '**独立会话** 已完成。', turnId: 'other-turn', turnStatus: 'completed'});
+        const page = searchParams.has('after') ? {items: [], cursor: '1-1', more: false} :
+          {items: [other], turns: [{id: 'other-turn', prompt: '查看结果', status: 'completed'}], context: [], cursor: '1-1', nextBefore: null};
+        return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
+      }
       activityRequests.push(pathname + search);
       if (!signedIn) return request.respond({status: 401});
       if (pathname !== '/api/chat-activity') return request.respond({status: 403});
@@ -1186,7 +1097,12 @@ try {
   await shell.click('#navActivity');
   await shell.waitForSelector('#activityPage:not([hidden])');
   assert.equal(await shell.$eval('#navActivity', n => n.getAttribute('aria-current')), 'page');
-  await shell.waitForSelector('.activity-card[data-session="other"]');
+  const otherCard = '.activity-card[data-session="other"]';
+  await shell.waitForSelector(otherCard);
+  await shell.click(otherCard + ' .activity-card-toggle');
+  const formatted = await shell.waitForSelector(otherCard + ' [data-turn-id="other-turn"] [data-phase="final_answer"] strong');
+  assert.equal(await formatted.evaluate(node => node.textContent), '独立会话');
+  await shell.click(otherCard + ' .activity-card-toggle');
   assert.equal(await shell.$eval('#chatActivityRail', node => node.getClientRects().length), 0);
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
     shell.click('#navChat')]);
@@ -1197,12 +1113,21 @@ try {
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
   await shell.evaluate(() => {window.testToolbar = document.querySelector('.composer-session');});
+  await shell.waitForFunction(() => activityFeed.clients.size === 1);
+  const desktopStreams = await shell.evaluate(() => activityFeed.opens);
   await shell.setViewport({width: 720, height: 760});
   await shell.waitForSelector('#phoneChatHeader .composer-session');
+  await shell.waitForFunction(() => activityFeed.clients.size === 0);
+  await assertPhoneRailHidden(shell);
+  await assertPhoneModelLayout(shell);
   assert.ok(await shell.$eval('#phoneChatHeader .composer-session', group => group === window.testToolbar));
   assert.equal(await shell.$eval('#messageInput', node => node.value), '普通草稿');
-  await shell.setViewport({width: 1280, height: 760});
+  await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
+    shell.setViewport({width: 1280, height: 760})]);
   await shell.waitForSelector('#composer .composer-session');
+  await shell.waitForFunction(opens => activityFeed.opens === opens + 1 && activityFeed.clients.size === 1 &&
+    Boolean(activityFeed.resumes.at(-1)[1]), {}, desktopStreams);
+  await assertCompactRail(shell);
   assert.ok(await shell.$eval('#composer .composer-session', group => group === window.testToolbar));
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
@@ -1234,6 +1159,7 @@ try {
   await reloadedDivider.dispose();
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
+  await shell.goto(origin + 'empty-fixture');
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
     [320, 640, true, 0, 100, ['0%', '0%']],
     [390, 844, false, null, null, ['—', '—']],
@@ -1242,104 +1168,22 @@ try {
     current.fast = fast;
     usage = {contextPercent, weeklyPercent};
     if (width === 390) model.label = 'Fixture Model / Long Display Name';
+    const phoneHistoryReads = activityRequests.length;
+    const phoneQueueReads = queueReads;
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
-    await expectInitialPage(() => shell.goto(origin + '?width=' + width + '#activity'));
+    await shell.goto(origin + '?width=' + width + '#activity');
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
-    await shell.waitForFunction(() => activityFeed.clients.size === 1);
-    await push(...liveItems);
-    await assertBothExpanded();
-    if (width === 320) assert.equal(await splitValue(), dragged, 'The narrow layout should honor the saved divider setting');
-    await waitQueueRows([a.id, ...many.map(item => item.id)]);
+    await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
+    await assertPhoneRailHidden(shell);
+    await assertPhoneModelLayout(shell);
     await assertPhoneMessagesReachable(shell);
-    await shell.click('#chatActivityToggle');
-    await assertRailHeader('#queueToggle', true, '调用队列');
-    await shell.click('#queueToggle');
-    await assertCompactRail(shell);
-    await shell.click('#queueToggle');
-    assert.equal(await shell.$eval('#queuePanel', p => p.scrollHeight > p.clientHeight), true);
-    assert.equal(await shell.$eval('#queueToggle', b => b.getBoundingClientRect().bottom <=
-      document.querySelector('#composer').getBoundingClientRect().top), true);
-    assert.equal(await shell.$eval('#queueToggle', b => b.clientWidth >= b.scrollWidth), true);
-    assert.deepEqual(await shell.evaluate(() => [document.querySelector('#chat').hidden,
-      document.querySelector('#activityPage').hidden, document.querySelector('#navActivity').getClientRects().length]),
-    [false, true, 0]);
     await assertComposerLayout(shell, true);
-    const phonePreview = await assertActivityPreview(running);
-    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, 0],
-      'Phone chat should use only its compact live stream');
-    if (width === 320) {
-      await shell.click('#chatActivityToggle');
-      await shell.waitForSelector(row(82), {visible: true});
-      assert.deepEqual(await assertActivityView(rowView(82), running), phonePreview);
-      await assertSingleLineActivities(shell, longTool);
-      await shell.click('#chatActivityToggle');
-      await push({...longTool, seq: 83, revision: 83});
-      await assertActivityPreview({...finished, title: longTool.title});
-      assert.ok(await shell.$eval(chatPreview + ' .chat-summary-title', title =>
-        title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis'),
-      'A long name must also truncate in the collapsed phone preview');
-    }
-    if (width === 390) {
-      const before = await chatGeometry();
-      await shell.click('#chatActivityToggle');
-      await shell.waitForSelector(row(82), {visible: true});
-      assert.deepEqual(await assertActivityView(rowView(82), running), phonePreview);
-      await assertSingleLineActivities(shell, longTool);
-      await shell.waitForSelector(separator, {visible: true});
-      await assertRailHeader('#chatActivityToggle', true, '活动记录');
-      await assertRailHeader('#queueToggle', true, '调用队列');
-      const phoneEdge = await queueTopEdge('#queuePanel');
-      const handleX = phoneEdge.positions[2], handleY = phoneEdge.y;
-      const firstQueueRow = '#queueCalls > li:first-child details';
-      await shell.tap(firstQueueRow + ' summary');
-      await shell.waitForSelector(firstQueueRow + '[open]');
-      await shell.tap(firstQueueRow + ' summary');
-      await shell.waitForSelector(firstQueueRow + ':not([open])');
-      const previousShare = await splitValue();
-      const touch = await shell.touchscreen.touchStart(handleX, handleY);
-      await touch.move(handleX, handleY - 50);
-      await touch.end();
-      const phoneShare = await splitValue();
-      assert.ok(phoneShare < previousShare, 'The phone divider should respond to a touch drag');
-      const activityTop = await shell.$eval(transcript, node => node.scrollTop);
-      const swipe = await shell.$eval('#queuePanel', panel => {
-        panel.scrollTop = 0;
-        const box = panel.getBoundingClientRect();
-        return {x: box.left + box.width / 2, y: box.top + box.height * .8, distance: box.height * .55};
-      });
-      const queueScroll = await shell.touchscreen.touchStart(swipe.x, swipe.y);
-      for (const fraction of [.4, .7, 1]) await queueScroll.move(swipe.x, swipe.y - swipe.distance * fraction);
-      await queueScroll.end();
-      await shell.waitForFunction(() => document.getElementById('queuePanel').scrollTop > 0);
-      assert.equal(await splitValue(), phoneShare, 'Touch-scrolling inside the queue should not resize it');
-      assert.equal(await shell.$eval(transcript, node => node.scrollTop), activityTop, 'The two panes scroll independently');
-      await assertActivityScrollContained(shell);
-      assert.ok(await shell.$eval(chatPanel, panel => {
-        const box = panel.getBoundingClientRect();
-        const history = document.getElementById('messageScroll').getBoundingClientRect();
-        return box.top < history.bottom && box.bottom > history.top && box.left >= 0 && box.right <= innerWidth + 1;
-      }), 'Narrow layout should open activity over the chat');
-      assert.deepEqual(await chatGeometry(), before);
-      await shell.click('#chatActivityToggle');
-      assert.deepEqual(await assertActivityPreview(running), phonePreview);
-      await assertRailHeader('#queueToggle', true, '调用队列');
-      await push(item(82, {revision: 90, title: running.title, status: 'failed', durationMs: 1200}));
-      const phoneFailure = {...failed, title: running.title};
-      const failurePreview = await assertActivityPreview(phoneFailure);
-      await shell.click('#chatActivityToggle');
-      assert.deepEqual(await assertActivityView(rowView(82), phoneFailure), failurePreview);
-      await shell.click('#chatActivityToggle');
-      await expectInitialPage(() => shell.reload());
-      await assertBothExpanded();
-      assert.equal(await splitValue(), phoneShare, 'Reloading the phone should restore its touch adjustment');
-      await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
-    }
+    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [0, 0, 0]);
     await assertUsage(shell, expected);
     await assertModelStatus(shell, model.label, fast === true, true);
     await assertNoTooltips(shell);
     if (width === 320) {
-      await shell.click('#queueToggle');
       await shell.type('#messageInput', '从手机发送');
       await shell.click('#openSettings');
       await shell.waitForFunction(() => document.querySelector('#settingsDialog').open);
@@ -1354,7 +1198,11 @@ try {
       await shell.waitForFunction(() => document.querySelector('#messageInput').value === '');
       assert.match(sentMessage, /从手机发送/);
     }
+    assert.equal(activityRequests.length, phoneHistoryReads, 'Phone navigation and composer controls should not load activity history');
+    assert.equal(queueReads, phoneQueueReads, 'Phone navigation and composer controls should not read the call queue');
   }
+  await shell.goto(origin + 'empty-fixture');
+  await shell.setViewport({width: 1280, height: 760, hasTouch: false, isMobile: false});
   // Activities written after the snapshot must be replayed from its cursor, even if the response was delayed.
   storedLatest = 150;
   const initial = pauseHistory(initialRead);

@@ -8,7 +8,6 @@ globalThis.LoomSessionActivity = (() => {
     canceled: "已取消", pending: "等待中", unknown: "未知",
   }));
   const names = new Map([["github-trending", "GitHub Trending"], ["zhihu-recommendations", "知乎推荐"]]);
-  const dateFormat = new Intl.DateTimeFormat("zh-CN", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"});
   const liveWindowLimit = 120;
 
   function element(tag, className) {
@@ -127,11 +126,6 @@ globalThis.LoomSessionActivity = (() => {
     node.hidden = !value;
   }
 
-  function status(node, state) {
-    node.dataset.state = state || "";
-    text(node, states.get(state) || state || "");
-  }
-
   // The public origin authenticates with a bearer header, so consume SSE over fetch.
   async function readEventStream(response, types, onEvent) {
     const reader = response.body.getReader();
@@ -200,13 +194,12 @@ globalThis.LoomSessionActivity = (() => {
     return {start: connect, stop};
   }
 
-  function create({api, openOverview, onUnauthorized}) {
+  function create({api, openOverview, renderReply = text, onUnauthorized}) {
     const byId = id => document.getElementById(id);
     const list = byId("activitySessions");
     const connection = byId("activityConnection");
     const listNotice = byId("activityListNotice");
     const cards = new Map();
-    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     function fitCard(card, height = card.getBoundingClientRect().height) {
       if (height <= 0) return;
       // Each grid row is 4px. Leave 12px below the measured card.
@@ -231,89 +224,45 @@ globalThis.LoomSessionActivity = (() => {
       toggle.setAttribute("aria-expanded", "false");
       const name = element("span", "session-name");
       text(name, names.get(id) || id);
+      name.title = name.textContent;
       const state = element("span", "session-state");
       const stateLabel = element("span", "sr-only");
       state.append(stateLabel);
       const context = element("span", "session-context");
+      context.title = "上下文占用";
+      const contextLabel = element("span", "session-context-label");
+      text(contextLabel, "上下文 ");
       const contextValue = element("span", "session-context-value");
-      context.append("上下文 ", contextValue);
+      context.append(contextLabel, contextValue);
       const config = element("span", "session-config");
       const model = element("span", "session-model");
       const effort = element("span", "session-effort");
       const fast = element("span", "session-fast");
       text(fast, "Fast");
-      config.append(model, effort, fast);
+      const effortLabel = element("span", "sr-only");
+      text(effortLabel, "思考强度 ");
+      config.append(model, effortLabel, effort, fast);
       const chevron = element("span", "activity-card-chevron");
       chevron.setAttribute("aria-hidden", "true");
-      toggle.append(state, name, context, chevron, config);
+      toggle.append(state, name, config, context, chevron);
       heading.append(toggle);
-      const preview = element("ol", "activity-preview");
-      preview.setAttribute("aria-label", "最近活动");
-      const empty = element("p", "activity-preview-empty");
-      text(empty, "暂无活动");
       const body = element("div", "activity-card-body");
       body.hidden = true;
       body.id = "activity-card-body-" + (++cardNumber);
       toggle.setAttribute("aria-controls", body.id);
-      const history = createHistory(id, body, {
-        api, onUnauthorized, isVisible: () => visible, onLayout: () => fitCard(root),
-      });
-      root.append(heading, preview, empty, body);
-      const card = {root, toggle, state, stateLabel, contextValue, model, effort, fast, preview, empty, body, history};
+      root.append(heading, body);
+      // The overview stream invalidates all expanded transcripts. Per-card HTTP
+      // reads leave connections available even with many cards open on a LAN.
+      const history = createTranscript({api, renderReply, onUnauthorized, body, sessionId: id});
+      const card = {root, toggle, state, stateLabel, contextValue, model, effort, effortLabel, fast, body, history};
       layout.observe(root, {box: "border-box"});
-      toggle.addEventListener("click", () => {
-        const open = body.hidden;
-        body.hidden = !open;
+      bindDisclosure(toggle, body, open => {
         root.dataset.expanded = String(open);
-        toggle.setAttribute("aria-expanded", String(open));
-        preview.hidden = open || !preview.childElementCount;
-        empty.hidden = open || !!preview.childElementCount;
-        if (open) history.resume();
-        else history.clear();
+        if (open && visible) history.show();
+        else history.reset();
         fitCard(root);
       });
-      preview.addEventListener("click", () => toggle.click());
-      empty.addEventListener("click", () => toggle.click());
       return card;
-    }
-
-    function renderPreview(card, recent, animate) {
-      const old = new Map(Array.from(card.preview.children, node => [node.dataset.seq, node]));
-      const rows = recent.slice(-3);
-      const moved = rows.some((entry, i) => card.preview.children[i]?.dataset.seq !== String(entry.seq));
-      const roll = animate && !reducedMotion.matches && !card.preview.hidden && old.size && moved;
-      const positions = new Map();
-      if (roll) {
-        for (const node of old.values()) positions.set(node, node.getBoundingClientRect().top);
-        for (const node of old.values()) for (const animation of node.getAnimations()) animation.cancel();
-      }
-      for (const [index, entry] of rows.entries()) {
-        const seq = String(entry.seq);
-        let node = old.get(seq);
-        if (!node) {
-          node = element("li", "activity-preview-line");
-          node.dataset.seq = seq;
-          const line = element("span", "preview-text");
-          node.append(element("span", "activity-icon"), line);
-          if (roll) node.classList.add("is-new");
-        }
-        old.delete(seq);
-        setActivityIcon(node.firstElementChild, entry);
-        text(node.lastElementChild, entry.text);
-        const position = card.preview.children[index] || null;
-        if (position !== node) card.preview.insertBefore(node, position);
-      }
-      for (const gone of old.values()) gone.remove();
-      card.preview.hidden = !card.body.hidden || !rows.length;
-      card.empty.hidden = !card.body.hidden || !!rows.length;
-      if (roll) {
-        for (const node of card.preview.children) {
-          if (!positions.has(node)) continue;
-          const delta = positions.get(node) - node.getBoundingClientRect().top;
-          if (Math.abs(delta) > .5) node.animate([{transform: "translateY(" + delta + "px)"}, {transform: "none"}],
-            {duration: 260, easing: "ease-out"});
-        }
-      }
     }
 
     function sessionOrder(a, b) {
@@ -336,14 +285,13 @@ globalThis.LoomSessionActivity = (() => {
       text(card.stateLabel, states.get(session.state) || session.state || "状态未知");
       const effort = session.effort ? session.effort.charAt(0).toUpperCase() + session.effort.slice(1) : "";
       notice(card.model, session.modelLabel || session.model || "");
-      notice(card.effort, effort ? "思考 " + effort : "");
+      card.model.title = card.model.textContent;
+      notice(card.effort, effort);
+      card.effortLabel.hidden = !effort;
       card.fast.hidden = session.fast !== true;
       const used = session.contextPercent;
       text(card.contextValue, Number.isFinite(used) && used >= 0 && used <= 100 ? Math.round(used) + "%" : "—");
-      card.history.state = session.state;
-      const recent = session.recent ?? (session.activity ? [session.activity] : []);
-      renderPreview(card, recent, live);
-      if (!card.body.hidden && live) card.history.refresh();
+      if (live && !card.body.hidden) card.history.refresh();
     }
 
     const feed = createEventFeed({
@@ -354,7 +302,7 @@ globalThis.LoomSessionActivity = (() => {
           const present = new Set(payload.sessions.map(session => session.id));
           for (const [id, card] of cards) {
             if (present.has(id)) continue;
-            card.history.clear();
+            card.history.hide();
             layout.unobserve(card.root);
             card.root.remove();
             cards.delete(id);
@@ -362,7 +310,7 @@ globalThis.LoomSessionActivity = (() => {
           const first = !cards.size;
           const sessions = first ? payload.sessions.slice().sort((a, b) => sessionOrder(a.id, b.id)) : payload.sessions;
           for (const session of sessions) updateCard(session, false, first);
-          if (reconnecting) for (const card of cards.values()) if (!card.body.hidden) card.history.resume();
+          if (reconnecting) for (const card of cards.values()) if (!card.body.hidden) card.history.refresh();
         } else updateCard(payload, true);
         notice(listNotice, cards.size ? "" : "暂无会话。");
       },
@@ -372,14 +320,14 @@ globalThis.LoomSessionActivity = (() => {
       if (visible) return;
       visible = true;
       notice(listNotice, cards.size ? "" : "正在读取会话…");
-      for (const card of cards.values()) if (!card.body.hidden) card.history.resume();
+      for (const card of cards.values()) if (!card.body.hidden) card.history.show();
       feed.start();
     }
 
     function hide() {
       visible = false;
       feed.stop();
-      for (const card of cards.values()) card.history.stop();
+      for (const card of cards.values()) card.history.hide();
     }
 
     function reset() {
@@ -394,262 +342,21 @@ globalThis.LoomSessionActivity = (() => {
     return {show, hide, reset};
   }
 
-  function createHistory(sessionId, body, {api, onUnauthorized, isVisible, onLayout}) {
-    const transcript = element("div", "activity-transcript");
-    transcript.setAttribute("role", "region");
-    transcript.setAttribute("aria-label", (names.get(sessionId) || sessionId) + "的活动记录");
-    transcript.tabIndex = 0;
-    const more = element("button", "quiet activity-more");
-    text(more, "加载更早的活动");
-    const message = element("p", "activity-message");
-    message.setAttribute("role", "status");
-    const retry = element("button", "quiet activity-retry");
-    text(retry, "重试");
-    more.type = retry.type = "button";
-    more.hidden = retry.hidden = message.hidden = true;
-    const timeline = element("ol", "activity-timeline");
-    timeline.setAttribute("aria-label", "按时间排列的活动");
-    transcript.append(more, message, retry, timeline);
-    const live = element("button", "quiet activity-live");
-    live.type = "button";
-    live.hidden = true;
-    text(live, "查看最新活动");
-    body.append(transcript, live);
-    const events = new Map();
-    let pageRequest, refreshTimer, refreshDue, refreshWanted = false;
-    let nextBefore = null, failedBefore = null, failedOptions, pagedBack = false;
-
-    function stop() {
-      clearTimeout(refreshTimer);
-      refreshTimer = undefined;
-      refreshWanted = false;
-      pageRequest?.abort();
-      pageRequest = undefined;
-      for (const row of events.values()) {
-        row.request?.abort();
-        row.request = undefined;
-      }
+  function bindDisclosure(toggle, body, onChange) {
+    function setOpen(open) {
+      body.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      onChange(open);
     }
-
-    function clearRows() {
-      for (const row of events.values()) {
-        row.request?.abort();
-        row.request = undefined;
-      }
-      events.clear();
-      timeline.replaceChildren();
-      pagedBack = false;
+    toggle.addEventListener("click", () => setOpen(body.hidden));
+    function keydown(event) {
+      if (event.key !== "Escape" || body.hidden) return;
+      event.preventDefault();
+      setOpen(false);
+      toggle.focus();
     }
-
-    function clear() {
-      stop();
-      clearRows();
-      nextBefore = null;
-      retry.hidden = more.hidden = live.hidden = true;
-      notice(message, "");
-    }
-
-    function refresh(delay = 700) {
-      if (!isVisible() || body.hidden || !retry.hidden || !live.hidden) return;
-      const due = Date.now() + delay;
-      if (refreshTimer !== undefined && refreshDue <= due) return;
-      clearTimeout(refreshTimer);
-      refreshDue = due;
-      refreshTimer = setTimeout(() => {
-        refreshTimer = undefined;
-        if (pageRequest) refreshWanted = true;
-        else loadPage();
-      }, delay);
-    }
-
-    function nearEnd() {
-      return transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop < 40;
-    }
-
-    function newRow(item) {
-      const li = element("li", "activity-event");
-      li.dataset.seq = String(item.seq);
-      const details = element("details");
-      const summary = element("summary");
-      const time = element("time");
-      const icon = element("span", "activity-icon");
-      const title = element("span", "event-title");
-      const badge = element("span", "event-status");
-      const content = element("span", "event-text");
-      const detail = element("div", "event-detail");
-      const meta = element("span", "event-meta");
-      meta.append(time, badge);
-      summary.append(icon, title, content, meta);
-      details.append(summary, detail);
-      li.append(details);
-      const row = {li, details, time, icon, title, badge, content, detail, item};
-      details.addEventListener("toggle", () => {
-        if (details.open) loadDetail(row);
-        else {row.request?.abort(); row.request = undefined;}
-      });
-      return row;
-    }
-
-    async function loadDetail(row) {
-      if (!isVisible() || body.hidden || !row.details.open || events.get(row.item.seq) !== row ||
-          row.request || row.loaded === row.item) return;
-      const request = new AbortController();
-      const item = row.item;
-      row.request = request;
-      if (!row.loaded) text(row.detail, "正在读取详情…");
-      const timeout = setTimeout(() => request.abort(), 15000);
-      try {
-        const params = new URLSearchParams({session: sessionId, seq: item.seq});
-        const result = await api("activity/detail?" + params, {signal: request.signal});
-        if (row.request !== request) return;
-        text(row.detail, result.text || "这条活动没有更多详情。");
-        row.loaded = item;
-      } catch (error) {
-        if (row.request !== request) return;
-        if (error.status === 401) {onUnauthorized(); return;}
-        const again = element("button", "quiet");
-        again.type = "button";
-        text(again, "重试");
-        again.addEventListener("click", () => loadDetail(row));
-        row.detail.replaceChildren("详情暂时无法读取。 ", again);
-      } finally {
-        clearTimeout(timeout);
-        if (row.request === request) {
-          row.request = undefined;
-          if (row.item !== item) loadDetail(row);
-        }
-      }
-    }
-
-    function applyItems(items) {
-      let inserted = false;
-      for (const item of items) {
-        let row = events.get(item.seq);
-        const key = JSON.stringify(item);
-        if (row?.key === key) continue;
-        if (!row) {row = newRow(item); events.set(item.seq, row); inserted = true;}
-        row.item = item;
-        row.key = key;
-        const role = item.role || "activity";
-        row.li.dataset.side = role === "request" ? "incoming" : "outgoing";
-        row.li.dataset.role = role;
-        row.li.dataset.type = item.type || "";
-        if (item.callId) row.li.dataset.callId = item.callId;
-        const date = new Date(item.at);
-        text(row.time, item.at && !Number.isNaN(+date) ? dateFormat.format(date) : "");
-        row.time.dateTime = item.at || "";
-        setActivityIcon(row.icon, item);
-        text(row.title, item.title || "活动");
-        notice(row.content, item.text || "");
-        row.title.hidden = !!item.text && (item.type === "agentMessage" || role === "response" ||
-          !item.title || item.text === item.title);
-        row.li.dataset.hasText = String(!!item.text);
-        status(row.badge, item.status);
-        if (Number.isFinite(item.durationMs)) row.badge.append((item.status ? " · " : "") + formatDuration(item.durationMs));
-        if (row.details.open) loadDetail(row);
-      }
-      if (!inserted) return;
-      let position = timeline.firstElementChild;
-      for (const seq of [...events.keys()].sort((a, b) => a - b)) {
-        const node = events.get(seq).li;
-        if (position !== node) timeline.insertBefore(node, position);
-        position = node.nextElementSibling;
-      }
-    }
-
-    async function loadPage(before = null, options = {}) {
-      if (!isVisible() || body.hidden || pageRequest) return;
-      const request = new AbortController();
-      pageRequest = request;
-      retry.hidden = true;
-      more.disabled = true;
-      if (!events.size) notice(message, "正在读取活动…");
-      let timeout;
-      try {
-        let known = events.size > 0;
-        const items = [];
-        let cursor = before;
-        let page;
-        let overlap;
-        const limit = options.reopening || options.jump ? 1 : 2;
-        for (let i = 0; i < limit; i++) {
-          const params = new URLSearchParams({session: sessionId});
-          if (cursor !== null) params.set("before", String(cursor));
-          clearTimeout(timeout);
-          timeout = setTimeout(() => request.abort(), 15000);
-          page = await api("activity?" + params, {signal: request.signal});
-          if (request !== pageRequest) return;
-          overlap = page.items.some(item => events.has(item.seq));
-          items.push(...page.items);
-          if (before !== null || !known || overlap || page.nextBefore === null) break;
-          if (page.nextBefore === cursor) throw new Error("无效的活动分页");
-          cursor = page.nextBefore;
-        }
-        // Capture the current reading position after the asynchronous fetch.
-        const atEnd = !known || nearEnd();
-        const discontinuous = known && before === null && !overlap;
-        const added = items.reduce((n, item) => n + Number(!events.has(item.seq)), 0);
-        const exceedsWindow = known && before === null && added > 0 && events.size + added > liveWindowLimit;
-        if (!options.jump && (discontinuous || exceedsWindow) &&
-            (!atEnd || pagedBack || timeline.querySelector("details[open]"))) {
-          notice(message, "");
-          live.hidden = false;
-          return;
-        }
-        if (options.jump || discontinuous) {
-          clearRows();
-          known = false;
-          live.hidden = true;
-        }
-        const follow = before === null && (atEnd || !known);
-        const top = transcript.getBoundingClientRect().top;
-        const anchor = !follow && [...timeline.children].find(row => row.getBoundingClientRect().bottom > top);
-        const anchorTop = anchor && anchor.getBoundingClientRect().top;
-        applyItems(items);
-        if (before !== null || !known || page.nextBefore === null) nextBefore = page.nextBefore;
-        if (before !== null) pagedBack = true;
-        if (exceedsWindow && known) {
-          while (events.size > liveWindowLimit) {
-            const oldest = timeline.firstElementChild;
-            events.delete(Number(oldest.dataset.seq));
-            oldest.remove();
-          }
-          nextBefore = Number(timeline.firstElementChild.dataset.seq);
-        }
-        more.hidden = nextBefore === null;
-        notice(message, events.size ? "" : "这个会话还没有活动记录。");
-        if (follow) transcript.scrollTop = transcript.scrollHeight;
-        else if (anchor) transcript.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
-      } catch (error) {
-        if (request !== pageRequest) return;
-        if (error.status === 401) {onUnauthorized(); return;}
-        failedBefore = before;
-        failedOptions = options;
-        notice(message, "活动暂时无法读取。");
-        retry.hidden = false;
-      } finally {
-        clearTimeout(timeout);
-        if (request === pageRequest) {
-          pageRequest = undefined;
-          more.disabled = !retry.hidden;
-          if (!body.hidden) onLayout?.();
-          if (refreshWanted) refresh();
-          else if (history.state === "running" || history.state === "queued") refresh(7000);
-          refreshWanted = false;
-        }
-      }
-    }
-
-    function resume() {
-      if (pageRequest) refreshWanted = true;
-      else if (live.hidden) loadPage(null, {reopening: true});
-      for (const row of events.values()) if (row.details.open) loadDetail(row);
-    }
-    more.addEventListener("click", () => {if (nextBefore !== null) loadPage(nextBefore);});
-    retry.addEventListener("click", () => loadPage(failedBefore, failedOptions));
-    live.addEventListener("click", () => loadPage(null, {jump: true}));
-    const history = {clear, stop, resume, refresh};
-    return history;
+    body.addEventListener("keydown", keydown);
+    toggle.addEventListener("keydown", keydown);
   }
 
   const chatStatuses = new Map([
@@ -699,7 +406,7 @@ globalThis.LoomSessionActivity = (() => {
     return line;
   }
 
-  function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body}) {
+  function createTranscript({api, openSummaries, renderReply, onUnauthorized, body, sessionId, onSummary}) {
     let visible = false, ready = false, connection = "", pageRequest, nextBefore, cursor;
     let needsRecentPage = true, retryRecent, recentFailures = 0, readingEarlier = false;
     const rows = new Map();
@@ -708,7 +415,7 @@ globalThis.LoomSessionActivity = (() => {
     let latestItem, activeTurn, footerItem;
     const transcript = element("div", "activity-transcript");
     transcript.setAttribute("role", "region");
-    transcript.setAttribute("aria-label", "主会话的活动记录");
+    transcript.setAttribute("aria-label", (names.get(sessionId) || sessionId || "主会话") + "的活动记录");
     transcript.tabIndex = 0;
     const timeline = element("ol", "activity-timeline chat-summary-list");
     timeline.setAttribute("aria-label", "按时间排列的 Codex 对话");
@@ -731,35 +438,9 @@ globalThis.LoomSessionActivity = (() => {
     transcript.append(more, message, timeline);
     body.append(connectionNotice, transcript, live, footer);
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-    let presented, presentedSeq, current;
-
     function summary(roll = false) {
-      const seq = latestItem?.seq;
-      const value = latestItem || connection || (ready ? "等待新活动" : "正在连接…");
       notice(connectionNotice, body.hidden ? "" : connection);
-      if (presented !== value) {
-        const old = current;
-        const sameActivity = seq !== undefined && seq === presentedSeq;
-        if (!sameActivity) {
-          current = element("span", "chat-activity-current");
-          label.replaceChildren(current);
-        }
-        current.replaceChildren(latestItem ? chatSummaryLine(latestItem) : value);
-        if (body.hidden && roll && !sameActivity && seq !== undefined && presentedSeq !== undefined && !reducedMotion.matches) {
-          old.className = "chat-activity-outgoing";
-          old.setAttribute("aria-hidden", "true");
-          label.append(old);
-          const transition = {duration: 210, easing: "ease-out"};
-          old.animate([{transform: "translateY(0)", opacity: 1}, {transform: "translateY(-100%)", opacity: 0}], transition)
-            .finished.then(() => old.remove(), () => old.remove());
-          current.animate([{transform: "translateY(100%)", opacity: 0}, {transform: "translateY(0)", opacity: 1}], transition);
-        }
-        presented = value;
-        presentedSeq = seq;
-      }
-      toggle.setAttribute("aria-expanded", String(!body.hidden));
-      if (body.hidden) toggle.removeAttribute("aria-label");
-      else toggle.setAttribute("aria-label", "收起活动记录");
+      onSummary?.(latestItem, connection || (ready ? "等待新活动" : "正在连接…"), roll);
     }
 
     // A terminal Codex snapshot can recover an item between two already
@@ -969,6 +650,7 @@ globalThis.LoomSessionActivity = (() => {
       if (!visible || pageRequest || (!recent && (body.hidden || nextBefore === null))) return;
       clearTimeout(retryRecent);
       const params = new URLSearchParams();
+      if (sessionId) params.set("session", sessionId);
       if (recent) params.set("limit", "25");
       else if (nextBefore !== undefined) params.set("before", nextBefore);
       const path = params.size ? "chat-activity?" + params : "chat-activity";
@@ -1015,13 +697,14 @@ globalThis.LoomSessionActivity = (() => {
     transcript.addEventListener("scroll", () => {
       if (!body.hidden && nearEnd()) live.hidden = true;
     });
-    const feed = createEventFeed({
+    function setConnection(value) {
+      if (connection === value) return;
+      connection = value;
+      summary();
+    }
+    const feed = openSummaries ? createEventFeed({
       openStream: signal => openSummaries(signal, cursor), types: ["ready", "activity"], onUnauthorized,
-      onStatus(value) {
-        if (connection === value) return;
-        connection = value;
-        summary();
-      },
+      onStatus: setConnection,
       onFrame(type, payload, reconnecting, id) {
         ready = true;
         connection = "";
@@ -1031,29 +714,23 @@ globalThis.LoomSessionActivity = (() => {
         }
         if (id) cursor = id;
       },
+    }) : createCardFeed({
+      api, sessionId, getCursor: () => cursor, onUnauthorized, onStatus: setConnection,
+      update(batch) {
+        ready = true;
+        if (batch.items.length) merge(batch.items);
+        cursor = batch.cursor;
+      },
     });
 
-    function collapse() {
-      body.hidden = true;
-      if (!needsRecentPage) cancelPage();
-      live.hidden = true;
-      summary();
-    }
-    toggle.addEventListener("click", () => {
-      if (!body.hidden) { collapse(); return; }
-      body.hidden = false;
-      summary();
-      transcript.scrollTop = transcript.scrollHeight;
-    });
-    function keydown(event) {
-      if (event.key === "Escape" && !body.hidden) {
-        event.preventDefault();
-        collapse();
-        toggle.focus();
+    function disclosure(open) {
+      if (open) transcript.scrollTop = transcript.scrollHeight;
+      else {
+        if (!needsRecentPage) cancelPage();
+        live.hidden = true;
       }
+      summary();
     }
-    body.addEventListener("keydown", keydown);
-    toggle.addEventListener("keydown", keydown);
     function show() {
       if (visible) return;
       visible = true;
@@ -1084,17 +761,99 @@ globalThis.LoomSessionActivity = (() => {
       text(more, "加载更早的活动");
       notice(message, "");
       connection = "";
-      body.hidden = false;
       live.hidden = true;
       summary();
     }
-    return {show, hide, reset};
+    return {show, hide, reset, disclosure, refresh: () => feed.refresh?.()};
   }
 
-  function formatDuration(ms) {
-    if (ms < 1000) return Math.round(ms) + " 毫秒";
-    if (ms < 60000) return (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + " 秒";
-    return Math.floor(ms / 60000) + " 分 " + Math.floor(ms % 60000 / 1000) + " 秒";
+  function createCardFeed({api, sessionId, getCursor, onUnauthorized, onStatus, update}) {
+    let active = false, request, timer, changed = false;
+    function schedule(delay) {
+      clearTimeout(timer);
+      if (active) timer = setTimeout(read, delay);
+    }
+    async function read() {
+      if (!active || request) return;
+      const current = new AbortController();
+      request = current;
+      changed = false;
+      const timeout = setTimeout(() => current.abort(), 15000);
+      let nextRead = 7000;
+      try {
+        const params = new URLSearchParams({session: sessionId, after: getCursor()});
+        const batch = await api("chat-activity?" + params, {signal: current.signal});
+        if (current !== request) return;
+        update(batch);
+        onStatus("");
+        if (batch.more) nextRead = 0;
+      } catch (error) {
+        if (current !== request) return;
+        if (error.status === 401) {stop(); onUnauthorized(); return;}
+        onStatus("实时连接已中断，正在重连…");
+      } finally {
+        clearTimeout(timeout);
+        if (current === request) {
+          request = undefined;
+          schedule(changed ? 0 : nextRead);
+        }
+      }
+    }
+    function stop() {
+      active = false;
+      clearTimeout(timer);
+      request?.abort();
+      request = undefined;
+    }
+    return {
+      start() {active = true; read();},
+      stop,
+      refresh() {
+        if (!active) return;
+        if (request) changed = true;
+        else schedule(0);
+      },
+    };
+  }
+
+  function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body}) {
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    let presented, presentedSeq, current;
+
+    function onSummary(latestItem, fallback, roll) {
+      const seq = latestItem?.seq;
+      const value = latestItem || fallback;
+      if (presented !== value) {
+        const old = current;
+        const sameActivity = seq !== undefined && seq === presentedSeq;
+        if (!sameActivity) {
+          current = element("span", "chat-activity-current");
+          label.replaceChildren(current);
+        }
+        current.replaceChildren(latestItem ? chatSummaryLine(latestItem) : value);
+        if (body.hidden && roll && !sameActivity && seq !== undefined && presentedSeq !== undefined && !reducedMotion.matches) {
+          old.className = "chat-activity-outgoing";
+          old.setAttribute("aria-hidden", "true");
+          label.append(old);
+          const transition = {duration: 210, easing: "ease-out"};
+          old.animate([{transform: "translateY(0)", opacity: 1}, {transform: "translateY(-100%)", opacity: 0}], transition)
+            .finished.then(() => old.remove(), () => old.remove());
+          current.animate([{transform: "translateY(100%)", opacity: 0}, {transform: "translateY(0)", opacity: 1}], transition);
+        }
+        presented = value;
+        presentedSeq = seq;
+      }
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      if (body.hidden) toggle.removeAttribute("aria-label");
+      else toggle.setAttribute("aria-label", "收起活动记录");
+    }
+
+    const transcript = createTranscript({api, openSummaries, renderReply, onUnauthorized, body, onSummary});
+    bindDisclosure(toggle, body, transcript.disclosure);
+    return {
+      show: transcript.show, hide: transcript.hide,
+      reset() {body.hidden = false; transcript.reset();},
+    };
   }
 
   return {create, createChat};

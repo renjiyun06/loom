@@ -104,6 +104,7 @@ if (publicSession) {
 }
 const activityClient = {
   api,
+  renderReply: (target, value) => renderAnswer(target, value, false),
   openOverview: signal => fetchApi("overview/events", {signal, headers: {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
 };
@@ -112,7 +113,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
   api, onUnauthorized: activityClient.onUnauthorized,
   openSummaries: (signal, cursor) => fetchApi("chat-activity/events", {signal,
     headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
-  renderReply: (target, value) => renderAnswer(target, value, false),
+  renderReply: activityClient.renderReply,
   toggle: $("chatActivityToggle"),
   label: $("chatActivitySummary"),
   body: $("chatActivityPanel"),
@@ -215,7 +216,8 @@ function syncWorkspacePage() {
   workspacePage = activity ? "activity" : "chat";
   $("chat").hidden = activity;
   $("activityPage").hidden = !activity;
-  if (chatRail) chatRail.hidden = !authenticated || activity || (!chatActivity && !callQueue);
+  const showRail = authenticated && !activity && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
+  if (chatRail) chatRail.hidden = !showRail;
   const currentLink = $(activity ? "navActivity" : "navChat");
   currentLink.setAttribute("aria-current", "page");
   $(activity ? "navChat" : "navActivity").removeAttribute("aria-current");
@@ -226,7 +228,7 @@ function syncWorkspacePage() {
     notice.hidden = false;
   } else if (activity && !document.hidden) sessionActivity.show();
   else sessionActivity?.hide();
-  if (authenticated && !activity && !document.hidden) {
+  if (showRail && !document.hidden) {
     chatActivity?.show();
     callQueue?.show();
   } else {

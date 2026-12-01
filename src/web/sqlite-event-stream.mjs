@@ -65,18 +65,18 @@ export function createSqliteEventStream(database, createFeed, {fallbackMs = 2000
 
   function refresh() {
     if (!clients.size) return;
-    // Equal cursors share one database read. A reconnecting or slow subscriber
+    // Equal cursors within one scope share a read. A reconnecting or slow subscriber
     // replays its own backlog without rewinding clients that are already live.
     const groups = new Map();
     for (const client of clients) {
       if (client.blocked) continue;
-      const key = client.cursor.revision + '-' + client.cursor.seq;
+      const key = client.scope + ':' + client.cursor.revision + '-' + client.cursor.seq;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(client);
     }
     for (const group of groups.values()) {
       let batch;
-      try { batch = reader().next(group[0].cursor, batchSize); }
+      try { batch = reader().next(group[0].cursor, batchSize, group[0].scope); }
       catch { closeDatabase(); return; }
       for (const client of group) {
         for (const entry of batch.events) {
@@ -118,18 +118,24 @@ export function createSqliteEventStream(database, createFeed, {fallbackMs = 2000
     schedule(0);
   }
 
-  function subscribe(response, session, origin, authorized, resume) {
+  function subscribe(response, session, origin, authorized, resume, scope) {
     let initial;
-    try { initial = reader().initial(resume); }
+    try { initial = reader().initial(resume, scope); }
     catch (error) { if (!clients.size) closeDatabase(); throw error; }
+    if (!initial) {
+      if (!clients.size) closeDatabase();
+      return false;
+    }
     const first = !clients.size;
-    const client = {response, token: session.token, expires: session.expires, origin, authorized, cursor: initial.position};
+    const client = {response, token: session.token, expires: session.expires, origin, authorized, scope, cursor: initial.position};
     response.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no'});
     clients.add(client);
     response.once('close', () => remove(client));
-    if (!write(client, initial.frame)) return;
-    if (first) start();
-    else schedule(0);
+    if (write(client, initial.frame)) {
+      if (first) start();
+      else schedule(0);
+    }
+    return true;
   }
 
   function revoke(token, origin) {

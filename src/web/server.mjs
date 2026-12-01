@@ -179,6 +179,11 @@ async function settingsFrom(request) {
   return {threadId, model, effort, fast};
 }
 
+function activitySessionId(id) {
+  if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id)) throw new WebError(400, '会话标识无效。');
+  return id;
+}
+
 function targetMessageId(value) {
   const id = value?.messageId;
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new WebError(400, '消息 ID 无效。');
@@ -474,22 +479,30 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && (url.pathname === '/api/overview/events' || url.pathname === '/api/chat-activity/events')) {
       const stream = url.pathname === '/api/overview/events' ? overview : chatActivity;
-      let resume;
+      let resume, scope;
       if (stream === chatActivity) {
+        scope = activitySessionId(url.searchParams.get('session') ?? 'main');
         const rawCursor = request.headers['last-event-id'] ?? url.searchParams.get('after');
         if (rawCursor != null) {
           resume = parseChatActivityCursor(rawCursor);
           if (!resume) throw new WebError(400, '活动游标无效。');
         }
       }
+      let subscribed;
       try {
-        stream.subscribe(response, session, requestOrigin, () => Boolean(loginSessions.expiry(session.token, requestOrigin)), resume);
+        subscribed = stream.subscribe(response, session, requestOrigin,
+          () => Boolean(loginSessions.expiry(session.token, requestOrigin)), resume, scope);
       } catch {
         throw new WebError(503, '活动推送暂未就绪，请稍后重试。');
       }
+      if (!subscribed) throw new WebError(404, '找不到这个会话。');
     } else if (method === 'GET' && url.pathname === '/api/chat-activity') {
+      const scope = activitySessionId(url.searchParams.get('session') ?? 'main');
       const before = url.searchParams.get('before');
       const rawLimit = url.searchParams.get('limit');
+      const after = url.searchParams.get('after');
+      const cursor = parseChatActivityCursor(after);
+      if (after !== null && (!cursor || before !== null || rawLimit !== null)) throw new WebError(400, '活动游标无效。');
       const limit = rawLimit === null ? maxChatActivityPageSize : Number(rawLimit);
       if (before !== null && (!/^[1-9][0-9]*$/.test(before) || !Number.isSafeInteger(Number(before)))) {
         throw new WebError(400, '活动位置无效。');
@@ -498,12 +511,15 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         throw new WebError(400, '活动条数无效。');
       }
       let page;
-      try { page = chatActivity.read(reader => reader.page(before === null ? null : Number(before), limit)); }
+      try {
+        page = chatActivity.read(reader => cursor ? reader.catchUp(cursor, scope) :
+          reader.page(before === null ? null : Number(before), limit, scope));
+      }
       catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
+      if (!page) throw new WebError(404, '找不到这个会话。');
       respond(response, 200, page);
     } else if (method === 'GET' && (url.pathname === '/api/activity' || url.pathname === '/api/activity/detail')) {
-      const id = url.searchParams.get('session');
-      if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(id)) throw new WebError(400, '会话标识无效。');
+      const id = activitySessionId(url.searchParams.get('session'));
       const detail = url.pathname.endsWith('/detail');
       const index = url.searchParams.get(detail ? 'seq' : 'before');
       if ((detail || index !== null) && (!/^[1-9][0-9]*$/.test(index) || !Number.isSafeInteger(Number(index)))) {

@@ -52,7 +52,7 @@
       <nav class="workspace-nav" aria-label="主导航">
         <img class="app-logo workspace-brand" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
         <a class="workspace-link" id="navChat" href="#chat" aria-label="主会话" aria-current="page">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H8l-4.5 2 1.2-4A8 8 0 1 1 20 11.5Z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-5 3v-3.2A3 3 0 0 1 3 15V7a3 3 0 0 1 3-3Z"/><path d="M7.5 9h9m-9 4h6"/></svg>
         </a>
         <a class="workspace-link" id="navActivity" href="#activity" aria-label="会话活动">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
@@ -113,6 +113,10 @@
                   <span><span>思考<span class="sr-only">强度</span></span><span id="toolbarEffort">—</span></span>
                   <span id="toolbarFast">Fast —</span>
                 </div>
+                <dl class="composer-usage" aria-label="当前用量">
+                  <div><dt>上下文占用</dt><dd id="toolbarContext">—</dd></div>
+                  <div><dt>本周剩余</dt><dd id="toolbarWeekly">—</dd></div>
+                </dl>
                 <div class="composer-session-actions">
                   <button class="quiet toolbar-icon" type="button" id="openSettings" aria-label="会话设置" aria-haspopup="dialog" aria-controls="settingsDialog">
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.67 4.14a2.34 2.34 0 0 1 4.66 0 2.34 2.34 0 0 0 3.32 1.91 2.34 2.34 0 0 1 2.33 4.03 2.34 2.34 0 0 0 0 3.84 2.34 2.34 0 0 1-2.33 4.03 2.34 2.34 0 0 0-3.32 1.91 2.34 2.34 0 0 1-4.66 0 2.34 2.34 0 0 0-3.32-1.91 2.34 2.34 0 0 1-2.33-4.03 2.34 2.34 0 0 0 0-3.84 2.34 2.34 0 0 1 2.33-4.03 2.34 2.34 0 0 0 3.32-1.91Z"/><circle cx="12" cy="12" r="3"/></svg>
@@ -177,10 +181,6 @@
           <label for="settingsFast">Fast 模式</label>
           <input id="settingsFast" type="checkbox" role="switch">
         </fieldset>
-        <dl class="toolbar-usage" aria-label="当前用量">
-          <div><dt>上下文占用</dt><dd id="toolbarContext">—</dd></div>
-          <div><dt>本周剩余用量</dt><dd id="toolbarWeekly">—</dd></div>
-        </dl>
         <p class="settings-note" id="settingsNote" role="status" hidden></p>
         <p class="error settings-error" id="settingsError" role="alert" hidden></p>
         <div class="notification-setting">

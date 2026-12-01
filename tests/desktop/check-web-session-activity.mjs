@@ -31,7 +31,7 @@ async function assertNeutralChrome(page, selector) {
 }
 
 async function assertComposerLayout(page) {
-  const controls = ['toolbarModel', 'toolbarEffort', 'toolbarFast', 'openSettings', 'newConversation'];
+  const controls = ['toolbarModel', 'toolbarEffort', 'toolbarFast', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
   const layout = await page.evaluate(ids => {
     const composer = document.getElementById('composer');
     const inputRect = document.getElementById('messageInput').getBoundingClientRect();
@@ -52,6 +52,34 @@ async function assertComposerLayout(page) {
     assert.ok(control.inside && control.visible && control.belowInput && control.inViewport, JSON.stringify(control));
     if (['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.reachable, control.id);
   }
+}
+
+async function assertWhiteSurfaces(page) {
+  const surfaces = await page.evaluate(() => {
+    const selectors = ['body', '.entry', '.workspace-nav', '#messageScroll', '.chat-bottom', '.activity-directory', '.activity-inspector'];
+    return selectors.map(selector => {
+      let node = document.querySelector(selector);
+      while (node && getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)') node = node.parentElement;
+      return [selector, node && getComputedStyle(node).backgroundColor];
+    });
+  });
+  for (const [selector, color] of surfaces) assert.equal(color, 'rgb(255, 255, 255)', selector);
+  const divider = await page.$eval('.workspace-nav', nav => {
+    const style = getComputedStyle(nav);
+    return [style.borderInlineEndWidth, style.borderInlineEndStyle, style.borderInlineEndColor];
+  });
+  assert.deepEqual(divider.slice(0, 2), ['1px', 'solid']);
+  assert.notEqual(divider[2], 'rgb(255, 255, 255)');
+  assert.equal(await page.$eval('#chat', chat => getComputedStyle(chat).borderInlineStartWidth), '0px');
+}
+
+async function assertUsage(page, expected) {
+  const usage = await page.$$eval('#composer #toolbarContext, #composer #toolbarWeekly', nodes => nodes.map(node => node.innerText));
+  assert.deepEqual(usage, expected);
+  const footer = await page.$eval('.composer-session', node => node.innerText);
+  assert.match(footer, /上下文占用/);
+  assert.match(footer, /本周剩余/);
+  assert.doesNotMatch(footer, /[·•]/);
 }
 
 const browser = await puppeteer.launch({executablePath, headless: true, pipe: true});
@@ -166,8 +194,9 @@ try {
     ['/app.js', ['app.js', 'application/javascript']], ['/session-activity.js', ['session-activity.js', 'application/javascript']]]);
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
-  const current = {model: 'fixture-model', effort: 'high', fast: true};
-  const model = {id: current.model, label: 'Fixture Model / Long Display Name', efforts: ['high'], fast: true};
+  const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
+  const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
+  let usage = {contextPercent: 37, weeklyPercent: 18};
   let streamOpens = 0;
   let contextResets = 0;
   shell.on('request', request => {
@@ -180,10 +209,10 @@ try {
     }
     if (pathname === '/api/new-conversation' && request.method() === 'POST') {
       contextResets++;
-      return request.respond({contentType: 'application/json', body: JSON.stringify({current, modelLabel: model.label})});
+      return request.respond({contentType: 'application/json', body: JSON.stringify({current, modelLabel: model.label, ...usage})});
     }
     const data = pathname === '/api/state' ? {messages, nextBefore: null, busy: false} :
-      pathname === '/api/toolbar' ? {current, modelLabel: model.label} :
+      pathname === '/api/toolbar' ? {current, modelLabel: model.label, ...usage} :
       pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model]} : undefined;
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
@@ -200,6 +229,22 @@ try {
   assert.equal(rail.text, '');
   assert.ok(rail.logo > 0);
   assert.ok(rail.icons.length === 2 && rail.icons.every(width => width > 0));
+  const logoFilters = await shell.$$eval('.app-logo', logos => logos.flatMap(logo => {
+    const filters = [];
+    for (let node = logo; node; node = node.parentElement) filters.push(getComputedStyle(node).filter);
+    return filters;
+  }));
+  assert.ok(logoFilters.every(filter => filter === 'none'), 'The original logo should render in color');
+  await assertWhiteSurfaces(shell);
+  assert.deepEqual(await shell.$$eval('#toolbarContext, #toolbarWeekly', nodes => nodes.map(node => node.id)),
+    ['toolbarContext', 'toolbarWeekly']);
+  await assertUsage(shell, ['37%', '82%']);
+  const pointSeparators = await shell.$$eval('.composer-session *', nodes => nodes.flatMap(node =>
+    ['::before', '::after'].map(side => getComputedStyle(node, side)).filter(style =>
+      style.content.includes('·') || style.content.includes('•') ||
+      (style.content === '""' && style.width === style.height && parseFloat(style.width) > 0 && parseFloat(style.width) <= 4)
+    ).map(() => node.className || node.tagName)));
+  assert.deepEqual(pointSeparators, [], 'Model information should use spacing rather than dot separators');
   await shell.hover('#navActivity');
   await assertNeutralChrome(shell, '.workspace-nav, .workspace-link, #composer, #openSettings, #newConversation');
   await assertNoTooltips(shell);
@@ -234,7 +279,13 @@ try {
 
   const desktopOpens = streamOpens;
   current.fast = false;
-  for (const [width, height] of [[320, 640], [390, 844], [932, 430]]) {
+  for (const [width, height, contextPercent, weeklyPercent, expected] of [
+    [320, 640, 0, 100, ['0%', '0%']],
+    [390, 844, null, null, ['—', '—']],
+    [932, 430, 100, 0, ['100%', '100%']],
+  ]) {
+    usage = {contextPercent, weeklyPercent};
+    if (width === 390) model.label = 'Fixture Model / Long Display Name';
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
     await shell.goto(origin + '?width=' + width + '#activity');
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
@@ -243,6 +294,7 @@ try {
       document.querySelector('#activityPage').hidden, document.querySelector('#navActivity').getClientRects().length]),
     [false, true, 0]);
     await assertComposerLayout(shell);
+    await assertUsage(shell, expected);
     const fastDisabled = await shell.$eval('#toolbarFast', n => n.innerText);
     assert.ok(fastDisabled && fastDisabled !== fastEnabled, 'Fast mode should show its current state');
     await assertNoTooltips(shell);

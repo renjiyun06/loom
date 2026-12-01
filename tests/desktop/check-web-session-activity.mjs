@@ -269,7 +269,18 @@ async function assertCompactRail(page) {
   assert.deepEqual(headers.expanded, ['false', 'false']);
 }
 
-async function assertPhoneMessagesReachable(page) {
+async function assertPhoneScrollbars(page) {
+  const failures = await page.$$eval('html, body, #messageScroll, #messageInput, .message-text pre, .activity-transcript, #settingsDialog, #imagePreviewContent', nodes =>
+    nodes.filter(node => {
+      const style = getComputedStyle(node);
+      const bar = getComputedStyle(node, '::-webkit-scrollbar');
+      return style.scrollbarWidth !== 'none' || style.scrollbarGutter !== 'auto' ||
+        bar.display !== 'none' || bar.width !== '0px' || bar.height !== '0px';
+    }).map(node => node.id || node.className || node.localName));
+  assert.deepEqual(failures, [], 'Mobile scrollbars should be hidden on both axes, including nested scroll areas');
+}
+
+async function assertPhoneMessagesReachable(page, touch) {
   const history = '#messageScroll';
   const target = await page.$eval(history, scroll => {
     const viewport = scroll.getBoundingClientRect();
@@ -284,8 +295,10 @@ async function assertPhoneMessagesReachable(page) {
     return {};
   });
   assert.ok(Number.isFinite(target.x), 'Phone messages should be readable and reachable');
-  await page.mouse.move(target.x, target.y);
-  await page.mouse.wheel({deltaY: target.scrollTop > 32 ? -64 : 64});
+  const direction = target.scrollTop > 32 ? 1 : -1;
+  await touch('touchStart', target.x, target.y);
+  for (const delta of [15, 30, 48]) await touch('touchMove', target.x, target.y + direction * delta);
+  await touch('touchEnd');
   await page.waitForFunction(previous => Math.abs(document.getElementById('messageScroll').scrollTop - previous) > 8, {}, target.scrollTop);
 }
 
@@ -778,6 +791,7 @@ try {
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
   messages[60].audio = {id: 'recorded', state: 'completed', durationSeconds: 3723.2};
+  messages[59].text = ['```text', '0123456789'.repeat(28), '```'].join('\n');
   messages[26].audio = {id: 'legacy', state: 'completed'};
   messages[6].audio = {id: 'playable', state: 'completed', durationSeconds: 8};
   const audioReads = [];
@@ -909,6 +923,7 @@ try {
     assert.deepEqual(activityRequests, expectedReads, 'Each authenticated page load should fetch just the latest 25 activities');
   }
   await expectInitialPage(() => shell.goto(origin));
+  assert.equal(await shell.$eval('#messageScroll', node => getComputedStyle(node).scrollbarWidth), 'thin');
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
   const recorded = '[data-id="fixture-60"] .message-voice';
   const legacy = '[data-id="fixture-26"] .message-voice';
@@ -1480,6 +1495,20 @@ try {
   const touch = (type, x, y) => ax.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
   });
+  async function swipeCodeBlock() {
+    const selector = '[data-id="fixture-59"] pre';
+    const start = await shell.$eval(selector, block => {
+      block.scrollIntoView({block: 'center'});
+      block.scrollLeft = 0;
+      const box = block.getBoundingClientRect();
+      return {x: box.left + box.width * .65, y: box.top + box.height / 2, range: block.scrollWidth - block.clientWidth};
+    });
+    assert.ok(start.range > 64, 'The code fixture should overflow horizontally');
+    await touch('touchStart', start.x, start.y);
+    for (const delta of [16, 32, 64]) await touch('touchMove', start.x - delta, start.y);
+    await touch('touchEnd');
+    await shell.waitForFunction(selector => document.querySelector(selector).scrollLeft > 8, {}, selector);
+  }
   async function drawerPosition() {
     return shell.evaluate(() => {
       const box = id => document.getElementById(id).getBoundingClientRect();
@@ -1663,6 +1692,8 @@ try {
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
     await assertPhoneActivityCollapsed(shell);
+    await assertPhoneScrollbars(shell);
+    if (width === 390 || width === 932) await swipeCodeBlock();
     if (width === 390) {
       const highlighted = await shell.$$eval(':is(button, a, summary, [role="button"]), :is(button, a, summary, [role="button"]) *', nodes =>
         nodes.filter(node => node.checkVisibility() && getComputedStyle(node).webkitTapHighlightColor !== 'rgba(0, 0, 0, 0)')
@@ -1682,7 +1713,7 @@ try {
     if (width === 320 || width === 390) await assertPhoneHistory(width);
     if (width === 932) {
       await dragPhoneDrawer(true);
-      await assertPhoneMessagesReachable(shell);
+      await assertPhoneMessagesReachable(shell, touch);
       await dragPhoneDrawer(false);
     }
     await assertPhoneStatusLayout(shell);
@@ -1698,7 +1729,7 @@ try {
       await shell.tap(recorded + ' .voice-options-toggle');
       assert.ok(!audioReads.includes('/api/audio/recorded'), 'Opening options should not fetch an unplayed recording');
     }
-    await assertPhoneMessagesReachable(shell);
+    await assertPhoneMessagesReachable(shell, touch);
     await assertComposerLayout(shell, true);
     assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, 0]);
     await assertUsage(shell, expected);
@@ -1743,6 +1774,7 @@ try {
   expectedReads.push(initialRead);
   await shell.goto(origin);
   await initial.requested;
+  assert.equal(await shell.$eval('#messageScroll', node => getComputedStyle(node).scrollbarWidth), 'thin');
   await assertBothExpanded();
   await shell.click('#chatActivityToggle');
   await shell.click('#chatActivityToggle');

@@ -220,6 +220,59 @@ async function assertPhoneMessagesReachable(page) {
   await page.waitForFunction(previous => Math.abs(document.getElementById('messageScroll').scrollTop - previous) > 8, {}, target.scrollTop);
 }
 
+async function assertPhoneMessageMetadata(page) {
+  const expected = [
+    ['complete', '', []], ['active', '处理中...', ['cancel']], ['suspended', '等待继续', ['cancel']],
+    ['queued', '等待处理', ['promote', 'cancel']], ['priority', '优先排队中', ['cancel']],
+    ['short', '等待处理', ['promote', 'cancel']],
+  ];
+  const measure = id => page.$eval('[data-id="' + id + '-user"]', row => {
+    row.scrollIntoView({block: 'center'});
+    const body = row.querySelector('.message-body').getBoundingClientRect();
+    const time = row.querySelector('.message-time');
+    const date = time.getBoundingClientRect();
+    const state = row.querySelector('.message-state-label');
+    const textTop = node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getBoundingClientRect().top;
+    };
+    const actions = [...row.querySelectorAll('.message-action')].filter(node => !node.hidden).map(node => {
+      const box = node.getBoundingClientRect();
+      return {name: node.classList.contains('message-promote') ? 'promote' : 'cancel', height: box.height,
+        reachable: !node.disabled && node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))};
+    });
+    return {gap: date.top - body.bottom, textGap: textTop(time) - body.bottom, right: date.right - body.right,
+      status: state.textContent, statusOffset: textTop(state) - textTop(time), date: time.textContent, actions};
+  });
+  const reference = await measure('complete');
+  assert.ok(reference.date && reference.gap >= 0 && reference.gap <= 8);
+  const compareDate = (id, result) => {
+    assert.equal(result.date, reference.date);
+    assert.ok(Math.abs(result.right) <= 1, 'Date must stay aligned to the right edge of ' + id);
+    assert.ok(Math.abs(result.gap - reference.gap) <= 1 && Math.abs(result.textGap - reference.textGap) <= 1,
+      'Body-to-date spacing must match the completed message for ' + id + ': ' + JSON.stringify({reference, result}));
+  };
+  for (const [id, status, controls] of expected) {
+    const result = await measure(id);
+    compareDate(id, result);
+    assert.equal(result.status, status);
+    if (status) assert.ok(Math.abs(result.statusOffset) <= 2, 'Status text should align with its date: ' + JSON.stringify(result));
+    assert.deepEqual(result.actions.map(item => item.name), controls);
+    assert.ok(result.actions.every(item => item.reachable && item.height >= 24), 'Phone message actions must remain tappable: ' + JSON.stringify(result));
+  }
+  const short = '[data-id="short-user"]';
+  await page.tap(short + ' .message-promote');
+  await page.waitForSelector(short + ' [role="alert"]:not([hidden])');
+  await page.waitForFunction(selector => !document.querySelector(selector).disabled, {}, short + ' .message-promote');
+  assert.ok(await page.$eval(short + ' [role="alert"]', error => error.getBoundingClientRect().height > parseFloat(getComputedStyle(error).lineHeight) * 1.5),
+    'Exercise a status error that wraps across multiple lines');
+  compareDate('wrapped action error', await measure('short'));
+  await page.tap('[data-id="active-user"] .message-cancel');
+  await page.waitForFunction(() => document.querySelector('[data-id="active-user"] .message-state-label').textContent === '已取消');
+  compareDate('cancelled', await measure('active'));
+}
+
 async function assertPhoneRailHidden(page) {
   const visible = await page.$$eval('#navActivity, #activityPage, #chatActivityRail, #chatActivityToggle, #chatActivityPanel, #chatActivitySummary, #callQueue, #queueToggle, #queuePanel, #queueHeadlines, #queueCount, #chatRailSeparator',
     nodes => nodes.filter(node => node.checkVisibility()).map(node => node.id));
@@ -621,6 +674,7 @@ try {
   messages[26].audio = {id: 'legacy', state: 'completed'};
   const audioReads = [];
   const cancellable = Object.assign(messages.at(-2), {id: 'target-user', queued: true, cancellable: true});
+  let phoneMessageState;
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
   const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
   let usage = {contextPercent: 37, weeklyPercent: 18};
@@ -703,10 +757,17 @@ try {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
+    if (phoneMessageState && pathname === '/api/messages/promote') {
+      assert.equal(request.method(), 'POST');
+      assert.deepEqual(JSON.parse(request.postData()), {messageId: 'short'});
+      return request.respond({status: 409, contentType: 'application/json', body: JSON.stringify({error: '这条消息的队列状态已经发生变化，请稍后再尝试插队。'.repeat(3)})});
+    }
     if (pathname === '/api/messages/cancel') {
       assert.equal(request.method(), 'POST');
-      assert.deepEqual(JSON.parse(request.postData()), {messageId: 'target'});
-      Object.assign(cancellable, {queued: false, cancellable: false, cancelled: true});
+      assert.deepEqual(JSON.parse(request.postData()), {messageId: phoneMessageState ? 'active' : 'target'});
+      const message = phoneMessageState?.messages.find(item => item.id === 'active-user') ?? cancellable;
+      Object.assign(message, {queued: false, processing: false, cancellable: false, cancelled: true});
+      if (phoneMessageState) phoneMessageState.activeMessageId = null;
       return request.respond({contentType: 'application/json', body: JSON.stringify({ok: true})});
     }
     if (pathname === '/api/messages' && request.method() === 'POST') {
@@ -718,7 +779,7 @@ try {
       return request.respond({contentType: 'application/json', body: JSON.stringify({current, modelLabel: model.label, ...usage})});
     }
     if (pathname === '/api/settings' && request.method() === 'POST') current.fast = JSON.parse(request.postData()).fast;
-    const data = pathname === '/api/state' ? {messages, nextBefore: null, busy: false} :
+    const data = pathname === '/api/state' ? phoneMessageState ?? {messages, nextBefore: null, busy: false} :
       pathname === '/api/toolbar' ? {current, modelLabel: model.label, ...usage} :
       pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model]} : undefined;
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
@@ -1247,6 +1308,18 @@ try {
       await shell.click('#sendButton');
       await shell.waitForFunction(() => document.querySelector('#messageInput').value === '');
       assert.match(sentMessage, /从手机发送/);
+    }
+    if (width === 320 || width === 390) {
+      const pending = {queued: true, cancellable: true};
+      phoneMessageState = {nextBefore: null, busy: true, activeMessageId: 'active', suspendedMessageId: 'suspended',
+        messages: [['complete', {}], ['active', {processing: true, cancellable: true}], ['suspended', {waitingToResume: true, cancellable: true}],
+          ['queued', pending], ['priority', {...pending, priority: true}], ['short', pending]].map(([id, state], index) =>
+          ({id: id + '-user', sequence: index + 1, role: 'user', text: id === 'short' ? '好' : '核对手机消息日期和状态的显示位置。',
+            at: '2026-12-01T10:30:00Z', ...state}))};
+      await shell.goto(origin + '?message-status=' + width);
+      await shell.waitForSelector('[data-id="short-user"]');
+      await assertPhoneMessageMetadata(shell);
+      phoneMessageState = undefined;
     }
     assert.equal(activityRequests.length, phoneHistoryReads, 'Phone navigation and composer controls should not load activity history');
     assert.equal(queueReads, phoneQueueReads, 'Phone navigation and composer controls should not read the call queue');

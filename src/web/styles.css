@@ -1035,6 +1035,12 @@ input:focus, textarea:focus { outline: none; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
   .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .message[data-role="user"] .message-meta {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+  .message-meta-details, .message-state, .message-action { align-items: flex-start; }
+  .message-action { border-block-width: 0; }
   .phone-chat-header {
     --phone-logo-size: 1.75rem;
     display: grid;
@@ -1072,7 +1078,7 @@ input:focus, textarea:focus { outline: none; }
 }
 @media (max-width: 52rem) {
   :root { --inner-width: 49rem; --chat-padding: .65rem; }
-  .primary, .quiet { min-height: 2.75rem; }
+  .primary, .quiet:where(:not(.message-action)) { min-height: 2.75rem; }
   .entry input { min-height: 2.75rem; }
   .toolbar-icon { width: 2.4rem; min-height: 2.5rem; }
   .settings-dialog select { font-size: 1rem; }

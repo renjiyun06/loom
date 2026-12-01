@@ -87,23 +87,36 @@ registry compile: 'ensureWebSessionOverviewIndexOn: db
  db execute: ''CREATE INDEX IF NOT EXISTS loom_calls_by_client
   ON calls(CAST(json_extract(request_json,''''$.clientKey'''') AS TEXT))'''.
 registry compile: 'ensureWebOverviewOn: db
+ | migrate |
  db execute: ''CREATE TABLE IF NOT EXISTS loom_web_overview(
   seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL UNIQUE,
   state TEXT NOT NULL, summary TEXT)''.
  db execute: ''CREATE TABLE IF NOT EXISTS loom_web_recent(
   session_id TEXT NOT NULL,seq INTEGER NOT NULL,summary TEXT NOT NULL,PRIMARY KEY(session_id,seq)) WITHOUT ROWID''.
+ migrate := (db execute: ''SELECT name FROM pragma_table_info(''''loom_web_overview'''')'') includes: ''kind''.
+ migrate := migrate not.
+ migrate ifTrue: [
+  db execute: ''DROP TRIGGER IF EXISTS loom_web_recent_after_insert''.
+  db execute: ''ALTER TABLE loom_web_overview ADD COLUMN kind TEXT NOT NULL DEFAULT ''''status''''''.
+  db execute: ''ALTER TABLE loom_web_overview ADD COLUMN tool TEXT''.
+  db execute: ''ALTER TABLE loom_web_overview ADD COLUMN activity_seq INTEGER''.
+  db execute: ''ALTER TABLE loom_web_recent ADD COLUMN kind TEXT NOT NULL DEFAULT ''''status''''''.
+  db execute: ''ALTER TABLE loom_web_recent ADD COLUMN tool TEXT'' ].
+ db execute: ''CREATE TABLE IF NOT EXISTS loom_web_model_options(
+  id INTEGER PRIMARY KEY CHECK(id=1),defaults TEXT NOT NULL,labels TEXT NOT NULL)''.
  db execute: ''CREATE TRIGGER IF NOT EXISTS loom_web_recent_after_insert AFTER INSERT ON loom_web_overview
-  WHEN NEW.summary IS NOT NULL BEGIN
-   INSERT INTO loom_web_recent VALUES(NEW.session_id,NEW.seq,NEW.summary);
+  WHEN NEW.summary IS NOT NULL AND NEW.activity_seq IS NULL BEGIN
+   INSERT INTO loom_web_recent(session_id,seq,summary,kind,tool) VALUES(NEW.session_id,NEW.seq,NEW.summary,NEW.kind,NEW.tool);
    DELETE FROM loom_web_recent WHERE session_id=NEW.session_id AND seq<=(
     SELECT seq FROM loom_web_recent WHERE session_id=NEW.session_id ORDER BY seq DESC LIMIT 1 OFFSET 3);
   END''.
- db execute: ''INSERT OR IGNORE INTO loom_web_recent
-  SELECT session_id,seq,summary FROM loom_web_overview WHERE summary IS NOT NULL''.
+ db execute: ''INSERT OR IGNORE INTO loom_web_recent(session_id,seq,summary,kind,tool)
+  SELECT session_id,seq,summary,kind,tool FROM loom_web_overview WHERE summary IS NOT NULL AND activity_seq IS NULL''.
  db execute: ''DELETE FROM loom_web_overview
   WHERE session_id NOT IN (SELECT id FROM loom_sessions)''.
  db execute: ''DELETE FROM loom_web_recent WHERE session_id NOT IN (SELECT id FROM loom_sessions)''.
- self ensureWebActivityIndexOn: db'.
+ self ensureWebActivityIndexOn: db.
+ migrate ifTrue: [ self seedRecentWebActivitiesOn: db ]'.
 registry compile: 'activityOwnerClientKey
  ^ ''COALESCE(json_extract(c.request_json,''''$.clientKey''''),
   (SELECT e.client_key FROM events e WHERE e.event=''''explicit-new-conversation''''
@@ -122,34 +135,62 @@ registry compile: 'ensureWebActivityIndexOn: db
  db execute: ''INSERT OR IGNORE INTO loom_web_activity_owner SELECT '', self activityOwnerClientKey, '',a.seq'', source.
  db execute: ''CREATE TRIGGER loom_web_activity_owner_insert AFTER INSERT ON loom_activities BEGIN
   INSERT OR IGNORE INTO loom_web_activity_owner SELECT '', self activityOwnerClientKey, '',a.seq'', source,
-  '' WHERE a.seq=NEW.seq; END''.
- self seedRecentWebActivitiesOn: db'.
+  '' WHERE a.seq=NEW.seq; END'''.
 registry compile: 'seedRecentWebActivitiesOn: db
  "Give existing inactive cards a recent history too. The overview readers observe only the committed snapshot."
  (db execute: ''SELECT json_object(''''id'''',s.id,''''key'''',s.client_key,''''state'''',o.state,''''last'''',o.summary)
   FROM loom_sessions s JOIN loom_web_overview o ON o.session_id=s.id WHERE o.summary IS NOT NULL'') do: [ :line |
-  | session events summaries latest write |
+  | session events summaries latest lastKind lastTool write |
   session := STONJSON fromString: line. latest := session at: ''last''.
+  lastKind := self overviewStateKindFor: latest.
   events := db execute: ''SELECT json_object(''''type'''',json_extract(a.data,''''$.type''''),
    ''''phase'''',json_extract(a.data,''''$.phase''''),''''tool'''',json_extract(a.data,''''$.tool''''),
    ''''text'''',CASE WHEN json_extract(a.data,''''$.phase'''')=''''commentary'''' THEN substr(json_extract(a.data,''''$.text''''),1,160) ELSE '''''''' END)
    FROM loom_web_activity_owner o CROSS JOIN loom_activities a ON a.seq=o.seq
    WHERE o.client_key=? AND a.visible=1 ORDER BY o.seq DESC LIMIT 8'' values: {session at: ''key''}.
   summaries := OrderedCollection new.
-  events reverseDo: [ :event | (self webOverviewSummaryFor: (STONJSON fromString: event)) ifNotNil: [ :brief |
-   ((summaries isEmpty or: [ summaries last ~= brief ]) and: [ brief ~= latest ]) ifTrue: [ summaries add: brief ] ] ].
-  write := [ :brief | self writeWebOverview: (session at: ''id'') state: (session at: ''state'') summary: brief on: db ].
+  events reverseDo: [ :event | | row |
+   row := STONJSON fromString: event.
+   (self webOverviewSummaryFor: row) ifNotNil: [ :brief | | entry |
+    entry := {brief. self webActivityKindFor: row. self webToolFor: row}.
+    brief = latest ifTrue: [ lastKind := entry second. lastTool := entry third ]
+     ifFalse: [ (summaries isEmpty or: [ summaries last ~= entry ]) ifTrue: [ summaries add: entry ] ] ] ].
+  write := [ :entry | self writeWebOverview: (session at: ''id'') state: (session at: ''state'')
+   summary: entry first kind: entry second tool: entry third on: db ].
   (summaries last: (2 min: summaries size)) do: write.
-  write value: latest ]'.
+  write value: {latest. lastKind. lastTool} ]'.
 registry compile: 'prepareWebOverviewForRunning: requests
  self database: [ :db | db transaction: [
   self ensureWebOverviewOn: db.
   self seedWebOverviewOn: db running: requests ] ]'.
 registry compile: 'writeWebOverview: id state: state summary: summary on: db
- db execute: ''INSERT OR REPLACE INTO loom_web_overview(session_id,state,summary)
-  SELECT ?,?,? WHERE NOT EXISTS (
-   SELECT 1 FROM loom_web_overview WHERE session_id=? AND state=? AND summary IS ?)''
-  values: { id. state. summary. id. state. summary }'.
+ self writeWebOverview: id state: state summary: summary kind: (self overviewStateKindFor: summary) tool: nil on: db'.
+registry compile: 'overviewStateKindFor: summary
+ (#(''处理完成'' ''已交回结果'') includes: summary) ifTrue: [ ^ ''response'' ].
+ (#(''处理未完成'' ''处理已中断'' ''等待恢复'') includes: summary) ifTrue: [ ^ ''error'' ].
+ ^ ''status'''.
+registry compile: 'writeWebOverview: id state: state summary: summary kind: kind tool: tool on: db
+ db execute: ''INSERT OR REPLACE INTO loom_web_overview(session_id,state,summary,kind,tool)
+  SELECT ?,?,?,?,? WHERE NOT EXISTS (
+   SELECT 1 FROM loom_web_overview WHERE session_id=? AND state=? AND summary IS ? AND kind=? AND tool IS ?)''
+  values: {id. state. summary. kind. tool. id. state. summary. kind. tool}'.
+registry compile: 'touchWebModelsWhere: predicate values: values on: db
+ "Publish a new SSE cursor, keeping the most recent real activity unchanged."
+ db execute: ''INSERT OR REPLACE INTO loom_web_overview(session_id,state,summary,kind,tool,activity_seq)
+  SELECT session_id,state,summary,kind,tool,COALESCE(activity_seq,seq) FROM loom_web_overview WHERE '', predicate
+  values: values'.
+registry compile: 'saveWebModelOptions: options
+ | labels defaults |
+ labels := Dictionary new.
+ (options at: ''models'') do: [ :model | labels at: (model at: ''id'') put: (model at: ''label'') ].
+ defaults := options at: ''current''.
+ self database: [ :db | db transaction: [ | previous |
+  previous := self record: ''SELECT json_object(''''defaults'''',json(defaults),''''labels'''',json(labels))
+   FROM loom_web_model_options WHERE id=1'' values: #() on: db.
+  (previous isNil or: [ (previous at: ''defaults'') ~= defaults or: [ (previous at: ''labels'') ~= labels ] ]) ifTrue: [
+   db execute: ''INSERT OR REPLACE INTO loom_web_model_options VALUES(1,?,?)'' values:
+    {STONJSON toString: defaults. STONJSON toString: labels}.
+   self touchWebModelsWhere: ''1'' values: #() on: db ] ] ]'.
 registry compile: 'webOverviewLatestCallFor: key
  ^ ''SELECT recent.rowid FROM calls recent
   WHERE CAST(json_extract(recent.request_json,''''$.clientKey'''') AS TEXT)='', key,
@@ -224,10 +265,12 @@ registry compile: 'beginWebOverview: request on: db
    at: ''at'' put: self now; yourself.
   description at: ''selector'' ifPresent: [ :name | row at: ''selector'' put: name ].
   self putActivity: row call: (request at: ''id'') item: ''web-call-request'' on: db ].
- self updateRunningWebOverview: (request at: ''id'') summary: summary on: db'.
+ self updateRunningWebOverview: (request at: ''id'') summary: summary kind: ''request'' tool: nil on: db'.
 registry compile: 'updateRunningWebOverview: call summary: summary on: db
+ self updateRunningWebOverview: call summary: summary kind: ''status'' tool: nil on: db'.
+registry compile: 'updateRunningWebOverview: call summary: summary kind: kind tool: tool on: db
  (self webOverviewSessionForCall: call state: ''started'' on: db) ifNotNil: [ :session |
-  self writeWebOverview: (session at: ''id'') state: ''running'' summary: summary on: db ]'.
+  self writeWebOverview: (session at: ''id'') state: ''running'' summary: summary kind: kind tool: tool on: db ]'.
 registry compile: 'completeWebOverview: id result: result on: db
  (self webOverviewSessionForCall: id state: ''completed'' on: db) ifNotNil: [ :session |
   self writeWebOverview: (session at: ''id'')
@@ -249,8 +292,24 @@ registry compile: 'webOverviewSummaryFor: row
   [ ''contextCompaction'' ] -> [ ''正在整理上下文'' ] }
   otherwise: [ nil ].
  ^ summary ifNotNil: [ summary trimRight truncateTo: 160 ]'.
+registry compile: 'webToolFor: row
+ | name |
+ name := row at: ''tool'' ifAbsent: [ nil ].
+ ^ (name isString and: [ name isNotEmpty ]) ifTrue: [ name truncateTo: 160 ]'.
+registry compile: 'webActivityKindFor: row
+ | type phase |
+ type := row at: ''type''. phase := row at: ''phase'' ifAbsent: [ nil ].
+ ^ type caseOf: {
+  [ ''agentMessage'' ] -> [ phase = ''final_answer'' ifTrue: [ ''response'' ] ifFalse: [ ''message'' ] ].
+  [ ''reasoning'' ] -> [ ''thinking'' ]. [ ''plan'' ] -> [ ''plan'' ].
+  [ ''dynamicToolCall'' ] -> [ ''tool'' ]. [ ''mcpToolCall'' ] -> [ ''tool'' ].
+  [ ''fileChange'' ] -> [ ''file'' ]. [ ''webSearch'' ] -> [ ''search'' ]. [ ''commandExecution'' ] -> [ ''command'' ].
+  [ ''loomActivity'' ] -> [ (#(''callRequest'' ''subrequest'') includes: phase) ifTrue: [ ''request'' ]
+   ifFalse: [ phase = ''answered'' ifTrue: [ ''response'' ] ifFalse: [ ''status'' ] ] ] }
+  otherwise: [ ''status'' ]'.
 registry compile: 'updateWebOverviewFor: row call: call on: db
- (self webOverviewSummaryFor: row) ifNotNil: [ :brief | self updateRunningWebOverview: call summary: brief on: db ]'.
+ (self webOverviewSummaryFor: row) ifNotNil: [ :brief | self updateRunningWebOverview: call summary: brief
+  kind: (self webActivityKindFor: row) tool: (self webToolFor: row) on: db ]'.
 registry compile: 'upgradeActivityTracking
  self database: [ :db |
   db transaction: [ self upgrade: db create: false ].
@@ -381,6 +440,7 @@ registry compile: 'saveThreadSettings: value forClient: key thread: thread
   db execute: ''INSERT INTO thread_settings(thread_id,settings_json) VALUES (?,?)
    ON CONFLICT(thread_id) DO UPDATE SET settings_json=excluded.settings_json''
    values: { thread. STONJSON toString: value }.
+  self touchWebModelsWhere: ''session_id=(SELECT id FROM loom_sessions WHERE client_key=?)'' values: {key} on: db.
   value ] ]'.
 registry compile: 'sessions
  ^ self database: [ :db |

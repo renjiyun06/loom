@@ -451,10 +451,23 @@ async function run() {
     assert.equal(described.description, description);
     const listed = await gt('LoomSessions list', 'list-session-descriptions');
     assert.equal(listed.find(session => session.id === scopedSession).description, description);
+    const settingsOverview = () => {
+      const db = new DatabaseSync(path.join(fixture, 'state', 'sessions', 'sessions.sqlite'), {readOnly: true});
+      try {
+        return {
+          revision: db.prepare('SELECT seq FROM loom_web_overview WHERE session_id=?').get(scopedSession).seq,
+          recent: db.prepare('SELECT seq,summary FROM loom_web_recent WHERE session_id=? ORDER BY seq').all(scopedSession),
+        };
+      } finally { db.close(); }
+    };
+    const beforeSettings = settingsOverview();
     const values = JSON.stringify({...override, threadId: scopedThread});
     const configure = await submitModel(`(LoomSessions session: '${scopedSession}') configure: (STONJSON fromString: '${values}')`,
       'settings-thread-override');
     assert.deepEqual(await configure(), {ok: true, value: ''});
+    const afterSettings = settingsOverview();
+    assert.ok(afterSettings.revision > beforeSettings.revision, 'A changed thread preference should reach open cards');
+    assert.deepEqual(afterSettings.recent, beforeSettings.recent, 'Changing a preference should not create a fictional activity');
     assert.equal(await turnSettings(scopedSession, 'settings-overridden-turn', override), scopedThread);
     assert.notEqual(await turnSettings('settings-independent-fixture', 'settings-independent-thread', defaults), scopedThread);
     const rotated = await gt(`LoomSessions rotate: '${scopedSession}'`, 'settings-rotate-thread');
@@ -1106,6 +1119,11 @@ async function run() {
     const callsBeforePriority = await mainObjectCalls();
     const activeId = await gt("LoomConversation submit: 'priority parent fixture'", 'start-priority-parent');
     await until('parent ready to be steered', () => fs.existsSync(path.join(fixture, 'workspace', 'fixture-priority-parent-ready')));
+    const activityPage = await gt("LMWebConversation activityPageFor: 'main' before: nil", 'read-actual-chat-call');
+    const requestBubble = activityPage.items.find(item => item.role === 'request' && item.text === 'priority parent fixture');
+    assert.ok(requestBubble, 'An incoming chat call should show the published user text');
+    const requestContent = await gt(`LMWebConversation activityDetailFor: 'main' sequence: ${requestBubble.seq}`, 'read-actual-chat-detail');
+    assert.match(requestContent.text, /priority parent fixture/);
     const queuedId = await gt("LoomConversation submit: 'ordinary queued message'", 'queue-ordinary-chat-message');
     const callQueue = () => webCallQueue('read-main-call-queue');
     const before = await callQueue();

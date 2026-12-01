@@ -4,10 +4,16 @@ import {DatabaseSync} from 'node:sqlite';
 
 const batchSize = 128;
 
-function sessionView(row) {
-  return {id: row.id, state: row.state,
-    recent: JSON.parse(row.recent),
-    activity: row.summary === null ? null : {seq: row.seq, text: row.summary}};
+function sessionView(row, options) {
+  const settings = row.settings ? JSON.parse(row.settings) : options.defaults;
+  const model = settings?.model ?? null;
+  const recent = JSON.parse(row.recent).map(entry => {
+    if (!entry.tool) delete entry.tool;
+    return entry;
+  });
+  return {id: row.id, state: row.state, recent,
+    model, modelLabel: options.labels[model] || model, effort: settings?.effort ?? null, fast: settings?.fast ?? null,
+    activity: recent.at(-1) ?? null};
 }
 
 function frame(event, seq, value) {
@@ -20,6 +26,7 @@ export function createOverviewStream(database, {fallbackMs = 2000, heartbeatMs =
   let db;
   let snapshot;
   let changes;
+  let modelOptions;
   let cursor = 0;
   let watcher;
   let queuedRead;
@@ -28,23 +35,30 @@ export function createOverviewStream(database, {fallbackMs = 2000, heartbeatMs =
 
   function closeDatabase() {
     db?.close();
-    db = snapshot = changes = undefined;
+    db = snapshot = changes = modelOptions = undefined;
   }
 
   function openDatabase() {
     if (db) return;
     db = new DatabaseSync(database, {readOnly: true});
     try {
-      const select = `SELECT o.seq, o.session_id AS id, o.state, o.summary,
-        (SELECT json_group_array(json_object('seq',seq,'text',summary)) FROM
-          (SELECT seq,summary FROM loom_web_recent WHERE session_id=o.session_id ORDER BY seq)) AS recent
-        FROM loom_web_overview o`;
-      snapshot = db.prepare(select + ' ORDER BY seq');
-      changes = db.prepare(select + ' WHERE seq > ? ORDER BY seq LIMIT ?');
+      const select = `SELECT o.seq, o.session_id AS id, o.state, t.settings_json AS settings,
+        (SELECT json_group_array(json_object('seq',seq,'text',summary,'kind',kind,'tool',tool)) FROM
+          (SELECT seq,summary,kind,tool FROM loom_web_recent WHERE session_id=o.session_id ORDER BY seq)) AS recent
+        FROM loom_web_overview o LEFT JOIN loom_sessions s ON s.id=o.session_id
+        LEFT JOIN bindings b ON b.client_key=s.client_key LEFT JOIN thread_settings t ON t.thread_id=b.thread_id`;
+      snapshot = db.prepare(select + ' ORDER BY o.seq');
+      changes = db.prepare(select + ' WHERE o.seq > ? ORDER BY o.seq LIMIT ?');
+      modelOptions = db.prepare('SELECT defaults,labels FROM loom_web_model_options WHERE id=1');
     } catch (error) {
       closeDatabase();
       throw error;
     }
+  }
+
+  function options() {
+    const row = modelOptions.get();
+    return row ? {defaults: JSON.parse(row.defaults), labels: JSON.parse(row.labels)} : {defaults: null, labels: {}};
   }
 
   function stop() {
@@ -84,9 +98,11 @@ export function createOverviewStream(database, {fallbackMs = 2000, heartbeatMs =
   function refresh() {
     if (!clients.size) return;
     let rows;
+    let currentOptions;
     try {
       openDatabase();
       rows = changes.all(cursor, batchSize);
+      if (rows.length) currentOptions = options();
     } catch {
       closeDatabase();
       return;
@@ -94,7 +110,7 @@ export function createOverviewStream(database, {fallbackMs = 2000, heartbeatMs =
     for (const row of rows) {
       if (!clients.size) return;
       cursor = row.seq;
-      const text = frame('session', row.seq, sessionView(row));
+      const text = frame('session', row.seq, sessionView(row, currentOptions));
       for (const client of clients) {
         if (row.seq > client.cursor && write(client, text)) client.cursor = row.seq;
       }
@@ -137,9 +153,11 @@ export function createOverviewStream(database, {fallbackMs = 2000, heartbeatMs =
 
   function subscribe(response, session, origin, authorized) {
     let rows;
+    let currentOptions;
     try {
       openDatabase();
       rows = snapshot.all();
+      currentOptions = options();
     } catch (error) {
       if (!clients.size) closeDatabase();
       throw error;
@@ -150,7 +168,7 @@ export function createOverviewStream(database, {fallbackMs = 2000, heartbeatMs =
     response.writeHead(200, {'Content-Type': 'text/event-stream; charset=utf-8', 'X-Accel-Buffering': 'no'});
     clients.add(client);
     response.once('close', () => remove(client));
-    if (!write(client, frame('snapshot', high, {sessions: rows.map(sessionView)}))) return;
+    if (!write(client, frame('snapshot', high, {sessions: rows.map(row => sessionView(row, currentOptions))}))) return;
     if (first) {
       cursor = high;
       start();

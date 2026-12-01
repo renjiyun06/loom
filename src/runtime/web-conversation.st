@@ -38,7 +38,33 @@ web class compile: 'activityPageFor: session before: cursor
    scope := registry activityScopeFor: session managedOnly: true.
    rows := registry activitySummariesWhere: sql, scope first, '' ORDER BY a.seq DESC'' values: sequences, scope second on: db.
    rows collect: [ :row | self publicActivity: row on: db registry: registry ] ] ].
+ self addChatRequestTextTo: items limit: 360.
  ^ Dictionary new at: ''items'' put: items asArray; at: ''nextBefore'' put: next; yourself'.
+web class compile: 'chatRequestIdExpression
+ ^ ''CASE WHEN s.id=''''main'''' AND a.item_id=''''web-call-request''''
+  AND json_extract(c.request_json,''''$.activityDescription.source'''')=''''主对话''''
+  AND json_extract(c.request_json,''''$.activityDescription.selector'''') IN
+   (''''replyTo:usingContext:'''',''''correctAndReplyTo:usingContext:publishCorrection:'''')
+  THEN json_extract(c.request_json,''''$.activityDescription.messageId'''') END'''.
+web class compile: 'addChatRequestTextTo: items limit: limit
+ "Take the public user text from the same source as the web conversation. Read the conversation store after releasing the registry."
+ | byId ids rows |
+ byId := Dictionary new.
+ items do: [ :item | (item removeKey: ''chatMessageId'' ifAbsent: [ nil ]) ifNotNil: [ :id |
+  (byId at: id ifAbsentPut: [ OrderedCollection new ]) add: item ] ].
+ byId ifEmpty: [ ^ self ].
+ ids := byId keys asArray.
+ rows := self store database: [ :db | db execute: ''SELECT json_object(''''id'''',id,''''audio'''',audio_id,
+  ''''caption'''',substr(json_extract(data,''''$.text''''),1,?)) FROM messages WHERE id IN ('',
+  ('','' join: (ids collect: [ :id | ''?'' ])), '')'' values: {limit}, ids ].
+ rows do: [ :line | | row id text |
+  row := STONJSON fromString: line. id := row at: ''id''. text := (row at: ''caption'') ifNil: [ '''' ].
+  (row at: ''audio'') ifNotNil: [
+   (self conversation speechCorrectionAt: id) ifNotNil: [ :receipt |
+    (receipt at: ''ok'' ifAbsent: [ false ]) ifTrue: [ | corrected |
+     corrected := receipt at: ''text''.
+     text := text isEmpty ifTrue: [ corrected ] ifFalse: [ text, String lf, corrected ] ] ] ].
+  text ifNotEmpty: [ (byId at: id) do: [ :item | item at: ''text'' put: (text truncateTo: limit) ] ] ]'.
 web class compile: 'activitySequencesFor: key before: cursor limit: limit on: db registry: registry
  | own related visibility ownerCursor originCursor args |
  visibility := self webActivityVisibility: registry.
@@ -68,7 +94,12 @@ web class compile: 'publicActivity: row on: db registry: registry
    role := ''response''. item at: ''title'' put: ''最终答复'' ].
  (phase = ''callRequest'' or: [ kind = ''plan'' or: [ kind = ''agentMessage'' and: [
   phase = ''commentary'' or: [ role = ''response'' ] ] ] ]) ifTrue: [ preview := row at: ''text'' ].
- ^ item at: ''role'' put: role; at: ''phase'' put: phase; at: ''callId'' put: ((row at: ''id'') copyUpTo: $/);
+ (registry webToolFor: row) ifNotNil: [ :tool | item at: ''tool'' put: tool ].
+ (phase = ''callRequest'' and: [ (row at: ''sessionId'') = ''main'' ]) ifTrue: [
+  item at: ''chatMessageId'' put: (registry one: ''SELECT '', self chatRequestIdExpression, registry activitySource,
+   '' WHERE a.seq=?'' values: {row at: ''seq''} on: db) ].
+ ^ item at: ''role'' put: role; at: ''kind'' put: (registry webActivityKindFor: row);
+  at: ''phase'' put: phase; at: ''callId'' put: ((row at: ''id'') copyUpTo: $/);
   at: ''text'' put: preview; yourself'.
 web class compile: 'publicActivity: row
  | item kind title status note tool |
@@ -102,6 +133,7 @@ web class compile: 'activityDetailFor: session sequence: sequence
   ''''type'''',json_extract(a.data,''''$.type''''),
   ''''phase'''',json_extract(a.data,''''$.phase''''),
   ''''owner'''',s.id,''''origin'''','', registry activityOriginSession, '',
+  ''''chatMessageId'''','', self chatRequestIdExpression, '',
   ''''text'''', CASE WHEN json_extract(a.data,''''$.type'''')=''''plan'''' OR
    (json_extract(a.data,''''$.type'''')=''''agentMessage'''' AND json_extract(a.data,''''$.phase'''')=''''commentary'''') OR
    (json_extract(a.data,''''$.type'''')=''''agentMessage'''' AND json_extract(a.data,''''$.phase'''')=''''final_answer''''
@@ -126,6 +158,7 @@ web class compile: 'activityDetailFor: session sequence: sequence
   )'', registry activitySource, '' WHERE a.seq=? AND '', (self webActivityVisibility: registry), scope first
   values: {sequence}, scope second on: db ].
  entry ifNil: [ ^ nil ].
+ self addChatRequestTextTo: {entry} limit: 8000.
  ^ Dictionary new at: ''seq'' put: sequence; at: ''text'' put: (self publicActivityDetail: entry); yourself'.
 web class compile: 'publicActivityDetail: entry
  | lines status phase origin owner |

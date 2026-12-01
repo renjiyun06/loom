@@ -140,15 +140,9 @@
           </div>
         </div>
       </main>
-      <main class="activity-page" id="activityPage" aria-labelledby="activityHeading" hidden>
-        <header class="activity-heading">
-          <div class="activity-title">
-            <h1 id="activityHeading">会话活动</h1>
-            <span id="activitySessionCount" aria-label="会话数量"></span>
-          </div>
-          <span id="activityConnection" class="activity-connection" role="status"></span>
-        </header>
+      <main class="activity-page" id="activityPage" aria-label="会话活动" hidden>
         <div class="activity-workspace" tabindex="-1" aria-label="会话卡片">
+          <p id="activityConnection" class="activity-message" role="status" hidden></p>
           <p id="activityListNotice" class="activity-message" role="status" hidden></p>
           <div id="activitySessions" class="activity-sessions"></div>
         </div>

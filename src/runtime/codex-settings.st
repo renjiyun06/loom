@@ -7,7 +7,10 @@ settings compile: 'initializeAt: configuration
 settings compile: 'registry: sessionRegistry
  registry := sessionRegistry'.
 settings compile: 'models: models
- catalog := models'.
+ catalog := models.
+ self publishWebModelOptions'.
+settings compile: 'publishWebModelOptions
+ registry ifNotNil: [ registry saveWebModelOptions: self options ]'.
 settings compile: 'current
  ^ STONJSON fromString: file contents'.
 settings compile: 'currentForThread: thread
@@ -33,6 +36,7 @@ models := (catalog reject: [ :model | model at: ''hidden'' ifAbsent: [ false ] ]
 ^ Dictionary new at: ''models'' put: models; at: ''current'' put: current; yourself'.
 settings compile: 'save: value
  LMPlatformTools writeJSON: (self validated: value against: self current) to: file.
+ self publishWebModelOptions.
  ^ self options'.
 settings compile: 'save: value forClient: key thread: thread
  | selected |

@@ -5,6 +5,7 @@
   --ink: #292929;
   --muted: #595959;
   --line: #ddd;
+  --focus-line: #888;
   --accent: #333;
   --active: #f6f6f6;
   --subtle: #fafafa;
@@ -27,7 +28,7 @@
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
 }
 @media (forced-colors: active) {
-  :root { scrollbar-color: auto; }
+  :root { scrollbar-color: auto; --focus-line: Highlight; }
   * { scrollbar-width: auto; }
 }
 [hidden] { display: none !important; }
@@ -48,11 +49,11 @@ button:disabled { cursor: default; }
 a { color: var(--accent); text-underline-offset: .15em; }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: 1px solid var(--focus-line);
+  outline-offset: -1px;
 }
 
-input:focus, textarea:focus { outline: none; }
+.composer textarea:focus { outline: none; }
 
 .primary, .quiet {
   display: inline-flex;
@@ -122,7 +123,7 @@ input:focus, textarea:focus { outline: none; }
   background: var(--background);
   font-size: max(16px, 1rem);
 }
-.entry input:focus { border-color: #888; }
+.entry input:focus, .settings-select select:focus { outline: none; border-color: var(--focus-line); }
 .password-field { position: relative; }
 .password-field input { padding-inline-end: 3.75rem; }
 .password-field input::-ms-reveal { display: none; }
@@ -138,7 +139,6 @@ input:focus, textarea:focus { outline: none; }
   background: transparent;
   color: var(--muted);
 }
-.password-toggle:focus-visible { outline-offset: -3px; }
 .password-toggle svg {
   width: 1.125rem;
   height: 1.125rem;
@@ -238,7 +238,6 @@ input:focus, textarea:focus { outline: none; }
   color: var(--ink);
   text-align: start;
 }
-.chat-activity-toggle:focus-visible { outline-offset: -3px; }
 .chat-activity-toggle[aria-expanded="true"] .queue-chevron { transform: rotate(180deg); }
 .rail-panel-title {
   display: none;
@@ -355,14 +354,6 @@ input:focus, textarea:focus { outline: none; }
   touch-action: none;
   user-select: none;
 }
-.queue-resize-edge:focus-visible::before {
-  content: "";
-  position: absolute;
-  inset-inline: 0;
-  top: var(--edge-above);
-  border-block-start: 1px solid var(--muted);
-}
-.queue-resize-edge:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse) {
   .queue-resize-edge { --edge-below: .75rem; }
 }
@@ -454,7 +445,6 @@ input:focus, textarea:focus { outline: none; }
   white-space: nowrap;
 }
 .activity-card-toggle[aria-expanded="true"] { border-end-start-radius: 0; border-end-end-radius: 0; }
-.activity-card-toggle:focus-visible { outline-offset: -3px; }
 .session-state {
   display: inline-flex;
   flex: none;
@@ -650,7 +640,6 @@ input:focus, textarea:focus { outline: none; }
 }
 .settings-dialog input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
 .settings-dialog input[type="checkbox"]:checked::after { justify-self: end; background: var(--surface); }
-.settings-dialog input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); }
 @media (forced-colors: active) {
   .settings-dialog input[type="checkbox"] { appearance: auto; width: 1.375rem; }
   .settings-dialog input[type="checkbox"]::after { content: none; }
@@ -834,7 +823,6 @@ input:focus, textarea:focus { outline: none; }
 @media (forced-colors: active) {
   .message-voice-player input[type="range"] { --accent: Highlight; --line: GrayText; forced-color-adjust: none; }
 }
-.message-voice-player input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .voice-options {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -934,7 +922,6 @@ input:focus, textarea:focus { outline: none; }
   color: inherit;
   text-align: start;
 }
-.queue-toggle:focus-visible { outline-offset: -3px; }
 .queue-headlines { display: flex; flex: 1; gap: .65rem; min-width: 0; }
 .queue-field { display: flex; flex: 1; align-items: baseline; gap: .35rem; min-width: 0; }
 .queue-caption, .queue-count { flex: none; }
@@ -997,7 +984,7 @@ input:focus, textarea:focus { outline: none; }
   border-radius: .45rem;
   background: var(--surface);
 }
-.composer:has(textarea:focus) { border-color: #888; }
+.composer:has(textarea:focus) { border-color: var(--focus-line); }
 .composer textarea {
   display: block;
   width: 100%;
@@ -1141,7 +1128,6 @@ input:focus, textarea:focus { outline: none; }
 }
 #recordButton, .recording .composer-icon { color: #737373; }
 .recording .composer-icon { width: 32px; min-height: 42px; border-radius: 4px; }
-.recording .composer-icon:focus-visible { outline: 1px solid #8c8c8c; outline-offset: -1px; }
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }
 .recording-wave span {
   width: 2px;
@@ -1202,7 +1188,6 @@ input:focus, textarea:focus { outline: none; }
     background: var(--scrollbar-thumb);
   }
   .phone-activity-drawer[data-dragging="true"] .phone-activity-toggle { cursor: grabbing; }
-  .phone-activity-toggle:focus-visible { outline-offset: -2px; }
   .phone-activity-drawer:has(> .phone-activity-content > .chat-activity-panel:not([hidden])) > .phone-activity-toggle {
     position: absolute;
     z-index: 1;

@@ -1014,6 +1014,16 @@ try {
   await shell.click(slider);
   await waitForPausedMidpoint();
   assert.ok(audioReads.includes('/api/audio/playable'));
+  await shell.focus('#messageInput');
+  const inputFocusColor = await shell.$eval('#composer', node => getComputedStyle(node).borderColor);
+  async function assertFieldFocus(selector) {
+    await shell.focus(selector);
+    const paint = await shell.$eval(selector, field => {
+      const style = getComputedStyle(field);
+      return [document.activeElement === field, style.borderColor, style.borderWidth, style.outlineStyle];
+    });
+    assert.deepEqual(paint, [true, inputFocusColor, '1px', 'none'], selector);
+  }
   await shell.click(playable + ' .voice-options-toggle');
   await shell.waitForSelector(playable + ' .voice-speed', {visible: true});
   const speedBorder = await shell.$eval(playable + ' .voice-speed', select => {
@@ -1025,6 +1035,7 @@ try {
   assert.equal(speedBorder.width, '1px');
   assert.equal(speedBorder.style, 'solid');
   assert.equal(speedBorder.color, speedBorder.panelColor);
+  await assertFieldFocus(playable + ' .voice-speed');
   assert.ok(speedBorder.corners.every(radius => parseFloat(radius) > 0), 'The playback speed select should have four rounded corners');
   const textDecoration = selector => shell.$eval(playable + ' ' + selector, node => getComputedStyle(node).textDecorationLine);
   assert.equal(await textDecoration('.voice-mute[aria-pressed="false"]'), 'none');
@@ -1144,6 +1155,8 @@ try {
   await shell.click('#closeSettings');
   await openSettings();
   assert.ok(await shell.$eval('#settingsFast', input => input.checked));
+  await assertFieldFocus('#settingsModel');
+  await assertFieldFocus('#settingsEffort');
   assert.equal(await shell.$eval('#settingsModel', n => n.value), current.model);
   await shell.click('#settingsFast');
   await shell.click('#saveSettings');
@@ -1575,8 +1588,11 @@ try {
   await shell.keyboard.down('Shift');
   await shell.keyboard.press('Tab');
   await shell.keyboard.up('Shift');
-  assert.ok(await reloadedDivider.evaluate(node => node.matches(':focus-visible') && getComputedStyle(node).outlineStyle !== 'none'),
-    'Tab navigation should visibly focus the divider');
+  const dividerFocus = await reloadedDivider.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [node.matches(':focus-visible'), style.outlineWidth, style.outlineStyle, style.outlineColor];
+  });
+  assert.deepEqual(dividerFocus, [true, '1px', 'solid', inputFocusColor], 'Keyboard focus should match the input border');
   await shell.keyboard.press('ArrowUp');
   assert.equal(await splitValue(), dragged);
   await reloadedDivider.dispose();

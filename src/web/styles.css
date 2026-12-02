@@ -1272,14 +1272,18 @@ a { color: var(--accent); text-underline-offset: .15em; }
     padding-inline: .25rem;
     background: var(--surface);
   }
-  .phone-activity-sessions strong {
+  .phone-activity-names { display: flex; flex: 1; min-width: 0; overflow: clip; contain: layout paint; }
+  .phone-activity-name-slot { display: flex; flex: 1; min-width: 0; justify-content: center; overflow: hidden; }
+  .phone-activity-name-slot + .phone-activity-name-slot { flex: none; width: 0; }
+  .phone-activity-name-slot strong {
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: .8125rem;
     font-weight: 600;
   }
-  .phone-activity-sessions .quiet { width: 2.75rem; min-height: 2.125rem; }
+  .phone-activity-sessions .quiet { flex: none; width: 2.75rem; min-height: 2.125rem; }
   .phone-activity-sessions svg {
     width: .95rem; height: .95rem; fill: none; stroke: currentColor;
     stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;

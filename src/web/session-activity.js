@@ -1111,7 +1111,7 @@ globalThis.LoomSessionActivity = (() => {
       collapse() {
         endDrag();
         settle(false);
-      if (drawer.hidden || !content.contains(panel)) present(false);
+        if (drawer.hidden || !content.contains(panel)) present(false);
       },
     };
   }
@@ -1119,6 +1119,7 @@ globalThis.LoomSessionActivity = (() => {
   function createPhoneSessionPager({content, mainPanel, api, renderReply, onUnauthorized}) {
     const name = content.querySelector("#phoneActivitySessionName");
     if (!name) return;
+    const [currentName, incomingName] = content.querySelectorAll(".phone-activity-name-slot");
     const previous = content.querySelector("#phoneActivityPrevious");
     const next = content.querySelector("#phoneActivityNext");
     const listNotice = content.querySelector("#phoneActivitySessionsNotice");
@@ -1126,11 +1127,17 @@ globalThis.LoomSessionActivity = (() => {
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     const panels = new Map([["main", {body: mainPanel}]]);
     let ids = ["main"], selected = "main", open = false, visible = false;
-    let listRequest, timer, preview, motion, dragOrigin, lastDrag = 0, offset = 0;
+    let listRequest, timer, preview, motion, nameMotion, dragOrigin, lastDrag = 0, offset = 0;
+
+    function label(slot, id) {
+      slot.dataset.session = id;
+      text(slot.firstElementChild, id);
+    }
 
     function paint() {
       const index = ids.indexOf(selected);
       text(name, selected);
+      label(currentName, selected);
       previous.disabled = index <= 0;
       next.disabled = index < 0 || index >= ids.length - 1;
     }
@@ -1163,9 +1170,17 @@ globalThis.LoomSessionActivity = (() => {
       body.inert = false;
       body.style.removeProperty("left");
     }
+    function clearPreview() {
+      preview = undefined;
+      incomingName.hidden = true;
+      delete incomingName.dataset.session;
+    }
     function stage(direction) {
       const id = ids[ids.indexOf(selected) + direction];
-      if (preview && preview.id !== id) {hidePanel(preview.id); preview = undefined;}
+      if (preview && preview.id !== id) {
+        hidePanel(preview.id);
+        clearPreview();
+      }
       if (!id || preview) return;
       const {body, history} = panelFor(id);
       body.style.left = direction * 100 + "%";
@@ -1173,18 +1188,25 @@ globalThis.LoomSessionActivity = (() => {
       body.hidden = false;
       history?.show();
       preview = {id, direction};
+      label(incomingName, id);
+      incomingName.style.order = String(direction);
+      incomingName.hidden = false;
     }
 
     const translate = fraction => "translateX(" + fraction * 100 + "%)";
+    const nameWidth = fraction => Math.abs(fraction) * 100 + "%";
     function position(fraction) {
       offset = fraction;
       track.style.transform = fraction ? translate(fraction) : "";
+      incomingName.style.width = nameWidth(fraction);
     }
     function stopMotion() {
       if (!motion) return;
       motion.onfinish = null;
       motion.cancel();
+      nameMotion.cancel();
       motion = undefined;
+      nameMotion = undefined;
     }
     function finish(commit) {
       stopMotion();
@@ -1197,7 +1219,7 @@ globalThis.LoomSessionActivity = (() => {
           body.style.removeProperty("left");
           body.inert = false;
         } else hidePanel(preview.id);
-        preview = undefined;
+        clearPreview();
       }
       position(0);
       paint();
@@ -1212,9 +1234,10 @@ globalThis.LoomSessionActivity = (() => {
         warmNeighbors();
         return;
       }
-      motion = track.animate([{transform: translate(offset)}, {transform: translate(end)}], {
-        duration: 120 + Math.round(140 * distance), easing: "cubic-bezier(.2,.7,.25,1)", fill: "both",
-      });
+      const timing = {duration: 120 + Math.round(140 * distance), easing: "cubic-bezier(.2,.7,.25,1)", fill: "both"};
+      motion = track.animate([{transform: translate(offset)}, {transform: translate(end)}], timing);
+      // Share the space between the arrows in the same proportion as the visible pages.
+      nameMotion = incomingName.animate([{width: nameWidth(offset)}, {width: nameWidth(end)}], timing);
       motion.onfinish = () => {finish(commit); warmNeighbors();};
     }
     function drag(dx) {

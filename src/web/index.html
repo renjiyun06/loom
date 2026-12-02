@@ -127,7 +127,11 @@
                   <button type="button" class="quiet" id="phoneActivityPrevious" aria-label="上一个会话" disabled>
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg>
                   </button>
-                  <strong id="phoneActivitySessionName" aria-live="polite">main</strong>
+                  <span class="sr-only" id="phoneActivitySessionName" aria-live="polite" aria-atomic="true">main</span>
+                  <span class="phone-activity-names" aria-hidden="true">
+                    <span class="phone-activity-name-slot" data-session="main"><strong>main</strong></span>
+                    <span class="phone-activity-name-slot" hidden><strong></strong></span>
+                  </span>
                   <button type="button" class="quiet" id="phoneActivityNext" aria-label="下一个会话" disabled>
                     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
                   </button>

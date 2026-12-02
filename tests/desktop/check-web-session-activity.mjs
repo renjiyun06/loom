@@ -1847,6 +1847,43 @@ async function run() {
     await shell.waitForFunction((sel, prior) => document.querySelector(sel).scrollTop > prior + 8, {}, viewport, start.top);
     assert.equal((await drawerPosition()).height, before.height, 'Swiping on the activity list should only scroll its contents');
   }
+  async function readPhoneSessionNames() {
+    return shell.$eval('.phone-activity-names', strip => {
+      const region = strip.getBoundingClientRect();
+      const arrows = ['phoneActivityPrevious', 'phoneActivityNext'].map(id => {
+        const box = document.getElementById(id).getBoundingClientRect();
+        return [box.left, box.top, box.right, box.bottom];
+      });
+      const names = [];
+      for (const title of strip.querySelectorAll('.phone-activity-name-slot[data-session] > strong')) {
+        if (!title.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+        const slot = title.parentElement.getBoundingClientRect(), box = title.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const ink = range.getBoundingClientRect();
+        const left = Math.max(region.left, slot.left, box.left), right = Math.min(region.right, slot.right, box.right);
+        if (Math.min(right, ink.right) <= Math.max(left, ink.left) || !ink.height) continue;
+        names.push({session: title.parentElement.dataset.session, text: title.textContent.trim(),
+          center: (ink.left + ink.right) / 2, full: ink.left >= left - 1 && ink.right <= right + 1 &&
+            ink.top >= region.top - 1 && ink.bottom <= region.bottom + 1});
+      }
+      return {left: region.left, width: region.width, arrows, names: names.sort((a, b) => a.center - b.center)};
+    });
+  }
+  function assertPhoneSessionNames(header, sessions, portions) {
+    assert.deepEqual(header.names.map(name => name.session), sessions);
+    const [previous, next] = header.arrows;
+    assert.ok(Math.abs(previous[2] - header.left) <= 1 && Math.abs(next[0] - header.left - header.width) <= 1,
+      'Session headings should use the full space between the two arrows');
+    let left = header.left;
+    for (const [i, name] of header.names.entries()) {
+      assert.equal(name.text, sessions[i]);
+      const width = portions[i] * header.width;
+      assert.ok(name.full && Math.abs(name.center - (left + width / 2)) <= 3,
+        'The whole name should be readable in the center of its share of the header: ' + JSON.stringify({name, left, width}));
+      left += width;
+    }
+  }
   async function dragSessionPages(from, to, direction, distances, release) {
     const start = await shell.$eval(from, (panel, direction) => {
       const box = panel.getBoundingClientRect();
@@ -1856,6 +1893,8 @@ async function run() {
     }, direction);
     const fromName = direction < 0 ? 'main' : 'cedar';
     const toName = direction < 0 ? 'cedar' : 'main';
+    const initialHeader = await readPhoneSessionNames();
+    assertPhoneSessionNames(initialHeader, [fromName], [1]);
     const moves = await shell.evaluateHandle(() => {
       const seen = {x: null};
       const receive = event => { seen.x = event.changedTouches[0].clientX; };
@@ -1883,7 +1922,16 @@ async function run() {
         Math.abs(geometry.between + direction * geometry.width) <= 3 && Math.abs(geometry.stagger) <= 2 &&
         geometry.outgoingVisible > 8 && geometry.incomingVisible > 8,
         'Both real activity pages must track the held finger: ' + JSON.stringify({fromName, toName, delta, geometry}));
-      await waitForSessionName(fromName);
+      const header = await readPhoneSessionNames();
+      for (const [i, arrow] of header.arrows.entries()) {
+        assert.ok(arrow.every((edge, j) => Math.abs(edge - initialHeader.arrows[i][j]) <= 1), 'Pager arrows must stay fixed throughout a drag');
+      }
+      if (distance >= .17) {
+        const incoming = geometry.incomingVisible / start.width;
+        if (direction < 0) assertPhoneSessionNames(header, [fromName, toName], [1 - incoming, incoming]);
+        else assertPhoneSessionNames(header, [toName, fromName], [incoming, 1 - incoming]);
+      }
+      await waitForSelectedSession(fromName);
     }
     await moves.evaluate(seen => seen.stop());
     await moves.dispose();
@@ -1901,7 +1949,7 @@ async function run() {
     if (release === 'rebound') await shell.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));
     await touch(release === 'cancel' ? 'touchCancel' : 'touchEnd');
     const commit = release === 'commit';
-    await waitForSessionName(commit ? toName : fromName);
+    await waitForSelectedSession(commit ? toName : fromName);
     await shell.waitForFunction((settled, other, start) => {
       const page = document.querySelector(settled), neighbor = document.querySelector(other);
       if (!page?.checkVisibility() || page.parentElement.getAnimations().some(a => a.playState === 'running') ||
@@ -1910,11 +1958,10 @@ async function run() {
       const b = neighbor.getBoundingClientRect();
       return b.right <= start.left + 1 || b.left >= start.left + start.width - 1;
     }, {}, commit ? to : from, commit ? from : to, start);
+    assertPhoneSessionNames(await readPhoneSessionNames(), [commit ? toName : fromName], [1]);
   }
-  const waitForSessionName = name => shell.waitForFunction(name => {
-    const title = document.getElementById('phoneActivitySessionName');
-    return title?.checkVisibility() && title.innerText.trim() === name;
-  }, {}, name);
+  const waitForSelectedSession = name => shell.waitForFunction(name =>
+    document.getElementById('phoneActivitySessionName')?.textContent.trim() === name, {}, name);
   async function assertPhoneHistory(width) {
     const panel = '#phoneActivityContent #chatActivityPanel';
     const newest = '#phoneActivitySummary .chat-activity-current .chat-summary-title';
@@ -1952,7 +1999,8 @@ async function run() {
     await dragPhoneDrawer(true);
     if (firstNeighbor) await firstNeighbor;
     await shell.waitForSelector(panel, {visible: true});
-    await waitForSessionName('main');
+    await waitForSelectedSession('main');
+    assertPhoneSessionNames(await readPhoneSessionNames(), ['main'], [1]);
     assert.ok(sessionListReads.length > namesBefore, 'Opening the drawer should retrieve the available sessions');
     assert.equal(await shell.$eval('::-p-aria(收起活动记录[role="button"])', node => node.id), 'phoneActivityToggle');
     assert.ok(await shell.$eval('#phoneActivityToggle', grip => {
@@ -1992,7 +2040,7 @@ async function run() {
     assert.equal(await shell.$eval('#queueToggle', node => node.checkVisibility()), false);
     await shell.waitForSelector(row(20));
     await scrollPhoneDrawer();
-    await waitForSessionName('main');
+    await waitForSelectedSession('main');
     if (width === 320) {
       expectedReads.push('/api/chat-activity?before=20');
       await shell.click(panel + ' .activity-more');
@@ -2024,22 +2072,23 @@ async function run() {
       const cedar = '#phoneActivityContent .phone-session-panel[data-session="cedar"]';
       const cedarViewport = cedar + ' .activity-transcript';
       await swipeCodeBlock(group + ' [data-phase="final_answer"] pre');
-      await waitForSessionName('main');
+      await waitForSelectedSession('main');
       await shell.$eval(transcript, pane => { pane.scrollTop = (pane.scrollHeight - pane.clientHeight) / 2; });
       assert.ok(scopedActivityReads.slice(scopedStart).every(read => read.session === 'cedar' && !read.incremental),
         'Only the adjacent session snapshot should be fetched before dragging');
-      await dragSessionPages(panel, cedar, -1, [.08, .11, .06], 'rebound');
+      await dragSessionPages(panel, cedar, -1, [.08, .22, .11, .06], 'rebound');
       await dragSessionPages(panel, cedar, -1, [.18, .43], 'cancel');
-      await dragSessionPages(panel, cedar, -1, [.18, .45, .30, .55], 'commit');
+      await dragSessionPages(panel, cedar, -1, [.18, .50, .30, .55], 'commit');
       await shell.waitForSelector(cedar + ' [data-seq="25"]', {visible: true});
       await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('cedar 工作 26'), {}, cedar);
       await scrollPhoneDrawer(cedarViewport);
-      await waitForSessionName('cedar');
+      await waitForSelectedSession('cedar');
       await dragSessionPages(cedar, panel, 1, [.17, .40, .27, .55], 'commit');
       await shell.waitForSelector(group + ' [data-phase="final_answer"] strong', {visible: true});
       assert.equal(await shell.$eval('#messageInput', input => input.value), '未发送的草稿');
       await shell.tap('#phoneActivityNext');
-      await waitForSessionName('cedar');
+      await waitForSelectedSession('cedar');
+      assertPhoneSessionNames(await readPhoneSessionNames(), ['cedar'], [1]);
       expectedLatest = '主会话最新进度';
       await push(item(87, {title: expectedLatest}));
       await shell.waitForFunction((sel, title) => document.querySelector(sel)?.textContent === title, {}, newest, expectedLatest);
@@ -2056,7 +2105,8 @@ async function run() {
     if (width === 390) await shell.focus('#messageInput');
     await shell.tap('#phoneActivityToggle');
     await waitForPhoneDrawer(true);
-    await waitForSessionName('main');
+    await waitForSelectedSession('main');
+    assertPhoneSessionNames(await readPhoneSessionNames(), ['main'], [1]);
     if (width === 390) assert.ok(await shell.$eval('#messageInput', input => input === document.activeElement),
       'Touching the activity grip while composing should keep the draft focused');
     await shell.waitForSelector(group + ' [data-phase="final_answer"] strong', {visible: true});

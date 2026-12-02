@@ -25,6 +25,7 @@ invocation compile: 'expectsTextAnswer
   (#(recover:after: continue:after:) includes: message selector) and: [
    (message arguments first isKindOf: LMInvocation) and: [ message arguments first message selector = #ask: ] ] ] ]'.
 invocation compile: 'caller ^ caller'.
+invocation compile: 'newRecoveryAttemptAfter: receipt ^ self class new'.
 invocation compile: 'subrequestId ^ subrequestId'.
 invocation compile: 'subrequestId: anId subrequestId := anId'.
 invocation compile: 'attempts ^ attempts ifNil: [ #() ] ifNotNil: [ attempts asArray ]'.
@@ -125,7 +126,7 @@ LMCodexClient compile: 'recover: originalInvocation after: failedAttempt
   继续处理原任务，通过 loomReturn 交回原业务调用所需的对象。"
  | retry request |
  request := Message selector: #recover:after: arguments: { originalInvocation. failedAttempt }.
- retry := LMInvocation new message: request caller: thisContext;
+ retry := (originalInvocation newRecoveryAttemptAfter: failedAttempt) message: request caller: thisContext;
   originalRequestId: originalInvocation originalRequestId; yourself.
  (failedAttempt at: ''replaceCodexSession'' ifAbsent: [ false ]) ifTrue: [
   retry replacesRequestId: (failedAttempt at: ''id'') ].

@@ -21,6 +21,8 @@ public static class FakeCodexAppServer {
             tool="runtime_eval",arguments=new {code=source}}});
     }
     static string InvocationCode(Dictionary<string,object> turn) {
+        if (File.Exists("session-request-fixture.st"))
+            return File.ReadAllText("session-request-fixture.st");
         var settings = Json.Serialize(new {threadId,model=turn["model"],effort=turn["effort"],serviceTier=turn["serviceTier"]});
         return @"loomMessage selector = #ask: ifTrue: [ | prompt |
           prompt := loomMessage arguments first.

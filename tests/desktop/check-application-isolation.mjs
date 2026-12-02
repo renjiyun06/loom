@@ -18,7 +18,8 @@ const sessionFile = path.join(ipc, 'runtime-status.json');
 const codexHome = path.join(fixture, 'app-server-home');
 const runtimeLinks = ['node', 'codex', 'gtoolkit', 'audio', 'media'];
 const genericQueueOnly = process.argv.includes('--generic-queue-only');
-const mockCodex = genericQueueOnly || process.argv.includes('--mock-codex');
+const sessionRequestsOnly = process.argv.includes('--session-requests-only');
+const mockCodex = genericQueueOnly || sessionRequestsOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -133,6 +134,122 @@ async function webCallQueue(label) {
   const queue = await gt('LMWebConversation callQueue', label);
   assert.deepEqual(Object.keys(queue).sort(), ['current', 'paused', 'waiting']);
   return queue;
+}
+
+async function verifySessionRequests(core) {
+  await waitForApplication('session-requests', 'ready');
+  const directory = path.join(fixture, 'workspace');
+  fs.copyFileSync(path.join(root, 'tests/desktop/session-request-fixture.st'), path.join(directory, 'session-request-fixture.st'));
+  const pause = (session, paused) => gt(`(LoomSessions session: #${session}) paused: ${paused}`, 'request-pause-' + session);
+  const queue = (session) => gt(`(LoomSessions session: #${session}) callQueueSnapshot`, 'request-queue-' + session);
+  const lookup = id => gt(`LoomSessionRequests at: '${id}'`, 'request-by-id');
+  await pause('cedar', true);
+  await pause('birch', true);
+  const fast = randomUUID();
+  const submitted = await submitModel(`(LoomSessions session: #atlas) fixtureSubmitSessionRequests: '${fast}'`, 'request-submitted');
+  const registration = await submitted();
+  assert.equal(registration.ok, true, JSON.stringify(registration));
+  const [first, second, originCallId] = registration.value;
+  const slow = first.id;
+  assert.equal(second.id, fast);
+  assert.notEqual(slow, fast);
+  assert.ok(originCallId);
+  assert.equal(first.originCallId, originCallId);
+  assert.equal(second.originCallId, originCallId);
+  assert.equal((await lookup(slow)).from, 'atlas');
+  const fastRequest = {items: ['second', 2, false, null]};
+  assert.deepEqual((await lookup(fast)).request, fastRequest);
+  for (const session of ['cedar', 'birch']) {
+    await until('ordinary request queued for ' + session, async () => {
+      const state = await queue(session);
+      return state.waiting.length === 1 && state.waiting[0].selector === 'handleSessionRequest:';
+    });
+  }
+  assert.equal(fs.existsSync(path.join(fixture, slow + '-work.json')), false);
+  await pause('atlas', true);
+  await pause('birch', false);
+  await until('later submission completes while first target and origin are paused', async () => {
+    const row = await lookup(fast);
+    return row.outcome === 'succeeded' && (await queue('atlas')).waiting.some(call => call.selector === 'receiveSessionResponse:');
+  });
+  const beforeRestart = await lookup(fast);
+  assert.deepEqual(beforeRestart.result, {answeredBy: 'birch', echo: fastRequest});
+  assert.equal((await lookup(slow)).outcome, null);
+  assert.equal(fs.existsSync(path.join(fixture, fast + '-delivery.json')), false);
+
+  // Two persisted calls have no surviving sender stack. One returned JSON null.
+  // The other started delivering its notification but never recorded an acknowledgment.
+  const savedReturn = randomUUID(), unknownDelivery = randomUUID();
+  await gt(`| store row |
+    store := LMSessionRequestStore default.
+    store submit: '${savedReturn}' from: 'atlas' to: 'cedar' request: 'saved null'.
+    row := store claimWork: '${savedReturn}'.
+    store recordCall: UUID new asString for: row.
+    store stageReturn: nil for: row.
+    store submit: '${unknownDelivery}' from: 'atlas' to: 'birch' request: 'uncertain notification'.
+    row := store claimWork: '${unknownDelivery}'.
+    store finish: row outcome: 'succeeded' result: 'already saved' error: nil.
+    row := store claimNotification: '${unknownDelivery}'.
+    store recordCall: UUID new asString for: row`, 'seed-orphaned-requests');
+
+  // Simulate power loss in this disposable supervisor's job. SQLite already
+  // holds a queued notification, but the latest image still has the target
+  // call on its stack because the paused origin has not started a turn.
+  const selected = new CheckpointStorage(fixture).verify();
+  const returnCheckpoint = read(path.join(fixture, 'target-return-checkpoint.json'));
+  assert.equal(returnCheckpoint, selected.pointer.id);
+  assert.equal(beforeRestart.state, 'notifying');
+  assert.equal(beforeRestart.notificationCallId, null);
+  assert.equal(child.pid, core.supervisorPid);
+  assert.ok(child.kill());
+  await until('isolated session-request supervisor terminated', () => child.exitCode !== null || child.signalCode !== null);
+  await start(core.pid);
+  assert.equal(path.resolve(read(sessionFile).image), selected.image);
+  await waitForApplication('session-requests', 'ready');
+  assert.equal(await gt('(LoomSessions session: #atlas) isPaused', 'return-session-still-paused'), true);
+  await until('uncertain notification retained without automatic replay',
+    async () => (await lookup(unknownDelivery)).state === 'notification_unknown');
+  assert.equal((await lookup(unknownDelivery)).result, 'already saved');
+  await pause('atlas', false);
+  await until('saved response delivered after restart', async () => (await lookup(fast)).state === 'delivered');
+  assert.equal((await lookup(fast)).workCallId, beforeRestart.workCallId);
+  await until('saved JSON null delivered without running the target again',
+    async () => (await lookup(savedReturn)).state === 'delivered');
+  const saved = read(path.join(fixture, savedReturn + '-delivery.json'));
+  assert.deepEqual([saved.id, saved.request, saved.outcome, saved.result], [savedReturn, 'saved null', 'succeeded', null]);
+  assert.equal(fs.existsSync(path.join(fixture, savedReturn + '-work.json')), false);
+  assert.equal(fs.existsSync(path.join(fixture, unknownDelivery + '-delivery.json')), false);
+  await pause('cedar', false);
+  await until('first request can finish after the second', async () => (await lookup(slow)).state === 'delivered');
+  for (const [id, target, request] of [[fast, 'birch', fastRequest], [slow, 'cedar', 'first']]) {
+    const work = read(path.join(fixture, id + '-work.json'));
+    const delivered = read(path.join(fixture, id + '-delivery.json'));
+    assert.deepEqual([work.id, work.from, work.to, work.request], [id, 'atlas', target, request]);
+    assert.deepEqual([delivered.id, delivered.from, delivered.to, delivered.request], [id, 'atlas', target, request]);
+    assert.equal(delivered.originCallId, originCallId);
+    assert.equal(delivered.outcome, 'succeeded');
+    assert.deepEqual(delivered.result, {answeredBy: target, echo: request});
+  }
+
+  const recoveryId = randomUUID();
+  const requestRecovery = await submitModel(`(LoomSessions session: #atlas) fixtureSubmitForRecovery: '${recoveryId}'`,
+    'request-needing-model-recovery');
+  const accepted = await requestRecovery();
+  assert.equal(accepted.ok, true, JSON.stringify(accepted));
+  assert.equal(accepted.value.id, recoveryId);
+  const recovered = await until('recovered typed response reaches sender', async () => {
+    const row = await lookup(recoveryId);
+    return row.state === 'delivered' && row;
+  }, 90000);
+  const [failedCall, recoveredCall] = read(path.join(fixture, 'recovered-target-calls.json'));
+  assert.equal(failedCall, read(path.join(fixture, 'failed-target-call.json')));
+  assert.notEqual(failedCall, recoveredCall);
+  assert.equal(recovered.workCallId, recoveredCall);
+  assert.equal(recovered.outcome, 'succeeded');
+  assert.deepEqual(recovered.result, {recovered: [true, 2, null]});
+  const notification = read(path.join(fixture, recoveryId + '-delivery.json'));
+  assert.equal(notification.originCallId, accepted.value.originCallId);
+  assert.deepEqual(notification.result, recovered.result);
 }
 
 async function verifyGenericCallQueue() {
@@ -427,9 +544,16 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!genericQueueOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!genericQueueOnly && !sessionRequestsOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (sessionRequestsOnly) {
+    await verifySessionRequests(core);
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-session-requests-fixture');
+    await stoppedAfter(false);
+    console.log('Asynchronous session requests, deduplication, independent queues and restart delivery passed.');
+    return;
+  }
   if (genericQueueOnly) {
     await waitForApplication('conversation', 'ready');
     await waitForApplication('web-conversation', 'ready');

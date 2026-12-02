@@ -127,6 +127,7 @@ applications class compile: 'install
  self attempt: ''desktop-tray-support'' during: [ self load: ''desktop-tray.st'' ].
  self attempt: ''projects'' during: [ self load: ''project-registry.st'' ].
  self attempt: ''session-conversations'' during: [ self load: ''session-conversations.st'' ].
+ self attempt: ''session-requests'' during: [ self initializeSessionRequests ].
  modelLoaded := self attempt: ''conversation-model'' during: [
   self load: ''joke.st''.
   self load: ''conversation-db.st''.
@@ -150,6 +151,10 @@ applications class compile: 'install
  self attempt: ''project-snapshot'' during: [ self load: ''project-snapshot.st'' ].
  self attempt: ''project-context'' during: [ self load: ''project-context.st'' ].
  ^ self statuses copy'.
+applications class compile: 'initializeSessionRequests
+ self load: ''session-request-store.st''.
+ self load: ''session-requests.st''.
+ ^ LoomSessionRequests start'.
 applications class compile: 'initializeWeb
  | config mutex |
  config := ExperimentRoot / ''config'' / ''web.local.json''.

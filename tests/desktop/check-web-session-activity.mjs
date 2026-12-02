@@ -348,7 +348,7 @@ async function assertVoiceClock(page, selector, expected) {
   assert.ok(layout.fits && layout.inline && !layout.nativeControls, JSON.stringify(layout));
 }
 
-async function assertPhoneMessageMetadata(page, activeMessage) {
+async function assertPhoneMessageMetadata(page, activeMessage, desktopAnimation) {
   const expected = [
     ['complete', '', []], ['active', '处理中...', ['cancel']], ['suspended', '等待继续', ['cancel']],
     ['queued', '等待处理', ['promote', 'cancel']], ['priority', '优先排队中', ['cancel']],
@@ -373,7 +373,8 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
     });
     return {gap: date.top - body.bottom, textGap: textTop(time) - body.bottom, right: date.right - body.right,
       status: state.checkVisibility() ? state.innerText : '', statusOffset: textTop(state) - textTop(time), date: time.textContent,
-      spinners: state.querySelectorAll('.loom-loading-spinner').length, actions};
+      spinners: state.querySelectorAll('.loom-loading-spinner').length, actions,
+      animatedDots: state.querySelector('.processing-dots').getAnimations().length};
   });
   const reference = await measure('complete');
   assert.ok(reference.date && reference.gap >= 0 && reference.gap <= 8);
@@ -388,6 +389,7 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
     compareDate(id, result);
     assert.equal(result.status, status);
     assert.equal(result.spinners, 0, 'Phone message status should show text without a loading icon');
+    if (id !== 'active') assert.equal(result.animatedDots, 0, id + ' should have a stationary status');
     if (status) assert.ok(Math.abs(result.statusOffset) <= 2, 'Status text should align with its date: ' + JSON.stringify(result));
     assert.deepEqual(result.actions.map(item => item.name), controls);
     for (const action of result.actions) assert.equal(action.textDecorationLine, 'none', 'Phone message action: ' + action.name);
@@ -401,18 +403,59 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
     'Exercise a status error that wraps across multiple lines');
   compareDate('wrapped action error', await measure('short'));
   const active = '[data-id="active-user"]';
-  for (const [stage, label] of [['uploading', '上传中'], ['transcribing', '转录中'], ['correcting', '纠正中'], ['corrected', '处理中']]) {
+  const assertActiveDots = async label => {
+    const sample = await page.$eval(active, async row => {
+      row.scrollIntoView({block: 'center'});
+      const dots = row.querySelector('.processing-dots');
+      const style = getComputedStyle(dots);
+      const elements = [dots.previousElementSibling, dots, row.querySelector('.message-cancel'), row.querySelector('.message-time')];
+      const positions = () => {
+        const origin = row.getBoundingClientRect();
+        return elements.flatMap(node => {
+          const box = node.getBoundingClientRect();
+          return [box.left - origin.left, box.top - origin.top, box.width, box.height];
+        });
+      };
+      const initial = positions();
+      const clips = new Set([style.clipPath]);
+      const deadline = performance.now() + 1800;
+      let maxShift = 0;
+      while (dots.getAnimations().length && clips.size < 3 && performance.now() < deadline) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        clips.add(style.clipPath);
+        positions().forEach((value, index) => {maxShift = Math.max(maxShift, Math.abs(value - initial[index]));});
+      }
+      return {animation: style.animation, clips: [...clips], maxShift};
+    });
+    assert.equal(sample.animation, desktopAnimation, label + ' should use the desktop dot animation');
+    assert.ok(sample.clips.length >= 3 && sample.clips.every(clip => clip.startsWith('inset(')), label + ': ' + sample.clips);
+    assert.ok(sample.maxShift <= 1, label + ' dot phases moved the footer by ' + sample.maxShift + 'px');
+  };
+  const assertReducedDots = async () => {
+    await page.emulateMediaFeatures([{name: 'prefers-reduced-motion', value: 'reduce'}]);
+    assert.deepEqual(await page.$eval(active + ' .processing-dots', dots =>
+      [dots.textContent, getComputedStyle(dots).clipPath, dots.getAnimations().length]), ['...', 'none', 0]);
+    await page.emulateMediaFeatures([]);
+  };
+  await assertActiveDots('处理中');
+  await assertReducedDots();
+  for (const [stage, label] of [['preparing', '准备音频中'], ['uploading', '上传中'], ['transcribing', '转录中'],
+    ['correcting', '纠正中'], ['corrected', '处理中']]) {
     activeMessage.audio = {state: stage};
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await page.waitForFunction((selector, label) => document.querySelector(selector)?.textContent === label + '...',
       {}, active + ' .message-state-label', label);
     assert.equal(await page.$(active + ' .loom-loading-spinner'), null);
     assert.equal(await page.$eval(active + ' .message-meta-details', node => node.innerText.replace(/\s/g, '')), label + '...取消');
+    await assertActiveDots(label);
+    if (stage === 'transcribing') await assertReducedDots();
   }
   await page.tap(active + ' .message-cancel');
   await page.waitForFunction(() => document.querySelector('[data-id="active-user"] .message-state-label').textContent === '已取消');
   assert.equal(await page.$(active + ' .loom-loading-spinner'), null);
-  compareDate('cancelled', await measure('active'));
+  const cancelled = await measure('active');
+  assert.equal(cancelled.animatedDots, 0);
+  compareDate('cancelled', cancelled);
 }
 
 async function assertPhoneActivityCollapsed(page) {
@@ -1200,13 +1243,13 @@ async function run() {
       return range.getBoundingClientRect().top - row.querySelector('.message-body').getBoundingClientRect().bottom;
     }
     const dots = active.querySelector('.processing-dots');
-    return {animation: getComputedStyle(dots).animationName, dots: dots.textContent,
+    return {animation: getComputedStyle(dots).animation, animationName: getComputedStyle(dots).animationName, dots: dots.textContent,
       spinner: active.querySelector('.loom-loading-spinner')?.checkVisibility() || false,
       time: textGap(active, '.message-time'), reference: textGap(reference, '.message-time'),
       status: textGap(active, '.message-state-label > span'), action: textGap(active, '.message-cancel'),
       decorations: [...document.querySelectorAll('[data-id="target-user"] .message-action')].map(button => getComputedStyle(button).textDecorationLine)};
   }, messages.at(-6).id);
-  assert.equal(desktopFooter.animation, 'processing-dots');
+  assert.equal(desktopFooter.animationName, 'processing-dots');
   assert.equal(desktopFooter.dots, '...');
   assert.equal(desktopFooter.spinner, false);
   assert.deepEqual(desktopFooter.decorations, ['none', 'none']);
@@ -2215,7 +2258,7 @@ async function run() {
             at: '2026-12-01T10:30:00Z', ...state}))};
       await openPhone(origin + '?message-status=' + width);
       await shell.waitForSelector('[data-id="short-user"]');
-      await assertPhoneMessageMetadata(shell, phoneMessageState.messages.find(message => message.id === 'active-user'));
+      await assertPhoneMessageMetadata(shell, phoneMessageState.messages.find(message => message.id === 'active-user'), desktopFooter.animation);
       if (width === 390) {
         const previous = {...current};
         assert.ok(await shell.$eval('#newConversation', button => button.disabled));

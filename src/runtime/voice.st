@@ -146,23 +146,16 @@ LMConversation compile: 'publishTranscript: text for: messageId thread: threadId
  ^ saved at: ''text'''.
 (LMConversation includesSelector: #correctRecording:using:) ifTrue: [ LMConversation removeSelector: #correctRecording:using: ].
 LMConversation compile: (ExperimentRoot / 'src' / 'runtime' / 'conversation-answer.st') contents.
-LMConversation compile: 'transcript
- ^ String streamContents: [ :stream |
-  self records do: [ :message |
-   stream nextPutAll: ''YOU''; cr; nextPutAll: (message at: ''text''); cr.
-   (message at: ''audioId'' ifAbsent: [ nil ]) ifNotNil: [ :id |
-    | job correction |
-    job := LMVoice job: id.
-    job ifNotNil: [ stream nextPutAll: ''[音频] ''; nextPutAll: (LMVoice label: job); cr.
-     correction := self speechCorrectionAt: (message at: ''id'').
-     stream nextPutAll: ((correction notNil and: [ correction at: ''ok'' ])
-      ifTrue: [ correction at: ''text'' ]
-      ifFalse: [ job at: ''transcript'' ifAbsent: [ job at: ''error'' ifAbsent: [ '''' ] ] ]); cr ] ].
-   stream cr.
-   (message at: ''reply'' ifAbsent: [ nil ])
-    ifNil: [ stream nextPutAll: ''Waiting for a reply...''; cr; cr ]
-    ifNotNil: [ :reply |
-     stream nextPutAll: ((reply at: ''ok'') ifTrue: [ ''CODEX'' ] ifFalse: [ ''ERROR'' ]);
-      cr; nextPutAll: (reply at: ''text''); cr; cr ] ] ]'.
+LMConversation compile: 'writeUserTranscript: message on: stream
+ stream nextPutAll: ''YOU''; cr; nextPutAll: (message at: ''text''); cr.
+ (message at: ''audioId'' ifAbsent: [ nil ]) ifNotNil: [ :id |
+  | job correction |
+  job := LMVoice job: id.
+  job ifNotNil: [ stream nextPutAll: ''[音频] ''; nextPutAll: (LMVoice label: job); cr.
+   correction := self speechCorrectionAt: (message at: ''id'').
+   stream nextPutAll: ((correction notNil and: [ correction at: ''ok'' ])
+    ifTrue: [ correction at: ''text'' ]
+    ifFalse: [ job at: ''transcript'' ifAbsent: [ job at: ''error'' ifAbsent: [ '''' ] ] ]); cr ] ].
+ stream cr'.
 
 Dictionary new at: 'voiceVersion' put: voice featureVersion; yourself

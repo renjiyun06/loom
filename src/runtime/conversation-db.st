@@ -55,9 +55,45 @@ target exists ifFalse: [ ^ #() ].
 store compile: 'insertMessage: message on: db
  db execute: ''INSERT INTO messages VALUES (?, ?, ?, ?)'' values:
  { message at: ''id''. message at: ''sequence''. message at: ''audioId'' ifAbsent: [ nil ]. STONJSON toString: message }'.
+store compile: 'nextSequenceOn: db
+ "Allocate only inside the same IMMEDIATE transaction that inserts the message."
+ ^ (db execute: ''SELECT coalesce(max(sequence),0)+1 FROM messages'') first asInteger'.
+store compile: 'publishAssistant: text id: id projectIds: ids
+ "One independent timeline entry. The initial project attribution is part of the idempotent publication,
+ while message_projects remains the editable current attribution."
+ | projects |
+ (id isString and: [ id trimBoth isNotEmpty and: [ (id includes: Character null) not ] ])
+  ifFalse: [ self error: ''消息 ID 必须是非空文字'' ].
+ (text isString and: [ text trimBoth isNotEmpty ]) ifFalse: [ self error: ''主动消息正文不能为空'' ].
+ (ids isArray and: [ ids allSatisfy: [ :each |
+  each isString and: [ each trimBoth isNotEmpty and: [ (each includes: Character null) not ] ] ] ])
+  ifFalse: [ self error: ''项目 ID 必须是非空文字组成的数组'' ].
+ projects := ids asSet asSortedCollection asArray.
+ self database: [ :db | | inserted |
+  inserted := db transaction: [
+   (db execute: ''SELECT data FROM messages WHERE id=?'' values: { id })
+    ifEmpty: [ | message |
+     message := Dictionary new at: ''id'' put: id; at: ''sequence'' put: (self nextSequenceOn: db);
+      at: ''role'' put: ''assistant''; at: ''kind'' put: ''assistant''; at: ''text'' put: text;
+      at: ''createdAt'' put: DateAndTime now asUTC asString; at: ''publishedProjectIds'' put: projects; yourself.
+     self insertMessage: message on: db.
+     self insertProjectIds: projects forMessage: id on: db.
+     true ]
+    ifNotEmpty: [ :rows | | saved |
+     saved := STONJSON fromString: rows first.
+     ((saved at: ''role'' ifAbsent: [ nil ]) = ''assistant'' and: [ (saved at: ''text'') = text and: [
+      (saved at: ''publishedProjectIds'' ifAbsent: [ #() ]) = projects ] ]) ifFalse: [
+      self error: ''消息 ID 已用于另一条消息'' ].
+     false ] ].
+  inserted ifTrue: [ revision := UUID new asString ] ].
+ ^ id'.
+store compile: 'assertReplyTarget: id on: db
+ (db execute: ''SELECT 1 FROM messages WHERE id=? AND json_extract(data, ''''$.role'''')=''''assistant''''''
+  values: { id }) ifNotEmpty: [ self error: ''这条助手消息已经发布'' ]'.
 store compile: 'saveReply: reply on: db
  | id projectIds |
  id := reply at: ''id''.
+ self assertReplyTarget: id on: db.
  db execute: ''INSERT INTO replies VALUES (?, ?) ON CONFLICT(id) DO NOTHING'' values:
   { id. STONJSON toString: reply }.
  projectIds := reply at: ''projectIds'' ifAbsent: [ #() ].
@@ -73,10 +109,11 @@ store compile: 'saveReply: reply
  revision := UUID new asString ].
 ^ true'.
 store compile: 'stageBrowserReply: reply
- ^ self database: [ :db |
+ ^ self database: [ :db | db transaction: [
+  self assertReplyTarget: (reply at: ''id'') on: db.
   db execute: ''INSERT INTO staged_browser_replies
    SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM replies WHERE id=?) ON CONFLICT(id) DO NOTHING'' values:
-   { reply at: ''id''. STONJSON toString: reply. reply at: ''id'' } ]'.
+   { reply at: ''id''. STONJSON toString: reply. reply at: ''id'' } ] ]'.
 store compile: 'stagedBrowserReplyAt: id
  ^ self database: [ :db |
   (db execute: ''SELECT data FROM staged_browser_replies WHERE id=?'' values: {id})
@@ -152,6 +189,7 @@ store compile: 'records
 store compile: 'historyRecordsFor: id
  ^ self database: [ :db |
   (db execute: ''SELECT json_object(''''messageId'''', m.id,
+    ''''role'''', coalesce(json_extract(m.data, ''''$.role''''), ''''user''''),
     ''''audioId'''', m.audio_id, ''''sentAt'''', json_extract(m.data, ''''$.createdAt''''),
     ''''text'''', coalesce(json_extract(m.data, ''''$.text''''), ''''''''),
     ''''replyAt'''', json_extract(r.data, ''''$.completedAt''''),
@@ -161,11 +199,13 @@ store compile: 'historyRecordsFor: id
    collect: [ :row | STONJSON fromString: row ] ]'.
 store compile: 'pending
  ^ self database: [ :db | self all: ''SELECT m.data FROM messages m
-  WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
+  WHERE coalesce(json_extract(m.data, ''''$.role''''), ''''user'''')=''''user''''
+  AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
   ORDER BY coalesce(json_extract(m.data, ''''$.priority''''), 0) DESC, m.sequence'' on: db ]'.
 store compile: 'isPendingPriority: id
  ^ self database: [ :db |
   (db execute: ''SELECT 1 FROM messages WHERE id=? AND json_extract(data, ''''$.priority'''')=1
+   AND coalesce(json_extract(data, ''''$.role''''), ''''user'''')=''''user''''
    AND NOT EXISTS (SELECT 1 FROM replies WHERE replies.id=messages.id)'' values: {id}) isNotEmpty ]'.
 store compile: 'isMessageCancelled: id
  ^ self database: [ :db |
@@ -174,6 +214,7 @@ store compile: 'isMessageCancelled: id
 store compile: 'cancelMessage: id
  ^ self database: [ :db |
   db transaction: [ | rows reply |
+   self assertReplyTarget: id on: db.
    rows := db execute: ''SELECT CASE WHEN r.id IS NULL THEN 0 WHEN json_extract(r.data, ''''$.cancelled'''')=1
      THEN 1 ELSE 2 END FROM messages m LEFT JOIN replies r ON r.id=m.id WHERE m.id=?'' values: { id }.
    rows ifEmpty: [ self error: ''找不到这条消息。'' ].
@@ -191,6 +232,7 @@ store compile: 'prioritizeMessage: id during: parentId
  ^ self database: [ :db |
   db execute: ''UPDATE messages SET data=json_set(data, ''''$.priority'''', json(''''true''''), ''''$.priorityParentId'''', ?)
    WHERE id=? AND NOT EXISTS (SELECT 1 FROM replies WHERE id=messages.id)
+    AND coalesce(json_extract(data, ''''$.role''''), ''''user'''')=''''user''''
     AND NOT EXISTS (SELECT 1 FROM staged_browser_replies WHERE id=messages.id)''
    values: { parentId. id }.
   ((db execute: ''SELECT changes()'') first asInteger = 1)
@@ -201,6 +243,7 @@ store compile: 'pendingPrioritiesFor: parentId
  ^ self database: [ :db |
   (db execute: ''SELECT m.data FROM messages m
     WHERE json_extract(m.data, ''''$.priorityParentId'''')=? AND m.id<>?
+    AND coalesce(json_extract(m.data, ''''$.role''''), ''''user'''')=''''user''''
     AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
     AND NOT EXISTS (SELECT 1 FROM replies p WHERE p.id=json_extract(m.data, ''''$.priorityParentId''''))
     ORDER BY m.sequence'' values: { parentId. parentId })
@@ -235,8 +278,10 @@ file := directory resolve: (attachment at: ''relativePath'').
 file ensureDelete.
 file parent ensureDelete'.
 store compile: 'existingMessage: id audio: audioId on: db
- ^ (db execute: ''SELECT id FROM messages WHERE id=? OR audio_id=?'' values: {id. audioId})
- ifEmpty: [ nil ] ifNotEmpty: [ :rows | rows first ]'.
+ ^ (db execute: ''SELECT CASE WHEN json_extract(data,''''$.role'''')=''''assistant'''' THEN NULL ELSE id END
+   FROM messages WHERE id=? OR audio_id=? ORDER BY id=? DESC LIMIT 1'' values: {id. audioId. id})
+ ifEmpty: [ nil ] ifNotEmpty: [ :rows |
+  rows first ifNil: [ self error: ''消息 ID 已用于一条助手消息'' ] ]'.
 store compile: 'submit: request
  | id audioId files text attachments committed existing result |
 id := request at: ''id''.
@@ -262,7 +307,7 @@ committed := false.
   db transaction: [ | previous sequence message |
    previous := self existingMessage: id audio: audioId on: db.
    previous ifNil: [
-    sequence := (db execute: ''SELECT coalesce(max(sequence), 0) + 1 FROM messages'') first asNumber.
+    sequence := self nextSequenceOn: db.
     message := Dictionary new at: ''id'' put: id; at: ''sequence'' put: sequence;
      at: ''text'' put: text; at: ''createdAt'' put: (request at: ''createdAt''); yourself.
     (request at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ message at: ''priority'' put: true ].

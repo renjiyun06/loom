@@ -1664,8 +1664,22 @@ try {
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
   await assertComposerLayout(shell);
+  const notice = {id: 'notice-assistant', role: 'assistant', sequence: messages.at(-1).sequence + 1,
+    text: '**独立任务** 已完成。', at: '2026-12-02T10:30:00Z', ok: true};
+  async function assertStandaloneNotice() {
+    const selector = '#messageList > li[data-sequence="' + notice.sequence + '"]';
+    await shell.waitForSelector(selector + '[data-id="notice-assistant"]');
+    assert.deepEqual(await shell.$$eval(selector, rows => rows.map(row => ({
+      role: row.dataset.role, emphasis: row.querySelector('.message-text strong')?.textContent,
+      text: row.querySelector('.message-text').textContent, at: row.querySelector('time').dateTime,
+      controls: [...row.querySelectorAll('button, [role="status"]')].filter(node => node.checkVisibility()).length,
+    }))), [{role: 'assistant', emphasis: '独立任务', text: '独立任务 已完成。', at: new Date(notice.at).toISOString(), controls: 0}]);
+  }
+  messages.push(notice);
+  await assertStandaloneNotice();
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
     expectInitialPage(() => shell.reload())]);
+  await assertStandaloneNotice();
   await assertBothExpanded();
   assert.equal(await splitValue(), dragged, 'Reloading the desktop should restore the dragged split');
   assert.equal(await shell.$eval('#queuePanel', panel => panel.innerText.trim()), '');
@@ -1912,7 +1926,7 @@ try {
     await openPhone(origin + '?width=' + width + '#activity');
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
-    await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
+    await shell.waitForFunction(expected => document.querySelectorAll('#messageList > li').length === expected, {}, messages.length);
     await assertPhoneActivityCollapsed(shell);
     await assertPhoneScrollbars(shell);
     if (width === 390 || width === 932) await swipeCodeBlock();

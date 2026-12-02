@@ -38,6 +38,7 @@ async function isPlayable(directory, name) {
 
 const recordsSql = (selection) => `
   SELECT m.id, m.sequence, m.audio_id AS audioId,
+    json_extract(m.data, '$.role') AS role,
     json_extract(m.data, '$.text') AS text,
     json_extract(m.data, '$.createdAt') AS createdAt,
     json_type(m.data, '$.priority') = 'true' AS priority,
@@ -74,12 +75,14 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
     database = new DatabaseSync(path.join(directory, 'conversation.sqlite'), {readOnly: true});
     try {
       database.exec('PRAGMA busy_timeout = 200');
+      const pending = `NOT EXISTS (SELECT 1 FROM replies r WHERE r.id = m.id)
+        AND json_extract(m.data, '$.role') IS NOT 'assistant'`;
       queries = {
         latest: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages ORDER BY sequence DESC LIMIT ?')),
         history: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE sequence < ? ORDER BY sequence DESC LIMIT ?')),
         message: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE id = ?')),
-        isPending: database.prepare('SELECT 1 FROM messages m WHERE id=? AND NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)'),
-        pending: database.prepare('SELECT m.id, m.audio_id AS audioId FROM messages m WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id = m.id)'),
+        isPending: database.prepare(`SELECT 1 FROM messages m WHERE m.id = ? AND ${pending}`),
+        pending: database.prepare(`SELECT m.id, m.audio_id AS audioId FROM messages m WHERE ${pending}`),
         latestReply: database.prepare('SELECT id FROM replies ORDER BY rowid DESC LIMIT 1'),
       };
     } catch (error) {
@@ -139,6 +142,10 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
   }
 
   async function renderRow(row, {activeMessageId, suspendedMessageId}, jobFor) {
+    if (row.role === 'assistant') {
+      return [{id: row.id + '-assistant', role: 'assistant', sequence: row.sequence,
+        text: row.text ?? '', at: row.createdAt, ok: true}];
+    }
     const user = {
       id: row.id + '-user', role: 'user', sequence: row.sequence, text: row.text ?? '',
       at: row.createdAt, attachments: JSON.parse(row.attachments),

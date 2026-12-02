@@ -10,6 +10,7 @@ import {root} from '../../src/tools/paths.mjs';
 import {evaluate} from '../../src/tools/runtime-client.mjs';
 import {CheckpointStorage} from '../../src/tools/checkpoint-storage.mjs';
 import {createChatActivityReader} from '../../src/web/chat-activity-reader.mjs';
+import {createConversationReader} from '../../src/web/conversation-reader.mjs';
 
 const temporary = path.resolve(os.tmpdir());
 const fixture = fs.mkdtempSync(path.join(temporary, 'loom-application-isolation-'));
@@ -19,7 +20,8 @@ const codexHome = path.join(fixture, 'app-server-home');
 const runtimeLinks = ['node', 'codex', 'gtoolkit', 'audio', 'media'];
 const genericQueueOnly = process.argv.includes('--generic-queue-only');
 const sessionRequestsOnly = process.argv.includes('--session-requests-only');
-const mockCodex = genericQueueOnly || sessionRequestsOnly || process.argv.includes('--mock-codex');
+const assistantMessagesOnly = process.argv.includes('--assistant-messages-only');
+const mockCodex = genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -134,6 +136,88 @@ async function webCallQueue(label) {
   const queue = await gt('LMWebConversation callQueue', label);
   assert.deepEqual(Object.keys(queue).sort(), ['current', 'paused', 'waiting']);
   return queue;
+}
+
+async function verifyAssistantMessages(core) {
+  await waitForApplication('web-conversation', 'ready');
+  const beforeCalls = await mainObjectCalls();
+  const conversationPath = path.join(fixture, 'state/conversation');
+  const post = "LoomConversation postAssistantMessage: 'Background update' id: 'stable-post' projectIds: ";
+  const projects = "#('alpha' 'beta')";
+  const rejects = expression => gt(`[ ${expression}. false ] on: Error do: [ :error | true ]`, 'reject-conflicting-post');
+
+  await gt(`#('alpha' 'beta') do: [ :id | LoomProjects register: (LMProject id: id name: id
+    rootDirectory: ExperimentRoot guide: nil sessionIds: #()) ].
+    (LoomConversation instVarNamed: #mutex) critical: [
+      LoomConversationStore submit: (Dictionary new at: 'id' put: 'old-turn'; at: 'text' put: 'Old question';
+        at: 'createdAt' put: DateAndTime now asUTC asString; yourself).
+      LoomConversationStore saveReply: (Dictionary new at: 'id' put: 'old-turn'; at: 'text' put: 'Old answer';
+        at: 'projectIds' put: #('alpha'); yourself) ]. true`, 'seed-legacy-turn-and-projects');
+  assert.equal(await gt(post + projects, 'post-to-web'), 'stable-post');
+  assert.equal(await gt(post + "#('beta' 'alpha' 'alpha')", 'replay-web-post'), 'stable-post');
+  assert.equal(await rejects(post + "#('alpha')"), true);
+  assert.equal(await rejects("LoomConversation postAssistantMessage: 'Changed' id: 'stable-post' projectIds: " + projects), true);
+  assert.equal(await rejects("LoomConversation postAssistantMessage: 'Collision' id: 'old-turn' projectIds: #()"), true);
+
+  assert.deepEqual(await gt(`(LoomConversation instVarNamed: #mutex) critical: [ | pending |
+    LoomConversationStore submit: (Dictionary new at: 'id' put: 'new-turn'; at: 'text' put: 'New question';
+      at: 'createdAt' put: DateAndTime now asUTC asString; yourself).
+    pending := LoomConversation pendingInputs collect: [ :input | input at: 'id' ].
+    LoomConversationStore saveReply: (Dictionary new at: 'id' put: 'new-turn'; at: 'text' put: 'New answer'; yourself).
+    pending ]`, 'only-unanswered-user-turn-is-pending'), ['new-turn']);
+  const generated = await gt("LoomConversation postAssistantMessage: 'Second update'", 'post-to-web-with-generated-id');
+  assert.ok(typeof generated === 'string' && generated.length > 0 && generated !== 'stable-post');
+  const records = await gt("LoomConversation recordsForProject: 'alpha' limit: 5", 'project-history-includes-web-post');
+  assert.deepEqual(records.map(row => row.id), ['old-turn', 'stable-post']);
+  assert.equal(records[0].reply.text, 'Old answer');
+  assert.equal(records[1].role, 'assistant');
+  assert.equal(records[1].kind, 'assistant');
+  assert.deepEqual(records[1].projectIds, ['alpha', 'beta']);
+  assert.equal(records[1].text, 'Background update');
+  assert.ok(!records[1].reply);
+  await gt("LoomConversation replaceProjectIds: #('beta') forMessage: 'stable-post'", 'correct-project-attribution');
+  assert.equal(await gt(post + projects, 'retry-after-attribution-correction'), 'stable-post');
+  assert.deepEqual(await gt("LoomConversation projectIdsForMessage: 'stable-post'", 'preserve-corrected-projects'), ['beta']);
+  assert.deepEqual(await gt("LoomConversation orderedInputs collect: [ :row | row at: 'id' ]", 'eligible-user-inputs'),
+    ['old-turn', 'new-turn']);
+
+  const firstPage = [['new-turn-user', 'user', 'New question'], ['new-turn-assistant', 'assistant', 'New answer'],
+    [generated + '-assistant', 'assistant', 'Second update']];
+  const olderPage = [['old-turn-user', 'user', 'Old question'], ['old-turn-assistant', 'assistant', 'Old answer'],
+    ['stable-post-assistant', 'assistant', 'Background update']];
+  const projectMessages = rows => rows.map(({id, role, text}) => [id, role, text]);
+  const gtPage = await gt('LMWebConversation stateWithLimit: 2', 'project-newest-web-messages');
+  assert.deepEqual(projectMessages(gtPage.messages), firstPage);
+  assert.equal(gtPage.busy, false);
+  assert.deepEqual(projectMessages((await gt(`LMWebConversation pageWithLimit: 2 before: ${gtPage.nextBefore}`,
+    'project-older-web-messages')).messages), olderPage);
+
+  fs.writeFileSync(path.join(ipc, 'stop.json'), '{}');
+  await stoppedAfter(true);
+  await start(core.pid);
+  await waitForApplication('web-conversation', 'ready');
+  assert.deepEqual(await gt('LoomConversation pendingInputs', 'restored-posts-excluded-from-dispatch'), []);
+  assert.equal(await gt(post + projects, 'retry-post-after-restart'), 'stable-post');
+  assert.equal(await mainObjectCalls(), beforeCalls);
+  const db = new DatabaseSync(path.join(conversationPath, 'conversation.sqlite'), {readOnly: true});
+  try {
+    assert.deepEqual(db.prepare('SELECT id FROM messages ORDER BY sequence').all().map(row => row.id),
+      ['old-turn', 'stable-post', 'new-turn', generated]);
+    assert.deepEqual(db.prepare('SELECT id FROM replies ORDER BY rowid').all().map(row => row.id), ['old-turn', 'new-turn']);
+  } finally {
+    db.close();
+  }
+  const reader = createConversationReader({directory: conversationPath, audioDirectory: path.join(fixture, 'state/audio'),
+    runtimeDirectory: ipc, pageSize: 2});
+  try {
+    const state = await reader.state();
+    assert.equal(state.busy, false);
+    assert.equal(state.activeMessageId, null);
+    assert.deepEqual(projectMessages(state.messages), firstPage);
+    assert.deepEqual(projectMessages((await reader.history(state.nextBefore)).messages), olderPage);
+  } finally {
+    reader.close();
+  }
 }
 
 async function verifySessionRequests(core) {
@@ -544,9 +628,16 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!genericQueueOnly && !sessionRequestsOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (assistantMessagesOnly) {
+    await verifyAssistantMessages(core);
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-assistant-messages-fixture');
+    await stoppedAfter(false);
+    console.log('Standalone assistant posts, retries, project history, web pagination and restore passed.');
+    return;
+  }
   if (sessionRequestsOnly) {
     await verifySessionRequests(core);
     await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-session-requests-fixture');

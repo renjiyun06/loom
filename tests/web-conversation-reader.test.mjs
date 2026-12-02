@@ -84,6 +84,41 @@ test('direct SQLite reads preserve history order, attachment ownership and reply
   assert.deepEqual(await reader.history(1), {messages: [], nextBefore: null});
 });
 
+test('standalone assistant messages keep their author across polling, history and reopening', async t => {
+  const {reader, submit, reply, setupRuntime} = await fixture(t, 2);
+  submit('question', 1, {text: 'first question'});
+  assert.equal((await reader.state()).busy, true);
+
+  const at = '2026-12-02T10:30:00Z';
+  const text = '异步任务已经完成。\n这是第二段。';
+  submit('notice', 2, {role: 'assistant', kind: 'assistant', text, createdAt: at});
+  await setupRuntime('current', 'current', 'notice', 'ready', 'question');
+  const notice = {id: 'notice-assistant', role: 'assistant', sequence: 2, text, at, ok: true};
+  let state = await reader.state();
+  assert.deepEqual(state.messages.map(message => message.id), ['question-user', 'notice-assistant']);
+  assert.deepEqual(state.messages[1], notice);
+  assert.equal(state.activeMessageId, 'question');
+  assert.equal(state.busy, true);
+
+  reply('question', {text: 'answer to the original question'});
+  submit('another', 3, {role: 'assistant', kind: 'assistant', text: 'another update'});
+  submit('last', 4, {role: 'assistant', kind: 'assistant', text: 'last update'});
+  state = await reader.state();
+  assert.equal(state.busy, false);
+  assert.equal(state.activeMessageId, null);
+  assert.equal(state.latestReplyId, 'question');
+  assert.deepEqual(state.messages.map(message => message.id), ['another-assistant', 'last-assistant']);
+  assert.equal(state.nextBefore, 3);
+  const history = await reader.history(state.nextBefore);
+  assert.deepEqual(history.messages.map(message => message.id), ['question-user', 'question-assistant', 'notice-assistant']);
+  assert.deepEqual(history.messages.at(-1), notice);
+  assert.equal(history.nextBefore, null);
+
+  reader.close();
+  assert.deepEqual(await reader.state(), state);
+  assert.deepEqual(await reader.history(state.nextBefore), history);
+});
+
 test('only matching current-epoch snapshots show an unanswered message as active', async t => {
   const {reader, setupRuntime, submit, reply} = await fixture(t);
   submit('question', 1, {text: 'waiting'});

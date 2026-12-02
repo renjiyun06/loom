@@ -312,39 +312,43 @@ web class compile: 'messagesFromRecords: rows displayIds: ids
   message := row at: ''message''.
   id := message at: ''id''.
   sequence := row at: ''sequence''.
-  reply := row at: ''reply''.
-  attachments := (row at: ''attachments'') ifEmpty: [ Array new: 0 ].
-  corrections := message at: ''corrections'' ifAbsent: [ #() ].
-  user := Dictionary new at: ''id'' put: id, ''-user''; at: ''role'' put: ''user'';
-   at: ''sequence'' put: sequence;
-   at: ''text'' put: (message at: ''text'' ifAbsent: [ '''' ]);
-   at: ''at'' put: (message at: ''createdAt'' ifAbsent: [ nil ]);
-   at: ''attachments'' put: attachments;
-   at: ''corrections'' put: (corrections isArray ifTrue: [ corrections select: #isString ] ifFalse: [ #() ]);
-   yourself.
-  reply ifNil: [ user at: ''cancellable'' put: true ].
-  (reply notNil and: [ reply at: ''cancelled'' ifAbsent: [ false ] ])
-   ifTrue: [ user at: ''cancelled'' put: true ].
-  (reply isNil and: [ current = id ]) ifTrue: [ user at: ''processing'' put: true ].
-  (reply isNil and: [ suspended = id ]) ifTrue: [ user at: ''waitingToResume'' put: true ].
-  canQueue := true.
-  audioId := message at: ''audioId'' ifAbsent: [ nil ].
-  audioId ifNotNil: [ | job audio |
-   jobs ifNil: [ jobs := LMVoice jobsById: LMVoice index ].
-   job := jobs at: audioId ifAbsent: [ nil ].
-   audio := self addAudio: job id: audioId
-    correction: (conversation speechCorrectionAt: id) awaitingReply: reply isNil to: user.
-   canQueue := (audio at: ''state'') ~= ''correctionFailed'' and: [ LMVoice canQueueJob: job ] ].
-  (reply isNil and: [ current ~= id and: [ suspended ~= id and: [ canQueue ] ] ]) ifTrue: [
-   user at: ''queued'' put: true.
-   (message at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ user at: ''priority'' put: true ] ].
-  messages add: user.
-  (reply notNil and: [ (reply at: ''cancelled'' ifAbsent: [ false ]) not ]) ifTrue: [
-    messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
-     at: ''sequence'' put: sequence;
-     at: ''text'' put: (reply at: ''text'' ifAbsent: [ '''' ]);
-     at: ''at'' put: (reply at: ''completedAt'' ifAbsent: [ nil ]);
-     at: ''ok'' put: (reply at: ''ok'' ifAbsent: [ true ]); yourself) ] ].
+  (message at: ''role'' ifAbsent: [ nil ]) = ''assistant'' ifTrue: [
+   messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
+    at: ''sequence'' put: sequence; at: ''text'' put: (message at: ''text'');
+    at: ''at'' put: (message at: ''createdAt''); at: ''ok'' put: true; yourself) ] ifFalse: [
+   reply := row at: ''reply''.
+   attachments := (row at: ''attachments'') ifEmpty: [ Array new: 0 ].
+   corrections := message at: ''corrections'' ifAbsent: [ #() ].
+   user := Dictionary new at: ''id'' put: id, ''-user''; at: ''role'' put: ''user'';
+    at: ''sequence'' put: sequence;
+    at: ''text'' put: (message at: ''text'' ifAbsent: [ '''' ]);
+    at: ''at'' put: (message at: ''createdAt'' ifAbsent: [ nil ]);
+    at: ''attachments'' put: attachments;
+    at: ''corrections'' put: (corrections isArray ifTrue: [ corrections select: #isString ] ifFalse: [ #() ]);
+    yourself.
+   reply ifNil: [ user at: ''cancellable'' put: true ].
+   (reply notNil and: [ reply at: ''cancelled'' ifAbsent: [ false ] ])
+    ifTrue: [ user at: ''cancelled'' put: true ].
+   (reply isNil and: [ current = id ]) ifTrue: [ user at: ''processing'' put: true ].
+   (reply isNil and: [ suspended = id ]) ifTrue: [ user at: ''waitingToResume'' put: true ].
+   canQueue := true.
+   audioId := message at: ''audioId'' ifAbsent: [ nil ].
+   audioId ifNotNil: [ | job audio |
+    jobs ifNil: [ jobs := LMVoice jobsById: LMVoice index ].
+    job := jobs at: audioId ifAbsent: [ nil ].
+    audio := self addAudio: job id: audioId
+     correction: (conversation speechCorrectionAt: id) awaitingReply: reply isNil to: user.
+    canQueue := (audio at: ''state'') ~= ''correctionFailed'' and: [ LMVoice canQueueJob: job ] ].
+   (reply isNil and: [ current ~= id and: [ suspended ~= id and: [ canQueue ] ] ]) ifTrue: [
+    user at: ''queued'' put: true.
+    (message at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ user at: ''priority'' put: true ] ].
+   messages add: user.
+   (reply notNil and: [ (reply at: ''cancelled'' ifAbsent: [ false ]) not ]) ifTrue: [
+     messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
+      at: ''sequence'' put: sequence;
+      at: ''text'' put: (reply at: ''text'' ifAbsent: [ '''' ]);
+      at: ''at'' put: (reply at: ''completedAt'' ifAbsent: [ nil ]);
+      at: ''ok'' put: (reply at: ''ok'' ifAbsent: [ true ]); yourself) ] ] ].
  ^ messages asArray'.
 web class compile: 'addAudio: job id: id correction: correction awaitingReply: awaiting to: entry
  | state reason transcript original caption audio |

@@ -132,8 +132,10 @@ service compile: 'handleRequest: row
 service compile: 'deliverResponse: row
  "receiveSessionResponse: is an independent delivery of the original request and its response.
  Read id, from, to, request, outcome, result and error from the Dictionary. Use the original
- business context to decide what to do with the response. Return true through loomReturn to
- acknowledge delivery. This acknowledgment ends the exchange."
+ business context to decide what to do with the response. When the user is expecting a follow-up
+ in the web conversation, first post the user-facing text with LoomConversation
+ postAssistantMessage: text id: (''session-response-'', (row at: ''id'')) projectIds: projectIds.
+ Reuse this ID on retry. Return true through loomReturn to acknowledge delivery."
  ^ self send: #receiveSessionResponse: to: (row at: ''from'') row: row caller: thisContext'.
 service compile: 'send: selector to: sessionId row: row caller: caller
  | client call label sourceId fields |

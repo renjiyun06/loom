@@ -42,6 +42,8 @@ conversation compile: 'storage: action options: options
  action = ''audio-messages'' ifTrue: [ ^ store audioMessages ].
  action = ''attachment'' ifTrue: [ ^ store attachment: (options at: ''attachmentId'') ].
  action = ''submit'' ifTrue: [ ^ store submit: options ].
+ action = ''post-assistant'' ifTrue: [
+  ^ store publishAssistant: (options at: ''text'') id: (options at: ''id'') projectIds: (options at: ''projectIds'') ].
  action = ''reply'' ifTrue: [ ^ store saveReply: (options at: ''reply'') ].
  action = ''stage-browser-reply'' ifTrue: [ ^ store stageBrowserReply: (options at: ''reply'') ].
  action = ''staged-browser-reply'' ifTrue: [ ^ store stagedBrowserReplyAt: (options at: ''id'') ].
@@ -74,9 +76,17 @@ conversation compile: 'fileForAttachment: attachment
 conversation compile: 'attachmentsForProject: projectId
  ^ self storage: ''project-attachments'' options: (Dictionary new at: ''projectId'' put: projectId; yourself)'.
 conversation compile: 'inputs
- ^ self records collect: [ :record |
+ ^ (self records reject: [ :record | (record at: ''role'' ifAbsent: [ nil ]) = ''assistant'' ]) collect: [ :record |
   record copy removeKey: ''reply'' ifAbsent: [ ]; removeKey: ''attachments'' ifAbsent: [ ]; yourself ]'.
 conversation compile: 'orderedInputs ^ self inputs'.
+conversation compile: 'postAssistantMessage: text
+ "Publish a standalone message in the web conversation and return its message ID."
+ ^ self postAssistantMessage: text id: UUID new asString projectIds: #()'.
+conversation compile: 'postAssistantMessage: text id: id projectIds: projectIds
+ "Reuse a stable message ID when a background operation can be resumed or retried."
+ ^ self storage: ''post-assistant'' options: (Dictionary new
+  at: ''id'' put: id; at: ''text'' put: text;
+  at: ''projectIds'' put: (self normalizedProjectIds: projectIds strict: true); yourself)'.
 conversation compile: 'submit: text
  ^ self submit: text files: #()'.
 conversation compile: 'submit: text files: files
@@ -403,15 +413,20 @@ conversation compile: 'statusText
  self displayMessageId ifNotNil: [ ^ ''正在处理'' ].
  self nextInput ifNotNil: [ ^ ''消息待处理'' ].
  ^ ''等待消息'''.
-(conversation includesSelector: #recordingMessage:transcript:) ifFalse: [
- conversation compile: 'transcript
+(conversation includesSelector: #writeUserTranscript:on:) ifFalse: [
+ conversation compile: 'writeUserTranscript: message on: stream
+ stream nextPutAll: ''YOU''; cr; nextPutAll: (message at: ''text''); cr; cr' ].
+conversation compile: 'transcript
  ^ String streamContents: [ :stream |
   self records do: [ :message |
-   stream nextPutAll: ''YOU''; cr; nextPutAll: (message at: ''text''); cr; cr.
-   (message at: ''reply'' ifAbsent: [ nil ])
-    ifNil: [ stream nextPutAll: ''Waiting for a reply...''; cr; cr ]
-    ifNotNil: [ :reply |
-     stream nextPutAll: ((reply at: ''ok'') ifTrue: [ ''CODEX'' ] ifFalse: [ ''ERROR'' ]);
-      cr; nextPutAll: (reply at: ''text''); cr; cr ] ] ]' ].
+   (message at: ''role'' ifAbsent: [ nil ]) = ''assistant''
+    ifTrue: [ stream nextPutAll: ''CODEX''; cr; nextPutAll: (message at: ''text''); cr; cr ]
+    ifFalse: [
+     self writeUserTranscript: message on: stream.
+     (message at: ''reply'' ifAbsent: [ nil ])
+      ifNil: [ stream nextPutAll: ''Waiting for a reply...''; cr; cr ]
+      ifNotNil: [ :reply |
+       stream nextPutAll: ((reply at: ''ok'') ifTrue: [ ''CODEX'' ] ifFalse: [ ''ERROR'' ]);
+        cr; nextPutAll: (reply at: ''text''); cr; cr ] ] ] ]'.
 Smalltalk globals at: #LoomConversation put: (existing ifNil: [ conversation new ]).
 'conversation model installed'

@@ -71,6 +71,7 @@ LMCodexClient compile: 'deliverPriority: invocation on: queue during: run
      ifPresent: [ :id | receipt at: ''parentMessageId'' put: id ] ].
     invocation nestedReceipt: receipt.
     question := LMBusinessQuestion new from: (invocation originatingRun ifNil: [ run ]) invocation: invocation; yourself.
+    invocation publishChatState.
     run publish: question.
     answer := question wait.
     answer class == LMPriorityRejection

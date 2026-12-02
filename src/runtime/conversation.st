@@ -2,9 +2,9 @@
 | conversation existing |
 existing := Smalltalk globals at: #LoomConversation ifAbsent: [ nil ].
 conversation := (Object << #LMConversation
- slots: { #client. #gate. #worker. #currentId. #mutex. #pendingReply. #closingBrowser. #priorityMessageId. #priorityRun };
+ slots: { #client. #gate. #worker. #currentId. #mutex. #pendingReply. #closingBrowser. #priorityMessageId. #priorityRun. #messageCalls. #retiringWorker };
  package: 'Loom-Conversation') install.
-conversation comment: 'A persistent conversation program living in the GT image. SQLite stores messages and replies. The worker waits on a semaphore between messages. Inspect the LoomConversation global for live state.'.
+conversation comment: 'A persistent conversation program living in the GT image. SQLite stores messages and replies. A dispatcher starts one independent process per ready input; the session queue admits their model calls. Inspect the LoomConversation global for live state.'.
 #(open correctMessage:text: appendCorrection:forMessage: correctionsForMessage: validateReply:forInvocation:) do: [ :selector |
  (conversation includesSelector: selector) ifTrue: [ conversation removeSelector: selector ] ].
 conversation compile: 'initialize
@@ -35,6 +35,7 @@ conversation compile: 'storage: action options: options
   ^ store replaceProjectIds: (options at: ''projectIds'') forMessage: (options at: ''id'') ].
  action = ''pending'' ifTrue: [ ^ store pending ].
  action = ''cancel'' ifTrue: [ ^ store cancelMessage: (options at: ''id'') ].
+ action = ''pending-priority'' ifTrue: [ ^ store isPendingPriority: (options at: ''id'') ].
  action = ''cancelled'' ifTrue: [ ^ store isMessageCancelled: (options at: ''id'') ].
  action = ''prioritize'' ifTrue: [ ^ store prioritizeMessage: (options at: ''id'') during: (options at: ''parentId'' ifAbsent: [ nil ]) ].
  action = ''pending-priorities'' ifTrue: [ ^ store pendingPrioritiesFor: (options at: ''parentId'') ].
@@ -83,37 +84,45 @@ conversation compile: 'submit: text files: files
 conversation compile: 'submit: text files: files priority: priority
  ^ self submitMessage: (Dictionary new at: ''text'' put: text; at: ''files'' put: files;
   at: ''priority'' put: priority; yourself)'.
-conversation compile: 'currentMessageId ^ currentId'.
-conversation compile: 'priorityMessageId ^ mutex critical: [ priorityMessageId ]'.
+conversation compile: 'currentMessageId
+ | ids |
+ ids := self displayMessageIds.
+ ^ ids second ifNil: [ ids first ]'.
+conversation compile: 'priorityMessageId
+ | ids |
+ ids := self displayMessageIds.
+ ^ ids second ifNotNil: [ ids first ]'.
 conversation compile: 'displayMessageIds
- ^ mutex critical: [ { priorityMessageId ifNil: [ currentId ]. priorityMessageId ifNotNil: [ currentId ] } ]'.
+ | ids |
+ ids := client callQueue conversationMessageIdsFor: self.
+ ^ ids first ifNil: [ { priorityMessageId ifNil: [ currentId ]. priorityMessageId ifNotNil: [ currentId ] } ] ifNotNil: [ ids ]'.
 conversation compile: 'displayMessageId ^ self displayMessageIds first'.
-conversation compile: 'isProcessing ^ currentId notNil'.
+conversation compile: 'isProcessing ^ self displayMessageId notNil'.
 conversation compile: 'publishWebConversationState
  self == (Smalltalk globals at: #LoomConversation ifAbsent: [ nil ]) ifFalse: [ ^ self ].
- mutex critical: [
+ mutex critical: [ | ids |
+  ids := self displayMessageIds.
   [ LMPlatformTools writeJSON: (Dictionary new
      at: ''session'' put: LoomRuntimeSessionId;
-     at: ''currentId'' put: (priorityMessageId ifNil: [ currentId ]);
-     at: ''suspendedMessageId'' put: (priorityMessageId ifNotNil: [ currentId ]); yourself)
+     at: ''currentId'' put: ids first;
+     at: ''suspendedMessageId'' put: ids second; yourself)
     to: LoomIPC / ''web-conversation-state.json'' ]
-   on: Error do: [ :error | nil ] ]'.
+   on: Error do: [ :error | self traceCr: error messageText ] ]'.
 conversation compile: 'submitMessage: message
  | id |
  id := mutex critical: [ | request |
   request := message copy at: ''id'' put: UUID new asString;
    at: ''createdAt'' put: DateAndTime now asUTC asString; yourself.
-  ((request at: ''priority'' ifAbsent: [ false ]) == true and: [ currentId notNil ]) ifTrue: [
-   request at: ''priorityParentId'' put: currentId ].
+  (request at: ''priority'' ifAbsent: [ false ]) ifTrue: [
+   request at: ''priorityParentId'' put: self currentMessageId ].
   self storage: ''submit'' options: request ].
  gate signal.
- (message at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ self notifyPendingPriority ].
  ^ id'.
 conversation compile: 'prioritizeMessage: id
  ^ [
-  mutex critical: [ | pending |
+  mutex critical: [ | pending call |
    (id isString and: [ id isNotEmpty ]) ifFalse: [ self error: ''消息标识无效。'' ].
-   (id = currentId or: [ id = priorityMessageId ]) ifTrue: [ self error: ''这条消息已开始处理。'' ].
+   (self displayMessageIds includes: id) ifTrue: [ self error: ''这条消息已开始处理。'' ].
    pending := self pendingInputs detect: [ :each | (each at: ''id'') = id ]
     ifNone: [ self error: ''这条消息已离开等待队列。'' ].
    pending at: ''audioId'' ifPresent: [ :audioId | | voice |
@@ -121,21 +130,28 @@ conversation compile: 'prioritizeMessage: id
     ((voice canQueueJob: (voice job: audioId)) and: [
      (self speechCorrectionAt: id) ifNil: [ true ] ifNotNil: [ :receipt | receipt at: ''ok'' ] ])
      ifFalse: [ self error: ''这条录音当前无法排队。'' ] ].
-   self storage: ''prioritize'' options: (Dictionary new at: ''id'' put: id; at: ''parentId'' put: currentId; yourself) ].
+   call := self messageCalls at: id ifAbsent: [ nil ].
+   (call notNil and: [ (client callQueue waiting includes: call) not ]) ifTrue: [ self error: ''这条消息已离开等待队列。'' ].
+   self storage: ''prioritize'' options: (Dictionary new at: ''id'' put: id; at: ''parentId'' put: self currentMessageId; yourself).
+   call ifNotNil: [ self prioritizeCall: call ] ].
   gate signal.
-  self notifyPendingPriority.
   Dictionary new at: ''ok'' put: true; yourself
  ] on: Error do: [ :error |
   Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ]'.
+conversation compile: 'isPendingPriority: id
+ ^ self storage: ''pending-priority'' options: (Dictionary new at: ''id'' put: id; yourself)'.
+conversation compile: 'prioritizeCall: call
+ "A deliberate promotion can deliver already-corrected speech in the active parent thread.
+ Ordinary recovery still runs with the thread that published the transcript."
+ ^ client callQueue prioritize: call allowingDifferentThread:
+  (call message selector = #replyTo:usingContext: and: [
+   (call message arguments first at: ''kind'' ifAbsent: [ nil ]) = ''audio'' ])'.
 conversation compile: 'cancelMessage: id
- ^ [ | defer |
+ ^ [
   (id isString and: [ id isNotEmpty ]) ifFalse: [ self error: ''消息标识无效。'' ].
-  defer := mutex critical: [
-   self storage: ''cancel'' options: (Dictionary new at: ''id'' put: id; yourself).
-   currentId = id and: [ priorityMessageId notNil ] ].
-  defer ifFalse: [ self cancelInvocationsForMessage: id ].
+  mutex critical: [ self storage: ''cancel'' options: (Dictionary new at: ''id'' put: id; yourself) ].
+  self cancelInvocationsForMessage: id.
   gate signal.
-  self notifyPendingPriority.
   Dictionary new at: ''ok'' put: true; yourself
  ] on: Error do: [ :error |
   Dictionary new at: ''ok'' put: false; at: ''error'' put: error messageText; yourself ]'.
@@ -159,70 +175,17 @@ conversation compile: 'messageIdForInvocation: invocation
  ^ ((context isKindOf: LMReplyContext) and: [
   context source = ''conversation'' and: [ context conversation == self ] ])
   ifTrue: [ context messageId ] ifFalse: [ nil ]'.
-conversation compile: 'assertPrioritiesHandledFor: invocation
- | id |
- id := self messageIdForInvocation: invocation.
- id ifNil: [ ^ self ].
- (mutex critical: [ currentId = id and: [
-  priorityMessageId notNil or: [ (self readyPriorityFor: id) notNil ] ] ]) ifTrue: [
-  self error: ''有独立插队消息正在等待。请先执行 loomRun takePriority 并交回子请求结果，再继续原消息。'' ]'.
 conversation compile: 'pendingInputs ^ self storage: ''pending'''.
-conversation compile: 'readyPriorityFor: parentId
- ^ self readyInputFrom: (self storage: ''pending-priorities'' options: (Dictionary new at: ''parentId'' put: parentId; yourself))'.
-conversation compile: 'maySteerPriority: childId for: parentId
- ^ mutex critical: [ currentId = parentId and: [ currentId notNil and: [ priorityMessageId isNil and: [
-  (self readyPriorityFor: parentId) ifNil: [ false ] ifNotNil: [ :message | (message at: ''id'') = childId ] ] ] ] ]'.
-conversation compile: 'notifyPendingPriority
- | parentId |
- parentId := self currentMessageId.
- parentId ifNil: [ ^ self ].
- "RPC acknowledgements may need the Codex reader or a runtime checkpoint.
- Never wait for the transport while holding the conversation mutex."
- [ | candidate host cancelParent |
-  candidate := mutex critical: [
-   (currentId = parentId and: [ priorityMessageId isNil ]) ifTrue: [
-    cancelParent := self isMessageCancelled: parentId.
-    cancelParent ifFalse: [ self readyPriorityFor: parentId ] ] ].
-  cancelParent == true ifTrue: [ self cancelInvocationsForMessage: parentId ].
-  candidate ifNotNil: [
-   host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ].
-   host ifNotNil: [
-    [ host steerPriority: (candidate at: ''id'') for: self message: parentId client: client clientKey ]
-     on: Error do: [ :error | "The durable request is also checked before returning A." self traceCr: error messageText ] ] ]
- ] fork'.
-conversation compile: 'takePriorityDuring: run
- | invocation parentId |
- run client = client clientKey ifFalse: [ ^ nil ].
- invocation := LoomPendingInvocations at: run callId ifAbsent: [ ^ nil ].
- parentId := self messageIdForInvocation: invocation.
- (parentId notNil and: [ parentId = self currentMessageId ]) ifFalse: [ ^ nil ].
- ^ self takePriorityFor: parentId'.
+conversation compile: 'messageCalls ^ messageCalls ifNil: [ messageCalls := Dictionary new ]'.
 conversation compile: 'takePriorityFor: parentId
- "Run the next ready independent chat message as a nested object call in its
- parent turn. Its subrequest carries its own caller, arguments and return path."
- | run message id reply claimed released |
+ | run |
  run := LMBusinessProcess value.
- (parentId isString and: [ run notNil and: [ run client = client clientKey and: [
-  (self messageIdForInvocation: (LMInvocation pendingAt: run callId)) = parentId ] ] ])
+ (run notNil and: [ run client = client clientKey and: [
+  (self messageIdForInvocation: (LMInvocation pendingAt: run callId)) = parentId ] ])
   ifFalse: [ self error: ''只能由原消息正在运行的轮次接手插队消息。'' ].
- claimed := false.
- [
-  message := mutex critical: [
-   currentId = parentId ifFalse: [ self error: ''原消息已结束。'' ].
-   priorityRun ifNotNil: [ self error: ''请先按已有子请求编号交回正在处理的插队消息。'' ].
-   (self readyPriorityFor: parentId) ifNotNil: [ :next |
-    claimed := true. priorityRun := run. priorityMessageId := next at: ''id''. next ] ].
-  message ifNil: [ ^ nil ].
-  id := message at: ''id''.
-  self publishWebConversationState.
-  reply := self completedReplyFor: message.
-  run isCancelled ifTrue: [ self error: ''插队消息所属轮次已结束。'' ].
-  self storage: ''reply'' options: (Dictionary new at: ''reply'' put: reply; yourself)
- ] ensure: [
-  released := mutex critical: [
-   (claimed and: [ priorityRun == run ]) ifTrue: [ priorityRun := nil. priorityMessageId := nil. true ] ifFalse: [ false ] ].
-  released ifTrue: [ self publishWebConversationState. self notifyPendingPriority ] ].
- ^ id'.
+ ^ run takePriority'.
+#(assertPrioritiesHandledFor: readyPriorityFor: maySteerPriority:for: notifyPendingPriority takePriorityDuring:) do: [ :selector |
+ (conversation includesSelector: selector) ifTrue: [ conversation removeSelector: selector ] ].
 conversation compile: 'nextUnansweredInput
  ^ self pendingInputs ifEmpty: [ nil ] ifNotEmpty: [ :messages | messages first ]'.
 "Keep the installed voice methods when upgrading a running conversation without reloading voice.st."
@@ -231,7 +194,8 @@ conversation compile: 'nextUnansweredInput
  "This is the first replaceable context preparation method."
  ^ message at: ''text''' ].
 conversation compile: (ExperimentRoot / 'src' / 'runtime' / 'conversation-answer.st') contents.
-conversation compile: 'isClosingBrowser ^ closingBrowser == true'.
+conversation compile: 'isClosingBrowser
+ ^ client callQueue invocations anySatisfy: [ :each | each message selector = #closeBrowserUsedFor: ]'.
 conversation compile: 'normalizedProjectIds: ids strict: strict
  | projects selected |
  ids isArray ifFalse: [
@@ -262,9 +226,14 @@ conversation compile: 'captureReplyTo: message
   at: ''browserAction'' put: action asString; at: ''projectIds'' put: projectIds;
   at: ''invocation'' put: (self replyInvocationFor: message); yourself'.
 conversation compile: 'replyInvocationFor: message
- | run |
+ | run call id |
+ id := message at: ''id''.
  LMPriorityReplyReceipt value ifNotNil: [ :slot |
   (slot key = (message at: ''id'') and: [ slot value notNil ]) ifTrue: [ ^ slot value ] ].
+ mutex critical: [ (self messageCalls includesKey: id) ifTrue: [
+  call := self messageCalls at: id.
+  ^ call ifNotNil: [ call attempts ifEmpty: [ nil ] ifNotEmpty: [ :attempts |
+   attempts last copy at: ''messageId'' put: id; yourself ] ] ] ].
  run := LMBusinessProcess value.
  ^ (run notNil and: [ run == priorityRun ])
   ifTrue: [ Dictionary new at: ''id'' put: run callId; at: ''threadId'' put: run threadId;
@@ -286,8 +255,7 @@ conversation compile: 'closeBrowserFor: answerReceipt using: session
     send: (Message selector: #closeBrowserUsedFor: arguments: { answerReceipt at: ''id'' }) ]'.
 conversation compile: 'performBrowserCloseFor: reply
  | result |
- closingBrowser := true.
- [ result := [
+ result := [
    | outcome ok reason |
     outcome := self closeBrowserFor: (reply at: ''invocation'') using: client.
     outcome isDictionary ifFalse: [ self error: ''浏览器关闭回执无效'' ].
@@ -300,8 +268,7 @@ conversation compile: 'performBrowserCloseFor: reply
        ifFalse: [ self error: ''浏览器关闭回执无效'' ].
       self browserCloseFailure: reason ]
    ] on: Error do: [ :error | self browserCloseFailure: error messageText ].
-   reply at: ''browserClose'' put: result
- ] ensure: [ closingBrowser := false ]'.
+ reply at: ''browserClose'' put: result'.
 conversation compile: 'process: message
  "A worker restored inside the former run loop passes a candidate read outside
  the queue mutex. Select again when claiming so a concurrent promotion wins."
@@ -309,12 +276,41 @@ conversation compile: 'process: message
  mutex critical: [ currentId := message at: ''id'' ].
  ^ self processClaimed: message'.
 conversation compile: 'processNextInput
- | message |
- message := mutex critical: [
-  self nextInput ifNotNil: [ :next | currentId := next at: ''id''. next ] ].
+ | message id admitted |
+ Processor activeProcess == retiringWorker ifTrue: [
+  retiringWorker := nil. Processor activeProcess terminate ].
+ Processor activeProcess == worker ifFalse: [ gate signal. ^ false ].
+ message := mutex critical: [ | ready |
+  ready := self readyInputFrom: (self pendingInputs reject: [ :input | | key |
+   key := input at: ''id''.
+   (self messageCalls includesKey: key) or: [ key = currentId or: [ key = priorityMessageId ] ] ]).
+  ready ifNotNil: [ id := ready at: ''id''. self messageCalls at: id put: nil ].
+  ready ].
  message ifNil: [ ^ false ].
- self processClaimed: message.
+ admitted := Semaphore new.
+ [ self processIndependent: message admitted: admitted ] fork.
+ "Release the dispatcher at admission, preserving arrival order even if context preparation yields."
+ admitted wait.
  ^ true'.
+conversation compile: 'processIndependent: message admitted: admitted
+ | id reply |
+ id := message at: ''id''.
+ [
+  reply := LMInvocationAdmission value: [ :call |
+   (self messageIdForInvocation: call) = id ifTrue: [
+    mutex critical: [
+     self messageCalls at: id put: call.
+     (self isPendingPriority: id) ifTrue: [ self prioritizeCall: call ] ].
+    admitted signal ].
+   ((self invocation: call belongsToMessage: id) and: [ self isMessageCancelled: id ])
+    ifTrue: [ call cancel ] ]
+   during: [ LMPriorityReplyReceipt value: (id -> nil) during: [ self completeReplyAndBrowserFor: message ] ].
+  [ [ self storage: ''reply'' options: (Dictionary new at: ''reply'' put: reply; yourself). true ]
+    on: Error do: [ :error | self traceCr: error messageText. false ] ] whileFalse: [
+   (Delay forSeconds: 1) wait ]
+ ] ensure: [
+  mutex critical: [ self messageCalls removeKey: id ifAbsent: [] ].
+  admitted signal. gate signal. self publishWebConversationState ]'.
 conversation compile: 'processClaimed: message
  [
   self publishWebConversationState.
@@ -355,21 +351,27 @@ conversation compile: 'flushReply
   pendingReply := nil ]'.
 conversation compile: 'run
  [ true ] whileTrue: [
-  [ self flushReply.
-   self processNextInput ifFalse: [ gate wait ]
+  [ self processNextInput ifFalse: [ gate wait ]
   ] on: Error do: [ :error |
    ((self storageStatus at: ''phase'') = ''ready'')
     ifTrue: [ error pass ] ifFalse: [ gate wait ] ] ]'.
 conversation compile: 'start
  self directory.
  self publishWebConversationState.
- self displayMessageId ifNotNil: [ :id |
-  (self isMessageCancelled: id) ifTrue: [ self cancelInvocationsForMessage: id ] ].
- (worker isNil or: [ worker isTerminated ]) ifTrue: [
-  worker := [ self run ] fork.
-  worker name: ''Loom conversation loop'' ].
+ client callQueue invocations do: [ :call |
+  (self messageIdForInvocation: call) ifNotNil: [ :id |
+   (self isMessageCancelled: id)
+    ifTrue: [ call cancel ]
+    ifFalse: [ (self isPendingPriority: id) ifTrue: [ self prioritizeCall: call ] ] ] ].
+ mutex critical: [
+  (worker isNil or: [ worker isTerminated or: [ messageCalls isNil and: [ currentId notNil ] ] ]) ifTrue: [
+   (worker isNil or: [ worker isTerminated ]) ifTrue: [
+    self flushReply. currentId := nil. priorityMessageId := nil. priorityRun := nil ].
+   worker ifNotNil: [ worker isTerminated ifFalse: [ retiringWorker := worker ] ].
+   self messageCalls.
+   worker := [ LMBusinessProcess value: nil during: [ self run ] ] newProcess.
+   worker name: ''Loom conversation dispatcher''; resume ] ].
  gate signal.
- self notifyPendingPriority.
  ^ self'.
 conversation compile: 'records ^ self storage: ''records'''.
 conversation compile: 'projectIdsForMessage: id
@@ -392,12 +394,12 @@ conversation compile: 'replaceProjectIds: ids forMessage: id
  ^ self storage: ''replace-project-ids'' options: (Dictionary new
   at: ''id'' put: id; at: ''projectIds'' put: (self normalizedProjectIds: ids strict: true); yourself)'.
 conversation compile: 'state
- ^ Dictionary new at: ''currentId'' put: currentId;
+ ^ Dictionary new at: ''currentId'' put: self displayMessageId;
   at: ''threadId'' put: client threadId;
-  at: ''waiting'' put: (currentId isNil and: [ self nextInput isNil ]);
+  at: ''waiting'' put: (self displayMessageId isNil and: [ self nextInput isNil ]);
   at: ''messages'' put: self records asArray; yourself'.
 conversation compile: 'statusText
- currentId ifNotNil: [ ^ ''正在处理'' ].
+ self displayMessageId ifNotNil: [ ^ ''正在处理'' ].
  self nextInput ifNotNil: [ ^ ''消息待处理'' ].
  ^ ''等待消息'''.
 (conversation includesSelector: #recordingMessage:transcript:) ifFalse: [

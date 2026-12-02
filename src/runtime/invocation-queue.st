@@ -32,6 +32,7 @@ LMInvocation compile: 'onSubrequestCancellation: aBlock cancelSubrequest := aBlo
 LMInvocation compile: 'withdrawSubrequest
  cancelSubrequest ifNotNil: [ cancelSubrequest value ]'.
 LMInvocation compile: 'markPrioritized prioritized := true'.
+LMInvocation compile: 'allowPriorityOnCurrentThread requiredThreadId := nil'.
 LMInvocation compile: 'canNestOnThread: thread
  ^ (#(object ask) includes: queueKind) and: [ requiredThreadId isNil or: [ requiredThreadId = thread ] ]'.
 LMInvocation compile: 'prepareIn: aQueue kind: kind thread: expected
@@ -48,6 +49,7 @@ LMInvocation compile: 'waitForAdmission
 LMInvocation compile: 'performScheduled: operation
  | value |
  self checkCancellation.
+ self publishChatState.
  value := operation on: Error do: [ :error |
   queue synchronize: [
    self checkCancellation.
@@ -156,8 +158,11 @@ scheduler compile: 'cancel: invocation
  action = #waiting ifTrue: [ self notifyNextPriority ].
  ^ true'.
 scheduler compile: 'prioritize: invocation
+ ^ self prioritize: invocation allowingDifferentThread: false'.
+scheduler compile: 'prioritize: invocation allowingDifferentThread: allowed
  lock critical: [
   (waiting includes: invocation) ifFalse: [ ^ false ].
+  allowed ifTrue: [ invocation allowPriorityOnCurrentThread ].
   invocation isPrioritized ifTrue: [ ^ true ].
   invocation markPrioritized ].
  client notifyPriorityFor: invocation.
@@ -232,6 +237,20 @@ scheduler compile: 'current ^ lock critical: [ self entries first ]'.
 scheduler compile: 'suspended ^ lock critical: [ self entries second ]'.
 scheduler compile: 'suspendedInvocations ^ lock critical: [ self entries fourth asArray ]'.
 scheduler compile: 'waiting ^ lock critical: [ self entries third ]'.
+scheduler compile: 'conversationMessageIdsFor: conversation
+ ^ lock critical: [ | ids entries |
+  entries := self entries.
+  ids := OrderedCollection new.
+  (entries fourth, (entries first ifNil: [ #() ] ifNotNil: [ :top | {top} ])) do: [ :call | | id |
+   id := conversation messageIdForInvocation: call.
+   (id isNil and: [ call message selector = #closeBrowserUsedFor: ]) ifTrue: [
+    id := call queueDescriptor at: ''messageId'' ifAbsent: [ nil ] ].
+   (id notNil and: [ (ids includes: id) not ]) ifTrue: [ ids add: id ] ].
+  { ids ifEmpty: [ nil ] ifNotEmpty: [ ids last ]. ids size > 1 ifTrue: [ ids nextToLast ] } ]'.
+LMInvocation compile: 'publishChatState
+ (queueDescriptor notNil and: [ queueDescriptor includesKey: ''messageId'' ]) ifTrue: [
+  Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
+   conversation publishWebConversationState ] ]'.
 scheduler compile: 'snapshot
  | request thread |
  request := client activeRequestId. thread := client priorityThreadForRequest: request.

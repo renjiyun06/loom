@@ -163,6 +163,10 @@ store compile: 'pending
  ^ self database: [ :db | self all: ''SELECT m.data FROM messages m
   WHERE NOT EXISTS (SELECT 1 FROM replies r WHERE r.id=m.id)
   ORDER BY coalesce(json_extract(m.data, ''''$.priority''''), 0) DESC, m.sequence'' on: db ]'.
+store compile: 'isPendingPriority: id
+ ^ self database: [ :db |
+  (db execute: ''SELECT 1 FROM messages WHERE id=? AND json_extract(data, ''''$.priority'''')=1
+   AND NOT EXISTS (SELECT 1 FROM replies WHERE replies.id=messages.id)'' values: {id}) isNotEmpty ]'.
 store compile: 'isMessageCancelled: id
  ^ self database: [ :db |
   (db execute: ''SELECT 1 FROM replies WHERE id=? AND json_extract(data, ''''$.cancelled'''')=1''

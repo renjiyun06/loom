@@ -50,11 +50,14 @@ async function verifySavedPriorityVoice(parentId) {
     job := LoomGtVoice makeJob: 'saved priority transcript' original: 'original.webm'.
     job at: 'state' put: 'completed'; at: 'transcript' put: 'uncorrected fixture speech'.
     LoomGtVoice save: job.
-    id := LoomConversation submitAudio: (job at: 'id') text: ''.
-    LoomConversation recordSpeechCorrection: (Dictionary new at: 'ok' put: true;
-      at: 'text' put: 'previously corrected speech'; at: 'threadId' put: 'retired-fixture-thread'; yourself) for: id.
+    (LoomConversation instVarNamed: #mutex) critical: [
+      id := LoomConversation submitAudio: (job at: 'id') text: ''.
+      LoomConversation recordSpeechCorrection: (Dictionary new at: 'ok' put: true;
+        at: 'text' put: 'previously corrected speech'; at: 'threadId' put: 'retired-fixture-thread'; yourself) for: id ].
     id`, 'seed-priority-correction-from-earlier-thread');
-  fs.writeFileSync(path.join(fixture, 'workspace', 'priority-parent-last-child'), id);
+  const queued = await until('corrected speech is queued before promotion', async () =>
+    (await webCallQueue('corrected-voice-awaits-model')).waiting.find(item => item.messageId === id));
+  fs.writeFileSync(path.join(fixture, 'workspace', 'priority-parent-last-child'), queued.id);
   assert.deepEqual(await gt(`LMWebConversation prioritizeMessage: '${id}'`, 'promote-previously-corrected-voice'), {ok: true});
   const reply = await until('saved transcript answered on the parent thread', () => gt(`
     (LoomConversation records detect: [ :record | (record at: 'id') = '${id}' ])
@@ -264,6 +267,11 @@ async function verifyCancellation() {
   const parentId = await submit('cancel chat fixture');
   await until('active chat parent', () => fs.existsSync(flag('fixture-cancel-chat-parent')));
   const queuedId = await submit('cancel queued fixture');
+  const ordinary = await submit('ordinary queued message');
+  await until('ordinary chat call visible while its parent is still running', async () => {
+    const state = await webCallQueue('independent-chat-admission');
+    return state.current?.messageId === parentId && state.waiting[0]?.messageId === queuedId && state.waiting[1]?.messageId === ordinary;
+  });
   assert.equal((await cancel(queuedId)).ok, true);
   assert.equal((await cancel(queuedId)).ok, true);
   assert.equal((await replyFor(queuedId)).cancelled, true);
@@ -275,6 +283,10 @@ async function verifyCancellation() {
   fs.writeFileSync(flag('release-cancel-chat-parent'), '');
   const parentReply = await until('same parent answers after child cancellation', () => replyFor(parentId));
   assert.equal(parentReply.text, 'parent resumed after cancellation');
+  const ordinaryReply = await until('queued sender saves its own reply', () => replyFor(ordinary));
+  assert.equal(ordinaryReply.text, 'ordinary queued message reply');
+  assert.equal(ordinaryReply.invocation.messageId, ordinary);
+  assert.notEqual(ordinaryReply.invocation.id, parentReply.invocation.id);
   assert.equal((await cancel(parentId)).ok, false);
   assert.equal((await replyFor(childId)).cancelled, true);
   const nextId = await submit('next after cancellation');
@@ -1221,24 +1233,24 @@ async function run() {
     assert.match(requestContent.text, /priority parent fixture/);
     const queuedId = await gt("LoomConversation submit: 'ordinary queued message'", 'queue-ordinary-chat-message');
     const callQueue = () => webCallQueue('read-main-call-queue');
-    const before = await callQueue();
+    const before = await until('ordinary chat message admitted behind the parent', async () => {
+      const state = await callQueue();
+      return state.waiting[0]?.messageId === queuedId && state;
+    });
     assert.equal(before.current.messageId, activeId);
-    assert.deepEqual(before.waiting, []);
-    assert.equal((await webMessagePair(queuedId, 'ordinary-message-awaits-worker')).user.queued, true);
-    // The conversation worker is holding main. Two independent clients reach
-    // that same model entrance before the worker can submit its next chat item.
+    assert.equal((await webMessagePair(queuedId, 'ordinary-message-awaits-model')).user.queued, true);
     await gt('Smalltalk globals at: #LoomTestQueueOrder put: OrderedCollection new. true', 'track-queue-order');
     const objectDone = await submitModel(`LoomCodex fixtureQueueProbe: 'private-queue-argument'.
       LoomTestQueueOrder add: 'object'. true`, 'queued-independent-object');
-    await until('object waits at main entrance', async () => (await callQueue()).waiting[0]?.selector === 'fixtureQueueProbe:');
+    await until('object waits at main entrance', async () => (await callQueue()).waiting[1]?.selector === 'fixtureQueueProbe:');
     const askDone = await submitModel(`LoomCodex ask: 'fixture second model call'.
       LoomTestQueueOrder add: 'ask'. true`, 'queued-independent-ask');
     const admitted = await until('both model calls visible in order', async () => {
       const queue = await callQueue();
-      return queue.waiting.length === 2 && queue;
+      return queue.waiting.length === 3 && queue;
     });
-    assert.deepEqual(admitted.waiting.map(item => item.selector), ['fixtureQueueProbe:', 'ask:']);
-    assert.ok(!JSON.stringify(admitted.waiting[0]).includes('private-queue-argument'));
+    assert.deepEqual(admitted.waiting.map(item => item.selector), ['replyTo:usingContext:', 'fixtureQueueProbe:', 'ask:']);
+    assert.ok(!JSON.stringify(admitted.waiting[1]).includes('private-queue-argument'));
     const mailDone = [];
     for (const subject of ['Travel dates', 'Invoice July']) {
       mailDone.push(await submitModel(`| task | task := Dictionary new at: 'id' put: UUID new asString;
@@ -1249,8 +1261,8 @@ async function run() {
         (await callQueue()).waiting.at(-1)?.summary.includes(subject));
     }
     const fifo = (await callQueue()).waiting;
-    assert.deepEqual(fifo.slice(2).map(item => item.selector), ['replyToMail:usingContext:', 'replyToMail:usingContext:']);
-    assert.notEqual(fifo[2].id, fifo[3].id);
+    assert.deepEqual(fifo.slice(3).map(item => item.selector), ['replyToMail:usingContext:', 'replyToMail:usingContext:']);
+    assert.notEqual(fifo[3].id, fifo[4].id);
     assert.ok(!JSON.stringify(fifo).includes('private mail body'));
     const priorityOne = await gt("LoomConversation submit: 'first priority message'", 'queue-chat-message');
     const priorityTwo = await gt("LoomConversation submit: 'second priority message'", 'queue-next-chat-message');
@@ -1260,9 +1272,8 @@ async function run() {
     assert.equal((await gt(`LoomConversation prioritizeMessage: '${activeId}'`, 'reject-active-promotion')).ok, false);
     const promotedQueue = await callQueue();
     assert.equal(promotedQueue.current.messageId, activeId);
-    assert.deepEqual(promotedQueue.waiting.map(item => item.id), fifo.map(item => item.id));
-    assert.equal(await gt(`(LoomConversation readyPriorityFor: '${activeId}') at: 'id'`,
-      'first-promoted-chat-message'), priorityOne);
+    assert.deepEqual(promotedQueue.waiting.slice(0, 2).map(item => item.messageId), [priorityOne, priorityTwo]);
+    assert.deepEqual(promotedQueue.waiting.slice(2).map(item => item.id), fifo.map(item => item.id));
     fs.writeFileSync(path.join(fixture, 'priority-claim-release'), '');
     assert.equal(await until('priority subrequest opens', () => read(path.join(fixture, 'priority-child-active.json'))),
       priorityOne);
@@ -1271,7 +1282,8 @@ async function run() {
     assert.equal(priorityState.suspendedMessageId, activeId);
     const nestedQueue = await callQueue();
     assert.equal(nestedQueue.current.messageId, priorityOne);
-    assert.deepEqual(nestedQueue.waiting.map(item => item.id), fifo.map(item => item.id));
+    assert.equal(nestedQueue.waiting[0].messageId, priorityTwo);
+    assert.deepEqual(nestedQueue.waiting.slice(1).map(item => item.id), fifo.map(item => item.id));
     assert.equal(await gt('LoomCodex callQueue suspended queueId', 'chat-parent-suspended'), before.current.id);
     const rowFor = id => priorityState.messages.find(row => row.id === id + '-user');
     assert.equal(rowFor(activeId).waitingToResume, true);

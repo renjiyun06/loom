@@ -638,7 +638,8 @@ try {
     await page.evaluate(() => fixture.notify('github-trending', {latestActivity: {seq:1, kind:'file', title:'修改文件', status:'completed', durationMs:900}}));
     await page.waitForSelector(preview('github-trending') + ' .chat-summary-duration');
     const queueToggle = card('main') + ' .queue-toggle';
-    await page.waitForFunction(sel => document.querySelector(sel).innerText.includes('处理来信'), {}, queueToggle);
+    await page.waitForFunction(sel => document.querySelector(sel).innerText.includes('核对附件'), {}, queueToggle);
+    assert.ok(!(await page.$eval(queueToggle, node => node.innerText)).includes('处理来信'));
     assert.equal(await page.$eval(card('empty') + ' .queue-headlines', node => node.textContent), '');
     await page.click(queueToggle);
     await page.waitForSelector(card('main') + ' .queue-panel li:nth-child(2)', {visible:true});
@@ -1255,7 +1256,7 @@ try {
       assert.equal(visible, labels[0]);
       assert.ok([labels[0], '收起' + labels[0]].includes(accessible), accessible);
     } else {
-      if (selector === '#chatActivityToggle') assert.equal(visible, labels.join(' '));
+      assert.equal(visible, labels.join(' '));
       for (const label of labels) assert.ok(visible.includes(label) && accessible.includes(label), JSON.stringify({visible, accessible, label}));
     }
     return accessible;
@@ -1449,7 +1450,6 @@ try {
   assert.deepEqual(await assertActivityPreview(finished), latest, 'Loading earlier pages should preserve the collapsed latest activity');
   assert.deepEqual(await chatGeometry(), compactChat, 'Closing activity shifted the chat');
   const queueRows = () => shell.$$eval('#queueCalls > li', rows => rows.map(row => row.dataset.id));
-  const queueCaptions = () => shell.$$eval('#queueHeadlines .queue-caption', nodes => nodes.map(n => n.textContent));
   const rowLabels = () => shell.$$eval('#queueCalls .queue-row-state', nodes => nodes.map(n => n.textContent));
   const waitQueueRows = ids => shell.waitForFunction(expected => {
     const rows = Array.from(document.querySelectorAll('#queueCalls > li'), n => n.dataset.id);
@@ -1458,11 +1458,10 @@ try {
   const waitQueueTitle = label => shell.waitForFunction(text =>
     document.querySelector('#queueToggle').getClientRects().length > 0 &&
     document.querySelector('#queueHeadlines').innerText.includes(text), {}, label);
-  await waitQueueTitle('拟定邮件回复');
+  await waitQueueTitle(a.title);
   await assertCompactRail(shell);
-  await assertRailHeader('#queueToggle', false, '当前', a.title, '队首', b.title, '等待 1 项');
+  await assertRailHeader('#queueToggle', false, '进行中', a.title, '等待 1 项');
   await assertNoMouseFeedback(shell, '#queueToggle');
-  assert.deepEqual(await queueCaptions(), ['当前', '队首']);
   assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
   await shell.focus('#queueToggle');
   await shell.keyboard.press('Enter');
@@ -1502,7 +1501,7 @@ try {
   await shell.click('#queueToggle');
   await shell.waitForSelector(separator, {hidden: true});
   await assertRailHeader('#chatActivityToggle', true, '活动记录');
-  await assertRailHeader('#queueToggle', false, a.title, b.title);
+  await assertRailHeader('#queueToggle', false, '进行中', a.title, '等待 1 项');
   const onlyActivity = await panelSizes();
   assert.ok(onlyActivity[0] > splitSizes[0] && onlyActivity[1] === 0);
   await shell.click('#queueToggle');
@@ -1537,13 +1536,11 @@ try {
   assert.deepEqual(await rowLabels(), ['等待 1']);
   await shell.click('#queueToggle');
   await waitQueueTitle(a.title);
-  await assertRailHeader('#queueToggle', false, '队首', a.title, '等待 1 项');
-  assert.deepEqual(await queueCaptions(), ['队首']);
+  await assertRailHeader('#queueToggle', false, a.title, '等待 1 项');
 
   queue = {current: c, waiting: []};
   await waitQueueTitle(c.title);
-  await assertRailHeader('#queueToggle', false, '当前', c.title);
-  assert.deepEqual(await queueCaptions(), ['当前']);
+  await assertRailHeader('#queueToggle', false, '进行中', c.title);
   await shell.click('#queueToggle');
   assert.deepEqual(await queueRows(), [c.id]);
   assert.equal(await shell.$eval('#queueCount', n => n.hidden), true);

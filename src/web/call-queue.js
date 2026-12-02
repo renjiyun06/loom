@@ -8,12 +8,6 @@ function queueView({root, element, setText, refresh}) {
   const calls = root.querySelector(".queue-list");
   let snapshot;
   let signature;
-  function field(label, item) {
-    const span = element("span", "queue-field");
-    const text = item.summary && item.summary !== item.title ? item.title + "　" + item.summary : item.title;
-    span.append(element("span", "queue-caption", label), element("span", "queue-value", text));
-    return span;
-  }
 
   function clear() {
     snapshot = undefined;
@@ -69,10 +63,9 @@ function queueView({root, element, setText, refresh}) {
       clear();
     } else {
       snapshot = {current, waiting};
-      const labels = [];
-      if (current) labels.push(field("当前", current));
-      if (waiting.length) labels.push(field("队首", waiting[0]));
-      headlines.replaceChildren(...labels);
+      const first = current || waiting[0];
+      headlines.replaceChildren(element("span", "queue-value", first.title || first.summary));
+      if (current) headlines.prepend(element("span", "queue-caption", "进行中"));
       setText(count, waiting.length ? "等待 " + waiting.length + " 项" : "");
       count.hidden = !waiting.length;
       if (!panel.hidden) renderPanel();

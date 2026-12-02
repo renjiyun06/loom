@@ -942,8 +942,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   color: inherit;
   text-align: start;
 }
-.queue-headlines { display: flex; flex: 1; gap: .65rem; min-width: 0; }
-.queue-field { display: flex; flex: 1; align-items: baseline; gap: .35rem; min-width: 0; }
+.queue-headlines { display: flex; flex: 1; align-items: baseline; gap: .35rem; min-width: 0; }
 .queue-caption, .queue-count { flex: none; }
 .queue-value, .queue-row-title, .queue-preview {
   overflow: hidden;

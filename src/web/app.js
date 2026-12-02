@@ -1325,6 +1325,10 @@ function newMessage() {
   const state = element("div", "message-state");
   const status = element("span", "message-state-label");
   status.setAttribute("role", "status");
+  const statusText = element("span");
+  const dots = element("span", "processing-dots");
+  dots.setAttribute("aria-hidden", "true");
+  status.append(statusText, dots);
   const promote = element("button", "quiet message-action message-promote", "插队");
   promote.type = "button";
   promote.setAttribute("aria-description", "排到普通待处理消息前面");
@@ -1339,7 +1343,7 @@ function newMessage() {
   details.append(voiceStatus, state);
   footer.append(details, time);
   row.append(body, footer);
-  const node = { row, footer, details, time, audio, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, status, promote, cancel, error };
+  const node = { row, footer, details, time, audio, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, statusText, dots, promote, cancel, error };
   promote.addEventListener("click", () => actOnMessage(node, "promote"));
   cancel.addEventListener("click", () => actOnMessage(node, "cancel"));
   return node;
@@ -1364,7 +1368,7 @@ async function actOnMessage(node, action) {
       node.unanswered = node.cancellable = false;
       updateMessageState(node, false, false);
     } else if (!node.promote.hidden) {
-      window.LoomLoading.setText(node.status, "优先排队中");
+      window.LoomLoading.setText(node.statusText, "优先排队中");
       node.promote.hidden = true;
     }
     callQueue?.refresh();
@@ -1464,8 +1468,9 @@ function updateMessageState(node, processing, queued, priority, waiting = false)
   node.state.hidden = !queued && !processing && !waiting && !node.cancelled && node.cancel.hidden;
   node.details.hidden = node.state.hidden && node.voiceStatus.hidden;
   node.footer.hidden = node.details.hidden && node.time.hidden;
-  const status = node.cancelled ? "已取消" : processing ? "处理中..." : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "";
-  window.LoomLoading.setText(node.status, status, Boolean(processing && !node.cancelled && !voiceLoading));
+  const status = node.cancelled ? "已取消" : processing ? "处理中" : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "";
+  window.LoomLoading.setText(node.statusText, status, Boolean(processing && !node.cancelled && !voiceLoading));
+  setText(node.dots, processing && !node.cancelled ? "..." : "");
   node.promote.hidden = !queued || priority;
   if (node.promote.hidden && node.cancel.hidden) node.error.hidden = true;
 }

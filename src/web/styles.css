@@ -707,12 +707,12 @@ a { color: var(--accent); text-underline-offset: .15em; }
   font-size: .75rem;
   overflow-wrap: anywhere;
 }
-.message[data-role="user"] .message-meta { align-self: stretch; }
+.message[data-role="user"] .message-meta { align-self: stretch; flex-wrap: nowrap; align-items: flex-start; }
 .message-meta-details {
   display: flex;
   flex: 1 1 auto;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   min-width: 0;
   gap: .12rem .7rem;
 }
@@ -887,8 +887,10 @@ a { color: var(--accent); text-underline-offset: .15em; }
 .voice-error { margin: .25rem 0 0; font-size: .8rem; }
 .message-attachments:not([hidden]) + .message-voice:not([hidden]),
 .message-body > :is(.message-voice, .message-attachments):not([hidden]) ~ .message-text:not([hidden]) { margin-top: .35rem; }
-.message-state { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: .1rem .4rem; }
+.message-state { display: flex; flex-wrap: wrap; align-items: flex-start; min-width: 0; gap: .1rem .4rem; }
 .message-action {
+  align-items: flex-start;
+  border-block-width: 0;
   min-height: 1.5rem;
   padding: 0 .2rem;
   color: var(--accent);
@@ -1157,6 +1159,16 @@ a { color: var(--accent); text-underline-offset: .15em; }
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
   :root { --inner-width: 100%; --chat-padding: .75rem; }
   .message-scroll { scrollbar-gutter: stable; }
+  .message-action { text-decoration: none; }
+  .message-state-label .loom-loading-spinner { display: none; }
+  .processing-dots:not(:empty) { display: inline-block; }
+  @media (prefers-reduced-motion: no-preference) {
+    .processing-dots:not(:empty) { animation: processing-dots 1.2s steps(3, end) infinite; }
+  }
+}
+@keyframes processing-dots {
+  from { clip-path: inset(0 100% 0 0); }
+  75%, to { clip-path: inset(0); }
 }
 
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
@@ -1234,12 +1246,6 @@ a { color: var(--accent); text-underline-offset: .15em; }
   }
   .phone-activity-content:not(:has(> .chat-activity-panel:not([hidden]))) { display: none; }
   .phone-activity-content > .chat-activity-panel { flex: 1; }
-  .message[data-role="user"] .message-meta {
-    flex-wrap: nowrap;
-    align-items: flex-start;
-  }
-  .message-meta-details, .message-state, .message-action { align-items: flex-start; }
-  .message-action { border-block-width: 0; }
   .phone-chat-header {
     --phone-logo-size: 1.75rem;
     display: grid;

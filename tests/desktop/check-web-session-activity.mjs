@@ -852,6 +852,8 @@ try {
   messages[6].audio = {id: 'playable', state: 'completed', durationSeconds: 8};
   const audioReads = [];
   const cancellable = Object.assign(messages.at(-2), {id: 'target-user', queued: true, cancellable: true});
+  const desktopActive = Object.assign(messages.at(-8), {id: 'desktop-user', processing: true, cancellable: true, at: '2026-12-01T10:30:00Z'});
+  messages.at(-6).at = desktopActive.at;
   let phoneMessageState;
   const firstState = Promise.withResolvers();
   let settingsRead;
@@ -971,7 +973,7 @@ try {
       if (error) return request.respond({status: 503, contentType: 'application/json', body: JSON.stringify({error})});
     }
     if (pathname === '/api/settings' && request.method() === 'POST') current.fast = JSON.parse(request.postData()).fast;
-    const data = pathname === '/api/state' ? phoneMessageState ?? {messages, nextBefore: null, busy: false} :
+    const data = pathname === '/api/state' ? phoneMessageState ?? {messages, activeMessageId: 'desktop', nextBefore: null, busy: false} :
       pathname === '/api/toolbar' ? {current, modelLabel: model.label, ...usage} :
       pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model]} : undefined;
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
@@ -1094,6 +1096,28 @@ try {
   await assertNoMouseFeedback(shell, playable + ' .voice-options-toggle');
   await shell.$eval('#messageScroll', scroll => {scroll.scrollTop = scroll.scrollHeight;});
   const target = '[data-id="target-user"]';
+  const desktopFooter = await shell.evaluate(referenceId => {
+    const active = document.querySelector('[data-id="desktop-user"]');
+    const reference = document.querySelector('[data-id="' + referenceId + '"]');
+    function textGap(row, selector) {
+      const range = document.createRange();
+      range.selectNodeContents(row.querySelector(selector));
+      return range.getBoundingClientRect().top - row.querySelector('.message-body').getBoundingClientRect().bottom;
+    }
+    const dots = active.querySelector('.processing-dots');
+    return {animation: getComputedStyle(dots).animationName, dots: dots.textContent,
+      spinner: active.querySelector('.loom-loading-spinner')?.checkVisibility() || false,
+      time: textGap(active, '.message-time'), reference: textGap(reference, '.message-time'),
+      status: textGap(active, '.message-state-label > span'), action: textGap(active, '.message-cancel'),
+      decorations: [...document.querySelectorAll('[data-id="target-user"] .message-action')].map(button => getComputedStyle(button).textDecorationLine)};
+  }, messages.at(-6).id);
+  assert.equal(desktopFooter.animation, 'processing-dots');
+  assert.equal(desktopFooter.dots, '...');
+  assert.equal(desktopFooter.spinner, false);
+  assert.deepEqual(desktopFooter.decorations, ['none', 'none']);
+  for (const gap of [desktopFooter.time, desktopFooter.status, desktopFooter.action]) {
+    assert.ok(Math.abs(gap - desktopFooter.reference) <= 1, 'Desktop footer spacing: ' + JSON.stringify(desktopFooter));
+  }
   await shell.click(target + ' .message-cancel');
   await shell.waitForFunction(selector => {
     const row = document.querySelector(selector);

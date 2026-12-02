@@ -57,8 +57,8 @@ const mediaRefreshInterval = 10 * 60_000;
 const previewableImageExtension = /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|tiff?|webp)$/i;
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const voiceLabels = new Map(Object.entries({
-  queued: "等待转录", preparing: "正在准备音频", uploading: "正在上传音频",
-  processing: "正在转录", transcribing: "正在转录", correcting: "正在纠正转录",
+  queued: "等待转录", preparing: "准备音频中", uploading: "上传中",
+  processing: "转录中", transcribing: "转录中", correcting: "纠正中",
   corrected: "", completed: "", failed: "转录失败", correctionFailed: "纠正失败",
   unknown: "转录结果待核对", missing: "找不到原音",
 }));
@@ -1321,7 +1321,6 @@ function newMessage() {
   corrections.append(element("p", "", "补充"), correctionList);
   const footer = element("div", "message-meta");
   const details = element("div", "message-meta-details");
-  const voiceStatus = element("span", "message-voice-status");
   const state = element("div", "message-state");
   const status = element("span", "message-state-label");
   status.setAttribute("role", "status");
@@ -1340,10 +1339,10 @@ function newMessage() {
   error.hidden = true;
   state.append(status, promote, cancel, error);
   body.append(attachments, audio, content, corrections);
-  details.append(voiceStatus, state);
+  details.append(state);
   footer.append(details, time);
   row.append(body, footer);
-  const node = { row, footer, details, time, audio, voiceFallback, voiceStatus, content, attachments, corrections, correctionList, state, statusText, dots, promote, cancel, error };
+  const node = { row, footer, details, time, audio, voiceFallback, content, attachments, corrections, correctionList, state, statusText, dots, promote, cancel, error };
   promote.addEventListener("click", () => actOnMessage(node, "promote"));
   cancel.addEventListener("click", () => actOnMessage(node, "cancel"));
   return node;
@@ -1368,8 +1367,7 @@ async function actOnMessage(node, action) {
       node.unanswered = node.cancellable = false;
       updateMessageState(node, false, false);
     } else if (!node.promote.hidden) {
-      window.LoomLoading.setText(node.statusText, "优先排队中");
-      node.promote.hidden = true;
+      updateMessageState(node, false, true, true);
     }
     callQueue?.refresh();
   } catch (error) {
@@ -1445,7 +1443,8 @@ function updateMessage(node, data) {
     node.voicePlayer.update(source, audio.durationSeconds);
   }
   node.audioId = audio?.id;
-  node.voiceLabel = audio?.error || voiceLabels.get(audio?.state) || "";
+  node.voiceLabel = audio ? audio.error || voiceLabels.get(audio.state) || "" : null;
+  node.row.classList.toggle("voice-message", Boolean(audio));
   node.voiceInProgress = !audio?.error && activeVoiceStates.has(audio?.state);
   node.voiceFallback.hidden = !audio || Boolean(source || text || node.attachments.childElementCount || corrections.length);
   node.audio.hidden = !showPlayer && node.voiceFallback.hidden;
@@ -1459,17 +1458,18 @@ function updateMessage(node, data) {
 }
 
 function updateMessageState(node, processing, queued, priority, waiting = false) {
-  setText(node.voiceStatus, node.voiceLabel);
-  node.voiceStatus.hidden = !node.voiceLabel;
   node.row.classList.toggle("processing", processing);
   node.row.classList.toggle("waiting-to-resume", waiting);
   node.cancel.hidden = !node.cancellable;
-  node.state.hidden = !queued && !processing && !waiting && !node.cancelled && node.cancel.hidden;
-  node.details.hidden = node.state.hidden && node.voiceStatus.hidden;
+  const queueLabel = queued ? (priority ? "优先排队中" : "等待处理") : "";
+  const status = node.cancelled ? "已取消" : waiting ? "等待继续" :
+    node.voiceLabel || (processing ? "处理中" : queueLabel);
+  const inProgress = !node.cancelled && !waiting && (node.voiceLabel ? node.voiceInProgress : processing);
+  node.state.hidden = !status && node.cancel.hidden && !queued;
+  node.details.hidden = node.state.hidden;
   node.footer.hidden = node.details.hidden && node.time.hidden;
-  const status = node.cancelled ? "已取消" : processing ? "处理中" : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "";
-  window.LoomLoading.setText(node.statusText, status, Boolean(processing && !node.cancelled && !node.voiceInProgress));
-  setText(node.dots, processing && !node.cancelled ? "..." : "");
+  window.LoomLoading.setText(node.statusText, status, inProgress && node.voiceLabel === null);
+  setText(node.dots, inProgress ? "..." : "");
   node.promote.hidden = !queued || priority;
   if (node.promote.hidden && node.cancel.hidden) node.error.hidden = true;
 }

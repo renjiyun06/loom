@@ -397,12 +397,15 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
   assert.ok(await page.$eval(short + ' [role="alert"]', error => error.getBoundingClientRect().height > parseFloat(getComputedStyle(error).lineHeight) * 1.5),
     'Exercise a status error that wraps across multiple lines');
   compareDate('wrapped action error', await measure('short'));
-  activeMessage.audio = {state: 'transcribing'};
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const active = '[data-id="active-user"]';
-  await page.waitForFunction(selector => document.querySelector(selector)?.innerText === '正在转录', {}, active + ' .message-voice-status');
-  assert.equal(await page.$eval(active + ' .message-state-label', node => node.textContent), '处理中...');
-  assert.equal(await page.$(active + ' .loom-loading-spinner'), null);
+  for (const [stage, label] of [['uploading', '上传中'], ['transcribing', '转录中'], ['correcting', '纠正中'], ['corrected', '处理中']]) {
+    activeMessage.audio = {state: stage};
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.waitForFunction((selector, label) => document.querySelector(selector)?.textContent === label + '...',
+      {}, active + ' .message-state-label', label);
+    assert.equal(await page.$(active + ' .loom-loading-spinner'), null);
+    assert.equal(await page.$eval(active + ' .message-meta-details', node => node.innerText.replace(/\s/g, '')), label + '...取消');
+  }
   await page.tap(active + ' .message-cancel');
   await page.waitForFunction(() => document.querySelector('[data-id="active-user"] .message-state-label').textContent === '已取消');
   assert.equal(await page.$(active + ' .loom-loading-spinner'), null);

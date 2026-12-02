@@ -1161,10 +1161,12 @@ a { color: var(--accent); text-underline-offset: .15em; }
   .message-scroll { scrollbar-gutter: stable; }
   .message-action { text-decoration: none; }
   .message-state-label .loom-loading-spinner { display: none; }
-  .processing-dots:not(:empty) { display: inline-block; }
-  @media (prefers-reduced-motion: no-preference) {
-    .processing-dots:not(:empty) { animation: processing-dots 1.2s steps(3, end) infinite; }
-  }
+  .processing-dots { --dots-animation: processing-dots; }
+}
+.voice-message .processing-dots { --dots-animation: processing-dots; }
+.processing-dots:not(:empty) { display: inline-block; }
+@media (prefers-reduced-motion: no-preference) {
+  .processing-dots:not(:empty) { animation: var(--dots-animation, none) 1.2s steps(3, end) infinite; }
 }
 @keyframes processing-dots {
   from { clip-path: inset(0 100% 0 0); }

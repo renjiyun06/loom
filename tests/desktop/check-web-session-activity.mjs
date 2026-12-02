@@ -990,7 +990,7 @@ async function run() {
       if (pathname === '/api/chat-activity' && searchParams.has('session')) {
         if (!signedIn) return request.respond({status: 401});
         const session = searchParams.get('session');
-        scopedActivityReads.push(session);
+        scopedActivityReads.push({session, incremental: searchParams.has('after')});
         if (session === 'cedar') {
           const after = searchParams.get('after');
           const sequences = after === null ? range(1, 25) : after === '25-25' ? [26] : [];
@@ -1769,16 +1769,28 @@ async function run() {
       'The latest activity should appear in the grip only while collapsed');
   }
   const touch = (type, x, y) => ax.send('Input.dispatchTouchEvent', {
-    type, touchPoints: type === 'touchEnd' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
+    type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
   });
-  async function swipeCodeBlock() {
-    const selector = '[data-id="fixture-59"] pre';
-    const start = await shell.$eval(selector, block => {
-      block.scrollIntoView({block: 'center'});
+  async function swipeCodeBlock(selector = '[data-id="fixture-59"] pre') {
+    await shell.$eval(selector, block => {
+      block.scrollIntoView({block: 'center', behavior: 'instant'});
       block.scrollLeft = 0;
-      const box = block.getBoundingClientRect();
-      return {x: box.left + box.width * .65, y: box.top + box.height / 2, range: block.scrollWidth - block.clientWidth};
     });
+    // Incoming activity can move the code beneath the finger between scrollIntoView and touchStart.
+    const point = await shell.waitForFunction(async selector => {
+      const block = document.querySelector(selector), previousTop = block.getBoundingClientRect().top;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = block.getBoundingClientRect();
+      const x = box.left + box.width * .65, y = box.top + box.height / 2;
+      if (Math.abs(box.top - previousTop) > 1) return false;
+      if (!block.contains(document.elementFromPoint(x, y))) {
+        block.scrollIntoView({block: 'center', behavior: 'instant'});
+        return false;
+      }
+      return {x, y, range: block.scrollWidth - block.clientWidth};
+    }, {timeout: 4000}, selector);
+    const start = await point.jsonValue();
+    await point.dispose();
     assert.ok(start.range > 64, 'The code fixture should overflow horizontally');
     await touch('touchStart', start.x, start.y);
     for (const delta of [16, 32, 64]) await touch('touchMove', start.x - delta, start.y);
@@ -1835,15 +1847,69 @@ async function run() {
     await shell.waitForFunction((sel, prior) => document.querySelector(sel).scrollTop > prior + 8, {}, viewport, start.top);
     assert.equal((await drawerPosition()).height, before.height, 'Swiping on the activity list should only scroll its contents');
   }
-  async function swipeDrawerSession(viewport, direction) {
-    const start = await shell.$eval(viewport, (pane, direction) => {
-      const box = pane.getBoundingClientRect();
-      return {x: box.left + box.width * (direction < 0 ? .77 : .23), y: box.top + box.height / 2,
-        distance: box.width * .45};
+  async function dragSessionPages(from, to, direction, distances, release) {
+    const start = await shell.$eval(from, (panel, direction) => {
+      const box = panel.getBoundingClientRect();
+      const list = panel.querySelector('.activity-transcript').getBoundingClientRect();
+      return {left: box.left, width: box.width, x: list.left + list.width * (direction < 0 ? .77 : .23),
+        y: list.top + list.height / 2};
     }, direction);
+    const fromName = direction < 0 ? 'main' : 'cedar';
+    const toName = direction < 0 ? 'cedar' : 'main';
+    const moves = await shell.evaluateHandle(() => {
+      const seen = {x: null};
+      const receive = event => { seen.x = event.changedTouches[0].clientX; };
+      document.addEventListener('touchmove', receive, {capture: true, passive: true});
+      seen.stop = () => document.removeEventListener('touchmove', receive, true);
+      return seen;
+    });
     await touch('touchStart', start.x, start.y);
-    for (const progress of [.15, .4, .7, 1]) await touch('touchMove', start.x + direction * start.distance * progress, start.y + progress * 3);
-    await touch('touchEnd');
+    for (const distance of distances) {
+      const delta = Math.round(start.width * distance) * direction;
+      await touch('touchMove', start.x + delta, start.y + 2);
+      await shell.waitForFunction((seen, x) => seen.x !== null && Math.abs(seen.x - x) <= 1,
+        {timeout: 600}, moves, Math.round(start.x + delta));
+      await shell.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      // This read happens while the finger is down. A slide started only on release cannot pass.
+      const geometry = await shell.evaluate((from, to, start) => {
+        const outgoing = document.querySelector(from), incoming = document.querySelector(to);
+        if (!outgoing?.checkVisibility() || !incoming?.checkVisibility()) return null;
+        const a = outgoing.getBoundingClientRect(), b = incoming.getBoundingClientRect();
+        const visibleWidth = rect => Math.min(rect.right, start.left + start.width) - Math.max(rect.left, start.left);
+        return {offset: a.left - start.left, between: b.left - a.left, width: a.width, widthDifference: a.width - b.width,
+          stagger: a.top - b.top, outgoingVisible: visibleWidth(a), incomingVisible: visibleWidth(b)};
+      }, from, to, start);
+      assert.ok(geometry && Math.abs(geometry.offset - delta) <= 4 && Math.abs(geometry.widthDifference) <= 2 &&
+        Math.abs(geometry.between + direction * geometry.width) <= 3 && Math.abs(geometry.stagger) <= 2 &&
+        geometry.outgoingVisible > 8 && geometry.incomingVisible > 8,
+        'Both real activity pages must track the held finger: ' + JSON.stringify({fromName, toName, delta, geometry}));
+      await waitForSessionName(fromName);
+    }
+    await moves.evaluate(seen => seen.stop());
+    await moves.dispose();
+    await shell.waitForFunction((from, to) => [from, to].every(selector => {
+      const panel = document.querySelector(selector);
+      const sample = selector.includes('cedar') ? 'cedar 工作 25' : '录音已核对';
+      const clip = document.getElementById('phoneActivityPages').getBoundingClientRect();
+      return panel.innerText.includes(sample) && [...panel.querySelectorAll('li[data-seq]')].some(row => {
+        const box = row.getBoundingClientRect();
+        return row.textContent.trim() && row.checkVisibility() && box.right > clip.left && box.left < clip.right &&
+          box.bottom > clip.top && box.top < clip.bottom;
+      });
+    }), {timeout: 4000}, from, to);
+    // Pause on a short drag so that it exercises the distance threshold rather than a flick.
+    if (release === 'rebound') await shell.evaluate(() => new Promise(resolve => setTimeout(resolve, 200)));
+    await touch(release === 'cancel' ? 'touchCancel' : 'touchEnd');
+    const commit = release === 'commit';
+    await waitForSessionName(commit ? toName : fromName);
+    await shell.waitForFunction((settled, other, start) => {
+      const page = document.querySelector(settled), neighbor = document.querySelector(other);
+      if (!page?.checkVisibility() || page.parentElement.getAnimations().some(a => a.playState === 'running') ||
+          Math.abs(page.getBoundingClientRect().left - start.left) > 1) return false;
+      if (!neighbor?.checkVisibility()) return true;
+      const b = neighbor.getBoundingClientRect();
+      return b.right <= start.left + 1 || b.left >= start.left + start.width - 1;
+    }, {}, commit ? to : from, commit ? from : to, start);
   }
   const waitForSessionName = name => shell.waitForFunction(name => {
     const title = document.getElementById('phoneActivitySessionName');
@@ -1866,6 +1932,7 @@ async function run() {
     }
     if (width === 390) await shell.type('#messageInput', '未发送');
     const namesBefore = sessionListReads.length;
+    const scopedStart = scopedActivityReads.length;
     await push({...longTool, seq: 79, revision: 79, status: 'running'});
     await shell.waitForFunction((sel, text) => document.querySelector(sel)?.textContent === text, {}, newest, longTool.title);
     if (width === 320) assert.ok(await shell.$eval(newest, node => node.scrollWidth > node.clientWidth &&
@@ -1878,7 +1945,12 @@ async function run() {
       await assertSpinnerGeometry(shell, summary + runningStatus);
       await shell.emulateMediaFeatures([]);
     }
+    const firstNeighbor = width === 390 ? shell.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname === '/api/chat-activity' && url.searchParams.get('session') === 'cedar' && !url.searchParams.has('after');
+    }) : null;
     await dragPhoneDrawer(true);
+    if (firstNeighbor) await firstNeighbor;
     await shell.waitForSelector(panel, {visible: true});
     await waitForSessionName('main');
     assert.ok(sessionListReads.length > namesBefore, 'Opening the drawer should retrieve the available sessions');
@@ -1943,23 +2015,27 @@ async function run() {
         .filter(node => node.textContent === title && node.checkVisibility()).map(node => !!node.closest('.chat-turn-live')), title);
       assert.deepEqual(locations, [true], 'A live activity should appear once, in the drawer footer: ' + title);
     }
-    await push(item(86, {...turn, kind: 'message', phase: 'final_answer', text: '**录音已核对**', title: '完成核对', turnStatus: 'completed'}));
+    const finalText = '**录音已核对**\n\n```\n' + '0123456789'.repeat(18) + '\n```';
+    await push(item(86, {...turn, kind: 'message', phase: 'final_answer', text: finalText, title: '完成核对', turnStatus: 'completed'}));
     await shell.waitForSelector(group + ' [data-phase="final_answer"] strong');
     assert.equal(await shell.$eval(group + ' [data-phase="final_answer"] strong', node => node.textContent), '录音已核对');
     let expectedLatest = '完成核对';
     if (width === 390) {
       const cedar = '#phoneActivityContent .phone-session-panel[data-session="cedar"]';
       const cedarViewport = cedar + ' .activity-transcript';
-      const scopedStart = scopedActivityReads.length;
-      await swipeDrawerSession(transcript, -1);
-      await waitForSessionName('cedar');
+      await swipeCodeBlock(group + ' [data-phase="final_answer"] pre');
+      await waitForSessionName('main');
+      await shell.$eval(transcript, pane => { pane.scrollTop = (pane.scrollHeight - pane.clientHeight) / 2; });
+      assert.ok(scopedActivityReads.slice(scopedStart).every(read => read.session === 'cedar' && !read.incremental),
+        'Only the adjacent session snapshot should be fetched before dragging');
+      await dragSessionPages(panel, cedar, -1, [.08, .11, .06], 'rebound');
+      await dragSessionPages(panel, cedar, -1, [.18, .43], 'cancel');
+      await dragSessionPages(panel, cedar, -1, [.18, .45, .30, .55], 'commit');
       await shell.waitForSelector(cedar + ' [data-seq="25"]', {visible: true});
       await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('cedar 工作 26'), {}, cedar);
-      assert.equal(await shell.$eval(panel, node => node.checkVisibility()), false);
       await scrollPhoneDrawer(cedarViewport);
       await waitForSessionName('cedar');
-      await swipeDrawerSession(cedarViewport, 1);
-      await waitForSessionName('main');
+      await dragSessionPages(cedar, panel, 1, [.17, .40, .27, .55], 'commit');
       await shell.waitForSelector(group + ' [data-phase="final_answer"] strong', {visible: true});
       assert.equal(await shell.$eval('#messageInput', input => input.value), '未发送的草稿');
       await shell.tap('#phoneActivityNext');
@@ -1967,7 +2043,8 @@ async function run() {
       expectedLatest = '主会话最新进度';
       await push(item(87, {title: expectedLatest}));
       await shell.waitForFunction((sel, title) => document.querySelector(sel)?.textContent === title, {}, newest, expectedLatest);
-      assert.deepEqual([...new Set(scopedActivityReads.slice(scopedStart))], ['cedar'], 'Only the selected additional session should load');
+      const polled = scopedActivityReads.slice(scopedStart).filter(read => read.incremental).map(read => read.session);
+      assert.deepEqual([...new Set(polled)], ['cedar'], 'Hidden neighbors should never poll for changes');
     }
     await dragPhoneDrawer(false);
     await shell.waitForFunction((sel, title) => document.querySelector(sel)?.textContent === title, {}, newest, expectedLatest);
@@ -2007,6 +2084,7 @@ async function run() {
     await shell.goto(origin + 'empty-fixture');
     const phoneQueueReads = queueReads;
     const rosterReads = sessionListReads.length;
+    const otherReads = scopedActivityReads.length;
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
     await openPhone(origin + '?width=' + width + (width === 390 ? '#session-requests' : '#activity'));
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
@@ -2014,6 +2092,7 @@ async function run() {
     await shell.waitForFunction(expected => document.querySelectorAll('#messageList > li').length === expected, {}, messages.length);
     await assertPhoneActivityCollapsed(shell);
     assert.equal(sessionListReads.length, rosterReads, 'A collapsed drawer should not fetch the session list');
+    assert.equal(scopedActivityReads.length, otherReads, 'A collapsed drawer should not prefetch another session');
     await assertPhoneScrollbars(shell);
     if (width === 390 || width === 932) await swipeCodeBlock();
     if (width === 390) {

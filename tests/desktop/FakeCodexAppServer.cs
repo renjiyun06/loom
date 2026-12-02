@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Web.Script.Serialization;
 
 public static class FakeCodexAppServer {
-    const string LoomWake = "Loom \u8c03\u7528\u4e86\u4f60\u3002";
+    const string LoomWake = "Loom \u8c03\u7528\u4e86\u4f60";
     const string LoomContinue = "\u7ee7\u7eed";
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static string threadId, turnId, lateFailureTurn, dispatchParentTurn, dispatchTextTurn, cancelChatTurn, cancelChildId;

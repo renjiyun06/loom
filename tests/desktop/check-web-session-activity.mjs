@@ -2061,7 +2061,7 @@ try {
   }
   await assertActivityPreviewRevisions(shell);
   const turnId = 'request-200';
-  const prompt = 'Loom 调用了你。';
+  const prompt = 'Loom 调用了你';
   const commentary = '先核对调用记录。\n再检查工具状态。';
   const finalText = '已核对。<img data-unsafe-test> 是消息正文。';
   const turnItem = (seq, values) => item(seq, {turnId, turnStatus: 'running', ...values});

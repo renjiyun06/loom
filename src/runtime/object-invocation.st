@@ -12,7 +12,7 @@ invocation := (Object << #LMInvocation
   prioritized nestedResult nestedFailure nestedReceipt priorityRun cancelSubrequest subrequestId);
  package: 'Loom-Codex') install.
 Smalltalk globals at: #LoomPendingInvocations ifAbsentPut: [ Dictionary new ].
-invocation class compile: 'wakeText ^ ''Loom 调用了你。'''.
+invocation class compile: 'wakeText ^ ''Loom 调用了你'''.
 invocation class compile: 'pendingAt: id
  ^ LoomPendingInvocations at: id ifAbsent: [ self error: ''This Loom object invocation is no longer active'' ]'.
 invocation compile: 'message: aMessage caller: aContext

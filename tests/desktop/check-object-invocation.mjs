@@ -59,5 +59,5 @@ assert.ok(receipt.checks.every(value=>value===true),JSON.stringify(receipt));
 assert.ok(receipt.requestId&&receipt.threadId,JSON.stringify(receipt));
 const request=JSON.parse(fs.readFileSync(path.join(paths.ipc,'codex-requests',receipt.requestId+'.json'),'utf8'));
 assert.equal(request.objectInvocation,true);
-assert.equal(request.prompt,'Loom 调用了你。');
+assert.equal(request.prompt,'Loom 调用了你');
 console.log(JSON.stringify({output,...receipt}));

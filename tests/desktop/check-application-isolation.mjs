@@ -230,7 +230,7 @@ async function verifyGenericCallQueue() {
   const retry = read(path.join(ipc, 'codex-requests', recoveryId + '.json'));
   const firstRequest = read(path.join(ipc, 'codex-requests', retry.originalRequestId + '.json'));
   for (const request of [firstRequest, retry]) {
-    assert.equal(request.prompt, 'Loom 调用了你。');
+    assert.equal(request.prompt, 'Loom 调用了你');
     assert.equal(request.objectInvocation, true);
     assert.equal(request.queueId, firstRequest.queueId);
   }
@@ -242,7 +242,7 @@ async function verifyGenericCallQueue() {
     LoomCodex lastResponse`, 'queued-legacy-text-frame');
   const receipt = (await legacy()).value;
   assert.equal(receipt.text, 'queued before upgrade 回执');
-  assert.equal(read(path.join(ipc, 'codex-requests', receipt.id + '.json')).prompt, 'Loom 调用了你。');
+  assert.equal(read(path.join(ipc, 'codex-requests', receipt.id + '.json')).prompt, 'Loom 调用了你');
 }
 
 async function verifySessionPause() {
@@ -284,7 +284,7 @@ async function verifySessionPause() {
   const starts = fs.readFileSync(path.join(fixture, 'workspace/fixture-turn-starts.jsonl'), 'utf8')
     .trim().split('\n').map(line => JSON.parse(line)).filter(turn => turn.args.threadId === before[1]);
   const sequence = starts.slice(starts.findLastIndex(turn => turn.turnId === before[2]));
-  assert.deepEqual(sequence.map(turn => turn.args.input), ['Loom 调用了你。', '继续', '继续', 'Loom 调用了你。']
+  assert.deepEqual(sequence.map(turn => turn.args.input), ['Loom 调用了你', '继续', '继续', 'Loom 调用了你']
     .map(text => [{type: 'text', text, text_elements: []}]));
   const continuedTurns = sequence.slice(1, 3);
   for (const turn of continuedTurns) assert.deepEqual({...turn.args, input: null}, {...sequence[0].args, input: null});
@@ -315,7 +315,7 @@ async function verifySessionPause() {
     const reader = createChatActivityReader(activityDb);
     const page = reader.page(resumes[1].seq + 1, 1);
     assert.deepEqual([...page.context, ...page.items].filter(item => item.kind === 'request').map(item => item.text),
-      ['Loom 调用了你。', '继续', '继续']);
+      ['Loom 调用了你', '继续', '继续']);
     const delta = reader.changes({revision: resumes[0].change_revision - 1, seq: 0});
     assert.deepEqual(delta.filter(item => item.phase === 'callResume').map(item => item.seq), resumes.map(row => row.seq));
   } finally { activityDb.close(); }
@@ -832,7 +832,7 @@ async function run() {
         ORDER BY rowid' values: { '${recoveryThread}' }) asArray ]`, 'recovery-attempt-ids');
     assert.equal(recoveryRequests.length, 3);
     assert.equal(recoveryRequests[2], recoveryId);
-    assert.ok(recoveryRequests.every(id => requestFor(id).prompt === 'Loom 调用了你。'));
+    assert.ok(recoveryRequests.every(id => requestFor(id).prompt === 'Loom 调用了你'));
     assert.deepEqual(recoveryRequests.map(id => requestFor(id).originalRequestId),
       [undefined, recoveryRequests[0], recoveryRequests[0]]);
     const recoveryReceipts = recoveryRequests.map(id => read(path.join(ipc, 'codex-responses', id + '.json')));
@@ -890,7 +890,7 @@ async function run() {
     const replacementRequest = requestFor(replacementId);
     assert.equal(replacementRequest.originalRequestId, oldHandoff.call.requestId);
     assert.equal(replacementRequest.replacesRequestId, oldHandoff.call.requestId);
-    assert.equal(replacementRequest.prompt, 'Loom 调用了你。');
+    assert.equal(replacementRequest.prompt, 'Loom 调用了你');
     const held = await submitModel(`| session result |
       session := LoomSessions session: 'handoff-fixture'.
       result := session fixtureHeldResult: nil.

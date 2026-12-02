@@ -435,7 +435,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   gap: .35rem;
   width: 100%;
   min-height: 2.4rem;
-  padding: .44rem .55rem;
+  padding: .44rem 1rem;
   border: 0;
   border-radius: .5rem;
   background: transparent;
@@ -467,7 +467,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.session-name { flex: 1 1 auto; min-width: 3ch; font-weight: 550; }
+.session-name { flex: 0 1 auto; min-width: 3ch; font-weight: 550; }
 .session-config {
   display: flex;
   flex: 0 1 auto;
@@ -484,12 +484,10 @@ a { color: var(--accent); text-underline-offset: .15em; }
 }
 .session-context-value {
   display: inline-block;
-  min-width: calc(3ch + 1em);
-  text-align: end;
   font-variant-numeric: tabular-nums;
 }
 @container (width < 21rem) {
-  .activity-card-toggle { gap: .26rem; padding-inline: .4rem; }
+  .activity-card-toggle { gap: .26rem; padding-inline: .75rem; }
   .session-config { gap: .25rem; }
   .session-context-label {
     position: absolute;
@@ -503,7 +501,8 @@ a { color: var(--accent); text-underline-offset: .15em; }
   flex: none;
   width: .39rem;
   height: .39rem;
-  margin: -.16rem .1rem 0 .14rem;
+  margin-block-start: -.16rem;
+  margin-inline-start: auto;
   border: solid var(--muted);
   border-width: 0 1.35px 1.35px 0;
   transform: rotate(45deg);

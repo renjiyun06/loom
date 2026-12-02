@@ -656,10 +656,18 @@ try {
           const {left, right, top, bottom, width} = header.querySelector(sel).getBoundingClientRect();
           return {left, right, center: (top + bottom) / 2, width};
         });
-        return {columns: widths.length, right: Math.max(...boxes.map(box => box.right)), fields, header: header.offsetHeight,
+        const nameText = document.createRange();
+        nameText.selectNodeContents(header.querySelector('.session-name'));
+        const nameToModel = fields[1].left - nameText.getBoundingClientRect().right;
+        const edge = header.getBoundingClientRect();
+        const leftInset = header.querySelector('.session-state').getBoundingClientRect().left - edge.left;
+        const rightInset = edge.right - header.querySelector('.activity-card-chevron').getBoundingClientRect().right;
+        return {columns: widths.length, right: Math.max(...boxes.map(box => box.right)), fields, nameToModel, leftInset, rightInset, header: header.offsetHeight,
           card: header.closest('.activity-card').offsetHeight, overflow: document.documentElement.scrollWidth - innerWidth};
       });
       assert.equal(metrics.columns, columns, 'Columns at ' + width);
+      assert.ok(metrics.nameToModel <= 8, 'Model should sit next to the session name at ' + width);
+      assert.ok(Math.min(metrics.leftInset, metrics.rightInset) >= 10, 'Inset the state dot and disclosure arrow at ' + width);
       assert.ok(metrics.right <= width && metrics.overflow <= 0, 'Cards overflow at ' + width);
       assert.ok(metrics.card > metrics.header && metrics.card < metrics.header + 50, 'One compact preview below the header');
       assert.ok(metrics.fields.every((field, i) => field.width > 0 && Math.abs(field.center - metrics.fields[0].center) < 3 &&

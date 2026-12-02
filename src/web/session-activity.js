@@ -10,9 +10,10 @@ globalThis.LoomSessionActivity = (() => {
   const names = new Map([["github-trending", "GitHub Trending"], ["zhihu-recommendations", "知乎推荐"]]);
   const liveWindowLimit = 120;
 
-  function element(tag, className) {
+  function element(tag, className, value) {
     const node = document.createElement(tag);
     if (className) node.className = className;
+    if (value) node.textContent = value;
     return node;
   }
   // Outlines from assets/icons/lucide. Only local paths are used for event glyphs.
@@ -252,6 +253,26 @@ globalThis.LoomSessionActivity = (() => {
     });
     let visible = false;
     let cardNumber = 0;
+    let queues;
+    let queueNotice = "正在读取队列…";
+    const emptyQueue = {current: null, waiting: []};
+    function updateQueue(card, id) {
+      const queue = queues && (Object.hasOwn(queues, id) ? queues[id] : emptyQueue);
+      card.queue.update(queue, queueNotice);
+    }
+    const queueFeed = LoomCallQueue.watch({api, endpoint: "session-call-queues", onUnauthorized,
+      update(data) {
+        queues = data;
+        queueNotice = "";
+        for (const [id, card] of cards) updateQueue(card, id);
+        return Object.values(data).some(queue => queue.current || queue.waiting.length);
+      },
+      unavailable() {
+        queues = undefined;
+        queueNotice = "暂时无法读取调用队列";
+        for (const [id, card] of cards) updateQueue(card, id);
+      },
+    });
 
     function makeCard(id) {
       const root = element("article", "activity-card");
@@ -287,19 +308,36 @@ globalThis.LoomSessionActivity = (() => {
       body.hidden = true;
       body.id = "activity-card-body-" + (++cardNumber);
       toggle.setAttribute("aria-controls", body.id);
-      const preview = element("div", "activity-card-preview");
-      root.append(heading, preview, body);
+      const queue = LoomCallQueue.createCard({id, panelId: "activity-queue-" + cardNumber, element, setText: text,
+        refresh: queueFeed.refresh});
+      const activityToggle = element("button", "activity-card-section-toggle");
+      activityToggle.type = "button";
+      activityToggle.setAttribute("aria-controls", body.id);
+      activityToggle.setAttribute("aria-expanded", "false");
+      const activityName = element("span", "sr-only", "活动记录 ");
+      const activityLabel = element("span", "rail-panel-title", "活动记录");
+      const preview = element("span", "activity-card-preview");
+      const arrow = chevron.cloneNode();
+      activityToggle.append(activityLabel, activityName, preview, arrow);
+      root.append(heading, queue.root, activityToggle, body);
       // The overview stream invalidates all expanded transcripts. Per-card HTTP
       // reads leave connections available even with many cards open on a LAN.
       const history = createTranscript({api, renderReply, onUnauthorized, body, sessionId: id});
-      const card = {root, toggle, state, stateLabel, contextValue, model, effort, effortLabel, fast, preview, body, history};
+      const card = {root, toggle, state, stateLabel, contextValue, model, effort, effortLabel, fast, queue, preview, body, history};
+      updateQueue(card, id);
       layout.observe(root, {box: "border-box"});
       bindDisclosure(toggle, body, open => {
         root.dataset.expanded = String(open);
+        activityToggle.setAttribute("aria-expanded", String(open));
+        activityName.hidden = open;
         preview.hidden = open;
         if (open && visible) history.show();
         else history.reset();
         fitCard(root);
+      });
+      activityToggle.addEventListener("click", () => toggle.click());
+      activityToggle.addEventListener("keydown", event => {
+        if (event.key === "Escape" && !body.hidden) toggle.click();
       });
       return card;
     }
@@ -368,16 +406,20 @@ globalThis.LoomSessionActivity = (() => {
       notice(listNotice, cards.size ? "" : "正在读取会话…", true);
       for (const card of cards.values()) if (!card.body.hidden) card.history.show();
       feed.start();
+      queueFeed.show();
     }
 
     function hide() {
       visible = false;
       feed.stop();
+      queueFeed.hide();
       for (const card of cards.values()) card.history.hide();
     }
 
     function reset() {
       hide();
+      queues = undefined;
+      queueNotice = "正在读取队列…";
       layout.disconnect();
       cards.clear();
       list.replaceChildren();

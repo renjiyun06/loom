@@ -527,6 +527,7 @@ try {
   await page.$eval('#shell', shell => {shell.hidden = false;});
   assert.equal(await page.$eval('#toolbarFast', fast => fast.getClientRects().length), 0,
     'Fast must be absent before the first toolbar response');
+  await page.addScriptTag({path: path.join(root, 'src/web/call-queue.js')});
   await page.addScriptTag({path: path.join(root, 'src/web/session-activity.js')});
   await page.evaluate(() => {
     document.getElementById('entry').hidden = true;
@@ -560,6 +561,7 @@ try {
       return last ? last.revision + '-' + last.seq : '0-0';
     };
     const api = async endpoint => {
+      if (endpoint === 'session-call-queues') return {main:{current:{id:'c', title:'核对附件'}, waiting:[{id:'n', title:'处理来信'}]}};
       const url = new URL(endpoint, 'https://fixture.invalid/api/');
       const id = url.searchParams.get('session');
       const after = url.searchParams.get('after');
@@ -633,6 +635,13 @@ try {
     assert.equal(await page.$eval(preview('empty'), n => n.innerText), '暂无活动记录');
     await page.evaluate(() => fixture.notify('github-trending', {latestActivity: {seq:1, kind:'file', title:'修改文件', status:'completed', durationMs:900}}));
     await page.waitForSelector(preview('github-trending') + ' .chat-summary-duration');
+    const queueToggle = card('main') + ' .queue-toggle';
+    await page.waitForFunction(sel => document.querySelector(sel).innerText.includes('处理来信'), {}, queueToggle);
+    assert.equal(await page.$eval(card('empty') + ' .queue-headlines', node => node.textContent), '');
+    await page.click(queueToggle);
+    await page.waitForSelector(card('main') + ' .queue-panel li:nth-child(2)', {visible:true});
+    assert.equal(await page.$eval(switcher('main'), node => node.getAttribute('aria-expanded')), 'false');
+    await page.click(queueToggle);
     await assertNoMouseFeedback(page, switcher('main'));
     assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Collapsed cards must load only the shared overview');
     assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="false"]', nodes => nodes.length), 85);
@@ -669,7 +678,7 @@ try {
       assert.ok(metrics.nameToModel <= 8, 'Model should sit next to the session name at ' + width);
       assert.ok(Math.min(metrics.leftInset, metrics.rightInset) >= 10, 'Inset the state dot and disclosure arrow at ' + width);
       assert.ok(metrics.right <= width && metrics.overflow <= 0, 'Cards overflow at ' + width);
-      assert.ok(metrics.card > metrics.header && metrics.card < metrics.header + 50, 'One compact preview below the header');
+      assert.ok(metrics.card > metrics.header && metrics.card < metrics.header + 90, 'Two compact disclosures below the header');
       assert.ok(metrics.fields.every((field, i) => field.width > 0 && Math.abs(field.center - metrics.fields[0].center) < 3 &&
         (!i || field.left >= metrics.fields[i - 1].right - 1)), 'Header should read on one line at ' + width + ': ' + JSON.stringify(metrics.fields));
       if (width === 1258 || width === 1280) {
@@ -698,7 +707,7 @@ try {
     await page.evaluate(() => fixture.notify('github-trending', {effort: 'high'}));
     await page.waitForFunction(selector => document.querySelector(selector).textContent === 'High', {}, card('github-trending') + ' .session-effort');
     assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Metadata updates must not fetch closed histories');
-    await toggle('main');
+    await page.click(card('main') + ' .activity-card-section-toggle');
     await page.waitForSelector(card('main') + ' .chat-turn-live:not([hidden]) .chat-summary-title');
     assert.equal(await page.$eval(card('main') + ' .chat-turn-live .chat-summary-title', n => n.textContent), 'runtime_eval');
     await assertSpinnerGeometry(page, card('main') + ' .chat-turn-live' + runningStatus);
@@ -905,6 +914,7 @@ try {
       if (range) headers['content-range'] = `bytes ${start}-${end}/${wav.length}`;
       return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
     }
+    if (pathname === '/api/session-call-queues') return request.respond({contentType: 'application/json', body: JSON.stringify({main: queue})});
     if (pathname === '/api/call-queue') {
       queueReads++;
       return request.respond(queue ? {contentType: 'application/json', body: JSON.stringify(queue)} : {status: 503});

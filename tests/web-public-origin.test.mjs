@@ -62,6 +62,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       return state;
     },
     history: before => { historyCalls.push(before); return page; },
+    sessionCallQueues: () => ({main: queue, sample: {current: queuedCall, waiting: []}}),
     callQueue: () => { queueReads++; return queue; },
     activityPage: (id, before) => id === 'sample' ? {items: [], nextBefore: before} : null,
     activityDetail: (id, seq) => id === 'sample' && seq === 7 ? {seq, text: '正在读取榜单'} : null,
@@ -150,6 +151,11 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
   await t.test('only authenticated same-origin reads share the main call queue snapshot', async () => {
+    const queues = '/api/session-call-queues';
+    assert.equal((await request(lan, queues)).status, 401);
+    assert.equal((await request(lan, queues, {headers: {Cookie, Origin: publicOrigin}})).status, 403);
+    assert.deepEqual(JSON.parse((await request(lan, queues, {headers: {Cookie}})).body),
+      {main: queue, sample: {current: queuedCall, waiting: []}});
     const route = '/api/call-queue';
     assert.equal((await request(lan, route)).status, 401);
     assert.equal((await request(publicOrigin, route, {headers: {Cookie}})).status, 401);

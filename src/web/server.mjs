@@ -119,6 +119,7 @@ async function readConversation(read) {
 }
 
 const liveActions = {
+  sessionCallQueues: () => gt('LMWebConversation sessionCallQueues'),
   callQueue: () => gt('LMWebConversation callQueue'),
   activityPage: (session, before) => gt(`LMWebConversation activityPageFor: ${smalltalkString(session)} before: ${before ?? 'nil'}`),
   activityDetail: (session, seq) => gt(`LMWebConversation activityDetailFor: ${smalltalkString(session)} sequence: ${seq}`),
@@ -331,6 +332,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const chatActivity = createChatActivityStream(overviewDatabase);
   let stateCache = {};
   let queueCache = {};
+  let sessionQueuesCache = {};
 
   async function observeSync(operation, channel, response, read) {
     const started = performance.now();
@@ -467,7 +469,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
-      '/api/activity', '/api/activity/detail', '/api/call-queue'].includes(url.pathname) &&
+      '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -530,6 +532,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         await bridge.activityPage(id, index === null ? null : Number(index));
       if (!value) throw new WebError(404, detail ? '找不到这条活动。' : '找不到这个会话。');
       respond(response, 200, value);
+    } else if (method === 'GET' && url.pathname === '/api/session-call-queues') {
+      const queues = await observeSync('session-call-queues', channel, response,
+        () => readSnapshot(sessionQueuesCache, () => bridge.sessionCallQueues()));
+      if (!response.destroyed) respond(response, 200, queues);
     } else if (method === 'GET' && url.pathname === '/api/call-queue') {
       const queue = await observeSync('call-queue', channel, response, () => readSnapshot(queueCache, () => bridge.callQueue()));
       // Already-open tabs still read these three fields from the previous queue format.
@@ -580,6 +586,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const id = await stageMessage(request, requestOrigin, bridge);
       stateCache = {};
       queueCache = {};
+      sessionQueuesCache = {};
       respond(response, 201, {id});
     } else if (method === 'POST' && ['/api/messages/promote', '/api/messages/cancel'].includes(url.pathname)) {
       const cancel = url.pathname === '/api/messages/cancel';
@@ -588,6 +595,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const result = cancel ? await bridge.cancelMessage(messageId) : await bridge.prioritizeMessage(messageId);
       stateCache = {};
       queueCache = {};
+      sessionQueuesCache = {};
       if (result?.ok !== true) {
         throw new WebError(409, typeof result?.error === 'string' && result.error
           ? result.error.slice(0, 240) : `该消息当前无法${action}。`);

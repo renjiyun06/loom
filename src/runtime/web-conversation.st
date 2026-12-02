@@ -18,6 +18,14 @@ LMInvocationQueue compile: 'webCallQueue
    at: ''waiting'' put: (items third collect: #queueDescriptor); yourself ]'.
 web class compile: 'callQueue
  ^ (LoomCodex session: #main) callQueue webCallQueue'.
+web class compile: 'sessionCallQueues
+ | clients snapshots |
+ clients := LoomSessionClientsMutex critical: [ LoomSessionClients copy ].
+ clients at: LoomSessions mainId put: LoomCodex.
+ snapshots := Dictionary new.
+ clients keysAndValuesDo: [ :id :client |
+  snapshots at: id asString put: client callQueue webCallQueue ].
+ ^ snapshots'.
 #(queueInput:kind:selector: queuedInput:audioJob:priorityParent: callQueue:parent:child:selector:inputs:) do: [ :s |
  (web class includesSelector: s) ifTrue: [ web class removeSelector: s ] ].
 (LMConversation includesSelector: #webCallQueue) ifTrue: [ LMConversation removeSelector: #webCallQueue ].

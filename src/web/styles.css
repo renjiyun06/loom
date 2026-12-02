@@ -1171,7 +1171,6 @@ a { color: var(--accent); text-underline-offset: .15em; }
   :root { --inner-width: 100%; --chat-padding: .75rem; }
   .message-scroll { scrollbar-gutter: stable; }
   .message-action { text-decoration: none; }
-  .message-state-label .loom-loading-spinner { display: none; }
   .processing-dots { --dots-animation: processing-dots; }
 }
 .voice-message .processing-dots { --dots-animation: processing-dots; }

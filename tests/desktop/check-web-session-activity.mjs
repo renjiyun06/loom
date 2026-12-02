@@ -371,8 +371,8 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
         reachable: !node.disabled && node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))};
     });
     return {gap: date.top - body.bottom, textGap: textTop(time) - body.bottom, right: date.right - body.right,
-      status: state.textContent, statusOffset: textTop(state) - textTop(time), date: time.textContent,
-      spinners: row.querySelectorAll('.loom-loading-spinner').length, actions};
+      status: state.checkVisibility() ? state.innerText : '', statusOffset: textTop(state) - textTop(time), date: time.textContent,
+      spinners: state.querySelectorAll('.loom-loading-spinner').length, actions};
   });
   const reference = await measure('complete');
   assert.ok(reference.date && reference.gap >= 0 && reference.gap <= 8);
@@ -386,7 +386,7 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
     const result = await measure(id);
     compareDate(id, result);
     assert.equal(result.status, status);
-    assert.equal(result.spinners, id === 'active' ? 1 : 0);
+    assert.equal(result.spinners, 0, 'Phone message status should show text without a loading icon');
     if (status) assert.ok(Math.abs(result.statusOffset) <= 2, 'Status text should align with its date: ' + JSON.stringify(result));
     assert.deepEqual(result.actions.map(item => item.name), controls);
     assert.ok(result.actions.every(item => item.reachable && item.height >= 24), 'Phone message actions must remain tappable: ' + JSON.stringify(result));

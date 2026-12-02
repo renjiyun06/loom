@@ -1488,7 +1488,7 @@ function updateMessageState(node, processing, queued, priority, waiting = false)
   node.state.hidden = !status && node.cancel.hidden && !queued;
   node.details.hidden = node.state.hidden;
   node.footer.hidden = node.details.hidden && node.time.hidden;
-  window.LoomLoading.setText(node.statusText, status, inProgress && node.voiceLabel === null);
+  setText(node.statusText, status);
   setText(node.dots, inProgress ? "..." : "");
   node.promote.hidden = !queued || priority;
   if (node.promote.hidden && node.cancel.hidden) node.error.hidden = true;

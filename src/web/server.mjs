@@ -9,7 +9,7 @@ import {promisify} from 'node:util';
 import {paths, root} from '../tools/paths.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
-import {createOverviewStream} from './overview-stream.mjs';
+import {createOverviewStream, readSessionIds} from './overview-stream.mjs';
 import {createChatActivityStream, parseChatActivityCursor} from './chat-activity-stream.mjs';
 import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
@@ -502,7 +502,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const session = authorized(request, publicRequest, requestOrigin);
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     const channel = publicRequest ? 'public' : 'lan';
-    if (method === 'GET' && ['/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
+    if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
@@ -515,6 +515,11 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       assetSessions.delete(session.assetId);
       if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
+    } else if (method === 'GET' && url.pathname === '/api/sessions') {
+      let sessions;
+      try { sessions = readSessionIds(overviewDatabase); }
+      catch { throw new WebError(503, '会话列表暂时无法读取，请稍后重试。'); }
+      respond(response, 200, {sessions});
     } else if (method === 'GET' && (url.pathname === '/api/overview/events' || url.pathname === '/api/chat-activity/events')) {
       const stream = url.pathname === '/api/overview/events' ? overview : chatActivity;
       let resume, scope;

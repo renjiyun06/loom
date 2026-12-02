@@ -109,6 +109,27 @@ test('overview uses authenticated snapshots and sends session changes in increas
   assert.equal(crossSite.statusCode, 403);
   crossSite.resume();
 
+  await t.test('session names are authenticated, include idle registrations and require no activity tables', async () => {
+    const path = '/api/sessions';
+    for (const [base, headers, expected] of [
+      [origin, {}, 401], [publicOrigin, {Cookie}, 401], [origin, {Authorization}, 401],
+      [publicOrigin, {Authorization, Origin: origin}, 403], [origin, {Cookie, 'Sec-Fetch-Site': 'cross-site'}, 403],
+    ]) {
+      const response = await request(base, headers, path);
+      assert.equal(response.statusCode, expected);
+      response.resume();
+    }
+    db.exec("INSERT INTO loom_sessions VALUES('idle','idle-client')");
+    for (const [base, headers] of [[origin, {Cookie}], [publicOrigin, {Authorization}]]) {
+      const response = await request(base, headers, path);
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.headers['cache-control'], 'no-store');
+      let text = '';
+      for await (const chunk of response) text += chunk.toString();
+      assert.deepEqual(JSON.parse(text), {sessions: ['main', 'cedar', 'idle']});
+    }
+  });
+
   await t.test('chat streams ordered changes and resumes each client at its applied cursor', async () => {
     const url = '/api/chat-activity';
     const chatToken = {Authorization: 'Bearer ' + loginSessions.issue(publicOrigin)};

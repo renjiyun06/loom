@@ -916,8 +916,62 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
+  function bindPhoneSessionSwipes(target, change) {
+    let swipe;
+    function nativeGesture(origin) {
+      if (origin.closest("a[href], button, input, label, select, textarea, summary, audio, video, [role=slider], [draggable=true]") ||
+          origin.isContentEditable) return true;
+      for (let node = origin; node && target.contains(node); node = node.parentElement) {
+        if (node.scrollWidth > node.clientWidth + 1 && /^(auto|scroll)$/.test(getComputedStyle(node).overflowX)) return true;
+      }
+      return false;
+    }
+    // A second finger can start outside the drawer. Give that gesture back to the browser.
+    document.addEventListener("touchstart", event => {
+      swipe = undefined;
+      const origin = event.target;
+      if (event.touches.length !== 1 || !(origin instanceof Element) || !target.contains(origin) ||
+          target.closest("[hidden], [inert]") || window.getSelection()?.isCollapsed === false) return;
+      const finger = event.touches[0], viewport = window.visualViewport;
+      if ((viewport && viewport.scale > 1.01) || finger.clientX < 26 ||
+          finger.clientX > document.documentElement.clientWidth - 26 || nativeGesture(origin)) return;
+      swipe = {id: finger.identifier, x: finger.clientX, y: finger.clientY, time: event.timeStamp, horizontal: false};
+    }, {capture: true, passive: true});
+    target.addEventListener("touchmove", event => {
+      if (!swipe) return;
+      const finger = event.touches[0];
+      if (event.touches.length !== 1 || finger.identifier !== swipe.id ||
+          window.getSelection()?.isCollapsed === false) { swipe = undefined; return; }
+      const dx = Math.abs(finger.clientX - swipe.x), dy = Math.abs(finger.clientY - swipe.y);
+      if (!swipe.horizontal) {
+        if (Math.max(dx, dy) < 10) return;
+        if (dx < dy * 1.5 || event.timeStamp - swipe.time > 450) { swipe = undefined; return; }
+        swipe.horizontal = true;
+      }
+      if (event.cancelable) event.preventDefault();
+    }, {passive: false});
+    target.addEventListener("touchend", event => {
+      const start = swipe;
+      swipe = undefined;
+      const finger = event.changedTouches[0];
+      if (!start?.horizontal || event.touches.length || finger?.identifier !== start.id ||
+          target.closest("[hidden], [inert]") || window.getSelection()?.isCollapsed === false) return;
+      const dx = finger.clientX - start.x, dy = finger.clientY - start.y;
+      const threshold = Math.max(44, Math.min(72, target.clientWidth * .14));
+      if (Math.abs(dx) >= threshold && Math.abs(dx) >= Math.abs(dy) * 1.5) change(dx < 0 ? 1 : -1);
+    }, {passive: true});
+    target.addEventListener("touchcancel", () => { swipe = undefined; }, {passive: true});
+    target.addEventListener("contextmenu", () => { swipe = undefined; });
+  }
+
   function bindPhoneDrawer({drawer, toggle, content, messages}, panel, setPanelOpen) {
-    let expanded = false, height = 0, maximum = 0, drag, skipClick = false;
+    let expanded = false, panelOpen = false, closing = false, height = 0, maximum = 0, drag, skipClick = false;
+
+    function present(open) {
+      if (panelOpen === open) return;
+      panelOpen = open;
+      setPanelOpen(open);
+    }
 
     function paint(value) {
       height = Math.max(0, Math.min(maximum, value));
@@ -926,7 +980,11 @@ globalThis.LoomSessionActivity = (() => {
       toggle.setAttribute("aria-expanded", String(height > 0));
       if (height > 0) toggle.setAttribute("aria-label", "收起活动记录");
       else toggle.removeAttribute("aria-label");
-      if (panel.parentElement === content && height && panel.hidden) setPanelOpen(true);
+      if (panel.parentElement === content && height) {
+        // A new drag can reopen the drawer before its closing transition ends.
+        if (closing) {closing = false; present(false);}
+        present(true);
+      }
     }
 
     // Gesture distance starts at the height of the collapsed summary. When
@@ -950,7 +1008,7 @@ globalThis.LoomSessionActivity = (() => {
       }
       // Keep the rows painted as the drawer slides shut. The observer also
       // handles an immediate close when the user prefers reduced motion.
-      if (!height && travel < 1 && !panel.hidden) setPanelOpen(false);
+      if (!height && travel < 1) present(false);
     }
     const observer = new ResizeObserver(measure);
     observer.observe(messages);
@@ -959,6 +1017,7 @@ globalThis.LoomSessionActivity = (() => {
 
     function settle(open) {
       expanded = open;
+      if (!open && panelOpen) closing = true;
       paint(open ? maximum : 0);
     }
     function endDrag() {
@@ -1021,8 +1080,118 @@ globalThis.LoomSessionActivity = (() => {
 
     return {
       get open() {return height > 0;},
-      collapse() {endDrag(); settle(false);},
+      collapse() {
+        endDrag();
+        settle(false);
+        if (drawer.hidden || panel.parentElement !== content) present(false);
+      },
     };
+  }
+
+  function createPhoneSessionPager({content, mainPanel, api, renderReply, onUnauthorized}) {
+    const name = content.querySelector("#phoneActivitySessionName");
+    if (!name) return;
+    const previous = content.querySelector("#phoneActivityPrevious");
+    const next = content.querySelector("#phoneActivityNext");
+    const listNotice = content.querySelector("#phoneActivitySessionsNotice");
+    const panels = new Map();
+    let ids = ["main"], selected = "main", open = false, visible = false;
+    let listRequest, timer;
+
+    function paint() {
+      const index = ids.indexOf(selected);
+      text(name, selected);
+      previous.disabled = index <= 0;
+      next.disabled = index < 0 || index >= ids.length - 1;
+    }
+
+    function select(id) {
+      if (!open || !id || selected === id) return;
+      const old = panels.get(selected);
+      if (old) {
+        old.history.hide();
+        old.body.hidden = true;
+      }
+      selected = id;
+      mainPanel.hidden = id !== "main";
+      if (id !== "main") {
+        let view = panels.get(id);
+        if (!view) {
+          const body = element("div", "chat-activity-panel phone-session-panel");
+          body.dataset.session = id;
+          content.append(body);
+          view = {body, history: createTranscript({api, renderReply, onUnauthorized, body, sessionId: id})};
+          panels.set(id, view);
+        }
+        view.body.hidden = false;
+        if (visible) view.history.show();
+      }
+      paint();
+    }
+
+    function change(direction) {
+      if (open && visible) select(ids[ids.indexOf(selected) + direction]);
+    }
+    previous.addEventListener("click", () => change(-1));
+    next.addEventListener("click", () => change(1));
+    for (const button of [previous, next]) button.addEventListener("pointerdown", event => {
+      if (document.activeElement?.matches("textarea")) event.preventDefault();
+    });
+    bindPhoneSessionSwipes(content, change);
+
+    function stopList() {
+      clearTimeout(timer);
+      listRequest?.abort();
+      listRequest = undefined;
+    }
+    async function readList() {
+      if (!open || !visible || listRequest) return;
+      const request = new AbortController();
+      listRequest = request;
+      const timeout = setTimeout(() => request.abort(), 15000);
+      let interval = 30000;
+      try {
+        const data = await api("sessions", {signal: request.signal});
+        if (request !== listRequest) return;
+        ids = ["main", ...data.sessions.filter(id => id !== "main")];
+        if (!ids.includes(selected)) select("main");
+        listNotice.hidden = true;
+        paint();
+      } catch (error) {
+        if (request !== listRequest) return;
+        if (error.status === 401) {onUnauthorized(); return;}
+        text(listNotice, "暂时无法更新会话列表，正在重试…");
+        listNotice.hidden = false;
+        interval = 5000;
+      } finally {
+        clearTimeout(timeout);
+        if (request === listRequest) {
+          listRequest = undefined;
+          if (open && visible) timer = setTimeout(readList, interval);
+        }
+      }
+    }
+
+    function setOpen(value) {
+      if (open === value) return;
+      open = value;
+      if (open) {paint(); readList(); return;}
+      stopList();
+      for (const view of panels.values()) {view.history.hide(); view.body.remove();}
+      panels.clear();
+      selected = "main";
+      ids = ["main"];
+      listNotice.hidden = true;
+      paint();
+    }
+
+    return {setOpen, setVisible(value) {
+      if (visible === value) return;
+      visible = value;
+      const view = panels.get(selected);
+      if (visible && open) {readList(); view?.history.show();}
+      else {stopList(); view?.history.hide();}
+    }};
   }
 
   function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body, phone}) {
@@ -1077,7 +1246,11 @@ globalThis.LoomSessionActivity = (() => {
       transcript.disclosure(open);
     }
 
-    const drawer = phone && bindPhoneDrawer(phone, body, setPanelOpen);
+    const pager = phone && createPhoneSessionPager({content: phone.content, mainPanel: body, api, renderReply, onUnauthorized});
+    const drawer = phone && bindPhoneDrawer(phone, body, open => {
+      pager?.setOpen(open);
+      if (phoneMode) setPanelOpen(open);
+    });
     const viewport = body.querySelector(".activity-transcript");
     let phoneTop = 0, phoneAtEnd = true;
     viewport.addEventListener("scroll", () => {
@@ -1090,7 +1263,9 @@ globalThis.LoomSessionActivity = (() => {
     function setPhoneMode(enabled) {
       if (!phone || phoneMode === enabled) return;
       const target = enabled ? phone.toggle : toggle;
-      const focus = body.contains(document.activeElement) || document.activeElement === (enabled ? toggle : phone.toggle);
+      const activeElement = document.activeElement;
+      const focus = body.contains(activeElement) || (!enabled && phone.content.contains(activeElement)) ||
+        activeElement === (enabled ? toggle : phone.toggle);
       const stayingOpen = !enabled && drawer.open && desktopExpanded;
       if (enabled) {desktopExpanded = !body.hidden; phoneAtEnd = true;}
       phoneMode = enabled;
@@ -1103,18 +1278,24 @@ globalThis.LoomSessionActivity = (() => {
       else rail.insertBefore(body, afterPanel);
       drawer.collapse();
       // On a wide breakpoint the phone drawer is already display:none.
-      if (stayingOpen) viewport.scrollTop = phoneAtEnd ? viewport.scrollHeight : phoneTop;
+      if (stayingOpen) {
+        body.hidden = false;
+        viewport.scrollTop = phoneAtEnd ? viewport.scrollHeight : phoneTop;
+      }
       else setPanelOpen(!enabled && desktopExpanded);
       if (focus && target.getClientRects().length) target.focus({preventScroll: true});
     }
 
     return {
-      setPhoneMode, show: transcript.show,
+      setPhoneMode, show() {transcript.show(); pager?.setVisible(true);},
       hide({keepDrawer = false} = {}) {
+        pager?.setVisible(false);
         if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();
       },
       reset() {
+        pager?.setVisible(false);
+        pager?.setOpen(false);
         if (phoneMode) drawer.collapse();
         desktopExpanded = true;
         body.hidden = phoneMode;

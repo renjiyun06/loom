@@ -1252,10 +1252,34 @@ a { color: var(--accent); text-underline-offset: .15em; }
     position: absolute;
     inset: 0;
     display: flex;
+    flex-direction: column;
     overflow: hidden;
   }
   .phone-activity-content:not(:has(> .chat-activity-panel:not([hidden]))) { display: none; }
   .phone-activity-content > .chat-activity-panel { flex: 1; }
+  .phone-activity-sessions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    min-width: 0;
+    border-block-start: 1px solid var(--line);
+    padding-inline: .25rem;
+    background: var(--surface);
+  }
+  .phone-activity-sessions strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .8125rem;
+    font-weight: 600;
+  }
+  .phone-activity-sessions .quiet { width: 2.75rem; min-height: 2.125rem; }
+  .phone-activity-sessions svg {
+    width: .95rem; height: .95rem; fill: none; stroke: currentColor;
+    stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+  }
+  #phoneActivitySessionsNotice { margin: .15rem .65rem; }
   .phone-chat-header {
     --phone-logo-size: 1.75rem;
     display: grid;

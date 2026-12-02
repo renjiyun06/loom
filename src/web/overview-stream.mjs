@@ -1,5 +1,15 @@
+import {DatabaseSync} from 'node:sqlite';
 import {createLatestActivitySummary} from './chat-activity-reader.mjs';
 import {createSqliteEventStream, eventFrame} from './sqlite-event-stream.mjs';
+
+// The phone session picker only needs registered names, including those that
+// have no thread or activity. Avoid initializing the overview feed for this read.
+export function readSessionIds(database) {
+  const db = new DatabaseSync(database, {readOnly: true});
+  try {
+    return db.prepare("SELECT id FROM loom_sessions ORDER BY (id='main') DESC,id").all().map(row => row.id);
+  } finally { db.close(); }
+}
 
 function sessionView(row, options, latestSummary) {
   const settings = row.settings ? JSON.parse(row.settings) : options.defaults;

@@ -946,6 +946,8 @@ async function run() {
   const blankQueue = {current: null, waiting: []};
   let queue = {current: a, waiting: [b], next: input, suspended: input, pendingInputs: [input]};
   let queueReads = 0;
+  const sessionListReads = [];
+  const scopedActivityReads = [];
   const requestsFixture = createSessionRequestsFixture();
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
@@ -974,6 +976,11 @@ async function run() {
       queue.paused = paused;
       return request.respond({contentType: 'application/json', body: JSON.stringify({paused})});
     }
+    if (pathname === '/api/sessions') {
+      if (!signedIn) return request.respond({status: 401});
+      sessionListReads.push(request.frame()?.url());
+      return request.respond({contentType: 'application/json', body: JSON.stringify({sessions: ['main', 'cedar', 'other']})});
+    }
     if (pathname === '/api/session-call-queues') return request.respond({contentType: 'application/json', body: JSON.stringify({main: queue})});
     if (pathname === '/api/call-queue') {
       queueReads++;
@@ -982,7 +989,16 @@ async function run() {
     if (pathname === '/api/chat-activity' || pathname === '/api/activity' || pathname === '/api/activity/detail') {
       if (pathname === '/api/chat-activity' && searchParams.has('session')) {
         if (!signedIn) return request.respond({status: 401});
-        assert.equal(searchParams.get('session'), 'other');
+        const session = searchParams.get('session');
+        scopedActivityReads.push(session);
+        if (session === 'cedar') {
+          const after = searchParams.get('after');
+          const sequences = after === null ? range(1, 25) : after === '25-25' ? [26] : [];
+          const items = sequences.map(seq => item(seq, {title: 'cedar 工作 ' + seq}));
+          return request.respond({contentType: 'application/json', body: JSON.stringify({items, context: [], turns: [],
+            cursor: after === null ? '25-25' : '26-26', nextBefore: null, more: false})});
+        }
+        assert.equal(session, 'other');
         const other = item(1, {kind: 'message', phase: 'final_answer', text: '**独立会话** 已完成。', turnId: 'other-turn', turnStatus: 'completed'});
         const page = searchParams.has('after') ? {items: [], cursor: '1-1', more: false} :
           {items: [other], turns: [{id: 'other-turn', prompt: '查看结果', status: 'completed'}], context: [], cursor: '1-1', nextBefore: null};
@@ -1737,7 +1753,6 @@ async function run() {
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
   await verifySessionRequestsPage(shell, requestsFixture, assertNeutralChrome);
-  await shell.goto(origin + 'empty-fixture');
   async function openPhone(url) {
     expectedReads.push(initialRead);
     await shell.goto(url);
@@ -1799,7 +1814,7 @@ async function run() {
       assert.ok(Math.abs(during.bottom - start.bottom) <= 2 &&
         Math.abs(start.inputTop - during.inputTop) <= 2, 'The drawer must stay anchored just above the composer');
       assert.ok(during.open && !during.summaryVisible && Math.abs(during.contentTop - during.top) <= 1,
-        'The visible panel should meet its moving top edge without an extra header');
+        'The drawer content should track the moving top edge');
     }
     await touch('touchEnd');
     await waitForPhoneDrawer(open);
@@ -1807,8 +1822,8 @@ async function run() {
     assert.ok(end.inputReachable && !end.modal && Math.abs(end.bottom - start.bottom) <= 2 &&
       end.top >= end.headerBottom - 1, 'Opening or closing should leave the input and chat header reachable: ' + JSON.stringify(end));
   }
-  async function scrollPhoneDrawer() {
-    const start = await shell.$eval(transcript, pane => {
+  async function scrollPhoneDrawer(viewport = transcript) {
+    const start = await shell.$eval(viewport, pane => {
       pane.scrollTop = Math.floor((pane.scrollHeight - pane.clientHeight) / 2);
       const box = pane.getBoundingClientRect();
       return {top: pane.scrollTop, x: box.left + box.width / 2, y: box.top + box.height / 2};
@@ -1817,9 +1832,23 @@ async function run() {
     await touch('touchStart', start.x, start.y);
     for (const delta of [12, 28, 48]) await touch('touchMove', start.x, start.y - delta);
     await touch('touchEnd');
-    await shell.waitForFunction((sel, prior) => document.querySelector(sel).scrollTop > prior + 8, {}, transcript, start.top);
+    await shell.waitForFunction((sel, prior) => document.querySelector(sel).scrollTop > prior + 8, {}, viewport, start.top);
     assert.equal((await drawerPosition()).height, before.height, 'Swiping on the activity list should only scroll its contents');
   }
+  async function swipeDrawerSession(viewport, direction) {
+    const start = await shell.$eval(viewport, (pane, direction) => {
+      const box = pane.getBoundingClientRect();
+      return {x: box.left + box.width * (direction < 0 ? .77 : .23), y: box.top + box.height / 2,
+        distance: box.width * .45};
+    }, direction);
+    await touch('touchStart', start.x, start.y);
+    for (const progress of [.15, .4, .7, 1]) await touch('touchMove', start.x + direction * start.distance * progress, start.y + progress * 3);
+    await touch('touchEnd');
+  }
+  const waitForSessionName = name => shell.waitForFunction(name => {
+    const title = document.getElementById('phoneActivitySessionName');
+    return title?.checkVisibility() && title.innerText.trim() === name;
+  }, {}, name);
   async function assertPhoneHistory(width) {
     const panel = '#phoneActivityContent #chatActivityPanel';
     const newest = '#phoneActivitySummary .chat-activity-current .chat-summary-title';
@@ -1836,6 +1865,7 @@ async function run() {
       await before.dispose();
     }
     if (width === 390) await shell.type('#messageInput', '未发送');
+    const namesBefore = sessionListReads.length;
     await push({...longTool, seq: 79, revision: 79, status: 'running'});
     await shell.waitForFunction((sel, text) => document.querySelector(sel)?.textContent === text, {}, newest, longTool.title);
     if (width === 320) assert.ok(await shell.$eval(newest, node => node.scrollWidth > node.clientWidth &&
@@ -1850,6 +1880,8 @@ async function run() {
     }
     await dragPhoneDrawer(true);
     await shell.waitForSelector(panel, {visible: true});
+    await waitForSessionName('main');
+    assert.ok(sessionListReads.length > namesBefore, 'Opening the drawer should retrieve the available sessions');
     assert.equal(await shell.$eval('::-p-aria(收起活动记录[role="button"])', node => node.id), 'phoneActivityToggle');
     assert.ok(await shell.$eval('#phoneActivityToggle', grip => {
       const walker = document.createTreeWalker(grip, NodeFilter.SHOW_TEXT);
@@ -1888,6 +1920,7 @@ async function run() {
     assert.equal(await shell.$eval('#queueToggle', node => node.checkVisibility()), false);
     await shell.waitForSelector(row(20));
     await scrollPhoneDrawer();
+    await waitForSessionName('main');
     if (width === 320) {
       expectedReads.push('/api/chat-activity?before=20');
       await shell.click(panel + ' .activity-more');
@@ -1913,16 +1946,40 @@ async function run() {
     await push(item(86, {...turn, kind: 'message', phase: 'final_answer', text: '**录音已核对**', title: '完成核对', turnStatus: 'completed'}));
     await shell.waitForSelector(group + ' [data-phase="final_answer"] strong');
     assert.equal(await shell.$eval(group + ' [data-phase="final_answer"] strong', node => node.textContent), '录音已核对');
+    let expectedLatest = '完成核对';
+    if (width === 390) {
+      const cedar = '#phoneActivityContent .phone-session-panel[data-session="cedar"]';
+      const cedarViewport = cedar + ' .activity-transcript';
+      const scopedStart = scopedActivityReads.length;
+      await swipeDrawerSession(transcript, -1);
+      await waitForSessionName('cedar');
+      await shell.waitForSelector(cedar + ' [data-seq="25"]', {visible: true});
+      await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('cedar 工作 26'), {}, cedar);
+      assert.equal(await shell.$eval(panel, node => node.checkVisibility()), false);
+      await scrollPhoneDrawer(cedarViewport);
+      await waitForSessionName('cedar');
+      await swipeDrawerSession(cedarViewport, 1);
+      await waitForSessionName('main');
+      await shell.waitForSelector(group + ' [data-phase="final_answer"] strong', {visible: true});
+      assert.equal(await shell.$eval('#messageInput', input => input.value), '未发送的草稿');
+      await shell.tap('#phoneActivityNext');
+      await waitForSessionName('cedar');
+      expectedLatest = '主会话最新进度';
+      await push(item(87, {title: expectedLatest}));
+      await shell.waitForFunction((sel, title) => document.querySelector(sel)?.textContent === title, {}, newest, expectedLatest);
+      assert.deepEqual([...new Set(scopedActivityReads.slice(scopedStart))], ['cedar'], 'Only the selected additional session should load');
+    }
     await dragPhoneDrawer(false);
-    await shell.waitForFunction(sel => document.querySelector(sel)?.textContent === '完成核对', {}, newest);
+    await shell.waitForFunction((sel, title) => document.querySelector(sel)?.textContent === title, {}, newest, expectedLatest);
     await assertPhoneActivityCollapsed(shell);
     const grip = await shell.$('#phoneActivityToggle');
     const {nodes} = await ax.send('Accessibility.getPartialAXTree', {backendNodeId: await grip.backendNodeId(), fetchRelatives: false});
-    assert.match(nodes[0].name.value, /^展开活动记录.*完成核对/);
+    assert.ok(nodes[0].name.value.startsWith('展开活动记录') && nodes[0].name.value.includes(expectedLatest));
     await grip.dispose();
     if (width === 390) await shell.focus('#messageInput');
     await shell.tap('#phoneActivityToggle');
     await waitForPhoneDrawer(true);
+    await waitForSessionName('main');
     if (width === 390) assert.ok(await shell.$eval('#messageInput', input => input === document.activeElement),
       'Touching the activity grip while composing should keep the draft focused');
     await shell.waitForSelector(group + ' [data-phase="final_answer"] strong', {visible: true});
@@ -1946,13 +2003,17 @@ async function run() {
     current.fast = fast;
     usage = {contextPercent, weeklyPercent};
     if (width === 390) model.label = 'Fixture Model / Long Display Name';
+    // Resizing the previous portrait fixture can briefly activate its desktop queue before navigating.
+    await shell.goto(origin + 'empty-fixture');
     const phoneQueueReads = queueReads;
+    const rosterReads = sessionListReads.length;
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
     await openPhone(origin + '?width=' + width + (width === 390 ? '#session-requests' : '#activity'));
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(expected => document.querySelectorAll('#messageList > li').length === expected, {}, messages.length);
     await assertPhoneActivityCollapsed(shell);
+    assert.equal(sessionListReads.length, rosterReads, 'A collapsed drawer should not fetch the session list');
     await assertPhoneScrollbars(shell);
     if (width === 390 || width === 932) await swipeCodeBlock();
     if (width === 390) {

@@ -122,7 +122,18 @@
                 <span class="chat-activity-summary" id="phoneActivitySummary">正在读取活动…</span>
                 <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
               </button>
-              <div class="phone-activity-content" id="phoneActivityContent" role="region" aria-label="活动记录" inert></div>
+              <div class="phone-activity-content" id="phoneActivityContent" role="region" aria-label="活动记录" inert>
+                <div class="phone-activity-sessions" role="group" aria-label="切换活动会话">
+                  <button type="button" class="quiet" id="phoneActivityPrevious" aria-label="上一个会话" disabled>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg>
+                  </button>
+                  <strong id="phoneActivitySessionName" aria-live="polite">main</strong>
+                  <button type="button" class="quiet" id="phoneActivityNext" aria-label="下一个会话" disabled>
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+                  </button>
+                </div>
+                <p class="activity-message" id="phoneActivitySessionsNotice" role="status" hidden></p>
+              </div>
             </div>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">
               <ul class="attachment-list draft-files" id="draftFiles" aria-label="待发送的附件" hidden></ul>

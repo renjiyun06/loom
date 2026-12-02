@@ -907,8 +907,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   padding: 0 .2rem;
   color: var(--accent);
   font-size: inherit;
-  text-decoration: underline;
-  text-underline-offset: .18em;
+  text-decoration: none;
 }
 .message-state-error { width: 100%; font-size: inherit; }
 .message-corrections { margin-top: .4rem; padding-top: .3rem; border-top: 1px solid var(--line); }
@@ -1170,7 +1169,6 @@ a { color: var(--accent); text-underline-offset: .15em; }
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
   :root { --inner-width: 100%; --chat-padding: .75rem; }
   .message-scroll { scrollbar-gutter: stable; }
-  .message-action { text-decoration: none; }
   .processing-dots { --dots-animation: processing-dots; }
 }
 .voice-message .processing-dots { --dots-animation: processing-dots; }

@@ -368,6 +368,7 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
     const actions = [...row.querySelectorAll('.message-action')].filter(node => !node.hidden).map(node => {
       const box = node.getBoundingClientRect();
       return {name: node.classList.contains('message-promote') ? 'promote' : 'cancel', height: box.height,
+        textDecorationLine: getComputedStyle(node).textDecorationLine,
         reachable: !node.disabled && node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))};
     });
     return {gap: date.top - body.bottom, textGap: textTop(time) - body.bottom, right: date.right - body.right,
@@ -389,6 +390,7 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
     assert.equal(result.spinners, 0, 'Phone message status should show text without a loading icon');
     if (status) assert.ok(Math.abs(result.statusOffset) <= 2, 'Status text should align with its date: ' + JSON.stringify(result));
     assert.deepEqual(result.actions.map(item => item.name), controls);
+    for (const action of result.actions) assert.equal(action.textDecorationLine, 'none', 'Phone message action: ' + action.name);
     assert.ok(result.actions.every(item => item.reachable && item.height >= 24), 'Phone message actions must remain tappable: ' + JSON.stringify(result));
   }
   const short = '[data-id="short-user"]';

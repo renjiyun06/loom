@@ -557,7 +557,8 @@ try {
     const older = row(1, 'request', {turnId: 'main-earlier', turnStatus: 'completed', text: '上一次请求'});
     const olderReply = row(2, 'message', {turnId: 'main-earlier', turnStatus: 'completed', phase: 'final_answer', text: '上次已完成'});
     const mainItems = [initial, progress, tool];
-    const report = row(1, 'message', {turnId: 'report', turnStatus: 'completed', phase: 'final_answer', text: '已收录 3 个项目。'});
+    const resume = row(1, 'request', {turnId: 'report', turnStatus: 'completed', phase: 'callResume', text: '继续'});
+    const report = row(2, 'message', {turnId: 'report', turnStatus: 'completed', phase: 'final_answer', text: '已收录 3 个项目。'});
     const cursorFor = items => {
       const last = items.at(-1);
       return last ? last.revision + '-' + last.seq : '0-0';
@@ -595,7 +596,7 @@ try {
       if (id === 'main') return {items: mainItems.slice(1), context: [initial],
         turns: [{id: 'main-current', prompt: initial.text, status: mainItems.at(-1).turnStatus}], cursor: cursorFor(mainItems), nextBefore: 4};
       if (id === 'github-trending') return {items: [report], turns: [{id: 'report', prompt: '查看今日榜单', status: 'completed'}],
-        context: [], cursor: '1-1', nextBefore: null};
+        context: [resume], cursor: cursorFor([report]), nextBefore: null};
       const items = id === 'empty' ? [] : [row(1, 'message', {turnId: id, turnStatus: 'completed', phase: 'final_answer', text: id + ' 已完成'})];
       return {items, turns: [], context: [], cursor: cursorFor(items), nextBefore: null};
     };
@@ -752,7 +753,8 @@ try {
     await page.focus(switcher('github-trending'));
     await page.keyboard.press('Space');
     await page.waitForSelector(card('github-trending') + ' [data-rendered-reply]');
-    assert.deepEqual(await visibleRows('github-trending'), [['incoming', '', '查看今日榜单'], ['outgoing', 'final_answer', '已收录 3 个项目。']]);
+    assert.deepEqual(await visibleRows('github-trending'), [['incoming', '', '查看今日榜单'],
+      ['incoming', 'callResume', '继续'], ['outgoing', 'final_answer', '已收录 3 个项目。']]);
     assert.equal(await page.$$eval('.activity-card[data-expanded="true"]', cards => cards.length), 2);
     assert.equal(await page.$eval(card('github-trending') + ' .chat-turn-live', n => n.hidden), true);
     await page.click(card('main') + ' .activity-more');

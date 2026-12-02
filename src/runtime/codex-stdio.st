@@ -155,7 +155,10 @@ transport compile: 'receiveRPC: message id: id
  current ifNotNil: [
   (message at: ''result'' ifAbsent: [ nil ]) ifNotNil: [ :response |
    turn := response at: ''turn''.
+   current removeKey: ''startRpcId''.
    current at: ''turnId'' put: (turn at: ''id'').
+   (current removeKey: ''resumePrompt'' ifAbsent: [ nil ]) ifNotNil: [ :prompt |
+    registry recordAcceptedResume: prompt call: (current at: ''requestId'') turn: (turn at: ''id'') ].
    self noteTurnProgress: ''轮次已开始'' at: Time millisecondClockValue during: current.
    events := current removeKey: ''earlyTurnEvents''.
    events do: [ :event | self receive: event ].
@@ -565,6 +568,7 @@ transport compile: 'finishTurn: firstTurn active: current model: model
      at: ''text'' put: (current at: ''textAnswer'' ifAbsent: [ '''' ]); yourself ].
    params := (Smalltalk globals at: #LoomNativeCodexHost)
     continuationParamsFor: (current at: ''threadId'') original: (current at: ''sessionTurnParams'' ifAbsent: [ nil ]).
+   current at: ''resumePrompt'' put: ((params at: ''input'') first at: ''text'').
    turn := self runTurnDuring: current params: params ].
  (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
  ^ self receiptForFinishedTurn: turn active: current model: model'.

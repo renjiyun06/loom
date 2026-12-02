@@ -21,7 +21,7 @@ value isArray ifTrue: [ ^ value collect: [ :entry | self masked: entry ] ].
 registry compile: 'visibleActivity: row
  | type |
 type := row at: ''type''.
- (type = ''loomActivity'' and: [ #(''callRequest'' ''callSteer'') includes: (row at: ''phase'' ifAbsent: [ nil ]) ]) ifTrue: [ ^ false ].
+ (type = ''loomActivity'' and: [ #(''callRequest'' ''callSteer'' ''callResume'') includes: (row at: ''phase'' ifAbsent: [ nil ]) ]) ifTrue: [ ^ false ].
  (type = ''loomActivity'' and: [ row includesKey: ''executionId'' ]) ifTrue: [ ^ false ].
 type = ''agentMessage'' ifTrue: [
  ^ (row at: ''phase'' ifAbsent: [ nil ]) caseOf: {
@@ -50,6 +50,11 @@ registry compile: 'recordAcceptedSteer: prompt call: call
   self putActivity: (Dictionary new at: ''type'' put: ''loomActivity''; at: ''phase'' put: ''callSteer'';
    at: ''text'' put: prompt; at: ''status'' put: ''completed''; at: ''at'' put: self now; yourself)
    call: call item: ''steer-'', UUID new asString on: db ]'.
+registry compile: 'recordAcceptedResume: prompt call: call turn: turn
+ self database: [ :db |
+  self putActivity: (Dictionary new at: ''type'' put: ''loomActivity''; at: ''phase'' put: ''callResume'';
+   at: ''text'' put: prompt; at: ''status'' put: ''completed''; at: ''at'' put: self now; yourself)
+   call: call item: ''resume-'', turn on: db ]'.
 registry compile: 'revisePublishedActivitiesFor: call on: db
  "Call state and the accepted final text become public together with the receipt. Wake activity readers in that same transaction."
  | next |

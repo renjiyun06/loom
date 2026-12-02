@@ -30,8 +30,8 @@ const sessionKey = '(SELECT client_key FROM loom_sessions WHERE id=:sessionId)';
 const toolName = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
 export const maxChatActivityPageSize = 40;
 const initialRequest = "a.item_id='web-call-request' AND json_extract(a.data,'$.type')='loomActivity' AND json_extract(a.data,'$.phase')='callRequest'";
-const isSteer = "json_extract(a.data,'$.type')='loomActivity' AND json_extract(a.data,'$.phase')='callSteer'";
-const isRequest = `((${initialRequest}) OR (${isSteer}))`;
+const additionalInput = "json_extract(a.data,'$.type')='loomActivity' AND json_extract(a.data,'$.phase') IN ('callSteer','callResume')";
+const isRequest = `((${initialRequest}) OR (${additionalInput}))`;
 const isMessage = "json_extract(a.data,'$.type')='agentMessage'";
 const phase = "json_extract(a.data,'$.phase')";
 const published = `c.state='completed' AND json_extract(c.result_json,'$.ok')=1
@@ -68,7 +68,7 @@ const summaryColumns = `(${isRequest}) AS isRequest,
 const columns = `a.seq, a.change_revision AS revision,
   a.call_id AS turnId, ${turnStatus} AS turnStatus,
   CASE WHEN ${initialRequest} THEN json_extract(c.request_json,'$.prompt')
-    WHEN ${isSteer} THEN json_extract(a.data,'$.text')
+    WHEN ${additionalInput} THEN json_extract(a.data,'$.text')
     WHEN ${isMessage} AND (${phase} IN ('commentary','partial_answer')
       OR (${phase}='final_answer' AND json_extract(a.data,'$.status')='completed') OR ${legacyFinal})
     THEN json_extract(a.data,'$.text') END AS text, ${summaryColumns}`;

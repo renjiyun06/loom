@@ -651,7 +651,7 @@ globalThis.LoomSessionActivity = (() => {
         node.dataset.phase = item.phase || "";
         node.hidden = !item.text;
         node.setAttribute("aria-label", request ? "发给 Codex 的消息" : (item.phase === "final_answer" ? "Codex 最终回复" : "Codex 中间回复"));
-        if (request && item.phase !== "callSteer" && item.text) {
+        if (request && (!item.phase || item.phase === "callRequest") && item.text) {
           turn.hasRequest = true;
           turn.prompt.hidden = true;
         }

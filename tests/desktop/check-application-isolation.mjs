@@ -9,6 +9,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {root} from '../../src/tools/paths.mjs';
 import {evaluate} from '../../src/tools/runtime-client.mjs';
 import {CheckpointStorage} from '../../src/tools/checkpoint-storage.mjs';
+import {createChatActivityReader} from '../../src/web/chat-activity-reader.mjs';
 
 const temporary = path.resolve(os.tmpdir());
 const fixture = fs.mkdtempSync(path.join(temporary, 'loom-application-isolation-'));
@@ -282,10 +283,11 @@ async function verifySessionPause() {
   assert.deepEqual(await queued(), {ok: true, value: 'waited while paused 回执'});
   const starts = fs.readFileSync(path.join(fixture, 'workspace/fixture-turn-starts.jsonl'), 'utf8')
     .trim().split('\n').map(line => JSON.parse(line)).filter(turn => turn.args.threadId === before[1]);
-  const sequence = starts.slice(starts.findLastIndex(turn => turn.turnId === before[2])).map(turn => turn.args);
-  assert.deepEqual(sequence.map(turn => turn.input), ['Loom 调用了你。', '继续', '继续', 'Loom 调用了你。']
+  const sequence = starts.slice(starts.findLastIndex(turn => turn.turnId === before[2]));
+  assert.deepEqual(sequence.map(turn => turn.args.input), ['Loom 调用了你。', '继续', '继续', 'Loom 调用了你。']
     .map(text => [{type: 'text', text, text_elements: []}]));
-  for (const turn of sequence.slice(1, 3)) assert.deepEqual({...turn, input: null}, {...sequence[0], input: null});
+  const continuedTurns = sequence.slice(1, 3);
+  for (const turn of continuedTurns) assert.deepEqual({...turn.args, input: null}, {...sequence[0].args, input: null});
   const saved = await submitModel("LoomCodex fixtureHeldResult: 'already saved'", 'pause-saved');
   await until('committed result before pause', () => gt(`((LoomNativeCodexHost instVarNamed: #transport)
     activeForClient: 'default') ifNotNil: [:c | c at: 'objectSaved' ifAbsent: [false]]`, 'pause-before-delivery'));
@@ -304,6 +306,19 @@ async function verifySessionPause() {
   });
   await setPaused(false);
   assert.deepEqual(await idle(), {ok: true, value: 'paused while idle 回执'});
+  const activityDb = new DatabaseSync(path.join(fixture, 'state/sessions/sessions.sqlite'), {readOnly: true});
+  try {
+    const resumes = activityDb.prepare(`SELECT seq, item_id, call_id, change_revision FROM loom_activities
+      WHERE seq >= (SELECT seq FROM loom_activities WHERE call_id=? AND item_id='web-call-request')
+      AND json_extract(data,'$.phase')='callResume' ORDER BY seq`).all(before[0]);
+    assert.deepEqual(resumes.map(row => [row.call_id, row.item_id]), continuedTurns.map(turn => [before[0], 'resume-' + turn.turnId]));
+    const reader = createChatActivityReader(activityDb);
+    const page = reader.page(resumes[1].seq + 1, 1);
+    assert.deepEqual([...page.context, ...page.items].filter(item => item.kind === 'request').map(item => item.text),
+      ['Loom 调用了你。', '继续', '继续']);
+    const delta = reader.changes({revision: resumes[0].change_revision - 1, seq: 0});
+    assert.deepEqual(delta.filter(item => item.phase === 'callResume').map(item => item.seq), resumes.map(row => row.seq));
+  } finally { activityDb.close(); }
 }
 
 async function verifyCancellation() {

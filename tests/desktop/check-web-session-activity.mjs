@@ -467,15 +467,22 @@ async function assertPhoneActivityCollapsed(page) {
   const chip = await page.$eval('#phoneActivityToggle', toggle => {
     const box = toggle.getBoundingClientRect();
     const input = document.querySelector('#messageInput').getBoundingClientRect();
-    const title = toggle.querySelector('.chat-summary-title');
-    const content = toggle.nextElementSibling;
+    const title = document.querySelector('#phoneActivitySummary .chat-summary-title');
+    const content = document.getElementById('phoneActivityContent');
+    const drawer = toggle.closest('#phoneActivityDrawer');
+    const tabs = ['phoneActivityTab', 'phoneRequestTab'].map(id => document.getElementById(id));
+    const [activity, requests] = tabs.map(tab => tab.getBoundingClientRect());
     return {collapsed: toggle.getAttribute('aria-expanded') === 'false' && content?.inert && content.getBoundingClientRect().height <= 1,
-      drawer: toggle.parentElement.id === 'phoneActivityDrawer' && toggle.parentElement.nextElementSibling?.id === 'composer' &&
+      drawer: drawer.nextElementSibling?.id === 'composer' &&
         toggle.getAttribute('aria-controls') === content?.id && content.getAttribute('role') === 'region',
-      height: box.height, gap: input.top - box.bottom,
+      singleRow: Math.abs(activity.top - requests.top) <= 1 && activity.right <= requests.left + 1 &&
+        requests.right <= title.getBoundingClientRect().left + 1 && Math.abs(requests.top + requests.height / 2 - box.top - box.height / 2) <= 4,
+      tabs: tabs.map(tab => [tab.checkVisibility(), tab.getAttribute('aria-pressed')]),
+      height: drawer.getBoundingClientRect().height, gap: input.top - drawer.getBoundingClientRect().bottom,
       visible: box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1 && title?.checkVisibility()};
   });
-  assert.ok(chip.visible && chip.collapsed && chip.drawer && chip.height > 0 && chip.height <= 48 &&
+  assert.deepEqual(chip.tabs, [[true, 'true'], [true, 'false']]);
+  assert.ok(chip.visible && chip.collapsed && chip.drawer && chip.singleRow && chip.height > 0 && chip.height <= 48 &&
     chip.gap >= -1 && chip.gap <= 24, 'Latest activity should occupy a single row just above the input: ' + JSON.stringify(chip));
 }
 
@@ -991,9 +998,11 @@ async function run() {
   let queueReads = 0;
   const sessionListReads = [];
   const scopedActivityReads = [];
-  const requestsFixture = createSessionRequestsFixture();
+  let requestsFixture = createSessionRequestsFixture();
+  const signedOutRequestReads = [];
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
+    if (!signedIn && pathname.startsWith('/api/session-requests')) signedOutRequestReads.push(pathname);
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
     const asset = assets.get(pathname);
     if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});
@@ -1726,6 +1735,7 @@ async function run() {
   });
   await shell.waitForFunction(() => activityFeed.clients.size === 1);
   const desktopStreams = await shell.evaluate(() => activityFeed.opens);
+  assert.deepEqual(requestsFixture.reads, [], 'The desktop chat should not read the delegation topology');
   await shell.setViewport({width: 720, height: 760});
   await shell.waitForSelector('#phoneChatHeader .composer-session');
   await shell.waitForSelector('#phoneActivitySummary .chat-summary-title', {visible: true});
@@ -1739,6 +1749,7 @@ async function run() {
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
     shell.setViewport({width: 1280, height: 760})]);
   await shell.waitForSelector('#composer .composer-session');
+  requestsFixture = createSessionRequestsFixture();
   assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size]), [desktopStreams, 1], 'Resizing must preserve the activity feed');
   assert.ok(await shell.$eval('#chatActivityRail #chatActivityPanel', panel => panel === window.testActivityPanel));
   assert.equal(await shell.$eval('#phoneActivityToggle', toggle => toggle.checkVisibility()), false);
@@ -1796,6 +1807,7 @@ async function run() {
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
   await verifySessionRequestsPage(shell, requestsFixture, assertNeutralChrome);
+  requestsFixture = createSessionRequestsFixture({secondRequest: true});
   async function openPhone(url) {
     expectedReads.push(initialRead);
     await shell.goto(url);
@@ -1808,8 +1820,12 @@ async function run() {
         content.inert !== open && (open ? content.clientHeight > 48 : content.clientHeight === 0) &&
         !content.parentElement.getAnimations().some(animation => animation.playState === 'running');
     }, {}, open);
-    assert.equal(await shell.$eval('#phoneActivitySummary', summary => summary.checkVisibility()), !open,
-      'The latest activity should appear in the grip only while collapsed');
+    const summaries = await shell.evaluate(() => ['Activity', 'Request'].map(name => ({
+      visible: document.getElementById('phone' + name + 'Summary').checkVisibility(),
+      selected: document.getElementById('phone' + name + 'Tab').getAttribute('aria-pressed') === 'true',
+    })));
+    assert.deepEqual(summaries.map(item => item.visible), summaries.map(item => !open && item.selected),
+      'Only the selected collapsed summary should be visible');
   }
   const touch = (type, x, y) => ax.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
@@ -1845,7 +1861,7 @@ async function run() {
       const box = id => document.getElementById(id).getBoundingClientRect();
       const drawer = box('phoneActivityDrawer'), grip = box('phoneActivityToggle'), content = box('phoneActivityContent'), input = box('messageInput');
       const open = document.getElementById('phoneActivityToggle').getAttribute('aria-expanded') === 'true';
-      return {x: drawer.left + drawer.width / 2, y: open ? drawer.top + 1 : grip.top + grip.height / 2,
+      return {x: open ? drawer.left + drawer.width / 2 : grip.left + grip.width / 2, y: open ? drawer.top + 1 : grip.top + grip.height / 2,
         top: drawer.top, height: drawer.height, open, contentTop: content.top, bottom: drawer.bottom,
         summaryVisible: document.getElementById('phoneActivitySummary').checkVisibility(),
         inputTop: input.top, headerBottom: box('phoneChatHeader').bottom,
@@ -1853,8 +1869,14 @@ async function run() {
         modal: !!document.querySelector(':modal')};
     });
   }
-  async function dragPhoneDrawer(open) {
+  async function dragPhoneDrawer(open, from) {
     const start = await drawerPosition();
+    if (from) Object.assign(start, await shell.$eval(from, tab => {
+      const box = tab.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      if (!tab.contains(document.elementFromPoint(x, y))) throw Error('The swipe must begin on the chosen tab');
+      return {x, y};
+    }));
     const sign = open ? -1 : 1;
     const distance = open ? (start.top - start.headerBottom) * .35 : start.height * .65;
     await touch('touchStart', start.x, start.y);
@@ -2051,8 +2073,8 @@ async function run() {
       for (let text = walker.nextNode(); text; text = walker.nextNode()) {
         if (text.textContent.trim() && !text.parentElement.closest('.sr-only') && text.parentElement.checkVisibility()) return false;
       }
-      const drawer = grip.parentElement.getBoundingClientRect();
-      const content = grip.nextElementSibling;
+      const drawer = grip.closest('#phoneActivityDrawer').getBoundingClientRect();
+      const content = document.getElementById('phoneActivityContent');
       const center = drawer.left + drawer.width / 2;
       const mark = getComputedStyle(grip, '::before');
       const width = parseFloat(mark.width), height = parseFloat(mark.height);
@@ -2164,6 +2186,89 @@ async function run() {
     assert.ok(await shell.$eval('#phoneActivityToggle', toggle => toggle === document.activeElement));
     if (width === 390) assert.equal(await shell.$eval('#messageInput', node => node.value), '未发送的草稿');
   }
+  async function assertPhoneRequests() {
+    const panel = '#phoneRequestPanel';
+    const pair = panel + ' .sr-graph-pair[data-from="main"][data-to="cedar"]';
+    const request = panel + ' button[data-request-id="work"]';
+    const countAt = n => shell.waitForFunction(n => {
+      const count = document.getElementById('phoneRequestCount');
+      return n === 0 ? !count.checkVisibility() : count.checkVisibility() && count.textContent.trim() === String(n) &&
+        count.getAttribute('aria-label') === n + ' 笔未签收';
+    }, {}, n);
+    const summaryAt = phase => shell.waitForFunction(phase => {
+      const summary = document.getElementById('phoneRequestSummary');
+      return summary.checkVisibility() && /main\s*→\s*cedar/.test(summary.innerText) && summary.innerText.includes(phase);
+    }, {}, phase);
+    const tabs = () => shell.$$eval('#phoneActivityTab, #phoneRequestTab', nodes =>
+      nodes.map(tab => tab.checkVisibility() && tab.getAttribute('aria-pressed') === 'true'));
+    const readsStart = requestsFixture.reads.length;
+    const rosterStart = sessionListReads.length;
+    await countAt(2);
+    assert.ok(requestsFixture.reads.length > 0 && requestsFixture.reads.every(([path]) => path === '/api/session-requests/topology'),
+      'Phone chat should read only live topology for its badge and summaries');
+    assert.deepEqual(await tabs(), [true, false]);
+    await shell.tap('#phoneRequestTab');
+    await waitForPhoneDrawer(false);
+    assert.deepEqual(await tabs(), [false, true]);
+    await summaryAt('办理中');
+    await shell.tap('#phoneRequestTab');
+    await waitForPhoneDrawer(false);
+    await shell.tap('#phoneActivityTab');
+    await waitForPhoneDrawer(false);
+    await dragPhoneDrawer(true, '#phoneRequestTab');
+    assert.deepEqual(await tabs(), [false, true]);
+    await shell.waitForSelector(pair, {visible: true});
+    const graph = await shell.$eval(panel, pane => {
+      const bounds = pane.getBoundingClientRect(), messages = document.getElementById('messageScroll').getBoundingClientRect();
+      return {height: bounds.height / innerHeight, width: bounds.width / innerWidth, chat: messages.height,
+        sessions: [...pane.querySelectorAll('.sr-graph-node')].map(node => node.dataset.session).sort()};
+    });
+    assert.deepEqual(graph.sessions, ['cedar', 'main']);
+    assert.ok(graph.height > .30 && graph.height < .65 && graph.width > .85 && graph.chat > 80,
+      'Both the graph and the main chat should fit above the composer: ' + JSON.stringify(graph));
+    assert.equal(sessionListReads.length, rosterStart, 'Opening the request graph should not open the activity pager');
+    assert.ok(requestsFixture.reads.slice(readsStart).every(([path]) => path === '/api/session-requests/topology'));
+    await shell.tap(pair);
+    await shell.waitForSelector(request, {visible: true});
+    assert.deepEqual(await shell.$$eval(panel + ' button[data-request-id]', nodes =>
+      nodes.filter(node => node.checkVisibility()).map(node => node.dataset.requestId).sort()), ['followup', 'work']);
+    await shell.tap(request);
+    const detail = panel + ' .sr-phone-detail';
+    await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('working input'), {}, detail);
+    assert.equal(await shell.$(detail + ' [data-fixture-probe]'), null);
+    await shell.tap(panel + ' button[aria-label="返回请求列表"]');
+    await shell.waitForSelector(request, {visible: true});
+    await shell.tap(panel + ' button[aria-label="返回交办图"]');
+    await shell.waitForSelector(pair, {visible: true});
+    await shell.tap('#phoneActivityTab');
+    await waitForPhoneDrawer(true);
+    await shell.waitForSelector('#phoneActivityContent #chatActivityPanel', {visible: true});
+    await shell.tap('#phoneRequestTab');
+    await waitForPhoneDrawer(true);
+    await shell.waitForSelector(pair, {visible: true});
+    await dragPhoneDrawer(false);
+    assert.deepEqual(await tabs(), [false, true]);
+    await summaryAt('办理中');
+    requestsFixture.acknowledge('followup');
+    await countAt(1);
+    await summaryAt('等待办理');
+    const draft = await shell.$eval('#messageInput', input => input.value);
+    assert.equal(draft, '未发送的草稿');
+    await shell.tap('#messageInput');
+    await shell.keyboard.type('。');
+    assert.equal(await shell.$eval('#messageInput', input => input.value), draft + '。');
+    requestsFixture.acknowledge();
+    await countAt(0);
+    await shell.waitForFunction(() => document.getElementById('phoneRequestSummary').innerText.includes('当前没有待返回的请求'));
+    await shell.tap('#phoneActivityToggle');
+    await waitForPhoneDrawer(true);
+    await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('当前没有未完成的委托'), {}, panel);
+    assert.equal(await shell.$(pair), null);
+    await dragPhoneDrawer(false);
+    assert.ok(requestsFixture.reads.slice(readsStart).every(([path, query]) => path === '/api/session-requests/topology' ||
+      (path === '/api/session-requests/detail' && new URLSearchParams(query).get('id') === 'work')),
+      'Phone summaries and graphs should fetch details only for the request the reader opens');
+  }
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
     [320, 640, true, 100, 0, ['100%', '100%']],
     [390, 844, false, null, null, ['—', '—']],
@@ -2205,6 +2310,7 @@ async function run() {
       assert.deepEqual(await controlPaint(shell, button), rest);
     }
     if (width === 320 || width === 390) await assertPhoneHistory(width);
+    if (width === 390) await assertPhoneRequests();
     if (width === 932) {
       await dragPhoneDrawer(true);
       await assertPhoneMessagesReachable(shell, touch);
@@ -2473,6 +2579,11 @@ async function run() {
   assert.deepEqual(activityRequests, expectedReads, 'A signed-out page must not request chat activity history');
   assert.equal(await shell.$eval('#chatActivityRail', node => node.getClientRects().length), 0);
   assert.equal(await shell.evaluate(() => activityFeed.opens), 0);
+  await shell.setViewport({width: 390, height: 844, hasTouch: true, isMobile: true});
+  await shell.goto(origin);
+  await shell.waitForSelector('#loginForm', {visible: true});
+  assert.equal(await shell.$eval('#phoneActivityDrawer', drawer => drawer.checkVisibility()), false);
+  assert.deepEqual(signedOutRequestReads, [], 'Signed-out desktop and phone clients must not poll delegation data');
   assert.ok(queueReads >= 6);
   assert.deepEqual(errors, []);
   console.log('Session activity, chat activity rail, main call queue, composer controls, chat reading position and phone layouts passed.');

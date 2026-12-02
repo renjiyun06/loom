@@ -116,30 +116,38 @@
             <button class="quiet jump" type="button" id="jumpButton" hidden>回到最新消息 ↓</button>
             <p class="error composer-error" id="composerError" role="alert" hidden></p>
             <p class="composer-notice" id="toolbarNotice" role="status" hidden></p>
-            <div class="phone-activity-drawer" id="phoneActivityDrawer" hidden>
+            <div class="phone-activity-drawer" id="phoneActivityDrawer" data-view="activity" hidden>
+              <div class="phone-drawer-tabs" role="group" aria-label="选择抽屉内容">
+                <button type="button" id="phoneActivityTab" aria-pressed="true" aria-controls="phoneActivityView"><span>活动</span></button>
+                <button type="button" id="phoneRequestTab" aria-pressed="false" aria-controls="phoneRequestPanel"><span>交办</span><sup id="phoneRequestCount" hidden></sup></button>
+              </div>
               <button class="phone-activity-toggle" id="phoneActivityToggle" type="button" aria-controls="phoneActivityContent" aria-expanded="false">
-                <span class="sr-only">展开活动记录，</span>
+                <span class="sr-only" id="phoneDrawerPrompt">展开活动记录，</span>
                 <span class="chat-activity-summary" id="phoneActivitySummary">正在读取活动…</span>
+                <span class="phone-request-summary" id="phoneRequestSummary" hidden>正在读取交办…</span>
                 <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
               </button>
               <div class="phone-activity-content" id="phoneActivityContent" role="region" aria-label="活动记录" inert>
-                <div class="phone-activity-sessions" role="group" aria-label="切换活动会话">
-                  <button type="button" class="quiet" id="phoneActivityPrevious" aria-label="上一个会话" disabled>
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg>
-                  </button>
-                  <span class="sr-only" id="phoneActivitySessionName" aria-live="polite" aria-atomic="true">main</span>
-                  <span class="phone-activity-names" aria-hidden="true">
-                    <span class="phone-activity-name-slot" data-session="main"><strong>main</strong></span>
-                    <span class="phone-activity-name-slot" hidden><strong></strong></span>
-                  </span>
-                  <button type="button" class="quiet" id="phoneActivityNext" aria-label="下一个会话" disabled>
-                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
-                  </button>
+                <div class="phone-activity-view" id="phoneActivityView">
+                  <div class="phone-activity-sessions" role="group" aria-label="切换活动会话">
+                    <button type="button" class="quiet" id="phoneActivityPrevious" aria-label="上一个会话" disabled>
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5"/></svg>
+                    </button>
+                    <span class="sr-only" id="phoneActivitySessionName" aria-live="polite" aria-atomic="true">main</span>
+                    <span class="phone-activity-names" aria-hidden="true">
+                      <span class="phone-activity-name-slot" data-session="main"><strong>main</strong></span>
+                      <span class="phone-activity-name-slot" hidden><strong></strong></span>
+                    </span>
+                    <button type="button" class="quiet" id="phoneActivityNext" aria-label="下一个会话" disabled>
+                      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg>
+                    </button>
+                  </div>
+                  <p class="activity-message" id="phoneActivitySessionsNotice" role="status" hidden></p>
+                  <div class="phone-activity-pages" id="phoneActivityPages">
+                    <div class="phone-activity-track"></div>
+                  </div>
                 </div>
-                <p class="activity-message" id="phoneActivitySessionsNotice" role="status" hidden></p>
-                <div class="phone-activity-pages" id="phoneActivityPages">
-                  <div class="phone-activity-track"></div>
-                </div>
+                <div class="phone-request-panel" id="phoneRequestPanel" hidden></div>
               </div>
             </div>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">

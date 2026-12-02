@@ -67,12 +67,12 @@ globalThis.LoomSessionRequestsGraph = (() => {
     return {names, pairs};
   }
 
-  function defaultLayout(names, width, viewportHeight) {
+  function defaultLayout(names, width, viewportHeight, compact) {
     const n = names.length, positions = new Map();
     const cols = Math.max(2, Math.floor(width / 205));
-    const grid = n > 8 || (n > 4 && width < 660);
+    const grid = n > 8 || (n > 4 && (compact || width < 660));
     const rows = Math.ceil(n / cols);
-    const height = Math.max(viewportHeight, 300, grid ? rows * 150 + 40 : 0);
+    const height = Math.max(viewportHeight, compact ? 146 : 300, grid ? rows * (compact ? 106 : 150) + 40 : 0);
     names.forEach((id, i) => {
       let x = .5, y = .5;
       if (grid) {
@@ -82,8 +82,12 @@ globalThis.LoomSessionRequestsGraph = (() => {
         y = (row + .5) / rows;
       } else if (n === 2) {
         x = i ? .73 : .27;
+        if (compact) [x, y] = i ? [.79, .69] : [.21, .31];
       } else if (n === 3) {
-        [x, y] = [[.29, .5], [.69, .28], [.69, .72]][i];
+        [x, y] = (compact ? [[.19, .5], [.78, .19], [.78, .81]] : [[.29, .5], [.69, .28], [.69, .72]])[i];
+      } else if (compact && n === 4) {
+        x = i % 2 ? .79 : .21;
+        y = i < 2 ? .19 : .81;
       } else if (n > 3 && i > 0) {
         const a = (i - 1) * 2 * Math.PI / (n - 1) - Math.PI / 2 + .35;
         x += .36 * Math.cos(a);
@@ -128,7 +132,7 @@ globalThis.LoomSessionRequestsGraph = (() => {
   const intersects = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 5 &&
     Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 4;
 
-  function create(container, {onPairSelect, onSessionSelect, onLayoutChange} = {}) {
+  function create(container, {onPairSelect, onSessionSelect, onLayoutChange, compact = false} = {}) {
     const root = el("div", "sr-graph"), canvas = el("div", "sr-graph-canvas");
     const lines = svg("svg", {class: "sr-graph-lines", "aria-hidden": "true", width: "100%", height: "100%"});
     const markerId = "loom-topology-tip-" + ++diagramId;
@@ -142,10 +146,11 @@ globalThis.LoomSessionRequestsGraph = (() => {
     root.append(canvas);
     container.append(root);
 
-    const custom = readLayout(), nodes = new Map(), edges = new Map();
+    const custom = compact ? new Map() : readLayout(), nodes = new Map(), edges = new Map();
     let data = {names: [], pairs: new Map()};
     let drag = null, tapped = false, frame = 0, height = 0;
     function saveLayout() {
+      if (compact) return;
       try {
         if (custom.size) localStorage.setItem(layoutKey, JSON.stringify([...custom]));
         else localStorage.removeItem(layoutKey);
@@ -169,12 +174,14 @@ globalThis.LoomSessionRequestsGraph = (() => {
       button.classList.toggle("is-main", id === "main");
       button.textContent = id;
       button.setAttribute("aria-label", id);
-      button.setAttribute("aria-description", "选择会话查看委托。可拖动节点，或使用方向键移动位置。");
+      button.setAttribute("aria-description", compact ? "选择会话查看相关委托" : "选择会话查看委托。可拖动节点，或使用方向键移动位置。");
       const node = {id, button, x: 0, y: 0, w: 0, h: 0};
       button.addEventListener("click", event => {
         if (tapped && event.detail) { tapped = false; return; }
         onSessionSelect?.(id);
       });
+      canvas.append(button);
+      if (compact) return node;
       button.addEventListener("keydown", event => {
         const deltas = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
         const delta = deltas[event.key];
@@ -205,7 +212,6 @@ globalThis.LoomSessionRequestsGraph = (() => {
         drag = null;
         if (tapped) saveLayout();
       });
-      canvas.append(button);
       return node;
     }
 
@@ -231,7 +237,7 @@ globalThis.LoomSessionRequestsGraph = (() => {
     function layout() {
       const width = canvas.clientWidth;
       if (!width || !root.clientHeight) return;
-      const defaults = defaultLayout(data.names, width, root.clientHeight);
+      const defaults = defaultLayout(data.names, width, root.clientHeight, compact);
       height = defaults.height;
       canvas.style.height = height + "px";
       // Read sizes together before moving nodes. A busy canvas can have many edges.
@@ -292,9 +298,10 @@ globalThis.LoomSessionRequestsGraph = (() => {
         const {button, group, wire} = edges.get(key);
         const labels = Object.values(phases).filter(label => pair.counts.has(label))
           .map(label => pair.total === 1 ? label : label + " " + pair.counts.get(label));
-        const text = labels.join(" · ");
+        const stages = labels.join(" · ");
+        const text = stages + (compact && pair.total === 1 ? " · 1 笔" : "");
         if (button.textContent !== text) { button.textContent = text; geometryChanged = true; }
-        button.setAttribute("aria-label", pair.from + " 向 " + pair.to + " 交办 " + pair.total + " 笔，" + text);
+        button.setAttribute("aria-label", pair.from + " 向 " + pair.to + " 交办 " + pair.total + " 笔，" + stages);
         const pressed = selectedPair?.from === pair.from && selectedPair.to === pair.to;
         button.setAttribute("aria-pressed", String(pressed));
         group.classList.toggle("is-selected", pressed || selectedSession === pair.from || selectedSession === pair.to);
@@ -310,5 +317,176 @@ globalThis.LoomSessionRequestsGraph = (() => {
       destroy() { observer.disconnect(); cancelAnimationFrame(frame); root.remove(); }};
   }
 
-  return {create, phase};
+  function createPhoneView({container, readDetail, onUnauthorized}) {
+    const root = el("div", "sr-phone-view");
+    const notice = el("p", "sr-phone-notice");
+    notice.setAttribute("role", "status");
+    const map = el("div", "sr-phone-map");
+    map.tabIndex = -1;
+    map.setAttribute("role", "group");
+    map.setAttribute("aria-label", "进行中的交办关系");
+    const header = el("div", "sr-phone-inspector-head");
+    const back = el("button", "quiet sr-phone-back");
+    back.type = "button";
+    const icon = svg("svg", {viewBox: "0 0 16 16", "aria-hidden": "true"});
+    icon.append(svg("path", {d: "m10 3-5 5 5 5"}));
+    back.append(icon, document.createTextNode("返回"));
+    const title = el("h3", "sr-phone-title");
+    title.tabIndex = -1;
+    header.append(back, title);
+    const list = el("ul", "requests-list sr-phone-list");
+    list.setAttribute("aria-label", "相关委托");
+    const body = el("div", "requests-detail-body sr-phone-detail");
+    root.append(header, notice, map, list, body);
+    container.append(root);
+
+    let active = [], loading = true, error = "", view = "graph", scope = null, id = null;
+    let listKey, version, pending, origin;
+    const graph = create(map, {compact: true,
+      onPairSelect: pair => openScope(pair), onSessionSelect: session => openScope({session})});
+
+    function setText(node, value) {
+      if (node.textContent !== value) node.textContent = value;
+    }
+    function clearDetail() {
+      pending?.abort();
+      pending = version = id = null;
+      body.replaceChildren();
+    }
+    function scopedRows() {
+      return active.filter(row => scope.session ? row.from === scope.session || row.to === scope.session :
+        row.from === scope.from && row.to === scope.to);
+    }
+    function openScope(value) {
+      origin = document.activeElement;
+      if (!map.contains(origin)) origin = [...map.querySelectorAll("button")].find(button => value.session ?
+        button.dataset.session === value.session : button.dataset.from === value.from && button.dataset.to === value.to);
+      scope = value;
+      view = "list";
+      listKey = null;
+      paint();
+      list.scrollTop = 0;
+      title.focus({preventScroll: true});
+    }
+    function renderList(rows) {
+      const key = JSON.stringify(rows.map(row => [row.id, row.from, row.to, row.requestPreview, phase(row).key]));
+      if (listKey === key) return;
+      listKey = key;
+      const focused = list.contains(document.activeElement) && document.activeElement.dataset.requestId;
+      const items = rows.map(row => {
+        const item = document.createElement("li"), button = el("button", "requests-row");
+        button.type = "button";
+        button.dataset.requestId = row.id;
+        const heading = el("span", "requests-row-heading");
+        const pair = el("span", "requests-row-pair"), status = el("span", "requests-state");
+        pair.textContent = row.from + " → " + row.to;
+        status.textContent = phase(row).label;
+        heading.append(pair, status);
+        const preview = el("span", "requests-preview");
+        preview.textContent = row.requestPreview;
+        button.append(heading, preview);
+        item.append(button);
+        return item;
+      });
+      list.replaceChildren(...items);
+      if (focused) (items.find(li => li.firstChild.dataset.requestId === focused)?.firstChild || back).focus({preventScroll: true});
+    }
+    function refreshDetail() {
+      const row = active.find(record => record.id === id);
+      // The selected request can leave the graph during inspection. Read its last
+      // state by ID and let the user return to the group in their own time.
+      const key = JSON.stringify([id, row?.updatedAt, row?.state, row?.outcome, row?.hasResult,
+        row?.acknowledged, row?.workQueueState, row?.notificationQueueState]);
+      if (key === version) return;
+      version = key;
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      if (!body.childElementCount && !body.textContent) body.textContent = "正在读取请求…";
+      readDetail(id, {signal: controller.signal}).then(detail => {
+        if (pending !== controller) return;
+        window.LoomSessionRequests.renderDetail(body, detail);
+      }).catch(cause => {
+        if (pending !== controller || controller.signal.aborted) return;
+        if (cause.status === 401) { onUnauthorized?.(); return; }
+        const retry = el("button", "quiet sr-phone-retry");
+        retry.type = "button";
+        retry.textContent = "重试";
+        retry.addEventListener("click", () => { version = null; body.replaceChildren(); refreshDetail(); });
+        body.replaceChildren(document.createTextNode(cause.message || "暂时无法读取请求。"), retry);
+      }).finally(() => { if (pending === controller) pending = null; });
+    }
+    function paint() {
+      const atMap = view === "graph", atList = view === "list";
+      root.dataset.view = view;
+      header.hidden = atMap;
+      map.hidden = !atMap || !active.length;
+      list.hidden = !atList;
+      body.hidden = view !== "detail";
+      let message = error;
+      if (atMap) {
+        if (!active.length && !message) message = loading ? "正在读取交办…" : "当前没有未完成的委托";
+        graph.update({requests: active});
+      } else {
+        const label = scope.session || (scope.from + " → " + scope.to);
+        setText(title, atList ? label : "请求详情");
+        back.setAttribute("aria-label", atList ? "返回交办图" : "返回请求列表");
+        if (atList) {
+          const rows = scopedRows();
+          if (!rows.length && !message) message = "当前没有待返回的委托。";
+          renderList(rows);
+        } else refreshDetail();
+      }
+      notice.hidden = !message;
+      setText(notice, message);
+    }
+    function goBack() {
+      if (view === "detail") {
+        const previous = id;
+        clearDetail();
+        view = "list";
+        paint();
+        ([...list.querySelectorAll("button")].find(b => b.dataset.requestId === previous) || back).focus({preventScroll: true});
+      } else if (view === "list") {
+        scope = null;
+        view = "graph";
+        paint();
+        if (origin?.isConnected && map.contains(origin)) origin.focus({preventScroll: true});
+        else if (!map.hidden) map.focus({preventScroll: true});
+        else { notice.tabIndex = -1; notice.focus({preventScroll: true}); }
+      }
+    }
+    list.addEventListener("click", event => {
+      const button = event.target.closest("button[data-request-id]");
+      if (!button) return;
+      id = button.dataset.requestId;
+      view = "detail";
+      paint();
+      body.scrollTop = 0;
+      title.focus({preventScroll: true});
+    });
+    back.addEventListener("click", goBack);
+    root.addEventListener("keydown", event => {
+      if (event.key !== "Escape" || view === "graph" || event.defaultPrevented) return;
+      event.preventDefault();
+      goBack();
+    });
+    function update(state = {}) {
+      active = (state.active || []).filter(row => row?.from && row.to && phase(row).key !== "closed");
+      loading = Boolean(state.loading);
+      error = state.error || "";
+      paint();
+    }
+    function reset() {
+      clearDetail();
+      scope = origin = listKey = null;
+      view = "graph";
+      list.replaceChildren();
+      update({loading: true});
+    }
+    reset();
+    return {update, reset, destroy() { clearDetail(); graph.destroy(); root.remove(); }};
+  }
+
+  return {create, phase, createPhoneView};
 })();

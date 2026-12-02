@@ -4,7 +4,7 @@ const topologyPath = '/api/session-requests/topology';
 const historyPath = '/api/session-requests';
 const detailPath = '/api/session-requests/detail';
 
-export function createSessionRequestsFixture() {
+export function createSessionRequestsFixture({secondRequest = false} = {}) {
   function row(id, from, to, state, minute, fields = {}) {
     const createdAt = new Date(Date.UTC(2026, 11, 2, 14, minute)).toISOString();
     return {id, from, to, state, outcome: null, hasResult: false, acknowledged: false,
@@ -12,15 +12,18 @@ export function createSessionRequestsFixture() {
       createdAt, updatedAt: createdAt, requestPreview: id + ' summary', ...fields};
   }
   const working = row('work', 'main', 'cedar', 'running', 0, {workQueueState: 'queued'});
+  const followup = row('followup', 'main', 'cedar', 'running', 4, {workQueueState: 'running'});
   const uncertain = row('uncertain', 'cedar', 'main', 'notification_unknown', 3,
     {outcome: 'succeeded', hasResult: true, notificationCallId: 'uncertain-notify'});
   const done = row('done', 'main', 'cedar', 'delivered', 2,
     {outcome: 'succeeded', hasResult: true, acknowledged: true, notificationCallId: 'done-notify'});
   const old = row('old', 'birch', 'cedar', 'notification_unknown', 1,
     {outcome: 'failed', notificationCallId: 'old-notify'});
-  const records = [working, uncertain, done, old];
+  const live = secondRequest ? [followup, working] : [working];
+  const records = [...live, uncertain, done, old];
   const details = new Map([
     [working.id, {request: {task: '<img data-fixture-probe>working input'}, result: null}],
+    [followup.id, {request: 'Follow-up task', result: null}],
     [uncertain.id, {request: 'Reverse task', result: {found: 7}, notificationError: 'Acknowledgment missing'}],
     [done.id, {request: 'Finished task', result: 'Published output'}],
     [old.id, {request: 'Older task', result: null, error: 'Source unavailable'}],
@@ -28,7 +31,7 @@ export function createSessionRequestsFixture() {
   const reads = [];
   function response(path, params) {
     reads.push([path, params.toString()]);
-    const active = working.acknowledged ? [] : [working];
+    const active = live.filter(item => !item.acknowledged);
     let payload;
     if (path === topologyPath) {
       payload = {active, sessions: ['main', 'cedar', 'birch']};
@@ -60,8 +63,8 @@ export function createSessionRequestsFixture() {
     Object.assign(working, {state: 'notifying', notificationQueueState: 'running',
       notificationCallId: 'work-notify', updatedAt: '2026-12-02T14:31:00.000Z'});
   }
-  function acknowledge() {
-    Object.assign(working, {state: 'delivered', acknowledged: true, updatedAt: '2026-12-02T14:32:00.000Z'});
+  function acknowledge(id = working.id) {
+    Object.assign(records.find(item => item.id === id), {state: 'delivered', acknowledged: true, updatedAt: '2026-12-02T14:32:00.000Z'});
   }
   function acknowledgeOld() {
     Object.assign(old, {state: 'delivered', acknowledged: true, updatedAt: '2026-12-02T14:33:00.000Z'});

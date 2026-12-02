@@ -65,6 +65,115 @@
     body.replaceChildren(content);
   }
 
+  function watchTopology({api, onUnauthorized, onData, onError}) {
+    let running = false, pending, timer;
+    async function read() {
+      if (!running || pending) return;
+      const controller = new AbortController();
+      pending = controller;
+      const timeout = setTimeout(() => controller.abort(), 15000);
+      let delay = 2500;
+      try {
+        const data = await api("session-requests/topology", {signal: controller.signal});
+        if (pending === controller) onData(data);
+      } catch (error) {
+        if (pending !== controller) return;
+        if (error.status === 401) {
+          running = false;
+          onUnauthorized();
+          return;
+        }
+        delay = 5000;
+        onError(controller.signal.aborted ? "读取交办超时。" : error.message || "暂时无法读取拓扑。");
+      } finally {
+        clearTimeout(timeout);
+        if (pending === controller) {
+          pending = null;
+          if (running) timer = setTimeout(read, delay);
+        }
+      }
+    }
+    return {
+      start() { if (!running) { running = true; read(); } },
+      stop() {
+        running = false;
+        clearTimeout(timer);
+        pending?.abort();
+        pending = null;
+      },
+    };
+  }
+
+  function createPhoneRequests({api, onUnauthorized, container, count, summary}) {
+    let visible = false, expanded = false, snapshot = null, error = "", view = null;
+
+    function paint() {
+      // The API orders outstanding requests by submission time, newest first.
+      const latest = snapshot?.active[0];
+      const total = snapshot?.active.length;
+      const state = error ? snapshot ? "stale" : "error" : snapshot ? "ready" : "loading";
+      const number = total == null ? "—" : String(total);
+      const description = latest ? latest.from + " → " + latest.to + " · " + statusLabel(latest) :
+        snapshot ? "当前没有待返回的请求" : error ? "暂时无法读取交办" : "正在读取交办…";
+      const label = state === "stale" ? "上次同步 · " + description : description;
+      if (count.textContent !== number) count.textContent = number;
+      count.hidden = !total;
+      if (summary.textContent !== label) summary.textContent = label;
+      count.dataset.state = summary.dataset.state = state;
+      const accessible = total == null ? description :
+        (state === "stale" ? "上次同步有 " : "") + total + " 笔未签收";
+      if (count.getAttribute("aria-label") !== accessible) count.setAttribute("aria-label", accessible);
+      if (visible && expanded) {
+        view ??= window.LoomSessionRequestsGraph.createPhoneView({container, readDetail, onUnauthorized});
+        view.update({active: snapshot?.active ?? [], loading: !snapshot && !error, error});
+      }
+    }
+
+    async function readDetail(id, {signal}) {
+      const detail = await api("session-requests/detail?id=" + encodeURIComponent(id), {signal});
+      const row = snapshot?.active.find(r => r.id === id);
+      if (row && row.state === detail.state && row.workCallId === detail.workCallId &&
+          row.notificationCallId === detail.notificationCallId) {
+        detail.workQueueState = row.workQueueState;
+        detail.notificationQueueState = row.notificationQueueState;
+      }
+      return detail;
+    }
+
+    const feed = watchTopology({api, onUnauthorized,
+      onData(data) { snapshot = data; error = ""; paint(); },
+      onError(message) { error = message + " 将自动重试。"; paint(); },
+    });
+
+    function releaseView() {
+      view?.destroy();
+      view = null;
+    }
+    paint();
+    return {
+      setVisible(value) {
+        if (visible === value) return;
+        visible = value;
+        if (visible) { paint(); feed.start(); }
+        else { feed.stop(); releaseView(); }
+      },
+      setExpanded(value) {
+        if (expanded === value) return;
+        expanded = value;
+        if (expanded) paint();
+        else releaseView();
+      },
+      reset() {
+        visible = expanded = false;
+        feed.stop();
+        releaseView();
+        snapshot = null;
+        error = "";
+        paint();
+      },
+    };
+  }
+
   function create({api, onUnauthorized}) {
     const graphElement = byId("requestGraph");
     const liveList = byId("requestInspectorList");
@@ -77,7 +186,7 @@
     let opened = null, selectedPair = null, selectedSession = null, selectedId = null;
     let detailFromHistory = false, returnFocus = null;
     let nextBefore = null, readHistoryPages = 0;
-    let visible = false, timer, topologyRead, historyRead, detailRead;
+    let visible = false, historyRead, detailRead;
     let detailVersion = null, graphVersion = null;
     const listVersions = new WeakMap();
 
@@ -270,15 +379,8 @@
       }
     }
 
-    async function refresh() {
-      if (!visible || topologyRead) return;
-      clearTimeout(timer);
-      const controller = new AbortController();
-      topologyRead = controller;
-      let nextPoll = 2500;
-      try {
-        const data = await api("session-requests/topology", {signal: controller.signal});
-        if (topologyRead !== controller) return;
+    const feed = watchTopology({api, onUnauthorized,
+      onData(data) {
         active = data.active;
         sessions = [...new Set([...data.sessions, ...active.flatMap(r => [r.from, r.to])])];
         byId("requestSync").textContent = sessions.length + " 个会话 · " +
@@ -286,28 +388,20 @@
         byId("requestNotice").hidden = true;
         paint();
         if (opened === "history" || (detailFromHistory && history.get(selectedId)?.state === "notification_unknown")) refreshHistory();
-      } catch (error) {
-        if (controller.signal.aborted) return;
-        if (error.status === 401) { onUnauthorized(); return; }
-        nextPoll = 5000;
+      },
+      onError(message) {
         byId("requestSync").textContent = "更新中断";
-        byId("requestNotice").textContent = (error.message || "暂时无法读取拓扑。") + " 将自动重试。";
+        byId("requestNotice").textContent = message + " 将自动重试。";
         byId("requestNotice").hidden = false;
-      } finally {
-        if (topologyRead === controller) {
-          topologyRead = null;
-          if (visible) timer = setTimeout(refresh, nextPoll);
-        }
-      }
-    }
+      },
+    });
 
     function hide() {
       visible = false;
-      clearTimeout(timer);
-      topologyRead?.abort();
+      feed.stop();
       historyRead?.abort();
       if (detailRead) { detailRead.abort(); detailVersion = null; }
-      topologyRead = historyRead = detailRead = null;
+      historyRead = detailRead = null;
     }
     function reset() {
       hide();
@@ -341,7 +435,7 @@
     byId("sessionRequestsPage").addEventListener("keydown", event => {
       if (event.key === "Escape" && opened) { event.preventDefault(); closePanel(); }
     });
-    return {show() { if (!visible) { visible = true; refresh(); } }, hide, reset};
+    return {show() { if (!visible) { visible = true; feed.start(); } }, hide, reset};
   }
-  window.LoomSessionRequests = {create};
+  window.LoomSessionRequests = {create, createPhoneRequests, renderDetail};
 })();

@@ -992,22 +992,26 @@ globalThis.LoomSessionActivity = (() => {
     return abandon;
   }
 
-  function bindPhoneDrawer({drawer, toggle, content, messages}, panel, setPanelOpen) {
+  function bindPhoneDrawer({drawer, toggle, content, messages, activityTab, requestTab}, panel, setPanelOpen, selectView) {
     let expanded = false, panelOpen = false, closing = false, height = 0, maximum = 0, drag, skipClick = false;
 
     function present(open) {
       if (panelOpen === open) return;
       panelOpen = open;
+      drawer.toggleAttribute("data-panel-open", open);
       setPanelOpen(open);
     }
 
+    function updateLabel() {
+      if (height > 0) toggle.setAttribute("aria-label", drawer.dataset.view === "requests" ? "收起交办图" : "收起活动记录");
+      else toggle.removeAttribute("aria-label");
+    }
     function paint(value) {
       height = Math.max(0, Math.min(maximum, value));
       drawer.style.setProperty("--phone-activity-height", height + "px");
       content.inert = !height;
       toggle.setAttribute("aria-expanded", String(height > 0));
-      if (height > 0) toggle.setAttribute("aria-label", "收起活动记录");
-      else toggle.removeAttribute("aria-label");
+      updateLabel();
       if (content.contains(panel) && height) {
         // A new drag can reopen the drawer before its closing transition ends.
         if (closing) {closing = false; present(false);}
@@ -1050,32 +1054,33 @@ globalThis.LoomSessionActivity = (() => {
     }
     function endDrag() {
       if (!drag) return;
-      const {id, moved} = drag;
+      const {id, moved, handle} = drag;
       drag = undefined;
       if (moved) skipClick = true;
       delete drawer.dataset.dragging;
-      if (toggle.hasPointerCapture(id)) toggle.releasePointerCapture(id);
+      if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
     }
-    toggle.addEventListener("pointerdown", event => {
+    function start(event) {
       if (!event.isPrimary || event.button !== 0 || drawer.hidden) return;
       // A tap can otherwise transfer focus after touchend and dismiss the
       // keyboard while the drawer is settling above the draft.
       if (document.activeElement?.matches("textarea")) event.preventDefault();
       measure();
       skipClick = false;
-      drag = {id: event.pointerId, y: event.clientY, start: drawerTravel(), moved: false};
-      toggle.setPointerCapture(event.pointerId);
-    });
+      const handle = event.currentTarget;
+      drag = {id: event.pointerId, handle, y: event.clientY, start: drawerTravel(), moved: false};
+      handle.setPointerCapture(event.pointerId);
+    }
     function move(event) {
       if (drag?.id !== event.pointerId) return;
       const delta = drag.y - event.clientY;
       if (!drag.moved && Math.abs(delta) < 5) return;
+      if (!drag.moved && delta > 0 && drag.handle !== toggle) selectView(drag.handle === requestTab ? "requests" : "activity");
       drag.moved = true;
       drawer.dataset.dragging = "true";
       paint(drag.start + delta);
     }
-    toggle.addEventListener("pointermove", move);
-    toggle.addEventListener("pointerup", event => {
+    function release(event) {
       if (drag?.id !== event.pointerId) return;
       move(event);
       const delta = drag.y - event.clientY;
@@ -1083,20 +1088,26 @@ globalThis.LoomSessionActivity = (() => {
       const open = drag.moved && Math.abs(delta) >= threshold ? delta > 0 : expanded;
       endDrag();
       settle(open);
-    });
+    }
     function cancel(event) {
       if (drag?.id !== event.pointerId) return;
       endDrag();
       settle(expanded);
     }
-    toggle.addEventListener("pointercancel", cancel);
-    toggle.addEventListener("lostpointercapture", cancel);
-    toggle.addEventListener("click", event => {
-      if (drawer.hidden) return;
-      if (skipClick && event.detail) {skipClick = false; return;}
-      measure();
-      settle(!expanded);
-    });
+    for (const handle of [toggle, activityTab, requestTab].filter(Boolean)) {
+      handle.addEventListener("pointerdown", start);
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", release);
+      handle.addEventListener("pointercancel", cancel);
+      handle.addEventListener("lostpointercapture", cancel);
+      handle.addEventListener("click", event => {
+        if (drawer.hidden) return;
+        if (skipClick && event.detail) {skipClick = false; return;}
+        if (handle !== toggle) {selectView(handle === requestTab ? "requests" : "activity"); return;}
+        measure();
+        settle(!expanded);
+      });
+    }
     document.addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !height || drawer.hidden ||
           document.querySelector("dialog:modal")) return;
@@ -1108,6 +1119,7 @@ globalThis.LoomSessionActivity = (() => {
 
     return {
       get open() {return height > 0;},
+      updateLabel,
       collapse() {
         endDrag();
         settle(false);
@@ -1269,7 +1281,7 @@ globalThis.LoomSessionActivity = (() => {
     for (const button of [previous, next]) button.addEventListener("pointerdown", event => {
       if (document.activeElement?.matches("textarea")) event.preventDefault();
     });
-    const cancelSwipe = bindPhoneSessionSwipes(content, {
+    const cancelSwipe = bindPhoneSessionSwipes(content.querySelector(".phone-activity-view") || content, {
       drag,
       release(commit) {
         const advance = commit ? offset * lastDrag > 0 : !!dragOrigin && Math.abs(offset) > .5;
@@ -1358,6 +1370,7 @@ globalThis.LoomSessionActivity = (() => {
     const afterPanel = body.nextElementSibling;
     let presented, presentedSeq, current;
     let phoneMode = false, desktopExpanded = !body.hidden;
+    let chatVisible = false, phonePanelOpen = false, activityOpened = false, phoneView = "activity";
 
     function onSummary(latestItem, fallback, roll, loading) {
       const seq = latestItem?.seq;
@@ -1405,10 +1418,40 @@ globalThis.LoomSessionActivity = (() => {
     }
 
     const pager = phone && createPhoneSessionPager({content: phone.content, mainPanel: body, api, renderReply, onUnauthorized});
+    function syncPhonePanel() {
+      const activity = phoneView === "activity";
+      pager?.setVisible(chatVisible && phoneMode && activity);
+      phone.requests?.setExpanded(phoneMode && phonePanelOpen && !activity);
+      if (phoneMode && phonePanelOpen && activity && !activityOpened) {
+        activityOpened = true;
+        pager?.setOpen(true);
+        setPanelOpen(true);
+      } else if (!phonePanelOpen && activityOpened) {
+        activityOpened = false;
+        pager?.setOpen(false);
+        if (phoneMode) setPanelOpen(false);
+      }
+    }
+    function selectPhoneView(view) {
+      if (!phone || phoneView === view) return;
+      phoneView = view;
+      const activity = view === "activity";
+      phone.drawer.dataset.view = view;
+      phone.activityTab.setAttribute("aria-pressed", String(activity));
+      phone.requestTab.setAttribute("aria-pressed", String(!activity));
+      phone.label.hidden = !activity;
+      phone.drawer.querySelector("#phoneRequestSummary").hidden = activity;
+      text(phone.drawer.querySelector("#phoneDrawerPrompt"), activity ? "展开活动记录，" : "展开交办图，");
+      phone.content.setAttribute("aria-label", activity ? "活动记录" : "会话交办");
+      phone.content.querySelector("#phoneActivityView").hidden = !activity;
+      phone.content.querySelector("#phoneRequestPanel").hidden = activity;
+      drawer.updateLabel();
+      syncPhonePanel();
+    }
     const drawer = phone && bindPhoneDrawer(phone, body, open => {
-      pager?.setOpen(open);
-      if (phoneMode) setPanelOpen(open);
-    });
+      phonePanelOpen = open;
+      syncPhonePanel();
+    }, selectPhoneView);
     const viewport = body.querySelector(".activity-transcript");
     let phoneTop = 0, phoneAtEnd = true;
     viewport.addEventListener("scroll", () => {
@@ -1422,9 +1465,9 @@ globalThis.LoomSessionActivity = (() => {
       if (!phone || phoneMode === enabled) return;
       const target = enabled ? phone.toggle : toggle;
       const activeElement = document.activeElement;
-      const focus = body.contains(activeElement) || (!enabled && phone.content.contains(activeElement)) ||
+      const focus = body.contains(activeElement) || (!enabled && phone.drawer.contains(activeElement)) ||
         activeElement === (enabled ? toggle : phone.toggle);
-      const stayingOpen = !enabled && drawer.open && desktopExpanded;
+      const stayingOpen = !enabled && drawer.open && activityOpened && desktopExpanded;
       if (enabled) {desktopExpanded = !body.hidden; phoneAtEnd = true;}
       phoneMode = enabled;
       // Move the already-live transcript and its newest row. History, details,
@@ -1445,16 +1488,19 @@ globalThis.LoomSessionActivity = (() => {
     }
 
     return {
-      setPhoneMode, show() {transcript.show(); pager?.setVisible(true);},
+      setPhoneMode, show() {chatVisible = true; transcript.show(); if (phone) syncPhonePanel();},
       hide({keepDrawer = false} = {}) {
+        chatVisible = false;
         pager?.setVisible(false);
         if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();
       },
       reset() {
+        chatVisible = false;
         pager?.setVisible(false);
         pager?.setOpen(false);
         if (phoneMode) drawer.collapse();
+        selectPhoneView("activity");
         desktopExpanded = true;
         body.hidden = phoneMode;
         transcript.reset();

@@ -240,11 +240,16 @@ test('overview uses authenticated snapshots and sends session changes in increas
     for (const next of [first, second, resumed, cedar]) assert.equal(await next(), undefined);
   });
 
+  // This higher storage key belongs before the last visible message.
+  db.exec(`INSERT INTO loom_activities VALUES(144,1,'{"type":"fileChange","beforeSeq":143,"snapshotOrder":1}',146,'turn','144');
+    INSERT INTO loom_web_activity_owner VALUES('default',144)`);
   const [fromLan, fromPublic] = await Promise.all([stream(origin, {Cookie}), stream(publicOrigin, {Authorization})]);
   const unknown = {contextUsed: null, contextWindow: null, contextPercent: null};
   const initialUsage = {contextUsed: 1, contextWindow: 3, contextPercent: 33};
   function session(id, state, settings, recent, usage = id === 'main' ? initialUsage : unknown) {
-    return {id, state, ...settings, ...usage, modelLabel: labels[settings.model], recent, activity: recent.at(-1) ?? null};
+    const latestActivity = id === 'main' ? {seq:143, kind:'message', title:'更新进度', status:'completed'} :
+      {seq:3, kind:'tool', title:'runtime_eval', status:'running'};
+    return {id, state, latestActivity, ...settings, ...usage, modelLabel: labels[settings.model], recent, activity: recent.at(-1) ?? null};
   }
   const first = {seq: 1, text: '准备回复', kind: 'message'};
   const tool = {seq: 3, text: '读取消息', kind: 'tool', tool: 'runtime_eval'};

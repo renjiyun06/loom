@@ -550,6 +550,7 @@ try {
     const initial = onMain(3, 'request', {text: '检查附件'});
     const progress = onMain(4, 'message', {phase: 'commentary', text: '正在核对附件。'});
     const tool = onMain(5, 'tool', {title: 'runtime_eval', status: 'running'});
+    sessions[0].latestActivity = tool;
     const older = row(1, 'request', {turnId: 'main-earlier', turnStatus: 'completed', text: '上一次请求'});
     const olderReply = row(2, 'message', {turnId: 'main-earlier', turnStatus: 'completed', phase: 'final_answer', text: '上次已完成'});
     const mainItems = [initial, progress, tool];
@@ -627,6 +628,11 @@ try {
         return label.getClientRects().length ? label.textContent : '';
       }));
     await page.waitForSelector(switcher('worker-79'));
+    const preview = id => card(id) + ' .activity-card-preview';
+    assert.equal(await page.$eval(preview('main') + ' .chat-summary-title', n => n.textContent), 'runtime_eval');
+    assert.equal(await page.$eval(preview('empty'), n => n.innerText), '暂无活动记录');
+    await page.evaluate(() => fixture.notify('github-trending', {latestActivity: {seq:1, kind:'file', title:'修改文件', status:'completed', durationMs:900}}));
+    await page.waitForSelector(preview('github-trending') + ' .chat-summary-duration');
     await assertNoMouseFeedback(page, switcher('main'));
     assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Collapsed cards must load only the shared overview');
     assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="false"]', nodes => nodes.length), 85);
@@ -655,7 +661,7 @@ try {
       });
       assert.equal(metrics.columns, columns, 'Columns at ' + width);
       assert.ok(metrics.right <= width && metrics.overflow <= 0, 'Cards overflow at ' + width);
-      assert.ok(metrics.card <= metrics.header + 2, 'A collapsed card should contain only its header');
+      assert.ok(metrics.card > metrics.header && metrics.card < metrics.header + 50, 'One compact preview below the header');
       assert.ok(metrics.fields.every((field, i) => field.width > 0 && Math.abs(field.center - metrics.fields[0].center) < 3 &&
         (!i || field.left >= metrics.fields[i - 1].right - 1)), 'Header should read on one line at ' + width + ': ' + JSON.stringify(metrics.fields));
       if (width === 1258 || width === 1280) {

@@ -426,6 +426,8 @@ a { color: var(--accent); text-underline-offset: .15em; }
   .activity-card:nth-child(4n) { --column: 4; }
 }
 .activity-card[data-expanded="true"] { border-color: #aaa; }
+.activity-card-preview { min-width: 0; padding: .2rem .55rem; border-block-start: 1px solid var(--line); color: var(--muted); font-size: .82rem; line-height: 1.6; }
+.activity-card-preview .chat-summary-row { color: var(--ink); }
 .activity-card-heading { margin: 0; font: inherit; }
 .activity-card-toggle {
   display: flex;

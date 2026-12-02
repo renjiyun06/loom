@@ -49,15 +49,9 @@ const turnStatus = `CASE WHEN c.state='started' AND c.rowid<${latestSessionAsk} 
   WHEN json_extract(c.result_json,'$.ok')=0 THEN 'failed' ELSE 'completed' END`;
 // Project only actual request text and public assistant replies. Tool arguments,
 // results, commands, private reasoning and unpublished drafts stay in SQLite.
-const columns = `a.seq, a.change_revision AS revision,
-  a.call_id AS turnId, ${turnStatus} AS turnStatus, (${isRequest}) AS isRequest,
+const summaryColumns = `(${isRequest}) AS isRequest,
   CASE WHEN json_type(a.data,'$.beforeSeq')='integer' THEN CAST(json_extract(a.data,'$.beforeSeq') AS REAL) END AS beforeSeq,
   CASE WHEN json_type(a.data,'$.snapshotOrder')='integer' THEN CAST(json_extract(a.data,'$.snapshotOrder') AS REAL) END AS snapshotOrder,
-  CASE WHEN ${initialRequest} THEN json_extract(c.request_json,'$.prompt')
-    WHEN ${isSteer} THEN json_extract(a.data,'$.text')
-    WHEN ${isMessage} AND (${phase} IN ('commentary','partial_answer')
-      OR (${phase}='final_answer' AND json_extract(a.data,'$.status')='completed') OR ${legacyFinal})
-    THEN json_extract(a.data,'$.text') END AS text,
   json_extract(a.data, '$.type') AS type,
   substr(json_extract(a.data, '$.tool'), 1, 129) AS tool,
   substr(json_extract(a.data, '$.server'), 1, 129) AS server,
@@ -70,6 +64,14 @@ const columns = `a.seq, a.change_revision AS revision,
   CASE WHEN json_type(a.data, '$.durationMs') IN ('integer','real') THEN json_extract(a.data, '$.durationMs')
     WHEN json_type(a.data, '$.execution.durationMs') IN ('integer','real') THEN json_extract(a.data, '$.execution.durationMs')
   END AS durationMs`;
+
+const columns = `a.seq, a.change_revision AS revision,
+  a.call_id AS turnId, ${turnStatus} AS turnStatus,
+  CASE WHEN ${initialRequest} THEN json_extract(c.request_json,'$.prompt')
+    WHEN ${isSteer} THEN json_extract(a.data,'$.text')
+    WHEN ${isMessage} AND (${phase} IN ('commentary','partial_answer')
+      OR (${phase}='final_answer' AND json_extract(a.data,'$.status')='completed') OR ${legacyFinal})
+    THEN json_extract(a.data,'$.text') END AS text, ${summaryColumns}`;
 
 function publicItem(row) {
   const [kind, category] = row.isRequest ? ['request', '调用消息'] : (types.get(row.type) ?? ['activity', 'Codex 活动']);
@@ -100,6 +102,29 @@ function publicItem(row) {
   if (typeof row.text === 'string') item.text = row.text;
   if (Number.isFinite(row.durationMs) && row.durationMs >= 0) item.durationMs = Math.round(row.durationMs);
   return item;
+}
+
+// Recovered items can precede their storage key. Once the newest ordinary
+// item is reached, no earlier row can sort after it.
+export function createLatestActivitySummary(db) {
+  const recent = db.prepare(`SELECT ${summaryColumns}, a.seq, CASE WHEN ${legacyFinal} THEN '' END AS text
+    FROM loom_web_activity_owner o CROSS JOIN loom_activities a ON a.seq=o.seq
+    LEFT JOIN calls c ON c.request_id=a.call_id
+    WHERE o.client_key=${sessionKey} AND ${visible} ORDER BY o.seq DESC`);
+  return sessionId => {
+    let latest;
+    for (const row of recent.iterate({sessionId})) {
+      const item = publicItem(row);
+      const position = item.beforeSeq ?? item.seq;
+      const best = latest?.beforeSeq ?? latest?.seq ?? 0;
+      if (position > best || (position === best &&
+          (item.beforeSeq == null || item.snapshotOrder > latest.snapshotOrder))) latest = item;
+      if (item.beforeSeq == null) break;
+    }
+    if (!latest) return null;
+    const {seq, kind, title, status, durationMs} = latest;
+    return {seq, kind, title, status, durationMs};
+  };
 }
 
 export function createChatActivityReader(db) {

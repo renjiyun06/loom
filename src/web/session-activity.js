@@ -287,14 +287,16 @@ globalThis.LoomSessionActivity = (() => {
       body.hidden = true;
       body.id = "activity-card-body-" + (++cardNumber);
       toggle.setAttribute("aria-controls", body.id);
-      root.append(heading, body);
+      const preview = element("div", "activity-card-preview");
+      root.append(heading, preview, body);
       // The overview stream invalidates all expanded transcripts. Per-card HTTP
       // reads leave connections available even with many cards open on a LAN.
       const history = createTranscript({api, renderReply, onUnauthorized, body, sessionId: id});
-      const card = {root, toggle, state, stateLabel, contextValue, model, effort, effortLabel, fast, body, history};
+      const card = {root, toggle, state, stateLabel, contextValue, model, effort, effortLabel, fast, preview, body, history};
       layout.observe(root, {box: "border-box"});
       bindDisclosure(toggle, body, open => {
         root.dataset.expanded = String(open);
+        preview.hidden = open;
         if (open && visible) history.show();
         else history.reset();
         fitCard(root);
@@ -327,6 +329,11 @@ globalThis.LoomSessionActivity = (() => {
       card.fast.hidden = session.fast !== true;
       const used = session.contextPercent;
       text(card.contextValue, Number.isFinite(used) && used >= 0 && used <= 100 ? Math.round(used) + "%" : "—");
+      if (session.latestActivity) {
+        const line = card.preview.firstElementChild;
+        const updated = chatSummaryLine(session.latestActivity, line);
+        if (!line) card.preview.replaceChildren(updated);
+      } else text(card.preview, "暂无活动记录");
       if (live && !card.body.hidden) card.history.refresh();
     }
 

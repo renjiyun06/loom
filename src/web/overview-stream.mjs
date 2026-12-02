@@ -1,6 +1,7 @@
+import {createLatestActivitySummary} from './chat-activity-reader.mjs';
 import {createSqliteEventStream, eventFrame} from './sqlite-event-stream.mjs';
 
-function sessionView(row, options) {
+function sessionView(row, options, latestSummary) {
   const settings = row.settings ? JSON.parse(row.settings) : options.defaults;
   const model = settings?.model ?? null;
   const usage = row.usage ? JSON.parse(row.usage) : null;
@@ -12,13 +13,14 @@ function sessionView(row, options) {
     if (!entry.tool) delete entry.tool;
     return entry;
   });
-  return {id: row.id, state: row.state, recent,
+  return {id: row.id, state: row.state, recent, latestActivity: latestSummary(row.id),
     model, modelLabel: options.labels[model] || model, effort: settings?.effort ?? null, fast: settings?.fast ?? null,
     contextUsed, contextWindow, contextPercent,
     activity: recent.at(-1) ?? null};
 }
 
 function overviewFeed(db) {
+  const latestSummary = createLatestActivitySummary(db);
   const select = `SELECT o.seq, o.session_id AS id, o.state, t.settings_json AS settings, u.data AS usage,
     (SELECT json_group_array(json_object('seq',seq,'text',summary,'kind',kind,'tool',tool)) FROM
       (SELECT seq,summary,kind,tool FROM loom_web_recent WHERE session_id=o.session_id ORDER BY seq)) AS recent
@@ -38,7 +40,7 @@ function overviewFeed(db) {
     const rows = snapshot.all();
     const seq = rows.at(-1)?.seq ?? 0;
     const currentOptions = options();
-    return {position: {revision: seq, seq}, frame: eventFrame('snapshot', seq, {sessions: rows.map(row => sessionView(row, currentOptions))})};
+    return {position: {revision: seq, seq}, frame: eventFrame('snapshot', seq, {sessions: rows.map(row => sessionView(row, currentOptions, latestSummary))})};
   }
 
   function next(cursor, limit) {
@@ -46,7 +48,7 @@ function overviewFeed(db) {
     const currentOptions = rows.length ? options() : null;
     const events = rows.map(row => ({
       position: {revision: row.seq, seq: row.seq},
-      frame: eventFrame('session', row.seq, sessionView(row, currentOptions)),
+      frame: eventFrame('session', row.seq, sessionView(row, currentOptions, latestSummary)),
     }));
     return {events, position: events.at(-1)?.position ?? cursor, more: rows.length === limit};
   }

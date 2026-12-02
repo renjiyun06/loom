@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createSessionRequestsFixture, verifySessionRequestsPage} from './web-session-requests-fixture.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(path.join(root, 'runtime/mermaid/package.json'));
@@ -413,7 +414,7 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
 }
 
 async function assertPhoneActivityCollapsed(page) {
-  const visible = await page.$$eval('#navActivity, #activityPage, #chatActivityRail, #chatActivityToggle, #chatActivitySummary, #callQueue, #queueToggle, #queuePanel, #queueHeadlines, #queueCount, #chatRailSeparator',
+  const visible = await page.$$eval('#navActivity, #activityPage, #navSessionRequests, #sessionRequestsPage, #chatActivityRail, #chatActivityToggle, #chatActivitySummary, #callQueue, #queueToggle, #queuePanel, #queueHeadlines, #queueCount, #chatRailSeparator',
     nodes => nodes.filter(node => node.checkVisibility()).map(node => node.id));
   assert.deepEqual(visible, [], 'The desktop rail, expanded history and queue should be absent on the phone');
   assert.doesNotMatch(await page.$eval('#composer', node => node.innerText), /调用队列|活动记录/);
@@ -518,9 +519,8 @@ async function assertModelStatus(page, label, fastEnabled, phone = false) {
 }
 
 const browser = await puppeteer.launch({executablePath, headless: true, pipe: true});
-try {
+async function verifyActivityCards(errors) {
   const page = await browser.newPage();
-  const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.setViewport({width: 1280, height: 760});
   const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
@@ -830,7 +830,12 @@ try {
     assert.equal(await page.$$eval('#activitySessions > *', nodes => nodes.length), 0);
   }
   await page.close();
+}
 
+async function run() {
+  const errors = [];
+  const requestsOnly = process.argv.includes('--session-requests-only');
+  if (!requestsOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -879,9 +884,13 @@ try {
     };
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
+    ['/session-requests.css', ['session-requests.css', 'text/css']],
+    ['/session-requests-graph.css', ['session-requests-graph.css', 'text/css']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
     ['/session-activity.js', ['session-activity.js', 'application/javascript']],
+    ['/session-requests-graph.js', ['session-requests-graph.js', 'application/javascript']],
+    ['/session-requests.js', ['session-requests.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
@@ -935,6 +944,7 @@ try {
   const blankQueue = {current: null, waiting: []};
   let queue = {current: a, waiting: [b], next: input, suspended: input, pendingInputs: [input]};
   let queueReads = 0;
+  const requestsFixture = createSessionRequestsFixture();
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
@@ -992,6 +1002,9 @@ try {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
+    if (pathname === '/api/session-requests' || pathname === '/api/session-requests/detail') {
+      return request.respond(requestsFixture.response(pathname, searchParams));
+    }
     if (phoneMessageState && pathname === '/api/messages/promote') {
       assert.equal(request.method(), 'POST');
       assert.deepEqual(JSON.parse(request.postData()), {messageId: 'short'});
@@ -1029,6 +1042,14 @@ try {
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
   const origin = 'https://loom.fixture.test/';
+  if (requestsOnly) {
+    firstState.resolve();
+    await shell.goto(origin);
+    await verifySessionRequestsPage(shell, requestsFixture);
+    assert.deepEqual(errors, []);
+    console.log('Session delegation graph, filters, detail, history and live updates passed.');
+    return;
+  }
   async function expectInitialPage(navigate) {
     expectedReads.push(initialRead);
     await navigate();
@@ -1183,13 +1204,14 @@ try {
   await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
   assert.ok(await shell.$('::-p-aria(主会话[role="link"])'));
   assert.ok(await shell.$('::-p-aria(会话活动[role="link"])'));
+  assert.ok(await shell.$('::-p-aria(会话交办[role="link"])'));
   const rail = await shell.$eval('.workspace-nav', nav => ({width: nav.getBoundingClientRect().width, text: nav.innerText.trim(),
     logo: nav.querySelector('img')?.naturalWidth,
     icons: [...nav.querySelectorAll('a')].map(link => link.querySelector('svg')?.getBoundingClientRect().width)}));
   assert.ok(rail.width > 0 && rail.width <= 64, JSON.stringify(rail));
   assert.equal(rail.text, '');
   assert.ok(rail.logo > 0);
-  assert.ok(rail.icons.length === 3 && rail.icons.every(width => width > 0));
+  assert.ok(rail.icons.length === 4 && rail.icons.every(width => width > 0));
   const logoFilters = await shell.$$eval('.app-logo', logos => logos.flatMap(logo => {
     const filters = [];
     for (let node = logo; node; node = node.parentElement) filters.push(getComputedStyle(node).filter);
@@ -1712,6 +1734,7 @@ try {
   await reloadedDivider.dispose();
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
+  await verifySessionRequestsPage(shell, requestsFixture);
   await shell.goto(origin + 'empty-fixture');
   async function openPhone(url) {
     expectedReads.push(initialRead);
@@ -1923,7 +1946,7 @@ try {
     if (width === 390) model.label = 'Fixture Model / Long Display Name';
     const phoneQueueReads = queueReads;
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
-    await openPhone(origin + '?width=' + width + '#activity');
+    await openPhone(origin + '?width=' + width + (width === 390 ? '#session-requests' : '#activity'));
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(expected => document.querySelectorAll('#messageList > li').length === expected, {}, messages.length);
@@ -2218,6 +2241,9 @@ try {
   assert.ok(queueReads >= 6);
   assert.deepEqual(errors, []);
   console.log('Session activity, chat activity rail, main call queue, composer controls, chat reading position and phone layouts passed.');
+}
+try {
+  await run();
 } finally {
   await browser.close();
 }

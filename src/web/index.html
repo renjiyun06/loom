@@ -11,7 +11,11 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
     <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/session-requests.css">
+    <link rel="stylesheet" href="/session-requests-graph.css">
     <script src="/session-activity.js" defer></script>
+    <script src="/session-requests-graph.js" defer></script>
+    <script src="/session-requests.js" defer></script>
     <script src="/call-queue.js" defer></script>
     <script src="/voice-player.js" defer></script>
     <script src="/app.js" defer></script>
@@ -58,6 +62,9 @@
         </a>
         <a class="workspace-link" id="navActivity" href="#activity" aria-label="会话活动">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        </a>
+        <a class="workspace-link" id="navSessionRequests" href="#session-requests" aria-label="会话交办">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="7" r="2.2"/><circle cx="19" cy="17" r="2.2"/><path d="M8 7h12l-3-3m3 3-3 3M16 17H4l3-3m-3 3 3 3"/></svg>
         </a>
         <a class="workspace-link repo-link" id="repoLink" href="https://github.com/renjiyun06/loom" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 打开 Loom 仓库">
           <!-- GitHub Octicons, copyright (c) 2026 GitHub Inc., MIT, https://github.com/primer/octicons/blob/main/LICENSE -->
@@ -177,6 +184,41 @@
           <p id="activityConnection" class="activity-message" role="status" hidden></p>
           <p id="activityListNotice" class="activity-message" role="status" hidden></p>
           <div id="activitySessions" class="activity-sessions"></div>
+        </div>
+      </main>
+      <main class="requests-page" id="sessionRequestsPage" aria-labelledby="requestTitle" hidden>
+        <div class="requests-workspace">
+          <header class="requests-header">
+            <h1 id="requestTitle">会话交办</h1>
+            <div id="requestSync" class="requests-sync">正在读取…</div>
+          </header>
+          <div class="requests-controls">
+            <label>会话 <select id="requestSessionFilter"><option value="">全部会话</option></select></label>
+            <label>阶段 <select id="requestStateFilter"><option value="">全部阶段</option><option value="work">待应答</option><option value="reply">待签收</option><option value="done">已签收</option><option value="issue">有异常</option></select></label>
+            <button type="button" id="requestPairFilter" class="requests-clear" hidden></button>
+            <span class="requests-scope" id="requestScope"></span>
+          </div>
+          <p id="requestNotice" class="requests-notice" role="status" hidden></p>
+          <div class="requests-layout">
+            <div class="requests-main">
+              <section class="requests-card requests-network" aria-labelledby="requestGraphTitle">
+                <header class="requests-section-heading"><h2 id="requestGraphTitle">交办关系图</h2><span id="requestGraphCount"></span></header>
+                <div id="requestGraph"></div>
+                <p id="requestGraphEmpty" class="requests-empty" hidden></p>
+              </section>
+              <section class="requests-card requests-records" aria-labelledby="requestListTitle">
+                <header class="requests-section-heading"><h2 id="requestListTitle">委托记录</h2><span id="requestListCount"></span></header>
+                <div class="requests-columns" aria-hidden="true"><span>发起 → 办理</span><span>请求摘要</span><span>状态</span></div>
+                <ul id="requestList" class="requests-list" aria-label="委托记录"></ul>
+                <p id="requestListEmpty" class="requests-empty" hidden></p>
+                <button class="requests-older" id="requestOlder" type="button" hidden>加载更早记录</button>
+              </section>
+            </div>
+            <aside id="requestDetail" class="requests-card requests-detail" aria-labelledby="requestDetailTitle">
+              <header class="requests-section-heading"><h2 id="requestDetailTitle">委托详情</h2></header>
+              <div id="requestDetailBody" class="requests-detail-body"><p class="requests-empty">选择一笔委托查看详情。</p></div>
+            </aside>
+          </div>
         </div>
       </main>
     </div>

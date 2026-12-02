@@ -13,6 +13,7 @@ import {createOverviewStream} from './overview-stream.mjs';
 import {createChatActivityStream, parseChatActivityCursor} from './chat-activity-stream.mjs';
 import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
+import {sessionRequestDetail, sessionRequestsPage} from './session-requests-reader.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 
 const assets = new Map([
@@ -20,6 +21,10 @@ const assets = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
+  ['/session-requests.js', ['session-requests.js', 'text/javascript; charset=utf-8']],
+  ['/session-requests.css', ['session-requests.css', 'text/css; charset=utf-8']],
+  ['/session-requests-graph.js', ['session-requests-graph.js', 'text/javascript; charset=utf-8']],
+  ['/session-requests-graph.css', ['session-requests-graph.css', 'text/css; charset=utf-8']],
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
   ['/voice-player.js', ['voice-player.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
@@ -46,6 +51,7 @@ const assetWindow = 15 * 60 * 1000;
 const assetRoute = /^\/api\/(attachment|audio)\/([A-Za-z0-9_-]{1,96})$/;
 const historyPageSize = 30;
 const overviewFile = path.join(root, 'state', 'sessions', 'sessions.sqlite');
+const sessionRequestsFile = path.join(root, 'state', 'session-requests', 'session-requests.sqlite');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const smalltalkString = value => `'${value.replaceAll("'", "''")}'`;
 const smalltalkJson = value => `(STONJSON fromString: ${smalltalkString(JSON.stringify(value))})`;
@@ -187,6 +193,33 @@ function activitySessionId(id) {
   return id;
 }
 
+function sessionRequestsResponse(file, url) {
+  const detail = url.pathname.endsWith('/detail');
+  const params = url.searchParams;
+  const allowed = detail ? ['id'] : ['before', 'limit', 'watch'];
+  for (const key of params.keys()) {
+    if (!allowed.includes(key) || params.getAll(key).length !== 1) throw new WebError(400, '交办查询参数无效。');
+  }
+  const id = params.get(detail ? 'id' : 'watch');
+  if ((detail || id !== null) && (!id?.trim() || id.includes('\0'))) throw new WebError(400, '交办编号无效。');
+  const positiveInteger = (key, fallback, max) => {
+    const value = params.get(key);
+    if (value === null) return fallback;
+    const number = Number(value);
+    if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(number) || number > max) {
+      throw new WebError(400, '交办历史分页参数无效。');
+    }
+    return number;
+  };
+  const before = positiveInteger('before', null, Number.MAX_SAFE_INTEGER);
+  const limit = positiveInteger('limit', 30, 100);
+  let value;
+  try { value = detail ? sessionRequestDetail(file, id) : sessionRequestsPage(file, before, limit, id); }
+  catch { throw new WebError(503, '交办记录暂时无法读取，请稍后重试。'); }
+  if (!value) throw new WebError(404, '找不到这条交办记录。');
+  return value;
+}
+
 function targetMessageId(value) {
   const id = value?.messageId;
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,96}$/.test(id)) throw new WebError(400, '消息 ID 无效。');
@@ -312,7 +345,7 @@ async function readSnapshot(cache, read) {
 }
 
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic,
-  overviewDatabase = overviewFile, mermaid}, bridge = createLiveBridge()) {
+  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, mermaid}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
       typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
@@ -470,7 +503,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
-      '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues'].includes(url.pathname) &&
+      '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
+      '/api/session-requests', '/api/session-requests/detail'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -522,6 +556,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
       if (!page) throw new WebError(404, '找不到这个会话。');
       respond(response, 200, page);
+    } else if (method === 'GET' && (url.pathname === '/api/session-requests' || url.pathname === '/api/session-requests/detail')) {
+      respond(response, 200, sessionRequestsResponse(sessionRequestsDatabase, url));
     } else if (method === 'GET' && (url.pathname === '/api/activity' || url.pathname === '/api/activity/detail')) {
       const id = activitySessionId(url.searchParams.get('session'));
       const detail = url.pathname.endsWith('/detail');

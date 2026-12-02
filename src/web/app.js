@@ -1459,8 +1459,7 @@ function updateMessage(node, data) {
 }
 
 function updateMessageState(node, processing, queued, priority, waiting = false) {
-  const voiceLoading = node.voiceInProgress && !node.cancelled;
-  window.LoomLoading.setText(node.voiceStatus, node.voiceLabel, voiceLoading);
+  setText(node.voiceStatus, node.voiceLabel);
   node.voiceStatus.hidden = !node.voiceLabel;
   node.row.classList.toggle("processing", processing);
   node.row.classList.toggle("waiting-to-resume", waiting);
@@ -1469,7 +1468,7 @@ function updateMessageState(node, processing, queued, priority, waiting = false)
   node.details.hidden = node.state.hidden && node.voiceStatus.hidden;
   node.footer.hidden = node.details.hidden && node.time.hidden;
   const status = node.cancelled ? "已取消" : processing ? "处理中" : waiting ? "等待继续" : queued ? (priority ? "优先排队中" : "等待处理") : "";
-  window.LoomLoading.setText(node.statusText, status, Boolean(processing && !node.cancelled && !voiceLoading));
+  window.LoomLoading.setText(node.statusText, status, Boolean(processing && !node.cancelled && !node.voiceInProgress));
   setText(node.dots, processing && !node.cancelled ? "..." : "");
   node.promote.hidden = !queued || priority;
   if (node.promote.hidden && node.cancel.hidden) node.error.hidden = true;

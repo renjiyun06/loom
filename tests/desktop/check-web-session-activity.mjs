@@ -400,10 +400,9 @@ async function assertPhoneMessageMetadata(page, activeMessage) {
   activeMessage.audio = {state: 'transcribing'};
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   const active = '[data-id="active-user"]';
-  await page.waitForSelector(active + ' .message-voice-status .loom-loading-spinner', {visible: true});
-  assert.equal(await page.$eval(active + ' .message-voice-status', node => node.textContent), '正在转录');
+  await page.waitForFunction(selector => document.querySelector(selector)?.innerText === '正在转录', {}, active + ' .message-voice-status');
   assert.equal(await page.$eval(active + ' .message-state-label', node => node.textContent), '处理中...');
-  assert.equal(await page.$$eval(active + ' .loom-loading-spinner', icons => icons.length), 1);
+  assert.equal(await page.$(active + ' .loom-loading-spinner'), null);
   await page.tap(active + ' .message-cancel');
   await page.waitForFunction(() => document.querySelector('[data-id="active-user"] .message-state-label').textContent === '已取消');
   assert.equal(await page.$(active + ' .loom-loading-spinner'), null);

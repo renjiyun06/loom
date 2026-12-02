@@ -1222,7 +1222,6 @@ a { color: var(--accent); text-underline-offset: .15em; }
     cursor: pointer;
   }
   .phone-drawer-tabs [aria-pressed="true"] { color: var(--ink); font-weight: 600; }
-  .phone-drawer-tabs [aria-pressed="true"] > span { text-decoration: underline; text-underline-offset: .32em; }
   .phone-drawer-tabs sup {
     align-self: center; transform: translateY(-.36em); margin-inline-start: .12rem;
     font-size: .65rem; font-variant-numeric: tabular-nums;

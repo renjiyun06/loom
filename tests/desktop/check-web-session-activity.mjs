@@ -471,18 +471,16 @@ async function assertPhoneActivityCollapsed(page) {
     const content = document.getElementById('phoneActivityContent');
     const drawer = toggle.closest('#phoneActivityDrawer');
     const tabs = ['phoneActivityTab', 'phoneRequestTab'].map(id => document.getElementById(id));
-    const [activity, requests] = tabs.map(tab => tab.getBoundingClientRect());
+    const bounds = drawer.getBoundingClientRect();
     return {collapsed: toggle.getAttribute('aria-expanded') === 'false' && content?.inert && content.getBoundingClientRect().height <= 1,
       drawer: drawer.nextElementSibling?.id === 'composer' &&
         toggle.getAttribute('aria-controls') === content?.id && content.getAttribute('role') === 'region',
-      singleRow: Math.abs(activity.top - requests.top) <= 1 && activity.right <= requests.left + 1 &&
-        requests.right <= title.getBoundingClientRect().left + 1 && Math.abs(requests.top + requests.height / 2 - box.top - box.height / 2) <= 4,
-      tabs: tabs.map(tab => [tab.checkVisibility(), tab.getAttribute('aria-pressed')]),
-      height: drawer.getBoundingClientRect().height, gap: input.top - drawer.getBoundingClientRect().bottom,
+      fullWidth: Math.abs(box.left - bounds.left) <= 1 && Math.abs(box.right - bounds.right) <= 1,
+      hiddenTabs: tabs.every(tab => !tab.checkVisibility() && !tab.getClientRects().length),
+      height: bounds.height, gap: input.top - bounds.bottom,
       visible: box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1 && title?.checkVisibility()};
   });
-  assert.deepEqual(chip.tabs, [[true, 'true'], [true, 'false']]);
-  assert.ok(chip.visible && chip.collapsed && chip.drawer && chip.singleRow && chip.height > 0 && chip.height <= 48 &&
+  assert.ok(chip.visible && chip.collapsed && chip.drawer && chip.fullWidth && chip.hiddenTabs && chip.height > 0 && chip.height <= 48 &&
     chip.gap >= -1 && chip.gap <= 24, 'Latest activity should occupy a single row just above the input: ' + JSON.stringify(chip));
 }
 
@@ -1820,12 +1818,9 @@ async function run() {
         content.inert !== open && (open ? content.clientHeight > 48 : content.clientHeight === 0) &&
         !content.parentElement.getAnimations().some(animation => animation.playState === 'running');
     }, {}, open);
-    const summaries = await shell.evaluate(() => ['Activity', 'Request'].map(name => ({
-      visible: document.getElementById('phone' + name + 'Summary').checkVisibility(),
-      selected: document.getElementById('phone' + name + 'Tab').getAttribute('aria-pressed') === 'true',
-    })));
-    assert.deepEqual(summaries.map(item => item.visible), summaries.map(item => !open && item.selected),
-      'Only the selected collapsed summary should be visible');
+    const controls = await shell.evaluate(() => ['phoneActivitySummary', 'phoneActivityTab', 'phoneRequestTab'].map(id =>
+      document.getElementById(id).checkVisibility()));
+    assert.deepEqual(controls, [!open, open, open], 'Only the main activity summary should show while the drawer is collapsed');
   }
   const touch = (type, x, y) => ax.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
@@ -1869,14 +1864,8 @@ async function run() {
         modal: !!document.querySelector(':modal')};
     });
   }
-  async function dragPhoneDrawer(open, from) {
+  async function dragPhoneDrawer(open) {
     const start = await drawerPosition();
-    if (from) Object.assign(start, await shell.$eval(from, tab => {
-      const box = tab.getBoundingClientRect();
-      const x = box.left + box.width / 2, y = box.top + box.height / 2;
-      if (!tab.contains(document.elementFromPoint(x, y))) throw Error('The swipe must begin on the chosen tab');
-      return {x, y};
-    }));
     const sign = open ? -1 : 1;
     const distance = open ? (start.top - start.headerBottom) * .35 : start.height * .65;
     await touch('touchStart', start.x, start.y);
@@ -2195,28 +2184,30 @@ async function run() {
       return n === 0 ? !count.checkVisibility() : count.checkVisibility() && count.textContent.trim() === String(n) &&
         count.getAttribute('aria-label') === n + ' 笔未签收';
     }, {}, n);
-    const summaryAt = phase => shell.waitForFunction(phase => {
-      const summary = document.getElementById('phoneRequestSummary');
-      return summary.checkVisibility() && /main\s*→\s*cedar/.test(summary.innerText) && summary.innerText.includes(phase);
-    }, {}, phase);
-    const tabs = () => shell.$$eval('#phoneActivityTab, #phoneRequestTab', nodes =>
-      nodes.map(tab => tab.checkVisibility() && tab.getAttribute('aria-pressed') === 'true'));
+    async function assertTabs(selected) {
+      const tabs = await shell.$$eval('#phoneActivityTab, #phoneRequestTab', nodes => nodes.map(tab => {
+        const box = tab.getBoundingClientRect(), drawer = tab.closest('#phoneActivityDrawer').getBoundingClientRect();
+        return {id: tab.id, pressed: tab.getAttribute('aria-pressed') === 'true',
+          occupiesHalf: Math.abs(box.width - drawer.width / 2) <= 2 && Math.abs(box.bottom - drawer.bottom) <= 2,
+          decoration: [tab, tab.querySelector('span')].map(node => getComputedStyle(node).textDecorationLine)};
+      }));
+      assert.deepEqual(tabs.filter(tab => tab.pressed).map(tab => tab.id), [selected]);
+      for (const tab of tabs) {
+        assert.ok(tab.occupiesHalf, tab.id + ' should occupy half the bottom of the expanded drawer');
+        assert.deepEqual(tab.decoration, ['none', 'none']);
+      }
+    }
     const readsStart = requestsFixture.reads.length;
-    const rosterStart = sessionListReads.length;
+    await dragPhoneDrawer(true);
+    await assertTabs('phoneActivityTab');
+    await waitForSelectedSession('main');
+    await shell.waitForSelector('#phoneActivityContent #chatActivityPanel', {visible: true});
     await countAt(2);
-    assert.ok(requestsFixture.reads.length > 0 && requestsFixture.reads.every(([path]) => path === '/api/session-requests/topology'),
-      'Phone chat should read only live topology for its badge and summaries');
-    assert.deepEqual(await tabs(), [true, false]);
+    assert.ok(requestsFixture.reads.every(([path]) => path === '/api/session-requests/topology'),
+      'The expanded activity tab should read only live topology for its badge');
     await shell.tap('#phoneRequestTab');
-    await waitForPhoneDrawer(false);
-    assert.deepEqual(await tabs(), [false, true]);
-    await summaryAt('办理中');
-    await shell.tap('#phoneRequestTab');
-    await waitForPhoneDrawer(false);
-    await shell.tap('#phoneActivityTab');
-    await waitForPhoneDrawer(false);
-    await dragPhoneDrawer(true, '#phoneRequestTab');
-    assert.deepEqual(await tabs(), [false, true]);
+    await waitForPhoneDrawer(true);
+    await assertTabs('phoneRequestTab');
     await shell.waitForSelector(pair, {visible: true});
     const graph = await shell.$eval(panel, pane => {
       const bounds = pane.getBoundingClientRect(), messages = document.getElementById('messageScroll').getBoundingClientRect();
@@ -2226,7 +2217,6 @@ async function run() {
     assert.deepEqual(graph.sessions, ['cedar', 'main']);
     assert.ok(graph.height > .30 && graph.height < .65 && graph.width > .85 && graph.chat > 80,
       'Both the graph and the main chat should fit above the composer: ' + JSON.stringify(graph));
-    assert.equal(sessionListReads.length, rosterStart, 'Opening the request graph should not open the activity pager');
     assert.ok(requestsFixture.reads.slice(readsStart).every(([path]) => path === '/api/session-requests/topology'));
     await shell.tap(pair);
     await shell.waitForSelector(request, {visible: true});
@@ -2246,28 +2236,37 @@ async function run() {
     await shell.tap('#phoneRequestTab');
     await waitForPhoneDrawer(true);
     await shell.waitForSelector(pair, {visible: true});
-    await dragPhoneDrawer(false);
-    assert.deepEqual(await tabs(), [false, true]);
-    await summaryAt('办理中');
     requestsFixture.acknowledge('followup');
     await countAt(1);
-    await summaryAt('等待办理');
+    assert.match(await shell.$eval(pair, node => node.innerText), /等待办理/);
+    await dragPhoneDrawer(false);
+    await assertPhoneActivityCollapsed(shell);
+    const readsAtClose = requestsFixture.reads.length;
+    requestsFixture.acknowledge();
+    const title = '从交办返回后的主会话进度';
+    await push(item(88, {title, status: 'running'}));
+    await shell.waitForFunction(title => document.querySelector('#phoneActivitySummary .chat-summary-title')?.textContent === title, {}, title);
     const draft = await shell.$eval('#messageInput', input => input.value);
     assert.equal(draft, '未发送的草稿');
     await shell.tap('#messageInput');
     await shell.keyboard.type('。');
     assert.equal(await shell.$eval('#messageInput', input => input.value), draft + '。');
-    requestsFixture.acknowledge();
-    await countAt(0);
-    await shell.waitForFunction(() => document.getElementById('phoneRequestSummary').innerText.includes('当前没有待返回的请求'));
+    await assert.rejects(shell.waitForRequest(request => new URL(request.url()).pathname === '/api/session-requests/topology', {timeout: 3000}),
+      {name: 'TimeoutError'}, 'The collapsed drawer should stop topology polling');
+    assert.equal(requestsFixture.reads.length, readsAtClose, 'No requests should be fetched after the graph closes');
     await shell.tap('#phoneActivityToggle');
     await waitForPhoneDrawer(true);
+    await assertTabs('phoneActivityTab');
+    await waitForSelectedSession('main');
+    await shell.waitForSelector('#phoneActivityContent #chatActivityPanel', {visible: true});
+    await countAt(0);
+    await shell.tap('#phoneRequestTab');
     await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('当前没有未完成的委托'), {}, panel);
     assert.equal(await shell.$(pair), null);
     await dragPhoneDrawer(false);
     assert.ok(requestsFixture.reads.slice(readsStart).every(([path, query]) => path === '/api/session-requests/topology' ||
       (path === '/api/session-requests/detail' && new URLSearchParams(query).get('id') === 'work')),
-      'Phone summaries and graphs should fetch details only for the request the reader opens');
+      'The phone drawer should fetch details only for the request the reader opens');
   }
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
     [320, 640, true, 100, 0, ['100%', '100%']],
@@ -2281,6 +2280,7 @@ async function run() {
     // Resizing the previous portrait fixture can briefly activate its desktop queue before navigating.
     await shell.goto(origin + 'empty-fixture');
     const phoneQueueReads = queueReads;
+    const phoneRequestReads = requestsFixture.reads.length;
     const rosterReads = sessionListReads.length;
     const otherReads = scopedActivityReads.length;
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
@@ -2289,6 +2289,7 @@ async function run() {
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(expected => document.querySelectorAll('#messageList > li').length === expected, {}, messages.length);
     await assertPhoneActivityCollapsed(shell);
+    assert.equal(requestsFixture.reads.length, phoneRequestReads, 'Entering a collapsed phone chat should not read delegation data');
     assert.equal(sessionListReads.length, rosterReads, 'A collapsed drawer should not fetch the session list');
     assert.equal(scopedActivityReads.length, otherReads, 'A collapsed drawer should not prefetch another session');
     await assertPhoneScrollbars(shell);

@@ -104,23 +104,17 @@
     };
   }
 
-  function createPhoneRequests({api, onUnauthorized, container, count, summary}) {
+  function createPhoneRequests({api, onUnauthorized, container, count}) {
     let visible = false, expanded = false, snapshot = null, error = "", view = null;
 
     function paint() {
-      // The API orders outstanding requests by submission time, newest first.
-      const latest = snapshot?.active[0];
       const total = snapshot?.active.length;
       const state = error ? snapshot ? "stale" : "error" : snapshot ? "ready" : "loading";
       const number = total == null ? "—" : String(total);
-      const description = latest ? latest.from + " → " + latest.to + " · " + statusLabel(latest) :
-        snapshot ? "当前没有待返回的请求" : error ? "暂时无法读取交办" : "正在读取交办…";
-      const label = state === "stale" ? "上次同步 · " + description : description;
       if (count.textContent !== number) count.textContent = number;
       count.hidden = !total;
-      if (summary.textContent !== label) summary.textContent = label;
-      count.dataset.state = summary.dataset.state = state;
-      const accessible = total == null ? description :
+      count.dataset.state = state;
+      const accessible = total == null ? (error ? "暂时无法读取交办" : "正在读取交办…") :
         (state === "stale" ? "上次同步有 " : "") + total + " 笔未签收";
       if (count.getAttribute("aria-label") !== accessible) count.setAttribute("aria-label", accessible);
       if (visible && expanded) {

@@ -14,7 +14,6 @@ test('phone topology polling preserves its last count on failure and discards hi
   const reads = [], views = [];
   let unauthorized = 0;
   const count = {dataset: {}, getAttribute() {return this.label;}, setAttribute(key, value) {this.label = value;}};
-  const summary = {dataset: {}};
   window.LoomSessionRequestsGraph.createPhoneView = () => {
     const view = {update(value) {this.latest = value;}, destroy() {this.closed = true;}};
     views.push(view);
@@ -27,11 +26,13 @@ test('phone topology polling preserves its last count on failure and discards hi
       reads.push({...read, signal});
       return read.promise;
     },
-    onUnauthorized() { unauthorized++; }, count, summary, container: {},
+    onUnauthorized() { unauthorized++; }, count, container: {},
   });
   const row = {id: 'old', from: 'main', to: 'cedar', state: 'running', workQueueState: 'running'};
   const active = {active: [row], sessions: ['main', 'cedar']};
   assert(count.hidden);
+  t.mock.timers.tick(25000);
+  assert.equal(reads.length, 0);
   controller.setVisible(true);
   controller.setVisible(true);
   assert.equal(reads.length, 1);
@@ -39,7 +40,6 @@ test('phone topology polling preserves its last count on failure and discards hi
   await settle();
   assert.equal(count.textContent, '1');
   assert.equal(count.label, '1 笔未签收');
-  assert.equal(summary.textContent, 'main → cedar · 办理中');
   assert.equal(views.length, 0);
   controller.setExpanded(true);
   assert.equal(views.length, 1);
@@ -50,13 +50,16 @@ test('phone topology polling preserves its last count on failure and discards hi
   await settle();
   assert.equal(count.textContent, '1');
   assert.equal(count.dataset.state, 'stale');
-  assert.match(summary.textContent, /上次同步/);
+  assert.equal(count.label, '上次同步有 1 笔未签收');
   assert.match(views[0].latest.error, /offline/);
   controller.setExpanded(false);
   assert(views[0].closed);
   t.mock.timers.tick(5000);
   controller.setVisible(false);
   assert(reads[2].signal.aborted);
+  t.mock.timers.tick(30000);
+  assert.equal(reads.length, 3);
+  assert.equal(count.textContent, '1');
   controller.setVisible(true);
   reads[2].resolve({active: [], sessions: []});
   await settle();
@@ -65,7 +68,7 @@ test('phone topology polling preserves its last count on failure and discards hi
   await settle();
   assert(count.hidden);
   assert.equal(count.textContent, '0');
-  assert.equal(summary.dataset.state, 'ready');
+  assert.equal(count.dataset.state, 'ready');
   t.mock.timers.tick(2500);
   reads[4].reject(Object.assign(new Error('expired'), {status: 401}));
   await settle();

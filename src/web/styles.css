@@ -1190,7 +1190,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
     --preview-height: 2.125rem;
     position: relative;
     display: grid;
-    grid-template: "tabs summary" var(--preview-height) / auto minmax(0, 1fr);
+    grid-template: "controls" var(--preview-height) / minmax(0, 1fr);
     align-content: end;
     min-width: 0;
     min-height: var(--preview-height);
@@ -1198,14 +1198,15 @@ a { color: var(--accent); text-underline-offset: .15em; }
     margin-bottom: .2rem;
   }
   .phone-drawer-tabs {
-    grid-area: tabs;
-    display: flex;
+    grid-area: controls;
+    display: none;
     align-items: stretch;
     border-top: 1px solid var(--line);
     background: var(--surface);
   }
   .phone-drawer-tabs button {
     display: inline-flex;
+    flex: 1;
     align-items: center;
     justify-content: center;
     min-width: 2.75rem;
@@ -1216,7 +1217,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
     font: inherit;
     font-size: .8125rem;
     line-height: 1;
-    touch-action: none;
+    touch-action: manipulation;
     user-select: none;
     -webkit-user-select: none;
     cursor: pointer;
@@ -1226,11 +1227,9 @@ a { color: var(--accent); text-underline-offset: .15em; }
     align-self: center; transform: translateY(-.36em); margin-inline-start: .12rem;
     font-size: .65rem; font-variant-numeric: tabular-nums;
   }
-  .phone-activity-drawer[data-panel-open] .phone-drawer-tabs { grid-column: 1 / -1; }
-  .phone-activity-drawer[data-panel-open] .phone-drawer-tabs button { flex: 1; }
-  .phone-request-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; }
+  .phone-activity-drawer[data-panel-open] .phone-drawer-tabs { display: flex; }
   .phone-activity-toggle {
-    grid-area: summary;
+    grid-area: controls;
     display: flex;
     align-items: center;
     gap: .45rem;
@@ -1278,7 +1277,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
     top: 50%;
     transform: translate(-50%, -50%);
   }
-  .phone-activity-drawer[data-panel-open] .phone-activity-toggle > :is(.chat-activity-summary, .phone-request-summary, .queue-chevron) { display: none; }
+  .phone-activity-drawer[data-panel-open] .phone-activity-toggle > :is(.chat-activity-summary, .queue-chevron) { display: none; }
   .phone-activity-toggle .queue-chevron { margin-inline-start: auto; }
   .phone-activity-toggle .chat-summary-row { padding-block: 0; }
   .phone-activity-content {

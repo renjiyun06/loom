@@ -115,7 +115,7 @@ const sessionRequests = $("requestHistoryToggle") && window.LoomSessionRequestsG
 const phoneActivityDrawer = $("phoneActivityDrawer");
 const phoneRequests = $("phoneRequestPanel") && window.LoomSessionRequests?.createPhoneRequests?.({
   api, onUnauthorized: activityClient.onUnauthorized, container: $("phoneRequestPanel"),
-  count: $("phoneRequestCount"), summary: $("phoneRequestSummary"),
+  count: $("phoneRequestCount"),
 });
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
   api, onUnauthorized: activityClient.onUnauthorized,
@@ -259,7 +259,6 @@ function syncWorkspacePage() {
     $("requestSync").textContent = "页面未能加载，请刷新重试。";
   } else if (requests && !document.hidden) sessionRequests.show();
   else sessionRequests?.hide();
-  phoneRequests?.setVisible(showPhoneActivity && !document.hidden);
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";
@@ -1936,7 +1935,7 @@ window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", clearRecording);
-window.addEventListener("pagehide", () => {sessionActivity?.hide(); sessionRequests?.hide(); phoneRequests?.setVisible(false); chatActivity?.hide(); callQueue?.hide();});
+window.addEventListener("pagehide", () => {sessionActivity?.hide(); sessionRequests?.hide(); chatActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);
 

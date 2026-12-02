@@ -13,7 +13,7 @@ import {createOverviewStream} from './overview-stream.mjs';
 import {createChatActivityStream, parseChatActivityCursor} from './chat-activity-stream.mjs';
 import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
-import {sessionRequestDetail, sessionRequestsPage} from './session-requests-reader.mjs';
+import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from './session-requests-reader.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 
 const assets = new Map([
@@ -504,7 +504,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
-      '/api/session-requests', '/api/session-requests/detail'].includes(url.pathname) &&
+      '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -556,6 +556,12 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
       if (!page) throw new WebError(404, '找不到这个会话。');
       respond(response, 200, page);
+    } else if (method === 'GET' && url.pathname === '/api/session-requests/topology') {
+      if (url.searchParams.size) throw new WebError(400, '交办拓扑不接受查询参数。');
+      let topology;
+      try { topology = sessionRequestTopology(sessionRequestsDatabase, overviewDatabase); }
+      catch { throw new WebError(503, '交办拓扑暂时无法读取，请稍后重试。'); }
+      respond(response, 200, topology);
     } else if (method === 'GET' && (url.pathname === '/api/session-requests' || url.pathname === '/api/session-requests/detail')) {
       respond(response, 200, sessionRequestsResponse(sessionRequestsDatabase, url));
     } else if (method === 'GET' && (url.pathname === '/api/activity' || url.pathname === '/api/activity/detail')) {

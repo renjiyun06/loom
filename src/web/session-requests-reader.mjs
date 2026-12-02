@@ -38,18 +38,53 @@ function summary(row) {
     requestPreview: requestPreview(row.requestPrefix)};
 }
 
-function readSnapshot(file, empty, read) {
+function readSnapshot(file, empty, read, table = 'session_requests') {
   if (!statSync(file, {throwIfNoEntry: false})) return empty;
   const db = new DatabaseSync(file, {readOnly: true});
   try {
     db.exec('BEGIN');
-    const initialized = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='session_requests'").get();
+    const initialized = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table);
     const result = initialized ? read(db) : empty;
     db.exec('COMMIT');
     return result;
   } finally {
     db.close();
   }
+}
+
+export function sessionRequestTopology(requestsFile, sessionsFile) {
+  const active = readSnapshot(requestsFile, [], db => db.prepare(`SELECT ${columns} FROM session_requests
+    WHERE state NOT IN ${closedStates} AND NOT (state='notifying' AND returned_json IS 'true')
+    ORDER BY created_at DESC, rowid DESC`).all().map(summary));
+  const callOwners = new Map();
+  const paused = new Set();
+  const sessions = readSnapshot(sessionsFile, [], db => {
+    const records = db.prepare(`SELECT s.id, m.key IS NOT NULL AS paused FROM loom_sessions s
+      LEFT JOIN meta m ON m.key='paused-session/' || s.client_key ORDER BY (s.id='main') DESC, s.id`).all();
+    for (const row of records) if (row.paused) paused.add(row.id);
+    const attempts = new Set(active.map(row => row.state === 'notifying' ? row.notificationCallId :
+      row.state === 'running' && !row.hasResult ? row.workCallId : null).filter(Boolean));
+    if (attempts.size) {
+      // Each ID is looked up against the calls primary key. A busy recipient can be
+      // working on an unrelated call, and a stored dispatch ID can precede admission.
+      const rows = db.prepare(`SELECT c.request_id, s.id FROM json_each(?) a
+        CROSS JOIN calls c ON c.request_id=a.value
+        JOIN loom_sessions s ON s.client_key=json_extract(c.request_json,'$.clientKey')
+        WHERE c.state='started'`).all(JSON.stringify([...attempts]));
+      for (const row of rows) callOwners.set(row.request_id, row.id);
+    }
+    return records.map(row => row.id);
+  }, 'loom_sessions');
+  function queueState(callId, session) {
+    if (!callId || paused.has(session)) return 'queued';
+    return callOwners.get(callId) === session ? 'running' : null;
+  }
+  for (const row of active) {
+    row.workQueueState = !row.hasResult && (row.state === 'pending' || row.state === 'running')
+      ? queueState(row.workCallId, row.to) : null;
+    row.notificationQueueState = row.state === 'notifying' ? queueState(row.notificationCallId, row.from) : null;
+  }
+  return {sessions, active};
 }
 
 // Read active and historical rows at the same instant, even if the dispatcher

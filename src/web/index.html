@@ -187,38 +187,52 @@
         </div>
       </main>
       <main class="requests-page" id="sessionRequestsPage" aria-labelledby="requestTitle" hidden>
-        <div class="requests-workspace">
-          <header class="requests-header">
-            <h1 id="requestTitle">会话交办</h1>
-            <div id="requestSync" class="requests-sync">正在读取…</div>
-          </header>
-          <div class="requests-controls">
-            <label>会话 <select id="requestSessionFilter"><option value="">全部会话</option></select></label>
-            <label>阶段 <select id="requestStateFilter"><option value="">全部阶段</option><option value="work">待应答</option><option value="reply">待签收</option><option value="done">已签收</option><option value="issue">有异常</option></select></label>
-            <button type="button" id="requestPairFilter" class="requests-clear" hidden></button>
-            <span class="requests-scope" id="requestScope"></span>
-          </div>
-          <p id="requestNotice" class="requests-notice" role="status" hidden></p>
-          <div class="requests-layout">
-            <div class="requests-main">
-              <section class="requests-card requests-network" aria-labelledby="requestGraphTitle">
-                <header class="requests-section-heading"><h2 id="requestGraphTitle">交办关系图</h2><span id="requestGraphCount"></span></header>
-                <div id="requestGraph"></div>
-                <p id="requestGraphEmpty" class="requests-empty" hidden></p>
-              </section>
-              <section class="requests-card requests-records" aria-labelledby="requestListTitle">
-                <header class="requests-section-heading"><h2 id="requestListTitle">委托记录</h2><span id="requestListCount"></span></header>
-                <div class="requests-columns" aria-hidden="true"><span>发起 → 办理</span><span>请求摘要</span><span>状态</span></div>
-                <ul id="requestList" class="requests-list" aria-label="委托记录"></ul>
-                <p id="requestListEmpty" class="requests-empty" hidden></p>
-                <button class="requests-older" id="requestOlder" type="button" hidden>加载更早记录</button>
-              </section>
+        <header class="requests-header">
+          <h1 id="requestTitle">会话交办</h1>
+          <span id="requestSync" class="requests-count">正在读取…</span>
+          <button class="quiet requests-history-toggle" id="requestHistoryToggle" type="button" aria-controls="requestHistoryPanel" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5"/><path d="M3.6 9a9 9 0 1 1 .5 7M12 7v5l3.5 2"/></svg>
+            历史记录
+          </button>
+        </header>
+        <p id="requestNotice" class="requests-notice" role="status" hidden></p>
+        <div class="requests-board">
+          <div class="requests-stage">
+            <div id="requestGraph" role="region" aria-label="会话交办实时拓扑图"></div>
+            <div class="requests-canvas-tools">
+              <span>拖动节点调整位置</span>
+              <button type="button" class="quiet" id="requestResetLayout" hidden>还原位置</button>
             </div>
-            <aside id="requestDetail" class="requests-card requests-detail" aria-labelledby="requestDetailTitle">
-              <header class="requests-section-heading"><h2 id="requestDetailTitle">委托详情</h2></header>
-              <div id="requestDetailBody" class="requests-detail-body"><p class="requests-empty">选择一笔委托查看详情。</p></div>
-            </aside>
           </div>
+          <aside id="requestHistoryPanel" class="requests-drawer" aria-labelledby="requestHistoryTitle" hidden>
+            <header class="requests-panel-heading">
+              <h2 id="requestHistoryTitle">历史记录</h2>
+              <button type="button" class="quiet toolbar-icon" id="requestHistoryClose" aria-label="关闭历史记录">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+              </button>
+            </header>
+            <div class="requests-drawer-scroll">
+              <p id="requestHistoryStatus" class="requests-message" role="status" hidden></p>
+              <ul class="requests-list" id="requestList" aria-label="已结束的交办"></ul>
+              <button type="button" class="quiet requests-more" id="requestOlder" hidden>加载更早记录</button>
+            </div>
+          </aside>
+          <aside id="requestInspector" class="requests-drawer" aria-labelledby="requestInspectorTitle" hidden>
+            <header class="requests-panel-heading">
+              <button type="button" class="quiet toolbar-icon" id="requestHistoryBack" aria-label="返回历史记录" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h15"/></svg>
+              </button>
+              <h2 id="requestInspectorTitle" tabindex="-1">请求详情</h2>
+              <button type="button" class="quiet toolbar-icon" id="requestInspectorClose" aria-label="关闭详情">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+              </button>
+            </header>
+            <div class="requests-drawer-scroll">
+              <ul class="requests-list" id="requestInspectorList" aria-label="相关请求"></ul>
+              <p class="requests-message" id="requestInspectorEmpty" hidden>当前没有待返回的请求。</p>
+              <div id="requestDetailBody" class="requests-detail-body" hidden></div>
+            </div>
+          </aside>
         </div>
       </main>
     </div>

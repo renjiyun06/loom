@@ -1002,7 +1002,7 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
-    if (pathname === '/api/session-requests' || pathname === '/api/session-requests/detail') {
+    if (['/api/session-requests', '/api/session-requests/topology', '/api/session-requests/detail'].includes(pathname)) {
       return request.respond(requestsFixture.response(pathname, searchParams));
     }
     if (phoneMessageState && pathname === '/api/messages/promote') {
@@ -1045,9 +1045,9 @@ async function run() {
   if (requestsOnly) {
     firstState.resolve();
     await shell.goto(origin);
-    await verifySessionRequestsPage(shell, requestsFixture);
+    await verifySessionRequestsPage(shell, requestsFixture, assertNeutralChrome);
     assert.deepEqual(errors, []);
-    console.log('Session delegation graph, filters, detail, history and live updates passed.');
+    console.log('Live session topology, queue transitions, optional history and request details passed.');
     return;
   }
   async function expectInitialPage(navigate) {
@@ -1734,7 +1734,7 @@ async function run() {
   await reloadedDivider.dispose();
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
-  await verifySessionRequestsPage(shell, requestsFixture);
+  await verifySessionRequestsPage(shell, requestsFixture, assertNeutralChrome);
   await shell.goto(origin + 'empty-fixture');
   async function openPhone(url) {
     expectedReads.push(initialRead);

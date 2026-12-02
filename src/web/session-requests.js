@@ -9,18 +9,14 @@
     if (text != null) element.textContent = text;
     return element;
   };
-  const hasIssue = r => r.state === "notification_unknown" || ["failed", "interrupted"].includes(r.outcome);
   const hasAnswer = r => r.hasResult || r.outcome != null;
   const isAcknowledged = r => r.acknowledged || r.state === "delivered";
   const outcomeText = value => ({failed: "办理失败", interrupted: "办理中断"}[value]);
 
-  function progress(r) {
-    if (isAcknowledged(r)) return {label: "已签收", group: "done"};
-    if (r.state === "notification_unknown") return {label: "签收待确认", group: "issue"};
-    if (r.state === "notifying") return {label: "应答回送中", group: "reply"};
-    if (r.state === "ready" || hasAnswer(r)) return {label: "待回送", group: "reply"};
-    if (r.state === "running") return {label: r.workCallId ? "办理中" : "等待办理", group: "work"};
-    return {label: "已登记", group: "work"};
+  function statusLabel(row) {
+    if (isAcknowledged(row)) return "已签收";
+    if (row.state === "notification_unknown") return "签收待确认";
+    return window.LoomSessionRequestsGraph.phase(row).label;
   }
 
   function asText(value) {
@@ -40,10 +36,7 @@
     parent.append(make(element, "", r.from), make("span", "requests-arrow", "→"), make(element, "", r.to));
   }
   function stateMark(r) {
-    const state = progress(r);
-    const mark = make("span", "requests-state", state.label);
-    mark.dataset.tone = state.group;
-    return mark;
+    return make("span", "requests-state", statusLabel(r));
   }
   function renderDetail(body, r) {
     const path = make("div", "requests-path");
@@ -73,51 +66,71 @@
   }
 
   function create({api, onUnauthorized}) {
-    const list = byId("requestList");
+    const graphElement = byId("requestGraph");
+    const liveList = byId("requestInspectorList");
+    const historyList = byId("requestList");
     const body = byId("requestDetailBody");
-    const sessionFilter = byId("requestSessionFilter");
-    const stateFilter = byId("requestStateFilter");
-    const pairFilter = byId("requestPairFilter");
-    const olderButton = byId("requestOlder");
-    let active = [];
+    const historyToggle = byId("requestHistoryToggle");
+    const more = byId("requestOlder");
     const history = new Map();
-    let watchedOutsidePage = null;
-    let nextBefore = null;
-    let historyPageCount = 1;
-    let visible = false;
-    let ready = false;
-    let timer, read, detailRead;
-    let wantOlder = false;
-    let selectedId = null, selectedPair = null;
-    let detailVersion = null;
-    let graphVersion = null, listVersion = null, sessionsVersion = null;
+    let sessions = [], active = [];
+    let opened = null, selectedPair = null, selectedSession = null, selectedId = null;
+    let detailFromHistory = false, returnFocus = null;
+    let nextBefore = null, readHistoryPages = 0;
+    let visible = false, timer, topologyRead, historyRead, detailRead;
+    let detailVersion = null, graphVersion = null;
+    const listVersions = new WeakMap();
 
-    const graph = window.LoomSessionRequestsGraph.create(byId("requestGraph"), {
-      onPairSelect(pair) {
-        selectedPair = selectedPair?.from === pair.from && selectedPair?.to === pair.to ? null : pair;
-        paint();
-      },
-      onSessionSelect(id) {
-        sessionFilter.value = sessionFilter.value === id ? "" : id;
-        selectedPair = null;
-        paint();
-      },
+    const graph = window.LoomSessionRequestsGraph.create(graphElement, {
+      onPairSelect(pair) { inspectScope(pair, null); },
+      onSessionSelect(id) { inspectScope(null, id); },
+      onLayoutChange(customized) { byId("requestResetLayout").hidden = !customized; },
     });
 
-    function updateSessions(rows) {
-      const names = [...new Set(rows.flatMap(r => [r.from, r.to]))].sort();
-      const key = JSON.stringify(names);
-      if (sessionsVersion === key) return;
-      sessionsVersion = key;
-      const current = sessionFilter.value;
-      sessionFilter.replaceChildren(new Option("全部会话", ""), ...names.map(name => new Option(name, name)));
-      if (names.includes(current)) sessionFilter.value = current;
+    function showPanels() {
+      byId("requestInspector").hidden = opened !== "inspector";
+      byId("requestHistoryPanel").hidden = opened !== "history";
+      historyToggle.setAttribute("aria-expanded", String(opened === "history" || detailFromHistory));
+      byId("requestHistoryBack").hidden = !detailFromHistory;
     }
 
-    function renderList(rows) {
-      const key = JSON.stringify([selectedId, rows.map(r => [r.id, r.from, r.to, r.requestPreview, r.state, r.outcome, r.hasResult, r.acknowledged, r.workCallId])]);
-      if (key === listVersion) return;
-      listVersion = key;
+    function clearDetail() {
+      selectedId = detailVersion = null;
+      detailRead?.abort();
+      detailRead = null;
+      body.hidden = true;
+      body.replaceChildren();
+    }
+
+    function inspectScope(pair, session) {
+      if (opened === "inspector" && !detailFromHistory && selectedSession === session &&
+          selectedPair?.from === pair?.from && selectedPair?.to === pair?.to) { closePanel(); return; }
+      returnFocus = document.activeElement;
+      clearDetail();
+      opened = "inspector";
+      detailFromHistory = false;
+      selectedPair = pair;
+      selectedSession = session;
+      showPanels();
+      paint();
+      byId("requestInspectorTitle").focus({preventScroll: true});
+    }
+
+    function closePanel() {
+      const target = returnFocus;
+      opened = selectedPair = selectedSession = null;
+      detailFromHistory = false;
+      clearDetail();
+      showPanels();
+      paint();
+      if (target?.isConnected && target.checkVisibility()) target.focus({preventScroll: true});
+      else historyToggle.focus({preventScroll: true});
+    }
+
+    function renderList(list, rows) {
+      const key = JSON.stringify([selectedId, rows.map(r => [r.id, r.from, r.to, r.requestPreview, statusLabel(r), r.outcome])]);
+      if (listVersions.get(list) === key) return;
+      listVersions.set(list, key);
       const focused = list.contains(document.activeElement) && document.activeElement.dataset.requestId;
       const entries = rows.map(r => {
         const item = make("li");
@@ -125,12 +138,11 @@
         button.type = "button";
         button.dataset.requestId = r.id;
         button.setAttribute("aria-pressed", String(r.id === selectedId));
-        const path = make("span", "requests-row-pair");
-        route(path, r);
-        const state = make("span", "requests-row-state");
-        state.append(stateMark(r));
-        if (outcomeText(r.outcome)) state.append(make("small", "", outcomeText(r.outcome)));
-        button.append(path, make("span", "requests-preview", r.requestPreview), state);
+        const heading = make("span", "requests-row-heading");
+        const path = make("span", "requests-row-pair", r.from + " → " + r.to);
+        const status = [statusLabel(r), outcomeText(r.outcome)].filter(Boolean).join(" · ");
+        heading.append(path, make("span", "requests-state", status));
+        button.append(heading, make("span", "requests-preview", r.requestPreview));
         item.append(button);
         return item;
       });
@@ -138,142 +150,153 @@
       if (focused) entries.find(li => li.firstChild.dataset.requestId === focused)?.firstChild.focus({preventScroll: true});
     }
 
-    function selectDetail(row) {
-      const id = row?.id ?? null;
-      const changed = id !== selectedId;
-      selectedId = id;
-      if (!id) {
-        detailRead?.abort();
-        detailRead = detailVersion = null;
-        if (changed || !body.childElementCount) body.replaceChildren(make("p", "requests-empty", "选择一笔委托查看详情。"));
-        return;
+    function paint() {
+      const key = JSON.stringify([sessions, active.map(r => [r.from, r.to, r.id, window.LoomSessionRequestsGraph.phase(r).key]), selectedPair, selectedSession]);
+      if (key !== graphVersion) {
+        graphVersion = key;
+        graph.update({sessions, requests: active, selectedPair, selectedSession});
       }
-      const version = JSON.stringify([id, row.updatedAt, row.state, row.outcome, row.hasResult, row.acknowledged]);
-      if (version === detailVersion) return;
+      if (opened === "history") renderList(historyList, [...history.values()]);
+      if (opened !== "inspector") return;
+
+      const rows = detailFromHistory ? [] : active.filter(row => selectedPair ?
+        row.from === selectedPair.from && row.to === selectedPair.to : row.from === selectedSession || row.to === selectedSession);
+      byId("requestInspectorTitle").textContent = selectedSession ?? (selectedPair ? selectedPair.from + " → " + selectedPair.to : "请求详情");
+      byId("requestInspectorEmpty").hidden = detailFromHistory || rows.length !== 0 || Boolean(selectedId);
+      liveList.hidden = detailFromHistory || !rows.length;
+      renderList(liveList, rows);
+      if (selectedId) {
+        const row = active.find(r => r.id === selectedId) ?? (detailFromHistory ? history.get(selectedId) : null);
+        updateDetail(row);
+      }
+    }
+
+    // A row dropping out of the live graph needs one final read, even if it was
+    // registered too long ago to appear on the first history page.
+    function updateDetail(row) {
+      const version = JSON.stringify([selectedId, row?.state, row?.updatedAt, row?.hasResult, row?.outcome,
+        row?.acknowledged, row?.workQueueState, row?.notificationQueueState]);
+      if (detailVersion === version) return;
+      detailVersion = version;
       detailRead?.abort();
       const controller = new AbortController();
       detailRead = controller;
-      detailVersion = version;
-      if (changed) body.replaceChildren(make("p", "requests-empty", "正在读取委托详情…"));
-      api("session-requests/detail?id=" + encodeURIComponent(id), {signal: controller.signal})
-        .then(detail => {
-          if (detailRead === controller) renderDetail(body, detail);
-        }).catch(error => {
-          if (detailRead !== controller || controller.signal.aborted) return;
-          if (error.status === 401) { onUnauthorized(); return; }
-          detailVersion = null;
-          body.replaceChildren(make("p", "requests-empty", error.message || "读取详情失败。"));
-        }).finally(() => { if (detailRead === controller) detailRead = null; });
+      const id = selectedId;
+      body.hidden = false;
+      if (!body.childElementCount) body.textContent = "正在读取请求…";
+      api("session-requests/detail?id=" + encodeURIComponent(id), {signal: controller.signal}).then(detail => {
+        if (detailRead !== controller) return;
+        // The topology has dispatch evidence that the historical detail does not carry.
+        if (row?.state === detail.state) {
+          detail.workQueueState = row.workQueueState;
+          detail.notificationQueueState = row.notificationQueueState;
+        }
+        renderDetail(body, detail);
+      }).catch(error => {
+        if (controller.signal.aborted) return;
+        if (error.status === 401) { onUnauthorized(); return; }
+        detailVersion = null;
+        body.textContent = error.message || "请求详情暂时无法读取。";
+      }).finally(() => { if (detailRead === controller) detailRead = null; });
     }
 
-    function paint(preferred = selectedId, preserveDetail = false) {
-      if (watchedOutsidePage?.id !== preferred) watchedOutsidePage = null;
-      const rows = [...active, ...history.values()];
-      if (watchedOutsidePage) rows.push(watchedOutsidePage);
-      updateSessions(rows);
-      const sessionId = sessionFilter.value;
-      const group = stateFilter.value;
-      const scoped = rows.filter(r => (!sessionId || r.from === sessionId || r.to === sessionId) &&
-        (!group || (group === "issue" ? hasIssue(r) : group === progress(r).group)));
-      if (selectedPair && !scoped.some(r => r.from === selectedPair.from && r.to === selectedPair.to)) selectedPair = null;
-      const records = selectedPair ? scoped.filter(r => r.from === selectedPair.from && r.to === selectedPair.to) : scoped;
-      pairFilter.hidden = !selectedPair;
-      if (selectedPair) {
-        pairFilter.textContent = selectedPair.from + " → " + selectedPair.to + "　×";
-        pairFilter.setAttribute("aria-label", "清除关系筛选 " + selectedPair.from + " → " + selectedPair.to);
+    function selectRow(list, event) {
+      const button = event.target.closest("button[data-request-id]");
+      if (!button) return;
+      clearDetail();
+      selectedId = button.dataset.requestId;
+      if (list === historyList) {
+        detailFromHistory = true;
+        opened = "inspector";
+        showPanels();
       }
-      const matching = records.find(r => r.id === preferred);
-      const kept = !matching && preserveDetail && rows.find(r => r.id === preferred);
-      byId("requestScope").textContent = "未结束 " + active.length + " 笔 · 已载入历史 " +
-        (history.size + (watchedOutsidePage ? 1 : 0)) + " 笔" + (kept ? " · 所选委托已移出当前筛选" : "");
-      byId("requestGraphCount").textContent = new Set(scoped.flatMap(r => [r.from, r.to])).size + " 个会话";
-      byId("requestListCount").textContent = records.length + " 笔";
-      selectDetail(matching || kept || records[0]);
-      const selection = records.find(r => r.id === selectedId);
-      const highlighted = selectedPair || (selection && {from: selection.from, to: selection.to});
-      const graphKey = JSON.stringify([scoped.map(r => [r.id, r.from, r.to, r.state, r.outcome, r.hasResult, r.acknowledged, r.workCallId, r.notificationCallId]), selectedPair, highlighted, sessionId]);
-      if (graphKey !== graphVersion) {
-        graphVersion = graphKey;
-        graph.update({requests: scoped, selectedPair, highlightedPair: highlighted || null, selectedSession: sessionId || null});
-      }
-      const empty = rows.length ? "当前筛选范围没有委托。" : "还没有会话间的委托记录。";
-      byId("requestGraph").hidden = scoped.length === 0;
-      byId("requestGraphEmpty").textContent = byId("requestListEmpty").textContent = empty;
-      byId("requestGraphEmpty").hidden = scoped.length !== 0;
-      byId("requestListEmpty").hidden = records.length !== 0;
-      renderList(records);
-      olderButton.hidden = nextBefore == null;
+      paint();
+      if (detailFromHistory) byId("requestInspectorTitle").focus({preventScroll: true});
     }
 
-    function merge(data, older, watchedId) {
-      const previous = active.find(r => r.id === selectedId) || history.get(selectedId) || watchedOutsidePage;
-      active = data.active;
-      if (older) {
-        historyPageCount++;
-        nextBefore = data.nextBefore;
-        for (const row of data.history) history.set(row.id, row);
-      } else {
-        // Preserve explicitly loaded pages with room for one more page of new
-        // arrivals. On a gap or sustained turnover, restart from a valid cursor.
-        const arrivals = data.history.filter(r => !history.has(r.id)).length;
-        const keepOlder = historyPageCount > 1 && data.nextBefore != null &&
-          arrivals < data.history.length && history.size + arrivals <= (historyPageCount + 1) * pageSize;
-        const cached = keepOlder ? [...history.values()] : [];
-        if (!keepOlder) { historyPageCount = 1; nextBefore = data.nextBefore; }
-        history.clear();
-        for (const row of data.history) history.set(row.id, row);
-        for (const row of cached) if (!history.has(row.id)) history.set(row.id, row);
-      }
-      for (const row of active) history.delete(row.id);
-      watchedOutsidePage = null;
-      if (!selectedId || active.some(r => r.id === selectedId) || data.history.some(r => r.id === selectedId)) return;
-      // A selection may change while the list request is in flight. Keep that
-      // row until the next poll watches it. A matching watch is authoritative.
-      const watched = watchedId === selectedId ? data.watched : previous;
-      if (!watched) { history.delete(selectedId); return; }
-      if (history.has(selectedId)) history.set(selectedId, watched);
-      else watchedOutsidePage = watched;
+    function openHistory() {
+      const previous = detailFromHistory ? selectedId : null;
+      clearDetail();
+      opened = "history";
+      detailFromHistory = false;
+      selectedPair = selectedSession = null;
+      returnFocus = historyToggle;
+      showPanels();
+      paint();
+      const previousButton = [...historyList.querySelectorAll("button")].find(button => button.dataset.requestId === previous);
+      (previousButton || byId("requestHistoryClose")).focus({preventScroll: true});
+      refreshHistory();
     }
 
-    async function refresh(older = false) {
-      if (!visible) return;
-      if (read) { if (older) wantOlder = true; return; }
-      if (older && nextBefore == null) return;
+    async function refreshHistory(older = false) {
+      if (!visible || historyRead || (older && nextBefore == null)) return;
+      const controller = new AbortController();
+      historyRead = controller;
+      more.disabled = true;
+      const notice = byId("requestHistoryStatus");
+      if (!readHistoryPages) { notice.hidden = false; notice.textContent = "正在读取历史…"; }
+      const params = new URLSearchParams({limit: String(pageSize)});
+      if (older) params.set("before", nextBefore);
+      if (detailFromHistory && selectedId) params.set("watch", selectedId);
+      try {
+        const page = await api("session-requests?" + params, {signal: controller.signal});
+        if (historyRead !== controller) return;
+        if (older) {
+          for (const row of page.history) history.set(row.id, row);
+          readHistoryPages++;
+          nextBefore = page.nextBefore;
+        } else {
+          const arrivals = page.history.filter(row => !history.has(row.id)).length;
+          const keepOlder = readHistoryPages > 1 && arrivals < page.history.length && page.nextBefore != null &&
+            history.size + arrivals <= (readHistoryPages + 1) * pageSize;
+          const tail = keepOlder ? [...history.values()] : [];
+          history.clear();
+          for (const row of page.history) history.set(row.id, row);
+          for (const row of tail) if (!history.has(row.id)) history.set(row.id, row);
+          if (!keepOlder) { nextBefore = page.nextBefore; readHistoryPages = 1; }
+        }
+        if (detailFromHistory && page.watched?.id === selectedId) history.set(selectedId, page.watched);
+        more.hidden = nextBefore == null;
+        notice.hidden = history.size !== 0;
+        if (!history.size) notice.textContent = "还没有已结束的交办。";
+        paint();
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error.status === 401) { onUnauthorized(); return; }
+        notice.hidden = false;
+        notice.textContent = error.message || "历史记录暂时无法读取。";
+      } finally {
+        if (historyRead === controller) { historyRead = null; more.disabled = false; }
+      }
+    }
+
+    async function refresh() {
+      if (!visible || topologyRead) return;
       clearTimeout(timer);
       const controller = new AbortController();
-      read = controller;
-      if (older) olderButton.disabled = true;
-      let failed = false;
+      topologyRead = controller;
+      let nextPoll = 2500;
       try {
-        const watchedId = selectedId;
-        const page = "session-requests?limit=" + pageSize + (older ? "&before=" + nextBefore : "") +
-          (watchedId ? "&watch=" + encodeURIComponent(watchedId) : "");
-        const data = await api(page, {signal: controller.signal});
-        if (read !== controller) return;
-        merge(data, older, watchedId);
-        ready = true;
-        paint(selectedId, true);
+        const data = await api("session-requests/topology", {signal: controller.signal});
+        if (topologyRead !== controller) return;
+        active = data.active;
+        sessions = [...new Set([...data.sessions, ...active.flatMap(r => [r.from, r.to])])];
+        byId("requestSync").textContent = sessions.length + " 个会话 · " +
+          (active.length ? active.length + " 笔请求待返回" : "当前没有待返回的请求");
         byId("requestNotice").hidden = true;
-        const sync = byId("requestSync");
-        sync.dataset.state = "live";
-        sync.textContent = "自动更新 · " + new Date().toLocaleTimeString("zh-CN", {hour12: false});
+        paint();
+        if (opened === "history" || (detailFromHistory && history.get(selectedId)?.state === "notification_unknown")) refreshHistory();
       } catch (error) {
-        if (read !== controller || controller.signal.aborted) return;
+        if (controller.signal.aborted) return;
         if (error.status === 401) { onUnauthorized(); return; }
-        failed = true;
-        byId("requestSync").dataset.state = "error";
+        nextPoll = 5000;
         byId("requestSync").textContent = "更新中断";
-        byId("requestNotice").textContent = (error.message || "暂时无法读取委托。") + " 将自动重试。";
+        byId("requestNotice").textContent = (error.message || "暂时无法读取拓扑。") + " 将自动重试。";
         byId("requestNotice").hidden = false;
       } finally {
-        if (read === controller) {
-          read = null;
-          olderButton.disabled = false;
-          if (wantOlder && nextBefore != null) { wantOlder = false; refresh(true); }
-          else {
-            wantOlder = false;
-            if (visible) timer = setTimeout(refresh, failed ? 5000 : 2500);
-          }
+        if (topologyRead === controller) {
+          topologyRead = null;
+          if (visible) timer = setTimeout(refresh, nextPoll);
         }
       }
     }
@@ -281,42 +304,44 @@
     function hide() {
       visible = false;
       clearTimeout(timer);
-      read?.abort();
-      read = null;
-      wantOlder = false;
-      olderButton.disabled = false;
-      if (detailRead) { detailRead.abort(); detailRead = detailVersion = null; }
+      topologyRead?.abort();
+      historyRead?.abort();
+      if (detailRead) { detailRead.abort(); detailVersion = null; }
+      topologyRead = historyRead = detailRead = null;
     }
     function reset() {
       hide();
-      active = [];
+      opened = selectedPair = selectedSession = returnFocus = null;
+      detailFromHistory = false;
+      readHistoryPages = 0;
+      nextBefore = null;
       history.clear();
-      watchedOutsidePage = null;
-      historyPageCount = 1;
-      ready = false;
-      nextBefore = selectedId = selectedPair = graphVersion = detailVersion = sessionsVersion = listVersion = null;
-      sessionFilter.value = stateFilter.value = "";
+      active = [];
+      sessions = [];
+      clearDetail();
+      historyList.replaceChildren();
+      liveList.replaceChildren();
+      listVersions.delete(historyList);
+      listVersions.delete(liveList);
+      showPanels();
       paint();
-      body.replaceChildren(make("p", "requests-empty", "选择一笔委托查看详情。"));
+      byId("requestSync").textContent = "正在读取…";
       byId("requestNotice").hidden = true;
+      more.hidden = true;
     }
-    list.addEventListener("click", event => {
-      const button = event.target.closest("button[data-request-id]");
-      if (button) paint(button.dataset.requestId);
+
+    liveList.addEventListener("click", event => selectRow(liveList, event));
+    historyList.addEventListener("click", event => selectRow(historyList, event));
+    more.addEventListener("click", () => refreshHistory(true));
+    historyToggle.addEventListener("click", () => opened === "history" || detailFromHistory ? closePanel() : openHistory());
+    byId("requestHistoryClose").addEventListener("click", closePanel);
+    byId("requestInspectorClose").addEventListener("click", closePanel);
+    byId("requestHistoryBack").addEventListener("click", openHistory);
+    byId("requestResetLayout").addEventListener("click", () => graph.resetLayout());
+    byId("sessionRequestsPage").addEventListener("keydown", event => {
+      if (event.key === "Escape" && opened) { event.preventDefault(); closePanel(); }
     });
-    sessionFilter.addEventListener("change", () => { selectedPair = null; paint(); });
-    stateFilter.addEventListener("change", () => paint());
-    pairFilter.addEventListener("click", () => { selectedPair = null; paint(); });
-    olderButton.addEventListener("click", () => refresh(true));
-    return {
-      show() {
-        if (visible) return;
-        visible = true;
-        if (!ready) { byId("requestSync").dataset.state = ""; byId("requestSync").textContent = "正在读取…"; }
-        refresh();
-      },
-      hide, reset,
-    };
+    return {show() { if (!visible) { visible = true; refresh(); } }, hide, reset};
   }
   window.LoomSessionRequests = {create};
 })();

@@ -1,245 +1,314 @@
 "use strict";
 
 globalThis.LoomSessionRequestsGraph = (() => {
-  const ns = "http://www.w3.org/2000/svg";
-  const responseStates = new Set(["ready", "notifying", "delivered", "notification_unknown"]);
-  const order = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-  const pairKey = (from, to) => JSON.stringify([from, to]);
+  const svgNS = "http://www.w3.org/2000/svg";
+  const layoutKey = "loom.session-request-topology.positions.v1";
+  const phases = {
+    waiting: "等待办理", working: "办理中", awaitingResult: "等待应答",
+    replyReady: "待回送", returning: "回送中", awaitingAck: "等待签收", closed: "已结束",
+  };
+  let diagramId = 0;
 
-  function html(tag, className, text) {
-    const item = document.createElement(tag);
-    item.className = className;
-    if (text !== undefined) item.textContent = text;
-    return item;
+  function phase(row) {
+    let key;
+    if (row.acknowledged || row.state === "delivered" || row.state === "notification_unknown") key = "closed";
+    else if (row.state === "notifying" && row.notificationQueueState === "running") key = "returning";
+    else if (row.state === "notifying" && row.notificationCallId && row.notificationQueueState === null) key = "awaitingAck";
+    else if (row.state === "notifying") key = "replyReady";
+    else if (row.state === "ready" || row.hasResult || row.outcome) key = "replyReady";
+    else if (row.state === "running" && row.workCallId && row.workQueueState === null) key = "awaitingResult";
+    else key = row.state === "running" && row.workQueueState === "running" ? "working" : "waiting";
+    return {key, label: phases[key]};
+  }
+
+  const pairKey = (from, to) => JSON.stringify([from, to]);
+  const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
+
+  function el(tag, className) {
+    const node = document.createElement(tag);
+    node.className = className;
+    return node;
   }
 
   function svg(tag, attrs) {
-    const item = document.createElementNS(ns, tag);
-    for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, value);
-    return item;
+    const node = document.createElementNS(svgNS, tag);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    return node;
   }
 
-  function summarize(requests, sessions) {
-    const relations = new Map();
-    const seen = new Set();
-    const connected = new Set();
+  function readLayout() {
+    try {
+      const entries = JSON.parse(localStorage.getItem(layoutKey));
+      if (!Array.isArray(entries)) return new Map();
+      return new Map(entries.filter(entry => Array.isArray(entry) && typeof entry[0] === "string" &&
+        Array.isArray(entry[1]) && entry[1].length === 2 &&
+        entry[1].every(n => Number.isFinite(n) && n >= 0 && n <= 1)));
+    } catch { return new Map(); }
+  }
+
+  function summarize(sessions, requests) {
+    const ids = new Set(sessions.map(s => typeof s === "string" ? s : s?.id).filter(Boolean));
+    const pairs = new Map(), seen = new Set();
     for (const row of requests) {
-      if (!row?.from || !row.to || (row.id && seen.has(row.id))) continue;
+      if (!row?.from || !row.to || seen.has(row.id)) continue;
+      const status = phase(row);
+      if (status.key === "closed") continue;
       if (row.id) seen.add(row.id);
-      const {from, to} = row;
-      const key = pairKey(from, to);
-      if (!relations.has(key)) relations.set(key, {from, to, count: 0, responses: 0, working: 0, returning: 0});
-      const pair = relations.get(key);
-      pair.count++;
-      if (row.hasResult || responseStates.has(row.state)) pair.responses++;
-      if (row.state === "running" && row.workCallId && !row.hasResult) pair.working++;
-      if (row.state === "notifying" && row.notificationCallId && !row.acknowledged) pair.returning++;
-      connected.add(from);
-      connected.add(to);
+      ids.add(row.from);
+      ids.add(row.to);
+      const key = pairKey(row.from, row.to);
+      if (!pairs.has(key)) pairs.set(key, {from: row.from, to: row.to, counts: new Map(), total: 0});
+      const pair = pairs.get(key), label = status.label;
+      pair.counts.set(label, (pair.counts.get(label) || 0) + 1);
+      pair.total++;
     }
-    const ids = sessions.map(session => typeof session === "string" ? session : session?.id);
-    return {pairs: [...relations.values()].sort((a, b) => order(a.from, b.from) || order(a.to, b.to)),
-      isolated: [...new Set(ids.filter(id => id && !connected.has(id)))].sort(order)};
+    const names = [...ids].sort();
+    if (ids.has("main")) names.unshift(...names.splice(names.indexOf("main"), 1));
+    return {names, pairs};
   }
 
-  const rowHeight = 56;
-  const rowY = index => (index + 0.5) * rowHeight;
-
-  // Align each session with the middle of its edges. Leave one button's worth of space
-  // between neighboring sessions, including targets shared by several initiators.
-  function layoutColumn(pairs, role) {
-    const nodes = new Map();
-    pairs.forEach((pair, index) => {
-      const id = pair[role];
-      if (!nodes.has(id)) nodes.set(id, {id, count: 0, rows: []});
-      const node = nodes.get(id);
-      node.count += pair.count;
-      node.rows.push(index);
+  function defaultLayout(names, width, viewportHeight) {
+    const n = names.length, positions = new Map();
+    const cols = Math.max(2, Math.floor(width / 205));
+    const grid = n > 8 || (n > 4 && width < 660);
+    const rows = Math.ceil(n / cols);
+    const height = Math.max(viewportHeight, 300, grid ? rows * 150 + 40 : 0);
+    names.forEach((id, i) => {
+      let x = .5, y = .5;
+      if (grid) {
+        const col = i % cols, row = Math.floor(i / cols);
+        const occupied = Math.min(cols, n - row * cols);
+        x = (.5 + col + (cols - occupied) / 2) / cols;
+        y = (row + .5) / rows;
+      } else if (n === 2) {
+        x = i ? .73 : .27;
+      } else if (n === 3) {
+        [x, y] = [[.29, .5], [.69, .28], [.69, .72]][i];
+      } else if (n > 3 && i > 0) {
+        const a = (i - 1) * 2 * Math.PI / (n - 1) - Math.PI / 2 + .35;
+        x += .36 * Math.cos(a);
+        y += .34 * Math.sin(a);
+      }
+      positions.set(id, [x, y]);
     });
-    const positions = [...nodes.values()];
-    for (const node of positions) node.y = rowY(node.rows.reduce((sum, i) => sum + i, 0) / node.rows.length);
-    positions.sort((a, b) => a.y - b.y || order(a.id, b.id));
-    let previous = -Infinity;
-    for (const [i, node] of positions.entries()) {
-      const last = rowY(pairs.length - positions.length + i);
-      node.y = Math.min(last, Math.max(previous + rowHeight, node.y));
-      previous = node.y;
-    }
-    return nodes;
+    return {positions, height};
   }
 
-  function create(container, {onPairSelect, onSessionSelect} = {}) {
-    const root = html("div", "sr-graph");
-    const headings = html("div", "sr-graph-headings");
-    headings.append(html("span", "", "发起会话"), html("span", "", "委托"), html("span", "", "办理会话"));
-    const scroll = html("div", "sr-graph-scroll");
-    const canvas = html("div", "sr-graph-canvas");
-    scroll.append(canvas);
-    const empty = html("p", "sr-graph-empty", "暂无交办关系");
-    const legend = html("div", "sr-graph-legend");
-    for (const [style, label] of [["outgoing", "交办"], ["reply", "应答"]]) {
-      const item = html("span", "sr-graph-key", label);
-      const line = html("i", "sr-graph-sample " + style);
-      line.setAttribute("aria-hidden", "true");
-      item.prepend(line);
-      legend.append(item);
+  // Find the intersection of the route with a node boundary, so arrow tips stay visible.
+  function boundary(node, target, extra) {
+    const dx = target.x - node.x, dy = target.y - node.y;
+    const t = Math.min((node.w / 2 + extra) / (Math.abs(dx) || .001),
+      (node.h / 2 + extra) / (Math.abs(dy) || .001));
+    return {x: node.x + dx * t, y: node.y + dy * t};
+  }
+
+  function route(a, b, twoWay, height) {
+    if (a === b) {
+      const s = a.y > 110 ? -1 : 1;
+      const y = a.y + s * (a.h / 2 + 3);
+      const outerY = clamp(y + s * 86, 8, height - 8);
+      const r = Math.min(a.w / 2 - 6, 22);
+      const path = `M ${a.x-r} ${y} C ${a.x-55} ${outerY} ${a.x+55} ${outerY} ${a.x+r} ${y}`;
+      return {path, labelAt: () => ({x: a.x, y: .25 * y + .75 * outerY})};
     }
-    const activeKey = html("span", "sr-graph-key sr-graph-live-key", "进行中");
-    legend.append(activeKey);
-    const isolatedList = html("div", "sr-graph-isolated");
-    root.append(headings, scroll, empty, legend, isolatedList);
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const bend = twoWay ? Math.min(90, Math.max(62, length * .22)) : 0;
+    const control = {x: (a.x + b.x) / 2 - dy / length * bend,
+      y: (a.y + b.y) / 2 + dx / length * bend};
+    const start = boundary(a, control, 3), end = boundary(b, control, 5);
+    const path = `M ${start.x} ${start.y} Q ${control.x} ${control.y} ${end.x} ${end.y}`;
+    return {path, labelAt(t) {
+      const u = 1 - t;
+      return {x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+        y: u * u * start.y + 2 * u * t * control.y + t * t * end.y};
+    }};
+  }
+
+  const intersects = (a, b) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 5 &&
+    Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 4;
+
+  function create(container, {onPairSelect, onSessionSelect, onLayoutChange} = {}) {
+    const root = el("div", "sr-graph"), canvas = el("div", "sr-graph-canvas");
+    const lines = svg("svg", {class: "sr-graph-lines", "aria-hidden": "true", width: "100%", height: "100%"});
+    const markerId = "loom-topology-tip-" + ++diagramId;
+    const marker = svg("marker", {id: markerId, viewBox: "0 0 12 12", refX: 11, refY: 6,
+      markerWidth: 12, markerHeight: 12, markerUnits: "userSpaceOnUse", orient: "auto"});
+    marker.append(svg("path", {class: "sr-graph-arrow", d: "M 1 1 L 11 6 L 1 11 L 3.5 6 Z"}));
+    const defs = svg("defs", {});
+    defs.append(marker);
+    lines.append(defs);
+    canvas.append(lines);
+    root.append(canvas);
     container.append(root);
-    let data = {pairs: [], isolated: []}, signature, lastWidth, selectedPair, highlightedPair, selectedSession;
-    let nodes = [], edges = [], focused = null, hovered = null;
 
-    function pairMatches(pair, filter) {
-      return filter?.session ? pair.from === filter.session || pair.to === filter.session :
-        filter?.from === pair.from && filter.to === pair.to;
+    const custom = readLayout(), nodes = new Map(), edges = new Map();
+    let data = {names: [], pairs: new Map()};
+    let drag = null, tapped = false, frame = 0, height = 0;
+    function saveLayout() {
+      try {
+        if (custom.size) localStorage.setItem(layoutKey, JSON.stringify([...custom]));
+        else localStorage.removeItem(layoutKey);
+      } catch { /* Browser policy can disable local storage. Dragging still works in this page. */ }
+      onLayoutChange?.(custom.size > 0);
     }
 
-    function highlight() {
-      const filter = hovered || focused || selectedPair || highlightedPair || (selectedSession && {session: selectedSession});
-      for (const edge of edges) {
-        const hit = Boolean(filter && pairMatches(edge.pair, filter));
-        for (const item of [edge.button, edge.group]) {
-          item.classList.toggle("is-highlighted", hit);
-          item.classList.toggle("is-muted", Boolean(filter && !hit));
-        }
-        edge.button.setAttribute("aria-pressed", String(Boolean(selectedPair && pairMatches(edge.pair, selectedPair))));
-      }
-      for (const {id, role, button} of nodes) {
-        const hit = filter?.session === id || (role && filter?.[role] === id);
-        button.classList.toggle("is-highlighted", Boolean(hit));
-        button.setAttribute("aria-pressed", String(selectedSession === id));
-      }
+    function moveNode(node, x, y) {
+      const w = canvas.clientWidth;
+      if (!w || !height) return;
+      const nextX = clamp(x, node.w / 2 + 8, w - node.w / 2 - 8);
+      const nextY = clamp(y, node.h / 2 + 8, height - node.h / 2 - 8);
+      custom.set(node.id, [nextX / w, nextY / height]);
+      scheduleLayout();
     }
 
-    function buttonFor(text, description, filter, callback) {
-      const button = html("button", "", text);
+    function nodeFor(id) {
+      const button = el("button", "sr-graph-node");
       button.type = "button";
-      button.setAttribute("aria-label", description);
-      button.addEventListener("click", callback);
-      button.addEventListener("focus", () => { focused = filter; highlight(); });
-      button.addEventListener("blur", () => { focused = null; highlight(); });
-      hoverOn(button, filter);
-      return button;
+      button.dataset.session = id;
+      button.classList.toggle("is-main", id === "main");
+      button.textContent = id;
+      button.setAttribute("aria-label", id);
+      button.setAttribute("aria-description", "选择会话查看委托。可拖动节点，或使用方向键移动位置。");
+      const node = {id, button, x: 0, y: 0, w: 0, h: 0};
+      button.addEventListener("click", event => {
+        if (tapped && event.detail) { tapped = false; return; }
+        onSessionSelect?.(id);
+      });
+      button.addEventListener("keydown", event => {
+        const deltas = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]};
+        const delta = deltas[event.key];
+        if (!delta || event.ctrlKey || event.altKey || event.metaKey) return;
+        event.preventDefault();
+        const step = event.shiftKey ? 48 : 12;
+        moveNode(node, node.x + delta[0] * step, node.y + delta[1] * step);
+        layout();
+        saveLayout();
+      });
+      button.addEventListener("pointerdown", event => {
+        if (!event.isPrimary || event.button !== 0) return;
+        tapped = false;
+        drag = {id, pointer: event.pointerId, x: event.clientX, y: event.clientY, startX: node.x, startY: node.y};
+        button.setPointerCapture(event.pointerId);
+      });
+      button.addEventListener("pointermove", event => {
+        if (drag?.id !== id || drag.pointer !== event.pointerId) return;
+        const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+        if (!tapped && Math.hypot(dx, dy) < 4) return;
+        tapped = true;
+        button.classList.add("is-dragging");
+        moveNode(node, drag.startX + dx, drag.startY + dy);
+      });
+      button.addEventListener("lostpointercapture", event => {
+        if (drag?.pointer !== event.pointerId) return;
+        button.classList.remove("is-dragging");
+        drag = null;
+        if (tapped) saveLayout();
+      });
+      canvas.append(button);
+      return node;
     }
 
-    function hoverOn(item, filter) {
-      item.addEventListener("pointerenter", event => {
-        if (event.pointerType !== "touch") { hovered = filter; highlight(); }
-      });
-      item.addEventListener("pointerleave", () => { hovered = null; highlight(); });
+    function edgeFor(pair) {
+      const {from, to} = pair;
+      const group = svg("g", {class: "sr-graph-link"});
+      const hit = svg("path", {class: "sr-graph-hit"});
+      const wire = svg("path", {class: "sr-graph-wire", "data-from": from, "data-to": to,
+        "marker-end": `url(#${markerId})`});
+      group.append(hit, wire);
+      lines.append(group);
+      const button = el("button", "sr-graph-pair");
+      button.type = "button";
+      button.dataset.from = from;
+      button.dataset.to = to;
+      const choose = () => onPairSelect?.({from, to});
+      group.addEventListener("click", choose);
+      button.addEventListener("click", choose);
+      canvas.append(button);
+      return {button, group, wire, hit, from, to};
     }
 
-    function draw() {
-      const width = Math.max(1, canvas.clientWidth);
-      lastWidth = width;
-      const activeButton = root.contains(document.activeElement) ? document.activeElement.dataset.graphKey : null;
-      const oldScroll = scroll.scrollTop;
-      const nodeWidth = Math.min(178, Math.max(60, width * .22));
-      const inset = Math.min(16, width * .025);
-      const left = nodeWidth + inset, right = width - left, mid = width / 2;
-      const height = Math.max(1, data.pairs.length * rowHeight);
-      const lines = svg("svg", {class: "sr-graph-lines", "aria-hidden": "true", width: "100%", height});
-      const fragment = document.createDocumentFragment();
-      fragment.append(lines);
-      focused = hovered = null;
-      nodes = [];
-      edges = [];
-      const from = layoutColumn(data.pairs, "from"), to = layoutColumn(data.pairs, "to");
-      const addNode = (id, role, count) => {
-        const label = role === "from" ? "发起" : role === "to" ? "办理" : "";
-        const button = buttonFor(id, role ? id + "，" + label + " " + count + " 笔委托" : id, {session: id}, () => onSessionSelect?.(id));
-        button.className = "sr-graph-node";
-        button.dataset.graphKey = JSON.stringify(["session", role, id]);
-        nodes.push({id, role, button});
-        return button;
-      };
-      for (const [role, column] of [["from", from], ["to", to]]) {
-        for (const {id, count, y} of column.values()) {
-          const button = addNode(id, role, count);
-          button.style.width = nodeWidth + "px";
-          button.style[role === "from" ? "left" : "right"] = inset + "px";
-          button.style.top = y + "px";
-          fragment.append(button);
-        }
-      }
-
-      function channel(group, isReply, isLive, startY, middleY, endY) {
-        const x1 = isReply ? right : left, x2 = isReply ? left : right;
-        const step = isReply ? 5 : -5;
-        const y1 = startY + step, ym = middleY + step, y2 = endY + step;
-        const bend1 = (x1 + mid) / 2, bend2 = (mid + x2) / 2;
-        const d = `M ${x1} ${y1} C ${bend1} ${y1} ${bend1} ${ym} ${mid} ${ym} S ${bend2} ${y2} ${x2} ${y2}`;
-        group.append(svg("path", {class: "sr-graph-hit", d}));
-        const style = "sr-graph-wire" + (isReply ? " is-reply" : "") + (isLive ? " is-live" : "");
-        group.append(svg("path", {class: style, d}));
-        const ax = x2 + (isReply ? 7 : -7);
-        group.append(svg("path", {class: "sr-graph-arrow" + (isLive ? " is-live" : ""),
-          d: `M ${ax} ${y2 - 3} L ${x2 - (isReply ? -2 : 2)} ${y2} L ${ax} ${y2 + 3}`}));
-        if (isLive) group.append(svg("path", {class: "sr-graph-pulse", d, pathLength: 100}));
-      }
-
-      data.pairs.forEach((pair, i) => {
-        const filter = {from: pair.from, to: pair.to};
-        const choose = () => onPairSelect?.(filter);
-        const group = svg("g", {class: "sr-graph-link"});
-        const start = from.get(pair.from).y, end = to.get(pair.to).y, middle = rowY(i);
-        channel(group, false, Boolean(pair.working), start, middle, end);
-        if (pair.responses) channel(group, true, Boolean(pair.returning), end, middle, start);
-        group.addEventListener("click", choose);
-        hoverOn(group, filter);
-        lines.append(group);
-        const text = (pair.from === pair.to ? "自委托 · " : "") + pair.count + " 笔";
-        const stages = [pair.responses + " 笔已有应答"];
-        if (pair.working) stages.push(pair.working + " 笔正在办理");
-        if (pair.returning) stages.push(pair.returning + " 笔正在回送");
-        const button = buttonFor(text, pair.from + " 向 " + pair.to + " 交办 " + pair.count + " 笔，" + stages.join("，"), filter, choose);
-        button.className = "sr-graph-pair";
-        button.classList.toggle("is-live", Boolean(pair.working || pair.returning));
-        button.dataset.graphKey = JSON.stringify(["pair", pair.from, pair.to]);
-        button.style.top = middle + "px";
-        fragment.append(button);
-        edges.push({pair, group, button});
-      });
-
-      const isolated = document.createDocumentFragment();
-      if (data.isolated.length) {
-        isolated.append(html("span", "sr-graph-isolated-label", "无关联委托的会话"));
-        for (const id of data.isolated) isolated.append(addNode(id, null, 0));
-      }
-      isolatedList.replaceChildren(isolated);
-      isolatedList.hidden = !data.isolated.length;
+    function layout() {
+      const width = canvas.clientWidth;
+      if (!width || !root.clientHeight) return;
+      const defaults = defaultLayout(data.names, width, root.clientHeight);
+      height = defaults.height;
       canvas.style.height = height + "px";
-      canvas.replaceChildren(fragment);
-      const noPairs = !data.pairs.length;
-      headings.hidden = scroll.hidden = legend.hidden = noPairs;
-      empty.hidden = !noPairs;
-      activeKey.hidden = !data.pairs.some(pair => pair.working || pair.returning);
-      if (activeButton) [...nodes, ...edges].find(item => item.button.dataset.graphKey === activeButton)?.button.focus({preventScroll: true});
-      scroll.scrollTop = oldScroll;
-      highlight();
+      // Read sizes together before moving nodes. A busy canvas can have many edges.
+      for (const node of nodes.values()) {
+        node.w = node.button.offsetWidth; node.h = node.button.offsetHeight;
+      }
+      for (const edge of edges.values()) {
+        edge.w = edge.button.offsetWidth; edge.h = edge.button.offsetHeight;
+      }
+      for (const node of nodes.values()) {
+        const [x, y] = custom.get(node.id) || defaults.positions.get(node.id);
+        node.x = clamp(x * width, node.w / 2 + 8, width - node.w / 2 - 8);
+        node.y = clamp(y * height, node.h / 2 + 8, height - node.h / 2 - 8);
+        node.button.style.left = node.x + "px"; node.button.style.top = node.y + "px";
+      }
+      const occupied = [...nodes.values()];
+      for (const edge of edges.values()) {
+        const reverse = edges.has(pairKey(edge.to, edge.from));
+        const {path, labelAt} = route(nodes.get(edge.from), nodes.get(edge.to), reverse, height);
+        edge.hit.setAttribute("d", path); edge.wire.setAttribute("d", path);
+        const {w, h} = edge;
+        let pos;
+        for (const t of [.5, .36, .64, .24, .76]) {
+          const point = labelAt(t);
+          const candidate = {x: clamp(point.x, w / 2 + 3, width - w / 2 - 3),
+            y: clamp(point.y, h / 2 + 3, height - h / 2 - 3), w, h};
+          pos ??= candidate;
+          if (!occupied.some(box => intersects(box, candidate))) { pos = candidate; break; }
+        }
+        occupied.push(pos);
+        edge.button.style.left = pos.x + "px"; edge.button.style.top = pos.y + "px";
+      }
     }
 
-    const observer = new ResizeObserver(() => {
-      if (data.pairs.length && canvas.clientWidth > 0 && canvas.clientWidth !== lastWidth) draw();
-    });
-    observer.observe(canvas);
-    function update({requests = [], sessions = [], selectedPair: pair = null, highlightedPair: detailPair = null, selectedSession: session = null} = {}) {
-      selectedPair = pair;
-      highlightedPair = detailPair;
-      selectedSession = session;
-      const next = summarize(requests, sessions);
-      const key = JSON.stringify(next);
-      if (key === signature) { highlight(); return; }
-      data = next;
-      signature = key;
-      if (data.pairs.length) scroll.hidden = false;
-      draw();
+    function scheduleLayout() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; layout(); });
     }
-    update();
-    return {update, destroy() { observer.disconnect(); root.remove(); }};
+
+    function update({requests = [], sessions = [], selectedPair = null, selectedSession = null} = {}) {
+      data = summarize(sessions, requests);
+      const names = new Set(data.names);
+      let geometryChanged = names.size !== nodes.size;
+      for (const [id, node] of nodes) if (!names.has(id)) {
+        node.button.remove(); nodes.delete(id); geometryChanged = true;
+      }
+      for (const id of data.names) {
+        if (!nodes.has(id)) nodes.set(id, nodeFor(id));
+        const button = nodes.get(id).button;
+        button.setAttribute("aria-pressed", String(selectedSession === id));
+        button.classList.toggle("is-endpoint", Boolean(selectedPair && [selectedPair.from, selectedPair.to].includes(id)));
+      }
+      for (const [key, edge] of edges) if (!data.pairs.has(key)) {
+        edge.group.remove(); edge.button.remove(); edges.delete(key); geometryChanged = true;
+      }
+      for (const [key, pair] of data.pairs) {
+        if (!edges.has(key)) edges.set(key, edgeFor(pair));
+        const {button, group, wire} = edges.get(key);
+        const labels = Object.values(phases).filter(label => pair.counts.has(label))
+          .map(label => pair.total === 1 ? label : label + " " + pair.counts.get(label));
+        const text = labels.join(" · ");
+        if (button.textContent !== text) { button.textContent = text; geometryChanged = true; }
+        button.setAttribute("aria-label", pair.from + " 向 " + pair.to + " 交办 " + pair.total + " 笔，" + text);
+        const pressed = selectedPair?.from === pair.from && selectedPair.to === pair.to;
+        button.setAttribute("aria-pressed", String(pressed));
+        group.classList.toggle("is-selected", pressed || selectedSession === pair.from || selectedSession === pair.to);
+        wire.classList.toggle("is-working", pair.counts.has(phases.working) || pair.counts.has(phases.returning));
+      }
+      if (geometryChanged) scheduleLayout();
+    }
+
+    const observer = new ResizeObserver(scheduleLayout);
+    observer.observe(root);
+    onLayoutChange?.(custom.size > 0);
+    return {update, resetLayout() { custom.clear(); saveLayout(); scheduleLayout(); },
+      destroy() { observer.disconnect(); cancelAnimationFrame(frame); root.remove(); }};
   }
-  return {create};
+
+  return {create, phase};
 })();

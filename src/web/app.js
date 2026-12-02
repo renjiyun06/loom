@@ -111,7 +111,7 @@ const activityClient = {
   onUnauthorized: () => leaveChat(signInExpired),
 };
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
-const sessionRequests = $("sessionRequestsPage") && window.LoomSessionRequestsGraph && window.LoomSessionRequests?.create(activityClient);
+const sessionRequests = $("requestHistoryToggle") && window.LoomSessionRequestsGraph?.phase && window.LoomSessionRequests?.create(activityClient);
 const phoneActivityDrawer = $("phoneActivityDrawer");
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
   api, onUnauthorized: activityClient.onUnauthorized,

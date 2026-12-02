@@ -6,7 +6,7 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {createHandler} from '../src/web/server.mjs';
-import {sessionRequestDetail, sessionRequestsPage} from '../src/web/session-requests-reader.mjs';
+import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from '../src/web/session-requests-reader.mjs';
 
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-session-requests-test-'));
@@ -45,15 +45,57 @@ function populate(db) {
     request: '{"task":["a",null]}', notification: 'last-call', notificationError: '送达情况待核实'});
 }
 
+function populateRegistry(db) {
+  db.exec(`CREATE TABLE loom_sessions(id TEXT PRIMARY KEY, client_key TEXT UNIQUE);
+    CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+    CREATE TABLE calls(request_id TEXT PRIMARY KEY, state TEXT, request_json TEXT, result_json TEXT);
+    INSERT INTO loom_sessions VALUES ('worker','worker-client'),('main','default'),('idle','idle-client')`);
+}
+
 test('uninitialized stores stay empty and absent files are never created', async t => {
   const {db, file} = await fixture(t);
   const missing = file + '.missing';
   for (const source of [missing, file]) {
     assert.deepEqual(sessionRequestsPage(source, null, 30), {active: [], history: [], nextBefore: null});
     assert.equal(sessionRequestDetail(source, 'absent'), null);
+    assert.deepEqual(sessionRequestTopology(source, source), {sessions: [], active: []});
   }
   await assert.rejects(fs.stat(missing), {code: 'ENOENT'});
   assert.deepEqual(db.prepare('SELECT name FROM sqlite_schema').all(), []);
+});
+
+test('topology includes idle sessions, only unfinished returns, and verifies the owner and admission of each call', async t => {
+  const requests = await fixture(t);
+  const registry = await fixture(t);
+  populateRegistry(registry.db);
+  const read = () => sessionRequestTopology(requests.file, registry.file);
+  assert.deepEqual(read(), {sessions: ['main', 'idle', 'worker'], active: []});
+  populate(requests.db);
+  const lookup = (id, field = 'workQueueState') => read().active.find(row => row.id === id)?.[field];
+  const addCall = (id, key, state) => registry.db.prepare('INSERT INTO calls VALUES(?,?,?,NULL)')
+    .run(id, state, JSON.stringify({clientKey: key}));
+  addCall('unrelated', 'worker-client', 'started');
+  addCall('notification-call', 'default', 'started');
+  assert.deepEqual(read().active.map(row => row.id), ['回送中', '待回送', '已保存', '未返回', '未开始']);
+  assert.equal(lookup('未开始'), 'queued');
+  assert.equal(lookup('未返回'), null);
+  assert.equal(lookup('回送中', 'notificationQueueState'), 'running');
+  assert.equal(lookup('已保存'), null);
+  assert.equal(lookup('待回送'), null);
+  assert(!JSON.stringify(read()).includes('secret-claim'));
+  assert(!JSON.stringify(read()).includes('SECRET'));
+  addCall('transport-only', 'idle-client', 'started');
+  assert.equal(lookup('未返回'), null);
+  registry.db.prepare('UPDATE calls SET request_json=? WHERE request_id=?')
+    .run(JSON.stringify({clientKey: 'worker-client'}), 'transport-only');
+  assert.equal(lookup('未返回'), 'running');
+  registry.db.exec("INSERT INTO meta VALUES ('paused-session/worker-client','1')");
+  assert.equal(lookup('未返回'), 'queued');
+  registry.db.exec("DELETE FROM meta; UPDATE calls SET state='completed' WHERE request_id='transport-only'");
+  assert.equal(lookup('未返回'), null);
+  requests.db.exec("UPDATE session_requests SET returned_json='true' WHERE id='回送中'");
+  assert.equal(lookup('回送中'), undefined);
+  assert(!Object.hasOwn(read(), 'history'));
 });
 
 test('every page includes all active records, keyset history, bounded previews and only public fields', async t => {
@@ -156,13 +198,15 @@ test('the selected record follows late delivery and later acknowledgement outsid
 test('HTTP requires the matching origin and login, validates pagination and IDs, and only serves GET', async t => {
   const {db, file} = await fixture(t);
   populate(db);
+  const registry = await fixture(t);
+  populateRegistry(registry.db);
   const lan = 'https://192.168.1.1:8443';
   const publicOrigin = 'https://example.org';
   const lanToken = 'a'.repeat(43), publicToken = 'b'.repeat(43);
   const loginSessions = {expiry: (token, origin) => ((origin === lan && token === lanToken) ||
     (origin === publicOrigin && token === publicToken)) ? Date.now() + 60_000 : null};
   const handler = createHandler({origin: lan, publicOrigin, username: 'loom', passwordSalt: '0'.repeat(32),
-    passwordHash: '0'.repeat(64), loginSessions, sessionRequestsDatabase: file}, {});
+    passwordHash: '0'.repeat(64), loginSessions, sessionRequestsDatabase: file, overviewDatabase: registry.file}, {});
   const server = http.createServer(handler);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -180,7 +224,8 @@ test('HTTP requires the matching origin and login, validates pagination and IDs,
   });
   const list = '/api/session-requests';
   const detail = list + '/detail?id=' + encodeURIComponent('已办理/1');
-  for (const route of [list, detail]) {
+  const topology = list + '/topology';
+  for (const route of [list, detail, topology]) {
     assert.equal((await request(lan, route)).status, 401);
     assert.equal((await request(publicOrigin, route, cookie)).status, 401);
     assert.equal((await request(lan, route, bearer)).status, 401);
@@ -192,6 +237,8 @@ test('HTTP requires the matching origin and login, validates pagination and IDs,
     assert.equal((await request(lan, route, cookie, 'POST')).status, 404);
   }
   assert.equal((await request(lan, detail, cookie)).body.id, '已办理/1');
+  assert.deepEqual((await request(lan, topology, cookie)).body.sessions, ['main', 'idle', 'worker']);
+  assert.equal((await request(lan, topology + '?before=1', cookie)).status, 400);
   assert.equal((await request(lan, list + '?limit=1', cookie)).body.active.length, 6);
   assert.equal((await request(lan, list + '?limit=1&watch=' + encodeURIComponent('已办理/1'), cookie)).body.watched.id, '已办理/1');
   for (const query of ['?limit=0', '?limit=101', '?before=1.5', '?before=9007199254740992',
@@ -204,4 +251,5 @@ test('HTTP requires the matching origin and login, validates pagination and IDs,
   const unavailable = await request(lan, list, cookie);
   assert.equal(unavailable.status, 503);
   assert(!JSON.stringify(unavailable.body).includes('recipient'));
+  assert.equal((await request(lan, topology, cookie)).status, 503);
 });

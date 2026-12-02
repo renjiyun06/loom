@@ -260,6 +260,15 @@ async function verifyCancellation() {
   assert.deepEqual(await webCallQueue('cancel-queue-drained'), {current: null, waiting: []});
 
   const flag = name => path.join(fixture, 'workspace', name);
+  assert.deepEqual(await gt(`| conversation old gate returned done |
+    conversation := LMConversation new. gate := conversation instVarNamed: #gate.
+    returned := false. done := Semaphore new.
+    old := [ [ conversation process: Dictionary new. returned := true ] ensure: [ done signal ] ] newProcess.
+    conversation instVarNamed: #retiringWorker put: old.
+    old resume.
+    { done waitTimeoutMilliseconds: 2000. gate waitTimeoutMilliseconds: 2000. returned.
+      (conversation instVarNamed: #retiringWorker) isNil }`, 'legacy-process-entry-hands-off-wakeup'),
+    [false, false, false, true]);
   const submit = text => gt(`LoomConversation submit: '${text}'`, 'send-chat-' + text);
   const cancel = id => gt(`LMWebConversation cancelMessage: '${id}'`, 'cancel-one-chat-message');
   const replyFor = id => gt(`(LoomConversation records detect: [ :r | (r at: 'id') = '${id}' ])

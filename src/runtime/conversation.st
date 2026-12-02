@@ -272,13 +272,14 @@ conversation compile: 'performBrowserCloseFor: reply
 conversation compile: 'process: message
  "A worker restored inside the former run loop passes a candidate read outside
  the queue mutex. Select again when claiming so a concurrent promotion wins."
- Processor activeProcess == worker ifTrue: [ ^ self processNextInput ].
+ (Processor activeProcess == worker or: [ Processor activeProcess == retiringWorker ])
+  ifTrue: [ ^ self processNextInput ].
  mutex critical: [ currentId := message at: ''id'' ].
  ^ self processClaimed: message'.
 conversation compile: 'processNextInput
  | message id admitted |
  Processor activeProcess == retiringWorker ifTrue: [
-  retiringWorker := nil. Processor activeProcess terminate ].
+  retiringWorker := nil. gate signal. Processor activeProcess terminate ].
  Processor activeProcess == worker ifFalse: [ gate signal. ^ false ].
  message := mutex critical: [ | ready |
   ready := self readyInputFrom: (self pendingInputs reject: [ :input | | key |

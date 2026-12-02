@@ -861,6 +861,7 @@ try {
   let settingsRead;
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
   const model = {id: current.model, label: 'GPT-6.2-Astra', efforts: ['ultra'], fast: true};
+  const alternateModel = {id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['medium', 'high'], fast: true};
   let usage = {contextPercent: 37, weeklyPercent: 18};
   const activityRequests = [];
   const expectedReads = [];
@@ -974,10 +975,14 @@ try {
       const error = await settingsRead.promise;
       if (error) return request.respond({status: 503, contentType: 'application/json', body: JSON.stringify({error})});
     }
-    if (pathname === '/api/settings' && request.method() === 'POST') current.fast = JSON.parse(request.postData()).fast;
+    if (pathname === '/api/settings' && request.method() === 'POST') {
+      const {threadId, model, effort, fast} = JSON.parse(request.postData());
+      assert.equal(threadId, 'fixture-thread');
+      Object.assign(current, {model, effort, fast});
+    }
     const data = pathname === '/api/state' ? phoneMessageState ?? {messages, activeMessageId: 'desktop', nextBefore: null, busy: false} :
       pathname === '/api/toolbar' ? {current, modelLabel: model.label, ...usage} :
-      pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model]} : undefined;
+      pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model, alternateModel]} : undefined;
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
   const origin = 'https://loom.fixture.test/';
@@ -1937,6 +1942,21 @@ try {
       await openPhone(origin + '?message-status=' + width);
       await shell.waitForSelector('[data-id="short-user"]');
       await assertPhoneMessageMetadata(shell, phoneMessageState.messages.find(message => message.id === 'active-user'));
+      if (width === 390) {
+        const previous = {...current};
+        assert.ok(await shell.$eval('#newConversation', button => button.disabled));
+        await openSettings();
+        await shell.select('#settingsModel', alternateModel.id);
+        await shell.select('#settingsEffort', 'high');
+        assert.ok(await shell.$eval('#saveSettings', button => !button.disabled));
+        await shell.click('#saveSettings');
+        await shell.waitForFunction(() => !document.querySelector('#settingsDialog').open);
+        await openSettings();
+        assert.equal(await shell.$eval('#settingsModel', node => node.value), alternateModel.id);
+        assert.equal(await shell.$eval('#settingsEffort', node => node.value), 'high');
+        await shell.click('#closeSettings');
+        Object.assign(current, previous);
+      }
       phoneMessageState = undefined;
     }
     assert.deepEqual(activityRequests, expectedReads, 'Phone uses one recent page per navigation and only explicitly requested older pages');

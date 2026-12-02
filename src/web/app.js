@@ -498,10 +498,9 @@ function updateToolbarControls() {
   setButtonLabel(newConversationButton, toolbarAction === "new" ? "正在重置模型上下文…" : "重置模型上下文");
   if (!settingsDialog.open) return;
   const saving = toolbarAction === "settings";
-  settingsFields.disabled = !settingsOptions?.threadId || saving;
+  settingsFields.disabled = !authenticated || !settingsOptions?.threadId || Boolean(toolbarAction);
   $("closeSettings").disabled = saving;
-  saveSettingsButton.disabled = settingsFields.disabled || stateFailures > 0 || busy || !canSendMessage() ||
-    !settingsModel.value || !settingsEffort.value;
+  saveSettingsButton.disabled = settingsFields.disabled || !settingsModel.value || !settingsEffort.value;
   window.LoomLoading.setText(saveSettingsButton, saving ? "正在保存…" : "保存设置", saving);
 }
 
@@ -528,7 +527,7 @@ async function showSettings() {
     fillSelect(settingsModel, data.models.map((model) => ({ value: model.id, label: model.label || model.id })), data.current.model);
     settingsFast.checked = data.current.fast === true;
     renderEffortOptions(data.current.effort);
-    showError("settingsNote", data.threadId ? "" : "首轮结束后可调整当前会话设置。");
+    showError("settingsNote", data.threadId ? "" : "模型会话建立后即可调整设置。");
     updateToolbarControls();
   } catch (error) {
     if (settingsRead !== request || !settingsDialog.open) return;
@@ -566,7 +565,7 @@ async function changeConversation(action, values) {
         toolbarStatus = { ...toolbarStatus, current: result.current, modelLabel: model?.label };
       }
       settingsDialog.close();
-      showToolbarNotice("设置已保存，下次调用生效。", 3000);
+      showToolbarNotice("设置已保存，下一轮开始使用。", 3000);
     } else {
       if (result?.current) toolbarStatus = result;
       showToolbarNotice("下一条消息将使用新的模型上下文，聊天记录保留。", 5000);

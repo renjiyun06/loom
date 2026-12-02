@@ -120,6 +120,7 @@ async function readConversation(read) {
 
 const liveActions = {
   sessionCallQueues: () => gt('LMWebConversation sessionCallQueues'),
+  setSessionPaused: (id, paused) => gt(`LMWebConversation session: ${smalltalkString(id)} paused: ${paused}`),
   callQueue: () => gt('LMWebConversation callQueue'),
   activityPage: (session, before) => gt(`LMWebConversation activityPageFor: ${smalltalkString(session)} before: ${before ?? 'nil'}`),
   activityDetail: (session, seq) => gt(`LMWebConversation activityDetailFor: ${smalltalkString(session)} sequence: ${seq}`),
@@ -532,6 +533,16 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         await bridge.activityPage(id, index === null ? null : Number(index));
       if (!value) throw new WebError(404, detail ? '找不到这条活动。' : '找不到这个会话。');
       respond(response, 200, value);
+    } else if (method === 'POST' && url.pathname === '/api/session-pause') {
+      const body = await jsonBody(request, 1024, '会话开关');
+      if (typeof body?.session !== 'string' || typeof body?.paused !== 'boolean') {
+        throw new WebError(400, '请指定会话和暂停状态。');
+      }
+      const state = await bridge.setSessionPaused(activitySessionId(body.session), body.paused);
+      if (!state) throw new WebError(404, '找不到这个会话。');
+      queueCache = {};
+      sessionQueuesCache = {};
+      respond(response, 200, state);
     } else if (method === 'GET' && url.pathname === '/api/session-call-queues') {
       const queues = await observeSync('session-call-queues', channel, response,
         () => readSnapshot(sessionQueuesCache, () => bridge.sessionCallQueues()));
@@ -539,7 +550,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else if (method === 'GET' && url.pathname === '/api/call-queue') {
       const queue = await observeSync('call-queue', channel, response, () => readSnapshot(queueCache, () => bridge.callQueue()));
       // Already-open tabs still read these three fields from the previous queue format.
-      if (!response.destroyed) respond(response, 200, {current: queue.current, waiting: queue.waiting,
+      if (!response.destroyed) respond(response, 200, {current: queue.current, waiting: queue.waiting, paused: queue.paused === true,
         next: queue.waiting[0] ?? null, suspended: null, pendingInputs: []});
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {

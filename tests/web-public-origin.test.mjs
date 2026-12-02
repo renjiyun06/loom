@@ -41,7 +41,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     nextBefore: null};
   const historyCalls = [];
   const queuedCall = {id: 'mail-call', title: '拟定邮件回复', source: '邮件', selector: 'replyToMail:usingContext:', summary: '报价'};
-  const queue = {current: null, waiting: [queuedCall]};
+  const queue = {paused: false, current: null, waiting: [queuedCall]};
   let queueReads = 0;
   const syncDiagnostics = [];
   let stateFailure;
@@ -63,6 +63,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     },
     history: before => { historyCalls.push(before); return page; },
     sessionCallQueues: () => ({main: queue, sample: {current: queuedCall, waiting: []}}),
+    setSessionPaused: (id, paused) => id === 'main' ? {paused: queue.paused = paused} : null,
     callQueue: () => { queueReads++; return queue; },
     activityPage: (id, before) => id === 'sample' ? {items: [], nextBefore: before} : null,
     activityDetail: (id, seq) => id === 'sample' && seq === 7 ? {seq, text: '正在读取榜单'} : null,
@@ -168,6 +169,18 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       assert.deepEqual(JSON.parse(reply.body), {...queue, next: queuedCall, suspended: null, pendingInputs: []});
     }
     assert.equal(queueReads, 1);
+  });
+  await t.test('the session switch bypasses the model queue and refreshes both views', async () => {
+    const post = (session, paused) => request(lan, '/api/session-pause', {method: 'POST',
+      headers: {Cookie, Origin: lan, 'Content-Type': 'application/json'}, body: JSON.stringify({session, paused})});
+    assert.equal((await post('unknown', true)).status, 404);
+    assert.equal((await post('main', 'false')).status, 400);
+    for (const paused of [true, true, false]) {
+      assert.deepEqual(JSON.parse((await post('main', paused)).body), {paused});
+      const get = async route => JSON.parse((await request(lan, route, {headers: {Cookie}})).body);
+      assert.equal((await get('/api/call-queue')).paused, paused);
+      assert.equal((await get('/api/session-call-queues')).main.paused, paused);
+    }
   });
   await t.test('activity history and detail are read-only, authenticated and session-scoped', async () => {
     const list = '/api/activity?session=sample';

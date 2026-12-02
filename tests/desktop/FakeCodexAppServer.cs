@@ -33,7 +33,14 @@ public static class FakeCodexAppServer {
               'fail-before-return' ].
             [ 'fixture-turn-settings' ] -> [ loomReturn value: '" + settings.Replace("'", "''") + @"'. true ]
           } otherwise: [ loomReturn value: (prompt, ' " + "\u56de\u6267" + @"'). true ]
-        ] ifFalse: [ " + ObjectInvocationCode + " ]";
+        ] ifFalse: [
+          loomMessage selector = #fixtureSessionPause: ifTrue: [
+            loomRun pendingRequestId ifNil: [
+              loomReturn value: ((LoomCodex session: loomSessionId) fixturePausePoint: loomMessage arguments first).
+              true ] ifNotNil: [ :request |
+               ((loomRun request: request) message arguments first = 'held argument') ifFalse: [self error: 'lost argument'].
+               loomRun answer: request with: request ]
+          ] ifFalse: [ " + ObjectInvocationCode + " ] ]";
     }
     static readonly string ObjectInvocationCode = @"
 | selector input prompt action staged gate deadline result attempts previous original entries tool context activities |
@@ -315,6 +322,10 @@ selector = #closeBrowserUsedFor: ifTrue: [
         }
         if (Object.Equals(value["kind"],"subrequest")) {
             var requestId=Guid.Parse((string)value["requestId"]).ToString();
+            if (Equals(value["selector"],"fixturePausePoint:")) {
+                File.WriteAllText("fixture-pause-question",requestId);
+                return;
+            }
             if (Object.Equals(value["selector"],"ask:")) {
                 Tool("business-"+(++toolSerial),"| sub | sub := loomRun request: '"+requestId+"'. "+
                     "(sub caller receiver == LoomJoke and: [sub message arguments first = '\u8bf7\u8bb2\u4e00\u4e2a\u7b11\u8bdd\u3002']) "+

@@ -70,7 +70,9 @@ invocation compile: 'result
  ^ result'.
 #(selector arguments argumentAt: hasResult markedCallerSource prompt evaluate:sessionId:) do: [ :selector |
  (invocation includesSelector: selector) ifTrue: [ invocation removeSelector: selector ] ].
-Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'invocation-queue.st') contents.
+Smalltalk globals at: #LoomRuntimeSourceLoader
+ ifPresent: [ :load | load value: 'invocation-queue.st' ]
+ ifAbsent: [ Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'invocation-queue.st') contents ].
 LMCodexClient compile: 'submitModelMessage: message caller: caller requiredThread: expected
  | original |
  LMBusinessProcess value ifNotNil: [ :run |

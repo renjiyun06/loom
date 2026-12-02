@@ -63,6 +63,12 @@ host compile: 'isCurrent
 host compile: 'isToolProcess
  ^ transport notNil and: [ transport isToolProcess ]'.
 host compile: 'registry ^ registry'.
+host compile: 'continuationParamsFor: thread
+ ^ (settings turnParamsForThread: thread) at: ''threadId'' put: thread;
+  at: ''input'' put: { Dictionary new at: ''type'' put: ''text''; at: ''text'' put: LMInvocation wakeText;
+   at: ''text_elements'' put: #(); yourself }; yourself'.
+host compile: 'pauseTurnFor: key
+ ^ transport pauseTurnFor: key'.
 host compile: 'cancelInvocation: queueId request: id client: key
  registry recordCancellationOf: queueId request: id client: key.
  transport cancelInvocation: queueId request: id client: key'.

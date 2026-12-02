@@ -130,7 +130,7 @@ function mainObjectCalls() {
 
 async function webCallQueue(label) {
   const queue = await gt('LMWebConversation callQueue', label);
-  assert.deepEqual(Object.keys(queue).sort(), ['current', 'waiting']);
+  assert.deepEqual(Object.keys(queue).sort(), ['current', 'paused', 'waiting']);
   return queue;
 }
 
@@ -203,7 +203,7 @@ async function verifyGenericCallQueue() {
   assert.equal(await mainObjectCalls(), initialCalls + 3, 'Only the parent and the two FIFO callers should start top-level turns');
   assert.deepEqual(await gt('LoomTestDispatchOrder asArray', 'generic-parent-and-fifo-order'), ['parent', 'first', 'last']);
   assert.equal(await gt('LoomTestDispatchChild prioritize', 'completed-invocation-cannot-be-promoted'), false);
-  assert.deepEqual(await queue(), {current: null, waiting: []});
+  assert.deepEqual(await queue(), {current: null, waiting: [], paused: false});
 
   const textParent = await submitModel("LoomCodex ask: 'fixture generic text parent'", 'generic-text-parent');
   await until('plain text parent is active', () => fs.existsSync(path.join(fixture, 'workspace/fixture-dispatch-text-ready')));
@@ -215,7 +215,7 @@ async function verifyGenericCallQueue() {
   assert.equal(await gt('[ LoomTestRejectedQuestion result ] on: Error do: [:error | error messageText]',
     'retained-invocation-preserves-failure'), 'fixture child failure');
   assert.deepEqual(await textParent(), {ok: true, value: 'resumed text result'});
-  assert.deepEqual(await queue(), {current: null, waiting: []});
+  assert.deepEqual(await queue(), {current: null, waiting: [], paused: false});
   const invalid = await submitModel(`{ ''. 7 } collect: [ :prompt |
     [ LoomCodex ask: prompt ] on: Error do: [ :error | error messageText ] ]`, 'invalid-text-questions');
   assert.deepEqual(await invalid(), {ok: true, value: Array(2).fill('Prompt must be a nonempty string')});
@@ -244,6 +244,53 @@ async function verifyGenericCallQueue() {
   assert.equal(read(path.join(ipc, 'codex-requests', receipt.id + '.json')).prompt, 'Loom 调用了你。');
 }
 
+async function verifySessionPause() {
+  const setPaused = flag => gt(`LMWebConversation session: 'main' paused: ${flag}`, 'set-session-pause');
+  const initial = await submitModel("LoomCodex fixtureSessionPause: 'held argument'", 'pause-original');
+  const question = await until('nested question before pause', () => {
+    const file = path.join(fixture, 'workspace/fixture-pause-question');
+    return fs.existsSync(file) && fs.readFileSync(file, 'utf8');
+  });
+  const active = () => gt(`((LoomNativeCodexHost instVarNamed: #transport) activeForClient: 'default')
+    ifNotNil: [ :turn | {turn at: 'requestId'. turn at: 'threadId'. turn at: 'turnId'.
+      (turn at: 'completed' ifAbsent: [Dictionary new]) at: 'status' ifAbsent: [nil]} ]`, 'paused-transport');
+  const before = await active();
+  assert.deepEqual(await setPaused(true), {paused: true});
+  assert.deepEqual(await setPaused(true), {paused: true});
+  await until('interrupted physical turn', async () => (await active())?.[3] === 'interrupted');
+  const queued = await submitModel("LoomCodex ask: 'waited while paused'", 'pause-queued');
+  const snapshot = await until('paused queue accepts new calls', async () => {
+    const q = await webCallQueue('paused-queue');
+    return q.paused && q.waiting.length === 1 && q;
+  });
+  assert.equal(snapshot.current.selector, 'fixturePausePoint:');
+  const independent = await submitModel("(LoomCodex session: 'pause-other') ask: 'independent'", 'pause-other');
+  assert.equal((await independent()).value, 'independent 回执');
+  assert.deepEqual((await active()).slice(0, 3), before.slice(0, 3));
+  assert.equal(fs.existsSync(path.join(fixture, 'pause-original.json')), false);
+  assert.deepEqual(await setPaused(false), {paused: false});
+  assert.deepEqual(await initial(), {ok: true, value: question});
+  assert.deepEqual(await queued(), {ok: true, value: 'waited while paused 回执'});
+  const saved = await submitModel("LoomCodex fixtureHeldResult: 'already saved'", 'pause-saved');
+  await until('committed result before pause', () => gt(`((LoomNativeCodexHost instVarNamed: #transport)
+    activeForClient: 'default') ifNotNil: [:c | c at: 'objectSaved' ifAbsent: [false]]`, 'pause-before-delivery'));
+  const savedTurn = (await active())[2];
+  await setPaused(true);
+  await until('saved turn drains', async () => (await active())?.[3] === 'interrupted');
+  assert.equal(fs.existsSync(path.join(fixture, 'pause-saved.json')), false);
+  await setPaused(false);
+  assert.deepEqual(await saved(), {ok: true, value: 'already saved'});
+  assert.equal(await gt("LoomCodex lastResponse at: 'turnId'", 'saved-pause-no-replay'), savedTurn);
+  await setPaused(true);
+  const idle = await submitModel("LoomCodex ask: 'paused while idle'", 'pause-idle');
+  await until('idle pause leaves head waiting', async () => {
+    const q = await webCallQueue('paused-idle');
+    return q.paused && !q.current && q.waiting.length === 1;
+  });
+  await setPaused(false);
+  assert.deepEqual(await idle(), {ok: true, value: 'paused while idle 回执'});
+}
+
 async function verifyCancellation() {
   const wrapped = code => `[ ${code} ] on: LMInvocationCancelled do: [ :cancel | cancel class name asString ]`;
   const running = await submitModel(wrapped("LoomCodex ask: 'mock-active'"), 'cancel-running-call');
@@ -257,7 +304,7 @@ async function verifyCancellation() {
   assert.deepEqual(await waiting(), cancelled);
   assert.equal(await gt('LoomCodex callQueue current cancel', 'cancel-running'), true);
   assert.deepEqual(await running(), cancelled);
-  assert.deepEqual(await webCallQueue('cancel-queue-drained'), {current: null, waiting: []});
+  assert.deepEqual(await webCallQueue('cancel-queue-drained'), {current: null, waiting: [], paused: false});
 
   const flag = name => path.join(fixture, 'workspace', name);
   assert.deepEqual(await gt(`| conversation old gate returned done |
@@ -358,6 +405,7 @@ async function run() {
     await waitForApplication('web-conversation', 'ready');
     assert.equal(await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-invocation-cancellation.st') contents",
       'isolated-cancellation-contract'), true);
+    await verifySessionPause();
     await verifyGenericCallQueue();
     await verifyCancellation();
     await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-generic-queue-fixture');
@@ -968,6 +1016,7 @@ async function run() {
     assert.equal(nextBinding.threads.length, 3);
     const recoveredReceipt = read(path.join(ipc, 'codex-responses', recoveringTurn.call.requestId + '.json'));
     assert.equal(recoveredReceipt.handoffRequested, undefined);
+    assert.equal(await gt("(LoomSessions session: 'pause-persistence') paused: true", 'pause-before-restart'), true);
     await submitModel("(LoomSessions session: 'isolation-check') ask: 'mock-active'", 'active-at-shutdown');
     const deadline = Date.now() + 90000;
     let running;
@@ -1039,6 +1088,8 @@ async function run() {
   fs.appendFileSync(path.join(fixture, 'src/runtime/conversation.st'),
     ".\nLMConversation compile: 'restartFixtureMarker ^ true'.\n");
   fs.appendFileSync(path.join(fixture, 'src/runtime/session-conversations.st'), '\n"Reload the legacy conversation migration."\n');
+  fs.appendFileSync(path.join(fixture, 'src/runtime/invocation-queue.st'),
+    ".\nLMInvocationQueue compile: 'restartPauseFixtureMarker ^ true'.\n");
   await start(core.pid);
   assert.deepEqual(read(migrationReceipt), {threads: 1});
   assert.deepEqual(await gt('{ LoomIPC fullName. LMCodexClient package name asString }', 'restored-runtime-bindings'),
@@ -1057,6 +1108,7 @@ async function run() {
   assert.deepEqual(storedConversationHistory('legacy-history-fixture', 'main'), expectedLegacyHistory);
   assert.deepEqual(await gt(inspectProjects, 'project-registry-after-image-restart'), expectedProjects);
   assert.equal(await gt('LoomScheduler isRunning and: [ LoomScheduler tasks isEmpty ]', 'restored-empty-scheduler'), true);
+  assert.equal(await gt('LMInvocationQueue includesSelector: #restartPauseFixtureMarker', 'queue-source-after-restart'), true);
   assert.equal(await gt('LMConversation includesSelector: #restartFixtureMarker', 'conversation-source-after-restart'), true);
   const restored = await gt(`{
    LoomConversation records size.
@@ -1110,6 +1162,9 @@ async function run() {
     const interrupted = read(path.join(ipc, 'codex-responses', uncertain + '.json'));
     assert.equal(interrupted.ok, false);
     assert.match(interrupted.error, /uncertain outcome/);
+    assert.equal(await gt("(LMWebConversation sessionCallQueues at: 'pause-persistence') at: 'paused'",
+      'restored-session-pause'), true);
+    assert.equal(await gt("(LoomSessions session: 'pause-persistence') paused: false", 'resume-after-restart'), false);
     const resumed = await submitModel("(LoomSessions session: 'isolation-check') ask: '会话续接'", 'resumed-model-call');
     assert.deepEqual(await resumed(), {ok: true, value: '会话续接 回执'});
     assert.equal((await gt("LoomSessions show: 'isolation-check'", 'resumed-binding')).threadId, thread);
@@ -1231,6 +1286,7 @@ async function run() {
       if (Date.now() >= voiceDeadline) throw Error('The restored conversation did not correct and answer the recording');
       await sleep(200);
     }
+    await verifySessionPause();
     await verifyGenericCallQueue();
     const callsBeforePriority = await mainObjectCalls();
     const activeId = await gt("LoomConversation submit: 'priority parent fixture'", 'start-priority-parent');

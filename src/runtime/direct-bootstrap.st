@@ -55,7 +55,7 @@ oldHost ifNotNil: #retire.
  (oldHost notNil or: [ previous notNil or: [ Smalltalk globals includesKey: #LMConversation ] ]) ifTrue: [
   "The opener can fall back to the current directory before the old stream closes."
   reopenChanges value ].
- #('execution.st' 'native-lifecycle.st' 'platform-tools.st' 'sqlite.st' 'execution-activity.st' 'business-run.st' 'codex-client.st' 'loom-sessions.st'
+ #('execution.st' 'native-lifecycle.st' 'platform-tools.st' 'sqlite.st' 'execution-activity.st' 'business-run.st' 'codex-client.st' 'invocation-queue.st' 'loom-sessions.st'
    'session-registry.st' 'codex-activity.st' 'codex-settings.st' 'codex-usage.st' 'codex-stdio.st'
    'codex-host.st' 'codex-controls.st' 'applications.st') do: loader.
  host := (Smalltalk globals at: #LMNativeCodexHost) new.

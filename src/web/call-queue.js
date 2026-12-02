@@ -32,7 +32,7 @@ function queueView({root, element, setText, refresh}) {
   function renderPanel() {
     const {current, waiting} = snapshot;
     const rows = waiting.map((item, i) => ["等待 " + (i + 1), item]);
-    if (current) rows.unshift(["当前", current]);
+    if (current) rows.unshift([snapshot.paused ? "已暂停" : "当前", current]);
     const focus = panel.contains(document.activeElement) ? document.activeElement : null;
     const existing = new Map(Array.from(calls.children, row => [row.dataset.id, row]));
     let position = calls.firstElementChild;
@@ -55,17 +55,17 @@ function queueView({root, element, setText, refresh}) {
     if (focus && document.activeElement !== focus) (focus.isConnected ? focus : toggle).focus({preventScroll: true});
   }
 
-  function render({current, waiting}) {
+  function render({current, waiting, paused = false}) {
     if (!Array.isArray(waiting)) throw Error("Invalid call queue");
-    const key = JSON.stringify([current, waiting]);
+    const key = JSON.stringify([current, waiting, paused]);
     if (key === signature) return;
     if (!current && !waiting.length) {
       clear();
     } else {
-      snapshot = {current, waiting};
+      snapshot = {current, waiting, paused};
       const first = current || waiting[0];
       headlines.replaceChildren(element("span", "queue-value", first.title || first.summary));
-      if (current) headlines.prepend(element("span", "queue-caption", "进行中"));
+      if (current || paused) headlines.prepend(element("span", "queue-caption", paused ? "已暂停" : "进行中"));
       setText(count, waiting.length ? "等待 " + waiting.length + " 项" : "");
       count.hidden = !waiting.length;
       if (!panel.hidden) renderPanel();
@@ -138,6 +138,13 @@ function watchQueues({api, endpoint, update, unavailable, onUnauthorized}) {
       read();
     },
     hide,
+    reload() {
+      if (!watching) return;
+      request?.abort();
+      request = undefined;
+      refreshAfterRead = false;
+      read();
+    },
     refresh() {
       if (request) refreshAfterRead = true;
       else read();
@@ -145,8 +152,42 @@ function watchQueues({api, endpoint, update, unavailable, onUnauthorized}) {
   };
 }
 
+function bindSessionControl({button, session, api, reload, reportError, onUnauthorized}) {
+  let paused;
+  let busy = false;
+  const label = session === "main" ? "主会话" : session + " 会话";
+  function render() {
+    const action = paused ? "继续" : "暂停";
+    button.textContent = action;
+    button.setAttribute("aria-label", action + label);
+    button.dataset.paused = String(paused === true);
+    button.disabled = busy || typeof paused !== "boolean";
+  }
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    busy = true;
+    render();
+    reportError("");
+    try {
+      const state = await api("session-pause", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({session, paused: !paused})});
+      paused = state.paused;
+    } catch (error) {
+      if (error.status === 401) onUnauthorized();
+      else reportError(error.message || "会话开关暂时不可用。");
+    } finally {
+      busy = false;
+      render();
+      reload();
+    }
+  });
+  render();
+  return value => { if (!busy) { paused = value; render(); } };
+}
+
 globalThis.LoomCallQueue = {
   watch: watchQueues,
+  bindSessionControl,
   create({api, element, setText, onUnauthorized}) {
     const root = document.getElementById("callQueue");
     const view = queueView({root, element, setText, refresh: () => feed.refresh()});
@@ -155,6 +196,7 @@ globalThis.LoomCallQueue = {
     return {
       show() { root.hidden = false; feed.show(); },
       hide: feed.hide,
+      reload: feed.reload,
       refresh: feed.refresh,
       reset() {
         feed.hide();

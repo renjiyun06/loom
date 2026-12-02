@@ -128,6 +128,11 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
 const callQueue = $("callQueue") && window.LoomCallQueue?.create({
   api, element, setText, onUnauthorized: () => leaveChat(signInExpired),
 });
+const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionControl({
+  button: $("sessionPause"), session: "main", api, onUnauthorized: activityClient.onUnauthorized,
+  reportError: message => showError("composerError", message),
+  reload() { stopToolbarRead(); refreshToolbar(true); callQueue?.reload(); },
+});
 const chatRail = $("chatActivityRail");
 const chatRailSeparator = $("chatRailSeparator");
 if (chatRailSeparator) bindChatRailSeparator(chatRailSeparator);
@@ -249,6 +254,8 @@ function syncWorkspacePage() {
   if (showRail && !document.hidden) callQueue?.show();
   else callQueue?.hide();
   if (changed && !activity && authenticated) {
+    stopToolbarRead();
+    refreshToolbar(true);
     resizeComposer();
     if (chatReadingPosition && !following) {
       const {anchor, offset, scrollTop} = chatReadingPosition;
@@ -372,6 +379,7 @@ async function refreshToolbar(force = false) {
     const status = await api("toolbar", { signal: request.signal });
     if (request !== toolbarRead || !status?.current) return;
     toolbarStatus = status;
+    setMainPaused?.(status.paused === true);
     renderToolbar();
   } catch (error) {
     if (request === toolbarRead && error.status === 401) leaveChat(signInExpired);
@@ -634,6 +642,7 @@ function leaveChat(message = "") {
   stopToolbarRead();
   toolbarAction = undefined;
   toolbarStatus = undefined;
+  setMainPaused?.(undefined);
   nextToolbarRead = 0;
   if (settingsDialog.open) settingsDialog.close();
   if (imagePreview.open) imagePreview.close();

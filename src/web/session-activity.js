@@ -259,6 +259,7 @@ globalThis.LoomSessionActivity = (() => {
     function updateQueue(card, id) {
       const queue = queues && (Object.hasOwn(queues, id) ? queues[id] : emptyQueue);
       card.queue.update(queue, queueNotice);
+      card.setPaused(queue && queue.paused === true);
     }
     const queueFeed = LoomCallQueue.watch({api, endpoint: "session-call-queues", onUnauthorized,
       update(data) {
@@ -303,7 +304,14 @@ globalThis.LoomSessionActivity = (() => {
       const chevron = element("span", "activity-card-chevron");
       chevron.setAttribute("aria-hidden", "true");
       toggle.append(state, name, config, context, chevron);
-      heading.append(toggle);
+      const control = element("button", "quiet session-pause");
+      control.type = "button";
+      const error = element("p", "error session-control-error");
+      error.hidden = true;
+      error.setAttribute("role", "alert");
+      const setPaused = LoomCallQueue.bindSessionControl({button: control, session: id, api, onUnauthorized,
+        reload: queueFeed.reload, reportError(message) { error.hidden = !message; text(error, message); }});
+      heading.append(toggle, control);
       const body = element("div", "activity-card-body");
       body.hidden = true;
       body.id = "activity-card-body-" + (++cardNumber);
@@ -319,11 +327,11 @@ globalThis.LoomSessionActivity = (() => {
       const preview = element("span", "activity-card-preview");
       const arrow = chevron.cloneNode();
       activityToggle.append(activityLabel, activityName, preview, arrow);
-      root.append(heading, queue.root, activityToggle, body);
+      root.append(heading, error, queue.root, activityToggle, body);
       // The overview stream invalidates all expanded transcripts. Per-card HTTP
       // reads leave connections available even with many cards open on a LAN.
       const history = createTranscript({api, renderReply, onUnauthorized, body, sessionId: id});
-      const card = {root, toggle, state, stateLabel, contextValue, model, effort, effortLabel, fast, queue, preview, body, history};
+      const card = {root, toggle, state, stateLabel, contextValue, model, effort, effortLabel, fast, queue, setPaused, preview, body, history};
       updateQueue(card, id);
       layout.observe(root, {box: "border-box"});
       bindDisclosure(toggle, body, open => {

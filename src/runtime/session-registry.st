@@ -369,6 +369,17 @@ registry compile: 'ensureClient: key on: db
  self addBinding: key thread: nil on: db ]'.
 registry compile: 'ensureClient: key
  ^ self database: [ :db | db transaction: [ self ensureClient: key on: db ] ]'.
+registry compile: 'pausedSessionIds
+ ^ self database: [ :db | db execute:
+  ''SELECT s.id FROM loom_sessions s JOIN meta m ON m.key= ''''paused-session/'''' || s.client_key'' ]'.
+registry compile: 'sessionPausedFor: key
+ ^ self database: [ :db |
+  (self one: ''SELECT 1 FROM meta WHERE key=?'' values: {''paused-session/'', key} on: db) notNil ]'.
+registry compile: 'sessionPaused: flag for: key
+ ^ self database: [ :db | | name |
+  name := ''paused-session/'', key.
+  flag ifTrue: [ db execute: ''INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)'' values: {name. ''1''} ]
+   ifFalse: [ db execute: ''DELETE FROM meta WHERE key=?'' values: {name} ] ]'.
 registry compile: 'initializeDefault: legacy
  ^ self database: [ :db | db transaction: [
  (self binding: ''default'' on: db) ifNil: [

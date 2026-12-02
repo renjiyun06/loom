@@ -14,10 +14,13 @@ web class compile: 'codexHost
 LMInvocationQueue compile: 'webCallQueue
  ^ lock critical: [ | items |
   items := self entries.
-  Dictionary new at: ''current'' put: (items first ifNotNil: #queueDescriptor);
+  Dictionary new at: ''paused'' put: (paused == true); at: ''current'' put: (items first ifNotNil: #queueDescriptor);
    at: ''waiting'' put: (items third collect: #queueDescriptor); yourself ]'.
 web class compile: 'callQueue
  ^ (LoomCodex session: #main) callQueue webCallQueue'.
+web class compile: 'session: identifier paused: flag
+ (self codexHost registry session: identifier) ifNil: [ ^ nil ].
+ ^ Dictionary new at: ''paused'' put: ((LoomCodex session: identifier) paused: flag); yourself'.
 web class compile: 'sessionCallQueues
  | clients snapshots |
  clients := LoomSessionClientsMutex critical: [ LoomSessionClients copy ].
@@ -25,6 +28,9 @@ web class compile: 'sessionCallQueues
  snapshots := Dictionary new.
  clients keysAndValuesDo: [ :id :client |
   snapshots at: id asString put: client callQueue webCallQueue ].
+ self codexHost registry pausedSessionIds do: [ :id |
+  snapshots at: id ifAbsentPut: [ Dictionary new at: ''paused'' put: true; at: ''current'' put: nil;
+   at: ''waiting'' put: #(); yourself ] ].
  ^ snapshots'.
 #(queueInput:kind:selector: queuedInput:audioJob:priorityParent: callQueue:parent:child:selector:inputs:) do: [ :s |
  (web class includesSelector: s) ifTrue: [ web class removeSelector: s ] ].
@@ -213,6 +219,7 @@ web class compile: 'toolbarStatus
  ^ Dictionary new
   at: ''current'' put: current;
   at: ''modelLabel'' put: (model at: ''label'');
+  at: ''paused'' put: LoomCodex isPaused;
   at: ''contextPercent'' put: contextPercent;
   at: ''weeklyPercent'' put: weekly;
   at: ''canRotate'' put: ((options at: ''threadId'') notNil and: [ self conversation isIdleForWebRotation ]);

@@ -2,7 +2,7 @@
  waits for its own admission or for delivery of its answer from a nested turn."
 | scheduler |
 scheduler := (Object << #LMInvocationQueue
- slots: #(client lock waiting active child cancelling managed legacyBarrier legacyEntries);
+ slots: #(client lock waiting active child cancelling managed legacyBarrier legacyEntries paused);
  package: 'Loom-Codex') install.
 Smalltalk globals at: #LoomInvocationQueues ifAbsentPut: [ IdentityDictionary new ].
 Smalltalk globals at: #LoomInvocationQueuesLock ifAbsentPut: [ Mutex new ].
@@ -75,11 +75,15 @@ scheduler class compile: 'existingForClientKey: key
 scheduler class compile: 'restoreCancelledFor: host
  "A restored checkpoint may still contain a sender that was cancelled after that checkpoint."
  (LoomInvocationQueuesLock critical: [ LoomInvocationQueues values asArray ]) do: [ :queue |
+  queue restorePauseFrom: host registry.
   queue invocations do: [ :invocation |
    (host registry cancelledInvocation: invocation queueId request: nil client: queue client clientKey)
-    ifTrue: [ invocation cancel ] ] ]'.
+    ifTrue: [ invocation cancel ] ].
+  queue synchronize: [ queue advance ] ]'.
 scheduler compile: 'initializeFor: aClient
  client := aClient. lock := Mutex new. waiting := OrderedCollection new. managed := OrderedCollection new.
+ Smalltalk globals at: #LoomNativeCodexHost ifPresent: [ :host |
+  paused := host registry sessionPausedFor: client clientKey ].
  client hasLegacyTransportWork ifTrue: [
   legacyEntries := Dictionary new.
   legacyBarrier := [ | abandoned |
@@ -89,6 +93,19 @@ scheduler compile: 'initializeFor: aClient
   legacyBarrier resume ]'.
 scheduler compile: 'client ^ client'.
 scheduler compile: 'synchronize: operation ^ lock critical: operation'.
+scheduler compile: 'isPaused ^ lock critical: [ paused == true ]'.
+scheduler compile: 'paused: flag
+ | host |
+ (flag == true or: [ flag == false ]) ifFalse: [ self error: ''Expected a Boolean session state'' ].
+ host := Smalltalk globals at: #LoomNativeCodexHost.
+ lock critical: [
+  (paused == true) = flag ifFalse: [
+   host registry sessionPaused: flag for: client clientKey.
+   paused := flag.
+   flag ifTrue: [ host pauseTurnFor: client clientKey ] ifFalse: [ self advance ] ] ].
+ ^ flag'.
+scheduler compile: 'restorePauseFrom: registry
+ lock critical: [ paused := registry sessionPausedFor: client clientKey ]'.
 scheduler compile: 'activeInvocation ^ lock critical: [ active ]'.
 scheduler compile: 'canStopTransportFor: invocation
  ^ lock critical: [ active ~~ invocation or: [ child isNil ] ]'.
@@ -101,6 +118,7 @@ scheduler compile: 'invocationAt: queueId
 scheduler compile: 'orderedWaiting
  ^ (waiting select: #isPrioritized), (waiting reject: #isPrioritized)'.
 scheduler compile: 'advance
+ paused == true ifTrue: [ ^ self ].
  (active isNil and: [ legacyBarrier isNil and: [ waiting isNotEmpty ] ]) ifTrue: [
   active := waiting remove: (waiting detect: #isPrioritized ifNone: [ waiting first ]).
   active admit ]'.
@@ -168,6 +186,7 @@ scheduler compile: 'prioritize: invocation allowingDifferentThread: allowed
  client notifyPriorityFor: invocation.
  ^ true'.
 scheduler compile: 'mayNestDuring: request
+ paused == true ifTrue: [ ^ false ].
  ^ request notNil and: [ request = client activeRequestId and: [
   active isNil or: [ active isCancellationRequested not and: [ active queueKind ~= #control ] ] ] ]'.
 scheduler compile: 'notifyNextPriority
@@ -269,6 +288,8 @@ scheduler compile: 'snapshot
      nestable ifTrue: [ row at: ''kind'' put: ''priority'' ] ].
     row ]); yourself ]'.
 LMCodexClient compile: 'callQueue ^ LMInvocationQueue forClient: self'.
+LMCodexClient compile: 'isPaused ^ self callQueue isPaused'.
+LMCodexClient compile: 'paused: flag ^ self callQueue paused: flag'.
 LMCodexClient compile: 'recordQueueCancellation: invocation
  (Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ]) ifNotNil: [ :host |
   host registry recordCancellationOf: invocation queueId request: nil client: clientKey ]'.

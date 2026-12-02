@@ -562,8 +562,15 @@ try {
       const last = items.at(-1);
       return last ? last.revision + '-' + last.seq : '0-0';
     };
-    const api = async endpoint => {
-      if (endpoint === 'session-call-queues') return {main:{current:{id:'c', title:'核对附件'}, waiting:[{id:'n', title:'处理来信'}]}};
+    const pausedSessions = new Set();
+    const api = async (endpoint, options) => {
+      if (endpoint === 'session-pause') {
+        const {session, paused} = JSON.parse(options.body);
+        if (paused) pausedSessions.add(session); else pausedSessions.delete(session);
+        return {paused};
+      }
+      if (endpoint === 'session-call-queues') return {empty: {paused: pausedSessions.has('empty'), current: null, waiting: []},
+        main:{current:{id:'c', title:'核对附件'}, waiting:[{id:'n', title:'处理来信'}]}};
       const url = new URL(endpoint, 'https://fixture.invalid/api/');
       const id = url.searchParams.get('session');
       const after = url.searchParams.get('after');
@@ -632,6 +639,14 @@ try {
         return label.getClientRects().length ? label.textContent : '';
       }));
     await page.waitForSelector(switcher('worker-79'));
+    const control = card('empty') + ' .session-pause';
+    await page.waitForSelector(control + ':enabled');
+    await page.click(control);
+    await page.waitForSelector(control + '[aria-label="继续empty 会话"]');
+    assert.equal(await page.$eval(switcher('empty'), n => n.getAttribute('aria-expanded')), 'false');
+    assert.equal(await page.$eval(card('main') + ' .session-pause', n => n.textContent), '暂停');
+    await page.click(control);
+    await page.waitForSelector(control + '[aria-label="暂停empty 会话"]');
     const preview = id => card(id) + ' .activity-card-preview';
     assert.equal(await page.$eval(preview('main') + ' .chat-summary-title', n => n.textContent), 'runtime_eval');
     assert.equal(await page.$eval(preview('empty'), n => n.innerText), '暂无活动记录');
@@ -679,7 +694,7 @@ try {
       });
       assert.equal(metrics.columns, columns, 'Columns at ' + width);
       assert.ok(metrics.nameToModel <= 8, 'Model should sit next to the session name at ' + width);
-      assert.ok(Math.min(metrics.leftInset, metrics.rightInset) >= 10, 'Inset the state dot and disclosure arrow at ' + width);
+      assert.ok(Math.min(metrics.leftInset, metrics.rightInset) >= 10, 'Inset the state dot and disclosure arrow at ' + width + ': ' + JSON.stringify(metrics));
       assert.ok(metrics.right <= width && metrics.overflow <= 0, 'Cards overflow at ' + width);
       assert.ok(metrics.card > metrics.header && metrics.card < metrics.header + 90, 'Two compact disclosures below the header');
       assert.ok(metrics.fields.every((field, i) => field.width > 0 && Math.abs(field.center - metrics.fields[0].center) < 3 &&
@@ -694,7 +709,7 @@ try {
               range.selectNodeContents(node);
               const content = range.getBoundingClientRect();
               const box = node.getBoundingClientRect();
-              return content.width === 0 || content.left < box.left - .5 || content.right > box.right + .5 ? [field] : [];
+              return content.width === 0 || content.left < box.left - .5 || content.right > box.right + .5 ? [{field, required: content.width, available: box.width}] : [];
             });
           });
           assert.deepEqual(clipped, [], id + ' has clipped fields at ' + width);
@@ -920,6 +935,12 @@ try {
       if (range) headers['content-range'] = `bytes ${start}-${end}/${wav.length}`;
       return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
     }
+    if (pathname === '/api/session-pause') {
+      const {session, paused} = JSON.parse(request.postData());
+      assert.equal(session, 'main');
+      queue.paused = paused;
+      return request.respond({contentType: 'application/json', body: JSON.stringify({paused})});
+    }
     if (pathname === '/api/session-call-queues') return request.respond({contentType: 'application/json', body: JSON.stringify({main: queue})});
     if (pathname === '/api/call-queue') {
       queueReads++;
@@ -982,7 +1003,7 @@ try {
       Object.assign(current, {model, effort, fast});
     }
     const data = pathname === '/api/state' ? phoneMessageState ?? {messages, activeMessageId: 'desktop', nextBefore: null, busy: false} :
-      pathname === '/api/toolbar' ? {current, modelLabel: model.label, ...usage} :
+      pathname === '/api/toolbar' ? {current, modelLabel: model.label, paused: queue?.paused ?? false, ...usage} :
       pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model, alternateModel]} : undefined;
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
@@ -1006,6 +1027,12 @@ try {
   assert.equal(await shell.$('#entryStatus .loom-loading-spinner'), null);
   assert.equal(await shell.$eval('#messageScroll', node => getComputedStyle(node).scrollbarWidth), 'thin');
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
+  await shell.waitForSelector('#sessionPause:enabled');
+  await shell.click('#sessionPause');
+  await shell.waitForSelector('#sessionPause[aria-label="继续主会话"]');
+  assert.equal(sentMessage, undefined);
+  await shell.click('#sessionPause');
+  await shell.waitForSelector('#sessionPause[aria-label="暂停主会话"]');
   const recorded = '[data-id="fixture-60"] .message-voice';
   const legacy = '[data-id="fixture-26"] .message-voice';
   const playable = '[data-id="fixture-6"] .message-voice';

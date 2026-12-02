@@ -279,10 +279,8 @@ globalThis.LoomSessionActivity = (() => {
       const root = element("article", "activity-card");
       root.dataset.session = id;
       root.dataset.expanded = "false";
+      const header = element("header", "activity-card-header");
       const heading = element("h2", "activity-card-heading");
-      const toggle = element("button", "activity-card-toggle");
-      toggle.type = "button";
-      toggle.setAttribute("aria-expanded", "false");
       const name = element("span", "session-name");
       text(name, names.get(id) || id);
       const state = element("span", "session-state");
@@ -301,9 +299,7 @@ globalThis.LoomSessionActivity = (() => {
       const effortLabel = element("span", "sr-only");
       text(effortLabel, "思考强度 ");
       config.append(model, effortLabel, effort, fast);
-      const chevron = element("span", "activity-card-chevron");
-      chevron.setAttribute("aria-hidden", "true");
-      toggle.append(state, name, config, context, chevron);
+      heading.append(state, name, config, context);
       const control = element("button", "quiet session-pause");
       control.type = "button";
       const error = element("p", "error session-control-error");
@@ -311,11 +307,10 @@ globalThis.LoomSessionActivity = (() => {
       error.setAttribute("role", "alert");
       const setPaused = LoomCallQueue.bindSessionControl({button: control, session: id, api, onUnauthorized,
         reload: queueFeed.reload, reportError(message) { error.hidden = !message; text(error, message); }});
-      heading.append(toggle, control);
+      header.append(heading, control);
       const body = element("div", "activity-card-body");
       body.hidden = true;
       body.id = "activity-card-body-" + (++cardNumber);
-      toggle.setAttribute("aria-controls", body.id);
       const queue = LoomCallQueue.createCard({id, panelId: "activity-queue-" + cardNumber, element, setText: text,
         refresh: queueFeed.refresh});
       const activityToggle = element("button", "activity-card-section-toggle");
@@ -325,27 +320,23 @@ globalThis.LoomSessionActivity = (() => {
       const activityName = element("span", "sr-only", "活动记录 ");
       const activityLabel = element("span", "rail-panel-title", "活动记录");
       const preview = element("span", "activity-card-preview");
-      const arrow = chevron.cloneNode();
+      const arrow = element("span", "activity-card-chevron");
+      arrow.setAttribute("aria-hidden", "true");
       activityToggle.append(activityLabel, activityName, preview, arrow);
-      root.append(heading, error, queue.root, activityToggle, body);
+      root.append(header, error, queue.root, activityToggle, body);
       // The overview stream invalidates all expanded transcripts. Per-card HTTP
       // reads leave connections available even with many cards open on a LAN.
       const history = createTranscript({api, renderReply, onUnauthorized, body, sessionId: id});
-      const card = {root, toggle, state, stateLabel, contextValue, model, effort, effortLabel, fast, queue, setPaused, preview, body, history};
+      const card = {root, state, stateLabel, contextValue, model, effort, effortLabel, fast, queue, setPaused, preview, body, history};
       updateQueue(card, id);
       layout.observe(root, {box: "border-box"});
-      bindDisclosure(toggle, body, open => {
+      bindDisclosure(activityToggle, body, open => {
         root.dataset.expanded = String(open);
-        activityToggle.setAttribute("aria-expanded", String(open));
         activityName.hidden = open;
         preview.hidden = open;
         if (open && visible) history.show();
         else history.reset();
         fitCard(root);
-      });
-      activityToggle.addEventListener("click", () => toggle.click());
-      activityToggle.addEventListener("keydown", event => {
-        if (event.key === "Escape" && !body.hidden) toggle.click();
       });
       return card;
     }

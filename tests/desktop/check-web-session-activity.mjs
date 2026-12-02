@@ -628,12 +628,13 @@ try {
   });
   {
     const card = id => '.activity-card[data-session="' + id + '"]';
-    const switcher = id => card(id) + ' .activity-card-toggle';
+    const switcher = id => card(id) + ' .activity-card-section-toggle';
+    const heading = id => card(id) + ' .activity-card-heading';
     const visibleRows = id => page.$$eval(card(id) + ' .chat-turn-message:not([hidden])', nodes =>
       nodes.map(node => [node.dataset.side, node.dataset.phase || '', node.innerText]));
     const toggle = id => page.$eval(switcher(id), node => node.click());
     const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const settings = id => page.$eval(switcher(id), node =>
+    const settings = id => page.$eval(heading(id), node =>
       ['model', 'effort', 'fast', 'context'].map(field => {
         const label = node.querySelector('.session-' + field);
         return label.getClientRects().length ? label.textContent : '';
@@ -641,6 +642,10 @@ try {
     await page.waitForSelector(switcher('worker-79'));
     const control = card('empty') + ' .session-pause';
     await page.waitForSelector(control + ':enabled');
+    assert.deepEqual(await page.$$eval(card('empty') + ' button:enabled', buttons =>
+      buttons.filter(b => b.getClientRects().length).map(b => b.className)),
+    ['quiet session-pause', 'queue-toggle', 'activity-card-section-toggle']);
+    await page.click(heading('empty'));
     await page.click(control);
     await page.waitForSelector(control + '[aria-label="继续empty 会话"]');
     assert.equal(await page.$eval(switcher('empty'), n => n.getAttribute('aria-expanded')), 'false');
@@ -662,7 +667,7 @@ try {
     await page.click(queueToggle);
     await assertNoMouseFeedback(page, switcher('main'));
     assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Collapsed cards must load only the shared overview');
-    assert.equal(await page.$$eval('.activity-card-toggle[aria-expanded="false"]', nodes => nodes.length), 85);
+    assert.equal(await page.$$eval('.activity-card-section-toggle[aria-expanded="false"]', nodes => nodes.length), 85);
     assert.deepEqual(await settings('main'), ['GPT-6.2-Astra', 'Ultra', 'Fast', '上下文 37%']);
     assert.deepEqual(await settings('github-trending'), ['GPT-6.2-Sol', 'Medium', '', '上下文 0%']);
     assert.deepEqual(await settings('empty'), ['', '', '', '上下文 —']);
@@ -678,7 +683,8 @@ try {
       const metrics = await page.$$eval('.activity-card', cards => {
         const boxes = cards.map(node => node.getBoundingClientRect());
         const widths = [...new Set(boxes.map(box => box.left))];
-        const header = cards.find(card => card.dataset.session === 'main').querySelector('.activity-card-toggle');
+        const main = cards.find(card => card.dataset.session === 'main');
+        const header = main.querySelector('.activity-card-header');
         const fields = ['.session-name', '.session-model', '.session-effort', '.session-fast', '.session-context'].map(sel => {
           const {left, right, top, bottom, width} = header.querySelector(sel).getBoundingClientRect();
           return {left, right, center: (top + bottom) / 2, width};
@@ -688,23 +694,28 @@ try {
         const nameToModel = fields[1].left - nameText.getBoundingClientRect().right;
         const edge = header.getBoundingClientRect();
         const leftInset = header.querySelector('.session-state').getBoundingClientRect().left - edge.left;
-        const rightInset = edge.right - header.querySelector('.activity-card-chevron').getBoundingClientRect().right;
-        return {columns: widths.length, right: Math.max(...boxes.map(box => box.right)), fields, nameToModel, leftInset, rightInset, header: header.offsetHeight,
+        const centers = [...main.querySelectorAll('.session-pause, .activity-card-chevron')].map(node => {
+          const box = node.getBoundingClientRect();
+          return (box.left + box.right) / 2;
+        });
+        return {columns: widths.length, right: Math.max(...boxes.map(box => box.right)), fields, nameToModel, leftInset, centers, rightInset: edge.right - centers[0], header: header.offsetHeight,
           card: header.closest('.activity-card').offsetHeight, overflow: document.documentElement.scrollWidth - innerWidth};
       });
       assert.equal(metrics.columns, columns, 'Columns at ' + width);
       assert.ok(metrics.nameToModel <= 8, 'Model should sit next to the session name at ' + width);
-      assert.ok(Math.min(metrics.leftInset, metrics.rightInset) >= 10, 'Inset the state dot and disclosure arrow at ' + width + ': ' + JSON.stringify(metrics));
+      assert.ok(Math.min(metrics.leftInset, metrics.rightInset) >= 10, 'Inset the state dot and pause icon at ' + width);
+      assert.equal(metrics.centers.length, 3);
+      assert.ok(Math.max(...metrics.centers) - Math.min(...metrics.centers) < 1, 'Align pause and both disclosures at ' + width + ': ' + metrics.centers);
       assert.ok(metrics.right <= width && metrics.overflow <= 0, 'Cards overflow at ' + width);
       assert.ok(metrics.card > metrics.header && metrics.card < metrics.header + 90, 'Two compact disclosures below the header');
       assert.ok(metrics.fields.every((field, i) => field.width > 0 && Math.abs(field.center - metrics.fields[0].center) < 3 &&
         (!i || field.left >= metrics.fields[i - 1].right - 1)), 'Header should read on one line at ' + width + ': ' + JSON.stringify(metrics.fields));
       if (width === 1258 || width === 1280) {
         for (const id of ['main', 'session-check']) {
-          const clipped = await page.$eval(switcher(id), toggle => {
+          const clipped = await page.$eval(heading(id), heading => {
             const range = document.createRange();
             return ['name', 'model', 'effort', 'fast', 'context-value'].flatMap(field => {
-              const node = toggle.querySelector('.session-' + field);
+              const node = heading.querySelector('.session-' + field);
               if (node.hidden) return [];
               range.selectNodeContents(node);
               const content = range.getBoundingClientRect();
@@ -715,7 +726,7 @@ try {
           assert.deepEqual(clipped, [], id + ' has clipped fields at ' + width);
         }
         const {nodes} = await cdp.send('Accessibility.getFullAXTree');
-        const labels = nodes.filter(node => node.role.value === 'button').map(node => node.name.value);
+        const labels = nodes.filter(node => node.role.value === 'heading').map(node => node.name.value);
         assert.ok(labels.some(text => /\bmain\b.*上下文\s*37%/.test(text)), 'Compact cards must announce context usage');
       }
     }
@@ -725,7 +736,15 @@ try {
     await page.evaluate(() => fixture.notify('github-trending', {effort: 'high'}));
     await page.waitForFunction(selector => document.querySelector(selector).textContent === 'High', {}, card('github-trending') + ' .session-effort');
     assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Metadata updates must not fetch closed histories');
-    await page.click(card('main') + ' .activity-card-section-toggle');
+    await page.click(switcher('main'));
+    assert.equal(await page.$eval(queueToggle, node => node.getAttribute('aria-expanded')), 'false');
+    await page.click(queueToggle);
+    await page.focus(switcher('main'));
+    await page.keyboard.press('Escape');
+    assert.equal(await page.$eval(queueToggle, node => node.getAttribute('aria-expanded')), 'true');
+    assert.equal(await page.$eval(switcher('main'), node => document.activeElement === node), true);
+    await page.click(queueToggle);
+    await page.click(switcher('main'));
     await page.waitForSelector(card('main') + ' .chat-turn-live:not([hidden]) .chat-summary-title');
     assert.equal(await page.$eval(card('main') + ' .chat-turn-live .chat-summary-title', n => n.textContent), 'runtime_eval');
     await assertSpinnerGeometry(page, card('main') + ' .chat-turn-live' + runningStatus);
@@ -749,7 +768,7 @@ try {
     assert.deepEqual(await settings('main'), ['GPT-6.2-Astra', 'Ultra', 'Fast', '上下文 42%']);
     assert.deepEqual(await settings('github-trending'), ['GPT-6.2-Sol', 'High', '', '上下文 0%']);
     const reads = await page.evaluate(() => fixture.reads);
-    assert.deepEqual(reads.filter(r => r.limit).map(r => r.id), ['main', 'github-trending']);
+    assert.deepEqual(reads.filter(r => r.limit).map(r => r.id), ['main', 'main', 'github-trending']);
     assert.deepEqual(reads.filter(r => r.before).map(r => [r.id, r.before]), [['main', '4']]);
     assert.ok(reads.some(r => r.id === 'main' && r.after === '5-5'));
     await page.evaluate(() => fixture.stream.close());
@@ -1603,10 +1622,10 @@ try {
   assert.equal(await shell.$eval('#navActivity', n => n.getAttribute('aria-current')), 'page');
   const otherCard = '.activity-card[data-session="other"]';
   await shell.waitForSelector(otherCard);
-  await shell.click(otherCard + ' .activity-card-toggle');
+  await shell.click(otherCard + ' .activity-card-section-toggle');
   const formatted = await shell.waitForSelector(otherCard + ' [data-turn-id="other-turn"] [data-phase="final_answer"] strong');
   assert.equal(await formatted.evaluate(node => node.textContent), '独立会话');
-  await shell.click(otherCard + ' .activity-card-toggle');
+  await shell.click(otherCard + ' .activity-card-section-toggle');
   assert.equal(await shell.$eval('#chatActivityRail', node => node.getClientRects().length), 0);
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
     shell.click('#navChat')]);

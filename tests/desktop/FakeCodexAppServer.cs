@@ -6,6 +6,7 @@ using System.Web.Script.Serialization;
 
 public static class FakeCodexAppServer {
     const string LoomWake = "Loom \u8c03\u7528\u4e86\u4f60\u3002";
+    const string LoomContinue = "\u7ee7\u7eed";
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static string threadId, turnId, lateFailureTurn, dispatchParentTurn, dispatchTextTurn, cancelChatTurn, cancelChildId;
     static bool waitForHandoffRelease;
@@ -442,9 +443,14 @@ selector = #closeBrowserUsedFor: ifTrue: [
                     Reply(id,new {turn=new {id=turnId,status="inProgress"}});
                     var input=(Dictionary<string,object>)((System.Collections.IList)args["input"])[0];
                     var text=(string)input["text"];
+                    File.AppendAllText("fixture-turn-starts.jsonl",Json.Serialize(new {turnId,args})+"\n");
                     Event("item/started",new {threadId,turnId,item=new {id="progress-"+turnId,type="agentMessage",phase="commentary",text="Starting"}});
                     Event("item/agentMessage/delta",new {threadId,turnId,itemId="progress-"+turnId,delta=" offline"});
-                    if(text==LoomWake) {
+                    if(text==LoomContinue && File.Exists("fixture-hold-next-continue")) {
+                        File.Delete("fixture-hold-next-continue");
+                        break;
+                    }
+                    if(text==LoomWake || text==LoomContinue) {
                         Event("item/started",new {threadId,turnId,item=new {id="draft-"+turnId,type="agentMessage",phase="final_answer",text="Unpublished draft"}});
                         Tool("tool-"+turnId,InvocationCode(args));
                     } else Finish(text+" \u56de\u6267","completed");

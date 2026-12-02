@@ -563,9 +563,8 @@ transport compile: 'finishTurn: firstTurn active: current model: model
    saved ifTrue: [
     ^ (self receiptFrom: current) at: ''ok'' put: true; at: ''turnStatus'' put: ''interrupted'';
      at: ''text'' put: (current at: ''textAnswer'' ifAbsent: [ '''' ]); yourself ].
-   params := current at: ''sessionTurnParams'' ifAbsent: [
-    "A turn already on the stack when session controls were installed."
-    (Smalltalk globals at: #LoomNativeCodexHost) continuationParamsFor: (current at: ''threadId'') ].
+   params := (Smalltalk globals at: #LoomNativeCodexHost)
+    continuationParamsFor: (current at: ''threadId'') original: (current at: ''sessionTurnParams'' ifAbsent: [ nil ]).
    turn := self runTurnDuring: current params: params ].
  (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
  ^ self receiptForFinishedTurn: turn active: current model: model'.

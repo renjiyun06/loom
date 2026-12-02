@@ -64,8 +64,12 @@ host compile: 'isToolProcess
  ^ transport notNil and: [ transport isToolProcess ]'.
 host compile: 'registry ^ registry'.
 host compile: 'continuationParamsFor: thread
- ^ (settings turnParamsForThread: thread) at: ''threadId'' put: thread;
-  at: ''input'' put: { Dictionary new at: ''type'' put: ''text''; at: ''text'' put: LMInvocation wakeText;
+ ^ self continuationParamsFor: thread original: nil'.
+host compile: 'continuationParamsFor: thread original: original
+ | params |
+ params := original ifNil: [ settings turnParamsForThread: thread ] ifNotNil: [ original copy ].
+ ^ params at: ''threadId'' put: thread;
+  at: ''input'' put: { Dictionary new at: ''type'' put: ''text''; at: ''text'' put: ''继续'';
    at: ''text_elements'' put: #(); yourself }; yourself'.
 host compile: 'pauseTurnFor: key
  ^ transport pauseTurnFor: key'.

@@ -268,9 +268,24 @@ async function verifySessionPause() {
   assert.equal((await independent()).value, 'independent 回执');
   assert.deepEqual((await active()).slice(0, 3), before.slice(0, 3));
   assert.equal(fs.existsSync(path.join(fixture, 'pause-original.json')), false);
+  const hold = path.join(fixture, 'workspace/fixture-hold-next-continue');
+  fs.writeFileSync(hold, '');
+  assert.deepEqual(await setPaused(false), {paused: false});
+  await until('first continue reached Codex', () => !fs.existsSync(hold));
+  const resumed = await active();
+  assert.deepEqual(resumed.slice(0, 2), before.slice(0, 2));
+  assert.notEqual(resumed[2], before[2]);
+  await setPaused(true);
+  await until('interrupted resumed turn', async () => (await active())?.[3] === 'interrupted');
   assert.deepEqual(await setPaused(false), {paused: false});
   assert.deepEqual(await initial(), {ok: true, value: question});
   assert.deepEqual(await queued(), {ok: true, value: 'waited while paused 回执'});
+  const starts = fs.readFileSync(path.join(fixture, 'workspace/fixture-turn-starts.jsonl'), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line)).filter(turn => turn.args.threadId === before[1]);
+  const sequence = starts.slice(starts.findLastIndex(turn => turn.turnId === before[2])).map(turn => turn.args);
+  assert.deepEqual(sequence.map(turn => turn.input), ['Loom 调用了你。', '继续', '继续', 'Loom 调用了你。']
+    .map(text => [{type: 'text', text, text_elements: []}]));
+  for (const turn of sequence.slice(1, 3)) assert.deepEqual({...turn, input: null}, {...sequence[0], input: null});
   const saved = await submitModel("LoomCodex fixtureHeldResult: 'already saved'", 'pause-saved');
   await until('committed result before pause', () => gt(`((LoomNativeCodexHost instVarNamed: #transport)
     activeForClient: 'default') ifNotNil: [:c | c at: 'objectSaved' ifAbsent: [false]]`, 'pause-before-delivery'));

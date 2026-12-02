@@ -22,6 +22,8 @@ Loom 的核心设计理念是**用代码组织上下文**。业务程序运行�
 
 「Loom 调用了你。」是统一的唤醒信号。先用 `runtime_eval` 读取 `{ loomSessionId. loomRun callId. loomRun pendingRequestId }`。`callId` 标识本轮。首次接手时读取下述原始调用帧，按调用方约定执行需要立即完成的步骤，例如发布语音纠正稿。同一轮再次收到信号时，从当前等待的位置继续。
 
+使用者暂停会话后点击「继续」，若有被中断的模型轮次，Loom 会在原 Codex 线程里只发送「继续」。用同样的运行时入口核对当前调用和待答子请求，从中断处接着办理。
+
 - `pendingRequestId` 有值时，用 `loomRun request:` 读取该编号的消息、实参和调用方，先完成这项子请求。若先前记下的编号已被撤销，以运行时当前给出的编号为准。
 - 当前没有待答子请求时，用 `loomRun takePriority` 查询并接手就绪的插队工作。首次接手、再次被唤醒和交回原调用前都可通过这个入口核对。返回 `kind=subrequest` 时按其自己的调用约定办理，用 `loomRun answer: requestId with: result` 交回独立结果，跟进返回的子请求直到 `completed`。继续取件，直到返回 `nil`，再接续原任务。具体顺序和返回路径见[插队调用](02-对话程序与调用机制.md#会话调用队列)。
 

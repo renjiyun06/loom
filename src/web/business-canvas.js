@@ -253,6 +253,11 @@ function createVoiceControl(onClick) {
   return slot;
 }
 
+function centerVertically(item, middle) {
+  const box = item.getBBox();
+  item.setAttribute("transform", "translate(0 " + (middle - box.y - box.height / 2) + ")");
+}
+
 function renderNode(group, node, voiceControl, detail) {
   const title = String(node.title ?? node.id), subtitle = String(node.subtitle ?? "");
   group.setAttribute("data-kind", node.kind);
@@ -261,6 +266,9 @@ function renderNode(group, node, voiceControl, detail) {
   group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric].filter(Boolean).join("，"));
   const [shape, seams, bodyTop = 0, shapeBottom = node.height] = outline(node);
   const bodyBottom = shapeBottom - (node.height - node.data.height);
+  const middle = (bodyTop + bodyBottom) / 2;
+  const conversation = detail?.kind === "conversation";
+  const openConversation = conversation && !detail.body.hidden;
   const drawing = group.firstElementChild;
   drawing.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
@@ -271,13 +279,13 @@ function renderNode(group, node, voiceControl, detail) {
   drawing.append(content);
   const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
     transform: "translate(14 " + (subtitle ? -5 : -14) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
-  const start = 40, right = node.width - 12 - (voiceControl ? VOICE_BUTTON_SIZE : 0), available = right - start;
+  const start = 40, right = node.width - (conversation ? 32 : 12) - (voiceControl ? VOICE_BUTTON_SIZE : 0);
+  const available = right - start;
   const titleEl = element("text", { class: "bc-title", x: start, y: 0,
     "text-anchor": "start" }, title);
   content.append(icon, titleEl);
   if (detail && detail.kind !== "conversation") {
-    const mid = (bodyTop + bodyBottom) / 2;
-    const baseline = detail.kind === "activity" ? SESSION_HEADER_HEIGHT / 2 + 6 : mid - 6;
+    const baseline = detail.kind === "activity" ? SESSION_HEADER_HEIGHT / 2 + 6 : middle - 6;
     content.setAttribute("transform", "translate(0 " + baseline + ")");
     icon.setAttribute("transform", "translate(14 -14) scale(.9)");
     fitText(titleEl, node.data.width - start - (voiceControl ? VOICE_BUTTON_SIZE + 8 : 12));
@@ -293,33 +301,41 @@ function renderNode(group, node, voiceControl, detail) {
     titleWidth -= tagWidth + 7;
   }
   fitText(titleEl, titleWidth);
+  if (openConversation) {
+    centerVertically(titleEl, middle);
+    const glyph = icon.getBBox();
+    icon.setAttribute("transform", "translate(14 " + (middle - .9 * (glyph.y + glyph.height / 2)) + ") scale(.9)");
+  }
   if (subtitle) {
-    const sub = element("text", { class: "bc-subtitle", x: start, y: 20,
+    const fields = openConversation ? element("g") : content;
+    if (openConversation) content.append(fields);
+    const fieldStart = openConversation ? start + titleEl.getComputedTextLength() + 10 : start;
+    const fieldWidth = right - fieldStart;
+    const sub = element("text", { class: "bc-subtitle", x: fieldStart, y: 20,
       "text-anchor": "start" }, subtitle);
-    content.append(sub);
+    fields.append(sub);
     if (node.sideMetric) {
       const metric = element("text", {class:"bc-side-metric", x:right, y:20, "text-anchor":"end"}, node.sideMetric);
       metric.classList.toggle("needs-attention", !!node.needsAttention);
-      content.append(metric);
+      fields.append(metric);
       // Use two lines when the values outgrow the row, keeping both counts readable.
-      if (sub.getComputedTextLength() + metric.getComputedTextLength() + 8 > available) {
-        icon.setAttribute("transform", "translate(14 -14) scale(0.9)");
-        metric.setAttribute("x", start);
+      if (sub.getComputedTextLength() + metric.getComputedTextLength() + 8 > fieldWidth) {
+        if (!openConversation) icon.setAttribute("transform", "translate(14 -14) scale(0.9)");
+        metric.setAttribute("x", fieldStart);
         metric.setAttribute("y", 38);
         metric.setAttribute("text-anchor", "start");
         for (const field of [sub, metric]) {
-          if (field.getComputedTextLength() > available) {
-            field.setAttribute("textLength", available);
+          if (field.getComputedTextLength() > fieldWidth) {
+            field.setAttribute("textLength", fieldWidth);
             field.setAttribute("lengthAdjust", "spacingAndGlyphs");
           }
         }
       }
-    } else fitText(sub, available);
+    } else fitText(sub, fieldWidth);
+    if (openConversation) centerVertically(fields, middle);
   }
   // Center the measured rows between the visible rim and the usable bottom of the shape.
-  const bounds = content.getBBox();
-  const dy = (bodyTop + bodyBottom - bounds.height) / 2 - bounds.y;
-  content.setAttribute("transform", "translate(0 " + dy + ")");
+  if (!openConversation) centerVertically(content, middle);
 }
 
 export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePanel, details, readOnly = false }) {
@@ -358,7 +374,9 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     node.width = w;
     node.height = h;
     const group = nodeGroups.get(node.id);
-    group.querySelector(".bc-shape").setAttribute("d", outline(node)[0]);
+    const slot = detailSlots.get(node.id);
+    if (slot?.kind === "conversation") renderNode(group, node, null, slot);
+    else group.querySelector(".bc-shape").setAttribute("d", outline(node)[0]);
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
   }
 
@@ -418,7 +436,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     slot.summary.setAttribute("x", conversation ? w - 45 : left);
     slot.summary.setAttribute("y", summaryTop + voiceHeight);
     slot.summary.setAttribute("width", conversation ? 44 : w - 2 * left);
-    slot.summary.setAttribute("height", conversation ? 32 : summaryBottom - summaryTop - 1);
+    slot.summary.setAttribute("height", summaryBottom - summaryTop - 1);
     if (voiceControl && node.id === "session:main") {
       voiceControl.setAttribute("x", w - (voice?.centerInset ?? MIC_CENTER_INSET) - VOICE_BUTTON_SIZE / 2);
       voiceControl.setAttribute("y", (SESSION_HEADER_HEIGHT - VOICE_BUTTON_SIZE) / 2);

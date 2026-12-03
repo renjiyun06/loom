@@ -356,9 +356,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     if (kind === "conversation") {
       const toggle = element("button", "bc-detail-toggle bc-conversation-toggle");
       toggle.type = "button";
-      const arrow = element("span", "activity-card-chevron");
-      arrow.setAttribute("aria-hidden", "true");
-      toggle.append(arrow);
+      toggle.innerHTML = '<svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
       const body = element("div", "bc-detail-body bc-conversation-body");
       body.id = "businessConversation";
       body.hidden = true;

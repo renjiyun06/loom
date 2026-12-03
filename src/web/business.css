@@ -207,6 +207,7 @@
 .bc-conversation-toggle {
   justify-content: flex-end; padding-inline-end: 12px;
 }
+.bc-conversation-toggle[aria-expanded="true"] .queue-chevron { transform: rotate(180deg); }
 .bc-conversation-toggle:is(:hover, :focus-visible) { background: transparent; }
 .bc-conversation-body {
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);

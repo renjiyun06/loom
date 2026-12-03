@@ -1263,9 +1263,29 @@ async function verifyBusinessPage(page, origin, publishReply) {
   async function checkConversation() {
     const toggle = '#businessCanvas [data-node-id="channel"] .bc-conversation-toggle';
     const panel = '#businessConversation';
+    async function checkHeader(open) {
+      const layout = await page.$eval(toggle, button => {
+        const node = button.closest('.bc-node');
+        const box = selector => node.querySelector(selector).getBoundingClientRect();
+        const shape = box('.bc-shape'), body = node.querySelector('.bc-conversation-body');
+        const arrow = box('.queue-chevron path'), title = box('.bc-title'), icon = box('.bc-glyph');
+        const total = box('.bc-subtitle'), pending = box('.bc-side-metric');
+        const center = rect => (rect.top + rect.bottom) / 2;
+        return {middle: (shape.top + (body.hidden ? shape.bottom : body.getBoundingClientRect().top)) / 2,
+          arrow: center(arrow), title: center(title), icon: center(icon), expanded: !body.hidden,
+          arrowGap: arrow.left - Math.max(total.right, pending.right),
+          titleGap: Math.min(total.left, pending.left) - title.right};
+      });
+      assert.equal(layout.expanded, open);
+      assert.ok(Math.abs(layout.arrow - layout.middle) < 1 && layout.arrowGap > 0, JSON.stringify(layout));
+      if (open) assert.ok(Math.abs(layout.title - layout.middle) < 1 && Math.abs(layout.icon - layout.middle) < 1 &&
+        layout.titleGap > 0, JSON.stringify(layout));
+    }
+    await checkHeader(false);
     await page.click(toggle);
     await page.waitForSelector(panel + ' #messageList [data-id="fixture-63"]', {visible: true});
     assert.equal(new URL(page.url()).hash, '#business');
+    await checkHeader(true);
     assert.ok(await page.$(panel + ' [data-role="assistant"] pre'));
     assert.ok(await page.$(panel + ' [data-id="fixture-60"] .message-voice audio'));
     const viewport = await page.$eval(panel + ' #messageScroll', el => el.getBoundingClientRect().toJSON());
@@ -1294,6 +1314,7 @@ async function verifyBusinessPage(page, origin, publishReply) {
     };
     await checkType();
     await page.click('#businessZoomIn');
+    await checkHeader(true);
     await checkType();
     await page.click('#businessZoomOut');
     assert.ok(await page.$(panel + ' [data-id="canvas-live"] .message-attachments a[download="讲义.pdf"]'));
@@ -1318,6 +1339,7 @@ async function verifyBusinessPage(page, origin, publishReply) {
     await page.focus(toggle);
     await page.keyboard.press('Escape');
     await page.waitForSelector(toggle + '[aria-expanded="false"]');
+    await checkHeader(false);
     assert.ok(await page.$('#shell > #chat #messageList'));
     await page.click('#businessReset');
   }

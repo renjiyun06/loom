@@ -4,8 +4,7 @@ import {createBusinessPlayback} from "./business-playback.js";
 
 export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, onConversationToggle}) {
   const byId = id => document.getElementById(id);
-  const svg = byId("businessCanvas");
-  const notice = byId("businessNotice");
+  const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
   const sessions = new Map();
   let topology, topologyKey, sources, sourcesKey, cursor, recentCount;
@@ -14,28 +13,40 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
 
   function showNotice() {
     const text = [topologyError, overviewError, sourceError, handoffError].filter(Boolean).join(" ");
-    notice.textContent = text;
-    notice.hidden = !text;
+    for (const notice of notices) {
+      notice.textContent = text;
+      notice.hidden = !text;
+    }
   }
 
   const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onConversationToggle,
-    onToggle(id, open) { canvas.toggleDetails(id, open); },
+    onToggle(id, open) { desktopCanvas.toggleDetails(id, open); },
+    onQueueChange() { if (canvas === phoneCanvas) schedulePaint(); },
   });
-  const canvas = createBusinessCanvas({
-    svg,
+  const desktopCanvas = createBusinessCanvas({
+    svg: byId("businessCanvas"),
     details,
     onVoiceInput: voicePanel && onVoiceInput,
     voicePanel,
     onZoomChange(scale) { byId("businessZoomValue").textContent = Math.round(scale * 100) + "%"; },
   });
 
-  const playback = createBusinessPlayback({canvas});
+  const phoneCanvas = createBusinessCanvas({svg: byId("phoneBusinessCanvas"), readOnly: true});
+  let canvas = desktopCanvas;
+  let playback = createBusinessPlayback({canvas});
 
   function paint() {
     frame = 0;
     if (!visible) return;
     const graph = businessComponents({sessions: Array.from(sessions.values()), topology, sources, recentCount});
     details.reconcile(graph.nodes.filter(node => node.kind === "session").map(node => node.sessionId));
+    if (canvas === phoneCanvas) {
+      for (const node of graph.nodes) {
+        if (node.id === "call-queue") node.subtitle = details.queueSummary().label;
+        const row = sessions.get(node.sessionId);
+        if (row?.state === "running" && row.latestActivity?.title) node.subtitle = row.latestActivity.title;
+      }
+    }
     canvas.update(graph);
   }
   function schedulePaint() {
@@ -65,7 +76,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
         sessions.set(id, row);
         details.updateSession(row, type === "session");
       }
-      if (changed) schedulePaint();
+      if (changed || canvas === phoneCanvas) schedulePaint();
     },
   });
   const requests = window.LoomSessionRequests.watchTopology({
@@ -118,20 +129,26 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     },
   });
 
-  byId("businessZoomIn").addEventListener("click", () => canvas.zoomBy(1.25));
-  byId("businessZoomOut").addEventListener("click", () => canvas.zoomBy(1 / 1.25));
-  byId("businessFit").addEventListener("click", () => canvas.fit());
-  byId("businessReset").addEventListener("click", () => canvas.reset());
+  byId("businessZoomIn").addEventListener("click", () => desktopCanvas.zoomBy(1.25));
+  byId("businessZoomOut").addEventListener("click", () => desktopCanvas.zoomBy(1 / 1.25));
+  byId("businessFit").addEventListener("click", () => desktopCanvas.fit());
+  byId("businessReset").addEventListener("click", () => desktopCanvas.reset());
 
-  function show() {
-    if (visible) return;
+  function show(phone) {
+    const next = phone ? phoneCanvas : desktopCanvas;
+    if (visible && canvas === next) return;
+    if (canvas !== next) {
+      hide();
+      canvas = next;
+      playback = createBusinessPlayback({canvas});
+    }
     visible = true;
     canvas.resize();
     schedulePaint();
     showNotice();
     requests.start();
     overview.start();
-    details.show();
+    details.show(phone);
     dataFeed.start();
     handoffs.start();
   }
@@ -154,12 +171,13 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     topology = topologyKey = undefined;
     sources = sourcesKey = recentCount = undefined;
     overviewError = topologyError = sourceError = handoffError = "";
-    canvas.update({nodes: [], edges: []});
+    desktopCanvas.update({nodes: [], edges: []});
+    phoneCanvas.update({nodes: [], edges: []});
   }
-  return {show, hide, reset, positionVoicePanel: canvas.positionVoicePanel};
+  return {show, hide, reset, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
-function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle}) {
+function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle, onQueueChange}) {
   const activities = new Map();
   let registered = [], queueView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
@@ -190,12 +208,14 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       queueData = data;
       queueNotice = "";
       updateQueue();
+      onQueueChange();
       return Object.values(data).some(queue => queue.current || queue.waiting.length);
     },
     unavailable() {
       queueData = undefined;
       queueNotice = "暂时无法读取调用队列";
       updateQueue();
+      onQueueChange();
     },
   });
 
@@ -256,18 +276,24 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     return group;
   }
 
+  function queueSummary() {
+    const queues = Object.values(queueData || {});
+    const current = queues.filter(queue => queue.current).length;
+    const waiting = queues.reduce((count, queue) => count + queue.waiting.length, 0);
+    const count = new Set([...registered, ...Object.keys(queueData || {})]).size + " 个会话";
+    const status = queueNotice || (waiting || current ? "当前 " + current + " 项 · 等待 " + waiting + " 项" : "暂无调用");
+    return {label: waiting || current ? status : queueNotice || count + " · " + status, title: count + " · " + status};
+  }
+
   function updateQueue() {
     if (!queueView) return;
     const {body, summary, empty, groups} = queueView;
     const known = new Set([...registered, ...Object.keys(queueData || {})]);
     const ids = [...known].sort((a, b) =>
       a === b ? 0 : a === "main" ? -1 : b === "main" ? 1 : a.localeCompare(b));
-    let current = 0, waiting = 0;
     let previous = empty;
     for (const id of ids) {
       const queue = queueData && (Object.hasOwn(queueData, id) ? queueData[id] : emptyQueue);
-      current += queue?.current ? 1 : 0;
-      waiting += queue?.waiting.length ?? 0;
       if (body.hidden) continue;
       let group = groups.get(id);
       if (!group) { group = createQueueGroup(id); groups.set(id, group); }
@@ -289,10 +315,9 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     }
     empty.hidden = ids.length !== 0;
     if (!ids.length) setText(empty, queueNotice || "暂无已登记会话");
-    const count = ids.length + " 个会话";
-    const status = queueNotice || (waiting || current ? "当前 " + current + " 项 · 等待 " + waiting + " 项" : "暂无调用");
-    setText(summary, waiting || current ? status : queueNotice || count + " · " + status);
-    queueView.toggle.title = count + " · " + status;
+    const {label, title} = queueSummary();
+    setText(summary, label);
+    queueView.toggle.title = title;
   }
 
   function createQueue() {
@@ -377,11 +402,10 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     registered = [...present];
     updateQueue();
   }
-  function show() {
-    if (visible) return;
-    visible = true;
+  function show(phone) {
+    visible = !phone;
     queueFeed.show();
-    for (const view of activities.values()) if (!view.body.hidden) view.history.show();
+    if (visible) for (const view of activities.values()) if (!view.body.hidden) view.history.show();
   }
   function hide() {
     visible = false;
@@ -396,5 +420,5 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, updateSession, setOverviewStatus, reconcile, show, hide, reset};
+  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset};
 }

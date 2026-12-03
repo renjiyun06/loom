@@ -1233,12 +1233,10 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
 async function verifyBusinessPage(page, origin, publishReply) {
   const nodes = '#businessCanvas .bc-node[data-node-id]';
   const zoom = () => page.$eval('#businessZoomValue', element => Number.parseFloat(element.textContent));
-  async function checkConversation(phone) {
+  async function checkConversation() {
     const toggle = '#businessCanvas [data-node-id="channel"] .bc-conversation-toggle';
     const panel = '#businessConversation';
-    const open = () => phone ? page.tap(toggle) : page.click(toggle);
-    if (phone) await page.tap('#businessCanvas [data-node-id="channel"] .bc-title');
-    else await open();
+    await page.click(toggle);
     await page.waitForSelector(panel + ' #messageList [data-id="fixture-63"]', {visible: true});
     assert.equal(new URL(page.url()).hash, '#business');
     assert.ok(await page.$(panel + ' [data-role="assistant"] pre'));
@@ -1247,9 +1245,9 @@ async function verifyBusinessPage(page, origin, publishReply) {
     assert.ok(viewport.width > 260 && viewport.height > 160, 'Conversation should have space to read: ' + JSON.stringify(viewport));
     const bounds = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
     assert.ok(Math.abs(viewport.width - bounds.width) < 2 && Math.abs(viewport.height - bounds.height) < 2,
-      'The transcript fills the expanded node on both desktop and phone');
+      'The transcript fills the expanded desktop node');
     assert.equal(await page.$(panel + ' :is(#chatActivityRail, #callQueue, #phoneActivityDrawer, #sessionToolbar, #composer)'), null);
-    if (!phone) publishReply();
+    publishReply();
     await page.waitForSelector(panel + ' [data-id="canvas-live"] h2', {visible: true});
     const checkType = async () => {
       const sizes = await page.$eval(panel, body => {
@@ -1265,50 +1263,30 @@ async function verifyBusinessPage(page, origin, publishReply) {
         Math.abs(sizes.heading - sizes.title) < .02 && sizes.time < sizes.reply, JSON.stringify(sizes));
     };
     await checkType();
-    if (!phone) {
-      await page.click('#businessZoomIn');
-      await checkType();
-      await page.click('#businessZoomOut');
-      assert.ok(await page.$(panel + ' [data-id="canvas-live"] .message-attachments a[download="讲义.pdf"]'));
-      await page.$eval(panel + ' #loadHistory', b => b.click());
-      await page.waitForSelector(panel + ' [data-id="fixture-0"]');
-      const voice = panel + ' [data-id="fixture-6"] .message-voice';
-      await page.click(voice + ' .voice-play');
-      await page.waitForFunction(sel => document.querySelector(sel).currentTime > 0, {}, voice + ' audio');
-      await page.click(voice + ' .voice-play');
-      await page.$eval(panel + ' #messageScroll', el => { el.scrollTop = 240; });
-      await page.waitForSelector(panel + ' #jumpButton', {visible: true});
-      await page.click('#navChat');
-      await page.waitForSelector('#shell > #chat #messageInput', {visible: true});
-      await page.waitForSelector('#chat #chatActivityToggle', {visible: true});
-      await page.waitForSelector('#chat #queueToggle', {visible: true});
-      assert.equal(await page.$eval('#messageInput', el => el.value), '聊天文字草稿');
-      await page.click('#navBusiness');
-      await page.waitForSelector(panel + ' #jumpButton', {visible: true});
-      assert.ok(await page.$eval(panel + ' #messageScroll', el => Math.abs(el.scrollTop - 240) < 2));
-      await page.click(panel + ' #jumpButton');
-      await page.waitForSelector(panel + ' #jumpButton', {hidden: true});
-      await page.focus(toggle);
-      await page.keyboard.press('Escape');
-    } else {
-      const before = await page.$eval(panel + ' #messageScroll', el => el.scrollTop);
-      const priorZoom = await zoom();
-      const scrollEnded = page.$eval(panel + ' #messageScroll', el =>
-        new Promise(resolve => el.addEventListener('scrollend', () => resolve(), {once: true})));
-      const touch = await page.createCDPSession();
-      const x = viewport.x + viewport.width / 2, y = viewport.y + viewport.height / 2;
-      try {
-        await touch.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
-        for (const dy of [15, 40, 70, 100]) {
-          await touch.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x, y: y + dy}]});
-        }
-        await touch.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
-        await page.waitForFunction(top => document.getElementById('messageScroll').scrollTop < top - 20, {}, before);
-        await scrollEnded;
-        assert.equal(await zoom(), priorZoom);
-      } finally { await touch.detach(); }
-      await open();
-    }
+    await page.click('#businessZoomIn');
+    await checkType();
+    await page.click('#businessZoomOut');
+    assert.ok(await page.$(panel + ' [data-id="canvas-live"] .message-attachments a[download="讲义.pdf"]'));
+    await page.$eval(panel + ' #loadHistory', b => b.click());
+    await page.waitForSelector(panel + ' [data-id="fixture-0"]');
+    const voice = panel + ' [data-id="fixture-6"] .message-voice';
+    await page.click(voice + ' .voice-play');
+    await page.waitForFunction(sel => document.querySelector(sel).currentTime > 0, {}, voice + ' audio');
+    await page.click(voice + ' .voice-play');
+    await page.$eval(panel + ' #messageScroll', el => { el.scrollTop = 240; });
+    await page.waitForSelector(panel + ' #jumpButton', {visible: true});
+    await page.click('#navChat');
+    await page.waitForSelector('#shell > #chat #messageInput', {visible: true});
+    await page.waitForSelector('#chat #chatActivityToggle', {visible: true});
+    await page.waitForSelector('#chat #queueToggle', {visible: true});
+    assert.equal(await page.$eval('#messageInput', el => el.value), '聊天文字草稿');
+    await page.click('#navBusiness');
+    await page.waitForSelector(panel + ' #jumpButton', {visible: true});
+    assert.ok(await page.$eval(panel + ' #messageScroll', el => Math.abs(el.scrollTop - 240) < 2));
+    await page.click(panel + ' #jumpButton');
+    await page.waitForSelector(panel + ' #jumpButton', {hidden: true});
+    await page.focus(toggle);
+    await page.keyboard.press('Escape');
     await page.waitForSelector(toggle + '[aria-expanded="false"]');
     assert.ok(await page.$('#shell > #chat #messageList'));
     await page.click('#businessReset');
@@ -1317,16 +1295,6 @@ async function verifyBusinessPage(page, origin, publishReply) {
     const {x, y, width, height} = element.getBoundingClientRect();
     return {id: element.dataset.nodeId, x, y, width, height};
   }));
-  const phoneLayout = () => page.$$eval(nodes, elements => {
-    const canvas = document.querySelector('#businessCanvas').getBoundingClientRect();
-    const contains = rect => rect.left >= canvas.left - 1 && rect.top >= canvas.top - 1 &&
-      rect.right <= canvas.right + 1 && rect.bottom <= canvas.bottom + 1;
-    return elements.map(element => {
-      const title = element.querySelector('.bc-title');
-      return {id: element.dataset.nodeId, inside: contains(element.getBoundingClientRect()),
-        titleSize: Number.parseFloat(getComputedStyle(title).fontSize) * title.getScreenCTM().a};
-    });
-  });
   function relativePosition(data, id, referenceId) {
     const node = data.find(item => item.id === id);
     const reference = data.find(item => item.id === referenceId);
@@ -1416,7 +1384,7 @@ async function verifyBusinessPage(page, origin, publishReply) {
   assert.equal(new URL(page.url()).hash, '#business');
   assert.equal(await page.$eval('#navBusiness', link => link.getAttribute('aria-current')), 'page');
   await page.waitForSelector('#chat', {hidden: true});
-  await checkConversation(false);
+  await checkConversation();
 
   assert.equal(await page.$eval('[data-node-id="channel:mail"] .bc-subtitle', el => el.textContent), '共 24 封');
   assert.equal(await page.$eval('[data-node-id="channel:mail"] .bc-side-metric.needs-attention', el => el.textContent), '2 封待办');
@@ -1509,101 +1477,69 @@ async function verifyBusinessPage(page, origin, publishReply) {
   assert.equal(await page.$('#phoneActivityDrawer a[href="#business"]'), null);
   await page.tap('#phoneActivityToggle');
   await page.tap('#phoneBusinessTab');
-  const drawerCanvas = '#phoneBusinessPanel #businessCanvas';
-  const drawerConversation = '#phoneBusinessPanel #businessConversation';
-  await page.waitForSelector(drawerCanvas + ' [data-node-id="channel"]', {visible: true});
+  async function checkPhoneOverview(host) {
+    const selector = host + ' #phoneBusinessCanvas';
+    await page.waitForSelector(selector + ' [data-node-id="project:chord"]', {visible: true});
+    await page.waitForFunction(selector => {
+      const svg = document.querySelector(selector);
+      const drawer = svg?.closest('#phoneActivityDrawer');
+      return svg?.viewBox.baseVal.height === svg.getBoundingClientRect().height &&
+        !drawer?.getAnimations().some(animation => animation.playState === 'running');
+    }, {}, selector);
+    const stage = await page.$eval(selector, svg => {
+      const bounds = svg.getBoundingClientRect();
+      const outside = [...svg.querySelectorAll('.bc-node')].filter(node => {
+        const rect = node.getBoundingClientRect();
+        return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
+          rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1;
+      });
+      return {outside: outside.map(n => n.dataset.nodeId), controls: svg.parentElement.querySelectorAll(
+        'button, a, [tabindex], [aria-expanded], foreignObject, .business-tools').length};
+    });
+    assert.deepEqual(stage, {outside: [], controls: 0});
+    const geometry = () => page.$eval(selector, svg => [svg.querySelector('.bc-world').getAttribute('transform'),
+      ...[...svg.querySelectorAll('.bc-node')].map(n => n.getAttribute('transform'))]);
+    const before = await geometry();
+    const {x, y} = await page.$eval(selector + ' [data-node-id="channel"]', el => {
+      const rect = el.getBoundingClientRect();
+      return {x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2)};
+    });
+    await page.touchscreen.tap(x, y);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 40, y + 30, {steps: 4});
+    await page.mouse.up();
+    await page.mouse.wheel({deltaY: -140});
+    // Exercise the SVG itself even when hit testing routes physical input around it.
+    await page.$eval(selector + ' [data-node-id="channel"]', el => {
+      el.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true}));
+      el.dispatchEvent(new WheelEvent('wheel', {deltaY: -140, bubbles: true}));
+    });
+    assert.deepEqual(await geometry(), before);
+  }
+  await checkPhoneOverview('#phoneBusinessPanel');
   assert.equal(new URL(page.url()).hash, '#chat');
-  const drawerZoom = await zoom();
-  await page.tap('#businessZoomIn');
-  assert.ok(await zoom() > drawerZoom);
-  await page.tap('#businessReset');
-  await page.tap(drawerCanvas + ' [data-node-id="channel"] .bc-title');
-  await page.waitForSelector(drawerConversation + ' [data-id="canvas-live"] h2', {visible: true});
-  assert.ok(await page.$('#chat > #messageScroll [data-id="canvas-live"] h2'));
-  assert.ok(await page.$(drawerConversation + ' [data-id="fixture-60"] audio'));
-  await page.$eval(drawerConversation + ' .load-history', button => button.click());
-  await page.waitForSelector(drawerConversation + ' [data-id="fixture-0"]');
-  assert.ok(await page.$('#chat > #messageScroll [data-id="fixture-0"]'));
-  await page.$eval(drawerConversation + ' .message-scroll', el => { el.scrollTop = 240; });
-  await page.waitForSelector(drawerConversation + ' .jump', {visible: true});
+  assert.ok(await page.$('#chat > #messageScroll [data-id="canvas-live"]'));
+  const sessionSummary = '#phoneBusinessCanvas [data-node-id="session:other"] .bc-subtitle';
+  for (const title of ['读取活动', '核对结果']) {
+    await page.evaluate(title => activityFeed.session({id: 'other', state: 'running', latestActivity: {title}, recent: []}), title);
+    await page.waitForFunction((selector, title) => document.querySelector(selector)?.textContent === title, {}, sessionSummary, title);
+  }
   await page.tap('#phoneActivityTab');
-  await page.waitForSelector(drawerCanvas, {hidden: true});
-  await page.tap('#phoneBusinessTab');
-  await page.waitForSelector(drawerConversation + ' [data-id="fixture-0"]');
-  assert.ok(await page.$eval(drawerConversation + ' .message-scroll', el => Math.abs(el.scrollTop - 240) < 2));
-  await page.tap(drawerCanvas + ' .bc-conversation-toggle');
-  await page.tap('#businessReset');
-  await page.tap('#businessRecordButton');
-  await page.waitForSelector('#phoneBusinessPanel #toggleRecording:enabled', {visible: true});
-  await page.tap('#phoneActivityTab');
-  await page.waitForSelector('#composer #toggleRecording:enabled', {visible: true});
-  await page.tap('#composer #cancelRecording');
+  await page.waitForSelector('#phoneBusinessPanel', {hidden: true});
   await page.tap('#phoneActivityToggle');
-  await page.waitForSelector('#phoneActivityToggle[aria-expanded="false"]');
   await page.evaluate(() => { location.hash = 'business'; });
-  await waitForCanvas();
-  await checkConversation(true);
-  assert.equal(new URL(page.url()).hash, '#business');
-  const activityToggle = '#businessCanvas [data-node-id="session:main"] .bc-detail-toggle';
-  const phoneInputs = await canvasInputRoutes(page);
-  await assertMainRows(page);
-  await page.tap(activityToggle);
-  const phoneActivity = await page.$eval(activityToggle, button => '#' + CSS.escape(button.getAttribute('aria-controls')));
-  assert.deepEqual(await snapshotActivity(page, phoneActivity), chatSnapshot, 'Touch opens the same activity content in the phone canvas');
-  await assertMainRows(page, {expanded: true});
-  assert.deepEqual(await canvasInputRoutes(page), phoneInputs);
-  await page.tap('#businessRecordButton');
-  await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
-  await assertMainRows(page, {recording: true, expanded: true});
-  assert.deepEqual(await canvasInputRoutes(page), phoneInputs);
-  await page.tap('#businessVoicePanel #cancelRecording');
-  await page.waitForSelector('#businessVoicePanel', {hidden: true});
-  await page.tap(activityToggle);
-  await page.waitForSelector(activityToggle + '[aria-expanded="false"]');
-  await page.tap('#businessRecordButton');
-  await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
-  await assertMainRows(page, {recording: true});
-  assert.deepEqual(await canvasInputRoutes(page), phoneInputs);
-  await page.tap('#businessVoicePanel #cancelRecording');
-  await page.waitForSelector('#businessVoicePanel', {hidden: true});
-  await assertMainRows(page);
-  assert.deepEqual(await canvasInputRoutes(page), phoneInputs);
-  assert.equal(new URL(page.url()).hash, '#business');
-  const initialPhoneZoom = await zoom();
-  assert.ok(initialPhoneZoom >= 85 && initialPhoneZoom <= 95,
-    `The phone should start with readable zoom, got ${initialPhoneZoom}%`);
-  const initialPhoneNodes = await phoneLayout();
-  for (const id of ['channel', 'session:main']) {
-    const node = initialPhoneNodes.find(item => item.id === id);
-    assert.ok(node?.inside && node.titleSize >= 13, `The phone should open with a readable ${id} node`);
-  }
-  assert.ok(initialPhoneNodes.some(node => !node.inside), 'The initial phone view should focus on the starting nodes');
-  await page.tap('#businessFit');
-  const fittedPhoneZoom = await zoom();
-  assert.ok(fittedPhoneZoom < initialPhoneZoom, 'Fit should zoom out from the initial phone view');
-  await checkNodeSpacing();
-  const fittedPhoneNodes = await phoneLayout();
-  assert.deepEqual(fittedPhoneNodes.filter(node => !node.inside).map(node => node.id), [],
-    'Fit should bring every node inside the phone canvas');
-
-  const {x, y} = await page.$eval('#businessCanvas', canvas => {
-    const bounds = canvas.getBoundingClientRect();
-    return {x: Math.round(bounds.left + bounds.width / 2), y: Math.round(bounds.top + bounds.height / 3)};
-  });
-  const cdp = await page.createCDPSession();
-  const touchPoints = spread => [{x: x - spread, y, id: 1}, {x: x + spread, y, id: 2}];
-  try {
-    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: touchPoints(28)});
-    for (const spread of [40, 54, 68]) {
-      await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: touchPoints(spread)});
-    }
-    await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
-  } finally {
-    await cdp.detach();
-  }
-  assert.ok(await zoom() > fittedPhoneZoom * 1.5, 'Spreading two fingers should zoom in on the phone canvas');
-  await page.tap('#businessReset');
-  assert.equal(await zoom(), initialPhoneZoom, 'Phone layout reset should return to the readable initial view');
+  await checkPhoneOverview('#businessPage');
+  assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id)), []);
+  // A live desktop disclosure stays on the desktop when crossing the phone breakpoint.
+  await page.setViewport({width: 1280, height: 760, hasTouch: false, isMobile: false});
+  const toggle = '#businessCanvas .bc-conversation-toggle';
+  await page.waitForSelector(toggle, {visible: true});
+  await page.click(toggle);
+  await page.waitForSelector('#businessConversation #messageScroll', {visible: true});
+  await page.setViewport({width: 390, height: 844, hasTouch: true, isMobile: true});
+  await checkPhoneOverview('#businessPage');
+  assert.ok(await page.$('#chat > #messageScroll'));
   await page.goBack();
   await page.waitForSelector('#chat', {visible: true});
   await page.waitForSelector('#businessPage', {hidden: true});
@@ -1881,7 +1817,7 @@ async function run() {
     firstState.resolve();
     await checkBusiness();
     assert.deepEqual(errors, []);
-    console.log('Business canvas session activity, grouped call queue, voice input, saved layouts and phone gestures passed.');
+    console.log('Business canvas session activity, grouped call queue, voice input, saved layouts and read-only phone overview passed.');
     return;
   }
   if (requestsOnly) {
@@ -2983,7 +2919,7 @@ async function run() {
     await assertTabs('phoneActivityTab');
     await shell.waitForSelector('#phoneActivityContent #chatActivityPanel', {visible: true});
     await shell.tap('#phoneBusinessTab');
-    await shell.waitForSelector(panel + ' #businessCanvas', {visible: true});
+    await shell.waitForSelector(panel + ' #phoneBusinessCanvas', {visible: true});
     await dragPhoneDrawer(false);
     await assertPhoneActivityCollapsed(shell);
     const readsAtClose = requestsFixture.reads.length;

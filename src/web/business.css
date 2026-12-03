@@ -21,6 +21,8 @@
   display: block; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab;
 }
 .business-canvas.is-panning, .business-canvas:has(.bc-node.is-dragging) { cursor: grabbing; }
+.phone-business-stage { display: none; }
+.phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }
 
 .bc-edge-line, .bc-arrow { fill: none; stroke: #a4a4a4; stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; }
 .bc-edge-line, .bc-shape, .bc-seam { vector-effect: non-scaling-stroke; }
@@ -229,8 +231,8 @@
 }
 .bc-queue-idle { margin-inline-start: auto; color: var(--muted); }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
-  .business-tools { right: max(.75rem, env(safe-area-inset-right)); }
-  .business-tools button { min-height: 2.75rem; width: 2.75rem; }
+  .desktop-business-stage { display: none; }
+  .phone-business-stage { display: block; }
 }
 @media (forced-colors: active) {
   .bc-node { --node-line: ButtonText; --node-surface: Canvas; --state-ink: CanvasText; }

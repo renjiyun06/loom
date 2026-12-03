@@ -322,7 +322,7 @@ function renderNode(group, node, voiceControl, detail) {
   content.setAttribute("transform", "translate(0 " + dy + ")");
 }
 
-export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePanel, details }) {
+export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePanel, details, readOnly = false }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -335,7 +335,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   world.append(edgesLayer, nodesLayer);
   svg.replaceChildren(defs, world);
   svg.classList.add("business-canvas");
-  const { positions, camera, fullView } = loadLayout();
+  const { positions, camera, fullView } = readOnly ? {positions: new Map(), fullView: true} : loadLayout();
   const nodeGroups = new Map(), edgeGroups = new Map();
   const detailSlots = new Map();
   let detailSpaceReserved = false;
@@ -721,7 +721,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     const l = Math.min(...xs), r = Math.max(...xs), t = Math.min(...ys), b = Math.max(...ys);
     const margin = Math.min(36, width * 0.055, height * 0.055);
     view = { x: (l+r)/2, y: (t+b)/2, scale: clamp(Math.min((width-2*margin)/Math.max(1,r-l),
-      (height-2*margin)/Math.max(1,b-t)), 0.1, 1.25) };
+      (height-2*margin)/Math.max(1,b-t)), readOnly ? 0 : 0.1, 1.25) };
     transform();
   }
   function fit() {
@@ -757,7 +757,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       }
       let group = nodeGroups.get(n.id);
       if (!group) {
-        group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group", tabindex: 0 });
+        group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group" });
+        if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
         if (details && ((n.kind === "session" && n.sessionId) || n.id === "call-queue" || n.id === "channel")) {
           const kind = n.id === "channel" ? "conversation" : n.kind === "session" ? "activity" : "queue";
@@ -804,7 +805,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     if (signature !== previousSignature) {
       previousSignature = signature;
       drawEdges();
-      if (viewMode !== "manual" && geometry !== previousGeometry) fitView();
+      if (readOnly || (viewMode !== "manual" && geometry !== previousGeometry)) fitView();
       previousGeometry = geometry;
     }
     resize();
@@ -970,20 +971,22 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   }
   const events = new AbortController();
   const listener = { signal: events.signal };
-  svg.addEventListener("click", e => {
-    const button = e.target.closest?.(".bc-voice-button, .bc-detail-toggle");
-    if (button && e.detail && (buttonPress?.cancelled || (button.id === "businessRecordButton" && e.detail > 1))) {
-      e.stopPropagation();
-      e.preventDefault();
-    }
-  }, {...listener, capture: true});
-  svg.addEventListener("pointerdown", press, listener);
-  svg.addEventListener("pointermove", track, listener);
-  svg.addEventListener("pointerup", finish, listener);
-  svg.addEventListener("pointercancel", finish, listener);
-  svg.addEventListener("lostpointercapture", finish, listener);
-  svg.addEventListener("keydown", key, listener);
-  svg.addEventListener("wheel", wheel, { ...listener, passive: false });
+  if (!readOnly) {
+    svg.addEventListener("click", e => {
+      const button = e.target.closest?.(".bc-voice-button, .bc-detail-toggle");
+      if (button && e.detail && (buttonPress?.cancelled || (button.id === "businessRecordButton" && e.detail > 1))) {
+        e.stopPropagation();
+        e.preventDefault();
+      }
+    }, {...listener, capture: true});
+    svg.addEventListener("pointerdown", press, listener);
+    svg.addEventListener("pointermove", track, listener);
+    svg.addEventListener("pointerup", finish, listener);
+    svg.addEventListener("pointercancel", finish, listener);
+    svg.addEventListener("lostpointercapture", finish, listener);
+    svg.addEventListener("keydown", key, listener);
+    svg.addEventListener("wheel", wheel, { ...listener, passive: false });
+  }
   reducedMotion.addEventListener("change", e => {
     if (e.matches && flight?.line) holdFlight();
   }, listener);

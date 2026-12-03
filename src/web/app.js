@@ -68,8 +68,6 @@ let authenticated = false;
 let workspacePage = "chat";
 let conversationHost;
 let drawerBusinessOpen = false;
-let drawerConversation;
-let drawerReadingTop;
 let readingSurface = "chat";
 const readingPositions = new Map();
 let busy = false;
@@ -121,23 +119,19 @@ const activityClient = {
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
 const sessionRequests = $("requestHistoryToggle") && window.LoomSessionRequestsGraph?.phase && window.LoomSessionRequests?.create(activityClient);
 let businessPage, businessLoad;
-const businessStage = document.querySelector("#businessPage .business-stage");
-function businessInDrawer() {
-  return authenticated && workspacePage === "chat" && phoneNavigation.matches && drawerBusinessOpen;
+const phoneBusinessStage = $("phoneBusinessStage");
+function interactiveBusinessPage() {
+  return workspacePage === "business" && !phoneNavigation.matches;
+}
+function shouldPauseRecording(source) {
+  return workspacePage !== "chat" && !interactiveBusinessPage() &&
+    (workspacePage === "business" || source === "business");
 }
 function syncCanvasSurface() {
-  const inDrawer = businessInDrawer();
+  const inDrawer = workspacePage === "chat" && phoneNavigation.matches && drawerBusinessOpen;
   const visible = authenticated && (workspacePage === "business" || inDrawer);
-  const host = inDrawer ? $("phoneBusinessPanel") : $("businessPage");
-  if (visible && businessStage && businessStage.parentElement !== host) {
-    if (host.moveBefore) host.moveBefore(businessStage, null);
-    else host.append(businessStage);
-  }
-  if (inDrawer && conversationHost) drawerConversation ??= createDrawerConversation(conversationHost);
-  else if (drawerConversation) {
-    drawerConversation.dispose();
-    drawerConversation = undefined;
-  }
+  const host = workspacePage === "business" && phoneNavigation.matches ? $("businessPage") : $("phoneBusinessPanel");
+  if (phoneBusinessStage && phoneBusinessStage.parentElement !== host) host.append(phoneBusinessStage);
   syncBusinessPage(visible && !document.hidden);
   syncVoiceSurface();
 }
@@ -147,7 +141,7 @@ function syncBusinessPage(visible) {
     return;
   }
   if (businessPage) {
-    businessPage.show();
+    businessPage.show(phoneNavigation.matches);
     return;
   }
   if (businessLoad) return;
@@ -161,9 +155,10 @@ function syncBusinessPage(visible) {
     }});
     syncCanvasSurface();
   }).catch(() => {
-    const notice = $("businessNotice");
-    notice.textContent = "画布未能加载，请刷新页面重试。";
-    notice.hidden = false;
+    for (const notice of [$("businessNotice"), $("phoneBusinessNotice")].filter(Boolean)) {
+      notice.textContent = "画布未能加载，请刷新页面重试。";
+      notice.hidden = false;
+    }
   }).finally(() => { businessLoad = undefined; });
 }
 const phoneActivityDrawer = $("phoneActivityDrawer");
@@ -299,7 +294,7 @@ function syncWorkspacePage() {
   const page = business ? "business" : activity ? "activity" : requests ? "session-requests" : "chat";
   const chat = page === "chat";
   const changed = workspacePage !== page;
-  const nextReader = !authenticated ? null : chat ? "chat" : business && conversationHost ? "business" : null;
+  const nextReader = !authenticated ? null : chat ? "chat" : business && !phoneNavigation.matches && conversationHost ? "business" : null;
   const readerChanged = nextReader !== readingSurface;
   if (readerChanged && readingSurface) {
     readingPositions.set(readingSurface, following ? null : rememberChatPosition());
@@ -324,8 +319,8 @@ function syncWorkspacePage() {
   if ($("businessPage")) $("businessPage").hidden = !business;
   if (changed) {
     setBusinessVoiceNotice("");
-    if (recording?.source === "business" && !business && !chat && recording.phase === "recording") toggleRecording();
   }
+  if (recording?.phase === "recording" && shouldPauseRecording(recording.source)) toggleRecording();
   const showRail = readingSurface === "chat" && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
   if (chatRail) chatRail.hidden = !showRail;
   const showPhoneActivity = readingSurface === "chat" && phoneNavigation.matches &&
@@ -756,7 +751,6 @@ function leaveChat(message = "") {
   conversationHost = undefined;
   syncWorkspacePage();
   readingPositions.clear();
-  drawerReadingTop = undefined;
   sessionActivity?.reset();
   sessionRequests?.reset();
   businessPage?.reset();
@@ -853,15 +847,15 @@ async function refreshState() {
     if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
     if (state.olderSuspendedMessages?.length) renderMessagePage(state.olderSuspendedMessages);
     if (state.olderLatestReplyMessages?.length) renderMessagePage(state.olderLatestReplyMessages);
-    for (const nodes of [messageNodes, drawerConversation?.nodes].filter(Boolean)) {
-      if (previousActiveId && previousActiveId !== activeMessageId) {
-        const previous = nodes.get(`${previousActiveId}-user`);
-        if (previous?.row.classList.contains("processing")) updateMessageState(previous, false, false);
+    if (previousActiveId && previousActiveId !== activeMessageId) {
+      const previous = messageNodes.get(`${previousActiveId}-user`);
+      if (previous?.row.classList.contains("processing")) {
+        updateMessageState(previous, false, false);
       }
-      if (previousSuspendedId && previousSuspendedId !== suspendedMessageId) {
-        const previous = nodes.get(`${previousSuspendedId}-user`);
-        if (previous?.row.classList.contains("waiting-to-resume")) updateMessageState(previous, false, false);
-      }
+    }
+    if (previousSuspendedId && previousSuspendedId !== suspendedMessageId) {
+      const previous = messageNodes.get(`${previousSuspendedId}-user`);
+      if (previous?.row.classList.contains("waiting-to-resume")) updateMessageState(previous, false, false);
     }
     observeReplyCompletion(state.latestReplyId);
     latestSequence = state.messages.at(-1)?.sequence;
@@ -943,17 +937,12 @@ async function refreshOlderUnansweredMessages(previousId, state, missing, reques
   if (following) scrollToLatest();
 }
 
-function paintHistoryButton(button) {
-  button.hidden = historyBefore == null;
-  const loading = Boolean(historyRequest);
-  button.disabled = loading;
-  const label = loading ? "正在加载…" : historyFailed ? "重试加载更早的消息" : "加载更早的消息";
-  window.LoomLoading.setText(button, label, loading);
-}
-
 function updateHistoryButton() {
-  paintHistoryButton(historyButton);
-  if (drawerConversation) paintHistoryButton(drawerConversation.history);
+  historyButton.hidden = historyBefore == null;
+  const loading = Boolean(historyRequest);
+  historyButton.disabled = loading;
+  const label = loading ? "正在加载…" : historyFailed ? "重试加载更早的消息" : "加载更早的消息";
+  window.LoomLoading.setText(historyButton, label, loading);
 }
 
 async function loadOlderMessages() {
@@ -1463,17 +1452,10 @@ function newMessage() {
 }
 
 async function actOnMessage(node, action) {
-  const rowId = node.row.dataset.id;
-  const primary = messageNodes.get(rowId);
-  if (!authenticated || !primary || node[action].hidden || primary[action].disabled) return;
+  if (!authenticated || node[action].hidden || node[action].disabled) return;
   const generation = session;
-  const messageId = rowId.slice(0, -"-user".length);
-  function lockActions(locked) {
-    for (const row of [primary, drawerConversation?.nodes.get(rowId)]) {
-      if (row) row.promote.disabled = row.cancel.disabled = locked;
-    }
-  }
-  lockActions(true);
+  const messageId = node.row.dataset.id.slice(0, -"-user".length);
+  node.promote.disabled = node.cancel.disabled = true;
   node.error.hidden = true;
   try {
     await api(`messages/${action}`, {
@@ -1502,15 +1484,12 @@ async function actOnMessage(node, action) {
     if (generation === session) {
       stopPolling();
       await refreshState();
-      if (generation === session) lockActions(false);
+      if (generation === session) node.promote.disabled = node.cancel.disabled = false;
     }
   }
 }
 
 function updateMessage(node, data) {
-  node.data = data;
-  const primary = messageNodes.get(data.id);
-  if (primary && primary !== node) node.promote.disabled = node.cancel.disabled = primary.cancel.disabled;
   const user = data.role === "user";
   node.row.dataset.role = data.role;
   if (node.at !== data.at) {
@@ -1547,7 +1526,7 @@ function updateMessage(node, data) {
     node.attachmentSignature = attachmentSignature;
   }
   const audio = data.audio;
-  if (publicSession && primary === node && (audio?.url || attachments.some((file) => file.url))) {
+  if (publicSession && (audio?.url || attachments.some((file) => file.url))) {
     mediaNodes.add(node);
     node.refreshMediaAt = Date.now() + mediaRefreshInterval;
   } else {
@@ -1598,11 +1577,11 @@ function updateMessageState(node, processing, queued, priority, waiting = false)
   if (node.promote.hidden && node.cancel.hidden) node.error.hidden = true;
 }
 
-function removeMessage(row, nodes) {
-  const node = nodes.get(row.dataset.id);
+function removeMessage(row) {
+  const node = messageNodes.get(row.dataset.id);
   node.voicePlayer?.dispose();
   mediaNodes.delete(node);
-  nodes.delete(row.dataset.id);
+  messageNodes.delete(row.dataset.id);
   const next = row.nextElementSibling;
   releaseDiagrams(row);
   row.remove();
@@ -1611,93 +1590,26 @@ function removeMessage(row, nodes) {
 
 function renderMessagePage(messages) {
   if (!messages.length) return;
-  renderMessageRows(messages, messageNodes, messageList);
-  $("emptyChat").hidden = true;
-  drawerConversation?.render(messages);
-}
-
-function renderMessageRows(messages, nodes, list) {
   const first = messages[0];
-  let current = nodes.get(first.id)?.row ?? null;
-  if (!current && first.sequence <= Number(list.lastElementChild?.dataset.sequence)) {
-    current = Array.from(list.children).find((row) => Number(row.dataset.sequence) >= first.sequence) ?? null;
+  let current = messageNodes.get(first.id)?.row ?? null;
+  if (!current && first.sequence <= Number(messageList.lastElementChild?.dataset.sequence)) {
+    current = Array.from(messageList.children).find((row) => Number(row.dataset.sequence) >= first.sequence) ?? null;
   }
   for (const message of messages) {
-    while (current && Number(current.dataset.sequence) < message.sequence) current = removeMessage(current, nodes);
-    let node = nodes.get(message.id);
+    while (current && Number(current.dataset.sequence) < message.sequence) current = removeMessage(current);
+    let node = messageNodes.get(message.id);
     if (!node) {
       node = newMessage();
       node.row.dataset.id = message.id;
       node.row.dataset.sequence = message.sequence;
-      nodes.set(message.id, node);
+      messageNodes.set(message.id, node);
     }
     updateMessage(node, message);
     if (current === node.row) current = current.nextElementSibling;
-    else list.insertBefore(node.row, current);
+    else messageList.insertBefore(node.row, current);
   }
-  while (current && Number(current.dataset.sequence) <= messages.at(-1).sequence) current = removeMessage(current, nodes);
-}
-
-// On the phone both readers are visible. Share their message pages and history requests
-// while keeping each reader's scroll position, media controls and focus independent.
-function createDrawerConversation(host) {
-  const nodes = new Map();
-  const scroll = element("div", "message-scroll");
-  scroll.tabIndex = -1;
-  scroll.setAttribute("aria-label", "网页对话记录");
-  const body = element("div", "history");
-  const history = element("button", "quiet load-history");
-  history.type = "button";
-  history.addEventListener("click", loadOlderMessages);
-  paintHistoryButton(history);
-  const empty = element("div", "empty-chat");
-  empty.append(element("h2", "", "暂无对话"));
-  const list = element("ol", "message-list");
-  list.setAttribute("aria-label", "消息");
-  const jump = element("button", "quiet jump", "回到最新消息 ↓");
-  jump.type = "button";
-  jump.hidden = true;
-  body.append(history, empty, list);
-  scroll.append(body);
-  host.append(scroll, jump);
-  let atEnd = true;
-  function latest() {
-    scroll.scrollTop = scroll.scrollHeight;
-    jump.hidden = atEnd = true;
-    drawerReadingTop = undefined;
-  }
-  jump.addEventListener("click", () => { latest(); scroll.focus({preventScroll: true}); });
-  scroll.addEventListener("scroll", () => {
-    if (!scroll.clientHeight) return;
-    atEnd = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 64;
-    jump.hidden = atEnd;
-    drawerReadingTop = atEnd ? undefined : scroll.scrollTop;
-    if (!atEnd && !historyFailed && scroll.scrollTop < 96) loadOlderMessages();
-  }, {passive: true});
-  function render(messages) {
-    const first = list.firstElementChild;
-    const prepending = !atEnd && first && messages[0].sequence < Number(first.dataset.sequence);
-    const oldHeight = prepending && list.offsetHeight;
-    renderMessageRows(messages, nodes, list);
-    empty.hidden = true;
-    if (atEnd) latest();
-    else if (prepending) scroll.scrollTop += list.offsetHeight - oldHeight;
-  }
-  const savedTop = drawerReadingTop;
-  if (messageList.childElementCount) render(Array.from(messageList.children, row => messageNodes.get(row.dataset.id).data));
-  if (savedTop !== undefined) {
-    atEnd = jump.hidden = false;
-    scroll.scrollTop = drawerReadingTop = savedTop;
-  }
-  const observer = new ResizeObserver(() => { if (atEnd) latest(); });
-  observer.observe(scroll);
-  return {nodes, history, render, dispose() {
-    observer.disconnect();
-    for (const node of nodes.values()) node.voicePlayer?.dispose();
-    releaseDiagrams(list);
-    scroll.remove();
-    jump.remove();
-  }};
+  while (current && Number(current.dataset.sequence) <= messages.at(-1).sequence) current = removeMessage(current);
+  $("emptyChat").hidden = true;
 }
 
 async function refreshHistoryMedia(request) {
@@ -1713,8 +1625,6 @@ async function refreshHistoryMedia(request) {
       for (const message of page.messages) {
         const existing = messageNodes.get(message.id);
         if (existing) updateMessage(existing, message);
-        const drawerRow = drawerConversation?.nodes.get(message.id);
-        if (drawerRow) updateMessage(drawerRow, message);
       }
     } catch {
       node.refreshMediaAt = now + 30_000;
@@ -1739,24 +1649,19 @@ function setSendingIcon(button, pending) {
   else spinner.remove();
 }
 
-function voiceOnCanvas(source = recording?.source) {
-  return workspacePage === "business" || (source === "business" && businessInDrawer());
-}
-
-function currentRecordButton(source) {
-  return voiceOnCanvas(source) ? $("businessRecordButton") : recordButton;
+function currentRecordButton() {
+  return interactiveBusinessPage() ? $("businessRecordButton") : recordButton;
 }
 
 function syncVoiceSurface() {
   const panel = $("businessVoicePanel");
   if (!panel) return;
-  const onCanvas = authenticated && voiceOnCanvas();
+  const onCanvas = authenticated && interactiveBusinessPage();
   panel.dataset.phase = recording?.phase ?? "";
   if (onCanvas && recordingStrip.parentElement !== panel) panel.prepend(recordingStrip);
   if (!onCanvas && recordingStrip.parentElement !== recordButton.parentElement) recordButton.before(recordingStrip);
-  const canvasVisible = onCanvas || businessInDrawer();
-  panel.hidden = !canvasVisible || (!(onCanvas && recording) && $("businessVoiceNotice").hidden);
-  if (canvasVisible) businessPage?.positionVoicePanel();
+  panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
+  if (onCanvas) businessPage?.positionVoicePanel();
 }
 
 function setBusinessVoiceNotice(message, duration = 0) {
@@ -1769,8 +1674,8 @@ function setBusinessVoiceNotice(message, duration = 0) {
   if (duration) voiceNoticeTimer = window.setTimeout(() => setBusinessVoiceNotice(""), duration);
 }
 
-function showVoiceError(message = "", source) {
-  if (voiceOnCanvas(source)) setBusinessVoiceNotice(message);
+function showVoiceError(message = "") {
+  if (interactiveBusinessPage()) setBusinessVoiceNotice(message);
   else showError("composerError", message);
 }
 
@@ -1859,7 +1764,7 @@ function clearRecording() {
   } catch {}
   releaseRecordingDevices(draft);
   updateComposer();
-  if (restoreFocus) currentRecordButton(draft.source)?.focus({ preventScroll: true });
+  if (restoreFocus) currentRecordButton()?.focus({ preventScroll: true });
 }
 
 function drawWaveform(levels) {
@@ -1901,7 +1806,7 @@ function finishRecording(draft, chunks, type) {
   const file = new File(chunks, `录音.${extension}`, { type });
   if (!file.size || file.size >= uploadLimit) {
     clearRecording();
-    showVoiceError(file.size ? "语音文件须小于 128 MB。" : "录音为空，请重试。", draft.source);
+    showVoiceError(file.size ? "语音文件须小于 128 MB。" : "录音为空，请重试。");
     return;
   }
   draft.file = file;
@@ -1918,12 +1823,12 @@ async function startRecording(source) {
   if (!canRecord) {
     showVoiceError(window.isSecureContext
       ? "这个浏览器不支持直接录音，可以选择已有的语音文件。"
-      : "浏览器录音需要安全的 HTTPS 连接，也可以选择已有的语音文件。", source);
+      : "浏览器录音需要安全的 HTTPS 连接，也可以选择已有的语音文件。");
     $("audioInput").dataset.source = source;
     $("audioInput").click();
     return;
   }
-  const restoreFocus = document.activeElement === currentRecordButton(source);
+  const restoreFocus = document.activeElement === currentRecordButton();
   const draft = { phase: "starting", restoreFocus, source };
   recording = draft;
   drawWaveform([]);
@@ -1955,7 +1860,7 @@ async function startRecording(source) {
     recorder.addEventListener("error", () => {
       if (recording !== draft) return;
       clearRecording();
-      showVoiceError("录音中断，请重试。", source);
+      showVoiceError("录音中断，请重试。");
     });
     recorder.addEventListener("stop", () => {
       const type = chunks[0]?.type || recorder.mimeType || mimeType || "audio/webm";
@@ -1965,7 +1870,7 @@ async function startRecording(source) {
     draft.phase = "recording";
     startMeter(draft);
     updateComposer();
-    if (source === "business" && !["business", "chat"].includes(workspacePage)) toggleRecording();
+    if (shouldPauseRecording(source)) toggleRecording();
     if (restoreFocus && (document.activeElement === document.body || document.activeElement === currentRecordButton())) {
       toggleRecordingButton.focus({ preventScroll: true });
     }
@@ -1973,7 +1878,7 @@ async function startRecording(source) {
     if (recording !== draft) return;
     clearRecording();
     const permission = error.name === "NotAllowedError" || error.name === "SecurityError";
-    showVoiceError(permission ? "请在浏览器中允许访问麦克风，然后重试。" : "无法启动录音，请检查麦克风后重试。", source);
+    showVoiceError(permission ? "请在浏览器中允许访问麦克风，然后重试。" : "无法启动录音，请检查麦克风后重试。");
   }
 }
 
@@ -2042,9 +1947,8 @@ async function submitMessage(audio) {
       renderDraftFiles();
     }
     if (audio) {
-      const onCanvas = voiceOnCanvas();
       if (recording?.file === audio) clearRecording();
-      if (onCanvas) setBusinessVoiceNotice("录音已发送到主会话", 2500);
+      if (interactiveBusinessPage()) setBusinessVoiceNotice("录音已发送到主会话", 2500);
     } else {
       resizeComposer();
     }
@@ -2116,10 +2020,10 @@ $("audioInput").addEventListener("change", (event) => {
   event.target.value = "";
   if (!file || recording || !authenticated) return;
   if (!file.size || file.size >= uploadLimit) {
-    showVoiceError(file.size ? "语音文件须小于 128 MB。" : "语音文件为空。", source);
+    showVoiceError(file.size ? "语音文件须小于 128 MB。" : "语音文件为空。");
     return;
   }
-  recording = { phase: "draft", file, source, restoreFocus: document.activeElement === currentRecordButton(source) };
+  recording = { phase: "draft", file, source, restoreFocus: document.activeElement === currentRecordButton() };
   drawWaveform([]);
   showVoiceError();
   updateComposer();

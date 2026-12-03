@@ -150,7 +150,12 @@
                     <div class="phone-activity-track"></div>
                   </div>
                 </div>
-                <div class="phone-business-panel" id="phoneBusinessPanel" hidden></div>
+                <div class="phone-business-panel" id="phoneBusinessPanel" hidden>
+                  <div class="business-stage phone-business-stage" id="phoneBusinessStage">
+                    <p class="business-notice" id="phoneBusinessNotice" role="status" hidden></p>
+                    <svg class="business-canvas" id="phoneBusinessCanvas" role="group" aria-label="业务组件关系图"></svg>
+                  </div>
+                </div>
               </div>
             </div>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">
@@ -216,7 +221,7 @@
         </div>
       </main>
       <main class="business-page" id="businessPage" aria-label="业务组件" hidden>
-        <div class="business-stage">
+        <div class="business-stage desktop-business-stage">
           <p class="business-notice" id="businessNotice" role="status" hidden></p>
           <svg class="business-canvas" id="businessCanvas" role="group" tabindex="0" aria-label="业务组件关系画布"></svg>
           <div class="business-voice-panel" id="businessVoicePanel" role="group" aria-label="主会话录音" hidden>

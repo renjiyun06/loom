@@ -931,6 +931,8 @@ async function verifyCanvasVoice(page) {
   const panel = '#businessVoicePanel';
   const toggle = panel + ' #toggleRecording';
   const confirm = panel + ' #confirmRecording';
+  const outline = '#businessCanvas [data-node-id="session:main"] .bc-shape';
+  const bounds = () => page.$eval(outline, shape => shape.getBoundingClientRect().toJSON());
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="session:"] button', buttons =>
     buttons.map(button => button.closest('[data-node-id]').dataset.nodeId)), ['session:main']);
 
@@ -967,17 +969,38 @@ async function verifyCanvasVoice(page) {
   await page.mouse.up();
   assert.ok(await page.$eval(panel, el => el.hidden), 'Dragging across the microphone must not start recording');
 
+  const closed = await bounds();
   await page.focus(mic);
   await page.keyboard.press('Enter');
   await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible: true});
+  const open = await bounds();
+  const row = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
+  assert.ok(Math.abs(closed.x - open.x) < 1 && Math.abs(closed.y - open.y) < 1 &&
+    open.height >= closed.height + row.height - 1, 'The speech bubble expands below its original header');
+  assert.ok(Math.abs(open.x - row.x) < 1 && Math.abs(open.right - row.right) < 1 && row.bottom < open.bottom,
+    'The recording controls share the bubble outline and leave its tail visible');
+  const outgoing = await page.$eval('[data-edge-id="main-conversation"] .bc-edge-line', path =>
+    path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).y);
+  assert.ok(Math.abs(outgoing - row.bottom) < 1, 'The conversation link follows the expanded bubble');
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
+  for (let i = 0; i < 3; i++) await page.click('#businessZoomOut');
+  await page.waitForSelector(panel + '[data-docked] #toggleRecording:enabled', {visible: true});
+  assert.ok(await page.$eval(toggle, el => {
+    const rect = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }), 'The paused recorder stays reachable at overview zoom');
+  await page.click('#businessReset');
+  await page.waitForSelector(panel + ':not([data-docked]) #toggleRecording:enabled', {visible: true});
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'recording');
   await page.click(panel + ' #cancelRecording');
   await page.waitForSelector(panel, {hidden: true});
+  const collapsed = await bounds();
+  assert.ok(Math.abs(collapsed.width - closed.width) < 1 && Math.abs(collapsed.height - closed.height) < 1,
+    'Cancelling restores the resting node size');
   assert.deepEqual(await page.evaluate(() => [canvasVoiceProbe.uploads.length,
     ...canvasVoiceProbe.recorder.stream.getTracks().map(track => track.readyState)]), [0, 'ended']);
 

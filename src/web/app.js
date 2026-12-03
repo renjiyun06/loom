@@ -1613,6 +1613,7 @@ function syncVoiceSurface() {
   const panel = $("businessVoicePanel");
   if (!panel) return;
   const onCanvas = authenticated && workspacePage === "business";
+  panel.dataset.phase = recording?.phase ?? "";
   if (onCanvas && recordingStrip.parentElement !== panel) panel.prepend(recordingStrip);
   if (!onCanvas && recordingStrip.parentElement !== recordButton.parentElement) recordButton.before(recordingStrip);
   panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);

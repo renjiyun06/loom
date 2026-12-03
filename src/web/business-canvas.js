@@ -255,7 +255,8 @@ function renderNode(group, node, voiceControl) {
   if (node.state) group.dataset.state = node.state;
   else delete group.dataset.state;
   group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric].filter(Boolean).join("，"));
-  const [shape, seams, bodyTop = 0, bodyBottom = node.height] = outline(node);
+  const [shape, seams, bodyTop = 0, shapeBottom = node.height] = outline(node);
+  const bodyBottom = shapeBottom - (voiceControl ? node.height - node.data.height : 0);
   const drawing = group.firstElementChild;
   drawing.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
@@ -315,7 +316,7 @@ function renderNode(group, node, voiceControl) {
   content.setAttribute("transform", "translate(0 " + dy + ")");
 }
 
-export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout }) {
+export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePanel }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -345,6 +346,57 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout
   let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
+  // Extend the actual speech bubble so that the canvas routes links to its new perimeter.
+  // Keep the HTML controls in screen pixels for readable waveforms and touch targets.
+  function sizeVoiceNode(node, w, h) {
+    if (node.width === w && node.height === h) return;
+    node.width = w;
+    node.height = h;
+    const group = nodeGroups.get(node.id);
+    group.querySelector(".bc-shape").setAttribute("d", outline(node)[0]);
+    voiceControl.setAttribute("x", w - VOICE_BUTTON_SIZE - 6);
+    if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
+  }
+
+  function positionVoicePanel() {
+    if (!voicePanel || !voiceControl) return;
+    const node = nodes.get("session:main");
+    const strip = voicePanel.querySelector(".recording");
+    voiceControl.firstElementChild.setAttribute("aria-expanded", String(!voicePanel.hidden && !!strip && !strip.hidden));
+    if (voicePanel.hidden || !width || !height) {
+      if (node) sizeVoiceNode(node, node.data.width, node.data.height);
+      return;
+    }
+    const scale = view.scale, margin = 6;
+    const available = Math.max(1, width - 2 * margin);
+    const rowWidth = Math.max(174, (node?.data.width ?? 0) * scale);
+    voicePanel.style.width = rowWidth + "px";
+    const x = node ? width / 2 + (node.x - view.x) * scale : 0;
+    const headerY = node ? height / 2 + (node.y - view.y) * scale : 0;
+    const headerHeight = node ? outline(node.data)[3] : 0;
+    const y = headerY + headerHeight * scale;
+    voicePanel.removeAttribute("data-docked");
+    const rowHeight = voicePanel.offsetHeight;
+    const inline = node && scale >= .5 && x >= 1 && x + rowWidth < width &&
+      headerY >= 0 && headerY + node.data.height * scale + rowHeight < height;
+    voicePanel.toggleAttribute("data-docked", !inline);
+    if (node) {
+      sizeVoiceNode(node, inline ? rowWidth / scale : node.data.width,
+        node.data.height + (inline ? rowHeight / scale : 0));
+    }
+    if (inline) {
+      voicePanel.style.left = x + "px";
+      voicePanel.style.top = y + "px";
+    } else {
+      // Zooming out or panning away must leave the active recorder within reach.
+      voicePanel.style.width = Math.min(available, 210) + "px";
+      voicePanel.style.left = Math.min(margin, width / 2) + "px";
+      const tools = svg.parentElement.querySelector(".business-tools");
+      const bottom = tools ? tools.offsetTop : height;
+      voicePanel.style.top = Math.max(margin, bottom - voicePanel.offsetHeight - margin) + "px";
+    }
+  }
+
   function save() {
     try {
       localStorage.setItem(LAYOUT_KEY, JSON.stringify({ nodes: [...positions].map(([id, p]) =>
@@ -358,7 +410,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout
       lastZoom = view.scale;
       onZoomChange?.(view.scale);
     }
-    onLayout?.();
+    positionVoicePanel();
   }
   function applyPosition(n) {
     nodeGroups.get(n.id).setAttribute("transform", "translate(" + n.x + " " + n.y + ")");
@@ -498,7 +550,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout
     n.y = clamp(y, -MAX_COORD, MAX_COORD);
     positions.set(n.id, [n.x, n.y]);
     applyPosition(n);
-    if (voiceControl && n.id === "session:main") onLayout?.();
+    if (voiceControl && n.id === "session:main") positionVoicePanel();
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
   }
   function fitView() {
@@ -550,6 +602,11 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout
       const n = { ...data, x, y, data };
       next.set(n.id, n);
       const voice = n.id === "session:main" && voiceControl;
+      const previous = voice && nodes.get(n.id);
+      if (previous && previous.data.width === data.width && previous.data.height === data.height) {
+        n.width = previous.width;
+        n.height = previous.height;
+      }
       let group = nodeGroups.get(n.id);
       if (!group) {
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group", tabindex: 0 });
@@ -576,7 +633,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout
       if (!next.has(id)) { group.remove(); nodeGroups.delete(id); }
     }
     nodes = next;
-    const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.width,n.height]));
+    const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.data.width,n.data.height]));
     const signature = JSON.stringify([geometry, edges.map(e =>
       [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,!!e.active])]);
     if (signature !== previousSignature) {
@@ -586,7 +643,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout
       previousGeometry = geometry;
     }
     resize();
-    onLayout?.();
+    positionVoicePanel();
   }
 
   function localPoint(event) {
@@ -775,5 +832,5 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, destroy, playHandoff, clearPlayback: () => finishFlight(false) };
+  return { update, fit, zoomBy, reset, resize, destroy, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
 }

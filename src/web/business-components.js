@@ -3,7 +3,7 @@ export const stateNames = new Map(Object.entries({
   paused: "已暂停", interrupted: "已中断", failed: "失败", unknown: "状态未知",
 }));
 
-export const SESSION_ACTIVITY_TOP = 94;
+export const SESSION_ACTIVITY_TOP = 73;
 
 function sessionsByName(sessions, topology) {
   const byName = new Map();
@@ -142,7 +142,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     session.sessionInfo = {
       model: row.modelLabel || row.model || "—",
       effort: effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "—",
-      fast: fast === true ? "开" : fast === false ? "关" : "—",
+      fast: fast === true,
       context: Number.isFinite(contextPercent) && contextPercent >= 0 && contextPercent <= 100 ? Math.round(contextPercent) + "%" : "—",
     };
 

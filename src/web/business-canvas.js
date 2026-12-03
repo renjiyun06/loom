@@ -261,18 +261,18 @@ function centerVertically(item, middle) {
 
 function drawSessionInfo(drawing, node) {
   const {model, effort, fast, context} = node.sessionInfo;
-  const inset = 14, right = node.data.width - inset;
-  const info = element("g", {class: "bc-session-info"});
+  const inset = 14, gap = 7;
+  const info = element("text", {class: "bc-session-info", x: inset, y: SESSION_HEADER_HEIGHT + 16});
+  const name = element("tspan", {}, model);
+  info.append(name);
   drawing.append(info);
-  for (const [y, leftText, rightText] of [
-    [SESSION_HEADER_HEIGHT + 16, model, "思考 " + effort],
-    [SESSION_HEADER_HEIGHT + 37, "Fast " + fast, "上下文 " + context],
-  ]) {
-    const left = element("text", {x: inset, y}, leftText);
-    const end = element("text", {x: right, y, "text-anchor": "end"}, rightText);
-    info.append(left, end);
-    fitText(left, right - inset - end.getComputedTextLength() - 10);
+  let modelWidth = node.data.width - 2 * inset;
+  for (const field of fast ? [effort, "Fast", context] : [effort, context]) {
+    const value = element("tspan", {dx: gap}, field);
+    info.append(value);
+    modelWidth -= gap + value.getComputedTextLength();
   }
+  fitText(name, modelWidth);
 }
 
 function renderNode(group, node, voiceControl, detail) {
@@ -281,7 +281,7 @@ function renderNode(group, node, voiceControl, detail) {
   if (node.state) group.dataset.state = node.state;
   else delete group.dataset.state;
   const info = node.sessionInfo;
-  const config = info && ["模型 " + info.model, "思考强度 " + info.effort, "Fast " + info.fast, "上下文 " + info.context].join("，");
+  const config = info && ["模型 " + info.model, "思考强度 " + info.effort, info.fast && "Fast", "上下文 " + info.context].filter(Boolean).join("，");
   group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric, config].filter(Boolean).join("，"));
   const [shape, seams, bodyTop = 0, shapeBottom = node.height] = outline(node);
   const bodyBottom = shapeBottom - (node.height - node.data.height);

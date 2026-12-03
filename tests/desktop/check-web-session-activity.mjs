@@ -919,23 +919,29 @@ async function verifyBusinessSessionStatus(page) {
     .some(animation => animation.effect?.getTiming().iterations === Infinity) === expected;
   await state('idle');
   assert.match(await page.$eval(selector + ' .bc-detail-toggle', el => el.textContent), /空闲/);
-  const fields = selector + ' .bc-session-info text';
+  const fields = selector + ' .bc-session-info tspan';
   const readFields = () => page.$$eval(fields, nodes => nodes.map(el => el.textContent));
-  assert.deepEqual(await readFields(), ['—', '思考 —', 'Fast —', '上下文 —']);
+  assert.deepEqual(await readFields(), ['—', '—', '—']);
   await page.evaluate(() => activityFeed.session({id:'other', state:'idle', model:'fixture-model',
     modelLabel:'示例模型', effort:'ultra', fast:false, contextPercent:0}));
   await page.waitForFunction(sel => document.querySelector(sel)?.textContent === '示例模型', {}, fields);
-  assert.deepEqual(await readFields(), ['示例模型', '思考 Ultra', 'Fast 关', '上下文 0%']);
+  assert.deepEqual(await readFields(), ['示例模型', 'Ultra', '0%']);
   assert.doesNotMatch(await page.$eval('#businessCanvas [data-node-id="session:main"]', el => el.getAttribute('aria-label')), /示例模型/);
   await page.evaluate(() => activityFeed.session({id:'other', state:'idle', model:'a-very-long-model-identifier-that-cannot-fit',
     effort:'medium', fast:true, contextPercent:74}));
-  await page.waitForFunction(sel => document.querySelector(sel)?.textContent.includes('上下文 74%'), {}, selector);
-  assert.deepEqual((await readFields()).slice(1), ['思考 Medium', 'Fast 开', '上下文 74%']);
+  await page.waitForFunction(sel => document.querySelector(sel)?.textContent === '74%', {}, fields + ':last-child');
+  assert.deepEqual((await readFields()).slice(1), ['Medium', 'Fast', '74%']);
   assert.match(await page.$eval(selector, el => el.getAttribute('aria-label')), /a-very-long-model-identifier-that-cannot-fit/);
   assert.ok(await page.$$eval(fields, nodes => {
-    const [model, effort, fast, context] = nodes.map(node => node.getBoundingClientRect());
-    return model.right < effort.left && fast.right < context.left && model.bottom < fast.top;
+    const rects = nodes.map(node => node.getBoundingClientRect());
+    const card = nodes[0].closest('.bc-node').querySelector('.bc-shape').getBoundingClientRect();
+    return rects[0].left > card.left && rects.at(-1).right < card.right && rects.every((rect, index) =>
+      !index || (rects[index-1].right < rect.left && Math.abs(rects[0].top - rect.top) < 1));
   }));
+  await page.evaluate(() => activityFeed.session({id:'other', state:'idle', model:'a-very-long-model-identifier-that-cannot-fit',
+    effort:'medium', fast:false, contextPercent:74}));
+  await page.waitForFunction(sel => document.querySelectorAll(sel).length === 3, {}, fields);
+  assert.deepEqual((await readFields()).slice(1), ['Medium', '74%']);
   await page.evaluate(() => activityFeed.session({id:'other', state:'running', recent:[]}));
   await state('running');
   assert.equal(await page.$('#businessCanvas [data-kind="session"] .bc-title ~ circle'), null,
@@ -1702,8 +1708,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.evaluate(title => activityFeed.session({id: 'other', state: 'running', model:'phone-model', effort:'high',
       fast:false, contextPercent:28, latestActivity: {title}, recent: []}), title);
     await page.waitForFunction((selector, title) => document.querySelector(selector)?.textContent === title, {}, sessionSummary, title);
-    assert.deepEqual(await page.$$eval('#phoneBusinessCanvas [data-node-id="session:other"] .bc-session-info text',
-      nodes => nodes.map(node => node.textContent)), ['phone-model', '思考 High', 'Fast 关', '上下文 28%']);
+    assert.deepEqual(await page.$$eval('#phoneBusinessCanvas [data-node-id="session:other"] .bc-session-info tspan',
+      nodes => nodes.map(node => node.textContent)), ['phone-model', 'High', '28%']);
   }
   await page.tap('#phoneActivityTab');
   await page.waitForSelector('#phoneBusinessPanel', {hidden: true});

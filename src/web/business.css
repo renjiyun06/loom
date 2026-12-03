@@ -173,6 +173,27 @@
 }
 .bc-voice-button:is(:hover, :focus-visible, [aria-expanded="true"]) svg { background: var(--active); border-color: var(--focus-line); }
 .bc-voice-button:focus-visible { outline-offset: -2px; }
+.bc-detail-toggle {
+  display: flex; align-items: center; gap: 5px; width: 100%; height: 100%; min-height: 0;
+  padding: 0 4px; border: 0; border-radius: 4px; background: transparent;
+  color: var(--muted); font-size: 14px; text-align: start; touch-action: manipulation;
+}
+.bc-detail-toggle:hover, .bc-detail-toggle:focus-visible { background: var(--active); color: var(--ink); }
+.bc-detail-toggle .chat-activity-current { flex: 1; min-width: 0; }
+.bc-detail-toggle .chat-summary-row { gap: 4px; padding: 0; }
+.bc-node:has(.bc-voice-button) .bc-activity-toggle .chat-summary-row { grid-template-columns: auto minmax(0, 1fr); }
+.bc-node:has(.bc-voice-button) .bc-activity-toggle .chat-summary-meta {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.bc-detail-toggle .activity-card-chevron { margin-inline-end: 2px; }
+.bc-detail-toggle[aria-expanded="true"] .activity-card-chevron { transform: rotate(225deg); }
+.bc-summary-slot .bc-queue-toggle { min-height: 0; padding: 0 4px; }
+.bc-panel-slot { overflow: hidden; }
+.bc-detail-body {
+  box-sizing: border-box; width: 100%; height: 100%; min-height: 0; max-height: none;
+  background: var(--surface); cursor: auto; user-select: text; touch-action: pan-y;
+}
+.bc-detail-body.queue-panel { overflow: auto; border-top: 1px solid var(--line); }
 .phone-business-link { display: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .phone-activity-drawer:not([data-panel-open]) > .phone-activity-toggle { margin-inline-end: 4.4rem; }

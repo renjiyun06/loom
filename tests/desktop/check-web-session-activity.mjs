@@ -913,10 +913,10 @@ async function verifyBusinessSessionStatus(page) {
   const hasPulse = (node, expected) => node.getAnimations({subtree:true})
     .some(animation => animation.effect?.getTiming().iterations === Infinity) === expected;
   await state('idle');
-  assert.equal(await page.$eval(selector + ' .bc-subtitle', el => el.textContent.trim()), '空闲');
+  assert.match(await page.$eval(selector + ' .bc-detail-toggle', el => el.textContent), /空闲/);
   await page.evaluate(() => activityFeed.session({id:'other', state:'running', recent:[]}));
   await state('running');
-  assert.match(await page.$eval(selector + ' .bc-subtitle', el => el.textContent.trim()), /运行中|工作中|办理中/);
+  assert.match(await page.$eval(selector + ' .bc-detail-toggle', el => el.textContent), /运行中|工作中|办理中/);
   assert.ok(await page.$eval(selector, hasPulse, true), 'A running session should have visible activity');
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'reduce'}]);
   assert.ok(await page.$eval(selector, hasPulse, false), 'The reduced-motion preference should suppress the pulse');
@@ -935,7 +935,7 @@ async function verifyCanvasVoice(page) {
   const bounds = () => page.$eval(outline, shape => shape.getBoundingClientRect().toJSON());
   const inputPaths = () => page.$$eval('[data-edge-id^="channel"][data-edge-id$="-main"] .bc-edge-line',
     paths => paths.map(path => path.getAttribute('d')));
-  assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="session:"] button', buttons =>
+  assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="session:"] .bc-voice-button', buttons =>
     buttons.map(button => button.closest('[data-node-id]').dataset.nodeId)), ['session:main']);
 
   // Exercise Chromium's real recorder on its synthetic microphone; reject one upload locally.
@@ -1044,6 +1044,92 @@ async function verifyCanvasVoice(page) {
   assert.equal(new URL(page.url()).hash, '#business');
 }
 
+async function snapshotActivity(page, selector) {
+  await page.waitForSelector(selector + ' .chat-turn[data-turn-id="canvas-task"] [data-phase="commentary"] strong', {visible: true});
+  return page.$eval(selector, body => ({
+    messages: [...body.querySelectorAll('.chat-turn-message[data-seq]')].map(el =>
+      [el.dataset.side, el.dataset.phase, el.textContent, el.querySelector('strong')?.textContent]),
+    tool: body.querySelector('.chat-turn-live .chat-summary-title')?.textContent,
+  }));
+}
+
+async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) {
+  const control = (kind, id) => '#businessCanvas [data-node-id="' + kind + ':' + id + '"] .bc-detail-toggle';
+  const main = control('session', 'main'), other = control('session', 'other');
+  const mainQueue = control('queue', 'main'), cedarQueue = control('queue', 'cedar');
+  async function open(selector, keyboard = false) {
+    if (keyboard) {
+      await page.focus(selector);
+      await page.keyboard.press('Enter');
+    } else await page.click(selector);
+    await page.waitForSelector(selector + '[aria-expanded="true"]');
+    const panel = await page.$eval(selector, el => '#' + CSS.escape(el.getAttribute('aria-controls')));
+    await page.waitForSelector(panel, {visible: true});
+    return panel;
+  }
+  async function close(selector) {
+    await page.focus(selector);
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(selector + '[aria-expanded="false"]');
+  }
+  const owners = prefix => page.$$eval('[data-node-id^="' + prefix + ':"]', (nodes, prefix) =>
+    nodes.map(el => el.dataset.nodeId.slice(prefix.length + 1)).sort(), prefix);
+  const sessions = await owners('session');
+  assert.deepEqual(await owners('queue'), sessions, 'Each registered session owns exactly one queue component');
+  for (const kind of ['session', 'queue']) {
+    const expanded = await Promise.all(sessions.map(id => page.$eval(control(kind, id), el => el.getAttribute('aria-expanded'))));
+    assert.ok(expanded.every(value => value === 'false'), 'All ' + kind + ' details start collapsed');
+  }
+  const updateSummary = (seq, title) => page.evaluate((seq, title) => {
+    activityFeed.session({id: 'main', state: 'running', latestActivity: {
+      seq, revision: seq, kind: 'tool', title, status: 'running'}, recent: []});
+  }, seq, title);
+  await updateSummary(24, '核对输入');
+  await page.waitForFunction(s => document.querySelector(s)?.textContent.includes('核对输入'), {}, main);
+  await updateSummary(25, '检查会话资料');
+  await page.waitForFunction(s => {
+    const summary = document.querySelector(s);
+    return summary?.textContent.includes('检查会话资料') && summary.getAnimations({subtree: true})
+      .some(animation => animation.effect.getTiming().iterations === 1);
+  }, {}, main);
+  assert.deepEqual(historyReads, [], 'Collapsed nodes take their summaries from the shared overview without fetching history');
+  const mainPanel = await open(main);
+  assert.deepEqual(await snapshotActivity(page, mainPanel), expectedActivity, 'The canvas uses the same grouped messages, Markdown and live footer as Chat');
+  assert.equal(await page.$(mainPanel + ' .queue-list'), null);
+  await page.click('#businessRecordButton');
+  await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
+  assert.ok(await page.$eval(mainPanel, panel => panel.getBoundingClientRect().top >=
+    document.querySelector('#businessVoicePanel').getBoundingClientRect().bottom - 1),
+    'Recording and activity should occupy separate rows in the main node');
+  await page.click('#businessVoicePanel #cancelRecording');
+  assert.equal(await page.$eval(main, el => el.getAttribute('aria-expanded')), 'true');
+  const transcript = mainPanel + ' .activity-transcript';
+  const scroll = await page.$eval(transcript, el => {
+    el.scrollTop = 12;
+    return {top: el.scrollTop, range: el.scrollHeight - el.clientHeight};
+  });
+  assert.ok(scroll.range > 80 && scroll.top > 0, 'Long activity is scrollable inside the node');
+  await page.waitForFunction(() => activityFeed.clients.size === 1);
+  await page.evaluate(() => activityFeed.send({seq: 26, revision: 26, turnId: 'canvas-task', turnStatus: 'running',
+    kind: 'tool', title: '正在核对最新记录', status: 'running'}));
+  await page.waitForFunction(s => document.querySelector(s)?.textContent === '正在核对最新记录',
+    {}, mainPanel + ' .chat-turn-live .chat-summary-title');
+  assert.ok(Math.abs(await page.$eval(transcript, el => el.scrollTop) - scroll.top) <= 2, 'A live update preserves the reader’s position');
+  await close(main);
+  await page.waitForFunction(() => activityFeed.clients.size === 0);
+  const otherPanel = await open(other, true);
+  await page.waitForSelector(otherPanel + ' .chat-turn[data-turn-id="other-turn"] strong', {visible: true});
+  assert.equal(await page.$eval(otherPanel + ' strong', el => el.textContent), '独立会话');
+  await close(other);
+  for (const [selector, expected] of [[mainQueue, ['回复语音消息', '拟定邮件回复']], [cedarQueue, ['核对样稿编号']]]) {
+    const panel = await open(selector);
+    await page.waitForSelector(panel + ' .queue-row-title', {visible: true});
+    assert.deepEqual(await page.$$eval(panel + ' .queue-row-title', rows => rows.map(el => el.textContent)), expected);
+    assert.equal(await page.$(panel + ' .activity-transcript'), null);
+    await close(selector);
+  }
+}
+
 async function verifyBusinessPage(page, origin) {
   const nodes = '#businessCanvas .bc-node[data-node-id]';
   const zoom = () => page.$eval('#businessZoomValue', element => Number.parseFloat(element.textContent));
@@ -1107,6 +1193,7 @@ async function verifyBusinessPage(page, origin) {
       const rendered = new Set([...document.querySelectorAll(selector)].map(node => node.dataset.nodeId));
       return ids.every(id => rendered.has(id));
     }, {}, nodes, ['delegation', 'project', 'snapshot:chord', 'material:chord', 'session:main', 'session:cedar', 'session:other',
+      'queue:main', 'queue:cedar', 'queue:other',
       'channel:mail', 'channel:weixin', 'project:chord', 'program:voice', 'program:joke']);
     assert.equal(await page.$eval('[data-node-id="program:joke"] .bc-title', el => el.textContent), 'LoomJoke 讲个笑话');
     await checkNodeSpacing();
@@ -1115,6 +1202,8 @@ async function verifyBusinessPage(page, origin) {
   await page.setViewport({width: 1280, height: 760});
   await page.goto(origin + '#chat');
   await page.waitForSelector('#navBusiness', {visible: true});
+  if (await page.$eval('#chatActivityToggle', el => el.getAttribute('aria-expanded') !== 'true')) await page.click('#chatActivityToggle');
+  const chatSnapshot = await snapshotActivity(page, '#chatActivityPanel');
   await page.$eval('#messageInput', input => {
     input.value = '聊天文字草稿';
     input.dispatchEvent(new Event('input', {bubbles: true}));
@@ -1123,6 +1212,12 @@ async function verifyBusinessPage(page, origin) {
     fileInput.files = transfer.files;
     fileInput.dispatchEvent(new Event('change', {bubbles: true}));
   });
+  const historyReads = [];
+  const watchHistory = request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/chat-activity') historyReads.push(url.searchParams.get('session') ?? 'main');
+  };
+  page.on('request', watchHistory);
   await page.click('#navBusiness');
   await waitForCanvas();
   assert.equal(new URL(page.url()).hash, '#business');
@@ -1137,13 +1232,15 @@ async function verifyBusinessPage(page, origin) {
   assert.match(await page.$eval('[data-node-id="material:chord"]', el => el.textContent), /几何课程/);
   assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-subtitle', el => el.textContent), '1 份资料');
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
-  assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
-    ['businessFit', 'businessRecordButton', 'businessReset', 'businessZoomIn', 'businessZoomOut']);
+  assert.deepEqual(await page.$$eval('#businessPage .business-tools button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
+    ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut']);
   assert.ok(await page.$eval('#businessReset', button => button.closest('.business-tools')?.contains(document.getElementById('businessFit'))));
-  assert.doesNotMatch(await page.$$eval(nodes + '[data-node-id^="session:"]', ns => ns.map(n => n.textContent).join('\n')),
+  assert.doesNotMatch(await page.$$eval(nodes + '[data-node-id^="session:"] .bc-title', ns => ns.map(n => n.textContent).join('\n')),
     /主会话|命名会话/);
   await verifyCanvasVoice(page);
   await verifyBusinessSessionStatus(page);
+  await verifyCanvasSessionDetails(page, chatSnapshot, historyReads);
+  page.off('request', watchHistory);
 
   await page.click('#businessFit');
   const before = await positions();
@@ -1218,6 +1315,12 @@ async function verifyBusinessPage(page, origin) {
   await page.tap('#phoneNavBusiness');
   await waitForCanvas();
   assert.equal(new URL(page.url()).hash, '#business');
+  const activityToggle = '#businessCanvas [data-node-id="session:main"] .bc-detail-toggle';
+  await page.tap(activityToggle);
+  const phoneActivity = await page.$eval(activityToggle, button => '#' + CSS.escape(button.getAttribute('aria-controls')));
+  assert.deepEqual(await snapshotActivity(page, phoneActivity), chatSnapshot, 'Touch opens the same activity content in the phone canvas');
+  await page.tap(activityToggle);
+  await page.waitForSelector(activityToggle + '[aria-expanded="false"]');
   await page.tap('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
   await page.tap('#businessVoicePanel #cancelRecording');
@@ -1428,13 +1531,15 @@ async function run() {
       sessionListReads.push(request.frame()?.url());
       return request.respond({contentType: 'application/json', body: JSON.stringify({sessions: ['main', 'cedar', 'other']})});
     }
-    if (pathname === '/api/session-call-queues') return request.respond({contentType: 'application/json', body: JSON.stringify({main: queue})});
+    if (pathname === '/api/session-call-queues') return request.respond({contentType: 'application/json', body: JSON.stringify({
+      main: queue, cedar: {current: {id: 'cedar-call', title: '核对样稿编号', source: '会话交办'}, waiting: []}, other: blankQueue,
+    })});
     if (pathname === '/api/call-queue') {
       queueReads++;
       return request.respond(queue ? {contentType: 'application/json', body: JSON.stringify(queue)} : {status: 503});
     }
     if (pathname === '/api/chat-activity' || pathname === '/api/activity' || pathname === '/api/activity/detail') {
-      if (pathname === '/api/chat-activity' && searchParams.has('session')) {
+      if (pathname === '/api/chat-activity' && searchParams.has('session') && searchParams.get('session') !== 'main') {
         if (!signedIn) return request.respond({status: 401});
         const session = searchParams.get('session');
         scopedActivityReads.push({session, incremental: searchParams.has('after')});
@@ -1509,11 +1614,20 @@ async function run() {
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
   const origin = 'https://loom.fixture.test/';
+  async function checkBusiness() {
+    const turn = {turnId: 'canvas-task', turnStatus: 'running'};
+    const commentary = range(2, 24).map(seq => item(seq, {...turn, kind: 'message', phase: 'commentary', text: '**画布核对** 第 ' + seq + ' 步'}));
+    turnPage = {items: [item(1, {...turn, kind: 'request', text: '核对业务数据'}), ...commentary,
+      item(25, {...turn, title: '检查会话资料', status: 'running'})], turns: [{id: turn.turnId, status: 'running'}],
+      context: [], nextBefore: null, cursor: '25-25'};
+    queue = {current: a, waiting: [b]};
+    await verifyBusinessPage(shell, origin);
+  }
   if (businessOnly) {
     firstState.resolve();
-    await verifyBusinessPage(shell, origin);
+    await checkBusiness();
     assert.deepEqual(errors, []);
-    console.log('Business canvas navigation, main session voice input, saved layouts and phone gestures passed.');
+    console.log('Business canvas session activity, per-session queues, voice input, saved layouts and phone gestures passed.');
     return;
   }
   if (requestsOnly) {
@@ -2994,7 +3108,7 @@ async function run() {
   assert.deepEqual(signedOutRequestReads, [], 'Signed-out desktop and phone clients must not poll delegation data');
   assert.ok(queueReads >= 6);
   signedIn = true;
-  await verifyBusinessPage(shell, origin);
+  await checkBusiness();
   assert.deepEqual(errors, []);
   console.log('Session activity, chat activity rail, main call queue, composer controls, chat reading position, business canvas and phone layouts passed.');
 }

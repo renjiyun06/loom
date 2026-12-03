@@ -1359,27 +1359,20 @@ globalThis.LoomSessionActivity = (() => {
     }};
   }
 
-  function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body, phone}) {
+  function createRollingSummary() {
+    const current = element("span", "chat-activity-current");
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-    const rail = body.parentElement;
-    const afterPanel = body.nextElementSibling;
-    let presented, presentedSeq, current;
-    let phoneMode = false, desktopExpanded = !body.hidden;
-    let chatVisible = false, phonePanelOpen = false, activityOpened = false, phoneView = "activity";
-
-    function onSummary(latestItem, fallback, roll, loading) {
-      const seq = latestItem?.seq;
-      const value = latestItem || fallback;
-      if (presented !== value) {
-        const target = phoneMode ? phone.label : label;
-        if (!current) {
-          current = element("span", "chat-activity-current");
-          target.replaceChildren(current);
-        }
+    let presented, presentedSeq;
+    return {
+      element: current,
+      update(latestItem, fallback, roll, loading) {
+        const value = latestItem || fallback;
+        if (presented === value) return;
+        const seq = latestItem?.seq;
         const line = current.querySelector(":scope > .chat-summary-row");
         if (!latestItem) setLoadingText(current, fallback, loading);
         else if (!line) current.replaceChildren(chatSummaryLine(latestItem));
-        else if (body.hidden && roll && seq !== presentedSeq && !reducedMotion.matches) {
+        else if (roll && seq !== presentedSeq && !reducedMotion.matches) {
           // Only the type and title roll. The status stays mounted across activities.
           line.querySelector(".chat-activity-outgoing")?.remove();
           const [icon, title] = line.children;
@@ -1397,7 +1390,21 @@ globalThis.LoomSessionActivity = (() => {
         } else chatSummaryLine(latestItem, line);
         presented = value;
         presentedSeq = seq;
-      }
+      },
+    };
+  }
+
+  function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body, phone}) {
+    const rail = body.parentElement;
+    const afterPanel = body.nextElementSibling;
+    const summary = createRollingSummary();
+    let phoneMode = false, desktopExpanded = !body.hidden;
+    let chatVisible = false, phonePanelOpen = false, activityOpened = false, phoneView = "activity";
+
+    function onSummary(latestItem, fallback, roll, loading) {
+      const target = phoneMode ? phone.label : label;
+      if (summary.element.parentElement !== target) target.replaceChildren(summary.element);
+      summary.update(latestItem, fallback, body.hidden && roll, loading);
       const expanded = phoneMode ? desktopExpanded : !body.hidden;
       toggle.setAttribute("aria-expanded", String(expanded));
       if (!expanded) toggle.removeAttribute("aria-label");
@@ -1477,7 +1484,7 @@ globalThis.LoomSessionActivity = (() => {
       // pending requests and the stream cursor all belong to this one instance.
       const destination = enabled ? phone.label : label;
       (enabled ? label : phone.label).replaceChildren();
-      if (current) destination.replaceChildren(current);
+      destination.replaceChildren(summary.element);
       if (enabled) (phone.content.querySelector(".phone-activity-track") || phone.content).append(body);
       else rail.insertBefore(body, afterPanel);
       drawer.collapse();
@@ -1512,5 +1519,5 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  return {create, createChat, createEventFeed};
+  return {create, createChat, createEventFeed, createRollingSummary, createTranscript};
 })();

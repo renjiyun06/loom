@@ -109,6 +109,8 @@ const activityClient = {
   api,
   renderReply: (target, value) => renderAnswer(target, value, false),
   openOverview: signal => fetchApi("overview/events", {signal, headers: {Accept: "text/event-stream"}}),
+  openSummaries: (signal, cursor) => fetchApi("chat-activity/events", {signal,
+    headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
 };
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
@@ -143,8 +145,7 @@ const phoneRequests = $("phoneRequestPanel") && window.LoomSessionRequests?.crea
 });
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
   api, onUnauthorized: activityClient.onUnauthorized,
-  openSummaries: (signal, cursor) => fetchApi("chat-activity/events", {signal,
-    headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
+  openSummaries: activityClient.openSummaries,
   renderReply: activityClient.renderReply,
   toggle: $("chatActivityToggle"),
   label: $("chatActivitySummary"),

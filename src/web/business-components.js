@@ -1,4 +1,4 @@
-const stateNames = new Map(Object.entries({
+export const stateNames = new Map(Object.entries({
   running: "运行中", queued: "排队中", idle: "空闲", unbound: "未绑定",
   paused: "已暂停", interrupted: "已中断", failed: "失败", unknown: "状态未知",
 }));
@@ -111,6 +111,17 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       isLeft ? left : right, y, sessionWidth, sessionHeight,
       requestDetail(own) || "可以发起委托、办理其他会话的请求，并接收应答。");
     session.state = working ? "running" : state;
+    session.sessionId = name;
+
+    // Place queues below the delegation lanes, inside the existing graph bounds.
+    // The left session can expand its recorder into the gap before its queue.
+    const queueX = isLeft ? center + 12 : session.x + sessionWidth + 60;
+    const queueHeight = 68;
+    const queueY = y + sessionHeight + 14;
+    const queue = node("queue:" + name, "component", "调用队列 · " + name, "查看调用顺序",
+      queueX, queueY, sessionWidth, queueHeight, name + " 会话的调用队列，按实际执行顺序显示当前和等待中的调用。");
+    queue.sessionId = name;
+    edge("queue-dispatch:" + name, queue, session, "", "left", isLeft ? "bottom" : "right", .5, isLeft ? .78 : .5);
 
     const sent = own.filter(row => row.from === name);
     const received = own.filter(row => row.to === name);

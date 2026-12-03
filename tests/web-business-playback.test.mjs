@@ -79,3 +79,27 @@ test('only registered projects and their own materials and snapshots appear on t
     assert.deepEqual(parents, [owner], target + ' must belong to its registered project');
   }
 });
+
+test('each registered session owns one queue with a separate node and dispatch connection', () => {
+  const ids = ['main', 'cedar', 'team:voice'];
+  const {nodes, edges} = businessComponents({
+    sessions: ['team:voice', {id: 'cedar', state: 'idle'}],
+    topology: {sessions: ['main', 'cedar']},
+    sources: {inventory: {programs: [], schedules: [], projects: []}},
+  });
+  const queues = nodes.filter(n => n.id.startsWith('queue:'));
+  assert.deepEqual(queues.map(n => n.sessionId), ids);
+  for (const queue of queues) {
+    const id = queue.sessionId;
+    const session = nodes.find(n => n.id === 'session:' + id);
+    assert.equal(session.sessionId, id);
+    assert.equal(queue.id, 'queue:' + id);
+    assert.equal(queue.kind, 'component');
+    assert.ok(queue.title.includes(id) && queue.title.includes('调用队列'));
+    assert.deepEqual(edges.filter(e => e.source === queue.id).map(e => e.target), [session.id]);
+    assert.ok(nodes.every(other => other === queue || queue.x + queue.width <= other.x ||
+      other.x + other.width <= queue.x || queue.y + queue.height <= other.y ||
+      other.y + other.height <= queue.y), 'Queue overlaps another component: ' + id);
+  }
+  assert.equal(businessComponents().nodes.some(n => n.id.startsWith('queue:')), false);
+});

@@ -282,17 +282,19 @@ function syncWorkspacePage() {
   }
   const chatPane = $("chat");
   const embedded = nextReader === "business";
-  const parent = embedded ? conversationHost : $("shell");
-  if (chatPane.parentElement !== parent) {
-    const before = embedded ? null : $("activityPage");
+  const parent = embedded ? conversationHost : chatPane;
+  if (messageScroll.parentElement !== parent) {
+    const before = embedded ? null : chatPane.querySelector(".chat-bottom");
     // A state-preserving move keeps a playing voice message alive in supporting browsers.
-    if (parent.moveBefore) parent.moveBefore(chatPane, before);
-    else parent.insertBefore(chatPane, before);
+    if (parent.moveBefore) parent.moveBefore(messageScroll, before);
+    else parent.insertBefore(messageScroll, before);
+    if (embedded) parent.append($("jumpButton"));
+    else composer.parentElement.prepend($("jumpButton"));
     setText($("emptyChat").querySelector("h2"), embedded ? "暂无对话" : "开始聊天");
   }
   workspacePage = page;
   readingSurface = nextReader;
-  chatPane.hidden = !readingSurface;
+  chatPane.hidden = readingSurface !== "chat";
   $("activityPage").hidden = !activity;
   if ($("sessionRequestsPage")) $("sessionRequestsPage").hidden = !requests;
   if ($("businessPage")) $("businessPage").hidden = !business;
@@ -300,9 +302,9 @@ function syncWorkspacePage() {
     setBusinessVoiceNotice("");
     if (recording?.source === "business" && !business && !chat && recording.phase === "recording") toggleRecording();
   }
-  const showRail = readingSurface && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
+  const showRail = readingSurface === "chat" && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
   if (chatRail) chatRail.hidden = !showRail;
-  const showPhoneActivity = readingSurface && phoneNavigation.matches &&
+  const showPhoneActivity = readingSurface === "chat" && phoneNavigation.matches &&
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);

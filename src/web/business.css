@@ -196,20 +196,15 @@
   justify-content: flex-end; padding-inline-end: 12px;
 }
 .bc-conversation-toggle:is(:hover, :focus-visible) { background: transparent; }
-.bc-conversation-body { border-block-start: 1px solid var(--line); }
-.bc-conversation-body .chat {
-  height: 100%; overflow: hidden; --inner-width: 100%;
+.bc-conversation-body {
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  border-block-start: 1px solid var(--line); --inner-width: 100%;
 }
-.bc-conversation-body .chat:has(> .chat-activity-rail:not([hidden])) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 33%);
+.bc-conversation-body > :is(.message-scroll, .jump) { grid-area: 1 / 1; }
+.bc-conversation-body > .jump {
+  position: static; place-self: end center; margin-block-end: .4rem; transform: none;
 }
-.bc-conversation-body .composer { display: contents; }
-.bc-conversation-body :is(.draft-files, #messageInput, .tool-buttons, #sendButton, .phone-business-link, .empty-chat p) {
-  display: none;
-}
-.bc-conversation-body .composer-wrap { padding: .2rem .5rem; }
-.bc-conversation-body .composer-actions { justify-content: flex-end; }
-.bc-conversation-body .phone-activity-drawer > .phone-activity-toggle { margin-inline-end: 0; }
+.bc-conversation-body .empty-chat p { display: none; }
 .bc-queue-summary {
   min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }

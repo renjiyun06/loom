@@ -1245,10 +1245,10 @@ async function verifyBusinessPage(page, origin, publishReply) {
     assert.ok(await page.$(panel + ' [data-id="fixture-60"] .message-voice audio'));
     const viewport = await page.$eval(panel + ' #messageScroll', el => el.getBoundingClientRect().toJSON());
     assert.ok(viewport.width > 260 && viewport.height > 160, 'Conversation should have space to read: ' + JSON.stringify(viewport));
-    for (const selector of ['#messageInput', '#attachButton', '#sendButton']) {
-      assert.equal(await page.$eval(panel + ' ' + selector, el => el.checkVisibility()), false);
-    }
-    await page.waitForSelector(panel + (phone ? ' #phoneActivityToggle' : ' #chatActivityToggle'), {visible: true});
+    const bounds = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
+    assert.ok(Math.abs(viewport.width - bounds.width) < 2 && Math.abs(viewport.height - bounds.height) < 2,
+      'The transcript fills the expanded node on both desktop and phone');
+    assert.equal(await page.$(panel + ' :is(#chatActivityRail, #callQueue, #phoneActivityDrawer, #sessionToolbar, #composer)'), null);
     if (!phone) {
       publishReply();
       await page.waitForSelector(panel + ' [data-id="canvas-live"] strong', {visible: true});
@@ -1263,6 +1263,8 @@ async function verifyBusinessPage(page, origin, publishReply) {
       await page.waitForSelector(panel + ' #jumpButton', {visible: true});
       await page.click('#navChat');
       await page.waitForSelector('#shell > #chat #messageInput', {visible: true});
+      await page.waitForSelector('#chat #chatActivityToggle', {visible: true});
+      await page.waitForSelector('#chat #queueToggle', {visible: true});
       assert.equal(await page.$eval('#messageInput', el => el.value), '聊天文字草稿');
       await page.click('#navBusiness');
       await page.waitForSelector(panel + ' #jumpButton', {visible: true});

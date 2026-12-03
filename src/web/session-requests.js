@@ -65,17 +65,17 @@
     body.replaceChildren(content);
   }
 
-  function watchTopology({api, onUnauthorized, onData, onError}) {
+  function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500, failureMessage}) {
     let running = false, pending, timer;
     async function read() {
       if (!running || pending) return;
       const controller = new AbortController();
       pending = controller;
       const timeout = setTimeout(() => controller.abort(), 15000);
-      let delay = 2500;
+      let delay = interval;
       try {
-        const data = await api("session-requests/topology", {signal: controller.signal});
-        if (pending === controller) onData(data);
+        const data = await fetchPage(controller.signal);
+        if (pending === controller && onData(data) === true) delay = 40;
       } catch (error) {
         if (pending !== controller) return;
         if (error.status === 401) {
@@ -84,7 +84,7 @@
           return;
         }
         delay = 5000;
-        onError(controller.signal.aborted ? "读取交办超时。" : error.message || "暂时无法读取拓扑。");
+        onError(failureMessage, error, controller.signal.aborted);
       } finally {
         clearTimeout(timeout);
         if (pending === controller) {
@@ -102,6 +102,12 @@
         pending = null;
       },
     };
+  }
+
+  function watchTopology({api, ...callbacks}) {
+    return watchFeed({...callbacks, fetchPage: signal => api("session-requests/topology", {signal}),
+      failureMessage: "暂时无法读取交办拓扑。",
+      onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
   }
 
   function createPhoneRequests({api, onUnauthorized, container, count}) {
@@ -431,5 +437,5 @@
     });
     return {show() { if (!visible) { visible = true; feed.start(); } }, hide, reset};
   }
-  window.LoomSessionRequests = {create, createPhoneRequests, renderDetail, watchTopology};
+  window.LoomSessionRequests = {create, createPhoneRequests, renderDetail, watchTopology, watchFeed};
 })();

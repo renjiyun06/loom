@@ -1,3 +1,5 @@
+import { describeHandoff } from "./business-playback.js";
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const LAYOUT_KEY = "loom.business-canvas.layout.v1";
 const MAX_COORD = 100000;
@@ -242,10 +244,12 @@ function renderNode(group, node) {
   group.append(icon, titleEl);
   fitText(titleEl, available);
   if (subtitle) {
-    const sub = element("text", { class: "bc-subtitle", x: start, y: center + 15,
+    const inset = node.working ? 13 : 0;
+    if (node.working) group.append(element("circle", {class:"bc-work-dot", cx:start + 4, cy:center + 11, r:3.5, fill:"currentColor"}));
+    const sub = element("text", { class: "bc-subtitle", x: start + inset, y: center + 15,
       "text-anchor": "start" }, subtitle);
     group.append(sub);
-    fitText(sub, available);
+    fitText(sub, available - inset);
   }
 }
 
@@ -271,11 +275,14 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   let view = camera || { x: 0, y: 0, scale: 1 };
   let width = 0, height = 0, lastZoom = null, routes = [];
   let previousSignature = "", previousGeometry = "", routeFrame = 0;
+  let flight = null, playbackCamera = null;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
   function save() {
     try {
+      const mode = playbackCamera?.mode ?? viewMode;
       localStorage.setItem(LAYOUT_KEY, JSON.stringify({ nodes: [...positions].map(([id, p]) =>
-        [id, ...p]), view: viewMode === "manual" ? view : null, fullView: viewMode === "fit" }));
+        [id, ...p]), view: mode === "manual" ? (playbackCamera?.view ?? view) : null, fullView: mode === "fit" }));
     } catch { /* Persistence is optional. */ }
   }
   function transform() {
@@ -300,6 +307,119 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   }
   function applyPosition(n) {
     nodeGroups.get(n.id).setAttribute("transform", "translate(" + n.x + " " + n.y + ")");
+  }
+  function playbackTarget(event) {
+    const action = describeHandoff(event);
+    if (!action) return null;
+    if (action.node) {
+      const group = nodeGroups.get(action.node);
+      return group ? { action, group } : null;
+    }
+    const edge = edges.find(item => item.source === action.source && item.target === action.target);
+    const group = edgeGroups.get(edge?.id);
+    return group && nodes.has(action.source) && nodes.has(action.target)
+      ? { action, group, line: group.querySelector(".bc-edge-line") } : null;
+  }
+  function finishFlight(completed) {
+    if (!flight) return;
+    const f = flight;
+    flight = null;
+    cancelAnimationFrame(f.frame);
+    clearTimeout(f.timer);
+    f.group?.classList.remove("is-playing");
+    f.overlay?.remove();
+    f.resolve(completed && !!f.group);
+  }
+  function positionFlight() {
+    if (!flight?.line) return;
+    const f = flight;
+    f.length = f.line.getTotalLength();
+    const point = f.line.getPointAtLength(f.length * f.progress);
+    f.dot.setAttribute("cx", point.x);
+    f.dot.setAttribute("cy", point.y);
+    const label = f.group.querySelector(".bc-edge-label");
+    const mid = f.line.getPointAtLength(f.length/2);
+    f.label.setAttribute("x", label.getAttribute("x") ?? mid.x);
+    f.label.setAttribute("y", label.getAttribute("y") ?? mid.y);
+  }
+  function holdFlight() {
+    const f = flight;
+    if (!f) return;
+    cancelAnimationFrame(f.frame);
+    clearTimeout(f.timer);
+    f.progress = 1;
+    positionFlight();
+    f.timer = setTimeout(() => finishFlight(true), 1300);
+  }
+  function playHandoff(event, { mode = "live" } = {}) {
+    finishFlight(false);
+    const target = playbackTarget(event);
+    return new Promise(resolve => {
+      const f = flight = { ...target, event, resolve, progress: 0, frame: 0, timer: 0 };
+      if (!target) { holdFlight(); return; }
+      f.overlay = element("g", { class: "bc-handoff", "data-mode": mode, "data-event-key": event.key,
+        "data-kind": event.kind, "aria-hidden": "true", "pointer-events": "none" });
+      f.label = element("text", { class: "bc-handoff-label", "text-anchor": "middle",
+        "dominant-baseline": "central" }, (mode === "replay" ? "回看 · " : "") + f.action.label);
+      f.group.classList.add("is-playing");
+      f.group.append(f.overlay);
+      if (!f.line) {
+        const n = nodes.get(f.action.node);
+        f.label.setAttribute("x", n.width / 2);
+        f.label.setAttribute("y", -13);
+        f.overlay.append(f.label);
+        holdFlight();
+        return;
+      }
+      f.dot = element("circle", { class: "bc-handoff-dot", r: 4.9 });
+      f.overlay.append(f.label, f.dot);
+      positionFlight();
+      if (reducedMotion.matches) { holdFlight(); return; }
+      const started = performance.now();
+      const duration = clamp(f.length * 4.1, 880, 1900);
+      function tick(now) {
+        if (flight !== f) return;
+        f.progress = clamp((now-started)/duration, 0, 1);
+        const p = f.line.getPointAtLength(f.length * f.progress);
+        f.dot.setAttribute("cx", p.x);
+        f.dot.setAttribute("cy", p.y);
+        if (f.progress < 1) f.frame = requestAnimationFrame(tick);
+        else f.timer = setTimeout(() => finishFlight(true), 250);
+      }
+      f.frame = requestAnimationFrame(tick);
+    });
+  }
+  function narrowView() {
+    return width <= 680 || (width <= 960 && height < 480 && matchMedia("(pointer: coarse)").matches);
+  }
+  function frameHandoff() {
+    if (!playbackCamera || !width || !height) return;
+    const participants = playbackCamera.ids.map(id => nodes.get(id)).filter(Boolean);
+    if (!participants.length) return;
+    const left = Math.min(...participants.map(n => n.x)), right = Math.max(...participants.map(n => n.x+n.width));
+    const top = Math.min(...participants.map(n => n.y)), bottom = Math.max(...participants.map(n => n.y+n.height));
+    const xPad = Math.min(24, width*.06), yPad = Math.min(44, height*.07);
+    view = { x: (left+right)/2, y: (top+bottom)/2, scale: clamp(Math.min((width-2*xPad)/(right-left),
+      (height-2*yPad)/(bottom-top)), .1, 1.15) };
+    transform();
+  }
+  function focusHandoff(row) {
+    if (!narrowView() || !row || !width || !height) return;
+    const ids = [...new Set(["session:" + row.from, "session:" + row.to, "delegation"])];
+    const available = ids.map(id => nodes.get(id)).filter(Boolean);
+    if (available.length < 2 || available.every(n =>
+      (n.x-view.x)*view.scale + width/2 >= 12 && (n.x+n.width-view.x)*view.scale + width/2 <= width-12 &&
+      (n.y-view.y)*view.scale + height/2 >= 16 && (n.y+n.height-view.y)*view.scale + height/2 <= height-16)) return;
+    playbackCamera = { view, mode: viewMode, ids };
+    frameHandoff();
+  }
+  function clearPlayback() {
+    finishFlight(false);
+    if (!playbackCamera) return;
+    view = playbackCamera.view;
+    viewMode = playbackCamera.mode;
+    playbackCamera = null;
+    if (viewMode === "manual") transform(); else fitView();
   }
   function drawEdges() {
     if (routeFrame) cancelAnimationFrame(routeFrame);
@@ -341,6 +461,11 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     for (const [id, group] of edgeGroups) {
       if (!seen.has(id)) { group.remove(); edgeGroups.delete(id); }
     }
+    if (flight?.group) {
+      const target = playbackTarget(flight.event);
+      if (target?.group !== flight.group || !flight.overlay.isConnected) finishFlight(false);
+      else positionFlight();
+    }
   }
   function move(n, x, y) {
     n.x = clamp(x, -MAX_COORD, MAX_COORD);
@@ -351,8 +476,8 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   }
   function fitView() {
     if (!width || !height || !nodes.size) { transform(); return; }
-    const narrow = width <= 680 || (width <= 960 && height < 480 && matchMedia("(pointer: coarse)").matches);
-    if (viewMode === "initial" && narrow) {
+    if (playbackCamera) { frameHandoff(); return; }
+    if (viewMode === "initial" && narrowView()) {
       const entry = nodes.get("channel");
       const main = nodes.get("session:main");
       const anchor = entry || main || nodes.values().next().value;
@@ -374,6 +499,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     transform();
   }
   function fit() {
+    playbackCamera = null;
     if (routeFrame) drawEdges();
     viewMode = "fit";
     fitView();
@@ -385,7 +511,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     if (width === rect.width && height === rect.height) return;
     width = rect.width; height = rect.height;
     svg.setAttribute("viewBox", [0,0,width,height].join(" "));
-    if (viewMode !== "manual") fitView(); else transform();
+    if (playbackCamera || viewMode !== "manual") fitView(); else transform();
   }
   function update(graph) {
     const incoming = Array.isArray(graph?.nodes) ? graph.nodes : [];
@@ -405,9 +531,13 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
         nodeGroups.set(n.id, group);
         nodesLayer.append(group);
       }
-      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle]);
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, !!n.working]);
       if (signature !== group.dataset.appearance) {
         renderNode(group, n);
+        if (flight?.group === group && !flight.line) {
+          flight.label.setAttribute("x", n.width/2);
+          group.append(flight.overlay);
+        }
         group.dataset.appearance = signature;
       }
       applyPosition(n);
@@ -423,7 +553,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     if (signature !== previousSignature) {
       previousSignature = signature;
       drawEdges();
-      if (viewMode !== "manual" && geometry !== previousGeometry) fitView();
+      if ((playbackCamera || viewMode !== "manual") && geometry !== previousGeometry) fitView();
       previousGeometry = geometry;
     }
     resize();
@@ -437,6 +567,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     if (!Number.isFinite(factor) || factor <= 0) return;
     const old = view.scale, scale = clamp(old * factor, 0.1, 4);
     if (old === scale) return;
+    playbackCamera = null;
     viewMode = "manual";
     view = { x: view.x + (point[0]-width/2) * (1/old-1/scale),
       y: view.y + (point[1]-height/2) * (1/old-1/scale), scale };
@@ -448,6 +579,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     return { x: (a[0]+b[0])/2, y: (a[1]+b[1])/2, distance: Math.hypot(b[0]-a[0], b[1]-a[1]) };
   }
   function startPinch() {
+    playbackCamera = null;
     nodeGroups.get(gesture?.id)?.classList.remove("is-dragging");
     gesture = null;
     svg.classList.add("is-panning");
@@ -498,6 +630,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     if (!g.dragged && Math.hypot(dx,dy) < 4) return;
     if (!g.dragged) {
       g.dragged = true;
+      if (g.id == null) playbackCamera = null;
       viewMode = "manual";
       if (g.id != null) nodeGroups.get(g.id)?.classList.add("is-dragging");
       else svg.classList.add("is-panning");
@@ -572,6 +705,9 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   svg.addEventListener("lostpointercapture", finish, listener);
   svg.addEventListener("keydown", key, listener);
   svg.addEventListener("wheel", wheel, { ...listener, passive: false });
+  reducedMotion.addEventListener("change", e => {
+    if (e.matches && flight?.line) holdFlight();
+  }, listener);
   // Keyboard and assistive technology can activate an SVG button with a synthetic click.
   svg.addEventListener("click", e => {
     const id = e.target.closest?.(".bc-node")?.dataset.nodeId;
@@ -580,6 +716,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   const observer = new ResizeObserver(resize);
   observer.observe(svg);
   function reset() {
+    clearPlayback();
     positions.clear();
     for (const n of nodes.values()) {
       n.x = n.data.x;
@@ -592,11 +729,13 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     save();
   }
   function destroy() {
+    clearPlayback();
     events.abort();
     observer.disconnect();
     if (routeFrame) cancelAnimationFrame(routeFrame);
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, clearSelection: () => select(null, false), destroy };
+  return { update, fit, zoomBy, reset, resize, clearSelection: () => select(null, false), destroy,
+    canPlayHandoff: event => !!playbackTarget(event), playHandoff, focusHandoff, clearPlayback };
 }

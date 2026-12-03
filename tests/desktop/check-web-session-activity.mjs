@@ -882,6 +882,46 @@ async function verifyActivityCards(errors) {
   await page.close();
 }
 
+function businessFixture(pathname) {
+  const createdAt = '2026-12-01T10:30:00.000Z';
+  if (pathname === '/api/business/sources') {
+    const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
+    return {channels: {web: channel(30, 1), mail: channel(24, 2), weixin: channel(13, 0)},
+      archives: {historyReady: true, attachmentsReady: true, materialsReady: true, snapshotsReady: true,
+        projects: [{id: 'chord', messageCount: 3, materialCount: 1, registeredMaterialCount: 1,
+          attachmentCount: 0, materialNames: ['练习样稿.pdf'], snapshot: null}]},
+      inventory: {projects: [], programs: [], schedules: []}};
+  }
+  if (pathname === '/api/business/handoffs') {
+    const id = 'fixture-card', from = 'main', to = 'cedar';
+    const events = ['submitted','workStarted','result','returnStarted','acknowledged'].map((kind, i) => ({
+      key: id + '/' + kind, requestId: id, kind, from, to, at: new Date(Date.parse(createdAt) + i * 1000).toISOString(),
+      outcome: i >= 2 ? 'succeeded' : null,
+    }));
+    return {recent: [{id, from, to, state: 'delivered', outcome: 'succeeded', hasResult: true, acknowledged: true,
+      createdAt, updatedAt: events.at(-1).at, requestPreview: '核对样稿编号', events}],
+      events: [], cursor: '5', hasMore: false};
+  }
+}
+
+async function verifyBusinessHistory(page) {
+  assert.equal(await page.$('#businessCanvas .bc-handoff'), null, 'History must stay still until replay is requested');
+  await page.click('#businessHistoryToggle');
+  await page.waitForSelector('#businessHistoryList button', {visible: true});
+  assert.match(await page.$eval('#businessHistoryList', list => list.innerText), /核对样稿编号/);
+  await page.click('#businessHistoryList button');
+  await page.waitForFunction(() => {
+    const playing = document.querySelector('#businessCanvas .bc-handoff[data-mode="replay"]');
+    const status = document.querySelector('#businessPlaybackStatus');
+    return playing?.dataset.kind === 'submitted' && status?.checkVisibility() && status.textContent.trim();
+  });
+  for (const kind of ['workStarted','result','returnStarted','acknowledged']) {
+    await page.waitForSelector('#businessCanvas .bc-handoff[data-mode="replay"][data-kind="' + kind + '"]');
+  }
+  await page.waitForFunction(() => !document.querySelector('#businessCanvas .bc-handoff'));
+  if (await page.$eval('#businessHistoryList', list => list.checkVisibility())) await page.click('#businessHistoryToggle');
+}
+
 async function verifyBusinessPage(page, origin) {
   const nodes = '#businessCanvas .bc-node[data-node-id]';
   const zoom = () => page.$eval('#businessZoomValue', element => Number.parseFloat(element.textContent));
@@ -914,7 +954,8 @@ async function verifyBusinessPage(page, origin) {
     await page.waitForFunction((selector, ids) => {
       const rendered = new Set([...document.querySelectorAll(selector)].map(node => node.dataset.nodeId));
       return ids.every(id => rendered.has(id));
-    }, {}, nodes, ['delegation', 'project', 'snapshot', 'session:main', 'session:cedar', 'session:other']);
+    }, {}, nodes, ['delegation', 'project', 'snapshot', 'session:main', 'session:cedar', 'session:other',
+      'channel:mail', 'channel:weixin', 'project:chord']);
   };
 
   await page.setViewport({width: 1280, height: 760});
@@ -925,6 +966,17 @@ async function verifyBusinessPage(page, origin) {
   assert.equal(new URL(page.url()).hash, '#business');
   assert.equal(await page.$eval('#navBusiness', link => link.getAttribute('aria-current')), 'page');
   await page.waitForSelector('#chat', {hidden: true});
+
+  for (const [id, expected] of [['channel:mail', /24/], ['channel:weixin', /13/], ['project:chord', /存档|归档|历史/]]) {
+    const selector = nodes + '[data-node-id="' + id + '"]';
+    await page.$eval(selector, node => node.focus());
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#businessDetail', {visible: true});
+    const text = await page.$eval(selector, node => node.textContent + ' ' + document.getElementById('businessDetail').innerText);
+    assert.match(text, expected, 'The source node should describe its actual records: ' + id);
+    await page.click('#businessDetailClose');
+  }
+  await verifyBusinessHistory(page);
 
   await page.click('#businessFit');
   const before = await positions();
@@ -1076,6 +1128,7 @@ async function run() {
     ['/business-page.js', ['business-page.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
+    ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/session-requests.css', ['session-requests.css', 'text/css']],
     ['/session-requests-graph.css', ['session-requests-graph.css', 'text/css']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
@@ -1212,6 +1265,8 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
+    const business = businessFixture(pathname);
+    if (business) return request.respond({contentType: 'application/json', body: JSON.stringify(business)});
     if (['/api/session-requests', '/api/session-requests/topology', '/api/session-requests/detail'].includes(pathname)) {
       return request.respond(requestsFixture.response(pathname, searchParams));
     }

@@ -14,6 +14,8 @@ import {createChatActivityStream, parseChatActivityCursor} from './chat-activity
 import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
 import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from './session-requests-reader.mjs';
+import {readBusinessSources} from './business-sources.mjs';
+import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 
 const assets = new Map([
@@ -21,6 +23,7 @@ const assets = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/business-page.js', ['business-page.js', 'text/javascript; charset=utf-8']],
+  ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
   ['/business-canvas.js', ['business-canvas.js', 'text/javascript; charset=utf-8']],
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],
@@ -129,6 +132,7 @@ async function readConversation(read) {
 }
 
 const liveActions = {
+  businessInventory: () => gt('LMWebConversation businessInventory'),
   sessionCallQueues: () => gt('LMWebConversation sessionCallQueues'),
   setSessionPaused: (id, paused) => gt(`LMWebConversation session: ${smalltalkString(id)} paused: ${paused}`),
   callQueue: () => gt('LMWebConversation callQueue'),
@@ -337,8 +341,8 @@ function respond(response, status, value) {
   response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8'}).end(JSON.stringify(value));
 }
 
-async function readSnapshot(cache, read) {
-  if (!cache.value || Date.now() - cache.fetchedAt > 700) {
+async function readSnapshot(cache, read, maxAge = 700) {
+  if (!cache.value || Date.now() - cache.fetchedAt > maxAge) {
     cache.pending ??= Promise.resolve().then(read).then(value => {
       cache.value = value;
       cache.fetchedAt = Date.now();
@@ -349,7 +353,7 @@ async function readSnapshot(cache, read) {
 }
 
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic,
-  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, mermaid}, bridge = createLiveBridge()) {
+  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, businessRoot = root, mermaid}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
       typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
@@ -371,6 +375,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   let stateCache = {};
   let queueCache = {};
   let sessionQueuesCache = {};
+  const inventoryCache = {};
 
   async function observeSync(operation, channel, response, read) {
     const started = performance.now();
@@ -508,7 +513,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
-      '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology'].includes(url.pathname) &&
+      '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
+      '/api/business/sources', '/api/business/handoffs'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -565,6 +571,22 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
       if (!page) throw new WebError(404, '找不到这个会话。');
       respond(response, 200, page);
+    } else if (method === 'GET' && url.pathname === '/api/business/sources') {
+      if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
+      const inventory = await readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null);
+      respond(response, 200, {...readBusinessSources(businessRoot), inventory});
+    } else if (method === 'GET' && url.pathname === '/api/business/handoffs') {
+      if ([...url.searchParams.keys()].some(key => key !== 'cursor') || url.searchParams.getAll('cursor').length > 1) {
+        throw new WebError(400, '交办动态查询参数无效。');
+      }
+      const cursor = url.searchParams.get('cursor');
+      let data;
+      try { data = businessHandoffs(sessionRequestsDatabase, overviewDatabase, {cursor}); }
+      catch (error) {
+        if (error instanceof RangeError) throw new WebError(400, '交办动态游标无效，需要重新读取。');
+        throw new WebError(503, '交办动态暂时无法读取。');
+      }
+      respond(response, 200, data);
     } else if (method === 'GET' && url.pathname === '/api/session-requests/topology') {
       if (url.searchParams.size) throw new WebError(400, '交办拓扑不接受查询参数。');
       let topology;

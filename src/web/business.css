@@ -17,7 +17,8 @@
 }
 .business-header h1 { margin: 0; font-size: 1.125rem; font-weight: 650; }
 .business-summary, .business-help { color: var(--muted); font-size: .8125rem; }
-.business-reset { margin-inline-start: auto; }
+.business-history-toggle { margin-inline-start: auto; }
+.business-header button { white-space: nowrap; }
 .business-back, .business-tools button, .phone-business-link {
   display: inline-flex;
   align-items: center;
@@ -123,6 +124,22 @@
 .business-detail ul { list-style: none; margin: .65rem 0 0; padding: .55rem 0 0; border-top: 1px solid var(--line); }
 .business-detail li { padding-block: .14rem; color: var(--muted); }
 .business-detail .toolbar-icon { width: 1.9rem; min-height: 1.9rem; }
+.business-detail-action { margin-top: .55rem; }
+.business-history { width: min(21rem, calc(100% - 2rem)); }
+.business-history ul { padding-top: .2rem; }
+.business-history li + li { border-top: 1px solid var(--line); }
+.business-history li button { width: 100%; padding: .5rem .2rem; border: 0; border-radius: .25rem; background: transparent; color: var(--ink); text-align: start; font: inherit; cursor: pointer; }
+.business-history li button > span { display: block; overflow-wrap: anywhere; }
+.business-history li .history-path { font-weight: 650; }
+.business-history li .history-time { color: var(--muted); font-size: .75rem; }
+.business-playback-status { position: absolute; z-index: 1; top: .75rem; left: 50%; transform: translateX(-50%); margin: 0; padding: .4rem .75rem; width: max-content; max-width: calc(100% - 2rem); border: 1px solid var(--line); border-radius: .45rem; background: var(--surface); font-size: .8rem; pointer-events: none; }
+.business-notice:not([hidden]) + .business-playback-status { top: 3.4rem; }
+.bc-edge.is-playing > .bc-edge-label { visibility: hidden; }
+.bc-edge.is-playing > .bc-edge-line { stroke: var(--ink); stroke-width: 2.15; }
+.bc-node.is-playing > .bc-shape { stroke: var(--ink); stroke-width: 2.7; }
+.bc-handoff { pointer-events: none; }
+.bc-handoff-label { font: 600 13px system-ui,"Microsoft YaHei",sans-serif; fill: var(--ink); stroke: var(--surface); stroke-width: 6; stroke-linejoin: round; paint-order: stroke; }
+.bc-handoff-dot { fill: var(--ink); stroke: var(--surface); stroke-width: 1.2; }
 .phone-business-link { display: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .phone-activity-drawer:not([data-panel-open]) > .phone-activity-toggle { margin-inline-end: 4.4rem; }
@@ -140,4 +157,8 @@
   .business-tools button { min-height: 2.55rem; width: 2.5rem; }
   .business-help { visibility: hidden; }
   .business-detail { top: auto; bottom: 4.65rem; right: .75rem; max-height: min(36%, 15rem); }
+  .business-history { max-height: min(60%, 24rem); }
+}
+@media (max-width: 24rem) {
+  .business-summary { display: none; }
 }

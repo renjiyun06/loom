@@ -3,6 +3,32 @@
 web := (Object << #LMWebConversation slots: #(); package: 'Loom-Conversation') install.
 web class compile: 'conversation
  ^ Smalltalk globals at: #LoomConversation'.
+web class compile: 'businessInventory
+ "Only business-facing programs opt into the canvas. Each entry supplies its own label and description."
+ | projects scheduler programs |
+ projects := Smalltalk globals at: #LoomProjects ifAbsent: [ nil ].
+ scheduler := Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ].
+ programs := (self class methods select: [ :method | method hasPragmaNamed: #loomCanvasProgram ])
+  collect: [ :method | | descriptor state |
+   descriptor := self perform: method selector.
+   state := LoomApplications statusFor: descriptor first.
+   Dictionary new at: ''id'' put: descriptor first; at: ''name'' put: descriptor second;
+    at: ''description'' put: descriptor third; at: ''phase'' put: (state at: ''phase'' ifAbsent: [ nil ]); yourself ].
+ ^ Dictionary new
+  at: ''projects'' put: (projects ifNotNil: [ projects list collect: [ :p |
+   Dictionary new at: ''id'' put: p id; at: ''name'' put: p name; at: ''sessionIds'' put: p sessionIds; yourself ] ]);
+  at: ''programs'' put: (programs asArray sorted: [ :a :b | (a at: ''id'') < (b at: ''id'') ]);
+  at: ''schedules'' put: (scheduler ifNotNil: [ scheduler tasks ]);
+  yourself'.
+web class compile: 'canvasTrending
+ <loomCanvasProgram>
+ ^ #(''github-trending'' ''GitHub Trending'' ''汇总 GitHub 热门仓库，并保存逐个仓库的分析。'')'.
+web class compile: 'canvasZhihu
+ <loomCanvasProgram>
+ ^ #(''zhihu-recommendations'' ''知乎推荐'' ''按会话读取知乎推荐，并保存推荐内容和分析。'')'.
+web class compile: 'canvasVoice
+ <loomCanvasProgram>
+ ^ #(''voice'' ''录音转录'' ''将主对话中的录音转成文字，供会话校对和答复。'')'.
 web class compile: 'store
  self conversation waitForStorage.
  ^ Smalltalk globals at: #LoomConversationStore'.

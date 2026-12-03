@@ -5,6 +5,9 @@ const closedStates = "('delivered','notification_unknown')";
 const previewLimit = 160;
 // A non-BMP code point may occupy two six-character Unicode escapes in JSON.
 const stringPrefixLimit = 1 + (previewLimit + 1) * 12;
+export const requestPrefixColumn = `CASE WHEN substr(request_json,1,1)='"'
+    THEN substr(request_json,1,${stringPrefixLimit})
+    ELSE substr(request_json,1,${previewLimit + 1}) END AS requestPrefix`;
 // During work a staged return already survives a restart. During notification
 // returned_json instead holds the acknowledgement. A transport call ID only
 // identifies an attempt; the outcome and acknowledgement have separate evidence.
@@ -14,11 +17,9 @@ const columns = `id, sender AS "from", recipient AS "to", state, outcome,
   (state='delivered' OR (state='notifying' AND returned_json='true')) AS acknowledged,
   origin_call_id AS originCallId, work_call_id AS workCallId, notification_call_id AS notificationCallId,
   created_at AS createdAt, updated_at AS updatedAt,
-  CASE WHEN substr(request_json,1,1)='"'
-    THEN substr(request_json,1,${stringPrefixLimit})
-    ELSE substr(request_json,1,${previewLimit + 1}) END AS requestPrefix`;
+  ${requestPrefixColumn}`;
 
-function requestPreview(prefix) {
+export function requestPreview(prefix) {
   let text = prefix;
   if (prefix.startsWith('"')) {
     // The prefix may end mid-escape. Decode only complete string characters,

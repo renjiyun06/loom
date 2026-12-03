@@ -1176,6 +1176,34 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   await assertMainRows(page, {expanded: true});
   assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   assert.deepEqual(await snapshotActivity(page, mainPanel), expectedActivity, 'The canvas uses the same grouped messages, Markdown and live footer as Chat');
+  async function checkActivityType() {
+    const sizes = await page.$eval(mainPanel, body => {
+      const node = body.closest('.bc-node');
+      const size = el => parseFloat(getComputedStyle(el).fontSize) * (el.closest('foreignObject') || el).getScreenCTM().a;
+      const title = node.querySelector('.bc-title');
+      const scale = title.getScreenCTM().a;
+      const canvasStyle = getComputedStyle(node);
+      const reference = name => parseFloat(canvasStyle.getPropertyValue(name)) * scale;
+      return {
+        body: reference('--bc-text-size'), heading: size(title), caption: reference('--bc-caption-size'),
+        summary: size(node.querySelector('.bc-activity-toggle .chat-activity-current')),
+        question: size(body.querySelector('[data-side="incoming"]:not([hidden])')),
+        reply: size(body.querySelector('[data-side="outgoing"] strong')),
+        replyHeading: size(body.querySelector('.message-text h2')),
+        footer: size(body.querySelector('.chat-turn-live .chat-summary-title')),
+        status: size(body.querySelector('.chat-turn-live .chat-summary-meta')),
+      };
+    });
+    for (const field of ['summary', 'question', 'reply', 'footer']) {
+      assert.ok(Math.abs(sizes[field] - sizes.body) < .02, JSON.stringify(sizes));
+    }
+    assert.ok(Math.abs(sizes.replyHeading - sizes.heading) < .02 &&
+      Math.abs(sizes.status - sizes.caption) < .02, JSON.stringify(sizes));
+  }
+  await checkActivityType();
+  await page.click('#businessZoomIn');
+  await checkActivityType();
+  await page.click('#businessZoomOut');
   assert.equal(await page.$(mainPanel + ' .queue-list'), null);
   await page.click('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
@@ -1861,7 +1889,8 @@ async function run() {
   const origin = 'https://loom.fixture.test/';
   async function checkBusiness() {
     const turn = {turnId: 'canvas-task', turnStatus: 'running'};
-    const commentary = range(2, 24).map(seq => item(seq, {...turn, kind: 'message', phase: 'commentary', text: '**画布核对** 第 ' + seq + ' 步'}));
+    const commentary = range(2, 24).map(seq => item(seq, {...turn, kind: 'message', phase: 'commentary',
+      text: (seq === 2 ? '# 核对进展\n\n' : '') + '**画布核对** 第 ' + seq + ' 步'}));
     turnPage = {items: [item(1, {...turn, kind: 'request', text: '核对业务数据'}), ...commentary,
       item(25, {...turn, title: '检查会话资料', status: 'running'})], turns: [{id: turn.turnId, status: 'running'}],
       context: [], nextBefore: null, cursor: '25-25'};

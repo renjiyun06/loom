@@ -193,7 +193,10 @@
 .bc-detail-toggle .chat-summary-row { gap: 4px; padding: 0; }
 .bc-activity-toggle {
   padding-inline: 12px; border-top: 1px solid var(--focus-line); border-radius: 0;
+  font-size: var(--bc-text-size);
 }
+.bc-activity-toggle .chat-summary-title { font-size: inherit; }
+.bc-activity-toggle .chat-summary-meta { font-size: var(--bc-caption-size); }
 .bc-detail-toggle .activity-card-chevron { margin-inline-end: 2px; }
 .bc-activity-toggle[aria-expanded="false"] > .activity-card-chevron { margin-block-start: -.24rem; }
 .bc-summary-slot .bc-queue-toggle { min-height: 0; padding: 0 4px; }
@@ -211,14 +214,18 @@
 .bc-conversation-body {
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   border-block-start: 1px solid var(--line); --inner-width: 100%;
-  font-size: calc(var(--bc-text-size) * var(--bc-conversation-type-scale, 1));
 }
-.bc-conversation-body :is(.message-text h2, .empty-chat h2) {
-  font-size: calc(var(--bc-title-size) * var(--bc-conversation-type-scale, 1));
+:is(.bc-activity-body, .bc-conversation-body) {
+  font-size: calc(var(--bc-text-size) * var(--bc-panel-type-scale, 1));
 }
+:is(.bc-activity-body, .bc-conversation-body) :is(.message-text h2, .empty-chat h2) {
+  font-size: calc(var(--bc-title-size) * var(--bc-panel-type-scale, 1));
+}
+.bc-activity-body .chat-summary-meta,
 .bc-conversation-body :is(.message-meta, .attachment-label, .message-voice-time, .voice-options, .voice-error, .message-corrections p) {
-  font-size: calc(var(--bc-caption-size) * var(--bc-conversation-type-scale, 1));
+  font-size: calc(var(--bc-caption-size) * var(--bc-panel-type-scale, 1));
 }
+.bc-activity-body :is(.chat-turn-message, .chat-summary-title, .activity-message, .activity-more, .activity-live),
 .bc-conversation-body :is(.load-history, .jump) { font-size: inherit; }
 .bc-conversation-body > :is(.message-scroll, .jump) { grid-area: 1 / 1; }
 .bc-conversation-body > .jump {

@@ -276,7 +276,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
 
   function createActivity(id) {
     const toggle = element("button", "bc-detail-toggle bc-activity-toggle");
-    const body = element("div", "bc-detail-body chat-activity-panel");
+    const body = element("div", "bc-detail-body bc-activity-body chat-activity-panel");
     body.id = "business-activity-" + (++nextId);
     body.hidden = true;
     toggle.type = "button";

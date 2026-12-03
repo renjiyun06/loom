@@ -539,7 +539,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     if (open) {
       slot.unit = 1 / Math.max(.7, view.scale);
       // The panel keeps screen-sized controls. Let its text follow the surrounding graph.
-      if (slot.kind === "conversation") slot.body.style.setProperty("--bc-conversation-type-scale", 1 / slot.unit);
+      slot.body.style.setProperty("--bc-panel-type-scale", 1 / slot.unit);
     }
     positionVoicePanel();
     if (!open) return;

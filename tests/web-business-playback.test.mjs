@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createBusinessPlayback} from '../src/web/business-playback.js';
 import {businessComponents} from '../src/web/business-components.js';
-import '../src/web/session-requests-graph.js';
 
 test('only fresh stages animate in the architecture view, including across visits', async () => {
   const stage = (id, kind) => ({requestId:id, key:id + '/' + kind, kind, from:'main', to:'cedar'});

@@ -117,7 +117,6 @@ const activityClient = {
   onUnauthorized: () => leaveChat(signInExpired),
 };
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
-const sessionRequests = $("requestHistoryToggle") && window.LoomSessionRequestsGraph?.phase && window.LoomSessionRequests?.create(activityClient);
 let businessPage, businessLoad;
 const phoneBusinessStage = $("phoneBusinessStage");
 function interactiveBusinessPage() {
@@ -285,13 +284,14 @@ function syncWorkspacePage() {
       focused?.focus({preventScroll: true});
     }
   }
-  if (phoneNavigation.matches && ["#activity", "#session-requests"].includes(location.hash)) {
+  if (location.hash === "#session-requests") {
+    history.replaceState(history.state, "", location.pathname + location.search + "#business");
+  } else if (phoneNavigation.matches && location.hash === "#activity") {
     history.replaceState(history.state, "", location.pathname + location.search + "#chat");
   }
   const activity = authenticated && !phoneNavigation.matches && location.hash === "#activity";
-  const requests = authenticated && !phoneNavigation.matches && location.hash === "#session-requests" && Boolean($("sessionRequestsPage"));
   const business = authenticated && location.hash === "#business" && Boolean($("businessPage"));
-  const page = business ? "business" : activity ? "activity" : requests ? "session-requests" : "chat";
+  const page = business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
   const changed = workspacePage !== page;
   const nextReader = !authenticated ? null : chat ? "chat" : business && !phoneNavigation.matches && conversationHost ? "business" : null;
@@ -315,7 +315,6 @@ function syncWorkspacePage() {
   readingSurface = nextReader;
   chatPane.hidden = readingSurface !== "chat";
   $("activityPage").hidden = !activity;
-  if ($("sessionRequestsPage")) $("sessionRequestsPage").hidden = !requests;
   if ($("businessPage")) $("businessPage").hidden = !business;
   if (changed) {
     setBusinessVoiceNotice("");
@@ -327,16 +326,12 @@ function syncWorkspacePage() {
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
-  for (const link of [$("navChat"), $("navActivity"), $("navBusiness"), $("navSessionRequests")]) {
+  for (const link of [$("navChat"), $("navActivity"), $("navBusiness")]) {
     if (!link) continue;
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = business ? "业务组件 · Loom" : requests ? "会话交办 · Loom" : activity ? "会话活动 · Loom" : "Loom 主会话";
-  if (requests && !sessionRequests) {
-    $("requestSync").textContent = "页面未能加载，请刷新重试。";
-  } else if (requests && !document.hidden) sessionRequests.show();
-  else sessionRequests?.hide();
+  document.title = business ? "业务组件 · Loom" : activity ? "会话活动 · Loom" : "Loom 主会话";
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";
@@ -752,7 +747,6 @@ function leaveChat(message = "") {
   syncWorkspacePage();
   readingPositions.clear();
   sessionActivity?.reset();
-  sessionRequests?.reset();
   businessPage?.reset();
   chatActivity?.reset();
   callQueue?.reset();
@@ -2056,7 +2050,7 @@ window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", clearRecording);
-window.addEventListener("pagehide", () => {sessionActivity?.hide(); sessionRequests?.hide(); businessPage?.hide(); chatActivity?.hide(); callQueue?.hide();});
+window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.hide(); chatActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);
 

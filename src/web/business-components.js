@@ -20,11 +20,28 @@ function sessionsByName(sessions, topology) {
   });
 }
 
+const phases = {
+  waiting: "等待办理", working: "办理中", awaitingResult: "等待应答",
+  replyReady: "待回送", returning: "回送中", awaitingAck: "等待签收", closed: "已结束",
+};
+
+function requestPhase(row) {
+  let key;
+  if (row.acknowledged || row.state === "delivered" || row.state === "notification_unknown") key = "closed";
+  else if (row.state === "notifying" && row.notificationQueueState === "running") key = "returning";
+  else if (row.state === "notifying" && row.notificationCallId && row.notificationQueueState === null) key = "awaitingAck";
+  else if (row.state === "notifying") key = "replyReady";
+  else if (row.state === "ready" || row.hasResult || row.outcome) key = "replyReady";
+  else if (row.state === "running" && row.workCallId && row.workQueueState === null) key = "awaitingResult";
+  else key = row.state === "running" && row.workQueueState === "running" ? "working" : "waiting";
+  return {key, label: phases[key]};
+}
+
 function recordedRequests(topology) {
   const records = [];
   for (const row of topology?.active ?? []) {
     if (!row?.id || !row.from || !row.to) continue;
-    const phase = globalThis.LoomSessionRequestsGraph.phase(row);
+    const phase = requestPhase(row);
     if (phase.key !== "closed") records.push({from: row.from, to: row.to, phase});
   }
   return records;

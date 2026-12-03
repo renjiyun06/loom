@@ -2,6 +2,51 @@ import {businessComponents, stateNames} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 
+function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500, failureMessage}) {
+  let running = false, pending, timer;
+  async function read() {
+    if (!running || pending) return;
+    const controller = new AbortController();
+    pending = controller;
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    let delay = interval;
+    try {
+      const data = await fetchPage(controller.signal);
+      if (pending === controller && onData(data) === true) delay = 40;
+    } catch (error) {
+      if (pending !== controller) return;
+      if (error.status === 401) {
+        running = false;
+        onUnauthorized();
+        return;
+      }
+      delay = 5000;
+      onError(failureMessage, error, controller.signal.aborted);
+    } finally {
+      clearTimeout(timeout);
+      if (pending === controller) {
+        pending = null;
+        if (running) timer = setTimeout(read, delay);
+      }
+    }
+  }
+  return {
+    start() { if (!running) { running = true; read(); } },
+    stop() {
+      running = false;
+      clearTimeout(timer);
+      pending?.abort();
+      pending = null;
+    },
+  };
+}
+
+function watchTopology({api, ...callbacks}) {
+  return watchFeed({...callbacks, fetchPage: signal => api("session-requests/topology", {signal}),
+    failureMessage: "暂时无法读取交办拓扑。",
+    onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
+}
+
 export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, onConversationToggle}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
@@ -79,7 +124,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       if (changed || canvas === phoneCanvas) schedulePaint();
     },
   });
-  const requests = window.LoomSessionRequests.watchTopology({
+  const requests = watchTopology({
     api, onUnauthorized,
     onData(value) {
       topologyError = "";
@@ -100,7 +145,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       showNotice();
     },
   });
-  const dataFeed = window.LoomSessionRequests.watchFeed({
+  const dataFeed = watchFeed({
     fetchPage: signal => api("business/sources", {signal}), interval: 5000, onUnauthorized,
     failureMessage: "暂时无法更新业务数据。",
     onData(value) {
@@ -111,7 +156,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     },
     onError(message) { sourceError = message; showNotice(); },
   });
-  const handoffs = window.LoomSessionRequests.watchFeed({
+  const handoffs = watchFeed({
     fetchPage: signal => api("business/handoffs" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""), {signal}),
     onUnauthorized, failureMessage: "暂时无法更新交办记录。",
     onData(page) {

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createSessionRequestsFixture, verifySessionRequestsPage} from './web-session-requests-fixture.mjs';
+import {createSessionRequestsFixture} from './web-session-requests-fixture.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(path.join(root, 'runtime/mermaid/package.json'));
@@ -1438,7 +1438,7 @@ async function verifyBusinessPage(page, origin, publishReply) {
     if (url.pathname === '/api/chat-activity') historyReads.push(url.searchParams.get('session') ?? 'main');
   };
   page.on('request', watchHistory);
-  await page.click('#navBusiness');
+  await page.evaluate(() => { location.hash = '#session-requests'; });
   await waitForCanvas();
   assert.equal(new URL(page.url()).hash, '#business');
   assert.equal(await page.$eval('#navBusiness', link => link.getAttribute('aria-current')), 'page');
@@ -1617,9 +1617,8 @@ async function verifyBusinessPage(page, origin, publishReply) {
 
 async function run() {
   const errors = [];
-  const requestsOnly = process.argv.includes('--session-requests-only');
   const businessOnly = process.argv.includes('--business-only');
-  if (!requestsOnly && !businessOnly) await verifyActivityCards(errors);
+  if (!businessOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -1678,13 +1677,9 @@ async function run() {
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
-    ['/session-requests.css', ['session-requests.css', 'text/css']],
-    ['/session-requests-graph.css', ['session-requests-graph.css', 'text/css']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
     ['/session-activity.js', ['session-activity.js', 'application/javascript']],
-    ['/session-requests-graph.js', ['session-requests-graph.js', 'application/javascript']],
-    ['/session-requests.js', ['session-requests.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
@@ -1885,14 +1880,6 @@ async function run() {
     console.log('Business canvas session activity, grouped call queue, voice input, saved layouts and read-only phone overview passed.');
     return;
   }
-  if (requestsOnly) {
-    firstState.resolve();
-    await shell.goto(origin);
-    await verifySessionRequestsPage(shell, requestsFixture, assertNeutralChrome);
-    assert.deepEqual(errors, []);
-    console.log('Live session topology, queue transitions, optional history and request details passed.');
-    return;
-  }
   async function expectInitialPage(navigate) {
     expectedReads.push(initialRead);
     await navigate();
@@ -2048,14 +2035,14 @@ async function run() {
   assert.ok(await shell.$('::-p-aria(主会话[role="link"])'));
   assert.ok(await shell.$('::-p-aria(会话活动[role="link"])'));
   assert.ok(await shell.$('::-p-aria(业务组件[role="link"])'));
-  assert.ok(await shell.$('::-p-aria(会话交办[role="link"])'));
+  assert.equal(await shell.$('#navSessionRequests, #sessionRequestsPage'), null);
   const rail = await shell.$eval('.workspace-nav', nav => ({width: nav.getBoundingClientRect().width, text: nav.innerText.trim(),
     logo: nav.querySelector('img')?.naturalWidth,
     icons: [...nav.querySelectorAll('a')].map(link => link.querySelector('svg')?.getBoundingClientRect().width)}));
   assert.ok(rail.width > 0 && rail.width <= 64, JSON.stringify(rail));
   assert.equal(rail.text, '');
   assert.ok(rail.logo > 0);
-  assert.ok(rail.icons.length === 5 && rail.icons.every(width => width > 0));
+  assert.ok(rail.icons.length === 4 && rail.icons.every(width => width > 0));
   const logoFilters = await shell.$$eval('.app-logo', logos => logos.flatMap(logo => {
     const filters = [];
     for (let node = logo; node; node = node.parentElement) filters.push(getComputedStyle(node).filter);
@@ -2580,7 +2567,6 @@ async function run() {
   await reloadedDivider.dispose();
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));
   queue = {current: a, waiting: many};
-  await verifySessionRequestsPage(shell, requestsFixture, assertNeutralChrome);
   requestsFixture = createSessionRequestsFixture({secondRequest: true});
   async function openPhone(url) {
     expectedReads.push(initialRead);
@@ -3019,7 +3005,7 @@ async function run() {
     const rosterReads = sessionListReads.length;
     const otherReads = scopedActivityReads.length;
     await shell.setViewport({width, height, hasTouch: true, isMobile: true});
-    await openPhone(origin + '?width=' + width + (width === 390 ? '#session-requests' : '#activity'));
+    await openPhone(origin + '?width=' + width + '#activity');
     await shell.waitForFunction(() => !document.querySelector('#shell').hidden && location.hash === '#chat');
     await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
     await shell.waitForFunction(expected => document.querySelectorAll('#messageList > li').length === expected, {}, messages.length);

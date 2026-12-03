@@ -11,12 +11,8 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
     <link rel="stylesheet" href="/styles.css">
-    <link rel="stylesheet" href="/session-requests.css">
-    <link rel="stylesheet" href="/session-requests-graph.css">
     <link rel="stylesheet" href="/business.css">
     <script src="/session-activity.js" defer></script>
-    <script src="/session-requests-graph.js" defer></script>
-    <script src="/session-requests.js" defer></script>
     <script src="/call-queue.js" defer></script>
     <script src="/voice-player.js" defer></script>
     <script src="/app.js" defer></script>
@@ -66,9 +62,6 @@
         </a>
         <a class="workspace-link" id="navBusiness" href="#business" aria-label="业务组件">
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="5" rx="1"/><path d="M12 8v4M5.5 16v-4h13v4"/><rect x="2.5" y="16" width="6" height="5" rx="1"/><rect x="15.5" y="16" width="6" height="5" rx="1"/></svg>
-        </a>
-        <a class="workspace-link" id="navSessionRequests" href="#session-requests" aria-label="会话交办">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="7" r="2.2"/><circle cx="19" cy="17" r="2.2"/><path d="M8 7h12l-3-3m3 3-3 3M16 17H4l3-3m-3 3 3 3"/></svg>
         </a>
         <a class="workspace-link repo-link" id="repoLink" href="https://github.com/renjiyun06/loom" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 打开 Loom 仓库">
           <!-- GitHub Octicons, copyright (c) 2026 GitHub Inc., MIT, https://github.com/primer/octicons/blob/main/LICENSE -->
@@ -235,55 +228,6 @@
             <button type="button" id="businessFit" aria-label="适应画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg></button>
             <button type="button" id="businessReset" aria-label="还原布局"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v5h5M4.5 9a8 8 0 1 1-.2 6"/></svg></button>
           </div>
-        </div>
-      </main>
-      <main class="requests-page" id="sessionRequestsPage" aria-labelledby="requestTitle" hidden>
-        <header class="requests-header">
-          <h1 id="requestTitle">会话交办</h1>
-          <span id="requestSync" class="requests-count">正在读取…</span>
-          <button class="quiet requests-history-toggle" id="requestHistoryToggle" type="button" aria-controls="requestHistoryPanel" aria-expanded="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v5h5"/><path d="M3.6 9a9 9 0 1 1 .5 7M12 7v5l3.5 2"/></svg>
-            历史记录
-          </button>
-        </header>
-        <p id="requestNotice" class="requests-notice" role="status" hidden></p>
-        <div class="requests-board">
-          <div class="requests-stage">
-            <div id="requestGraph" role="region" aria-label="会话交办实时拓扑图"></div>
-            <div class="requests-canvas-tools">
-              <span>拖动节点调整位置</span>
-              <button type="button" class="quiet" id="requestResetLayout" hidden>还原位置</button>
-            </div>
-          </div>
-          <aside id="requestHistoryPanel" class="requests-drawer" aria-labelledby="requestHistoryTitle" hidden>
-            <header class="requests-panel-heading">
-              <h2 id="requestHistoryTitle">历史记录</h2>
-              <button type="button" class="quiet toolbar-icon" id="requestHistoryClose" aria-label="关闭历史记录">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
-              </button>
-            </header>
-            <div class="requests-drawer-scroll">
-              <p id="requestHistoryStatus" class="requests-message" role="status" hidden></p>
-              <ul class="requests-list" id="requestList" aria-label="已结束的交办"></ul>
-              <button type="button" class="quiet requests-more" id="requestOlder" hidden>加载更早记录</button>
-            </div>
-          </aside>
-          <aside id="requestInspector" class="requests-drawer" aria-labelledby="requestInspectorTitle" hidden>
-            <header class="requests-panel-heading">
-              <button type="button" class="quiet toolbar-icon" id="requestHistoryBack" aria-label="返回历史记录" hidden>
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h15"/></svg>
-              </button>
-              <h2 id="requestInspectorTitle" tabindex="-1">请求详情</h2>
-              <button type="button" class="quiet toolbar-icon" id="requestInspectorClose" aria-label="关闭详情">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
-              </button>
-            </header>
-            <div class="requests-drawer-scroll">
-              <ul class="requests-list" id="requestInspectorList" aria-label="相关请求"></ul>
-              <p class="requests-message" id="requestInspectorEmpty" hidden>当前没有待返回的请求。</p>
-              <div id="requestDetailBody" class="requests-detail-body" hidden></div>
-            </div>
-          </aside>
         </div>
       </main>
     </div>

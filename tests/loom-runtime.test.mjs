@@ -7,17 +7,42 @@ import {DatabaseSync} from 'node:sqlite';
 import {root,paths} from '../src/tools/paths.mjs';
 import {evaluate} from '../src/tools/runtime-client.mjs';
 
-test('the live canvas includes every documented business program', async () => {
-  const guide = fs.readFileSync(path.join(root, 'workspace/10-业务程序目录.md'), 'utf8');
-  const table = guide.split(/\r?\n\s*\r?\n/).find(block => block.startsWith('| 业务程序 |'));
-  assert.ok(table, 'The catalogue needs its business program table');
-  const ids = table.split(/\r?\n/).slice(2).map(row => row.split('|')[2].trim().replaceAll('`', ''));
-  const reply = await evaluate("LMWebConversation businessInventory at: 'programs'", 'canvas-catalogue');
-  assert.equal(reply.ok, true, JSON.stringify(reply));
-  const liveIds = new Set(reply.value.map(p => p.id));
-  assert.equal(liveIds.size, reply.value.length);
-  assert.equal(new Set(ids).size, ids.length);
-  for (const id of ids) assert.ok(liveIds.has(id), 'Canvas listing for ' + id);
+test('the live canvas follows registrations and updates in the business program registry', async () => {
+  const id = 'canvas-contract-' + randomUUID();
+  const result = await evaluate(`| id registered initial updated cards check |
+    id := '${id}'.
+    check := Dictionary new.
+    [
+      LoomBusinessPrograms register: id name: '测试程序' description: '用途一'
+        receiver: #LoomJoke selector: #runIn: application: 'conversation-model' instructions: '说明一'.
+      registered := LoomBusinessPrograms at: id.
+      initial := (LMWebConversation businessInventory at: 'programs') detect: [ :p | (p at: 'id') = id ].
+      check at: 'initial' put: { registered at: 'instructions'. initial at: 'name'.
+        initial at: 'description'. initial at: 'phase' }.
+
+      LoomBusinessPrograms register: id name: '修改后的程序' description: '用途二'
+        receiver: #LoomJoke selector: #loomCanvasContractMissing: application: 'conversation-model' instructions: '说明二'.
+      updated := LoomBusinessPrograms at: id.
+      cards := LMWebConversation businessInventory at: 'programs'.
+      check at: 'registeredIds' put: (LoomBusinessPrograms list collect: [ :p | p at: 'id' ]) asArray sorted.
+      check at: 'canvasIds' put: (cards collect: [ :p | p at: 'id' ]) asArray sorted.
+      check at: 'updatedEntry' put: { updated at: 'name'. updated at: 'description'. updated at: 'instructions'.
+        (updated at: 'receiver') asString. (updated at: 'selector') asString. updated at: 'application' }.
+      check at: 'updatedCards' put: ((cards select: [ :p | (p at: 'id') = id ]) collect: [ :p |
+        { p at: 'name'. p at: 'description'. p at: 'phase' } ]) asArray
+    ] ensure: [
+      LoomBusinessPrograms remove: id ].
+    check at: 'removed' put: { (LoomBusinessPrograms list noneSatisfy: [ :p | (p at: 'id') = id ]).
+      ((LMWebConversation businessInventory at: 'programs') noneSatisfy: [ :p | (p at: 'id') = id ]) }.
+    check`, 'canvas-catalogue');
+  assert.equal(result.ok, true, JSON.stringify(result));
+  const {initial, updatedEntry, updatedCards, registeredIds, canvasIds, removed} = result.value;
+  assert.deepEqual(initial, ['说明一', '测试程序', '用途一', 'ready']);
+  assert.deepEqual(updatedEntry, ['修改后的程序', '用途二', '说明二', 'LoomJoke', 'loomCanvasContractMissing:', 'conversation-model']);
+  assert.deepEqual(updatedCards, [['修改后的程序', '用途二', 'unavailable']]);
+  assert.deepEqual(canvasIds, registeredIds);
+  assert.equal(registeredIds.filter(programId => programId === id).length, 1);
+  assert.deepEqual(removed, [true, true]);
 });
 
 test('portable distribution matches the verified official release',()=>{

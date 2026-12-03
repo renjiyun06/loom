@@ -919,6 +919,23 @@ async function verifyBusinessSessionStatus(page) {
     .some(animation => animation.effect?.getTiming().iterations === Infinity) === expected;
   await state('idle');
   assert.match(await page.$eval(selector + ' .bc-detail-toggle', el => el.textContent), /空闲/);
+  const fields = selector + ' .bc-session-info text';
+  const readFields = () => page.$$eval(fields, nodes => nodes.map(el => el.textContent));
+  assert.deepEqual(await readFields(), ['—', '思考 —', 'Fast —', '上下文 —']);
+  await page.evaluate(() => activityFeed.session({id:'other', state:'idle', model:'fixture-model',
+    modelLabel:'示例模型', effort:'ultra', fast:false, contextPercent:0}));
+  await page.waitForFunction(sel => document.querySelector(sel)?.textContent === '示例模型', {}, fields);
+  assert.deepEqual(await readFields(), ['示例模型', '思考 Ultra', 'Fast 关', '上下文 0%']);
+  assert.doesNotMatch(await page.$eval('#businessCanvas [data-node-id="session:main"]', el => el.getAttribute('aria-label')), /示例模型/);
+  await page.evaluate(() => activityFeed.session({id:'other', state:'idle', model:'a-very-long-model-identifier-that-cannot-fit',
+    effort:'medium', fast:true, contextPercent:74}));
+  await page.waitForFunction(sel => document.querySelector(sel)?.textContent.includes('上下文 74%'), {}, selector);
+  assert.deepEqual((await readFields()).slice(1), ['思考 Medium', 'Fast 开', '上下文 74%']);
+  assert.match(await page.$eval(selector, el => el.getAttribute('aria-label')), /a-very-long-model-identifier-that-cannot-fit/);
+  assert.ok(await page.$$eval(fields, nodes => {
+    const [model, effort, fast, context] = nodes.map(node => node.getBoundingClientRect());
+    return model.right < effort.left && fast.right < context.left && model.bottom < fast.top;
+  }));
   await page.evaluate(() => activityFeed.session({id:'other', state:'running', recent:[]}));
   await state('running');
   assert.equal(await page.$('#businessCanvas [data-kind="session"] .bc-title ~ circle'), null,
@@ -948,12 +965,13 @@ async function assertMainRows(page, {recording = false, expanded = false} = {}) 
     const border = getComputedStyle(summary);
     return {shape: rect(node.querySelector('.bc-shape')), scale: node.getScreenCTM().a,
       title: rect(node.querySelector('.bc-title')), mic: rect(document.getElementById('businessRecordButton')),
+      info: rect(node.querySelector('.bc-session-info')),
       summary: rect(summary), divider: [border.borderTopStyle, parseFloat(border.borderTopWidth), border.borderTopColor],
       recorder: recording ? rect(panel) : null,
       send: recording ? rect(panel.querySelector('#confirmRecording')) : null,
       expanded: summary.getAttribute('aria-expanded'), details: details.checkVisibility() ? rect(details) : null};
   });
-  const {shape, scale, title, mic, summary, divider, recorder, send, details} = layout;
+  const {shape, scale, title, mic, info, summary, divider, recorder, send, details} = layout;
   const centerX = box => box.left + box.width / 2;
   const centerY = box => box.top + box.height / 2;
   const diagnostic = JSON.stringify(layout);
@@ -963,6 +981,8 @@ async function assertMainRows(page, {recording = false, expanded = false} = {}) 
   assert.ok(shape.width / scale > 188 && shape.height / scale > 76, 'The main bubble has room for distinct rows: ' + diagnostic);
   assert.ok(title.right < mic.left && Math.abs(centerY(title) - centerY(mic)) < 8 * scale,
     'Title and microphone share the header row: ' + diagnostic);
+  assert.ok(info.top >= Math.max(title.bottom, mic.bottom) - 1 && info.bottom <= (recorder || summary).top + 1,
+    'The session settings fit between the header and the recorder or activity row: ' + diagnostic);
   assert.ok(Math.max(title.bottom, mic.bottom) <= summary.top + 1,
     'The activity summary is below the header: ' + diagnostic);
   assert.ok(Math.abs(summary.left - shape.left) <= 2 * scale && Math.abs(summary.right - shape.right) <= 2 * scale,
@@ -1679,8 +1699,11 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.ok(await page.$('#chat > #messageScroll [data-id="canvas-live"]'));
   const sessionSummary = '#phoneBusinessCanvas [data-node-id="session:other"] .bc-subtitle';
   for (const title of ['读取活动', '核对结果']) {
-    await page.evaluate(title => activityFeed.session({id: 'other', state: 'running', latestActivity: {title}, recent: []}), title);
+    await page.evaluate(title => activityFeed.session({id: 'other', state: 'running', model:'phone-model', effort:'high',
+      fast:false, contextPercent:28, latestActivity: {title}, recent: []}), title);
     await page.waitForFunction((selector, title) => document.querySelector(selector)?.textContent === title, {}, sessionSummary, title);
+    assert.deepEqual(await page.$$eval('#phoneBusinessCanvas [data-node-id="session:other"] .bc-session-info text',
+      nodes => nodes.map(node => node.textContent)), ['phone-model', '思考 High', 'Fast 关', '上下文 28%']);
   }
   await page.tap('#phoneActivityTab');
   await page.waitForSelector('#phoneBusinessPanel', {hidden: true});

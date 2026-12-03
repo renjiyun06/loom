@@ -1,4 +1,5 @@
 import { describeHandoff } from "./business-playback.js";
+import { SESSION_ACTIVITY_TOP } from "./business-components.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const LAYOUT_KEY = "loom.business-canvas.layout.v1";
@@ -258,12 +259,30 @@ function centerVertically(item, middle) {
   item.setAttribute("transform", "translate(0 " + (middle - box.y - box.height / 2) + ")");
 }
 
+function drawSessionInfo(drawing, node) {
+  const {model, effort, fast, context} = node.sessionInfo;
+  const inset = 14, right = node.data.width - inset;
+  const info = element("g", {class: "bc-session-info"});
+  drawing.append(info);
+  for (const [y, leftText, rightText] of [
+    [SESSION_HEADER_HEIGHT + 16, model, "思考 " + effort],
+    [SESSION_HEADER_HEIGHT + 37, "Fast " + fast, "上下文 " + context],
+  ]) {
+    const left = element("text", {x: inset, y}, leftText);
+    const end = element("text", {x: right, y, "text-anchor": "end"}, rightText);
+    info.append(left, end);
+    fitText(left, right - inset - end.getComputedTextLength() - 10);
+  }
+}
+
 function renderNode(group, node, voiceControl, detail) {
   const title = String(node.title ?? node.id), subtitle = String(node.subtitle ?? "");
   group.setAttribute("data-kind", node.kind);
   if (node.state) group.dataset.state = node.state;
   else delete group.dataset.state;
-  group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric].filter(Boolean).join("，"));
+  const info = node.sessionInfo;
+  const config = info && ["模型 " + info.model, "思考强度 " + info.effort, "Fast " + info.fast, "上下文 " + info.context].join("，");
+  group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric, config].filter(Boolean).join("，"));
   const [shape, seams, bodyTop = 0, shapeBottom = node.height] = outline(node);
   const bodyBottom = shapeBottom - (node.height - node.data.height);
   const middle = (bodyTop + bodyBottom) / 2;
@@ -284,11 +303,19 @@ function renderNode(group, node, voiceControl, detail) {
   const titleEl = element("text", { class: "bc-title", x: start, y: 0,
     "text-anchor": "start" }, title);
   content.append(icon, titleEl);
-  if (detail && !detail.headerToggle) {
-    const baseline = detail.kind === "activity" ? SESSION_HEADER_HEIGHT / 2 + 6 : middle - 6;
+  if (info || (detail && !detail.headerToggle)) {
+    const baseline = info ? SESSION_HEADER_HEIGHT / 2 + 6 : middle - 6;
     content.setAttribute("transform", "translate(0 " + baseline + ")");
     icon.setAttribute("transform", "translate(14 -14) scale(.9)");
     fitText(titleEl, node.data.width - start - (voiceControl ? VOICE_BUTTON_SIZE + 8 : 12));
+    if (info) {
+      drawSessionInfo(drawing, node);
+      if (!detail && subtitle) {
+        const sub = element("text", {class: "bc-subtitle", x: 14, y: SESSION_ACTIVITY_TOP + 23}, subtitle);
+        drawing.append(sub);
+        fitText(sub, node.data.width - 28);
+      }
+    }
     return;
   }
   let titleWidth = detail?.kind === "joke" ? node.width - start - 12 : available;
@@ -400,7 +427,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     voicePanel.style.width = rowWidth + "px";
     const x = node ? width / 2 + (node.x - view.x) * scale : 0;
     const headerY = node ? height / 2 + (node.y - view.y) * scale : 0;
-    const y = headerY + SESSION_HEADER_HEIGHT * scale;
+    const y = headerY + SESSION_ACTIVITY_TOP * scale;
     voicePanel.removeAttribute("data-docked");
     const rowHeight = voicePanel.offsetHeight;
     const inline = node && scale >= .5 && x >= 1 && x + rowWidth < width &&
@@ -432,7 +459,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     const activity = slot.kind === "activity";
     const {headerToggle} = slot;
     const left = activity || headerToggle ? 1 : 12;
-    const summaryTop = headerToggle && slot.kind !== "joke" ? 1 : activity ? SESSION_HEADER_HEIGHT : summaryBottom / 2;
+    const summaryTop = headerToggle && slot.kind !== "joke" ? 1 : activity ? SESSION_ACTIVITY_TOP : summaryBottom / 2;
     const controlsWidth = slot.controlsWidth ?? 44;
     slot.summary.setAttribute("x", headerToggle ? w - controlsWidth - 1 : left);
     slot.summary.setAttribute("y", summaryTop + voiceHeight);
@@ -810,7 +837,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       // Descriptions follow the stored records even when visible counts stay stable.
       if (n.detail && group.getAttribute("aria-description") !== n.detail) group.setAttribute("aria-description", n.detail);
       else if (!n.detail) group.removeAttribute("aria-description");
-      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.sideMetric, n.needsAttention]);
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.sideMetric, n.needsAttention, n.sessionInfo]);
       if (signature !== group.dataset.appearance) {
         renderNode(group, n, voice, detailSlots.get(n.id));
         if (flight?.group === group && !flight.line) {

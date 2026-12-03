@@ -102,7 +102,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     openStream: openOverview, types: ["snapshot", "session"], onUnauthorized,
     onStatus(message) {
       if (message && !overviewError) {
-        for (const session of sessions.values()) session.state = "unknown";
+        for (const id of sessions.keys()) sessions.set(id, {id, state: "unknown"});
         schedulePaint();
       }
       overviewError = message;
@@ -114,10 +114,9 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       let changed = type === "snapshot";
       if (changed) sessions.clear();
       for (const row of rows) {
-        const {id, state} = row;
-        if (!sessions.has(id) || sessions.get(id).state !== state) {
-          changed = true;
-        }
+        const {id} = row;
+        const previous = sessions.get(id);
+        if (!previous || ["state", "modelLabel", "model", "effort", "fast", "contextPercent"].some(key => previous[key] !== row[key])) changed = true;
         sessions.set(id, row);
         details.updateSession(row, type === "session");
       }

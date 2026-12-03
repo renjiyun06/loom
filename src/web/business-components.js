@@ -3,13 +3,16 @@ export const stateNames = new Map(Object.entries({
   paused: "已暂停", interrupted: "已中断", failed: "失败", unknown: "状态未知",
 }));
 
+export const SESSION_ACTIVITY_TOP = 94;
+
 function sessionsByName(sessions, topology) {
   const byName = new Map();
   for (const source of [topology?.sessions, Array.isArray(sessions) ? sessions : sessions?.sessions]) {
     for (const entry of source ?? []) {
       const id = typeof entry === "string" ? entry : entry?.id;
       if (typeof id !== "string" || !id) continue;
-      byName.set(id, entry?.state || byName.get(id) || null);
+      const previous = byName.get(id);
+      byName.set(id, typeof entry === "string" ? previous ?? {} : {...entry, state: entry.state || previous?.state});
     }
   }
   return [...byName].sort(([a], [b]) => {
@@ -70,11 +73,12 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   }
 
   const left = 28, center = 364, right = 708;
-  const firstSessionY = 178, sessionWidth = 236, sessionHeight = 96, rowGap = 116;
+  const firstSessionY = 178, sessionWidth = 236, sessionHeight = SESSION_ACTIVITY_TOP + 48, rowGap = sessionHeight + 20;
+  const relayHeight = 96;
   const recordsWidth = 188, recordsHeight = 88;
-  const queueY = firstSessionY + sessionHeight + 44, queueHeight = 68;
+  const queueY = firstSessionY + relayHeight + 44, queueHeight = 68;
   const peers = Math.max(0, registered.length - 1);
-  const projectY = Math.max(firstSessionY + Math.max(0, peers - 1) * rowGap + 174, queueY + queueHeight + 24);
+  const projectY = Math.max(firstSessionY + Math.max(0, peers - 1) * rowGap + sessionHeight + 78, queueY + queueHeight + 24);
   const date = value => value ? new Date(value).toLocaleString("zh-CN", {hour12:false}) : "";
   function coverage(snapshot) {
     const parts = [];
@@ -106,7 +110,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     "同一笔委托按编号保存发起方、办理方、原请求、办理结果和签收状态。");
   const relay = node("delegation", "component", "会话交办",
     Array.isArray(topology?.active) ? (requests.length ? requests.length + " 笔委托未结束" : "当前无在办委托") : "协调会话之间的委托",
-    center, firstSessionY, 192, sessionHeight, requestDetail(requests) || "受理委托、派发请求，并把办理结果送回发起会话。");
+    center, firstSessionY, 192, relayHeight, requestDetail(requests) || "受理委托、派发请求，并把办理结果送回发起会话。");
 
   const queue = node("call-queue", "component", "调用队列", "按会话查看", center - (sessionWidth - relay.width) / 2,
     queueY, sessionWidth, queueHeight, "按会话列出当前调用和等待顺序。");
@@ -122,7 +126,8 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
 
   // Keep a session in the same place as its work changes. Direction and activity
   // come from its own requests, so the left and right columns do not assign roles.
-  for (const [index, [name, state]] of registered.entries()) {
+  for (const [index, [name, row]] of registered.entries()) {
+    const {state, effort, fast, contextPercent} = row;
     const isLeft = index === 0;
     const peerIndex = index - 1;
     const y = isLeft ? firstSessionY : firstSessionY + peerIndex * rowGap;
@@ -134,6 +139,12 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       requestDetail(own) || "可以发起委托、办理其他会话的请求，并接收应答。");
     session.state = working ? "running" : state;
     session.sessionId = name;
+    session.sessionInfo = {
+      model: row.modelLabel || row.model || "—",
+      effort: effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "—",
+      fast: fast === true ? "开" : fast === false ? "关" : "—",
+      context: Number.isFinite(contextPercent) && contextPercent >= 0 && contextPercent <= 100 ? Math.round(contextPercent) + "%" : "—",
+    };
 
     const sent = own.filter(row => row.from === name);
     const received = own.filter(row => row.to === name);

@@ -59,6 +59,7 @@
 .bc-title, .bc-subtitle { font-family: inherit; text-anchor: start; pointer-events: none; }
 .bc-title { fill: var(--ink); font-size: var(--bc-title-size); font-weight: 620; }
 .bc-subtitle { fill: var(--state-ink); font-size: var(--bc-text-size); }
+.bc-session-info { fill: var(--muted); font-size: var(--bc-text-size); font-variant-numeric: tabular-nums; pointer-events: none; }
 .bc-side-metric, .bc-tag-text { font-family: inherit; fill: var(--muted); pointer-events: none; }
 .bc-subtitle, .bc-side-metric { font-variant-numeric: tabular-nums; }
 .bc-side-metric { font-size: var(--bc-text-size); }

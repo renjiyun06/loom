@@ -83,6 +83,7 @@ let latestSequence;
 let olderQueueRefreshBefore = Infinity;
 let files = [];
 let recording;
+let voiceNoticeTimer;
 let toolbarStatus;
 let toolbarRead;
 let nextToolbarRead = 0;
@@ -124,7 +125,10 @@ function syncBusinessPage(visible) {
   }
   if (businessLoad) return;
   businessLoad = import("./business-page.js").then(({createBusinessPage}) => {
-    businessPage = createBusinessPage(activityClient);
+    businessPage = createBusinessPage({...activityClient, onVoiceInput: () => {
+      if (!recording) return startRecording("business");
+      (toggleRecordingButton.disabled ? confirmRecordingButton : toggleRecordingButton).focus({preventScroll: true});
+    }});
     if (authenticated && workspacePage === "business" && !document.hidden) businessPage.show();
   }).catch(() => {
     const notice = $("businessNotice");
@@ -265,6 +269,10 @@ function syncWorkspacePage() {
   $("activityPage").hidden = !activity;
   if ($("sessionRequestsPage")) $("sessionRequestsPage").hidden = !requests;
   if ($("businessPage")) $("businessPage").hidden = !business;
+  if (changed) {
+    setBusinessVoiceNotice("");
+    if (recording?.source === "business" && !business && !chat && recording.phase === "recording") toggleRecording();
+  }
   const showRail = authenticated && chat && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
   if (chatRail) chatRail.hidden = !showRail;
   const showPhoneActivity = authenticated && chat && phoneNavigation.matches &&
@@ -714,6 +722,7 @@ function leaveChat(message = "") {
   messageInput.value = "";
   fileInput.value = "";
   $("audioInput").value = "";
+  delete $("audioInput").dataset.source;
   passwordInput.value = "";
   setPasswordVisible(false);
   $("shell").hidden = true;
@@ -1596,6 +1605,35 @@ function setSendingIcon(button, pending) {
   else spinner.remove();
 }
 
+function currentRecordButton() {
+  return workspacePage === "business" ? $("businessRecordButton") : recordButton;
+}
+
+function syncVoiceSurface() {
+  const panel = $("businessVoicePanel");
+  if (!panel) return;
+  const onCanvas = authenticated && workspacePage === "business";
+  if (onCanvas && recordingStrip.parentElement !== panel) panel.prepend(recordingStrip);
+  if (!onCanvas && recordingStrip.parentElement !== recordButton.parentElement) recordButton.before(recordingStrip);
+  panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
+  if (onCanvas) businessPage?.positionVoicePanel();
+}
+
+function setBusinessVoiceNotice(message, duration = 0) {
+  window.clearTimeout(voiceNoticeTimer);
+  const notice = $("businessVoiceNotice");
+  if (!notice) return;
+  setText(notice, message);
+  notice.hidden = !message;
+  syncVoiceSurface();
+  if (duration) voiceNoticeTimer = window.setTimeout(() => setBusinessVoiceNotice(""), duration);
+}
+
+function showVoiceError(message = "") {
+  if (workspacePage === "business") setBusinessVoiceNotice(message);
+  else showError("composerError", message);
+}
+
 function updateComposer() {
   const phase = recording?.phase;
   const textLocked = sending === "message";
@@ -1624,6 +1662,7 @@ function updateComposer() {
   fileInput.disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
   for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = attachmentsLocked;
+  syncVoiceSurface();
   updateToolbarControls();
 }
 
@@ -1680,7 +1719,7 @@ function clearRecording() {
   } catch {}
   releaseRecordingDevices(draft);
   updateComposer();
-  if (restoreFocus) recordButton.focus({ preventScroll: true });
+  if (restoreFocus) currentRecordButton()?.focus({ preventScroll: true });
 }
 
 function drawWaveform(levels) {
@@ -1722,32 +1761,33 @@ function finishRecording(draft, chunks, type) {
   const file = new File(chunks, `录音.${extension}`, { type });
   if (!file.size || file.size >= uploadLimit) {
     clearRecording();
-    showError("composerError", file.size ? "语音文件须小于 128 MB。" : "录音为空，请重试。");
+    showVoiceError(file.size ? "语音文件须小于 128 MB。" : "录音为空，请重试。");
     return;
   }
   draft.file = file;
   draft.phase = "draft";
   if (confirmed && canSendMessage()) submitMessage(file);
   else {
-    showError("composerError", "录音已结束，已录制的部分可以发送。");
+    showVoiceError("录音已结束，已录制的部分可以发送。");
     updateComposer();
   }
 }
 
-async function startRecording() {
+async function startRecording(source) {
   if (!authenticated || recording) return;
   if (!canRecord) {
-    showError("composerError", window.isSecureContext
+    showVoiceError(window.isSecureContext
       ? "这个浏览器不支持直接录音，可以选择已有的语音文件。"
       : "浏览器录音需要安全的 HTTPS 连接，也可以选择已有的语音文件。");
+    $("audioInput").dataset.source = source;
     $("audioInput").click();
     return;
   }
-  const restoreFocus = document.activeElement === recordButton;
-  const draft = { phase: "starting", restoreFocus };
+  const restoreFocus = document.activeElement === currentRecordButton();
+  const draft = { phase: "starting", restoreFocus, source };
   recording = draft;
   drawWaveform([]);
-  showError("composerError");
+  showVoiceError();
   updateComposer();
   // Resume Web Audio while the click can still grant permission to use it on iOS.
   const AudioContext = window.AudioContext ?? window.webkitAudioContext;
@@ -1775,7 +1815,7 @@ async function startRecording() {
     recorder.addEventListener("error", () => {
       if (recording !== draft) return;
       clearRecording();
-      showError("composerError", "录音中断，请重试。");
+      showVoiceError("录音中断，请重试。");
     });
     recorder.addEventListener("stop", () => {
       const type = chunks[0]?.type || recorder.mimeType || mimeType || "audio/webm";
@@ -1785,12 +1825,15 @@ async function startRecording() {
     draft.phase = "recording";
     startMeter(draft);
     updateComposer();
-    if (restoreFocus && document.activeElement === document.body) toggleRecordingButton.focus({ preventScroll: true });
+    if (source === "business" && !["business", "chat"].includes(workspacePage)) toggleRecording();
+    if (restoreFocus && (document.activeElement === document.body || document.activeElement === currentRecordButton())) {
+      toggleRecordingButton.focus({ preventScroll: true });
+    }
   } catch (error) {
     if (recording !== draft) return;
     clearRecording();
     const permission = error.name === "NotAllowedError" || error.name === "SecurityError";
-    showError("composerError", permission ? "请在浏览器中允许访问麦克风，然后重试。" : "无法启动录音，请检查麦克风后重试。");
+    showVoiceError(permission ? "请在浏览器中允许访问麦克风，然后重试。" : "无法启动录音，请检查麦克风后重试。");
   }
 }
 
@@ -1804,16 +1847,17 @@ function toggleRecording() {
       recording.recorder.pause();
       recording.phase = "paused";
     }
-    showError("composerError");
+    showVoiceError();
     updateComposer();
   } catch {
-    showError("composerError", "无法暂停或继续录音，请重试。");
+    showVoiceError("无法暂停或继续录音，请重试。");
   }
 }
 
 function confirmRecording() {
   if (confirmRecordingButton.disabled) return;
   const draft = recording;
+  draft.withAttachments = draft.source === "chat" && workspacePage === "chat";
   draft.restoreFocus = document.activeElement === confirmRecordingButton;
   if (draft.file) {
     submitMessage(draft.file);
@@ -1826,15 +1870,18 @@ function confirmRecording() {
     draft.recorder.stop();
   } catch {
     draft.phase = previous;
-    showError("composerError", "无法结束录音，请重试。");
+    showVoiceError("无法结束录音，请重试。");
     updateComposer();
   }
 }
 
 async function submitMessage(audio) {
   if (!canSendMessage()) return;
-  if (audio && files.reduce((total, file) => total + file.size, audio.size) >= uploadLimit) {
-    showError("composerError", "语音和附件的总大小须小于 128 MB。");
+  const includeFiles = !audio || recording?.withAttachments;
+  const attachments = includeFiles ? files : [];
+  const reportError = audio ? showVoiceError : (message) => showError("composerError", message);
+  if (audio && attachments.reduce((total, file) => total + file.size, audio.size) >= uploadLimit) {
+    reportError("语音和附件的总大小须小于 128 MB。");
     updateComposer();
     return;
   }
@@ -1842,22 +1889,25 @@ async function submitMessage(audio) {
   const form = new FormData();
   form.append("text", audio ? "" : messageInput.value.trim());
   if (audio) form.append("audio", audio);
-  for (const file of files) form.append("files", file);
+  for (const file of attachments) form.append("files", file);
   sending = audio ? "voice" : "message";
   updateComposer();
-  showError("composerError");
+  reportError();
   try {
     await api("messages", { method: "POST", body: form, failure: "消息发送失败，请重试。" });
     if (generation !== session) return;
     if (!audio) messageInput.value = "";
-    files = [];
-    renderDraftFiles();
+    if (includeFiles) {
+      files = [];
+      renderDraftFiles();
+    }
     if (audio) {
       if (recording?.file === audio) clearRecording();
+      if (workspacePage === "business") setBusinessVoiceNotice("录音已发送到主会话", 2500);
     } else {
       resizeComposer();
     }
-    scrollToLatest();
+    if (workspacePage === "chat") scrollToLatest();
     busy = true;
     callQueue?.refresh();
   } catch (error) {
@@ -1865,7 +1915,7 @@ async function submitMessage(audio) {
     if (error.status === 401) {
       leaveChat(signInExpired);
     } else {
-      showError("composerError", error.message);
+      reportError(error.message);
     }
   } finally {
     if (generation === session) {
@@ -1920,24 +1970,26 @@ composer.addEventListener("paste", (event) => {
 });
 $("audioInput").addEventListener("change", (event) => {
   const [file] = event.target.files;
+  const source = event.target.dataset.source ?? "chat";
+  delete event.target.dataset.source;
   event.target.value = "";
   if (!file || recording || !authenticated) return;
   if (!file.size || file.size >= uploadLimit) {
-    showError("composerError", file.size ? "语音文件须小于 128 MB。" : "语音文件为空。");
+    showVoiceError(file.size ? "语音文件须小于 128 MB。" : "语音文件为空。");
     return;
   }
-  recording = { phase: "draft", file, restoreFocus: document.activeElement === recordButton };
+  recording = { phase: "draft", file, source, restoreFocus: document.activeElement === currentRecordButton() };
   drawWaveform([]);
-  showError("composerError");
+  showVoiceError();
   updateComposer();
   if (!confirmRecordingButton.disabled && document.activeElement === document.body) confirmRecordingButton.focus({ preventScroll: true });
 });
-recordButton.addEventListener("click", startRecording);
+recordButton.addEventListener("click", () => startRecording("chat"));
 toggleRecordingButton.addEventListener("click", toggleRecording);
 confirmRecordingButton.addEventListener("click", confirmRecording);
 cancelRecordingButton.addEventListener("click", () => {
   clearRecording();
-  showError("composerError");
+  showVoiceError();
 });
 $("retryButton").addEventListener("click", refreshState);
 historyButton.addEventListener("click", loadOlderMessages);

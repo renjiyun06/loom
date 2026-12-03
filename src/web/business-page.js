@@ -2,10 +2,11 @@ import {businessComponents} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 
-export function createBusinessPage({api, openOverview, onUnauthorized}) {
+export function createBusinessPage({api, openOverview, onUnauthorized, onVoiceInput}) {
   const byId = id => document.getElementById(id);
   const svg = byId("businessCanvas");
   const notice = byId("businessNotice");
+  const voicePanel = byId("businessVoicePanel");
   const sessions = new Map();
   let topology, topologyKey, sources, sourcesKey, cursor, recentCount;
   let visible = false, frame = 0;
@@ -17,8 +18,25 @@ export function createBusinessPage({api, openOverview, onUnauthorized}) {
     notice.hidden = !text;
   }
 
+  function positionVoicePanel() {
+    if (!voicePanel) return;
+    const button = byId("businessRecordButton");
+    if (button) button.setAttribute("aria-expanded", String(!voicePanel.hidden && !byId("recordingStrip").hidden));
+    if (!visible || voicePanel.hidden) return;
+    const stage = svg.getBoundingClientRect();
+    const anchor = button?.getBoundingClientRect();
+    const margin = 8, width = voicePanel.offsetWidth, height = voicePanel.offsetHeight;
+    const left = anchor ? anchor.right - stage.left - width : (stage.width - width) / 2;
+    let top = anchor ? anchor.bottom - stage.top + margin : stage.height - height - 64;
+    if (anchor && top + height + margin > stage.height) top = anchor.top - stage.top - margin - height;
+    voicePanel.style.left = Math.max(margin, Math.min(left, stage.width - width - margin)) + "px";
+    voicePanel.style.top = Math.max(margin, Math.min(top, stage.height - height - margin)) + "px";
+  }
+
   const canvas = createBusinessCanvas({
     svg,
+    onVoiceInput: voicePanel && onVoiceInput,
+    onLayout: positionVoicePanel,
     onZoomChange(scale) { byId("businessZoomValue").textContent = Math.round(scale * 100) + "%"; },
   });
 
@@ -141,5 +159,5 @@ export function createBusinessPage({api, openOverview, onUnauthorized}) {
     overviewError = topologyError = sourceError = handoffError = "";
     canvas.update({nodes: [], edges: []});
   }
-  return {show, hide, reset};
+  return {show, hide, reset, positionVoicePanel};
 }

@@ -103,6 +103,29 @@
   position: absolute; z-index: 1; top: .8rem; left: 1rem; max-width: calc(100% - 2rem); margin: 0;
   padding: .45rem .75rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--surface); font-size: .8125rem;
 }
+.business-voice-panel {
+  position: absolute;
+  z-index: 2;
+  max-width: calc(100% - 16px);
+  width: max-content;
+  padding: .25rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  box-shadow: 0 3px 12px rgb(0 0 0 / .1);
+}
+.business-voice-panel .recording { border: 0; }
+.business-voice-panel p { margin: .3rem .5rem; max-width: 22rem; font-size: .875rem; }
+.bc-voice-button {
+  width: 100%; height: 100%; display: grid; place-items: center;
+  padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink); touch-action: manipulation;
+}
+.bc-voice-button svg {
+  width: 34px; height: 34px; padding: 7px; border: 1px solid var(--line); border-radius: 50%;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.bc-voice-button:is(:hover, :focus-visible, [aria-expanded="true"]) svg { background: var(--active); border-color: var(--focus-line); }
+.bc-voice-button:focus-visible { outline-offset: -2px; }
 .phone-business-link { display: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .phone-activity-drawer:not([data-panel-open]) > .phone-activity-toggle { margin-inline-end: 4.4rem; }

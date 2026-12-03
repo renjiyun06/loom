@@ -568,7 +568,8 @@ async function assertModelStatus(page, label, fastEnabled, phone = false) {
   if (!phone) assert.ok(status.groupGap > status.innerGap, JSON.stringify(status));
 }
 
-const browser = await puppeteer.launch({executablePath, headless: true, pipe: true});
+const browser = await puppeteer.launch({executablePath, headless: true, pipe: true,
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']});
 async function verifyActivityCards(errors) {
   const page = await browser.newPage();
   page.on('pageerror', error => errors.push(error.message));
@@ -925,6 +926,94 @@ async function verifyBusinessSessionStatus(page) {
   assert.ok(await page.$eval(selector, hasPulse, false), 'An idle session must stop pulsing');
 }
 
+async function verifyCanvasVoice(page) {
+  const mic = '#businessRecordButton';
+  const panel = '#businessVoicePanel';
+  const toggle = panel + ' #toggleRecording';
+  const confirm = panel + ' #confirmRecording';
+  assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="session:"] button', buttons =>
+    buttons.map(button => button.closest('[data-node-id]').dataset.nodeId)), ['session:main']);
+
+  // Exercise Chromium's real recorder on its synthetic microphone; reject one upload locally.
+  await page.evaluate(() => {
+    const probe = window.canvasVoiceProbe = {uploads: []};
+    const start = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = function(...args) {
+      probe.recorder = this;
+      return start.apply(this, args);
+    };
+    const fetch = window.fetch.bind(window);
+    window.fetch = (resource, options) => {
+      if (new URL(resource, location.href).pathname === '/api/messages' && options?.body instanceof FormData) {
+        const form = options.body, file = form.get('audio');
+        probe.uploads.push({file, text: form.get('text'), files: form.getAll('files').map(item => item.name)});
+        if (probe.uploads.length === 1) {
+          return Promise.resolve(new Response(JSON.stringify({error: '测试用录音发送失败'}), {
+            status: 503, headers: {'Content-Type': 'application/json'},
+          }));
+        }
+      }
+      return fetch(resource, options);
+    };
+  });
+
+  const point = await page.$eval(mic, button => {
+    const bounds = button.getBoundingClientRect();
+    return {x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2};
+  });
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x + 12, point.y, {steps: 3});
+  await page.mouse.up();
+  assert.ok(await page.$eval(panel, el => el.hidden), 'Dragging across the microphone must not start recording');
+
+  await page.focus(mic);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible: true});
+  await page.click(toggle);
+  await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
+  assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
+  await page.click(toggle);
+  await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled');
+  assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'recording');
+  await page.click(panel + ' #cancelRecording');
+  await page.waitForSelector(panel, {hidden: true});
+  assert.deepEqual(await page.evaluate(() => [canvasVoiceProbe.uploads.length,
+    ...canvasVoiceProbe.recorder.stream.getTracks().map(track => track.readyState)]), [0, 'ended']);
+
+  await page.click(mic);
+  await page.waitForSelector(confirm + ':enabled', {visible: true});
+  await page.waitForFunction(() => [...document.querySelectorAll('#businessVoicePanel .recording-wave span')]
+    .some(bar => parseFloat(bar.style.height) > 3));
+  await page.click(confirm);
+  await page.waitForFunction(() => window.canvasVoiceProbe.uploads.length === 1 &&
+    !document.querySelector('#confirmRecording').disabled &&
+    document.querySelector('#businessVoiceNotice').checkVisibility() &&
+    document.querySelector('#businessVoiceNotice').textContent.includes('测试用录音发送失败'));
+  const posted = page.waitForRequest(request => new URL(request.url()).pathname === '/api/messages' &&
+    request.method() === 'POST' && request.headers()['content-type']?.startsWith('multipart/form-data'));
+  await page.click(confirm);
+  await posted;
+  await page.waitForSelector(panel + ' #recordingStrip', {hidden: true});
+  await page.waitForFunction(() => document.querySelector('#businessVoiceNotice').checkVisibility() &&
+    document.querySelector('#businessVoiceNotice').textContent.includes('录音已发送到主会话'));
+  const sent = await page.evaluate(() => {
+    const {uploads, recorder} = canvasVoiceProbe;
+    return {attempts: uploads.length, sameAudio: uploads[0].file === uploads[1].file,
+      size: uploads[1].file?.size, type: uploads[1].file?.type, text: uploads[1].text, files: uploads[1].files,
+      stopped: recorder.stream.getTracks().every(track => track.readyState === 'ended'),
+      draft: document.querySelector('#messageInput').value, draftFiles: document.querySelector('#draftFiles').textContent};
+  });
+  assert.equal(sent.attempts, 2);
+  assert.ok(sent.sameAudio && sent.size > 0 && sent.stopped, 'Retry sends the captured audio after releasing the microphone');
+  assert.match(sent.type, /^audio\//);
+  assert.equal(sent.text, '');
+  assert.deepEqual(sent.files, []);
+  assert.equal(sent.draft, '聊天文字草稿');
+  assert.match(sent.draftFiles, /chat-draft.txt/);
+  assert.equal(new URL(page.url()).hash, '#business');
+}
+
 async function verifyBusinessPage(page, origin) {
   const nodes = '#businessCanvas .bc-node[data-node-id]';
   const zoom = () => page.$eval('#businessZoomValue', element => Number.parseFloat(element.textContent));
@@ -996,6 +1085,14 @@ async function verifyBusinessPage(page, origin) {
   await page.setViewport({width: 1280, height: 760});
   await page.goto(origin + '#chat');
   await page.waitForSelector('#navBusiness', {visible: true});
+  await page.$eval('#messageInput', input => {
+    input.value = '聊天文字草稿';
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    const fileInput = document.getElementById('fileInput'), transfer = new DataTransfer();
+    transfer.items.add(new File(['chat draft'], 'chat-draft.txt'));
+    fileInput.files = transfer.files;
+    fileInput.dispatchEvent(new Event('change', {bubbles: true}));
+  });
   await page.click('#navBusiness');
   await waitForCanvas();
   assert.equal(new URL(page.url()).hash, '#business');
@@ -1011,10 +1108,11 @@ async function verifyBusinessPage(page, origin) {
   assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-subtitle', el => el.textContent), '1 份资料');
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
   assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
-    ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut']);
+    ['businessFit', 'businessRecordButton', 'businessReset', 'businessZoomIn', 'businessZoomOut']);
   assert.ok(await page.$eval('#businessReset', button => button.closest('.business-tools')?.contains(document.getElementById('businessFit'))));
   assert.doesNotMatch(await page.$$eval(nodes + '[data-node-id^="session:"]', ns => ns.map(n => n.textContent).join('\n')),
     /主会话|命名会话/);
+  await verifyCanvasVoice(page);
   await verifyBusinessSessionStatus(page);
 
   await page.click('#businessFit');
@@ -1090,6 +1188,11 @@ async function verifyBusinessPage(page, origin) {
   await page.tap('#phoneNavBusiness');
   await waitForCanvas();
   assert.equal(new URL(page.url()).hash, '#business');
+  await page.tap('#businessRecordButton');
+  await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
+  await page.tap('#businessVoicePanel #cancelRecording');
+  await page.waitForSelector('#businessVoicePanel', {hidden: true});
+  assert.equal(new URL(page.url()).hash, '#business');
   const initialPhoneZoom = await zoom();
   assert.ok(initialPhoneZoom >= 85 && initialPhoneZoom <= 95,
     `The phone should start with readable zoom, got ${initialPhoneZoom}%`);
@@ -1129,6 +1232,10 @@ async function verifyBusinessPage(page, origin) {
   await page.waitForSelector('#chat', {visible: true});
   await page.waitForSelector('#businessPage', {hidden: true});
   assert.equal(new URL(page.url()).hash, '#chat');
+  await page.tap('#recordButton');
+  await page.waitForSelector('#composer #recordingStrip #toggleRecording:enabled', {visible: true});
+  await page.tap('#composer #cancelRecording');
+  await page.waitForSelector('#recordButton', {visible: true});
 }
 
 async function run() {
@@ -1376,7 +1483,7 @@ async function run() {
     firstState.resolve();
     await verifyBusinessPage(shell, origin);
     assert.deepEqual(errors, []);
-    console.log('Business canvas navigation, saved layouts, readable phone view, full graph fit and pinch zoom passed.');
+    console.log('Business canvas navigation, main session voice input, saved layouts and phone gestures passed.');
     return;
   }
   if (requestsOnly) {

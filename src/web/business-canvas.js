@@ -228,23 +228,49 @@ function fitText(element, available) {
   }
   element.textContent = chars.slice(0, lower).join("") + "…";
 }
-function renderNode(group, node) {
+const VOICE_BUTTON_SIZE = 48;
+
+function createVoiceControl(onClick) {
+  const slot = element("foreignObject", {width: VOICE_BUTTON_SIZE, height: VOICE_BUTTON_SIZE});
+  const button = document.createElement("button");
+  button.type = "button";
+  button.id = "businessRecordButton";
+  button.className = "bc-voice-button";
+  button.title = "主会话语音输入";
+  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-controls", "businessVoicePanel");
+  button.setAttribute("aria-expanded", "false");
+  const mic = element("svg", {viewBox: "0 0 24 24", "aria-hidden": "true"});
+  mic.append(element("path", {d: "M12 19v3m7-12v2a7 7 0 0 1-14 0v-2"}),
+    element("rect", {x: 9, y: 2, width: 6, height: 13, rx: 3}));
+  button.append(mic);
+  button.addEventListener("click", onClick);
+  slot.append(button);
+  return slot;
+}
+
+function renderNode(group, node, voiceControl) {
   const title = String(node.title ?? node.id), subtitle = String(node.subtitle ?? "");
   group.setAttribute("data-kind", node.kind);
   if (node.state) group.dataset.state = node.state;
   else delete group.dataset.state;
   group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric].filter(Boolean).join("，"));
   const [shape, seams, bodyTop = 0, bodyBottom = node.height] = outline(node);
-  group.replaceChildren(
+  const drawing = group.firstElementChild;
+  drawing.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
   );
-  if (seams) group.append(element("path", { class: "bc-seam", d: seams,
+  if (seams) drawing.append(element("path", { class: "bc-seam", d: seams,
     stroke: "currentColor", fill: node.kind === "component" ? "white" : "none" }));
   const content = element("g");
-  group.append(content);
+  drawing.append(content);
   const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
     transform: "translate(14 " + (subtitle ? -5 : -14) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
-  const start = 40, right = node.width - 12, available = right - start;
+  const start = 40, right = node.width - 12 - (voiceControl ? VOICE_BUTTON_SIZE : 0), available = right - start;
+  if (voiceControl) {
+    voiceControl.setAttribute("x", node.width - VOICE_BUTTON_SIZE - 6);
+    voiceControl.setAttribute("y", (bodyTop + bodyBottom - VOICE_BUTTON_SIZE) / 2);
+  }
   const titleEl = element("text", { class: "bc-title", x: start, y: 0,
     "text-anchor": "start" }, title);
   content.append(icon, titleEl);
@@ -289,7 +315,7 @@ function renderNode(group, node) {
   content.setAttribute("transform", "translate(0 " + dy + ")");
 }
 
-export function createBusinessCanvas({ svg, onZoomChange }) {
+export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, onLayout }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -306,6 +332,11 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
   const nodeGroups = new Map(), edgeGroups = new Map();
   let nodes = new Map(), edges = [], gesture = null;
   const touches = new Map();
+  let voicePress = null;
+  const voiceControl = onVoiceInput && createVoiceControl(event => {
+    if (event.detail > 1 || (event.detail !== 0 && voicePress?.cancelled)) return;
+    onVoiceInput(event.currentTarget);
+  });
   let pinch = null;
   let viewMode = camera ? "manual" : fullView ? "fit" : "initial";
   let view = camera || { x: 0, y: 0, scale: 1 };
@@ -327,6 +358,7 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
       lastZoom = view.scale;
       onZoomChange?.(view.scale);
     }
+    onLayout?.();
   }
   function applyPosition(n) {
     nodeGroups.get(n.id).setAttribute("transform", "translate(" + n.x + " " + n.y + ")");
@@ -466,6 +498,7 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
     n.y = clamp(y, -MAX_COORD, MAX_COORD);
     positions.set(n.id, [n.x, n.y]);
     applyPosition(n);
+    if (voiceControl && n.id === "session:main") onLayout?.();
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
   }
   function fitView() {
@@ -516,9 +549,12 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
       const [x,y] = positions.get(data.id) || [data.x,data.y];
       const n = { ...data, x, y, data };
       next.set(n.id, n);
+      const voice = n.id === "session:main" && voiceControl;
       let group = nodeGroups.get(n.id);
       if (!group) {
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group", tabindex: 0 });
+        group.append(element("g"));
+        if (voice) group.append(voice);
         nodeGroups.set(n.id, group);
         nodesLayer.append(group);
       }
@@ -527,7 +563,7 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
       else if (!n.detail) group.removeAttribute("aria-description");
       const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.sideMetric, n.needsAttention]);
       if (signature !== group.dataset.appearance) {
-        renderNode(group, n);
+        renderNode(group, n, voice);
         if (flight?.group === group && !flight.line) {
           flight.label.setAttribute("x", n.width/2);
           group.append(flight.overlay);
@@ -550,6 +586,7 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
       previousGeometry = geometry;
     }
     resize();
+    onLayout?.();
   }
 
   function localPoint(event) {
@@ -587,6 +624,18 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
   }
   function press(e) {
     if (e.button !== 0 && e.button !== 1) return;
+    if (voicePress?.active && e.pointerId !== voicePress.id) {
+      voicePress.cancelled = true;
+      return;
+    }
+    if (e.target.closest?.(".bc-voice-button")) {
+      if (e.button !== 0) return;
+      voicePress = {id: e.pointerId, x: e.clientX, y: e.clientY, active: true,
+        cancelled: !e.isPrimary || !!gesture || !!pinch};
+      // Retain the native button click and keyboard behavior. The canvas must not capture this pointer.
+      try { voiceControl.firstElementChild.setPointerCapture(e.pointerId); } catch { /* Pointer already ended. */ }
+      return;
+    }
     const [x,y] = localPoint(e);
     if (e.pointerType === "touch") {
       if (gesture && !touches.has(gesture.pointer)) return;
@@ -607,6 +656,10 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
     e.preventDefault();
   }
   function track(e) {
+    if (voicePress?.active && voicePress.id === e.pointerId) {
+      if (Math.hypot(e.clientX - voicePress.x, e.clientY - voicePress.y) >= 4) voicePress.cancelled = true;
+      return;
+    }
     if (touches.has(e.pointerId)) {
       touches.set(e.pointerId, localPoint(e));
       if (pinch) {
@@ -635,6 +688,12 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
     e.preventDefault();
   }
   function finish(e) {
+    if (voicePress?.active && voicePress.id === e.pointerId) {
+      track(e);
+      voicePress.cancelled ||= e.type !== "pointerup";
+      voicePress.active = false;
+      return;
+    }
     if (e.type === "lostpointercapture" && e.target !== svg) return;
     if (pinch && touches.has(e.pointerId)) {
       if (e.type === "pointerup") track(e);
@@ -670,7 +729,7 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
     zoomBy(Math.exp(clamp(-e.deltaY * unit * 0.0015, -1.3, 1.3)), localPoint(e));
   }
   function key(e) {
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.(".bc-voice-button")) return;
     const n = nodes.get(e.target.closest?.(".bc-node")?.dataset.nodeId);
     if (!n) return;
     const dir = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[e.key];

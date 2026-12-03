@@ -31,7 +31,7 @@ function recordedRequests(topology) {
 }
 
 function requestDetail(requests) {
-  const lines = requests.slice(0, 8).map(row => row.from + " → " + row.to + " · " + row.phase.label);
+  const lines = requests.slice(0, 8).map(row => row.from + " → " + row.to + "，" + row.phase.label);
   if (requests.length > lines.length) lines.push("另有 " + (requests.length - lines.length) + " 笔委托");
   return lines.join("\n");
 }
@@ -72,10 +72,15 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   ].map(([key, id, title, unit, x, explanation]) => {
     const data = sources?.channels?.[key];
     const measure = key === "mail" ? " 封" : " 条";
-    const summary = data?.ready ? data.total + measure + " · " + data.pending + measure + unit : data ? "数据暂不可用" : "正在读取";
+    const summary = data?.ready ? "共 " + data.total + measure : data ? "数据暂不可用" : "正在读取";
     const detail = [explanation, data?.ready ? "累计 " + data.total + measure + "，" + unit + " " + data.pending + measure + "。" : "",
       data?.latestAt ? "最近收到：" + date(data.latestAt) : ""].filter(Boolean).join("\n");
-    return node(id, "channel", title, summary, x, 18, 184, 76, detail);
+    const channel = node(id, "channel", title, summary, x, 18, 184, 76, detail);
+    if (data?.ready) {
+      channel.sideMetric = data.pending + measure + unit;
+      channel.needsAttention = data.pending > 0;
+    }
+    return channel;
   });
   const record = node("record", "records", "交办记录", recentCount == null ? "" :
     "最近 " + recentCount + " 笔委托", 760, 18, 194, 76,
@@ -95,20 +100,19 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   const projectName = id => registeredProjects.get(id)?.name || archiveProjects.get(id)?.snapshot?.projectName || id;
   const registeredKnown = Array.isArray(inventory?.projects);
   const archiveKnown = archives?.historyReady && archives.attachmentsReady && archives.materialsReady && archives.snapshotsReady;
-  const projectSummary = [registeredKnown ? registeredProjects.size + " 已登记" : "登记待读取",
-    archiveKnown ? archiveProjects.size + " 有存档" : "存档待读取"].join(" · ");
-  const project = node("project", "project", "项目", projectSummary, center, projectY, 192, 76,
+  const project = node("project", "project", "项目", registeredKnown ? "已登记 " + registeredProjects.size + " 项" : "登记待读取", center, projectY, 192, 76,
     "登记信息来自当前运行的项目名册。存档来自按项目归属保存的对话、资料和快照。");
+  project.sideMetric = archiveKnown ? "有存档 " + archiveProjects.size + " 项" : "存档待读取";
   const archived = [...archiveProjects.values()];
   const materialRows = archived.filter(p => p.materialCount > 0);
   const snapshots = archived.filter(p => p.snapshot);
   const material = node("material", "document", "项目资料", archives?.materialsReady && archives?.attachmentsReady ?
     materialRows.reduce((sum, p) => sum + p.materialCount, 0) + " 份项目资料" : "文件与附件", right, projectY, sessionWidth, 76,
-    materialRows.map(p => projectName(p.id) + " · " + p.materialCount + " 份\n" + p.materialNames.join("、")).join("\n\n") ||
+    materialRows.map(p => projectName(p.id) + "收录 " + p.materialCount + " 份\n" + p.materialNames.join("、")).join("\n\n") ||
     "收录直接登记的资料和已归入项目的对话附件。");
   const snapshot = node("snapshot", "document", "项目快照", archives?.snapshotsReady ?
     snapshots.length + " 份最新快照" : "进展、决定与待办", center, projectY + 146, 192, 76,
-    snapshots.map(p => [projectName(p.id), date(p.snapshot.generatedAt), coverage(p.snapshot)].filter(Boolean).join(" · ")).join("\n\n") ||
+    snapshots.map(p => [projectName(p.id), date(p.snapshot.generatedAt), coverage(p.snapshot)].filter(Boolean).join("，")).join("\n\n") ||
     "保存每个项目最新的快照。");
 
   // Keep a session in the same place as its work changes. Direction and activity
@@ -143,11 +147,11 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     const live = [receivedPhases.get("working"), sentPhases.get("returning")].filter(Boolean);
     const waiting = receivedPhases.get("waiting") || receivedPhases.get("awaitingResult") ||
       sentPhases.get("replyReady") || sentPhases.get("awaitingAck");
-    const incomingLabel = live.join(" · ") || waiting || incoming.join(" · ");
+    const incomingLabel = live.join("、") || waiting || incoming.join("、");
     const tag = "session:" + name;
 
     if (isLeft) {
-      edge(tag + ":out", session, relay, outgoing.join(" · "), "right", "left", .27, .27);
+      edge(tag + ":out", session, relay, outgoing.join("、"), "right", "left", .27, .27);
       edge(tag + ":in", relay, session, incomingLabel, "left", "right", .77, .77, [], live.length > 0);
       // Both are structural links. Only main handles these three user channels.
       if (name === "main") {
@@ -168,7 +172,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       const dispatchPath = peerIndex ? [[outwardX, relay.y + relay.height * relayIn], [outwardX, y + sessionHeight * .27]] : [];
       const responsePath = peerIndex ? [[inwardX, y + sessionHeight * .77], [inwardX, relay.y + relay.height * relayOut]] : [];
       edge(tag + ":in", relay, session, incomingLabel, "right", "left", relayIn, .27, dispatchPath, live.length > 0);
-      edge(tag + ":out", session, relay, outgoing.join(" · "), "left", "right", .77, relayOut, responsePath);
+      edge(tag + ":out", session, relay, outgoing.join("、"), "left", "right", .77, relayOut, responsePath);
     }
   }
   edge("delegation-record", relay, record, "登记办理经过", "top", "bottom", .85, .5,
@@ -183,16 +187,17 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   const sessionNodes = new Map(nodes.filter(n => n.kind === "session").map(n => [n.title, n]));
   projectIds.forEach((id, index) => {
     const entry = registeredProjects.get(id), archive = archiveProjects.get(id);
-    const status = entry ? "已登记" : registeredKnown ? "仅存档" : "有存档 · 登记待确认";
-    const info = [status + " · " + id];
+    const status = entry ? "已登记" : registeredKnown ? "仅存档" : "登记待确认";
+    const info = [id + "，" + status];
     if (archive?.messageCount != null) info.push(archive.messageCount + " 条归属消息");
     if (archive?.materialCount != null) info.push(archive.materialCount + " 份资料" +
       (archive.materialNames.length ? "，包括 " + archive.materialNames.join("、") : ""));
-    if (archive?.snapshot) info.push(["最新快照", date(archive.snapshot.generatedAt), coverage(archive.snapshot)].filter(Boolean).join(" · "));
-    const instance = node("project:" + id, "project", projectName(id), status + (archive?.materialCount ?
-      " · " + archive.materialCount + " 份资料" : ""), instancesX, projectY + index * 100, 215, 76, info.join("\n"));
+    if (archive?.snapshot) info.push(["最新快照", date(archive.snapshot.generatedAt), coverage(archive.snapshot)].filter(Boolean).join("，"));
+    const instance = node("project:" + id, "project", projectName(id),
+      archive?.materialCount != null ? archive.materialCount + " 份资料" : "", instancesX, projectY + index * 100, 215, 76, info.join("\n"));
+    instance.statusTag = status;
     const trunk = instancesX - 66, branchY = project.y - 32;
-    edge("project-item:" + id, project, instance, entry ? "登记项目" : "保存归档", "top", "left", .82, .5,
+    edge("project-item:" + id, project, instance, "", "top", "left", .82, .5,
       [[project.x + project.width * .82, branchY], [trunk, branchY], [trunk, instance.y + instance.height / 2]]);
     for (const name of entry?.sessionIds ?? []) {
       if (sessionNodes.has(name)) edge("project-link:" + JSON.stringify([id,name]), instance, sessionNodes.get(name), "关联会话", "top", "bottom");
@@ -201,12 +206,12 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
 
   if (inventory) {
     const services = inventory.programs ?? [], tasks = inventory.schedules;
-    const state = phase => ({ready:"已就绪", failed:"启动失败", disabled:"已停用", starting:"启动中"})[phase] || "状态待确认";
+    const state = phase => ({ready:"已就绪", failed:"启动失败", disabled:"已停用", starting:"启动中", unavailable:"入口不可用"})[phase] || "状态待确认";
     const catalog = node("programs", "component", "业务程序", services.length + " 项已接入", instancesX, 18, 215, 76,
-      services.map(p => p.name + " · " + state(p.phase) + "\n" + p.description).join("\n\n"));
+      services.map(p => p.name + "，" + state(p.phase) + "\n" + p.description).join("\n\n"));
     const schedules = node("schedules", "component", "定时任务", Array.isArray(tasks) ? tasks.filter(t => t.enabled).length +
       " 项已启用" : "名册暂不可用", instancesX, 178, 215, 76, tasks?.length ?
-        tasks.map(t => t.id + " · " + (t.enabled ? "已启用" : "已停用")).join("\n") :
+        tasks.map(t => t.id + "，" + (t.enabled ? "已启用" : "已停用")).join("\n") :
         Array.isArray(tasks) ? "当前没有已配置的定时任务。" : "暂时无法读取定时任务名册。");
     edge("schedule-programs", schedules, catalog, "可定时运行", "top", "bottom");
     function connectItem(id, parent, child, label) {
@@ -215,8 +220,8 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
         [[fork, parent.y + parent.height / 2], [fork, child.y + child.height / 2]]);
     }
     services.forEach((p, i) => {
-      const n = node("program:" + p.id, "component", p.name, state(p.phase), instancesX + 315, 18 + i*104, 210, 76, p.description);
-      connectItem("program-item:" + p.id, catalog, n, "业务程序");
+      const n = node("program:" + p.id, "component", p.name, state(p.phase), instancesX + 315, 18 + i*104, 228, 76, p.description);
+      connectItem("program-item:" + p.id, catalog, n, "");
     });
     (tasks || []).forEach((task, i) => {
       const n = node("schedule:" + task.id, "component", task.id, task.enabled ? "已启用" : "已停用",

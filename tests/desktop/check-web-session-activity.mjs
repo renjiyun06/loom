@@ -890,7 +890,10 @@ function businessFixture(pathname) {
       archives: {historyReady: true, attachmentsReady: true, materialsReady: true, snapshotsReady: true,
         projects: [{id: 'chord', messageCount: 3, materialCount: 1, registeredMaterialCount: 1,
           attachmentCount: 0, materialNames: ['练习样稿.pdf'], snapshot: null}]},
-      inventory: {projects: [], programs: [{id:'voice', name:'录音转录', phase:'ready', description:'处理录音。'}], schedules: []}};
+      inventory: {projects: [], programs: [
+        {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', description:'讲个笑话。'},
+        {id:'voice', name:'录音转录', phase:'ready', description:'处理录音。'},
+      ], schedules: []}};
   }
   if (pathname === '/api/business/handoffs') {
     const id = 'fixture-card', from = 'main', to = 'cedar';
@@ -956,7 +959,8 @@ async function verifyBusinessPage(page, origin) {
       const rendered = new Set([...document.querySelectorAll(selector)].map(node => node.dataset.nodeId));
       return ids.every(id => rendered.has(id));
     }, {}, nodes, ['delegation', 'project', 'snapshot', 'session:main', 'session:cedar', 'session:other',
-      'channel:mail', 'channel:weixin', 'project:chord', 'program:voice']);
+      'channel:mail', 'channel:weixin', 'project:chord', 'program:voice', 'program:joke']);
+    assert.equal(await page.$eval('[data-node-id="program:joke"] .bc-title', el => el.textContent), 'LoomJoke 讲个笑话');
   };
 
   await page.setViewport({width: 1280, height: 760});
@@ -968,10 +972,11 @@ async function verifyBusinessPage(page, origin) {
   assert.equal(await page.$eval('#navBusiness', link => link.getAttribute('aria-current')), 'page');
   await page.waitForSelector('#chat', {hidden: true});
 
-  for (const [id, expected] of [['channel:mail', /24.*2/], ['channel:weixin', /13.*0/], ['project:chord', /存档|归档|历史/]]) {
-    const selector = nodes + '[data-node-id="' + id + '"]';
-    assert.match(await page.$eval(selector, node => node.textContent), expected, 'Source data should be on the canvas: ' + id);
-  }
+  assert.equal(await page.$eval('[data-node-id="channel:mail"] .bc-subtitle', el => el.textContent), '共 24 封');
+  assert.equal(await page.$eval('[data-node-id="channel:mail"] .bc-side-metric.needs-attention', el => el.textContent), '2 封待办');
+  assert.equal(await page.$eval('[data-node-id="channel:weixin"] .bc-side-metric:not(.needs-attention)', el => el.textContent), '0 条待回复');
+  assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-tag-text', el => el.textContent), '仅存档');
+  assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-subtitle', el => el.textContent), '1 份资料');
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
   assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
     ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut']);

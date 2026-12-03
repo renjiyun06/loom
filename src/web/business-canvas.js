@@ -230,7 +230,7 @@ function renderNode(group, node) {
   group.setAttribute("data-kind", node.kind);
   if (node.state) group.dataset.state = node.state;
   else delete group.dataset.state;
-  group.setAttribute("aria-label", [title, subtitle].filter(Boolean).join("，"));
+  group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric].filter(Boolean).join("，"));
   const [shape, seams] = outline(node);
   const center = node.height/2 + (node.kind === "session" ? -4 : node.kind === "records" ? 3 : 0);
   group.replaceChildren(
@@ -240,18 +240,47 @@ function renderNode(group, node) {
     stroke: "currentColor", fill: node.kind === "component" ? "white" : "none" }));
   const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
     transform: "translate(14 " + (center - 10) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
-  const start = 40, available = node.width - start - 9;
-  const titleEl = element("text", { class: "bc-title", x: start, y: center + (subtitle ? -3 : 4),
+  const start = 40, right = node.width - 12, available = right - start;
+  const titleY = center + (subtitle ? -5 : 4);
+  const titleEl = element("text", { class: "bc-title", x: start, y: titleY,
     "text-anchor": "start" }, title);
   group.append(icon, titleEl);
-  fitText(titleEl, available);
+  let titleWidth = available;
+  if (node.statusTag) {
+    const tag = element("text", {class:"bc-tag-text", x:right - 5, y:titleY - 1, "text-anchor":"end"}, node.statusTag);
+    group.append(tag);
+    const tagWidth = tag.getComputedTextLength() + 10;
+    const background = element("rect", {class:"bc-tag-bg", x:right - tagWidth, y:titleY - 14, width:tagWidth, height:18, rx:4});
+    group.insertBefore(background, tag);
+    titleWidth -= tagWidth + 7;
+  }
+  fitText(titleEl, titleWidth);
   if (subtitle) {
     const inset = node.state ? 13 : 0;
     if (node.state) group.append(element("circle", {class:"bc-state-dot", cx:start + 4, cy:center + 11, r:3.25}));
     const sub = element("text", { class: "bc-subtitle", x: start + inset, y: center + 15,
       "text-anchor": "start" }, subtitle);
     group.append(sub);
-    fitText(sub, available - inset);
+    if (node.sideMetric) {
+      const metric = element("text", {class:"bc-side-metric", x:right, y:center + 15, "text-anchor":"end"}, node.sideMetric);
+      metric.classList.toggle("needs-attention", !!node.needsAttention);
+      group.append(metric);
+      // Use two lines when the values outgrow the row, keeping both counts readable.
+      if (sub.getComputedTextLength() + metric.getComputedTextLength() + 8 > available) {
+        titleEl.setAttribute("y", 23);
+        icon.setAttribute("transform", "translate(14 8) scale(0.9)");
+        sub.setAttribute("y", 44);
+        metric.setAttribute("x", start);
+        metric.setAttribute("y", 63);
+        metric.setAttribute("text-anchor", "start");
+        for (const field of [sub, metric]) {
+          if (field.getComputedTextLength() > available) {
+            field.setAttribute("textLength", available);
+            field.setAttribute("lengthAdjust", "spacingAndGlyphs");
+          }
+        }
+      }
+    } else fitText(sub, available - inset);
   }
 }
 
@@ -491,7 +520,7 @@ export function createBusinessCanvas({ svg, onZoomChange }) {
       // Descriptions follow the stored records even when visible counts stay stable.
       if (n.detail && group.getAttribute("aria-description") !== n.detail) group.setAttribute("aria-description", n.detail);
       else if (!n.detail) group.removeAttribute("aria-description");
-      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state]);
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.sideMetric, n.needsAttention]);
       if (signature !== group.dataset.appearance) {
         renderNode(group, n);
         if (flight?.group === group && !flight.line) {

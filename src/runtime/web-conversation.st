@@ -9,11 +9,16 @@ web class compile: 'businessInventory
  projects := Smalltalk globals at: #LoomProjects ifAbsent: [ nil ].
  scheduler := Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ].
  programs := (self class methods select: [ :method | method hasPragmaNamed: #loomCanvasProgram ])
-  collect: [ :method | | descriptor state |
+  collect: [ :method | | descriptor entry application phase |
    descriptor := self perform: method selector.
-   state := LoomApplications statusFor: descriptor first.
+   entry := method pragmaAt: #loomEntry:selector:application:.
+   application := entry ifNil: [ descriptor first ] ifNotNil: [ entry arguments third ].
+   phase := (LoomApplications statusFor: application) at: ''phase'' ifAbsent: [ nil ].
+   (phase = ''ready'' and: [ entry notNil and: [
+    ((Smalltalk globals at: entry arguments first ifAbsent: [ nil ]) respondsTo: entry arguments second) not ] ])
+    ifTrue: [ phase := ''unavailable'' ].
    Dictionary new at: ''id'' put: descriptor first; at: ''name'' put: descriptor second;
-    at: ''description'' put: descriptor third; at: ''phase'' put: (state at: ''phase'' ifAbsent: [ nil ]); yourself ].
+    at: ''description'' put: descriptor third; at: ''phase'' put: phase; yourself ].
  ^ Dictionary new
   at: ''projects'' put: (projects ifNotNil: [ projects list collect: [ :p |
    Dictionary new at: ''id'' put: p id; at: ''name'' put: p name; at: ''sessionIds'' put: p sessionIds; yourself ] ]);
@@ -22,13 +27,32 @@ web class compile: 'businessInventory
   yourself'.
 web class compile: 'canvasTrending
  <loomCanvasProgram>
+ <loomEntry: #LoomGitHubTrending selector: #runIn:limit: application: ''github-trending''>
  ^ #(''github-trending'' ''GitHub Trending'' ''汇总 GitHub 热门仓库，并保存逐个仓库的分析。'')'.
 web class compile: 'canvasZhihu
  <loomCanvasProgram>
+ <loomEntry: #LoomZhihuRecommendations selector: #runIn:session:options: application: ''zhihu-recommendations''>
  ^ #(''zhihu-recommendations'' ''知乎推荐'' ''按会话读取知乎推荐，并保存推荐内容和分析。'')'.
 web class compile: 'canvasVoice
  <loomCanvasProgram>
+ <loomEntry: #LoomGtVoice selector: #submit:message: application: ''voice''>
  ^ #(''voice'' ''录音转录'' ''将主对话中的录音转成文字，供会话校对和答复。'')'.
+web class compile: 'canvasJoke
+ <loomCanvasProgram>
+ <loomEntry: #LoomJoke selector: #runIn: application: ''conversation-model''>
+ ^ #(''joke'' ''LoomJoke 讲个笑话'' ''向主会话请求一个笑话，把正文交回调用方。'')'.
+web class compile: 'canvasProjectSnapshot
+ <loomCanvasProgram>
+ <loomEntry: #LoomProjectSnapshots selector: #refresh:in: application: ''project-snapshot''>
+ ^ #(''project-snapshot'' ''生成项目快照'' ''根据项目的归属对话生成并保存最新快照。'')'.
+web class compile: 'canvasSessionRequest
+ <loomCanvasProgram>
+ <loomEntry: #LoomSessionRequests selector: #submit:to:in: application: ''session-requests''>
+ ^ #(''session-requests'' ''跨会话交办'' ''把请求交给指定会话办理，并将结果送回发起会话。'')'.
+web class compile: 'canvasPostMessage
+ <loomCanvasProgram>
+ <loomEntry: #LoomConversation selector: #postAssistantMessage: application: ''conversation''>
+ ^ #(''post-message'' ''主动发送网页消息'' ''把业务结果发到网页主对话，并随对话保存。'')'.
 web class compile: 'store
  self conversation waitForStorage.
  ^ Smalltalk globals at: #LoomConversationStore'.

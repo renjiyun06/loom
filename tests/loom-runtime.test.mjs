@@ -7,6 +7,19 @@ import {DatabaseSync} from 'node:sqlite';
 import {root,paths} from '../src/tools/paths.mjs';
 import {evaluate} from '../src/tools/runtime-client.mjs';
 
+test('the live canvas includes every documented business program', async () => {
+  const guide = fs.readFileSync(path.join(root, 'workspace/10-业务程序目录.md'), 'utf8');
+  const table = guide.split(/\r?\n\s*\r?\n/).find(block => block.startsWith('| 业务程序 |'));
+  assert.ok(table, 'The catalogue needs its business program table');
+  const ids = table.split(/\r?\n/).slice(2).map(row => row.split('|')[2].trim().replaceAll('`', ''));
+  const reply = await evaluate("LMWebConversation businessInventory at: 'programs'", 'canvas-catalogue');
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  const liveIds = new Set(reply.value.map(p => p.id));
+  assert.equal(liveIds.size, reply.value.length);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids) assert.ok(liveIds.has(id), 'Canvas listing for ' + id);
+});
+
 test('portable distribution matches the verified official release',()=>{
  const release=JSON.parse(fs.readFileSync(path.join(root,'config/gtoolkit-release.json'),'utf8'));
  assert.equal(release.tag,'v1.1.699');

@@ -50,6 +50,12 @@
 .bc-title, .bc-subtitle { font-family: inherit; text-anchor: start; pointer-events: none; }
 .bc-title { fill: var(--ink); font-size: 17px; font-weight: 620; }
 .bc-subtitle { fill: var(--state-ink); font-size: 14px; }
+.bc-side-metric, .bc-tag-text { font-family: inherit; fill: var(--muted); pointer-events: none; }
+.bc-subtitle, .bc-side-metric { font-variant-numeric: tabular-nums; }
+.bc-side-metric { font-size: 14px; }
+.bc-side-metric.needs-attention { fill: #845a1a; font-weight: 600; }
+.bc-tag-bg { fill: var(--active); pointer-events: none; }
+.bc-tag-text { font-size: 12px; }
 .bc-state-dot { fill: var(--state-dot); }
 .bc-node[data-state="running"] {
   --node-line: #76ae8a;
@@ -112,5 +118,5 @@
   .bc-node { --node-line: ButtonText; --node-surface: Canvas; --state-ink: CanvasText; --state-dot: CanvasText; }
   .bc-shape, .bc-seam, .bc-glyph, .bc-edge-line, .bc-arrow { stroke: CanvasText; }
   .bc-node[data-state="running"] .bc-shape { animation: none; stroke: Highlight; }
-  .bc-title, .bc-subtitle, .bc-edge-label { fill: CanvasText; }
+  .bc-title, .bc-subtitle, .bc-side-metric, .bc-side-metric.needs-attention, .bc-tag-text, .bc-edge-label { fill: CanvasText; }
 }

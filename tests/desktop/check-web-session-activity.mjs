@@ -926,6 +926,51 @@ async function verifyBusinessSessionStatus(page) {
   assert.ok(await page.$eval(selector, hasPulse, false), 'An idle session must stop pulsing');
 }
 
+function canvasInputRoutes(page) {
+  return page.$$eval('[data-edge-id^="channel"][data-edge-id$="-main"] .bc-edge-line',
+    paths => paths.map(path => [path.closest('[data-edge-id]').dataset.edgeId, path.getAttribute('d')]).sort());
+}
+
+async function assertMainRows(page, {recording = false, expanded = false} = {}) {
+  const layout = await page.$eval('#businessCanvas [data-node-id="session:main"]', node => {
+    const rect = element => element?.getBoundingClientRect().toJSON();
+    const summary = node.querySelector('.bc-activity-toggle');
+    const details = document.getElementById(summary.getAttribute('aria-controls'));
+    const panel = document.getElementById('businessVoicePanel');
+    const recording = panel.querySelector('#recordingStrip')?.checkVisibility();
+    const border = getComputedStyle(summary);
+    return {shape: rect(node.querySelector('.bc-shape')), scale: node.getScreenCTM().a,
+      title: rect(node.querySelector('.bc-title')), mic: rect(document.getElementById('businessRecordButton')),
+      summary: rect(summary), divider: [border.borderTopStyle, parseFloat(border.borderTopWidth), border.borderTopColor],
+      recorder: recording ? rect(panel) : null,
+      send: recording ? rect(panel.querySelector('#confirmRecording')) : null,
+      expanded: summary.getAttribute('aria-expanded'), details: details.checkVisibility() ? rect(details) : null};
+  });
+  const {shape, scale, title, mic, summary, divider, recorder, send, details} = layout;
+  const centerX = box => box.left + box.width / 2;
+  const centerY = box => box.top + box.height / 2;
+  const diagnostic = JSON.stringify(layout);
+  assert.equal(Boolean(recorder), recording, diagnostic);
+  assert.equal(layout.expanded, String(expanded), diagnostic);
+  assert.equal(Boolean(details), expanded, diagnostic);
+  assert.ok(shape.width / scale > 188 && shape.height / scale > 76, 'The main bubble has room for distinct rows: ' + diagnostic);
+  assert.ok(title.right < mic.left && Math.abs(centerY(title) - centerY(mic)) < 8 * scale,
+    'Title and microphone share the header row: ' + diagnostic);
+  assert.ok(Math.max(title.bottom, mic.bottom) <= summary.top + 1,
+    'The activity summary is below the header: ' + diagnostic);
+  assert.ok(Math.abs(summary.left - shape.left) <= 2 * scale && Math.abs(summary.right - shape.right) <= 2 * scale,
+    'The summary spans the usable bubble width: ' + diagnostic);
+  assert.ok(divider[0] === 'solid' && divider[1] >= 1 && !['transparent','rgba(0, 0, 0, 0)'].includes(divider[2]),
+    'The summary starts with a visible horizontal rule: ' + diagnostic);
+  if (recording) {
+    assert.ok(Math.max(title.bottom, mic.bottom) <= recorder.top + 1 && recorder.bottom <= summary.top + 1,
+      'The recording controls sit between the header and activity: ' + diagnostic);
+    assert.ok(Math.abs(centerX(mic) - centerX(send)) <= 1,
+      'Microphone and send centers differ by more than one screen pixel: ' + diagnostic);
+  }
+  if (expanded) assert.ok(details.top >= summary.bottom - 1, 'Activity details follow the summary: ' + diagnostic);
+}
+
 async function verifyCanvasVoice(page) {
   const mic = '#businessRecordButton';
   const panel = '#businessVoicePanel';
@@ -933,8 +978,7 @@ async function verifyCanvasVoice(page) {
   const confirm = panel + ' #confirmRecording';
   const outline = '#businessCanvas [data-node-id="session:main"] .bc-shape';
   const bounds = () => page.$eval(outline, shape => shape.getBoundingClientRect().toJSON());
-  const inputPaths = () => page.$$eval('[data-edge-id^="channel"][data-edge-id$="-main"] .bc-edge-line',
-    paths => paths.map(path => path.getAttribute('d')));
+  const inputPaths = () => canvasInputRoutes(page);
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="session:"] .bc-voice-button', buttons =>
     buttons.map(button => button.closest('[data-node-id]').dataset.nodeId)), ['session:main']);
 
@@ -971,12 +1015,14 @@ async function verifyCanvasVoice(page) {
   await page.mouse.up();
   assert.ok(await page.$eval(panel, el => el.hidden), 'Dragging across the microphone must not start recording');
 
+  await assertMainRows(page);
   const closed = await bounds();
   const originalPaths = await inputPaths();
   assert.equal(originalPaths.length, 3);
   await page.focus(mic);
   await page.keyboard.press('Enter');
   await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible: true});
+  await assertMainRows(page, {recording: true});
   const open = await bounds();
   const row = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
   assert.ok(Math.abs(closed.x - open.x) < 1 && Math.abs(closed.y - open.y) < 1 &&
@@ -985,7 +1031,9 @@ async function verifyCanvasVoice(page) {
     'The recording controls share the bubble outline and leave its tail visible');
   const outgoing = await page.$eval('[data-edge-id="main-conversation"] .bc-edge-line', path =>
     path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).y);
-  assert.ok(Math.abs(outgoing - row.bottom) < 1, 'The conversation link follows the expanded bubble');
+  const scale = await page.$eval(outline, shape => shape.getScreenCTM().a);
+  const bubbleFloor = open.bottom - Math.min(10, open.height / scale / 6) * scale;
+  assert.ok(Math.abs(outgoing - bubbleFloor) < 1, 'The conversation link follows the expanded bubble');
   assert.deepEqual(await inputPaths(), originalPaths, 'Opening the recorder must keep all three input routes aligned');
   await assertNeutralChrome(page, '#businessVoicePanel :is(.recording-wave span, .composer-icon svg)');
   await page.click(toggle);
@@ -1056,7 +1104,7 @@ async function snapshotActivity(page, selector) {
 async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) {
   const control = (kind, id) => '#businessCanvas [data-node-id="' + kind + ':' + id + '"] .bc-detail-toggle';
   const main = control('session', 'main'), other = control('session', 'other');
-  const mainQueue = control('queue', 'main'), cedarQueue = control('queue', 'cedar');
+  const sharedQueue = '#businessCanvas [data-node-id="call-queue"] .bc-detail-toggle';
   async function open(selector, keyboard = false) {
     if (keyboard) {
       await page.focus(selector);
@@ -1075,11 +1123,13 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   const owners = prefix => page.$$eval('[data-node-id^="' + prefix + ':"]', (nodes, prefix) =>
     nodes.map(el => el.dataset.nodeId.slice(prefix.length + 1)).sort(), prefix);
   const sessions = await owners('session');
-  assert.deepEqual(await owners('queue'), sessions, 'Each registered session owns exactly one queue component');
-  for (const kind of ['session', 'queue']) {
-    const expanded = await Promise.all(sessions.map(id => page.$eval(control(kind, id), el => el.getAttribute('aria-expanded'))));
-    assert.ok(expanded.every(value => value === 'false'), 'All ' + kind + ' details start collapsed');
+  assert.deepEqual(await owners('queue'), [], 'The canvas has no per-session queue components');
+  assert.equal(await page.$$eval('#businessCanvas [data-node-id="call-queue"]', nodes => nodes.length), 1);
+  assert.equal(await page.$('#businessCanvas [data-edge-id^="queue-dispatch:"]'), null);
+  for (const selector of [sharedQueue, ...sessions.map(id => control('session', id))]) {
+    assert.equal(await page.$eval(selector, el => el.getAttribute('aria-expanded')), 'false', selector);
   }
+  const inputRoutes = await canvasInputRoutes(page);
   const updateSummary = (seq, title) => page.evaluate((seq, title) => {
     activityFeed.session({id: 'main', state: 'running', latestActivity: {
       seq, revision: seq, kind: 'tool', title, status: 'running'}, recent: []});
@@ -1094,14 +1144,18 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   }, {}, main);
   assert.deepEqual(historyReads, [], 'Collapsed nodes take their summaries from the shared overview without fetching history');
   const mainPanel = await open(main);
+  await assertMainRows(page, {expanded: true});
+  assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   assert.deepEqual(await snapshotActivity(page, mainPanel), expectedActivity, 'The canvas uses the same grouped messages, Markdown and live footer as Chat');
   assert.equal(await page.$(mainPanel + ' .queue-list'), null);
   await page.click('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
-  assert.ok(await page.$eval(mainPanel, panel => panel.getBoundingClientRect().top >=
-    document.querySelector('#businessVoicePanel').getBoundingClientRect().bottom - 1),
-    'Recording and activity should occupy separate rows in the main node');
+  await assertMainRows(page, {recording: true, expanded: true});
+  assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   await page.click('#businessVoicePanel #cancelRecording');
+  await page.waitForSelector('#businessVoicePanel', {hidden: true});
+  await assertMainRows(page, {expanded: true});
+  assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   assert.equal(await page.$eval(main, el => el.getAttribute('aria-expanded')), 'true');
   const transcript = mainPanel + ' .activity-transcript';
   const scroll = await page.$eval(transcript, el => {
@@ -1121,13 +1175,57 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   await page.waitForSelector(otherPanel + ' .chat-turn[data-turn-id="other-turn"] strong', {visible: true});
   assert.equal(await page.$eval(otherPanel + ' strong', el => el.textContent), '独立会话');
   await close(other);
-  for (const [selector, expected] of [[mainQueue, ['回复语音消息', '拟定邮件回复']], [cedarQueue, ['核对样稿编号']]]) {
-    const panel = await open(selector);
-    await page.waitForSelector(panel + ' .queue-row-title', {visible: true});
-    assert.deepEqual(await page.$$eval(panel + ' .queue-row-title', rows => rows.map(el => el.textContent)), expected);
-    assert.equal(await page.$(panel + ' .activity-transcript'), null);
-    await close(selector);
+  const queuePanel = await open(sharedQueue, true);
+  const groups = queuePanel + ' .bc-queue-group[data-session]';
+  await page.waitForSelector(groups + '[data-session="main"] .queue-row-title', {visible: true});
+  const ids = await page.$$eval(groups, elements => elements.map(el => el.dataset.session));
+  assert.equal(ids[0], 'main');
+  assert.deepEqual([...ids].sort(), sessions, 'The shared queue lists every registered session exactly once');
+  assert.equal(await page.$(queuePanel + ' .activity-transcript'), null);
+  for (const [id, titles, states] of [
+    ['main', ['回复语音消息', '拟定邮件回复'], ['当前', '等待 1']], ['cedar', ['核对样稿编号'], ['当前']],
+  ]) {
+    const group = groups + '[data-session="' + id + '"]';
+    await page.waitForSelector(group + ' .queue-row-title', {visible: true});
+    assert.deepEqual(await page.$$eval(group + ' .queue-row-title', rows => rows.map(el => el.textContent)), titles);
+    assert.deepEqual(await page.$$eval(group + ' .queue-row-state', rows => rows.map(el => el.textContent)), states);
   }
+  const mainGroup = groups + '[data-session="main"]';
+  for (const [id, metadata] of [['a', ['主对话', 'replyTo:usingContext:', '整理会议记录']],
+    ['b', ['邮件', 'replyToMail:usingContext:', '<img data-queue-test>']]]) {
+    const item = mainGroup + ' .queue-list [data-id="' + id + '"]';
+    await page.focus(item + ' summary');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(item + ' details[open] .queue-meta', {visible: true});
+    const values = await page.$eval(item + ' .queue-meta', el => el.textContent);
+    for (const value of metadata) assert.ok(values.includes(value), values);
+    assert.equal(await page.$(item + ' .queue-meta img'), null);
+  }
+  const idle = groups + '[data-session="other"]';
+  assert.equal(await page.$eval(idle + ' .queue-toggle', el => el.getAttribute('aria-expanded')), 'false');
+  assert.match(await page.$eval(idle, el => el.innerText), /暂无调用/);
+  const cedarToggle = groups + '[data-session="cedar"] .queue-toggle';
+  const nextPoll = page.waitForResponse(response => new URL(response.url()).pathname === '/api/session-call-queues');
+  await close(cedarToggle);
+  await nextPoll;
+  assert.equal(await page.$eval(cedarToggle, el => el.getAttribute('aria-expanded')), 'false');
+  assert.equal(await page.$$eval(mainGroup + ' details[open]', rows => rows.length), 2);
+  const queueVisibility = await page.$eval(sharedQueue, button => {
+    const group = button.closest('[data-node-id]'), bounds = group.querySelector('.bc-shape').getBoundingClientRect();
+    const obscuring = [...document.querySelectorAll('#businessCanvas .bc-node[data-node-id]')].filter(node => {
+      if (node === group) return false;
+      const other = node.querySelector('.bc-shape').getBoundingClientRect();
+      return Math.min(bounds.right, other.right) - Math.max(bounds.left, other.left) > 1 &&
+        Math.min(bounds.bottom, other.bottom) - Math.max(bounds.top, other.top) > 1;
+    }).map(node => node.dataset.nodeId);
+    const arrow = button.querySelector('.activity-card-chevron').getBoundingClientRect();
+    const x = arrow.left + arrow.width / 2, y = arrow.top + arrow.height / 2;
+    return {obscuring, x, y, reachable: button.contains(document.elementFromPoint(x, y))};
+  });
+  assert.deepEqual(queueVisibility.obscuring, [], 'The expanded queue must leave neighboring components clear');
+  assert.ok(queueVisibility.reachable, 'The expanded queue disclosure arrow must receive pointer events');
+  await page.mouse.click(queueVisibility.x, queueVisibility.y);
+  await page.waitForSelector(sharedQueue + '[aria-expanded="false"]');
 }
 
 async function verifyBusinessPage(page, origin) {
@@ -1193,10 +1291,23 @@ async function verifyBusinessPage(page, origin) {
       const rendered = new Set([...document.querySelectorAll(selector)].map(node => node.dataset.nodeId));
       return ids.every(id => rendered.has(id));
     }, {}, nodes, ['delegation', 'project', 'snapshot:chord', 'material:chord', 'session:main', 'session:cedar', 'session:other',
-      'queue:main', 'queue:cedar', 'queue:other',
+      'call-queue',
       'channel:mail', 'channel:weixin', 'project:chord', 'program:voice', 'program:joke']);
     assert.equal(await page.$eval('[data-node-id="program:joke"] .bc-title', el => el.textContent), 'LoomJoke 讲个笑话');
     await checkNodeSpacing();
+    const splitRows = await page.$$eval('#businessCanvas [data-node-id^="session:"]', sessions => sessions.map(node => {
+      const summary = node.querySelector('.bc-activity-toggle'), rule = getComputedStyle(summary);
+      const box = node.querySelector('.bc-shape').getBoundingClientRect(), row = summary.getBoundingClientRect();
+      const title = node.querySelector('.bc-title').getBoundingClientRect(), scale = node.getScreenCTM().a;
+      return {id: node.dataset.nodeId, topGap: (row.top - title.bottom) / scale,
+        leftGap: (row.left - box.left) / scale, rightGap: (box.right - row.right) / scale,
+        border: rule.borderTopStyle, thickness: parseFloat(rule.borderTopWidth), color: rule.borderTopColor};
+    }));
+    for (const row of splitRows) {
+      assert.ok(row.topGap >= 0 && Math.abs(row.leftGap) <= 2 && Math.abs(row.rightGap) <= 2 &&
+        row.border === 'solid' && row.thickness >= 1 && !['transparent', 'rgba(0, 0, 0, 0)'].includes(row.color),
+        'Every session has a distinct full-width activity row: ' + JSON.stringify(row));
+    }
   };
 
   await page.setViewport({width: 1280, height: 760});
@@ -1235,8 +1346,8 @@ async function verifyBusinessPage(page, origin) {
   assert.deepEqual(await page.$$eval('#businessPage .business-tools button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
     ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut']);
   assert.ok(await page.$eval('#businessReset', button => button.closest('.business-tools')?.contains(document.getElementById('businessFit'))));
-  assert.doesNotMatch(await page.$$eval(nodes + '[data-node-id^="session:"] .bc-title', ns => ns.map(n => n.textContent).join('\n')),
-    /主会话|命名会话/);
+  assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), '主会话');
+  assert.equal(await page.$eval('[data-node-id="session:cedar"] .bc-title', el => el.textContent), 'cedar');
   await verifyCanvasVoice(page);
   await verifyBusinessSessionStatus(page);
   await verifyCanvasSessionDetails(page, chatSnapshot, historyReads);
@@ -1316,15 +1427,29 @@ async function verifyBusinessPage(page, origin) {
   await waitForCanvas();
   assert.equal(new URL(page.url()).hash, '#business');
   const activityToggle = '#businessCanvas [data-node-id="session:main"] .bc-detail-toggle';
+  const phoneInputs = await canvasInputRoutes(page);
+  await assertMainRows(page);
   await page.tap(activityToggle);
   const phoneActivity = await page.$eval(activityToggle, button => '#' + CSS.escape(button.getAttribute('aria-controls')));
   assert.deepEqual(await snapshotActivity(page, phoneActivity), chatSnapshot, 'Touch opens the same activity content in the phone canvas');
+  await assertMainRows(page, {expanded: true});
+  assert.deepEqual(await canvasInputRoutes(page), phoneInputs);
+  await page.tap('#businessRecordButton');
+  await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
+  await assertMainRows(page, {recording: true, expanded: true});
+  assert.deepEqual(await canvasInputRoutes(page), phoneInputs);
+  await page.tap('#businessVoicePanel #cancelRecording');
+  await page.waitForSelector('#businessVoicePanel', {hidden: true});
   await page.tap(activityToggle);
   await page.waitForSelector(activityToggle + '[aria-expanded="false"]');
   await page.tap('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
+  await assertMainRows(page, {recording: true});
+  assert.deepEqual(await canvasInputRoutes(page), phoneInputs);
   await page.tap('#businessVoicePanel #cancelRecording');
   await page.waitForSelector('#businessVoicePanel', {hidden: true});
+  await assertMainRows(page);
+  assert.deepEqual(await canvasInputRoutes(page), phoneInputs);
   assert.equal(new URL(page.url()).hash, '#business');
   const initialPhoneZoom = await zoom();
   assert.ok(initialPhoneZoom >= 85 && initialPhoneZoom <= 95,
@@ -1627,7 +1752,7 @@ async function run() {
     firstState.resolve();
     await checkBusiness();
     assert.deepEqual(errors, []);
-    console.log('Business canvas session activity, per-session queues, voice input, saved layouts and phone gestures passed.');
+    console.log('Business canvas session activity, grouped call queue, voice input, saved layouts and phone gestures passed.');
     return;
   }
   if (requestsOnly) {

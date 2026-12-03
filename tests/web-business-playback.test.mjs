@@ -80,26 +80,34 @@ test('only registered projects and their own materials and snapshots appear on t
   }
 });
 
-test('each registered session owns one queue with a separate node and dispatch connection', () => {
-  const ids = ['main', 'cedar', 'team:voice'];
-  const {nodes, edges} = businessComponents({
-    sessions: ['team:voice', {id: 'cedar', state: 'idle'}],
-    topology: {sessions: ['main', 'cedar']},
-    sources: {inventory: {programs: [], schedules: [], projects: []}},
-  });
-  const queues = nodes.filter(n => n.id.startsWith('queue:'));
-  assert.deepEqual(queues.map(n => n.sessionId), ids);
-  for (const queue of queues) {
-    const id = queue.sessionId;
-    const session = nodes.find(n => n.id === 'session:' + id);
-    assert.equal(session.sessionId, id);
-    assert.equal(queue.id, 'queue:' + id);
+test('one shared call queue represents every session including an empty registry', () => {
+  for (const ids of [[], ['main'], ['main', 'cedar', 'team:voice'], Array.from({length: 12}, (_, i) => 'team:' + i)]) {
+    const {nodes, edges} = businessComponents({
+      sessions: ids.map(id => ({id, state: 'idle'})),
+      topology: {sessions: ids},
+      sources: {inventory: {programs: [], schedules: [], projects: [{id: 'a', name: 'A', materialCount: 1, sessionIds: ids.slice(0, 1)}]}},
+    });
+    const queues = nodes.filter(n => n.id === 'call-queue' || n.id.startsWith('queue:'));
+    assert.equal(queues.length, 1);
+    const [queue] = queues;
+    assert.equal(queue.id, 'call-queue');
     assert.equal(queue.kind, 'component');
-    assert.ok(queue.title.includes(id) && queue.title.includes('调用队列'));
-    assert.deepEqual(edges.filter(e => e.source === queue.id).map(e => e.target), [session.id]);
-    assert.ok(nodes.every(other => other === queue || queue.x + queue.width <= other.x ||
-      other.x + other.width <= queue.x || queue.y + queue.height <= other.y ||
-      other.y + other.height <= queue.y), 'Queue overlaps another component: ' + id);
+    assert.equal(queue.title, '调用队列');
+    assert.equal(queue.sessionId, undefined);
+    assert.deepEqual(edges.filter(e => e.source === queue.id || e.target === queue.id)
+      .map(e => [e.source, e.target]), [['delegation', queue.id]]);
+    assert.ok(edges.every(e => !e.id.startsWith('queue-dispatch:')));
+    const sessions = nodes.filter(n => n.kind === 'session');
+    assert.deepEqual(new Set(sessions.map(n => n.sessionId)), new Set(ids));
+    for (const session of sessions) {
+      assert.equal(session.id, 'session:' + session.sessionId);
+      assert.equal(session.title, session.sessionId === 'main' ? '主会话' : session.sessionId);
+    }
+    if (ids.length) assert.ok(edges.some(e => e.source === 'project:a' && e.target === 'session:' + ids[0]));
+    for (const component of [queue, ...sessions]) {
+      assert.ok(nodes.every(n => n === component || n.x + n.width <= component.x ||
+        component.x + component.width <= n.x || n.y + n.height <= component.y ||
+        component.y + component.height <= n.y), component.id + ' overlaps another node');
+    }
   }
-  assert.equal(businessComponents().nodes.some(n => n.id.startsWith('queue:')), false);
 });

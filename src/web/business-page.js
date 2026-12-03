@@ -19,7 +19,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   }
 
   const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized,
-    onToggle(kind, id, open) { canvas.toggleDetails((kind === "activity" ? "session:" : "queue:") + id, open); },
+    onToggle(kind, id, open) { canvas.toggleDetails(kind === "activity" ? "session:" + id : "call-queue", open); },
   });
   const canvas = createBusinessCanvas({
     svg,
@@ -160,7 +160,8 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
 }
 
 function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle}) {
-  const activities = new Map(), queues = new Map();
+  const activities = new Map();
+  let registered = [], queueView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
 
@@ -184,28 +185,23 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       roll && view.body.hidden, false);
   }
 
-  function updateQueue(id, view) {
-    const snapshot = queueData && (Object.hasOwn(queueData, id) ? queueData[id] : emptyQueue);
-    view.card.update(snapshot, queueNotice);
-    setText(view.title, view.body.hidden ? queueNotice || "暂无调用" : "收起队列");
-  }
   const queueFeed = window.LoomCallQueue.watch({api, endpoint: "session-call-queues", onUnauthorized,
     update(data) {
       queueData = data;
       queueNotice = "";
-      for (const [id, view] of queues) updateQueue(id, view);
+      updateQueue();
       return Object.values(data).some(queue => queue.current || queue.waiting.length);
     },
     unavailable() {
       queueData = undefined;
       queueNotice = "暂时无法读取调用队列";
-      for (const [id, view] of queues) updateQueue(id, view);
+      updateQueue();
     },
   });
 
   function bindEscape(toggle, body) {
     function close(event) {
-      if (event.key !== "Escape" || body.hidden) return;
+      if (event.defaultPrevented || event.key !== "Escape" || body.hidden) return;
       event.preventDefault();
       toggle.click();
       toggle.focus({preventScroll: true});
@@ -243,27 +239,98 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     return view;
   }
 
-  function createQueue(id) {
+  function createQueueGroup(id) {
     const card = window.LoomCallQueue.createCard({id, element, setText, refresh: queueFeed.refresh,
-      panelId: "business-queue-" + (++nextId)});
-    const toggle = card.root.querySelector(".queue-toggle"), body = card.root.querySelector(".queue-panel");
-    toggle.classList.add("bc-detail-toggle", "bc-queue-toggle");
-    toggle.setAttribute("aria-label", id + " 调用队列");
-    body.classList.add("bc-detail-body");
-    const view = {card, toggle, body, title: toggle.querySelector(".rail-panel-title")};
+      panelId: "business-session-queue-" + (++nextId)});
+    const root = card.root, toggle = root.querySelector(".queue-toggle"), panel = root.querySelector(".queue-panel");
+    root.classList.add("bc-queue-group");
+    root.dataset.session = id;
+    setText(toggle.querySelector(".rail-panel-title"), id);
+    const idle = element("span", "bc-queue-idle");
+    toggle.insertBefore(idle, toggle.lastElementChild);
+    const group = {card, root, toggle, panel, idle, manual: false};
+    toggle.addEventListener("click", () => { group.manual = true; updateQueue(); });
+    root.addEventListener("keydown", e => {
+      if (e.key === "Escape" && e.defaultPrevented) { group.manual = true; updateQueue(); }
+    });
+    return group;
+  }
+
+  function updateQueue() {
+    if (!queueView) return;
+    const {body, summary, empty, groups} = queueView;
+    const known = new Set([...registered, ...Object.keys(queueData || {})]);
+    const ids = [...known].sort((a, b) =>
+      a === b ? 0 : a === "main" ? -1 : b === "main" ? 1 : a.localeCompare(b));
+    let current = 0, waiting = 0;
+    let previous = empty;
+    for (const id of ids) {
+      const queue = queueData && (Object.hasOwn(queueData, id) ? queueData[id] : emptyQueue);
+      current += queue?.current ? 1 : 0;
+      waiting += queue?.waiting.length ?? 0;
+      if (body.hidden) continue;
+      let group = groups.get(id);
+      if (!group) { group = createQueueGroup(id); groups.set(id, group); }
+      const busy = Boolean(queue?.current || queue?.waiting.length);
+      if (!group.manual) {
+        group.panel.hidden = !busy;
+        group.toggle.setAttribute("aria-expanded", String(busy));
+      }
+      group.card.update(queue, queueNotice);
+      setText(group.idle, queueNotice || "暂无调用");
+      group.idle.hidden = busy || !group.panel.hidden;
+      if (previous.nextElementSibling !== group.root) previous.after(group.root);
+      previous = group.root;
+    }
+    for (const [id, group] of groups) if (!known.has(id)) {
+      if (group.root.contains(document.activeElement)) queueView.toggle.focus({preventScroll: true});
+      group.root.remove();
+      groups.delete(id);
+    }
+    empty.hidden = ids.length !== 0;
+    if (!ids.length) setText(empty, queueNotice || "暂无已登记会话");
+    const count = ids.length + " 个会话";
+    const status = queueNotice || (waiting || current ? "当前 " + current + " 项 · 等待 " + waiting + " 项" : "暂无调用");
+    setText(summary, waiting || current ? status : queueNotice || count + " · " + status);
+    queueView.toggle.title = count + " · " + status;
+  }
+
+  function createQueue() {
+    const toggle = element("button", "bc-detail-toggle bc-queue-toggle");
+    toggle.type = "button";
+    const body = element("div", "bc-detail-body queue-panel bc-queue-body");
+    body.id = "business-shared-queue";
+    body.hidden = true;
+    body.tabIndex = 0;
+    body.setAttribute("role", "region");
+    body.setAttribute("aria-label", "各会话的调用队列");
+    toggle.setAttribute("aria-controls", body.id);
+    toggle.setAttribute("aria-expanded", "false");
+    const summary = element("span", "bc-queue-summary");
+    const arrow = element("span", "activity-card-chevron");
+    arrow.setAttribute("aria-hidden", "true");
+    toggle.append(element("span", "sr-only", "调用队列 "), summary, arrow);
+    const content = element("div", "bc-queue-groups");
+    const empty = element("div", "queue-empty bc-queue-no-sessions", "正在读取队列…");
+    content.append(empty);
+    body.append(content);
+    queueView = {toggle, body, summary, empty, groups: new Map()};
     toggle.addEventListener("click", () => {
-      updateQueue(id, view);
-      onToggle("queue", id, !body.hidden);
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      updateQueue();
+      onToggle("queue", "call-queue", !body.hidden);
+      if (!body.hidden) queueFeed.refresh();
     });
     bindEscape(toggle, body);
-    updateQueue(id, view);
-    return view;
+    updateQueue();
+    return queueView;
   }
 
   function get(kind, id) {
-    const views = kind === "activity" ? activities : queues;
-    if (!views.has(id)) views.set(id, kind === "activity" ? createActivity(id) : createQueue(id));
-    return views.get(id);
+    if (kind === "queue") return queueView || createQueue();
+    if (!activities.has(id)) activities.set(id, createActivity(id));
+    return activities.get(id);
   }
   function updateSession(row, live = true) {
     const view = activities.get(row.id);
@@ -282,7 +349,8 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       view.history.reset();
       activities.delete(id);
     }
-    for (const id of queues.keys()) if (!present.has(id)) queues.delete(id);
+    registered = [...present];
+    updateQueue();
   }
   function show() {
     if (visible) return;
@@ -297,6 +365,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
   function reset() {
     hide();
+    queueView = undefined;
     reconcile([]);
     queueData = undefined;
     queueNotice = "正在读取队列…";

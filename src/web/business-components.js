@@ -53,10 +53,11 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   }
 
   const left = 28, center = 364, right = 708;
-  const firstSessionY = 178, sessionWidth = 188, sessionHeight = 76, rowGap = 116;
-  const recordsHeight = 88;
+  const firstSessionY = 178, sessionWidth = 236, sessionHeight = 96, rowGap = 116;
+  const recordsWidth = 188, recordsHeight = 88;
+  const queueY = firstSessionY + sessionHeight + 44, queueHeight = 68;
   const peers = Math.max(0, registered.length - 1);
-  const projectY = firstSessionY + Math.max(0, peers - 1) * rowGap + 174;
+  const projectY = Math.max(firstSessionY + Math.max(0, peers - 1) * rowGap + 174, queueY + queueHeight + 24);
   const date = value => value ? new Date(value).toLocaleString("zh-CN", {hour12:false}) : "";
   function coverage(snapshot) {
     const parts = [];
@@ -90,8 +91,12 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     Array.isArray(topology?.active) ? (requests.length ? requests.length + " 笔委托未结束" : "当前无在办委托") : "协调会话之间的委托",
     center, firstSessionY, 192, sessionHeight, requestDetail(requests) || "受理委托、派发请求，并把办理结果送回发起会话。");
 
+  const queue = node("call-queue", "component", "调用队列", "按会话查看", center - (sessionWidth - relay.width) / 2,
+    queueY, sessionWidth, queueHeight, "按会话列出当前调用和等待顺序。");
+  edge("delegation-call-queue", relay, queue, "排入调用", "bottom", "top");
+
   const web = sources?.channels?.web;
-  const conversation = node("conversation", "records", "对话", web?.ready ? web.total + " 条用户消息" : "网页消息与答复", left, projectY, sessionWidth, recordsHeight,
+  const conversation = node("conversation", "records", "对话", web?.ready ? web.total + " 条用户消息" : "网页消息与答复", left, projectY, recordsWidth, recordsHeight,
     "主对话保存网页消息和答复。相关消息可以关联到一个或多个项目。");
   const inventory = sources?.inventory;
   const projects = inventory?.projects;
@@ -107,21 +112,11 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     const own = requests.filter(row => row.from === name || row.to === name);
     const working = own.some(row => row.to === name && row.phase.key === "working");
     const status = working ? "办理中" : stateNames.get(state) ?? "";
-    const session = node("session:" + name, "session", name, status,
+    const session = node("session:" + name, "session", name === "main" ? "主会话" : name, status,
       isLeft ? left : right, y, sessionWidth, sessionHeight,
       requestDetail(own) || "可以发起委托、办理其他会话的请求，并接收应答。");
     session.state = working ? "running" : state;
     session.sessionId = name;
-
-    // Place queues below the delegation lanes, inside the existing graph bounds.
-    // The left session can expand its recorder into the gap before its queue.
-    const queueX = isLeft ? center + 12 : session.x + sessionWidth + 60;
-    const queueHeight = 68;
-    const queueY = y + sessionHeight + 14;
-    const queue = node("queue:" + name, "component", "调用队列 · " + name, "查看调用顺序",
-      queueX, queueY, sessionWidth, queueHeight, name + " 会话的调用队列，按实际执行顺序显示当前和等待中的调用。");
-    queue.sessionId = name;
-    edge("queue-dispatch:" + name, queue, session, "", "left", isLeft ? "bottom" : "right", .5, isLeft ? .78 : .5);
 
     const sent = own.filter(row => row.from === name);
     const received = own.filter(row => row.to === name);
@@ -155,7 +150,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
           const route = [[input.x + input.width / 2, y], [session.x + session.width * targetPort, y]];
           edge(input.id + "-main", input, session, ["对话", "收件", "接收消息"][i], "bottom", "top", .5, targetPort, route);
         });
-        edge("main-conversation", session, conversation, "留下网页问答", "bottom", "top", .44, .44);
+        edge("main-conversation", session, conversation, "留下网页问答", "bottom", "top", .44 * conversation.width / session.width, .44);
       }
     } else {
       // Separate the two directions into different routing lanes in the gap.
@@ -174,7 +169,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   edge("conversation-project", conversation, project, "消息可归入", "right", "left");
   const instancesX = right + 270;
   const documentsX = right + 320;
-  const sessionNodes = new Map(nodes.filter(n => n.kind === "session").map(n => [n.title, n]));
+  const sessionNodes = new Map(nodes.filter(n => n.kind === "session").map(n => [n.sessionId, n]));
   let projectRowY = projectY;
   for (const entry of projects ?? []) {
     const {id, name, materialCount, materialNames = [], snapshot} = entry;

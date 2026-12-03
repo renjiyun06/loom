@@ -109,6 +109,7 @@
   --voice-hit: 36px;
   padding: 1px 5px 3px;
 }
+.business-voice-panel:not([data-docked]) { padding-inline-end: var(--voice-end-padding, 5px); }
 .business-voice-panel::before {
   content: "";
   position: absolute;
@@ -181,9 +182,8 @@
 .bc-detail-toggle:hover, .bc-detail-toggle:focus-visible { background: var(--active); color: var(--ink); }
 .bc-detail-toggle .chat-activity-current { flex: 1; min-width: 0; }
 .bc-detail-toggle .chat-summary-row { gap: 4px; padding: 0; }
-.bc-node:has(.bc-voice-button) .bc-activity-toggle .chat-summary-row { grid-template-columns: auto minmax(0, 1fr); }
-.bc-node:has(.bc-voice-button) .bc-activity-toggle .chat-summary-meta {
-  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+.bc-activity-toggle {
+  padding-inline: 12px; border-top: 1px solid var(--focus-line); border-radius: 0;
 }
 .bc-detail-toggle .activity-card-chevron { margin-inline-end: 2px; }
 .bc-detail-toggle[aria-expanded="true"] .activity-card-chevron { transform: rotate(225deg); }
@@ -194,6 +194,19 @@
   background: var(--surface); cursor: auto; user-select: text; touch-action: pan-y;
 }
 .bc-detail-body.queue-panel { overflow: auto; border-top: 1px solid var(--line); }
+.bc-queue-summary {
+  min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.bc-queue-group .rail-panel-title {
+  display: block; flex: 0 1 auto; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.bc-queue-group .queue-toggle { padding-inline: .35rem; }
+.bc-queue-group .activity-card-chevron { margin-inline-end: .2rem; }
+.bc-queue-group [aria-expanded="true"] .activity-card-chevron { transform: rotate(225deg); }
+.bc-queue-group .queue-panel {
+  max-height: none; overflow: visible; padding-inline: .3rem; border-top: 0;
+}
+.bc-queue-idle { margin-inline-start: auto; color: var(--muted); }
 .phone-business-link { display: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .phone-activity-drawer:not([data-panel-open]) > .phone-activity-toggle { margin-inline-end: 4.4rem; }

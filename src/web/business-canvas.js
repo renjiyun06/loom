@@ -231,6 +231,8 @@ function fitText(element, available) {
   element.textContent = chars.slice(0, lower).join("") + "…";
 }
 const VOICE_BUTTON_SIZE = 48;
+const SESSION_HEADER_HEIGHT = 48;
+const MIC_CENTER_INSET = VOICE_BUTTON_SIZE / 2 + 6;
 
 function createVoiceControl(onClick) {
   const slot = element("foreignObject", {width: VOICE_BUTTON_SIZE, height: VOICE_BUTTON_SIZE});
@@ -270,25 +272,17 @@ function renderNode(group, node, voiceControl, detail) {
   const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
     transform: "translate(14 " + (subtitle ? -5 : -14) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
   const start = 40, right = node.width - 12 - (voiceControl ? VOICE_BUTTON_SIZE : 0), available = right - start;
-  if (voiceControl) {
-    voiceControl.setAttribute("x", node.data.width - VOICE_BUTTON_SIZE - 6);
-    voiceControl.setAttribute("y", (bodyTop + bodyBottom - VOICE_BUTTON_SIZE) / 2);
-  }
   const titleEl = element("text", { class: "bc-title", x: start, y: 0,
     "text-anchor": "start" }, title);
   content.append(icon, titleEl);
   if (detail) {
     const mid = (bodyTop + bodyBottom) / 2;
-    content.setAttribute("transform", "translate(0 " + (mid - 6) + ")");
+    const baseline = detail.kind === "activity" ? SESSION_HEADER_HEIGHT / 2 + 6 : mid - 6;
+    content.setAttribute("transform", "translate(0 " + baseline + ")");
     icon.setAttribute("transform", "translate(14 -14) scale(.9)");
     fitText(titleEl, node.data.width - start - (voiceControl ? VOICE_BUTTON_SIZE + 8 : 12));
-    const left = 12;
     if (node.state) content.append(element("circle", {class: "bc-state-dot",
       cx: start + titleEl.getComputedTextLength() + 7, cy: -6, r: 3}));
-    detail.summary.setAttribute("x", left);
-    detail.summary.setAttribute("y", mid);
-    detail.summary.setAttribute("height", Math.floor(bodyBottom - mid - 1));
-    detail.summary.setAttribute("width", node.data.width - left - (voiceControl ? VOICE_BUTTON_SIZE + 8 : 10));
     return;
   }
   let titleWidth = available;
@@ -372,6 +366,11 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
   }
 
+  function detailWidth(node, slot) {
+    if (!slot || slot.body.hidden) return node.data.width;
+    return Math.max(node.data.width, Math.min(356, Math.max(120, width - 24)) * slot.unit);
+  }
+
   function positionRecorder() {
     if (!voicePanel || !voiceControl) return;
     const node = nodes.get("session:main");
@@ -382,21 +381,24 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     }
     const scale = view.scale, margin = 6;
     const available = Math.max(1, width - 2 * margin);
-    const rowWidth = Math.max(174, (node?.data.width ?? 0) * scale);
+    const rowWidth = Math.max(174, node ? detailWidth(node, detailSlots.get(node.id)) * scale : 0);
     voicePanel.style.width = rowWidth + "px";
     const x = node ? width / 2 + (node.x - view.x) * scale : 0;
     const headerY = node ? height / 2 + (node.y - view.y) * scale : 0;
-    const headerHeight = node ? outline(node.data)[3] : 0;
-    const y = headerY + headerHeight * scale;
+    const y = headerY + SESSION_HEADER_HEIGHT * scale;
     voicePanel.removeAttribute("data-docked");
     const rowHeight = voicePanel.offsetHeight;
     const inline = node && scale >= .5 && x >= 1 && x + rowWidth < width &&
       headerY >= 0 && headerY + node.data.height * scale + rowHeight < height;
     voicePanel.toggleAttribute("data-docked", !inline);
     if (inline) {
+      // Both controls use this right inset even as the SVG scales and the HTML touch target stays fixed.
+      const hitWidth = parseFloat(getComputedStyle(voicePanel).getPropertyValue("--voice-hit"));
+      const centerInset = Math.max(MIC_CENTER_INSET * scale, hitWidth / 2 + 5);
+      voicePanel.style.setProperty("--voice-end-padding", (centerInset - hitWidth / 2) + "px");
       voicePanel.style.left = x + "px";
       voicePanel.style.top = y + "px";
-      return {width: rowWidth / scale, height: rowHeight / scale};
+      return {width: rowWidth / scale, height: rowHeight / scale, centerInset: centerInset / scale};
     } else {
       // Zooming out or panning away must leave the active recorder within reach.
       voicePanel.style.width = Math.min(available, 210) + "px";
@@ -408,23 +410,32 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   }
 
   function layoutDetail(node, slot, voice) {
-    const headerBottom = outline(node.data)[3] ?? node.data.height;
+    const summaryBottom = outline(node.data)[3] ?? node.data.height;
     const voiceHeight = voice?.height ?? 0;
-    let w = Math.max(node.data.width, voice?.width ?? 0);
+    const w = Math.max(detailWidth(node, slot), voice?.width ?? 0);
     let h = node.data.height + voiceHeight;
+    const activity = slot.kind === "activity";
+    const left = activity ? 1 : 12;
+    const summaryTop = activity ? SESSION_HEADER_HEIGHT : summaryBottom / 2;
+    slot.summary.setAttribute("x", left);
+    slot.summary.setAttribute("y", summaryTop + voiceHeight);
+    slot.summary.setAttribute("width", w - 2 * left);
+    slot.summary.setAttribute("height", summaryBottom - summaryTop - 1);
+    if (voiceControl && node.id === "session:main") {
+      voiceControl.setAttribute("x", w - (voice?.centerInset ?? MIC_CENTER_INSET) - VOICE_BUTTON_SIZE / 2);
+      voiceControl.setAttribute("y", (SESSION_HEADER_HEIGHT - VOICE_BUTTON_SIZE) / 2);
+    }
     const open = !slot.body.hidden;
     slot.panel.style.display = open ? "" : "none";
     if (open) {
       const unit = slot.unit;
-      const panelWidth = Math.min(356, Math.max(120, width - 24));
-      w = Math.max(w, panelWidth * unit);
       slot.panel.setAttribute("width", (w - 16) / unit);
       // Queue rows can grow when their metadata opens or a new call arrives.
-      const contentHeight = slot.kind === "queue" ? Math.min(200, Math.max(40,
-        slot.body.querySelector(".queue-list").offsetHeight + slot.body.querySelector(".queue-empty").offsetHeight + 2)) : 274;
+      const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
+        slot.body.firstElementChild.offsetHeight + 2)) : 274;
       const panelHeight = Math.min(contentHeight, Math.max(84, height * .42));
       slot.panel.setAttribute("height", panelHeight);
-      slot.panel.setAttribute("transform", "translate(9 " + (headerBottom + voiceHeight) + ") scale(" + unit + ")");
+      slot.panel.setAttribute("transform", "translate(9 " + (summaryBottom + voiceHeight) + ") scale(" + unit + ")");
       h += panelHeight * unit + 5;
     }
     sizeNode(node, w, h);
@@ -441,16 +452,24 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       items.sort((a, b) => a.y - b.y);
       for (let start = 0; start < items.length;) {
         let end = start + 1;
-        while (end < items.length && items[end].baseY - items[start].baseY < 24) end++;
+        // Neighbours in one row can have different top edges. Place them left to right
+        // when their original vertical spans overlap so a wider detail keeps its anchor.
+        let bandBottom = items[start].baseY + items[start].node.data.height;
+        while (end < items.length && items[end].baseY < bandBottom) {
+          bandBottom = Math.min(bandBottom, items[end].baseY + items[end].node.data.height);
+          end++;
+        }
         const band = items.slice(start, end).sort((a, b) => a.x - b.x);
         for (const item of band) {
           const n = item.node;
+          const enlarged = n.width !== n.data.width || n.height !== n.data.height;
           let moved;
           do {
             moved = false;
             for (const p of placed) {
-              if (!p.affected && item.x === item.baseX && item.y === item.baseY) continue;
-              const sameRow = Math.abs(item.baseY - p.baseY) < 24 && item.baseX > p.baseX;
+              if (!enlarged && !p.affected && item.x === item.baseX && item.y === item.baseY) continue;
+              const sameRow = item.baseX > p.baseX && item.baseY < p.baseY + p.node.data.height &&
+                p.baseY < item.baseY + n.data.height;
               // Preserve routing lanes and their labels as well as the shapes themselves.
               const gapX = sameRow ? clamp(item.baseX - p.baseX - p.node.data.width, 16, 150) : 0;
               const gapY = sameRow ? 0 : clamp(item.baseY - p.baseY - p.node.data.height, 16, 70);
@@ -461,7 +480,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
               moved = true;
             }
           } while (moved);
-          item.affected = item.x !== item.baseX || item.y !== item.baseY || n.height !== n.data.height;
+          item.affected = enlarged || item.x !== item.baseX || item.y !== item.baseY;
           placed.push(item);
         }
         start = end;
@@ -737,7 +756,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       if (!group) {
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group", tabindex: 0 });
         group.append(element("g"));
-        if (details && n.sessionId) {
+        if (details && ((n.kind === "session" && n.sessionId) || n.id === "call-queue")) {
           const kind = n.kind === "session" ? "activity" : "queue";
           const {toggle, body} = details.get(kind, n.sessionId);
           const summary = element("foreignObject", {class: "bc-summary-slot"});

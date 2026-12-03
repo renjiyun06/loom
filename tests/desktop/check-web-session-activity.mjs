@@ -1041,6 +1041,33 @@ async function verifyCanvasVoice(page) {
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
+  for (const zoomIn of [false, true, true]) {
+    if (zoomIn) {
+      const bubble = await bounds();
+      const previous = await page.$eval('#businessZoomValue', el => el.textContent);
+      await page.mouse.move(bubble.left + 3, bubble.top + 3);
+      await page.mouse.wheel({deltaY: -650});
+      await page.waitForFunction(value => document.querySelector('#businessZoomValue').textContent !== value, {}, previous);
+    }
+    const icons = await page.evaluate(() => {
+      const measure = selector => {
+        const svg = document.querySelector(selector);
+        const rect = svg.getBoundingClientRect();
+        return {diameter: rect.width, center: rect.left + rect.width / 2,
+          glyph: svg.firstElementChild.getScreenCTM().a * svg.viewBox.baseVal.width};
+      };
+      return {mic: measure('#businessRecordButton > svg'), confirm: measure('#confirmRecording > svg'),
+        cancel: measure('#cancelRecording > svg'), resume: measure('#resumeIcon'),
+        docked: document.querySelector('#businessVoicePanel').hasAttribute('data-docked')};
+    });
+    assert.ok(Math.abs(icons.mic.diameter - icons.confirm.diameter) < .5, JSON.stringify(icons));
+    for (const icon of [icons.mic, icons.confirm, icons.cancel, icons.resume]) {
+      assert.ok(Math.abs(icon.glyph - 16) < .5, JSON.stringify(icons));
+    }
+    if (!icons.docked) assert.ok(Math.abs(icons.mic.center - icons.confirm.center) <= 1, JSON.stringify(icons));
+  }
+  assert.ok(await page.$eval('#businessZoomValue', el => parseInt(el.textContent) >= 300));
+  await page.click('#businessReset');
   for (let i = 0; i < 3; i++) await page.click('#businessZoomOut');
   await page.waitForSelector(panel + '[data-docked] #toggleRecording:enabled', {visible: true});
   assert.ok(await page.$eval(toggle, el => {
@@ -1243,6 +1270,7 @@ async function verifyBusinessPage(page, origin, publishReply) {
     assert.ok(await page.$(panel + ' [data-id="fixture-60"] .message-voice audio'));
     const viewport = await page.$eval(panel + ' #messageScroll', el => el.getBoundingClientRect().toJSON());
     assert.ok(viewport.width > 260 && viewport.height > 160, 'Conversation should have space to read: ' + JSON.stringify(viewport));
+    assert.ok(viewport.width <= 761 && viewport.height <= 501, 'The opened transcript should stay compact: ' + JSON.stringify(viewport));
     const bounds = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
     assert.ok(Math.abs(viewport.width - bounds.width) < 2 && Math.abs(viewport.height - bounds.height) < 2,
       'The transcript fills the expanded desktop node');

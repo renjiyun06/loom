@@ -364,7 +364,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
 
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    const preferred = slot.kind === "conversation" ? 900 : 356;
+    const preferred = slot.kind === "conversation" ? Math.min(760, width * .85) : 356;
     return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
 
@@ -431,7 +431,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = conversation ? Math.min(580, Math.max(120, height * .72)) :
+      const panelHeight = conversation ? Math.min(500, Math.max(120, height * .60)) :
         Math.min(contentHeight, Math.max(84, height * .42));
       slot.panel.setAttribute("height", panelHeight);
       slot.panel.setAttribute("transform", "translate(9 " + (summaryBottom + voiceHeight) + ") scale(" + unit + ")");
@@ -554,6 +554,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       view.scale + ") translate(" + (-view.x) + " " + (-view.y) + ")");
     if (lastZoom !== view.scale) {
       lastZoom = view.scale;
+      // Match the screen-sized recorder icons. Below half scale its 24px disc fills the 48-unit header.
+      voiceControl?.style.setProperty("--mic-icon-scale", 1 / Math.max(.5, view.scale));
       onZoomChange?.(view.scale);
     }
     positionVoicePanel();

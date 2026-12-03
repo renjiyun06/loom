@@ -22,6 +22,11 @@
 }
 .business-canvas.is-panning, .business-canvas:has(.bc-node.is-dragging) { cursor: grabbing; }
 .phone-business-stage { display: none; }
+.desktop-business-stage {
+  --voice-glyph-size: 16px;
+  --voice-disc-size: 24px;
+  --voice-disc-padding: calc((var(--voice-disc-size) - var(--voice-glyph-size)) / 2);
+}
 .phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }
 
 .bc-edge-line, .bc-arrow { fill: none; stroke: #a4a4a4; stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; }
@@ -152,8 +157,9 @@
   border: 0;
   color: var(--muted);
 }
+.business-voice-panel .composer-icon > svg { width: var(--voice-glyph-size); height: var(--voice-glyph-size); }
 .business-voice-panel #confirmRecording svg {
-  width: 26px; height: 26px; padding: 6px;
+  width: var(--voice-disc-size); height: var(--voice-disc-size); padding: var(--voice-disc-padding);
   border-radius: 50%;
   background: var(--ink);
   color: var(--surface);
@@ -172,8 +178,9 @@
   padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink); touch-action: manipulation;
 }
 .bc-voice-button svg {
-  width: 34px; height: 34px; padding: 7px; border: 1px solid var(--line); border-radius: 50%;
-  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  width: var(--voice-disc-size); height: var(--voice-disc-size); padding: calc(var(--voice-disc-padding) - 1px);
+  transform: scale(var(--mic-icon-scale, 1)); border: 1px solid var(--line); border-radius: 50%;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
 .bc-voice-button:is(:hover, :focus-visible, [aria-expanded="true"]) svg { background: var(--active); border-color: var(--focus-line); }
 .bc-voice-button:focus-visible { outline-offset: -2px; }

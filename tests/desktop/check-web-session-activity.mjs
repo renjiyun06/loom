@@ -1862,7 +1862,12 @@ async function run() {
   const scopedActivityReads = [];
   let requestsFixture = createSessionRequestsFixture();
   const signedOutRequestReads = [];
-  const readerRules = [{id: 'ai', name: 'AI', prompt: '有具体实验', enabled: 1, version: 1}];
+  const readerRules = [{id: 'ai', name: 'AI 实证', enabled: 1}, {id: 'math', name: '数学推导', enabled: 1},
+    {id: 'archive-1', name: '历史推荐', enabled: 0}];
+  const readerStories = Array.from({length: 23}, (_, i) => ({id: 'answer-' + (42-i), cursor: 42-i,
+    title: '一次对照实验 ' + (42-i), url: 'https://www.zhihu.com/question/1/answer/' + (42-i),
+    summary: '作者记录了实验结果。', matches: [{name: 'AI 实证', reason: '列出了测量结果。'}]}));
+  const readerRequests = [], readerCommands = [];
   let readerRunning = false;
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
@@ -1939,21 +1944,19 @@ async function run() {
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
     if (pathname.startsWith('/api/zhihu')) {
+      readerRequests.push(pathname + search);
       let data;
-      if (pathname === '/api/zhihu/rule') {
-        const rule = JSON.parse(request.postData());
-        readerRules.push({...rule, version: 1});
+      if (pathname === '/api/zhihu/run') {
+        const command = JSON.parse(request.postData());
+        readerCommands.push(command);
+        readerRunning = command.enabled;
         data = {ok: true};
-      } else if (pathname === '/api/zhihu/run') {
-        readerRunning = JSON.parse(request.postData()).enabled;
-        data = {ok: true};
-      } else if (pathname === '/api/zhihu/item') data = {text: '完整的本地正文'};
-      else {
-        const story = {id: 'answer-42', cursor: 1, title: '一次对照实验', url: 'https://www.zhihu.com/question/1/answer/42',
-          summary: '作者记录了实验结果。', matches: [{name: 'AI', reason: '列出了测量结果。'}]};
-        data = {phase: readerRunning ? '正在筛选' : '已暂停', running: readerRunning, rules: readerRules, more: false,
-          items: ['', 'ai'].includes(searchParams.get('topic')) ? [story] : []};
-      }
+      } else if (pathname === '/api/zhihu') {
+        const before = Number(searchParams.get('before'));
+        const rows = ['', 'ai'].includes(searchParams.get('topic')) ? readerStories.filter(r => !before || r.cursor < before) : [];
+        data = {phase: readerRunning ? '正在筛选' : '已暂停', running: readerRunning, rules: readerRules,
+          more: rows.length > 20, items: rows.slice(0, 20)};
+      } else return request.respond({status: 404});
       return request.respond({contentType: 'application/json', body: JSON.stringify(data)});
     }
     if (pathname === '/api/business/joke-runs') {
@@ -2027,20 +2030,29 @@ async function run() {
     await shell.waitForSelector(card + ' foreignObject .zh-story', {visible: true});
     assert.equal(shell.url(), locationBefore);
     assert.equal(await shell.title(), '业务组件 · Loom');
-    await shell.click('.zh-story summary');
-    await shell.waitForFunction(() => document.querySelector('.zh-body').textContent === '完整的本地正文');
+    assert.equal(await shell.$('#businessZhihu form, #businessZhihu details'), null);
+    const link = await shell.$eval('.zh-story h3 a', a => [a.textContent, a.href, a.target]);
+    assert.deepEqual(link, ['一次对照实验 42', 'https://www.zhihu.com/question/1/answer/42', '_blank']);
+    assert.equal(await shell.$$eval('.zh-story', rows => rows.length), 20);
+    await shell.$eval('#businessZhihu', panel => { panel.scrollTop = panel.scrollHeight; });
+    await shell.waitForFunction(() => document.querySelectorAll('.zh-story').length === 23);
+    assert.equal(readerRequests.filter(path => path.endsWith('&before=23')).length, 1);
+    const position = await shell.$eval('#businessZhihu', p => p.scrollTop);
+    readerStories.unshift({...readerStories[0], id: 'answer-43', cursor: 43, title: '刚入选的推荐',
+      url: 'https://www.zhihu.com/question/1/answer/43'});
+    await shell.waitForSelector('.zh-story:last-child[data-id="answer-43"]');
+    assert.equal(await shell.$$eval('.zh-story', rows => rows.length), 24);
+    assert.equal(await shell.$eval('#businessZhihu', p => p.scrollTop), position);
+    await shell.$eval('#businessZhihu', panel => { panel.scrollTop = 0; });
+    await shell.click('#zhTopics [data-topic="math"]');
+    await shell.waitForSelector('#zhEmpty:not([hidden])');
+    assert.equal(await shell.$$eval('.zh-story', nodes => nodes.length), 0);
     await shell.click('#zhRun');
     await shell.waitForFunction(() => document.querySelector('#zhRun').textContent === '暂停浏览');
     await shell.click('#zhRun');
     await shell.waitForFunction(() => document.querySelector('#zhPhase').textContent === '已暂停');
-    await shell.click('.zh-settings summary');
-    await shell.type('#zhName', '数学');
-    await shell.type('#zhPrompt', '给出推导');
-    await shell.click('#zhForm button');
-    await shell.waitForFunction(() => document.querySelector('#zhSaved').textContent === '规则已保存。');
-    await shell.click('#zhTopics button:last-child');
-    await shell.waitForSelector('#zhEmpty:not([hidden])');
-    assert.equal(await shell.$$eval('.zh-story', nodes => nodes.length), 0);
+    assert.deepEqual(readerCommands, [{enabled:true}, {enabled:false}]);
+    assert.ok(readerRequests.every(path => !/^\/api\/zhihu\/(?:item|rule)/.test(path)));
     await shell.focus('#zhTopics button:last-child');
     await shell.keyboard.press('Escape');
     await shell.waitForSelector('#businessZhihu', {hidden: true});
@@ -2064,6 +2076,11 @@ async function run() {
     await shell.waitForSelector('#phoneZhihu[open] .zh-reader', {visible: true});
     assert.equal(new URL(shell.url()).hash, '#chat');
     assert.ok(await shell.$eval('#phoneZhihu', e => e.scrollWidth <= e.clientWidth));
+    await shell.tap('#zhTopics [data-topic="ai"]');
+    await shell.waitForSelector('#phoneZhihu .zh-story a', {visible:true});
+    await shell.$eval('#phoneZhihu', panel => { panel.scrollTop = panel.scrollHeight; });
+    await shell.waitForFunction(() => document.querySelectorAll('#phoneZhihu .zh-story').length === 24);
+    await shell.$eval('#phoneZhihu', panel => { panel.scrollTop = 0; });
     await shell.tap(phoneSummary);
     await shell.waitForSelector('#phoneZhihu:not([open])');
     assert.ok(await shell.$eval('#phoneBusinessCanvas', svg => svg.checkVisibility()));
@@ -2072,7 +2089,7 @@ async function run() {
     firstState.resolve();
     await checkReader();
     assert.deepEqual(errors, []);
-    console.log('Zhihu reader canvas entry, controls, filters, article body and mobile entry passed.');
+    console.log('Zhihu inline reader, source links, global run controls, topics and desktop/mobile automatic paging passed.');
     return;
   }
   async function checkBusiness() {

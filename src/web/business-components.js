@@ -121,7 +121,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     "主对话保存网页消息和答复。相关消息可以关联到一个或多个项目。");
   const inventory = sources?.inventory;
   const reader = inventory?.zhihu && node("zhihu", "component", "知乎推荐", "推荐阅读流", left, projectY + recordsHeight + 48, recordsWidth, 76,
-    "在阅读流里查看命中理由、管理主题和启停浏览。");
+    "按主题阅读入选内容，查看命中理由和知乎原文。");
   const projects = inventory?.projects;
   const project = node("project", "project", "项目", Array.isArray(projects) ? "已登记 " + projects.length + " 项" : "登记待读取",
     center, projectY, 192, 76, "当前登记在 LoomProjects 名册里的项目。");

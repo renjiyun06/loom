@@ -241,29 +241,21 @@
 .bc-conversation-body :is(.message-meta, .attachment-label, .message-voice-time, .voice-options, .voice-error, .message-corrections p) {
   font-size: calc(var(--bc-caption-size) * var(--bc-panel-type-scale, 1));
 }
-.zh-reader :is(button, input, select, textarea) { font: inherit; color: inherit; }
 .zh-reader button {
-  padding: .2em .55em; min-height: 2em; background: var(--surface); border: 1px solid var(--line); border-radius: 4px;
+  font: inherit; color: inherit; padding: .2em .55em; min-height: 2em;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 4px;
 }
 .zh-reader button:disabled { color: var(--muted); }
-.zh-controls, .zh-form-actions, .zh-topics { display: flex; align-items: center; gap: .45em; flex-wrap: wrap; }
-.zh-controls, .zh-form-actions { justify-content: space-between; }
-.zh-controls, .zh-matches, .zh-story details, #zhNotice, #zhEmpty, #zhSaved { color: var(--muted); }
+.zh-controls, .zh-topics { display: flex; align-items: center; gap: .45em; flex-wrap: wrap; }
+.zh-controls { justify-content: space-between; margin-bottom: .55em; }
+.zh-controls, .zh-matches, #zhNotice, #zhEmpty { color: var(--muted); }
 .zh-reader p { margin: .35em 0; }
-.zh-settings { border-block: 1px solid var(--line); padding-block: .45em; margin-block: .55em; }
-.zh-reader summary { cursor: pointer; }
-#zhForm, #zhForm > label { display: grid; gap: .25em; }
-#zhForm { gap: .55em; padding-top: .45em; }
-#zhForm :is(select, textarea, input:not([type=checkbox])) {
-  width: 100%; min-width: 0; padding: .35em; background: var(--surface); border: 1px solid var(--line); border-radius: 4px;
-}
 .zh-topics button { border-color: transparent; }
 .zh-topics [aria-pressed=true] { background: var(--active); border-color: var(--line); font-weight: 600; }
 .zh-story { border-top: 1px solid var(--line); margin-top: .6em; padding-top: .6em; }
 .zh-story h3 { color: var(--ink); font-size: 1.12em; margin: 0; }
 .zh-story a { color: var(--ink); }
 .zh-matches { margin: .35em 0; padding-inline-start: 1.2em; }
-.zh-body { white-space: pre-wrap; color: var(--ink); }
 #zhMore { margin-top: .55em; }
 .bc-activity-body :is(.chat-turn-message, .chat-summary-title, .activity-message, .activity-more, .activity-live),
 .bc-conversation-body :is(.load-history, .jump) { font-size: inherit; }

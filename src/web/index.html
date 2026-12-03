@@ -216,15 +216,6 @@
         <div class="zh-reader">
           <div class="zh-controls"><span id="zhPhase" role="status"></span><button type="button" id="zhRun" disabled>启动浏览</button></div>
           <p id="zhNotice" role="status" hidden></p><p id="zhError" class="error" role="alert" hidden></p>
-          <details class="zh-settings"><summary>筛选规则</summary>
-            <form id="zhForm">
-              <label>选择规则<select id="zhEdit"></select></label>
-              <label>名称<input id="zhName" maxlength="64" required placeholder="例如：AI 实证"></label>
-              <label>筛选条件<textarea id="zhPrompt" rows="3" maxlength="4000" required placeholder="写下想收录的内容，以及想跳过的内容"></textarea></label>
-              <div class="zh-form-actions"><label><input id="zhEnabled" type="checkbox" checked> 启用这条规则</label><button type="submit">保存规则</button></div>
-              <span id="zhSaved" role="status"></span>
-            </form>
-          </details>
           <section aria-label="阅读流"><div id="zhTopics" class="zh-topics" role="group" aria-label="按主题筛选"></div>
             <div id="zhItems"></div><p id="zhEmpty">正在读取…</p>
             <button type="button" id="zhMore" hidden>加载更多</button>

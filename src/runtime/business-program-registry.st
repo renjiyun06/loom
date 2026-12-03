@@ -40,9 +40,6 @@ Smalltalk globals at: #LoomBusinessPrograms ifAbsentPut: [ | catalog |
  catalog register: 'github-trending' name: 'GitHub Trending' description: '汇总 GitHub 热门仓库，并保存逐个仓库的分析。'
   receiver: #LoomGitHubTrending selector: #runIn:limit: application: 'github-trending'
   instructions: '「跑一下 Trending」时用 LoomGitHubTrending runIn: loomRun limit: 3。日、周、月榜按仓库去重。默认最多 3 个，指定数量传正整数，全部传 nil。逐项答复 analyzeTrendingRepository:，结果存入 repositories.sqlite 并在当前对话展示。只问具体链接时分析该仓库。定时配置看 LoomScheduler tasks。'.
- catalog register: 'zhihu-recommendations' name: '知乎推荐' description: '按会话读取知乎推荐，并保存推荐内容和分析。'
-  receiver: #LoomZhihuRecommendations selector: #runIn:session:options: application: 'zhihu-recommendations'
-  instructions: '「看看我的知乎推荐」时用 LoomZhihuRecommendations runIn: loomRun session: loomSessionId options: options。options 是字典，scanLimit 默认 10，targetMatches、interests 可选。用本会话登录状态读取推荐，逐项答复 evaluateZhihuRecommendation:forInterests:。正文和分析存入 recommendations.sqlite，在对话返回入选条目和扫描、读到、命中数及停止原因。'.
  catalog register: 'project-snapshot' name: '生成项目快照' description: '根据项目的归属对话生成并保存最新快照。'
   receiver: #LoomProjectSnapshots selector: #refresh:in: application: 'project-snapshot'
   instructions: '「刷新项目快照」用 LoomProjectSnapshots refresh: projectId in: loomRun，传已登记项目 ID，答复 synthesizeProjectSnapshot:。最多 4000 字的快照涵盖目标、现状、决策和待办，和引用一起存入 snapshots.sqlite。「看上次快照」用 LoomProjectSnapshots latestFor: projectId。'.
@@ -56,3 +53,4 @@ Smalltalk globals at: #LoomBusinessPrograms ifAbsentPut: [ | catalog |
   receiver: #LoomGtVoice selector: #submit:message: application: 'voice'
   instructions: '用户在主对话提交录音后自动进入转录队列。录音识别完成后交给主会话发布纠正稿，并在同一次调用答复。'.
  catalog ].
+(Smalltalk globals at: #LoomBusinessPrograms) remove: 'zhihu-recommendations'.

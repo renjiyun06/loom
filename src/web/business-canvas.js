@@ -813,7 +813,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
         n.height = data.height;
       }
       if (!group) {
-        group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group" });
+        group = element("g", { class: "bc-node", "data-node-id": n.id, role: n.href && !readOnly ? "link" : "group" });
         if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
         const kind = n.jokeReady !== undefined ? "joke" : n.snapshotProjectId ? "snapshot" : n.sessionId ? "activity" :
@@ -1005,6 +1005,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     if (g.dragged) {
       if (routeFrame) drawEdges();
       save();
+    } else if (e.type === "pointerup" && nodes.get(g.id)?.href) {
+      location.hash = nodes.get(g.id).href;
     } else if (e.type === "pointerup" && detailSlots.get(g.id)?.headerToggle) {
       detailSlots.get(g.id).toggle.click();
     }
@@ -1020,6 +1022,11 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
         e.target.closest?.(".bc-voice-button, .bc-detail-toggle, .bc-detail-body")) return;
     const n = nodes.get(e.target.closest?.(".bc-node")?.dataset.nodeId);
     if (!n) return;
+    if (n.href && e.key === "Enter") {
+      e.preventDefault();
+      location.hash = n.href;
+      return;
+    }
     const dir = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[e.key];
     if (!dir) return;
     e.preventDefault();

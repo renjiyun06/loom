@@ -2,6 +2,10 @@
   const pageError = message => ({ state: "pageError", message });
   const status = performance.getEntriesByType("navigation")[0]?.responseStatus;
   const visible = element => element.getClientRects().length > 0;
+  if (request.command === "list" && location.href === "about:blank") return { state: "loading", candidates: [] };
+  if (/^\/(?:account\/unhuman|captcha)(?:\/|$)/.test(location.pathname) && location.hostname.endsWith(".zhihu.com")) {
+    return pageError("知乎要求页面验证，请在专用浏览器完成验证后重新启动。");
+  }
   if (location.protocol !== "https:" || location.hostname !== "www.zhihu.com") {
     return pageError("知乎浏览器离开了推荐页");
   }
@@ -14,7 +18,7 @@
   if (location.pathname !== "/") {
     return pageError("知乎浏览器离开了推荐页");
   }
-  if ([...document.querySelectorAll(".SignFlow, .Captcha, [data-captcha]")].some(visible)) {
+  if ([...document.querySelectorAll(".SignFlow, .Captcha, [data-captcha], .AppHeader-login")].some(visible)) {
     return pageError("知乎要求登录或进行页面验证");
   }
 

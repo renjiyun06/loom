@@ -22,6 +22,8 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/zhihu-page.js', ['zhihu-page.js', 'text/javascript; charset=utf-8']],
+  ['/zhihu.css', ['zhihu.css', 'text/css; charset=utf-8']],
   ['/business-page.js', ['business-page.js', 'text/javascript; charset=utf-8']],
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
@@ -128,6 +130,10 @@ async function readConversation(read) {
 }
 
 const liveActions = {
+  zhihuFeed: (topic, cursor) => gt(`LoomZhihuReader feed: ${smalltalkString(topic)} before: ${cursor}`),
+  zhihuItem: id => gt(`LoomZhihuReader contentAt: ${smalltalkString(id)}`),
+  zhihuRun: enabled => gt(`LoomZhihuReader running: ${enabled === true}`),
+  zhihuRule: rule => gt(`LoomZhihuReader saveRule: ${smalltalkJson(rule)}`),
   businessInventory: () => gt('LMWebConversation businessInventory'),
   projectSnapshot: id => gt(`LMWebConversation snapshotForProject: ${smalltalkString(id)}`),
   jokeRuns: () => gt('LoomCanvasJokeRuns recent'),
@@ -512,7 +518,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
-      '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
+      '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
       '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -570,6 +576,28 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
       if (!page) throw new WebError(404, '找不到这个会话。');
       respond(response, 200, page);
+    } else if (method === 'GET' && url.pathname === '/api/zhihu') {
+      const topic = url.searchParams.get('topic') ?? '';
+      const cursor = Number(url.searchParams.get('before') || 0);
+      if (!/^[a-zA-Z0-9-]{0,96}$/.test(topic) || !Number.isSafeInteger(cursor) || cursor < 0) throw new WebError(400, '阅读流参数无效。');
+      respond(response, 200, await bridge.zhihuFeed(topic, cursor));
+    } else if (method === 'GET' && url.pathname === '/api/zhihu/item') {
+      const id = url.searchParams.get('id') ?? '';
+      if (!/^(article|answer)-\d+$/.test(id)) throw new WebError(400, '文章编号无效。');
+      const item = await bridge.zhihuItem(id);
+      if (!item) throw new WebError(404, '没有找到本地正文。');
+      respond(response, 200, item);
+    } else if (method === 'POST' && url.pathname === '/api/zhihu/run') {
+      const body = await jsonBody(request, 1024, '运行状态');
+      if (typeof body?.enabled !== 'boolean') throw new WebError(400, '启动状态无效。');
+      respond(response, 200, {ok: await bridge.zhihuRun(body.enabled)});
+    } else if (method === 'POST' && url.pathname === '/api/zhihu/rule') {
+      const rule = await jsonBody(request, 32000, '筛选规则');
+      if (typeof rule?.id !== 'string' || !/^[a-zA-Z0-9-]{1,96}$/.test(rule.id) ||
+        typeof rule.name !== 'string' || !rule.name.trim() || rule.name.length > 64 ||
+        typeof rule.prompt !== 'string' || !rule.prompt.trim() || rule.prompt.length > 4000 ||
+        typeof rule.enabled !== 'boolean' || !Number.isSafeInteger(rule.version) || rule.version < 0) throw new WebError(400, '请检查规则名称与筛选条件。');
+      respond(response, 200, {ok: await bridge.zhihuRule(rule)});
     } else if (method === 'GET' && url.pathname === '/api/business/sources') {
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
       const inventory = await readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null);

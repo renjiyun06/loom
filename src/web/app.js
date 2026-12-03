@@ -268,6 +268,7 @@ function rememberChatPosition() {
   return {anchor, offset: anchor && messageOffset(anchor), scrollTop: messageScroll.scrollTop};
 }
 
+let zhihuPage;
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
@@ -291,7 +292,8 @@ function syncWorkspacePage() {
   }
   const activity = authenticated && !phoneNavigation.matches && location.hash === "#activity";
   const business = authenticated && location.hash === "#business" && Boolean($("businessPage"));
-  const page = business ? "business" : activity ? "activity" : "chat";
+  const zhihu = authenticated && location.hash === "#zhihu" && Boolean($("zhihuPage"));
+  const page = zhihu ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
   const changed = workspacePage !== page;
   const nextReader = !authenticated ? null : chat ? "chat" : business && !phoneNavigation.matches && conversationHost ? "business" : null;
@@ -316,6 +318,11 @@ function syncWorkspacePage() {
   chatPane.hidden = readingSurface !== "chat";
   $("activityPage").hidden = !activity;
   if ($("businessPage")) $("businessPage").hidden = !business;
+  if ($("zhihuPage")) $("zhihuPage").hidden = !zhihu;
+  if (zhihu && !document.hidden) {
+    zhihuPage ??= window.createZhihuPage(api, () => leaveChat(signInExpired));
+    zhihuPage.show();
+  } else zhihuPage?.hide(!authenticated);
   if (changed) {
     setBusinessVoiceNotice("");
   }
@@ -326,12 +333,12 @@ function syncWorkspacePage() {
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
-  for (const link of [$("navChat"), $("navActivity"), $("navBusiness")]) {
+  for (const link of [$("navChat"), $("navActivity"), $("navBusiness"), $("navZhihu")]) {
     if (!link) continue;
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = business ? "业务组件 · Loom" : activity ? "会话活动 · Loom" : "Loom 主会话";
+  document.title = zhihu ? "知乎推荐 · Loom" : business ? "业务组件 · Loom" : activity ? "会话活动 · Loom" : "Loom 主会话";
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";

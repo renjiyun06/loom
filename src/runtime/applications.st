@@ -217,7 +217,8 @@ applications class compile: 'installGitHubTrending
  self load: ''github-trending.st'''.
 applications class compile: 'installZhihuRecommendations
  self load: ''zhihu-recommendations-source.st''.
- self load: ''zhihu-recommendations.st'''.
+ self load: ''zhihu-recommendations.st''.
+ self load: ''zhihu-reader.st'''.
 applications class compile: 'initializeScheduler
  self attempt: ''scheduler'' during: [
   | scheduler |

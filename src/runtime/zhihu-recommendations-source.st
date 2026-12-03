@@ -50,10 +50,11 @@ source compile: 'requireExactProfile
  (exact notNil and: [ exact isDirectory ]) ifFalse: [
   self error: ''This Loom session has no browser profile. Open Zhihu and sign in first.'' ].
  profile := exact'.
+source compile: 'browserOptions
+ ^ { ''--session''. browserSession. ''--profile''. profile fullName. ''--no-webmcp''. ''--json'' }'.
 source compile: 'browser: arguments timeout: seconds
  | options payload |
- options := { ''--session''. browserSession. ''--profile''. profile fullName.
-  ''--no-webmcp''. ''--json'' }.
+ options := self browserOptions.
  payload := STONJSON fromString: (LMPlatformTools run: browserCLI
   arguments: options, arguments timeout: seconds).
  (payload at: ''success'' ifAbsent: [ false ]) ifFalse: [

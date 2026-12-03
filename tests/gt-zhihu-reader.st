@@ -62,11 +62,15 @@ dir := FileLocator temp / ('loom-reader-test-', UUID new asString).
  self assert:(service ruleFor:'answer-2' round:other) isNil.
  topicRule := ((page value at:'rules') detect:[:r | (r at:'id')='ai']) copy at:'enabled' put:false; yourself.
  service saveRule:topicRule. self assert:service currentRound isNil.
+ self assert: (page value at:'topic') = 'history'.
+ self assert: ((page value at:'rules') collect:[:r | r at:'id']) asArray = #('math').
+ self assert: ([select value:'ai'. false] on:Error do:[:err|true]).
  self assert: ([start value:'ai'. false] on:Error do:[:err|true]).
  self assert: ([service saveRule:topicRule. false] on:Error do:[:err|true]).
- topicRule := ((page value at:'rules') detect:[:r | (r at:'id')='ai']) copy.
+ topicRule := (((service feed:'' before:0) at:'rules') detect:[:r | (r at:'id')='ai']) copy.
  topicRule at:'enabled' put:true; at:'prompt' put:'只收可复现的实测'.
  service saveRule:topicRule.
+ select value:'ai'.
  other := (start value:'ai') at:'runId'.
  topicRule := service ruleFor:'answer-2' round:other.
  self assert:(topicRule at:'criteriaVersion')=2.

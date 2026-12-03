@@ -76,7 +76,12 @@ reader compile: 'initializeStorage
     WHERE json_valid(a.analysis_json) AND json_type(a.analysis_json,''''$.summary'''')=''''text''''''.
   (db execute: ''SELECT topic FROM reader_view WHERE id=1'') ifEmpty: [
    db execute: ''UPDATE reader_control SET wanted=0,notice='''''''' WHERE id=1''.
-   db execute: ''INSERT INTO reader_view VALUES(1,coalesce((SELECT id FROM reader_rules WHERE enabled=1 AND legacy IS NULL ORDER BY rowid LIMIT 1),''''history''''),0)'' ] ] ]'.
+   db execute: ''INSERT INTO reader_view VALUES(1,coalesce((SELECT id FROM reader_rules WHERE enabled=1 AND legacy IS NULL ORDER BY rowid LIMIT 1),''''history''''),0)'' ].
+  self showHistoryIfTopicDisabledOn: db ] ]'.
+
+reader compile: 'showHistoryIfTopicDisabledOn: db
+ db execute: ''UPDATE reader_view SET topic=''''history'''', revision=revision+1
+  WHERE id=1 AND topic IN (SELECT id FROM reader_rules WHERE enabled=0)'''.
 
 reader compile: 'rows: sql values: arguments on: db
  ^ (db execute: sql values: arguments) collect: [ :row | STONJSON fromString: row ]'.
@@ -104,7 +109,8 @@ reader compile: 'saveRule: spec
    values: { id. name. prompt. enabled asBit }.
   (enabled not or: [ (db execute: ''SELECT 1 FROM reader_rules WHERE id=? AND version<>(SELECT version_at_start FROM reader_rounds WHERE topic=?)'' values: {id. id}) notEmpty ]) ifTrue: [
    ((db execute: ''SELECT 1 FROM reader_view v JOIN reader_control c ON c.id=v.id WHERE v.topic=? AND c.wanted=1'' values: {id}) notEmpty)
-    ifTrue: [ self finishOn: db status: ''paused'' notice: ''规则已变更，本轮已暂停。'' ] ] ] ].
+    ifTrue: [ self finishOn: db status: ''paused'' notice: ''规则已变更，本轮已暂停。'' ] ].
+  enabled ifFalse: [ self showHistoryIfTopicDisabledOn: db ] ] ].
  ^ true'.
 
 reader compile: 'wanted
@@ -134,7 +140,7 @@ reader compile: 'selectTopic: topic revision: expected
  ^ self database: [:db | db transaction: [ | state |
   state := self stateOn: db.
   self requireRevision: expected state: state.
-  (topic = ''history'' or: [(db execute: ''SELECT 1 FROM reader_rules WHERE id=? AND legacy IS NULL'' values:{topic}) notEmpty])
+  (topic = ''history'' or: [(db execute: ''SELECT 1 FROM reader_rules WHERE id=? AND enabled=1 AND legacy IS NULL'' values:{topic}) notEmpty])
    ifFalse: [self error: ''找不到这个推荐主题。''].
   topic = (state at:''topic'') ifFalse: [
    (state at:''running'')=1 ifTrue: [self finishOn: db status:''paused'' notice:''''].
@@ -279,8 +285,11 @@ reader compile: 'roundItems: token after: cursor on: db
   WHERE d.round_id=? AND d.matched=1 AND d.rowid>? ORDER BY d.rowid LIMIT 21''
   values:{token. cursor} on:db'.
 
-reader compile: 'page: state rows: rows rulesOn: db
- ^ state at:''rules'' put:(self rows:self ruleQuery, '' WHERE r.legacy IS NULL ORDER BY r.rowid'' values:#() on:db);
+reader compile: 'page: state rows: rows rulesOn: db includeDisabled: includeDisabled
+ | query |
+ query := self ruleQuery, '' WHERE r.legacy IS NULL''.
+ includeDisabled ifFalse: [ query := query, '' AND r.enabled=1'' ].
+ ^ state at:''rules'' put:(self rows: query, '' ORDER BY r.rowid'' values: #() on: db);
   at:''more'' put:(rows size>20); at:''items'' put:(rows first:(rows size min:20)); yourself'.
 
 reader compile: 'viewBefore: before after: after
@@ -291,13 +300,13 @@ reader compile: 'viewBefore: before after: after
   rows := (state at:''topic'')=''history''
    ifTrue:[self archiveItems:'''' before:before on:db]
    ifFalse:[self roundItems:(state at:''runId'') after:after on:db].
-  self page:state rows:rows rulesOn:db ]]'.
+  self page: state rows: rows rulesOn: db includeDisabled: false ]]'.
 
 reader compile: 'feed: topic before: cursor
  "Read saved recommendations across rounds. An empty topic selects the entire archive."
- ^ self database:[:db | self page:(self stateOn:db) rows:(self archiveItems:topic before:cursor on:db) rulesOn:db]'.
+ ^ self database:[:db | self page:(self stateOn:db) rows:(self archiveItems:topic before:cursor on:db) rulesOn:db includeDisabled:true]'.
 
-#(missingRuleCondition pendingContent rulesFor: stopWith: runReader waitSeconds: stepReader saveJudgment:for:rules:) do: [ :selector |
+#(missingRuleCondition pendingContent rulesFor: stopWith: runReader waitSeconds: stepReader saveJudgment:for:rules: page:rows:rulesOn:) do: [ :selector |
  (reader includesSelector: selector) ifTrue: [reader removeSelector: selector] ].
 
 service := Smalltalk globals at: #LoomZhihuReader ifPresent: [ :existing | existing initializeStorage. existing ]

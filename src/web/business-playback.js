@@ -22,98 +22,49 @@ function validEvent(event) {
     typeof event.requestId === "string" && event.requestId.length > 0 && !!describeHandoff(event);
 }
 
-// update receives a successful feed page. The server orders its delta and each
-// request's recorded stages; some stages have no preserved timestamp.
-export function createBusinessPlayback({ canvas, onChange }) {
-  let history = [], live = [], replayQueue = [], current = null, mode = "idle";
-  let initialized = false, disposed = false, generation = 0, mapped = false;
+// The first page and recovery sweeps may include older stages. Animate only
+// deltas observed since this visit, in their recorded order.
+export function createBusinessPlayback({canvas}) {
   const seen = new Set();
-  function remember(key) {
-    seen.add(key);
-    if (seen.size > 4096) seen.delete(seen.values().next().value);
-  }
+  const queue = [];
+  let initialized = false, playing = false, generation = 0;
 
-  function publish() {
-    onChange?.({ history, current, mode, mapped, requestId: current?.requestId ?? null,
-      pending: live.length + replayQueue.length });
-  }
-  function cancel() {
-    generation++;
-    replayQueue = [];
-    current = null;
-    mode = "idle";
-    mapped = false;
-    canvas.clearPlayback();
-  }
-  function advance() {
-    if (disposed || current) return;
-    if (mode === "replay" && !replayQueue.length) {
-      canvas.clearPlayback();
-      mode = "idle";
-    }
-    if (replayQueue.length) { mode = "replay"; current = replayQueue.shift(); }
-    else if (live.length) { mode = "live"; current = live.shift(); }
-    else { mode = "idle"; mapped = false; publish(); return; }
-    const token = generation;
-    mapped = canvas.canPlayHandoff(current);
-    const flight = canvas.playHandoff(current, { mode });
-    publish();
-    Promise.resolve(flight).then(() => {
-      if (disposed || generation !== token) return;
-      current = null;
-      advance();
-    });
-  }
-  function update(page) {
-    if (disposed || !Array.isArray(page?.recent) || !Array.isArray(page.events)) return;
-    history = page.recent;
-    // First response is always a baseline, including servers returning a delta
-    // with it. On later pages intake delta FIRST because recent may include it.
-    const additions = [];
-    for (const event of page.events) {
-      if (!validEvent(event) || seen.has(event.key)) continue;
-      remember(event.key);
-      // A reconciliation sweep can revisit records older than this visit.
-      // Keep their stages available for replay without announcing a new event.
-      if (initialized && !page.reconciled) additions.push(event);
-    }
-    // A recent snapshot can already contain events from a later cursor page.
-    // Only the initial baseline may suppress delta keys.
-    if (!initialized) for (const row of history) {
-      if (Array.isArray(row?.events)) for (const event of row.events) {
-        if (validEvent(event)) remember(event.key);
-      }
-    }
-    initialized = true;
-    live.push(...additions);
-    if (current) publish(); else advance();
-  }
-  function replay(requestId) {
-    if (disposed) return false;
-    const row = history.find(item => item.id === requestId);
-    const keys = new Set();
-    const steps = (row?.events || []).filter(event => {
-      if (!validEvent(event) || event.requestId !== requestId || keys.has(event.key)) return false;
-      keys.add(event.key);
-      return true;
-    });
-    if (!steps.length) return false;
-    cancel();
-    canvas.focusHandoff(row);
-    replayQueue = steps;
-    advance();
+  function remember(event) {
+    if (!validEvent(event) || seen.has(event.key)) return false;
+    seen.add(event.key);
+    if (seen.size > 4096) seen.delete(seen.values().next().value);
     return true;
   }
-  function stop() { if (!disposed) { cancel(); live = []; publish(); } }
+
+  async function advance() {
+    if (playing) return;
+    const token = generation;
+    playing = true;
+    try {
+      while (generation === token && queue.length) await canvas.playHandoff(queue.shift());
+    } finally {
+      if (generation === token) playing = false;
+    }
+  }
+
+  function update(page) {
+    if (!Array.isArray(page?.events) || !Array.isArray(page.recent)) return;
+    if (!initialized) {
+      for (const entry of page.recent) for (const event of entry.events ?? []) remember(event);
+    }
+    for (const event of page.events) {
+      if (remember(event) && initialized && !page.reconciled) queue.push(event);
+    }
+    initialized = true;
+    if (queue.length) advance();
+  }
+
   function reset() {
-    if (disposed) return;
-    initialized = false;
-    history = [];
+    generation++;
+    initialized = playing = false;
+    queue.length = 0;
     seen.clear();
-    stop();
+    canvas.clearPlayback();
   }
-  function destroy() {
-    if (!disposed) { disposed = true; cancel(); live = []; history = []; seen.clear(); }
-  }
-  return { update, replay, stop, reset, destroy };
+  return {update, reset};
 }

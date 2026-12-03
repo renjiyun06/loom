@@ -216,48 +216,17 @@
           <div id="activitySessions" class="activity-sessions"></div>
         </div>
       </main>
-      <main class="business-page" id="businessPage" aria-labelledby="businessTitle" hidden>
-        <header class="business-header">
-          <a class="business-back" id="businessBack" href="#chat" aria-label="返回主会话">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7"/></svg>
-          </a>
-          <h1 id="businessTitle">业务组件</h1>
-          <span id="businessSummary" class="business-summary"></span>
-          <button type="button" class="quiet business-history-toggle" id="businessHistoryToggle" aria-controls="businessHistory" aria-expanded="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>
-            交办回看
-          </button>
-          <button type="button" class="quiet business-reset" id="businessReset">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v5h5M4.5 9a8 8 0 1 1-.2 6"/></svg>
-            还原布局
-          </button>
-        </header>
+      <main class="business-page" id="businessPage" aria-label="业务组件" hidden>
         <div class="business-stage">
           <p class="business-notice" id="businessNotice" role="status" hidden></p>
-          <p class="business-playback-status" id="businessPlaybackStatus" role="status" hidden></p>
-          <svg class="business-canvas" id="businessCanvas" role="group" tabindex="0" aria-label="业务组件关系画布" aria-describedby="businessHelp"></svg>
-          <p class="business-help" id="businessHelp">拖动组件调整布局，拖动空白处平移</p>
+          <svg class="business-canvas" id="businessCanvas" role="group" tabindex="0" aria-label="业务组件关系画布"></svg>
           <div class="business-tools" role="group" aria-label="画布视图">
             <button type="button" id="businessZoomOut" aria-label="缩小画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
             <span id="businessZoomValue" aria-label="缩放比例">100%</span>
             <button type="button" id="businessZoomIn" aria-label="放大画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
             <button type="button" id="businessFit" aria-label="适应画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg></button>
+            <button type="button" id="businessReset" aria-label="还原布局"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v5h5M4.5 9a8 8 0 1 1-.2 6"/></svg><span>还原布局</span></button>
           </div>
-          <aside class="business-detail" id="businessDetail" aria-labelledby="businessDetailTitle" hidden>
-            <header><h2 id="businessDetailTitle"></h2>
-              <button type="button" class="quiet toolbar-icon" id="businessDetailClose" aria-label="关闭组件详情"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-            </header>
-            <p id="businessDetailText"></p>
-            <button type="button" class="quiet business-detail-action" id="businessDetailAction" hidden></button>
-            <ul id="businessRelations" aria-label="业务关系"></ul>
-          </aside>
-          <aside class="business-detail business-history" id="businessHistory" aria-labelledby="businessHistoryTitle" hidden>
-            <header><h2 id="businessHistoryTitle">交办回看</h2>
-              <button type="button" class="quiet toolbar-icon" id="businessHistoryClose" aria-label="关闭交办回看"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-            </header>
-            <p id="businessHistoryEmpty">正在读取交办记录…</p>
-            <ul id="businessHistoryList" aria-label="最近的交办记录"></ul>
-          </aside>
         </div>
       </main>
       <main class="requests-page" id="sessionRequestsPage" aria-labelledby="requestTitle" hidden>

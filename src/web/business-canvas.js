@@ -228,13 +228,15 @@ function fitText(element, available) {
 function renderNode(group, node) {
   const title = String(node.title ?? node.id), subtitle = String(node.subtitle ?? "");
   group.setAttribute("data-kind", node.kind);
+  if (node.state) group.dataset.state = node.state;
+  else delete group.dataset.state;
   group.setAttribute("aria-label", [title, subtitle].filter(Boolean).join("，"));
   const [shape, seams] = outline(node);
   const center = node.height/2 + (node.kind === "session" ? -4 : node.kind === "records" ? 3 : 0);
   group.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
   );
-  if (seams) group.append(element("path", { class: "bc-glyph", d: seams,
+  if (seams) group.append(element("path", { class: "bc-seam", d: seams,
     stroke: "currentColor", fill: node.kind === "component" ? "white" : "none" }));
   const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
     transform: "translate(14 " + (center - 10) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
@@ -244,8 +246,8 @@ function renderNode(group, node) {
   group.append(icon, titleEl);
   fitText(titleEl, available);
   if (subtitle) {
-    const inset = node.working ? 13 : 0;
-    if (node.working) group.append(element("circle", {class:"bc-work-dot", cx:start + 4, cy:center + 11, r:3.5, fill:"currentColor"}));
+    const inset = node.state ? 13 : 0;
+    if (node.state) group.append(element("circle", {class:"bc-state-dot", cx:start + 4, cy:center + 11, r:3.25}));
     const sub = element("text", { class: "bc-subtitle", x: start + inset, y: center + 15,
       "text-anchor": "start" }, subtitle);
     group.append(sub);
@@ -253,7 +255,7 @@ function renderNode(group, node) {
   }
 }
 
-export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
+export function createBusinessCanvas({ svg, onZoomChange }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -268,21 +270,20 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   svg.classList.add("business-canvas");
   const { positions, camera, fullView } = loadLayout();
   const nodeGroups = new Map(), edgeGroups = new Map();
-  let nodes = new Map(), edges = [], selection = null, gesture = null;
+  let nodes = new Map(), edges = [], gesture = null;
   const touches = new Map();
   let pinch = null;
   let viewMode = camera ? "manual" : fullView ? "fit" : "initial";
   let view = camera || { x: 0, y: 0, scale: 1 };
   let width = 0, height = 0, lastZoom = null, routes = [];
   let previousSignature = "", previousGeometry = "", routeFrame = 0;
-  let flight = null, playbackCamera = null;
+  let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
   function save() {
     try {
-      const mode = playbackCamera?.mode ?? viewMode;
       localStorage.setItem(LAYOUT_KEY, JSON.stringify({ nodes: [...positions].map(([id, p]) =>
-        [id, ...p]), view: mode === "manual" ? (playbackCamera?.view ?? view) : null, fullView: mode === "fit" }));
+        [id, ...p]), view: viewMode === "manual" ? view : null, fullView: viewMode === "fit" }));
     } catch { /* Persistence is optional. */ }
   }
   function transform() {
@@ -292,18 +293,6 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
       lastZoom = view.scale;
       onZoomChange?.(view.scale);
     }
-  }
-  function select(id, notify = true) {
-    if (selection !== null) {
-      const previous = nodeGroups.get(selection);
-      previous?.classList.remove("is-selected");
-      previous?.setAttribute("aria-pressed", "false");
-    }
-    selection = id;
-    const group = nodeGroups.get(id);
-    group?.classList.add("is-selected");
-    group?.setAttribute("aria-pressed", "true");
-    if (notify) onSelect?.(nodes.get(id)?.data ?? null);
   }
   function applyPosition(n) {
     nodeGroups.get(n.id).setAttribute("transform", "translate(" + n.x + " " + n.y + ")");
@@ -351,16 +340,16 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     positionFlight();
     f.timer = setTimeout(() => finishFlight(true), 1300);
   }
-  function playHandoff(event, { mode = "live" } = {}) {
+  function playHandoff(event) {
     finishFlight(false);
     const target = playbackTarget(event);
     return new Promise(resolve => {
       const f = flight = { ...target, event, resolve, progress: 0, frame: 0, timer: 0 };
       if (!target) { holdFlight(); return; }
-      f.overlay = element("g", { class: "bc-handoff", "data-mode": mode, "data-event-key": event.key,
+      f.overlay = element("g", { class: "bc-handoff", "data-event-key": event.key,
         "data-kind": event.kind, "aria-hidden": "true", "pointer-events": "none" });
       f.label = element("text", { class: "bc-handoff-label", "text-anchor": "middle",
-        "dominant-baseline": "central" }, (mode === "replay" ? "回看 · " : "") + f.action.label);
+        "dominant-baseline": "central" }, f.action.label);
       f.group.classList.add("is-playing");
       f.group.append(f.overlay);
       if (!f.line) {
@@ -391,35 +380,6 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   }
   function narrowView() {
     return width <= 680 || (width <= 960 && height < 480 && matchMedia("(pointer: coarse)").matches);
-  }
-  function frameHandoff() {
-    if (!playbackCamera || !width || !height) return;
-    const participants = playbackCamera.ids.map(id => nodes.get(id)).filter(Boolean);
-    if (!participants.length) return;
-    const left = Math.min(...participants.map(n => n.x)), right = Math.max(...participants.map(n => n.x+n.width));
-    const top = Math.min(...participants.map(n => n.y)), bottom = Math.max(...participants.map(n => n.y+n.height));
-    const xPad = Math.min(24, width*.06), yPad = Math.min(44, height*.07);
-    view = { x: (left+right)/2, y: (top+bottom)/2, scale: clamp(Math.min((width-2*xPad)/(right-left),
-      (height-2*yPad)/(bottom-top)), .1, 1.15) };
-    transform();
-  }
-  function focusHandoff(row) {
-    if (!narrowView() || !row || !width || !height) return;
-    const ids = [...new Set(["session:" + row.from, "session:" + row.to, "delegation"])];
-    const available = ids.map(id => nodes.get(id)).filter(Boolean);
-    if (available.length < 2 || available.every(n =>
-      (n.x-view.x)*view.scale + width/2 >= 12 && (n.x+n.width-view.x)*view.scale + width/2 <= width-12 &&
-      (n.y-view.y)*view.scale + height/2 >= 16 && (n.y+n.height-view.y)*view.scale + height/2 <= height-16)) return;
-    playbackCamera = { view, mode: viewMode, ids };
-    frameHandoff();
-  }
-  function clearPlayback() {
-    finishFlight(false);
-    if (!playbackCamera) return;
-    view = playbackCamera.view;
-    viewMode = playbackCamera.mode;
-    playbackCamera = null;
-    if (viewMode === "manual") transform(); else fitView();
   }
   function drawEdges() {
     if (routeFrame) cancelAnimationFrame(routeFrame);
@@ -476,7 +436,6 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   }
   function fitView() {
     if (!width || !height || !nodes.size) { transform(); return; }
-    if (playbackCamera) { frameHandoff(); return; }
     if (viewMode === "initial" && narrowView()) {
       const entry = nodes.get("channel");
       const main = nodes.get("session:main");
@@ -499,7 +458,6 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     transform();
   }
   function fit() {
-    playbackCamera = null;
     if (routeFrame) drawEdges();
     viewMode = "fit";
     fitView();
@@ -511,7 +469,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     if (width === rect.width && height === rect.height) return;
     width = rect.width; height = rect.height;
     svg.setAttribute("viewBox", [0,0,width,height].join(" "));
-    if (playbackCamera || viewMode !== "manual") fitView(); else transform();
+    if (viewMode !== "manual") fitView(); else transform();
   }
   function update(graph) {
     const incoming = Array.isArray(graph?.nodes) ? graph.nodes : [];
@@ -526,12 +484,14 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
       next.set(n.id, n);
       let group = nodeGroups.get(n.id);
       if (!group) {
-        group = element("g", { class: "bc-node", "data-node-id": n.id, role: "button",
-          tabindex: 0, "aria-pressed": "false" });
+        group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group", tabindex: 0 });
         nodeGroups.set(n.id, group);
         nodesLayer.append(group);
       }
-      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, !!n.working]);
+      // Descriptions follow the stored records even when visible counts stay stable.
+      if (n.detail && group.getAttribute("aria-description") !== n.detail) group.setAttribute("aria-description", n.detail);
+      else if (!n.detail) group.removeAttribute("aria-description");
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state]);
       if (signature !== group.dataset.appearance) {
         renderNode(group, n);
         if (flight?.group === group && !flight.line) {
@@ -546,14 +506,13 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
       if (!next.has(id)) { group.remove(); nodeGroups.delete(id); }
     }
     nodes = next;
-    if (selection !== null && !nodes.has(selection)) select(null);
     const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.width,n.height]));
     const signature = JSON.stringify([geometry, edges.map(e =>
       [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,!!e.active])]);
     if (signature !== previousSignature) {
       previousSignature = signature;
       drawEdges();
-      if ((playbackCamera || viewMode !== "manual") && geometry !== previousGeometry) fitView();
+      if (viewMode !== "manual" && geometry !== previousGeometry) fitView();
       previousGeometry = geometry;
     }
     resize();
@@ -567,7 +526,6 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     if (!Number.isFinite(factor) || factor <= 0) return;
     const old = view.scale, scale = clamp(old * factor, 0.1, 4);
     if (old === scale) return;
-    playbackCamera = null;
     viewMode = "manual";
     view = { x: view.x + (point[0]-width/2) * (1/old-1/scale),
       y: view.y + (point[1]-height/2) * (1/old-1/scale), scale };
@@ -579,7 +537,6 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     return { x: (a[0]+b[0])/2, y: (a[1]+b[1])/2, distance: Math.hypot(b[0]-a[0], b[1]-a[1]) };
   }
   function startPinch() {
-    playbackCamera = null;
     nodeGroups.get(gesture?.id)?.classList.remove("is-dragging");
     gesture = null;
     svg.classList.add("is-panning");
@@ -611,7 +568,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     const id = e.button === 0 ? e.target.closest?.(".bc-node")?.dataset.nodeId : null;
     const n = nodes.get(id);
     gesture = { pointer: e.pointerId, id: n?.id, x, y, startX: n?.x ?? view.x,
-      startY: n?.y ?? view.y, dragged: false, button: e.button };
+      startY: n?.y ?? view.y, dragged: false };
     if (n) nodeGroups.get(id).focus({ preventScroll: true });
     e.preventDefault();
   }
@@ -630,7 +587,6 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     if (!g.dragged && Math.hypot(dx,dy) < 4) return;
     if (!g.dragged) {
       g.dragged = true;
-      if (g.id == null) playbackCamera = null;
       viewMode = "manual";
       if (g.id != null) nodeGroups.get(g.id)?.classList.add("is-dragging");
       else svg.classList.add("is-panning");
@@ -655,7 +611,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
         pinch = null;
         // The finger still on the glass may continue panning, never select or move a node.
         const [pointer, [x,y]] = touches.entries().next().value;
-        gesture = { pointer, x, y, startX: view.x, startY: view.y, dragged: true, button: 0 };
+        gesture = { pointer, x, y, startX: view.x, startY: view.y, dragged: true };
         save();
       }
       return;
@@ -671,7 +627,7 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     if (g.dragged) {
       if (routeFrame) drawEdges();
       save();
-    } else if (e.type === "pointerup" && g.button === 0) select(nodes.has(g.id) ? g.id : null);
+    }
   }
   function wheel(e) {
     if (!e.deltaY || gesture || pinch) return;
@@ -681,13 +637,8 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   }
   function key(e) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "Escape") {
-      if (selection !== null) { e.preventDefault(); select(null); }
-      return;
-    }
     const n = nodes.get(e.target.closest?.(".bc-node")?.dataset.nodeId);
     if (!n) return;
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(n.id); return; }
     const dir = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[e.key];
     if (!dir) return;
     e.preventDefault();
@@ -708,15 +659,10 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
   reducedMotion.addEventListener("change", e => {
     if (e.matches && flight?.line) holdFlight();
   }, listener);
-  // Keyboard and assistive technology can activate an SVG button with a synthetic click.
-  svg.addEventListener("click", e => {
-    const id = e.target.closest?.(".bc-node")?.dataset.nodeId;
-    if (e.detail === 0 && nodes.has(id)) select(id);
-  }, listener);
   const observer = new ResizeObserver(resize);
   observer.observe(svg);
   function reset() {
-    clearPlayback();
+    finishFlight(false);
     positions.clear();
     for (const n of nodes.values()) {
       n.x = n.data.x;
@@ -729,13 +675,12 @@ export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
     save();
   }
   function destroy() {
-    clearPlayback();
+    finishFlight(false);
     events.abort();
     observer.disconnect();
     if (routeFrame) cancelAnimationFrame(routeFrame);
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, clearSelection: () => select(null, false), destroy,
-    canPlayHandoff: event => !!playbackTarget(event), playHandoff, focusHandoff, clearPlayback };
+  return { update, fit, zoomBy, reset, resize, destroy, playHandoff, clearPlayback: () => finishFlight(false) };
 }

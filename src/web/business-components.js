@@ -38,7 +38,7 @@ function requestDetail(requests) {
 
 // All coordinates are in diagram space; node x and y are the top-left corner.
 // Ports run left to right on horizontal sides and top to bottom on vertical sides.
-export function businessComponents({sessions, topology, sources, recentCount, expandPrograms = false} = {}) {
+export function businessComponents({sessions, topology, sources, recentCount} = {}) {
   const registered = sessionsByName(sessions, topology);
   const requests = recordedRequests(topology);
   const nodes = [];
@@ -66,7 +66,7 @@ export function businessComponents({sessions, topology, sources, recentCount, ex
     return parts.join("，");
   }
   const inputs = [
-    ["web", "channel", "网页主对话", "未答", left, "统计用户发来的消息；未答表示尚无已保存的回复。"],
+    ["web", "channel", "网页对话", "未答", left, "统计用户发来的消息；未答表示尚无已保存的回复。"],
     ["mail", "channel:mail", "邮件", "待办", 270, "统计已接入的来件和等待后续处理的邮件。"],
     ["weixin", "channel:weixin", "微信", "待回复", 510, "统计收到的微信消息和仍在办理或发送回复的消息。"],
   ].map(([key, id, title, unit, x, explanation]) => {
@@ -77,7 +77,7 @@ export function businessComponents({sessions, topology, sources, recentCount, ex
       data?.latestAt ? "最近收到：" + date(data.latestAt) : ""].filter(Boolean).join("\n");
     return node(id, "channel", title, summary, x, 18, 184, 76, detail);
   });
-  const record = node("record", "records", "交办记录", recentCount == null ? "可回看已保存的委托" :
+  const record = node("record", "records", "交办记录", recentCount == null ? "" :
     "最近 " + recentCount + " 笔委托", 760, 18, 194, 76,
     "同一笔委托按编号保存发起方、办理方、原请求、办理结果和签收状态。");
   const relay = node("delegation", "component", "会话交办",
@@ -118,13 +118,12 @@ export function businessComponents({sessions, topology, sources, recentCount, ex
     const peerIndex = index - 1;
     const y = isLeft ? firstSessionY : firstSessionY + peerIndex * rowGap;
     const own = requests.filter(row => row.from === name || row.to === name);
-    const role = name === "main" ? "主会话" : "命名会话";
     const working = own.some(row => row.to === name && row.phase.key === "working");
-    const status = working ? "办理中" : stateNames.get(state);
-    const session = node("session:" + name, "session", name, status ? role + " · " + status : role,
+    const status = working ? "办理中" : stateNames.get(state) ?? "";
+    const session = node("session:" + name, "session", name, status,
       isLeft ? left : right, y, sessionWidth, sessionHeight,
       requestDetail(own) || "可以发起委托、办理其他会话的请求，并接收应答。");
-    session.working = working;
+    session.state = working ? "running" : state;
 
     const sent = own.filter(row => row.from === name);
     const received = own.filter(row => row.to === name);
@@ -205,7 +204,6 @@ export function businessComponents({sessions, topology, sources, recentCount, ex
     const state = phase => ({ready:"已就绪", failed:"启动失败", disabled:"已停用", starting:"启动中"})[phase] || "状态待确认";
     const catalog = node("programs", "component", "业务程序", services.length + " 项已接入", instancesX, 18, 215, 76,
       services.map(p => p.name + " · " + state(p.phase) + "\n" + p.description).join("\n\n"));
-    if (services.length) catalog.expandable = true;
     const schedules = node("schedules", "component", "定时任务", Array.isArray(tasks) ? tasks.filter(t => t.enabled).length +
       " 项已启用" : "名册暂不可用", instancesX, 178, 215, 76, tasks?.length ?
         tasks.map(t => t.id + " · " + (t.enabled ? "已启用" : "已停用")).join("\n") :
@@ -216,13 +214,13 @@ export function businessComponents({sessions, topology, sources, recentCount, ex
       edge(id, parent, child, label, "right", "left", .5, .5,
         [[fork, parent.y + parent.height / 2], [fork, child.y + child.height / 2]]);
     }
-    if (expandPrograms) services.forEach((p, i) => {
+    services.forEach((p, i) => {
       const n = node("program:" + p.id, "component", p.name, state(p.phase), instancesX + 315, 18 + i*104, 210, 76, p.description);
       connectItem("program-item:" + p.id, catalog, n, "业务程序");
     });
     (tasks || []).forEach((task, i) => {
       const n = node("schedule:" + task.id, "component", task.id, task.enabled ? "已启用" : "已停用",
-        instancesX + 315, 158 + (expandPrograms ? services.length : 0)*104 + i*104, 210, 76, "业务处理程序：" + task.handler);
+        instancesX + 315, 158 + services.length*104 + i*104, 210, 76, "业务处理程序：" + task.handler);
       connectItem("schedule-item:" + task.id, schedules, n, "排期");
     });
   }

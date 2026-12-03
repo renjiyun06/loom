@@ -890,7 +890,7 @@ function businessFixture(pathname) {
       archives: {historyReady: true, attachmentsReady: true, materialsReady: true, snapshotsReady: true,
         projects: [{id: 'chord', messageCount: 3, materialCount: 1, registeredMaterialCount: 1,
           attachmentCount: 0, materialNames: ['练习样稿.pdf'], snapshot: null}]},
-      inventory: {projects: [], programs: [], schedules: []}};
+      inventory: {projects: [], programs: [{id:'voice', name:'录音转录', phase:'ready', description:'处理录音。'}], schedules: []}};
   }
   if (pathname === '/api/business/handoffs') {
     const id = 'fixture-card', from = 'main', to = 'cedar';
@@ -904,22 +904,23 @@ function businessFixture(pathname) {
   }
 }
 
-async function verifyBusinessHistory(page) {
-  assert.equal(await page.$('#businessCanvas .bc-handoff'), null, 'History must stay still until replay is requested');
-  await page.click('#businessHistoryToggle');
-  await page.waitForSelector('#businessHistoryList button', {visible: true});
-  assert.match(await page.$eval('#businessHistoryList', list => list.innerText), /核对样稿编号/);
-  await page.click('#businessHistoryList button');
-  await page.waitForFunction(() => {
-    const playing = document.querySelector('#businessCanvas .bc-handoff[data-mode="replay"]');
-    const status = document.querySelector('#businessPlaybackStatus');
-    return playing?.dataset.kind === 'submitted' && status?.checkVisibility() && status.textContent.trim();
-  });
-  for (const kind of ['workStarted','result','returnStarted','acknowledged']) {
-    await page.waitForSelector('#businessCanvas .bc-handoff[data-mode="replay"][data-kind="' + kind + '"]');
-  }
-  await page.waitForFunction(() => !document.querySelector('#businessCanvas .bc-handoff'));
-  if (await page.$eval('#businessHistoryList', list => list.checkVisibility())) await page.click('#businessHistoryToggle');
+async function verifyBusinessSessionStatus(page) {
+  const selector = '#businessCanvas [data-node-id="session:other"]';
+  const state = value => page.waitForSelector(selector + '[data-state="' + value + '"]');
+  const hasPulse = (node, expected) => node.getAnimations({subtree:true})
+    .some(animation => animation.effect?.getTiming().iterations === Infinity) === expected;
+  await state('idle');
+  assert.equal(await page.$eval(selector + ' .bc-subtitle', el => el.textContent.trim()), '空闲');
+  await page.evaluate(() => activityFeed.session({id:'other', state:'running', recent:[]}));
+  await state('running');
+  assert.match(await page.$eval(selector + ' .bc-subtitle', el => el.textContent.trim()), /运行中|工作中|办理中/);
+  assert.ok(await page.$eval(selector, hasPulse, true), 'A running session should have visible activity');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'reduce'}]);
+  assert.ok(await page.$eval(selector, hasPulse, false), 'The reduced-motion preference should suppress the pulse');
+  await page.emulateMediaFeatures([]);
+  await page.evaluate(() => activityFeed.session({id:'other', state:'idle', recent:[]}));
+  await state('idle');
+  assert.ok(await page.$eval(selector, hasPulse, false), 'An idle session must stop pulsing');
 }
 
 async function verifyBusinessPage(page, origin) {
@@ -955,7 +956,7 @@ async function verifyBusinessPage(page, origin) {
       const rendered = new Set([...document.querySelectorAll(selector)].map(node => node.dataset.nodeId));
       return ids.every(id => rendered.has(id));
     }, {}, nodes, ['delegation', 'project', 'snapshot', 'session:main', 'session:cedar', 'session:other',
-      'channel:mail', 'channel:weixin', 'project:chord']);
+      'channel:mail', 'channel:weixin', 'project:chord', 'program:voice']);
   };
 
   await page.setViewport({width: 1280, height: 760});
@@ -967,20 +968,39 @@ async function verifyBusinessPage(page, origin) {
   assert.equal(await page.$eval('#navBusiness', link => link.getAttribute('aria-current')), 'page');
   await page.waitForSelector('#chat', {hidden: true});
 
-  for (const [id, expected] of [['channel:mail', /24/], ['channel:weixin', /13/], ['project:chord', /存档|归档|历史/]]) {
+  for (const [id, expected] of [['channel:mail', /24.*2/], ['channel:weixin', /13.*0/], ['project:chord', /存档|归档|历史/]]) {
     const selector = nodes + '[data-node-id="' + id + '"]';
-    await page.$eval(selector, node => node.focus());
-    await page.keyboard.press('Enter');
-    await page.waitForSelector('#businessDetail', {visible: true});
-    const text = await page.$eval(selector, node => node.textContent + ' ' + document.getElementById('businessDetail').innerText);
-    assert.match(text, expected, 'The source node should describe its actual records: ' + id);
-    await page.click('#businessDetailClose');
+    assert.match(await page.$eval(selector, node => node.textContent), expected, 'Source data should be on the canvas: ' + id);
   }
-  await verifyBusinessHistory(page);
+  assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
+  assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
+    ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut']);
+  assert.ok(await page.$eval('#businessReset', button => button.closest('.business-tools')?.contains(document.getElementById('businessFit'))));
+  assert.doesNotMatch(await page.$$eval(nodes + '[data-node-id^="session:"]', ns => ns.map(n => n.textContent).join('\n')),
+    /主会话|命名会话/);
+  await verifyBusinessSessionStatus(page);
 
   await page.click('#businessFit');
   const before = await positions();
   assert.equal(new Set(before.map(node => node.id)).size, before.length, 'Each canvas node needs a unique ID');
+  const blank = await page.$eval('#businessCanvas', canvas => {
+    const rect = canvas.getBoundingClientRect();
+    for (let y = rect.top + 12; y < rect.bottom - 50; y += 20) {
+      for (let x = rect.left + 12; x < rect.right - 50; x += 20) {
+        if (document.elementFromPoint(x, y) === canvas) return {x, y};
+      }
+    }
+    return null;
+  });
+  assert.ok(blank, 'The canvas should provide space for panning');
+  await page.mouse.move(blank.x, blank.y);
+  await page.mouse.down();
+  await page.mouse.move(blank.x + 36, blank.y + 32, {steps: 6});
+  await page.mouse.up();
+  const panned = await positions();
+  assert.ok(panned.every((n, i) => Math.abs(n.x - before[i].x - 36) < 1 && Math.abs(n.y - before[i].y - 32) < 1),
+    'Dragging the background should pan all nodes together');
+  await page.click('#businessFit');
   const target = await page.$$eval(nodes, elements => {
     const canvas = document.querySelector('#businessCanvas').getBoundingClientRect();
     for (const element of elements) {
@@ -1064,8 +1084,9 @@ async function verifyBusinessPage(page, origin) {
     await cdp.detach();
   }
   assert.ok(await zoom() > fittedPhoneZoom * 1.5, 'Spreading two fingers should zoom in on the phone canvas');
-  await page.waitForSelector('#businessBack', {visible: true});
-  await page.tap('#businessBack');
+  await page.tap('#businessReset');
+  assert.equal(await zoom(), initialPhoneZoom, 'Phone layout reset should return to the readable initial view');
+  await page.goBack();
   await page.waitForSelector('#chat', {visible: true});
   await page.waitForSelector('#businessPage', {hidden: true});
   assert.equal(new URL(page.url()).hash, '#chat');
@@ -1082,7 +1103,7 @@ async function run() {
   await shell.setRequestInterception(true);
   // Request interception can return a finite response, but live updates need an open stream.
   await shell.evaluateOnNewDocument(() => {
-    const clients = new Set();
+    const clients = new Set(), overviewClients = new Set();
     const log = [];
     const frame = (event, data, id) => new TextEncoder().encode((id ? 'id: ' + id + '\n' : '') + 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
     function replay(client, cursor) {
@@ -1097,6 +1118,8 @@ async function run() {
     const feed = window.activityFeed = {clients, opens: 0, overviewOpens: 0, resumes: [], holdReady: false, send(item) {
       log.push(item);
       if (!this.holdReady) for (const client of clients) client.enqueue(frame('activity', item, item.revision + '-' + item.seq));
+    }, session(item) {
+      for (const client of overviewClients) client.enqueue(frame('session', item));
     }, ready() {
       this.holdReady = false;
       for (const client of clients) replay(client, client.cursor);
@@ -1118,8 +1141,11 @@ async function run() {
           clients.add(controller);
           controller.cursor = new Headers(options.headers).get('Last-Event-ID') || url.searchParams.get('after');
           if (!feed.holdReady) replay(controller, controller.cursor);
-        } else controller.enqueue(frame('snapshot', {sessions: [{id: 'other', state: 'idle', recent: []}]}));
-        options.signal.addEventListener('abort', () => {if (!chat || clients.delete(controller)) controller.close();}, {once: true});
+        } else {
+          overviewClients.add(controller);
+          controller.enqueue(frame('snapshot', {sessions: [{id: 'other', state: 'idle', recent: []}]}));
+        }
+        options.signal.addEventListener('abort', () => {if ((chat ? clients : overviewClients).delete(controller)) controller.close();}, {once: true});
       }}), {headers: {'Content-Type': 'text/event-stream'}}));
     };
   });

@@ -8,10 +8,27 @@ web class compile: 'businessInventory
  projects := Smalltalk globals at: #LoomProjects ifAbsent: [ nil ].
  scheduler := Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ].
  ^ Dictionary new
-  at: ''projects'' put: (projects ifNotNil: [ projects list collect: [ :p |
-   Dictionary new at: ''id'' put: p id; at: ''name'' put: p name; at: ''sessionIds'' put: p sessionIds; yourself ] ]);
+  at: ''projects'' put: (projects ifNotNil: [ projects list collect: [ :p | self canvasProject: p ] ]);
   at: ''programs'' put: (LoomBusinessPrograms list collect: [ :entry | self canvasProgram: entry ]);
   at: ''schedules'' put: (scheduler ifNotNil: [ scheduler tasks ]);
+  yourself'.
+web class compile: 'canvasProject: project
+ "Only describe the registered project supplied by the inventory. Publish file names and snapshot coverage."
+ | materials snapshot messageCount |
+ materials := [ project materials ] on: Error do: [ :error | nil ].
+ snapshot := [ project snapshot ] on: Error do: [ :error | nil ].
+ messageCount := [ self store database: [ :db |
+  (db execute: ''SELECT count(*) FROM message_projects WHERE project_id=?'' values: { project id }) first asInteger ] ]
+  on: Error do: [ :error | nil ].
+ ^ Dictionary new at: ''id'' put: project id; at: ''name'' put: project name; at: ''sessionIds'' put: project sessionIds;
+  at: ''messageCount'' put: messageCount; at: ''materialCount'' put: (materials ifNotNil: #size);
+  at: ''materialNames'' put: (materials ifNil: [ #() ] ifNotNil: [
+   (materials first: (materials size min: 3)) collect: [ :each | each name truncateTo: 180 ] ]);
+  at: ''snapshot'' put: (snapshot ifNotNil: [ | summary |
+   summary := Dictionary new.
+   #(''generatedAt'' ''turnCount'' ''firstSequence'' ''lastSequence'') do: [ :key |
+    snapshot at: key ifPresent: [ :value | summary at: key put: value ] ].
+   summary ]);
   yourself'.
 web class compile: 'canvasProgram: entry
  | application phase receiver |

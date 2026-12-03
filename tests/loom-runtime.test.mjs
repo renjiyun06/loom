@@ -45,6 +45,22 @@ test('the live canvas follows registrations and updates in the business program 
   assert.deepEqual(removed, [true, true]);
 });
 
+test('project cards use the supplied project objects and publish only file names and snapshot coverage', async () => {
+  const result = await evaluate(`| projectClass project |
+    projectClass := LMProject newAnonymousSubclass.
+    projectClass compile: 'materials ^ { LMProjectMaterial fromRecord: (Dictionary new
+      at: ''id'' put: ''fixture''; at: ''name'' put: ''课件.pdf''; at: ''file'' put: ''private-file''; yourself) }'.
+    projectClass compile: 'snapshot ^ Dictionary new at: ''turnCount'' put: 2; at: ''text'' put: ''private-text''; yourself'.
+    project := projectClass id: '${randomUUID()}' name: '课程' rootDirectory: ExperimentRoot guide: nil sessionIds: #().
+    LMWebConversation canvasProject: project`, 'canvas-project');
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.value.name, '课程');
+  assert.equal(result.value.materialCount, 1);
+  assert.deepEqual(result.value.materialNames, ['课件.pdf']);
+  assert.deepEqual(result.value.snapshot, {turnCount: 2});
+  assert.doesNotMatch(JSON.stringify(result.value), /private-file|private-text/);
+});
+
 test('portable distribution matches the verified official release',()=>{
  const release=JSON.parse(fs.readFileSync(path.join(root,'config/gtoolkit-release.json'),'utf8'));
  assert.equal(release.tag,'v1.1.699');

@@ -44,3 +44,38 @@ test('only a confirmed working request marks its worker, and registered instance
   assert.equal(idle.state, 'idle');
   assert.equal(idle.subtitle, '空闲');
 });
+
+test('only registered projects and their own materials and snapshots appear on the canvas', () => {
+  const snapshot = {generatedAt: '2026-12-01T10:30:00Z', firstSequence: 1, lastSequence: 2, turnCount: 2};
+  const archives = {projects: [{id: 'gone', messageCount: 2, materialCount: 1, materialNames: ['旧资料'], snapshot}]};
+  const projectNodes = graph => graph.nodes.filter(node => /^(project|material|snapshot)(:|$)/.test(node.id));
+  const graphFor = inventory => businessComponents({sessions: [], sources: {inventory, archives}});
+  for (const inventory of [{projects: []}, null]) {
+    const graph = graphFor(inventory);
+    const nodes = projectNodes(graph);
+    assert.deepEqual(nodes.map(node => node.id), ['project']);
+    assert.equal(nodes[0].sideMetric, undefined);
+    assert.equal(nodes[0].statusTag, undefined);
+    assert.doesNotMatch(nodes[0].subtitle, /存档/);
+  }
+
+  const graph = graphFor({projects: [
+    {id: 'a', name: '课程', sessionIds: [], messageCount: 2, materialCount: 2, materialNames: ['A.pdf', 'B.pdf'], snapshot},
+    {id: 'b', name: '研讨', sessionIds: [], messageCount: 0, materialCount: 1, materialNames: ['C.pdf'], snapshot: null},
+    {id: 'c', name: '计划', sessionIds: [], messageCount: 0, materialCount: 0, materialNames: [], snapshot: null},
+  ]});
+  const nodes = new Map(projectNodes(graph).map(node => [node.id, node]));
+  assert.deepEqual([...nodes.keys()].sort(), ['material:a', 'material:b', 'project', 'project:a',
+    'project:b', 'project:c', 'snapshot:a']);
+  assert.equal(nodes.get('project:a').subtitle, '2 份资料');
+  assert.equal(nodes.get('project:b').subtitle, '1 份资料');
+  assert.equal(nodes.get('project:c').subtitle, '0 份资料');
+  for (const [id, name] of [['a', '课程'], ['b', '研讨']]) {
+    const material = nodes.get('material:' + id);
+    assert.ok([material.title, material.subtitle].some(label => label?.includes(name)));
+  }
+  for (const [target, owner] of [['material:a', 'project:a'], ['material:b', 'project:b'], ['snapshot:a', 'project:a']]) {
+    const parents = graph.edges.filter(edge => edge.target === target).map(edge => edge.source);
+    assert.deepEqual(parents, [owner], target + ' must belong to its registered project');
+  }
+});

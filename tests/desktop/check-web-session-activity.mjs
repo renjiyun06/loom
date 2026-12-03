@@ -887,10 +887,9 @@ function businessFixture(pathname) {
   if (pathname === '/api/business/sources') {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
     return {channels: {web: channel(30, 1), mail: channel(24, 2), weixin: channel(13, 0)},
-      archives: {historyReady: true, attachmentsReady: true, materialsReady: true, snapshotsReady: true,
-        projects: [{id: 'chord', messageCount: 3, materialCount: 1, registeredMaterialCount: 1,
-          attachmentCount: 0, materialNames: ['练习样稿.pdf'], snapshot: null}]},
-      inventory: {projects: [], programs: [
+      inventory: {projects: [{id: 'chord', name: '几何课程', sessionIds: [], messageCount: 3,
+        materialCount: 1, materialNames: ['练习样稿.pdf'],
+        snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}}], programs: [
         {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', description:'讲个笑话。'},
         {id:'voice', name:'录音转录', phase:'ready', description:'处理录音。'},
       ], schedules: []}};
@@ -958,9 +957,13 @@ async function verifyBusinessPage(page, origin) {
     await page.waitForFunction((selector, ids) => {
       const rendered = new Set([...document.querySelectorAll(selector)].map(node => node.dataset.nodeId));
       return ids.every(id => rendered.has(id));
-    }, {}, nodes, ['delegation', 'project', 'snapshot', 'session:main', 'session:cedar', 'session:other',
+    }, {}, nodes, ['delegation', 'project', 'snapshot:chord', 'material:chord', 'session:main', 'session:cedar', 'session:other',
       'channel:mail', 'channel:weixin', 'project:chord', 'program:voice', 'program:joke']);
     assert.equal(await page.$eval('[data-node-id="program:joke"] .bc-title', el => el.textContent), 'LoomJoke 讲个笑话');
+    const gaps = await page.$$eval('[data-node-id="project"], [data-node-id^="project:"]', projects =>
+      projects.map(project => ({id: project.dataset.nodeId,
+        gap: project.querySelector('.bc-title').getBBox().y - project.querySelector('.bc-seam').getBBox().y})));
+    for (const {id, gap} of gaps) assert.ok(gap >= 8, id + ' title clearance above the folder seam: ' + gap);
   };
 
   await page.setViewport({width: 1280, height: 760});
@@ -975,7 +978,9 @@ async function verifyBusinessPage(page, origin) {
   assert.equal(await page.$eval('[data-node-id="channel:mail"] .bc-subtitle', el => el.textContent), '共 24 封');
   assert.equal(await page.$eval('[data-node-id="channel:mail"] .bc-side-metric.needs-attention', el => el.textContent), '2 封待办');
   assert.equal(await page.$eval('[data-node-id="channel:weixin"] .bc-side-metric:not(.needs-attention)', el => el.textContent), '0 条待回复');
-  assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-tag-text', el => el.textContent), '仅存档');
+  assert.equal(await page.$('[data-node-id="project"] .bc-side-metric'), null);
+  assert.equal(await page.$('[data-node-id="project:chord"] .bc-tag-text'), null);
+  assert.match(await page.$eval('[data-node-id="material:chord"]', el => el.textContent), /几何课程/);
   assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-subtitle', el => el.textContent), '1 份资料');
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
   assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),

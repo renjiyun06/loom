@@ -93,27 +93,9 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   const conversation = node("conversation", "records", "对话", web?.ready ? web.total + " 条用户消息" : "网页消息与答复", left, projectY, sessionWidth, 76,
     "主对话保存网页消息和答复。相关消息可以关联到一个或多个项目。");
   const inventory = sources?.inventory;
-  const archives = sources?.archives;
-  const registeredProjects = new Map((inventory?.projects ?? []).map(p => [p.id, p]));
-  const archiveProjects = new Map((archives?.projects ?? []).map(p => [p.id, p]));
-  const projectIds = [...new Set([...registeredProjects.keys(), ...archiveProjects.keys()])].sort();
-  const projectName = id => registeredProjects.get(id)?.name || archiveProjects.get(id)?.snapshot?.projectName || id;
-  const registeredKnown = Array.isArray(inventory?.projects);
-  const archiveKnown = archives?.historyReady && archives.attachmentsReady && archives.materialsReady && archives.snapshotsReady;
-  const project = node("project", "project", "项目", registeredKnown ? "已登记 " + registeredProjects.size + " 项" : "登记待读取", center, projectY, 192, 76,
-    "登记信息来自当前运行的项目名册。存档来自按项目归属保存的对话、资料和快照。");
-  project.sideMetric = archiveKnown ? "有存档 " + archiveProjects.size + " 项" : "存档待读取";
-  const archived = [...archiveProjects.values()];
-  const materialRows = archived.filter(p => p.materialCount > 0);
-  const snapshots = archived.filter(p => p.snapshot);
-  const material = node("material", "document", "项目资料", archives?.materialsReady && archives?.attachmentsReady ?
-    materialRows.reduce((sum, p) => sum + p.materialCount, 0) + " 份项目资料" : "文件与附件", right, projectY, sessionWidth, 76,
-    materialRows.map(p => projectName(p.id) + "收录 " + p.materialCount + " 份\n" + p.materialNames.join("、")).join("\n\n") ||
-    "收录直接登记的资料和已归入项目的对话附件。");
-  const snapshot = node("snapshot", "document", "项目快照", archives?.snapshotsReady ?
-    snapshots.length + " 份最新快照" : "进展、决定与待办", center, projectY + 146, 192, 76,
-    snapshots.map(p => [projectName(p.id), date(p.snapshot.generatedAt), coverage(p.snapshot)].filter(Boolean).join("，")).join("\n\n") ||
-    "保存每个项目最新的快照。");
+  const projects = inventory?.projects;
+  const project = node("project", "project", "项目", Array.isArray(projects) ? "已登记 " + projects.length + " 项" : "登记待读取",
+    center, projectY, 192, 76, "当前登记在 LoomProjects 名册里的项目。");
 
   // Keep a session in the same place as its work changes. Direction and activity
   // come from its own requests, so the left and right columns do not assign roles.
@@ -178,31 +160,41 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   edge("delegation-record", relay, record, "登记办理经过", "top", "bottom", .85, .5,
     [[relay.x + relay.width * .85, 150], [record.x + record.width / 2, 150]]);
   edge("conversation-project", conversation, project, "消息可归入", "right", "left");
-  edge("project-material", project, material, "收录", "right", "left");
-  edge("project-snapshot", project, snapshot, "保留最新一份", "bottom", "top");
-  edge("conversation-snapshot", conversation, snapshot, "按项目对话整理成", "bottom", "left", .44, .5,
-    [[conversation.x + conversation.width * .44, snapshot.y + snapshot.height / 2]]);
-
   const instancesX = right + 270;
+  const documentsX = right + 320;
   const sessionNodes = new Map(nodes.filter(n => n.kind === "session").map(n => [n.title, n]));
-  projectIds.forEach((id, index) => {
-    const entry = registeredProjects.get(id), archive = archiveProjects.get(id);
-    const status = entry ? "已登记" : registeredKnown ? "仅存档" : "登记待确认";
-    const info = [id + "，" + status];
-    if (archive?.messageCount != null) info.push(archive.messageCount + " 条归属消息");
-    if (archive?.materialCount != null) info.push(archive.materialCount + " 份资料" +
-      (archive.materialNames.length ? "，包括 " + archive.materialNames.join("、") : ""));
-    if (archive?.snapshot) info.push(["最新快照", date(archive.snapshot.generatedAt), coverage(archive.snapshot)].filter(Boolean).join("，"));
-    const instance = node("project:" + id, "project", projectName(id),
-      archive?.materialCount != null ? archive.materialCount + " 份资料" : "", instancesX, projectY + index * 100, 215, 76, info.join("\n"));
-    instance.statusTag = status;
-    const trunk = instancesX - 66, branchY = project.y - 32;
-    edge("project-item:" + id, project, instance, "", "top", "left", .82, .5,
-      [[project.x + project.width * .82, branchY], [trunk, branchY], [trunk, instance.y + instance.height / 2]]);
-    for (const name of entry?.sessionIds ?? []) {
-      if (sessionNodes.has(name)) edge("project-link:" + JSON.stringify([id,name]), instance, sessionNodes.get(name), "关联会话", "top", "bottom");
+  let projectRowY = projectY;
+  for (const entry of projects ?? []) {
+    const {id, name, materialCount, materialNames = [], snapshot} = entry;
+    const summary = materialCount == null ? "资料待读取" : materialCount + " 份资料";
+    const info = [name, summary];
+    if (entry.messageCount != null) info.push(entry.messageCount + " 条归属消息");
+    const instance = node("project:" + id, "project", name, summary, right, projectRowY, 215, 76, info.join("\n"));
+    const branchX = project.x + project.width + 54;
+    edge("project-item:" + id, project, instance, "", "right", "left", .5, .5,
+      [[branchX, project.y + project.height / 2], [branchX, projectRowY + instance.height / 2]]);
+    for (const sessionId of entry.sessionIds ?? []) {
+      if (sessionNodes.has(sessionId)) edge("project-link:" + JSON.stringify([id, sessionId]),
+        instance, sessionNodes.get(sessionId), "关联会话", "top", "bottom");
     }
-  });
+
+    let childY = projectRowY;
+    if (materialCount > 0) {
+      const material = node("material:" + id, "document", name + "的资料", summary,
+        documentsX, childY, 215, 76, [name + "收录 " + summary, ...materialNames].join("\n"));
+      edge("project-material:" + id, instance, material, "收录", "right", "left");
+      childY += 100;
+    }
+    if (snapshot) {
+      const generatedAt = date(snapshot.generatedAt);
+      const detail = [name, generatedAt, coverage(snapshot)].filter(Boolean).join("，");
+      const saved = node("snapshot:" + id, "document", name + "的快照", generatedAt,
+        documentsX, childY, 215, 76, detail);
+      edge("project-snapshot:" + id, instance, saved, "最新快照", "right", "left");
+      childY += 100;
+    }
+    projectRowY = Math.max(projectRowY + 100, childY);
+  }
 
   if (inventory) {
     const services = inventory.programs ?? [], tasks = inventory.schedules;

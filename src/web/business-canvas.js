@@ -232,7 +232,8 @@ function renderNode(group, node) {
   else delete group.dataset.state;
   group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric].filter(Boolean).join("，"));
   const [shape, seams] = outline(node);
-  const center = node.height/2 + (node.kind === "session" ? -4 : node.kind === "records" ? 3 : 0);
+  const bodyTop = node.kind === "project" ? Math.min(10, node.height / 6) : 0;
+  const center = (bodyTop + node.height) / 2 + (node.kind === "session" ? -4 : node.kind === "records" ? 3 : 0);
   group.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
   );

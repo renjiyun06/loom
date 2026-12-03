@@ -36,16 +36,11 @@ test('missing and uninitialized stores have unknown counts, initialized empty st
   const {root, database} = fixture(t);
   const missing = readBusinessSources(root);
   assert.deepEqual(missing.channels.web, {ready: false, total: null, pending: null, latestAt: null});
-  assert.deepEqual(missing.archives, {historyReady: false, attachmentsReady: false,
-    materialsReady: false, snapshotsReady: false, projects: []});
   const web = database('conversation', 'conversation.sqlite', 'CREATE TABLE old_schema (id);');
   assert.equal(readBusinessSources(root).channels.web.ready, false);
   web.exec(conversationSchema);
   const available = readBusinessSources(root);
   assert.deepEqual(available.channels.web, {ready: true, total: 0, pending: 0, latestAt: null});
-  assert.equal(available.archives.historyReady, true);
-  assert.equal(available.archives.attachmentsReady, true);
-  assert.equal(available.archives.materialsReady, false);
   assert.equal(available.channels.mail.ready, false);
 });
 
@@ -83,37 +78,16 @@ test('counts only actual incoming work and exposes neither message content nor c
   assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
 });
 
-test('project archives report material, web attachment, history and snapshot evidence by project ID', t => {
+test('channel statistics do not expose projects discovered in historical records', t => {
   const {root, database} = fixture(t);
   const web = database('conversation', 'conversation.sqlite', conversationSchema);
-  insertWeb(web, 'one', 1, {attachmentIds: ['attached'], text: 'PRIVATE-BODY'});
-  web.exec("INSERT INTO message_projects VALUES ('one','p'),('one','tagged');");
-  web.exec(`INSERT INTO attachments VALUES ('attached','one','{"name":"web.pdf","file":"PRIVATE-PATH"}'),
-    ('orphan','one','{"name":"PRIVATE-ORPHAN"}');`);
-  const partial = readBusinessSources(root).archives.projects.find(project => project.id === 'p');
-  assert.equal(partial.messageCount, 1);
-  assert.equal(partial.attachmentCount, 1);
-  assert.equal(partial.registeredMaterialCount, null);
-  assert.equal(partial.materialCount, null);
-  const files = database('project-materials', 'materials.sqlite',
-    'CREATE TABLE project_materials (project_id TEXT, file TEXT, data TEXT, PRIMARY KEY(project_id,file));');
-  const add = files.prepare('INSERT INTO project_materials VALUES (?,?,?)');
-  for (const name of ['A','B','C','D']) add.run('p', 'PRIVATE-PATH/' + name, JSON.stringify({name}));
-  const snapshots = database('project-snapshots', 'snapshots.sqlite',
-    'CREATE TABLE snapshots (project_id TEXT PRIMARY KEY, data TEXT);');
-  snapshots.prepare('INSERT INTO snapshots VALUES (?,?)').run('snapshot-only', JSON.stringify({
-    projectName: 'Project One', generatedAt: '2026-02-03T01:00:00Z', turnCount: 5,
-    firstSequence: 1, lastSequence: 9, text: 'PRIVATE-SNAPSHOT',
-  }));
-  const result = readBusinessSources(root);
-  const archived = result.archives.projects;
-  assert.deepEqual(archived.map(p => p.id), ['p','snapshot-only','tagged']);
-  assert.deepEqual(archived[0], {id: 'p', messageCount: 1, registeredMaterialCount: 4,
-    attachmentCount: 1, materialCount: 5, materialNames: ['A','B','C'], snapshot: null});
-  assert.deepEqual(archived[1].snapshot, {projectName: 'Project One', generatedAt: '2026-02-03T01:00:00.000Z',
-    turnCount: 5, firstSequence: 1, lastSequence: 9});
-  assert.deepEqual(archived[2].materialNames, ['web.pdf']);
-  assert.doesNotMatch(JSON.stringify(result), /PRIVATE/);
+  insertWeb(web, 'one', 1, {attachmentIds:['file']});
+  web.exec(`INSERT INTO message_projects VALUES ('one', 'archive-only');
+    INSERT INTO attachments VALUES ('file', 'one', '{"name":"PRIVATE-FILE"}');`);
+  const sources = readBusinessSources(root);
+  assert.equal(sources.channels.web.total, 1);
+  assert.deepEqual(Object.keys(sources), ['channels']);
+  assert.doesNotMatch(JSON.stringify(sources), /archive-only|PRIVATE-FILE/);
 });
 
 test('short polling observes committed WAL changes and ignores uncommitted writes', t => {

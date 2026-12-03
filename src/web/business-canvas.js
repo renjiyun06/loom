@@ -449,7 +449,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = conversation ? Math.min(500, Math.max(120, height * .60)) :
+      const panelHeight = conversation ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
       slot.panel.setAttribute("height", panelHeight);
       slot.panel.setAttribute("transform", "translate(9 " + (summaryBottom + voiceHeight) + ") scale(" + unit + ")");

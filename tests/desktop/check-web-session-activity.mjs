@@ -1290,7 +1290,7 @@ async function verifyBusinessPage(page, origin, publishReply) {
     assert.ok(await page.$(panel + ' [data-id="fixture-60"] .message-voice audio'));
     const viewport = await page.$eval(panel + ' #messageScroll', el => el.getBoundingClientRect().toJSON());
     assert.ok(viewport.width > 260 && viewport.height > 160, 'Conversation should have space to read: ' + JSON.stringify(viewport));
-    assert.ok(viewport.width <= 381 && viewport.height <= 501, 'The opened transcript should stay compact: ' + JSON.stringify(viewport));
+    assert.ok(viewport.width <= 381 && viewport.height <= 281, 'The opened transcript should stay compact: ' + JSON.stringify(viewport));
     assert.ok(await page.$eval(panel + ' #messageScroll', el => el.scrollWidth <= el.clientWidth + 1),
       'Long code lines should scroll within their block without widening the transcript');
     const bounds = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
@@ -1326,6 +1326,13 @@ async function verifyBusinessPage(page, origin, publishReply) {
     await page.click(voice + ' .voice-play');
     await page.$eval(panel + ' #messageScroll', el => { el.scrollTop = 240; });
     await page.waitForSelector(panel + ' #jumpButton', {visible: true});
+    const reader = await page.$eval(panel + ' #messageScroll', el => el.getBoundingClientRect().toJSON());
+    const originalZoom = await zoom();
+    await page.mouse.move(reader.left + reader.width / 2, reader.top + reader.height / 2);
+    await page.mouse.wheel({deltaY: 200});
+    await page.waitForFunction(() => document.querySelector('#businessConversation #messageScroll').scrollTop >= 400);
+    const readingTop = await page.$eval(panel + ' #messageScroll', el => el.scrollTop);
+    assert.equal(await zoom(), originalZoom);
     await page.click('#navChat');
     await page.waitForSelector('#shell > #chat #messageInput', {visible: true});
     await page.waitForSelector('#chat #chatActivityToggle', {visible: true});
@@ -1333,7 +1340,7 @@ async function verifyBusinessPage(page, origin, publishReply) {
     assert.equal(await page.$eval('#messageInput', el => el.value), '聊天文字草稿');
     await page.click('#navBusiness');
     await page.waitForSelector(panel + ' #jumpButton', {visible: true});
-    assert.ok(await page.$eval(panel + ' #messageScroll', el => Math.abs(el.scrollTop - 240) < 2));
+    assert.ok(await page.$eval(panel + ' #messageScroll', (el, top) => Math.abs(el.scrollTop - top) < 2, readingTop));
     await page.click(panel + ' #jumpButton');
     await page.waitForSelector(panel + ' #jumpButton', {hidden: true});
     await page.focus(toggle);

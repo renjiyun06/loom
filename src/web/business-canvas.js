@@ -279,7 +279,7 @@ function renderNode(group, node, voiceControl, detail) {
   drawing.append(content);
   const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
     transform: "translate(14 " + (subtitle ? -5 : -14) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
-  const start = 40, right = node.width - (detail?.headerToggle ? 32 : 12) - (voiceControl ? VOICE_BUTTON_SIZE : 0);
+  const start = 40, right = node.width - (detail?.controlsWidth ?? (detail?.headerToggle ? 32 : 12)) - (voiceControl ? VOICE_BUTTON_SIZE : 0);
   const available = right - start;
   const titleEl = element("text", { class: "bc-title", x: start, y: 0,
     "text-anchor": "start" }, title);
@@ -291,7 +291,7 @@ function renderNode(group, node, voiceControl, detail) {
     fitText(titleEl, node.data.width - start - (voiceControl ? VOICE_BUTTON_SIZE + 8 : 12));
     return;
   }
-  let titleWidth = available;
+  let titleWidth = detail?.kind === "joke" ? node.width - start - 12 : available;
   if (node.statusTag) {
     const tag = element("text", {class:"bc-tag-text", x:right - 5, y:-1, "text-anchor":"end"}, node.statusTag);
     content.append(tag);
@@ -432,10 +432,11 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     const activity = slot.kind === "activity";
     const {headerToggle} = slot;
     const left = activity || headerToggle ? 1 : 12;
-    const summaryTop = headerToggle ? 1 : activity ? SESSION_HEADER_HEIGHT : summaryBottom / 2;
-    slot.summary.setAttribute("x", headerToggle ? w - 45 : left);
+    const summaryTop = headerToggle && slot.kind !== "joke" ? 1 : activity ? SESSION_HEADER_HEIGHT : summaryBottom / 2;
+    const controlsWidth = slot.controlsWidth ?? 44;
+    slot.summary.setAttribute("x", headerToggle ? w - controlsWidth - 1 : left);
     slot.summary.setAttribute("y", summaryTop + voiceHeight);
-    slot.summary.setAttribute("width", headerToggle ? 44 : w - 2 * left);
+    slot.summary.setAttribute("width", headerToggle ? controlsWidth : w - 2 * left);
     slot.summary.setAttribute("height", summaryBottom - summaryTop - 1);
     if (voiceControl && node.id === "session:main") {
       voiceControl.setAttribute("x", w - (voice?.centerInset ?? MIC_CENTER_INSET) - VOICE_BUTTON_SIZE / 2);
@@ -776,21 +777,29 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
         n.height = previous.height;
       }
       let group = nodeGroups.get(n.id);
+      if (group && details && (detailSlots.get(n.id)?.kind === "joke") !== (n.jokeReady !== undefined)) {
+        detailSlots.get(n.id)?.dispose?.();
+        detailSlots.delete(n.id);
+        group.remove();
+        group = null;
+        n.width = data.width;
+        n.height = data.height;
+      }
       if (!group) {
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group" });
         if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
-        const kind = n.snapshotProjectId ? "snapshot" : n.sessionId ? "activity" :
+        const kind = n.jokeReady !== undefined ? "joke" : n.snapshotProjectId ? "snapshot" : n.sessionId ? "activity" :
           n.id === "channel" ? "conversation" : n.id === "call-queue" ? "queue" : null;
         if (details && kind) {
           const view = details.get(kind, n);
           const {toggle, body} = view;
           const summary = element("foreignObject", {class: "bc-summary-slot"});
           const panel = element("foreignObject", {class: "bc-panel-slot", width: 0, height: 0});
-          summary.append(toggle);
+          summary.append(view.controls ?? toggle);
           panel.append(body);
           group.append(summary, panel);
-          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: kind === "conversation" || kind === "snapshot", unit: 1});
+          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: ["conversation", "snapshot", "joke"].includes(kind), unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
         if (voice) group.append(voice);

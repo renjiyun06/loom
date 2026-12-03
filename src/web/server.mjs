@@ -130,6 +130,8 @@ async function readConversation(read) {
 const liveActions = {
   businessInventory: () => gt('LMWebConversation businessInventory'),
   projectSnapshot: id => gt(`LMWebConversation snapshotForProject: ${smalltalkString(id)}`),
+  jokeRuns: () => gt('LoomCanvasJokeRuns recent'),
+  startJoke: id => gt(`LMWebConversation startCanvasJoke: ${smalltalkString(id)}`),
   sessionCallQueues: () => gt('LMWebConversation sessionCallQueues'),
   setSessionPaused: (id, paused) => gt(`LMWebConversation session: ${smalltalkString(id)} paused: ${paused}`),
   callQueue: () => gt('LMWebConversation callQueue'),
@@ -511,7 +513,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
-      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot'].includes(url.pathname) &&
+      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -572,6 +574,19 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
       const inventory = await readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null);
       respond(response, 200, {...readBusinessSources(businessRoot), inventory});
+    } else if (url.pathname === '/api/business/joke-runs' && (method === 'GET' || method === 'POST')) {
+      if (url.searchParams.size) throw new WebError(400, '笑话运行记录不接受查询参数。');
+      if (method === 'GET') {
+        respond(response, 200, {runs: await bridge.jokeRuns()});
+      } else {
+        const body = await jsonBody(request, 1024, '运行编号');
+        if (typeof body?.id !== 'string' || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(body.id)) {
+          throw new WebError(400, '运行编号无效。');
+        }
+        const run = await bridge.startJoke(body.id.toLowerCase());
+        if (!run) throw new WebError(409, 'LoomJoke 尚未就绪。');
+        respond(response, run.status === 'running' ? 202 : 200, {run});
+      }
     } else if (method === 'GET' && url.pathname === '/api/business/project-snapshot') {
       const id = url.searchParams.get('project');
       if (url.searchParams.size !== 1 || !id?.trim()) throw new WebError(400, '请指定项目。');

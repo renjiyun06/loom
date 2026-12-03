@@ -892,7 +892,7 @@ function businessFixture(pathname, params) {
         materialCount: 1, materialNames: ['练习样稿.pdf'],
         snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}},
         {id: 'new-project', name: '新项目', sessionIds: [], messageCount: 0, materialCount: 0, snapshot: null}], programs: [
-        {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', description:'讲个笑话。'},
+        {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', action:'joke', description:'讲个笑话。'},
         {id:'voice', name:'录音转录', phase:'ready', description:'处理录音。'},
       ], schedules: []}};
   }
@@ -1290,7 +1290,7 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   await page.waitForSelector(sharedQueue + '[aria-expanded="false"]');
 }
 
-async function verifyBusinessPage(page, origin, publishReply) {
+async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   const nodes = '#businessCanvas .bc-node[data-node-id]';
   const zoom = () => page.$eval('#businessZoomValue', element => Number.parseFloat(element.textContent));
   async function checkConversation() {
@@ -1503,6 +1503,37 @@ async function verifyBusinessPage(page, origin, publishReply) {
   page.off('request', watchHistory);
 
   await page.click('#businessFit');
+  const jokeCard = '#businessCanvas [data-node-id="program:joke"]';
+  const jokePlay = jokeCard + ' .bc-joke-play';
+  const jokeHistory = jokeCard + ' .bc-joke-body';
+  assert.equal(await page.$$eval('#businessCanvas .bc-joke-play', buttons => buttons.length), 1);
+  await page.click(jokeCard + ' .bc-title');
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('还没有运行记录'), {}, jokeHistory);
+  assert.equal(jokeRuns.length, 0);
+  await page.click(jokeCard + ' .bc-reader-toggle');
+  assert.ok(await page.$eval(jokeHistory, el => el.hidden));
+  // A drag starting on the play button must never submit.
+  const playBox = await (await page.$(jokePlay)).boundingBox();
+  await page.mouse.move(playBox.x + playBox.width/2, playBox.y + playBox.height/2);
+  await page.mouse.down();
+  await page.mouse.move(playBox.x + 55, playBox.y + 25, {steps: 5});
+  await page.mouse.up();
+  assert.equal(jokeRuns.length, 0);
+  await page.focus(jokePlay);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(jokePlay + ':disabled');
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('等待主会话返回'), {}, jokeHistory);
+  await page.$eval(jokePlay, el => el.click());
+  assert.equal(jokeRuns.length, 1);
+  Object.assign(jokeRuns[0], {status: 'completed', text: '测试笑话正文'});
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('测试笑话正文'), {}, jokeHistory);
+  await page.click(jokePlay);
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('等待主会话返回'), {}, jokeHistory);
+  assert.equal(jokeRuns.length, 2);
+  Object.assign(jokeRuns[0], {status: 'failed', error: '程序执行失败'});
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('程序执行失败'), {}, jokeHistory);
+  await page.click(jokeCard + ' .bc-reader-toggle');
+  await page.click('#businessFit');
   const folder = '#businessCanvas [data-node-id="project:chord"]';
   const card = '#businessCanvas [data-node-id="snapshot:chord"]';
   const reader = card + ' .bc-snapshot-body';
@@ -1575,6 +1606,12 @@ async function verifyBusinessPage(page, origin, publishReply) {
   assertSamePosition(relativePosition(await positions(), target.id, referenceId), dragged,
     'Reloading must keep the manually positioned node');
 
+  await page.click('#businessFit');
+  await page.click(jokeCard + ' .bc-reader-toggle');
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('测试笑话正文'), {}, jokeHistory);
+  assert.match(await page.$eval(jokeHistory, el => el.textContent), /失败.*已完成/);
+  assert.equal(jokeRuns.length, 2);
+  await page.click(jokeCard + ' .bc-reader-toggle');
   await page.click('#businessFit');
   const fittedZoom = await zoom();
   assert.ok(Number.isFinite(fittedZoom) && fittedZoom > 0, 'The fitted zoom should be displayed');
@@ -1780,6 +1817,7 @@ async function run() {
     item(80, {kind: 'reasoning', title: '思考'}), item(81, {kind: 'compaction', title: '上下文压缩'}),
     item(82, {title: 'runtime_eval', status: 'running', durationMs: 750}));
   let signedIn = true;
+  const jokeRuns = [];
   let contextResets = 0;
   let sentMessage;
   const a = {id: 'a', title: '回复语音消息', source: '主对话', selector: 'replyTo:usingContext:', summary: '整理会议记录'};
@@ -1867,6 +1905,16 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
+    if (pathname === '/api/business/joke-runs') {
+      if (request.method() === 'POST') {
+        const {id} = JSON.parse(request.postData());
+        assert.match(id, /^[0-9a-f-]{36}$/);
+        const run = {id, startedAt: new Date().toISOString(), status: 'running'};
+        jokeRuns.unshift(run);
+        return request.respond({status: 202, contentType: 'application/json', body: JSON.stringify({run})});
+      }
+      return request.respond({contentType: 'application/json', body: JSON.stringify({runs: jokeRuns})});
+    }
     const business = businessFixture(pathname, searchParams);
     if (business) return request.respond({contentType: 'application/json', body: JSON.stringify(business)});
     if (['/api/session-requests', '/api/session-requests/topology', '/api/session-requests/detail'].includes(pathname)) {
@@ -1926,7 +1974,7 @@ async function run() {
     try {
       await verifyBusinessPage(shell, origin, () => canvasConversation.messages.push({
         id: 'canvas-live', sequence: 65, role: 'assistant', text: '# 回复标题\n\n**画布里的新回复**',
-        attachments: [{id: 'handout', name: '讲义.pdf'}]}));
+        attachments: [{id: 'handout', name: '讲义.pdf'}]}), jokeRuns);
     } finally { canvasConversation = undefined; }
   }
   if (businessOnly) {

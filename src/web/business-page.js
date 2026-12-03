@@ -224,7 +224,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
 
 function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle, onQueueChange}) {
   const activities = new Map();
-  let registered = [], queueView;
+  let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
 
@@ -408,6 +408,90 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     return toggle;
   }
 
+  function createJoke(node) {
+    const body = element("section", "bc-detail-body bc-joke-body");
+    body.id = "business-joke-runs";
+    body.hidden = true;
+    body.tabIndex = 0;
+    body.setAttribute("aria-label", "笑话运行记录");
+    const controls = element("div", "bc-joke-controls");
+    const toggle = readerToggle(body, "展开笑话运行记录");
+    const play = element("button", "bc-detail-toggle bc-joke-play");
+    play.type = "button";
+    play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4.8a1 1 0 0 1 1.5-.8l11 7.2a1 1 0 0 1 0 1.6l-11 7.2a1 1 0 0 1-1.5-.8z"/></svg>';
+    controls.append(play, toggle);
+    const notice = element("p");
+    notice.setAttribute("role", "status");
+    const history = element("div");
+    body.append(notice, history);
+    let rows, signature, retryId, submitting, readError = "", submitError = "";
+    const active = () => rows?.some(row => row.status === "running");
+    function paint() {
+      const busy = active() || Boolean(submitting);
+      play.disabled = busy || !node.jokeReady;
+      play.setAttribute("aria-label", !node.jokeReady ? "LoomJoke 尚未就绪" : busy ? "正在讲笑话" : "运行 LoomJoke 讲个笑话");
+      setText(notice, submitError || readError || (submitting ? "正在提交…" : active() ? "等待主会话返回笑话…" :
+        rows === undefined ? "正在读取运行记录…" : rows.length ? "" : "还没有运行记录。"));
+      const key = JSON.stringify(rows);
+      if (signature === key) return;
+      signature = key;
+      history.replaceChildren(...(rows ?? []).map(row => {
+        const entry = element("article");
+        const time = new Date(row.startedAt).toLocaleString("zh-CN", {hour12: false});
+        const label = {running: "运行中", completed: "已完成", failed: "失败"}[row.status];
+        entry.append(element("p", "bc-joke-meta", time + " · " + label));
+        if (row.text || row.error) entry.append(element("p", "bc-joke-text", row.text || row.error));
+        return entry;
+      }));
+    }
+    const feed = watchFeed({fetchPage: signal => api("business/joke-runs", {signal}), onUnauthorized,
+      failureMessage: "暂时无法读取笑话运行记录。",
+      onData(data) {
+        rows = data.runs;
+        if (retryId && rows.some(row => row.id === retryId)) { retryId = null; submitError = ""; }
+        readError = "";
+        paint();
+        syncFeed();
+      },
+      onError(message) { readError = message; paint(); },
+    });
+    function syncFeed() {
+      if (visible && !submitting && (!body.hidden || active())) feed.start();
+      else feed.stop();
+    }
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + "笑话运行记录");
+      onToggle(node.id, !body.hidden);
+      syncFeed();
+    });
+    play.addEventListener("click", async () => {
+      if (play.disabled) return;
+      const request = new AbortController();
+      submitting = request;
+      retryId ??= crypto.randomUUID();
+      submitError = readError = "";
+      if (body.hidden) toggle.click();
+      syncFeed();
+      paint();
+      try {
+        const {run} = await api("business/joke-runs", {method: "POST", signal: request.signal,
+          headers: {"Content-Type": "application/json"}, body: JSON.stringify({id: retryId})});
+        rows = [run, ...(rows ?? []).filter(row => row.id !== run.id)].slice(0, 8);
+        retryId = null;
+      } catch (error) {
+        if (request.signal.aborted) return;
+        if (error.status === 401) onUnauthorized();
+        else submitError = error.fromLoom ? error.message : "未确认是否提交成功，可再次点击播放核对。";
+      } finally {
+        if (!request.signal.aborted) { submitting = null; paint(); syncFeed(); }
+      }
+    });
+    return {toggle, controls, controlsWidth: 74, body, syncFeed, update(next) { node = next; paint(); },
+      dispose() { submitting?.abort(); feed.stop(); jokeView = undefined; }};
+  }
+
   function createSnapshot(node) {
     const body = element("section", "bc-detail-body bc-snapshot-body");
     body.id = "business-snapshot-" + (++nextId);
@@ -466,6 +550,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
 
   function get(kind, node) {
+    if (kind === "joke") return jokeView = createJoke(node);
     if (kind === "snapshot") return createSnapshot(node);
     if (kind === "conversation") {
       const body = element("div", "bc-detail-body bc-conversation-body");
@@ -512,11 +597,13 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
   function show(phone) {
     visible = !phone;
+    jokeView?.syncFeed();
     queueFeed.show();
     if (visible) for (const view of activities.values()) if (!view.body.hidden) view.history.show();
   }
   function hide() {
     visible = false;
+    jokeView?.syncFeed();
     queueFeed.hide();
     for (const view of activities.values()) view.history.hide();
   }

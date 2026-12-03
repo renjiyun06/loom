@@ -42,15 +42,25 @@ web class compile: 'snapshotForProject: id
    snapshot at: key ifPresent: [ :value | reading at: key put: value ] ].
   reading ]); yourself'.
 web class compile: 'canvasProgram: entry
- | application phase receiver |
+ | application phase receiver program |
  application := entry at: ''application''.
  phase := application ifNil: [ ''ready'' ] ifNotNil: [ (LoomApplications statusFor: application) at: ''phase'' ].
  phase = ''ready'' ifTrue: [
   receiver := Smalltalk globals at: (entry at: ''receiver'') ifAbsent: [ nil ].
   (receiver notNil and: [ receiver respondsTo: (entry at: ''selector'') ])
    ifFalse: [ phase := ''unavailable'' ] ].
- ^ Dictionary new at: ''id'' put: (entry at: ''id''); at: ''name'' put: (entry at: ''name'');
-  at: ''description'' put: (entry at: ''description''); at: ''phase'' put: phase; yourself'.
+ program := Dictionary new at: ''id'' put: (entry at: ''id''); at: ''name'' put: (entry at: ''name'');
+  at: ''description'' put: (entry at: ''description''); at: ''phase'' put: phase; yourself.
+ (self isCanvasJoke: entry) ifTrue: [ program at: ''action'' put: ''joke'' ].
+ ^ program'.
+web class compile: 'isCanvasJoke: entry
+ ^ entry notNil and: [ (entry at: ''id'') = ''joke'' and: [
+  (entry at: ''receiver'') = #LoomJoke and: [ (entry at: ''selector'') = #runIn: ] ] ]'.
+web class compile: 'startCanvasJoke: id
+ | entry |
+ entry := LoomBusinessPrograms at: ''joke''.
+ ((self isCanvasJoke: entry) and: [ ((self canvasProgram: entry) at: ''phase'') = ''ready'' ]) ifFalse: [ ^ nil ].
+ ^ LoomCanvasJokeRuns start: id'.
 "Remove the superseded canvas registrations from images made before the registry existed."
 #(canvasTrending canvasZhihu canvasVoice canvasJoke canvasProjectSnapshot canvasSessionRequest canvasPostMessage)
  do: [ :selector | (web class includesSelector: selector) ifTrue: [ web class removeSelector: selector ] ].

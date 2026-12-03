@@ -56,7 +56,10 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const readUpload = async file => ({name: path.basename(file), content: await fs.readFile(file, 'utf8')});
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
+  const jokeRuns = [];
   const bridge = {
+    startJoke: id => { const run = {id, status: 'running'}; jokeRuns.push(run); return run; },
+    jokeRuns: () => jokeRuns,
     state: () => {
       if (stateFailure) throw stateFailure;
       return state;
@@ -151,6 +154,19 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('the canvas only starts a joke for a valid same-origin submission', async () => {
+    const route = '/api/business/joke-runs';
+    const id = '4bcc72fb-4b5a-4bf8-b136-fea63ac116cb';
+    const post = {method: 'POST', headers: {Cookie, Origin: lan, 'Content-Type': 'application/json'}, body: JSON.stringify({id})};
+    assert.equal((await request(lan, route)).status, 401);
+    assert.equal((await request(lan, route, {...post, headers: {...post.headers, Origin: publicOrigin}})).status, 403);
+    assert.equal((await request(lan, route, {...post, body: '{"id":"bad"}'})).status, 400);
+    assert.deepEqual(jokeRuns, []);
+    const response = await request(lan, route, post);
+    assert.equal(response.status, 202);
+    assert.deepEqual(JSON.parse(response.body), {run: {id, status: 'running'}});
+    assert.deepEqual(JSON.parse((await request(lan, route, {headers: {Cookie}})).body), {runs: jokeRuns});
+  });
   await t.test('only authenticated same-origin reads share the main call queue snapshot', async () => {
     const queues = '/api/session-call-queues';
     assert.equal((await request(lan, queues)).status, 401);

@@ -536,8 +536,8 @@ a { color: var(--accent); text-underline-offset: .15em; }
   border-width: 0 1.35px 1.35px 0;
   transform: rotate(45deg);
 }
-.activity-card button[aria-expanded="true"] > .activity-card-chevron {
-  margin-top: .2rem;
+button[aria-expanded="true"] > .activity-card-chevron {
+  margin-block-start: .2rem;
   transform: rotate(225deg);
 }
 .activity-icon {

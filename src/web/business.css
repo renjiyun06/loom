@@ -186,7 +186,6 @@
   padding-inline: 12px; border-top: 1px solid var(--focus-line); border-radius: 0;
 }
 .bc-detail-toggle .activity-card-chevron { margin-inline-end: 2px; }
-.bc-detail-toggle[aria-expanded="true"] .activity-card-chevron { transform: rotate(225deg); }
 .bc-summary-slot .bc-queue-toggle { min-height: 0; padding: 0 4px; }
 .bc-panel-slot { overflow: hidden; }
 .bc-detail-body {
@@ -202,7 +201,6 @@
 }
 .bc-queue-group .queue-toggle { padding-inline: .35rem; }
 .bc-queue-group .activity-card-chevron { margin-inline-end: .2rem; }
-.bc-queue-group [aria-expanded="true"] .activity-card-chevron { transform: rotate(225deg); }
 .bc-queue-group .queue-panel {
   max-height: none; overflow: visible; padding-inline: .3rem; border-top: 0;
 }

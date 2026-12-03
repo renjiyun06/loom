@@ -54,6 +54,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
 
   const left = 28, center = 364, right = 708;
   const firstSessionY = 178, sessionWidth = 188, sessionHeight = 76, rowGap = 116;
+  const recordsHeight = 88;
   const peers = Math.max(0, registered.length - 1);
   const projectY = firstSessionY + Math.max(0, peers - 1) * rowGap + 174;
   const date = value => value ? new Date(value).toLocaleString("zh-CN", {hour12:false}) : "";
@@ -83,14 +84,14 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     return channel;
   });
   const record = node("record", "records", "交办记录", recentCount == null ? "" :
-    "最近 " + recentCount + " 笔委托", 760, 18, 194, 76,
+    "最近 " + recentCount + " 笔委托", 760, 18, 194, recordsHeight,
     "同一笔委托按编号保存发起方、办理方、原请求、办理结果和签收状态。");
   const relay = node("delegation", "component", "会话交办",
     Array.isArray(topology?.active) ? (requests.length ? requests.length + " 笔委托未结束" : "当前无在办委托") : "协调会话之间的委托",
     center, firstSessionY, 192, sessionHeight, requestDetail(requests) || "受理委托、派发请求，并把办理结果送回发起会话。");
 
   const web = sources?.channels?.web;
-  const conversation = node("conversation", "records", "对话", web?.ready ? web.total + " 条用户消息" : "网页消息与答复", left, projectY, sessionWidth, 76,
+  const conversation = node("conversation", "records", "对话", web?.ready ? web.total + " 条用户消息" : "网页消息与答复", left, projectY, sessionWidth, recordsHeight,
     "主对话保存网页消息和答复。相关消息可以关联到一个或多个项目。");
   const inventory = sources?.inventory;
   const projects = inventory?.projects;

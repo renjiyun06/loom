@@ -886,7 +886,7 @@ function businessFixture(pathname) {
   const createdAt = '2026-12-01T10:30:00.000Z';
   if (pathname === '/api/business/sources') {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
-    return {channels: {web: channel(30, 1), mail: channel(24, 2), weixin: channel(13, 0)},
+    return {channels: {web: channel(123456789, 9876543), mail: channel(24, 2), weixin: channel(13, 0)},
       inventory: {projects: [{id: 'chord', name: '几何课程', sessionIds: [], messageCount: 3,
         materialCount: 1, materialNames: ['练习样稿.pdf'],
         snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}}], programs: [
@@ -952,6 +952,36 @@ async function verifyBusinessPage(page, origin) {
     assert.ok(Math.hypot(actual.x - expected.x, actual.y - expected.y) < .02,
       `${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
   }
+  async function checkNodeSpacing() {
+    const rows = await page.$$eval(nodes, elements => elements.map(node => {
+      const rect = selector => node.querySelector(selector)?.getBoundingClientRect();
+      const shape = rect('.bc-shape'), title = rect('.bc-title');
+      const sub = rect('.bc-subtitle'), metric = rect('.bc-side-metric');
+      const scale = node.getScreenCTM().a;
+      const kind = node.dataset.kind;
+      const rim = (kind === 'records' || kind === 'project') ? rect('.bc-seam').bottom : shape.top;
+      const notch = Math.min(10, shape.height / scale / 6);
+      const floor = shape.bottom - ((kind === 'records' || kind === 'session') ? notch * scale : 0);
+      const last = Math.max(title.bottom, sub?.bottom ?? -Infinity, metric?.bottom ?? -Infinity);
+      return {id: node.dataset.nodeId, kind,
+        top: (title.top - rim) / scale, bottom: (floor - last) / scale,
+        subtitleGap: sub ? (sub.top - title.bottom) / scale : null,
+        metricOffset: metric ? (metric.top - sub.top) / scale : null,
+        metricGap: metric ? (metric.top - sub.bottom) / scale : null};
+    }));
+    assert.deepEqual([...new Set(rows.map(row => row.kind))].sort(),
+      ['channel', 'component', 'document', 'project', 'records', 'session']);
+    for (const row of rows) {
+      const detail = JSON.stringify(row);
+      // Allow half a diagram unit for font hinting as the camera zoom changes.
+      assert.ok(row.top >= 7.5 && row.bottom >= 7.5, 'Text clearance inside the usable outline: ' + detail);
+      if (row.subtitleGap !== null) assert.ok(row.subtitleGap >= -1, 'Title overlaps its subtitle: ' + detail);
+    }
+    const web = rows.find(row => row.id === 'channel');
+    const mail = rows.find(row => row.id === 'channel:mail');
+    assert.ok(web.metricOffset > 10 && web.metricGap >= -1, 'Long counts must occupy distinct rows: ' + JSON.stringify(web));
+    assert.ok(Math.abs(mail.metricOffset) <= 1, 'Short counts should share a row: ' + JSON.stringify(mail));
+  }
   const waitForCanvas = async () => {
     await page.waitForSelector('#businessPage', {visible: true});
     await page.waitForFunction((selector, ids) => {
@@ -960,10 +990,7 @@ async function verifyBusinessPage(page, origin) {
     }, {}, nodes, ['delegation', 'project', 'snapshot:chord', 'material:chord', 'session:main', 'session:cedar', 'session:other',
       'channel:mail', 'channel:weixin', 'project:chord', 'program:voice', 'program:joke']);
     assert.equal(await page.$eval('[data-node-id="program:joke"] .bc-title', el => el.textContent), 'LoomJoke 讲个笑话');
-    const gaps = await page.$$eval('[data-node-id="project"], [data-node-id^="project:"]', projects =>
-      projects.map(project => ({id: project.dataset.nodeId,
-        gap: project.querySelector('.bc-title').getBBox().y - project.querySelector('.bc-seam').getBBox().y})));
-    for (const {id, gap} of gaps) assert.ok(gap >= 8, id + ' title clearance above the folder seam: ' + gap);
+    await checkNodeSpacing();
   };
 
   await page.setViewport({width: 1280, height: 760});
@@ -1046,6 +1073,7 @@ async function verifyBusinessPage(page, origin) {
   assert.ok(Number.isFinite(fittedZoom) && fittedZoom > 0, 'The fitted zoom should be displayed');
   await page.click('#businessZoomIn');
   assert.ok(await zoom() > fittedZoom, 'Zoom in must increase the displayed zoom');
+  await checkNodeSpacing();
   await page.click('#businessFit');
   assert.equal(await zoom(), fittedZoom, 'Fit restores the zoom for the current node layout');
   await page.click('#businessReset');
@@ -1074,6 +1102,7 @@ async function verifyBusinessPage(page, origin) {
   await page.tap('#businessFit');
   const fittedPhoneZoom = await zoom();
   assert.ok(fittedPhoneZoom < initialPhoneZoom, 'Fit should zoom out from the initial phone view');
+  await checkNodeSpacing();
   const fittedPhoneNodes = await phoneLayout();
   assert.deepEqual(fittedPhoneNodes.filter(node => !node.inside).map(node => node.id), [],
     'Fit should bring every node inside the phone canvas');

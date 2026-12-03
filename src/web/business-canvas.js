@@ -192,16 +192,19 @@ function outline(node) {
       return ["M" + corner + " 0H" + (w-corner) + "Q" + w + " 0 " + w + " " + corner +
         "V" + (h-notch-corner) + "Q" + w + " " + (h-notch) + " " + (w-corner) + " " + (h-notch) +
         "H34L24 " + h + "V" + (h-notch) + "H" + corner + "Q0 " + (h-notch) + " 0 " +
-        (h-notch-corner) + "V" + corner + "Q0 0 " + corner + " 0Z"];
+        (h-notch-corner) + "V" + corner + "Q0 0 " + corner + " 0Z", null, 0, h-notch];
     case "project": {
       const tab = Math.min(44, w * 0.32);
       return ["M0 0H" + tab + "L" + (tab+notch) + " " + notch + "H" + w + "V" + h + "H0Z",
-        "M0 " + notch + "H" + (tab+notch)];
+        "M0 " + notch + "H" + (tab+notch), notch, h];
     }
-    case "records":
+    case "records": {
+      const rimControlY = notch * 2.4;
       return ["M0 " + notch + "Q0 0 " + (w/2) + " 0T" + w + " " + notch +
         "V" + (h-notch) + "Q" + w + " " + h + " " + (w/2) + " " + h + "T0 " + (h-notch) + "Z",
-        "M0 " + notch + "Q" + (w/2) + " " + (notch*2.4) + " " + w + " " + notch];
+        "M0 " + notch + "Q" + (w/2) + " " + rimControlY + " " + w + " " + notch,
+        (notch + rimControlY) / 2, h-notch];
+    }
     case "document":
       return ["M0 0H" + (w-14) + "L" + w + " 14V" + h + "H0Z", "M" + (w-14) + " 0V14H" + w];
     case "component":
@@ -231,48 +234,45 @@ function renderNode(group, node) {
   if (node.state) group.dataset.state = node.state;
   else delete group.dataset.state;
   group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric].filter(Boolean).join("，"));
-  const [shape, seams] = outline(node);
-  const bodyTop = node.kind === "project" ? Math.min(10, node.height / 6) : 0;
-  const center = (bodyTop + node.height) / 2 + (node.kind === "session" ? -4 : node.kind === "records" ? 3 : 0);
+  const [shape, seams, bodyTop = 0, bodyBottom = node.height] = outline(node);
   group.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
   );
   if (seams) group.append(element("path", { class: "bc-seam", d: seams,
     stroke: "currentColor", fill: node.kind === "component" ? "white" : "none" }));
+  const content = element("g");
+  group.append(content);
   const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
-    transform: "translate(14 " + (center - 10) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
+    transform: "translate(14 " + (subtitle ? -5 : -14) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
   const start = 40, right = node.width - 12, available = right - start;
-  const titleY = center + (subtitle ? -5 : 4);
-  const titleEl = element("text", { class: "bc-title", x: start, y: titleY,
+  const titleEl = element("text", { class: "bc-title", x: start, y: 0,
     "text-anchor": "start" }, title);
-  group.append(icon, titleEl);
+  content.append(icon, titleEl);
   let titleWidth = available;
   if (node.statusTag) {
-    const tag = element("text", {class:"bc-tag-text", x:right - 5, y:titleY - 1, "text-anchor":"end"}, node.statusTag);
-    group.append(tag);
+    const tag = element("text", {class:"bc-tag-text", x:right - 5, y:-1, "text-anchor":"end"}, node.statusTag);
+    content.append(tag);
     const tagWidth = tag.getComputedTextLength() + 10;
-    const background = element("rect", {class:"bc-tag-bg", x:right - tagWidth, y:titleY - 14, width:tagWidth, height:18, rx:4});
-    group.insertBefore(background, tag);
+    const background = element("rect", {class:"bc-tag-bg", x:right - tagWidth, y:-14, width:tagWidth, height:18, rx:4});
+    content.insertBefore(background, tag);
     titleWidth -= tagWidth + 7;
   }
   fitText(titleEl, titleWidth);
   if (subtitle) {
     const inset = node.state ? 13 : 0;
-    if (node.state) group.append(element("circle", {class:"bc-state-dot", cx:start + 4, cy:center + 11, r:3.25}));
-    const sub = element("text", { class: "bc-subtitle", x: start + inset, y: center + 15,
+    if (node.state) content.append(element("circle", {class:"bc-state-dot", cx:start + 4, cy:16, r:3.25}));
+    const sub = element("text", { class: "bc-subtitle", x: start + inset, y: 20,
       "text-anchor": "start" }, subtitle);
-    group.append(sub);
+    content.append(sub);
     if (node.sideMetric) {
-      const metric = element("text", {class:"bc-side-metric", x:right, y:center + 15, "text-anchor":"end"}, node.sideMetric);
+      const metric = element("text", {class:"bc-side-metric", x:right, y:20, "text-anchor":"end"}, node.sideMetric);
       metric.classList.toggle("needs-attention", !!node.needsAttention);
-      group.append(metric);
+      content.append(metric);
       // Use two lines when the values outgrow the row, keeping both counts readable.
       if (sub.getComputedTextLength() + metric.getComputedTextLength() + 8 > available) {
-        titleEl.setAttribute("y", 23);
-        icon.setAttribute("transform", "translate(14 8) scale(0.9)");
-        sub.setAttribute("y", 44);
+        icon.setAttribute("transform", "translate(14 -14) scale(0.9)");
         metric.setAttribute("x", start);
-        metric.setAttribute("y", 63);
+        metric.setAttribute("y", 38);
         metric.setAttribute("text-anchor", "start");
         for (const field of [sub, metric]) {
           if (field.getComputedTextLength() > available) {
@@ -283,6 +283,10 @@ function renderNode(group, node) {
       }
     } else fitText(sub, available - inset);
   }
+  // Center the measured rows between the visible rim and the usable bottom of the shape.
+  const bounds = content.getBBox();
+  const dy = (bodyTop + bodyBottom - bounds.height) / 2 - bounds.y;
+  content.setAttribute("transform", "translate(0 " + dy + ")");
 }
 
 export function createBusinessCanvas({ svg, onZoomChange }) {

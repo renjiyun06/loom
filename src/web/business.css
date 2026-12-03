@@ -23,8 +23,8 @@
 .business-canvas.is-panning, .business-canvas:has(.bc-node.is-dragging) { cursor: grabbing; }
 .phone-business-stage { display: none; }
 .desktop-business-stage {
-  --voice-glyph-size: 16px;
-  --voice-disc-size: 24px;
+  --voice-glyph-size: 14px;
+  --voice-disc-size: 20px;
   --voice-disc-padding: calc((var(--voice-disc-size) - var(--voice-glyph-size)) / 2);
 }
 .phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }
@@ -113,10 +113,15 @@
 .business-voice-panel {
   position: absolute;
   z-index: 2;
-  --voice-hit: 36px;
+  --voice-hit: 32px;
+  --voice-row-height: 36px;
   padding: 1px 5px 3px;
 }
-.business-voice-panel:not([data-docked]) { padding-inline-end: var(--voice-end-padding, 5px); }
+.business-voice-panel:not([data-docked]) {
+  padding-inline-end: calc(var(--mic-center-inset) - var(--voice-hit) / 2);
+  transform-origin: top left;
+  transform: scale(var(--voice-scale, 1));
+}
 .business-voice-panel::before {
   content: "";
   position: absolute;
@@ -140,7 +145,7 @@
   grid-template-columns: var(--voice-hit) repeat(2, minmax(0, 1fr)) repeat(2, var(--voice-hit));
   align-items: center;
   gap: 0;
-  height: 44px;
+  height: var(--voice-row-height);
   border: 0;
   padding: 0;
 }
@@ -153,7 +158,7 @@
 .business-voice-panel #confirmRecording { grid-column: 5; grid-row: 1; }
 .business-voice-panel .recording .composer-icon {
   width: 100%;
-  min-height: 44px;
+  min-height: var(--voice-row-height);
   border: 0;
   color: var(--muted);
 }
@@ -167,7 +172,7 @@
 }
 .business-voice-panel p { margin: 6px 4px; font-size: .8125rem; color: var(--muted); overflow-wrap: anywhere; }
 @media (pointer: coarse) {
-  .business-voice-panel { --voice-hit: 44px; }
+  .business-voice-panel { --voice-hit: 44px; --voice-row-height: 44px; }
 }
 @media (forced-colors: active) {
   .business-voice-panel .recording-wave span { background: CanvasText; }
@@ -179,7 +184,7 @@
 }
 .bc-voice-button svg {
   width: var(--voice-disc-size); height: var(--voice-disc-size); padding: calc(var(--voice-disc-padding) - 1px);
-  transform: scale(var(--mic-icon-scale, 1)); border: 1px solid var(--line); border-radius: 50%;
+  border: 1px solid var(--line); border-radius: 50%;
   fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
 .bc-voice-button:is(:hover, :focus-visible, [aria-expanded="true"]) svg { background: var(--active); border-color: var(--focus-line); }

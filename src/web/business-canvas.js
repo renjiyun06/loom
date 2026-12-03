@@ -231,7 +231,7 @@ function fitText(element, available) {
   }
   element.textContent = chars.slice(0, lower).join("") + "…";
 }
-const VOICE_BUTTON_SIZE = 48;
+const VOICE_BUTTON_SIZE = 44;
 const SESSION_HEADER_HEIGHT = 48;
 const MIC_CENTER_INSET = VOICE_BUTTON_SIZE / 2 + 6;
 
@@ -386,6 +386,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   const touches = new Map();
   let buttonPress = null;
   const voiceControl = onVoiceInput && createVoiceControl(event => onVoiceInput(event.currentTarget));
+  voicePanel?.style.setProperty("--mic-center-inset", MIC_CENTER_INSET + "px");
   let pinch = null;
   let viewMode = camera ? "manual" : fullView ? "fit" : "initial";
   let view = camera || { x: 0, y: 0, scale: 1 };
@@ -395,7 +396,6 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
   // Extend the actual speech bubble so that the canvas routes links to its new perimeter.
-  // Keep the HTML controls in screen pixels for readable waveforms and touch targets.
   function sizeNode(node, w, h) {
     if (node.width === w && node.height === h) return;
     node.width = w;
@@ -424,24 +424,22 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     }
     const scale = view.scale, margin = 6;
     const available = Math.max(1, width - 2 * margin);
-    const rowWidth = Math.max(174, node ? detailWidth(node, detailSlots.get(node.id)) * scale : 0);
+    // Lay out the inline recorder in the same units as the SVG card.
+    const rowWidth = node ? detailWidth(node, detailSlots.get(node.id)) : 0;
     voicePanel.style.width = rowWidth + "px";
+    voicePanel.style.setProperty("--voice-scale", scale);
     const x = node ? width / 2 + (node.x - view.x) * scale : 0;
     const headerY = node ? height / 2 + (node.y - view.y) * scale : 0;
     const y = headerY + SESSION_ACTIVITY_TOP * scale;
     voicePanel.removeAttribute("data-docked");
     const rowHeight = voicePanel.offsetHeight;
-    const inline = node && scale >= .5 && x >= 1 && x + rowWidth < width &&
-      headerY >= 0 && headerY + node.data.height * scale + rowHeight < height;
+    const inline = node && scale >= .5 && x >= 1 && x + rowWidth * scale < width &&
+      headerY >= 0 && headerY + (node.data.height + rowHeight) * scale < height;
     voicePanel.toggleAttribute("data-docked", !inline);
     if (inline) {
-      // Both controls use this right inset even as the SVG scales and the HTML touch target stays fixed.
-      const hitWidth = parseFloat(getComputedStyle(voicePanel).getPropertyValue("--voice-hit"));
-      const centerInset = Math.max(MIC_CENTER_INSET * scale, hitWidth / 2 + 5);
-      voicePanel.style.setProperty("--voice-end-padding", (centerInset - hitWidth / 2) + "px");
       voicePanel.style.left = x + "px";
       voicePanel.style.top = y + "px";
-      return {width: rowWidth / scale, height: rowHeight / scale, centerInset: centerInset / scale};
+      return rowHeight;
     } else {
       // Zooming out or panning away must leave the active recorder within reach.
       voicePanel.style.width = Math.min(available, 210) + "px";
@@ -452,10 +450,9 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     }
   }
 
-  function layoutDetail(node, slot, voice) {
+  function layoutDetail(node, slot, voiceHeight = 0) {
     const summaryBottom = outline(node.data)[3] ?? node.data.height;
-    const voiceHeight = voice?.height ?? 0;
-    const w = Math.max(detailWidth(node, slot), voice?.width ?? 0);
+    const w = detailWidth(node, slot);
     let h = node.data.height + voiceHeight;
     const activity = slot.kind === "activity";
     const {headerToggle} = slot;
@@ -467,7 +464,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     slot.summary.setAttribute("width", headerToggle ? controlsWidth : w - 2 * left);
     slot.summary.setAttribute("height", summaryBottom - summaryTop - 1);
     if (voiceControl && node.id === "session:main") {
-      voiceControl.setAttribute("x", w - (voice?.centerInset ?? MIC_CENTER_INSET) - VOICE_BUTTON_SIZE / 2);
+      voiceControl.setAttribute("x", w - MIC_CENTER_INSET - VOICE_BUTTON_SIZE / 2);
       voiceControl.setAttribute("y", (SESSION_HEADER_HEIGHT - VOICE_BUTTON_SIZE) / 2);
     }
     const open = !slot.body.hidden;
@@ -545,12 +542,12 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   }
 
   function positionVoicePanel() {
-    const voice = positionRecorder();
+    const voiceHeight = positionRecorder();
     let expanded = false;
     for (const [id, slot] of detailSlots) {
       const node = nodes.get(id);
       if (!node) continue;
-      layoutDetail(node, slot, id === "session:main" ? voice : null);
+      layoutDetail(node, slot, id === "session:main" ? voiceHeight : 0);
       expanded ||= !slot.body.hidden;
     }
     // The first pass also restores displaced nodes when the last detail closes.
@@ -602,8 +599,6 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       view.scale + ") translate(" + (-view.x) + " " + (-view.y) + ")");
     if (lastZoom !== view.scale) {
       lastZoom = view.scale;
-      // Match the screen-sized recorder icons. Below half scale its 24px disc fills the 48-unit header.
-      voiceControl?.style.setProperty("--mic-icon-scale", 1 / Math.max(.5, view.scale));
       onZoomChange?.(view.scale);
     }
     positionVoicePanel();

@@ -783,23 +783,23 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .message-table th { background: var(--subtle); }
 .message-table .align-center { text-align: center; }
 .message-table .align-right { text-align: right; }
-.message-voice-player { width: min(20rem, 74vw); max-width: 100%; }
+.message-voice-player { width: min(19.5em, 74vw); max-width: 100%; }
 .voice-controls {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: .25rem;
-  min-height: 2.75rem;
-  padding-inline: .2rem;
+  column-gap: .25em;
+  min-height: 2.5em;
+  padding-inline: .2em;
   border: 1px solid var(--line);
-  border-radius: 1.4rem;
+  border-radius: 1.5em;
   background: var(--surface);
 }
 .voice-controls button {
   display: grid;
   place-items: center;
-  width: 2.25rem;
-  height: 2.5rem;
+  width: 2.1em;
+  height: 2.25em;
   padding: 0;
   border: 0;
   border-radius: 50%;
@@ -807,16 +807,16 @@ button[aria-expanded="true"] > .activity-card-chevron {
   color: var(--ink);
 }
 .voice-controls button:disabled { color: var(--muted); opacity: .55; }
-.voice-controls svg { display: block; width: 1rem; height: 1rem; fill: currentColor; }
+.voice-controls svg { display: block; width: 1em; height: 1em; fill: currentColor; }
 .voice-controls .voice-pause-icon, .message-voice-player[data-playing="true"] .voice-play-icon { display: none; }
 .message-voice-player[data-playing="true"] .voice-pause-icon { display: block; }
-.message-voice-time { white-space: nowrap; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.message-voice-time { white-space: nowrap; font-size: .875em; font-variant-numeric: tabular-nums; }
 .message-voice-player input[type="range"] {
   --range-track: linear-gradient(to right, var(--accent) var(--range-fill, 0%), var(--line) var(--range-fill, 0%));
   appearance: none;
   width: 100%;
   min-width: 0;
-  height: 2rem;
+  height: 2em;
   margin: 0;
   padding: 0;
   border: 0;
@@ -825,27 +825,27 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .voice-volume { --range-fill: 100%; }
 .message-voice-player input[type="range"]:disabled { opacity: .55; }
 .message-voice-player input[type="range"]::-webkit-slider-runnable-track {
-  height: .375rem;
+  height: .32em;
   border-radius: 1rem;
   background: var(--range-track);
 }
 .message-voice-player input[type="range"]::-moz-range-track {
-  height: .375rem;
+  height: .32em;
   border-radius: 1rem;
   background: var(--range-track);
 }
 .message-voice-player input[type="range"]::-webkit-slider-thumb {
   appearance: none;
-  width: 1rem;
-  height: 1rem;
-  margin-top: -.3125rem;
+  width: 1em;
+  height: 1em;
+  margin-top: -.34em;
   border: 0;
   border-radius: 50%;
   background: var(--accent);
 }
 .message-voice-player input[type="range"]::-moz-range-thumb {
-  width: 1rem;
-  height: 1rem;
+  width: 1em;
+  height: 1em;
   border: 0;
   border-radius: 50%;
   background: var(--accent);
@@ -1150,14 +1150,22 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .recording {
   display: flex;
   align-items: center;
-  height: 44px;
+  height: 2.25rem;
   gap: 3px;
   padding-inline: 3px;
   border: 1px solid #dbdbdb;
   border-radius: 5px;
 }
 #recordButton, .recording .composer-icon { color: #737373; }
-.recording .composer-icon { width: 32px; min-height: 42px; border-radius: 4px; }
+#recordButton { width: 2.125rem; min-height: 2.25rem; }
+.recording .composer-icon { width: 1.75rem; min-height: 2rem; border-radius: 4px; }
+#composer :is(#recordButton, .recording .composer-icon) svg { width: .875rem; height: .875rem; }
+@media (pointer: coarse) {
+  .voice-controls button { min-width: 40px; min-height: 40px; }
+  #recordButton { width: 2.5rem; min-height: 2.75rem; }
+  #composer .recording .composer-icon { width: 2rem; min-height: 42px; }
+  #composer .recording { height: 44px; }
+}
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }
 .recording-wave span {
   width: 2px;

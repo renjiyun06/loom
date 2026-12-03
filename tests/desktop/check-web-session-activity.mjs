@@ -335,7 +335,9 @@ async function assertVoiceClock(page, selector, expected) {
     const text = range.getBoundingClientRect();
     const container = player.getBoundingClientRect();
     const controls = [player.querySelector('button.voice-play'), player.querySelector('input.voice-seek[type="range"]')];
-    return {time: clock.innerText.trim(), outside: [...voice.children].filter(node => node !== player && node.checkVisibility()).map(n => n.innerText).join(' '),
+    const bar = player.querySelector('.voice-controls').getBoundingClientRect();
+    return {width:bar.width, height:bar.height, touch:matchMedia('(pointer: coarse)').matches,
+      time: clock.innerText.trim(), outside: [...voice.children].filter(node => node !== player && node.checkVisibility()).map(n => n.innerText).join(' '),
       fits: text.width > 0 && text.left >= container.left - 1 && text.right <= container.right + 1 &&
         container.left >= 0 && container.right <= innerWidth + 1 && clock.scrollWidth <= clock.clientWidth + 1,
       inline: controls.every(control => {
@@ -344,6 +346,7 @@ async function assertVoiceClock(page, selector, expected) {
       }), nativeControls: player.querySelector('audio').controls};
   });
   assert.equal(layout.time, expected);
+  assert.ok(layout.width <= 280 && layout.height <= (layout.touch ? 44 : 38), JSON.stringify(layout));
   assert.doesNotMatch(layout.outside, /总时长|\d+:\d{2}/, 'A recording must not repeat the total under the player');
   assert.ok(layout.fits && layout.inline && !layout.nativeControls, JSON.stringify(layout));
 }
@@ -1072,12 +1075,12 @@ async function verifyCanvasVoice(page) {
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
-  for (const zoomIn of [false, true, true]) {
-    if (zoomIn) {
+  for (const deltaY of [0, 160, -160, -650, -650]) {
+    if (deltaY) {
       const bubble = await bounds();
       const previous = await page.$eval('#businessZoomValue', el => el.textContent);
       await page.mouse.move(bubble.left + 3, bubble.top + 3);
-      await page.mouse.wheel({deltaY: -650});
+      await page.mouse.wheel({deltaY});
       await page.waitForFunction(value => document.querySelector('#businessZoomValue').textContent !== value, {}, previous);
     }
     const icons = await page.evaluate(() => {
@@ -1087,13 +1090,17 @@ async function verifyCanvasVoice(page) {
         return {diameter: rect.width, center: rect.left + rect.width / 2,
           glyph: svg.firstElementChild.getScreenCTM().a * svg.viewBox.baseVal.width};
       };
-      return {mic: measure('#businessRecordButton > svg'), confirm: measure('#confirmRecording > svg'),
+      return {scale: document.querySelector('#businessCanvas .bc-world').getScreenCTM().a,
+        mic: measure('#businessRecordButton > svg'), confirm: measure('#confirmRecording > svg'),
         cancel: measure('#cancelRecording > svg'), resume: measure('#resumeIcon'),
         docked: document.querySelector('#businessVoicePanel').hasAttribute('data-docked')};
     });
-    assert.ok(Math.abs(icons.mic.diameter - icons.confirm.diameter) < .5, JSON.stringify(icons));
-    for (const icon of [icons.mic, icons.confirm, icons.cancel, icons.resume]) {
-      assert.ok(Math.abs(icon.glyph - 16) < .5, JSON.stringify(icons));
+    const recorderScale = icons.docked ? 1 : icons.scale;
+    assert.ok(Math.abs(icons.mic.diameter - 20 * icons.scale) < .5, JSON.stringify(icons));
+    assert.ok(Math.abs(icons.mic.glyph - 14 * icons.scale) < .5, JSON.stringify(icons));
+    assert.ok(Math.abs(icons.confirm.diameter - 20 * recorderScale) < .5, JSON.stringify(icons));
+    for (const icon of [icons.confirm, icons.cancel, icons.resume]) {
+      assert.ok(Math.abs(icon.glyph - 14 * recorderScale) < .5, JSON.stringify(icons));
     }
     if (!icons.docked) assert.ok(Math.abs(icons.mic.center - icons.confirm.center) <= 1, JSON.stringify(icons));
   }
@@ -1364,12 +1371,14 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
         const typeSize = el => parseFloat(getComputedStyle(el).fontSize) * (el.closest('foreignObject') || el).getScreenCTM().a;
         return {label: typeSize(graph.querySelector('.bc-subtitle')), title: typeSize(graph.querySelector('.bc-title')),
           question: typeSize(body.querySelector('[data-role="user"] .message-text')),
+          playIcon: body.querySelector('[data-id="fixture-60"] .voice-play-icon').getBoundingClientRect().width,
           reply: typeSize(body.querySelector('[data-id="canvas-live"] strong')),
           heading: typeSize(body.querySelector('[data-id="canvas-live"] h2')),
           time: typeSize(body.querySelector('.message-time:not([hidden])'))};
       });
       assert.ok(Math.abs(sizes.reply - sizes.label) < .02 && Math.abs(sizes.question - sizes.label) < .02 &&
         Math.abs(sizes.heading - sizes.title) < .02 && sizes.time < sizes.reply, JSON.stringify(sizes));
+      assert.ok(Math.abs(sizes.playIcon - sizes.label) < .2, JSON.stringify(sizes));
     };
     await checkType();
     await page.click('#businessZoomIn');

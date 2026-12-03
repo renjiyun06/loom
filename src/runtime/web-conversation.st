@@ -30,6 +30,17 @@ web class compile: 'canvasProject: project
     snapshot at: key ifPresent: [ :value | summary at: key put: value ] ].
    summary ]);
   yourself'.
+web class compile: 'snapshotForProject: id
+ "Only return the body for a registered project when its reader is opened."
+ | project |
+ project := LoomProjects projectAt: id.
+ project ifNil: [ ^ nil ].
+ ^ Dictionary new at: ''snapshot'' put: (project snapshot ifNotNil: [ :snapshot |
+  | reading |
+  reading := Dictionary new.
+  #(''text'' ''generatedAt'' ''turnCount'' ''firstSequence'' ''lastSequence'') do: [ :key |
+   snapshot at: key ifPresent: [ :value | reading at: key put: value ] ].
+  reading ]); yourself'.
 web class compile: 'canvasProgram: entry
  | application phase receiver |
  application := entry at: ''application''.

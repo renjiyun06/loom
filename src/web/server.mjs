@@ -129,6 +129,7 @@ async function readConversation(read) {
 
 const liveActions = {
   businessInventory: () => gt('LMWebConversation businessInventory'),
+  projectSnapshot: id => gt(`LMWebConversation snapshotForProject: ${smalltalkString(id)}`),
   sessionCallQueues: () => gt('LMWebConversation sessionCallQueues'),
   setSessionPaused: (id, paused) => gt(`LMWebConversation session: ${smalltalkString(id)} paused: ${paused}`),
   callQueue: () => gt('LMWebConversation callQueue'),
@@ -510,7 +511,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
-      '/api/business/sources', '/api/business/handoffs'].includes(url.pathname) &&
+      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -571,6 +572,12 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
       const inventory = await readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null);
       respond(response, 200, {...readBusinessSources(businessRoot), inventory});
+    } else if (method === 'GET' && url.pathname === '/api/business/project-snapshot') {
+      const id = url.searchParams.get('project');
+      if (url.searchParams.size !== 1 || !id?.trim()) throw new WebError(400, '请指定项目。');
+      const result = await bridge.projectSnapshot(id);
+      if (!result) throw new WebError(404, '找不到这个项目。');
+      respond(response, 200, result);
     } else if (method === 'GET' && url.pathname === '/api/business/handoffs') {
       if ([...url.searchParams.keys()].some(key => key !== 'cursor') || url.searchParams.getAll('cursor').length > 1) {
         throw new WebError(400, '交办动态查询参数无效。');

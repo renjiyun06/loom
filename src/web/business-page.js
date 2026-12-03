@@ -397,17 +397,83 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     return queueView;
   }
 
-  function get(kind, id) {
+  function readerToggle(body, label) {
+    const toggle = element("button", "bc-detail-toggle bc-reader-toggle");
+    toggle.type = "button";
+    toggle.innerHTML = '<svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
+    toggle.setAttribute("aria-controls", body.id);
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.setAttribute("aria-label", label);
+    bindEscape(toggle, body);
+    return toggle;
+  }
+
+  function createSnapshot(node) {
+    const body = element("section", "bc-detail-body bc-snapshot-body");
+    body.id = "business-snapshot-" + (++nextId);
+    body.tabIndex = 0;
+    body.hidden = true;
+    const toggle = readerToggle(body, "展开" + node.title + "的项目快照");
+    const heading = element("h2", "bc-snapshot-heading", "最新快照");
+    const meta = element("p", "bc-snapshot-meta");
+    const content = element("div", "message-text");
+    const status = element("p", "bc-snapshot-status");
+    status.setAttribute("role", "status");
+    body.append(heading, meta, status, content);
+    let pending;
+    function cancel() { pending?.abort(); pending = undefined; }
+    async function read() {
+      cancel();
+      const request = new AbortController();
+      pending = request;
+      status.textContent = "正在读取快照…";
+      meta.textContent = "";
+      content.replaceChildren();
+      try {
+        const {snapshot} = await api("business/project-snapshot?project=" + encodeURIComponent(node.projectId), {signal: request.signal});
+        if (request !== pending) return;
+        if (!snapshot) { status.textContent = "尚未生成项目快照。"; return; }
+        renderReply(content, snapshot.text);
+        const when = snapshot.generatedAt && new Date(snapshot.generatedAt).toLocaleString("zh-CN", {hour12: false});
+        const count = snapshot.turnCount == null ? "" : "覆盖 " + snapshot.turnCount + " 条归属对话";
+        const range = snapshot.firstSequence != null && snapshot.lastSequence != null ?
+          "序号 " + snapshot.firstSequence + "–" + snapshot.lastSequence : "";
+        meta.textContent = [when, count, range].filter(Boolean).join(" · ");
+        status.textContent = "";
+      } catch (error) {
+        if (request !== pending) return;
+        if (error.status === 401) onUnauthorized();
+        else status.textContent = "快照读取失败，请收起后重新展开。";
+      } finally {
+        if (request === pending) pending = undefined;
+      }
+    }
+    function update(next) {
+      const changed = node.snapshotAt !== next.snapshotAt;
+      node = next;
+      body.setAttribute("aria-label", node.title + "的项目快照");
+      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + node.title + "的项目快照");
+      if (changed && !body.hidden) read();
+    }
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      update(node);
+      onToggle(node.id, !body.hidden);
+      if (body.hidden) cancel();
+      else { body.scrollTop = 0; read(); }
+    });
+    return {toggle, body, update, dispose: cancel};
+  }
+
+  function get(kind, node) {
+    if (kind === "snapshot") return createSnapshot(node);
     if (kind === "conversation") {
-      const toggle = element("button", "bc-detail-toggle bc-conversation-toggle");
-      toggle.type = "button";
-      toggle.innerHTML = '<svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
       const body = element("div", "bc-detail-body bc-conversation-body");
       body.id = "businessConversation";
       body.hidden = true;
-      toggle.setAttribute("aria-controls", body.id);
-      toggle.setAttribute("aria-expanded", "false");
-      toggle.setAttribute("aria-label", "展开网页对话");
+      const toggle = readerToggle(body, "展开网页对话");
+      toggle.classList.add("bc-conversation-toggle");
       toggle.addEventListener("click", () => {
         const open = body.hidden;
         // Save the canvas reading position while the original messages are still visible.
@@ -418,10 +484,10 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
         onToggle("channel", open);
         if (open) onConversationToggle(body);
       });
-      bindEscape(toggle, body);
       return {toggle, body};
     }
     if (kind === "queue") return queueView || createQueue();
+    const id = node.sessionId;
     if (!activities.has(id)) activities.set(id, createActivity(id));
     return activities.get(id);
   }

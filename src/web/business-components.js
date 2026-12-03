@@ -194,6 +194,8 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     const info = [name, summary];
     if (entry.messageCount != null) info.push(entry.messageCount + " 条归属消息");
     const instance = node("project:" + id, "project", name, summary, right, projectRowY, 215, 76, info.join("\n"));
+    instance.projectId = id;
+    instance.snapshotAt = snapshot?.generatedAt ?? null;
     const branchX = project.x + project.width + 54;
     edge("project-item:" + id, project, instance, "", "right", "left", .5, .5,
       [[branchX, project.y + project.height / 2], [branchX, projectRowY + instance.height / 2]]);

@@ -279,12 +279,12 @@ function renderNode(group, node, voiceControl, detail) {
   drawing.append(content);
   const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
     transform: "translate(14 " + (subtitle ? -5 : -14) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
-  const start = 40, right = node.width - (conversation ? 32 : 12) - (voiceControl ? VOICE_BUTTON_SIZE : 0);
+  const start = 40, right = node.width - (detail?.headerToggle ? 32 : 12) - (voiceControl ? VOICE_BUTTON_SIZE : 0);
   const available = right - start;
   const titleEl = element("text", { class: "bc-title", x: start, y: 0,
     "text-anchor": "start" }, title);
   content.append(icon, titleEl);
-  if (detail && detail.kind !== "conversation") {
+  if (detail && !detail.headerToggle) {
     const baseline = detail.kind === "activity" ? SESSION_HEADER_HEIGHT / 2 + 6 : middle - 6;
     content.setAttribute("transform", "translate(0 " + baseline + ")");
     icon.setAttribute("transform", "translate(14 -14) scale(.9)");
@@ -375,14 +375,14 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     node.height = h;
     const group = nodeGroups.get(node.id);
     const slot = detailSlots.get(node.id);
-    if (slot?.kind === "conversation") renderNode(group, node, null, slot);
+    if (slot?.headerToggle) renderNode(group, node, null, slot);
     else group.querySelector(".bc-shape").setAttribute("d", outline(node)[0]);
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
   }
 
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    const preferred = slot.kind === "conversation" ? Math.min(380, width * .425) : 356;
+    const preferred = slot.headerToggle ? Math.min(380, width * .425) : 356;
     return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
 
@@ -430,12 +430,12 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     const w = Math.max(detailWidth(node, slot), voice?.width ?? 0);
     let h = node.data.height + voiceHeight;
     const activity = slot.kind === "activity";
-    const conversation = slot.kind === "conversation";
-    const left = activity || conversation ? 1 : 12;
-    const summaryTop = conversation ? 1 : activity ? SESSION_HEADER_HEIGHT : summaryBottom / 2;
-    slot.summary.setAttribute("x", conversation ? w - 45 : left);
+    const {headerToggle} = slot;
+    const left = activity || headerToggle ? 1 : 12;
+    const summaryTop = headerToggle ? 1 : activity ? SESSION_HEADER_HEIGHT : summaryBottom / 2;
+    slot.summary.setAttribute("x", headerToggle ? w - 45 : left);
     slot.summary.setAttribute("y", summaryTop + voiceHeight);
-    slot.summary.setAttribute("width", conversation ? 44 : w - 2 * left);
+    slot.summary.setAttribute("width", headerToggle ? 44 : w - 2 * left);
     slot.summary.setAttribute("height", summaryBottom - summaryTop - 1);
     if (voiceControl && node.id === "session:main") {
       voiceControl.setAttribute("x", w - (voice?.centerInset ?? MIC_CENTER_INSET) - VOICE_BUTTON_SIZE / 2);
@@ -449,7 +449,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = conversation ? Math.min(280, Math.max(120, height * .36)) :
+      const panelHeight = headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
       slot.panel.setAttribute("height", panelHeight);
       slot.panel.setAttribute("transform", "translate(9 " + (summaryBottom + voiceHeight) + ") scale(" + unit + ")");
@@ -780,21 +780,24 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group" });
         if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
-        if (details && ((n.kind === "session" && n.sessionId) || n.id === "call-queue" || n.id === "channel")) {
-          const kind = n.id === "channel" ? "conversation" : n.kind === "session" ? "activity" : "queue";
-          const {toggle, body} = details.get(kind, n.sessionId);
+        const kind = n.projectId ? "snapshot" : n.sessionId ? "activity" :
+          n.id === "channel" ? "conversation" : n.id === "call-queue" ? "queue" : null;
+        if (details && kind) {
+          const view = details.get(kind, n);
+          const {toggle, body} = view;
           const summary = element("foreignObject", {class: "bc-summary-slot"});
           const panel = element("foreignObject", {class: "bc-panel-slot", width: 0, height: 0});
           summary.append(toggle);
           panel.append(body);
           group.append(summary, panel);
-          detailSlots.set(n.id, {kind, summary, panel, body, unit: 1});
+          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: kind === "conversation" || kind === "snapshot", unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
         if (voice) group.append(voice);
         nodeGroups.set(n.id, group);
         nodesLayer.append(group);
       }
+      detailSlots.get(n.id)?.update?.(n);
       // Descriptions follow the stored records even when visible counts stay stable.
       if (n.detail && group.getAttribute("aria-description") !== n.detail) group.setAttribute("aria-description", n.detail);
       else if (!n.detail) group.removeAttribute("aria-description");
@@ -812,6 +815,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     for (const [id, group] of nodeGroups) {
       if (!next.has(id)) {
         const slot = detailSlots.get(id);
+        slot?.dispose?.();
         if (slot?.kind === "queue") for (const child of slot.body.children) queueObserver.unobserve(child);
         group.remove();
         nodeGroups.delete(id);
@@ -965,8 +969,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     if (g.dragged) {
       if (routeFrame) drawEdges();
       save();
-    } else if (e.type === "pointerup" && g.id === "channel") {
-      detailSlots.get(g.id)?.summary.firstElementChild.click();
+    } else if (e.type === "pointerup" && detailSlots.get(g.id)?.headerToggle) {
+      detailSlots.get(g.id).toggle.click();
     }
   }
   function wheel(e) {
@@ -1030,6 +1034,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   }
   function destroy() {
     finishFlight(false);
+    for (const slot of detailSlots.values()) slot.dispose?.();
     events.abort();
     observer.disconnect();
     queueObserver.disconnect();

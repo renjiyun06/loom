@@ -883,17 +883,22 @@ async function verifyActivityCards(errors) {
   await page.close();
 }
 
-function businessFixture(pathname) {
+function businessFixture(pathname, params) {
   const createdAt = '2026-12-01T10:30:00.000Z';
   if (pathname === '/api/business/sources') {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
     return {channels: {web: channel(123456789, 9876543), mail: channel(24, 2), weixin: channel(13, 0)},
       inventory: {projects: [{id: 'chord', name: '几何课程', sessionIds: [], messageCount: 3,
         materialCount: 1, materialNames: ['练习样稿.pdf'],
-        snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}}], programs: [
+        snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}},
+        {id: 'new-project', name: '新项目', sessionIds: [], messageCount: 0, materialCount: 0, snapshot: null}], programs: [
         {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', description:'讲个笑话。'},
         {id:'voice', name:'录音转录', phase:'ready', description:'处理录音。'},
       ], schedules: []}};
+  }
+  if (pathname === '/api/business/project-snapshot') {
+    return {snapshot: params.get('project') === 'chord' ? {generatedAt: createdAt, firstSequence: 1,
+      lastSequence: 3, turnCount: 3, text: '## 教学目标\n\n准备**平面几何**讲义。\n\n' + '备课记录。\n\n'.repeat(55)} : null};
   }
   if (pathname === '/api/business/handoffs') {
     const id = 'fixture-card', from = 'main', to = 'cedar';
@@ -1498,6 +1503,25 @@ async function verifyBusinessPage(page, origin, publishReply) {
   page.off('request', watchHistory);
 
   await page.click('#businessFit');
+  const folder = '#businessCanvas [data-node-id="project:chord"]';
+  const reader = folder + ' .bc-snapshot-body';
+  await page.click(folder + ' .bc-shape');
+  await page.waitForSelector(reader + ' strong', {visible: true});
+  assert.equal(await page.$eval(reader + ' strong', el => el.textContent), '平面几何');
+  assert.match(await page.$eval(reader + ' .bc-snapshot-meta', el => el.textContent), /覆盖 3 条归属对话.*序号 1–3/);
+  assert.ok(await page.$eval(reader, el => { el.scrollTop = 80; return el.scrollTop > 0; }));
+  await page.focus(reader);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(reader, {hidden: true});
+  await page.click('#businessFit');
+  const empty = '#businessCanvas [data-node-id="project:new-project"]';
+  await page.focus(empty + ' .bc-reader-toggle');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(s => document.querySelector(s + ' .bc-snapshot-status')?.textContent === '尚未生成项目快照。', {}, empty);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(empty + ' .bc-snapshot-body', {hidden: true});
+
+  await page.click('#businessFit');
   const before = await positions();
   assert.equal(new Set(before.map(node => node.id)).size, before.length, 'Each canvas node needs a unique ID');
   const blank = await page.$eval('#businessCanvas', canvas => {
@@ -1840,7 +1864,7 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
-    const business = businessFixture(pathname);
+    const business = businessFixture(pathname, searchParams);
     if (business) return request.respond({contentType: 'application/json', body: JSON.stringify(business)});
     if (['/api/session-requests', '/api/session-requests/topology', '/api/session-requests/detail'].includes(pathname)) {
       return request.respond(requestsFixture.response(pathname, searchParams));

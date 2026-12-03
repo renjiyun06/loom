@@ -46,10 +46,12 @@ function sideName(value) {
 function portPoint(n, side, fraction) {
   const t = Number.isFinite(fraction) ? clamp(fraction, 0, 1) : 0.5;
   const notch = Math.min(10, n.height/6);
-  if (side === "left" && n.kind === "component") return [n.x + 5, n.y + n.height * t];
-  if (side === "left" || side === "right")
-    return [n.x + (side === "right" ? n.width : 0), n.y + n.height * t];
-  const x = n.width * t;
+  // Port fractions belong to the graph layout. Expanding the recorder only moves the perimeter.
+  if (side === "left" || side === "right") {
+    const leftInset = n.kind === "component" ? 5 : 0;
+    return [n.x + (side === "right" ? n.width : leftInset), n.y + n.data.height * t];
+  }
+  const x = n.data.width * t;
   let y = side === "bottom" ? n.height : 0;
   if (side === "bottom" && n.kind === "session") {
     y -= notch;

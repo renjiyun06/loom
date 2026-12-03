@@ -933,6 +933,8 @@ async function verifyCanvasVoice(page) {
   const confirm = panel + ' #confirmRecording';
   const outline = '#businessCanvas [data-node-id="session:main"] .bc-shape';
   const bounds = () => page.$eval(outline, shape => shape.getBoundingClientRect().toJSON());
+  const inputPaths = () => page.$$eval('[data-edge-id^="channel"][data-edge-id$="-main"] .bc-edge-line',
+    paths => paths.map(path => path.getAttribute('d')));
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="session:"] button', buttons =>
     buttons.map(button => button.closest('[data-node-id]').dataset.nodeId)), ['session:main']);
 
@@ -970,6 +972,8 @@ async function verifyCanvasVoice(page) {
   assert.ok(await page.$eval(panel, el => el.hidden), 'Dragging across the microphone must not start recording');
 
   const closed = await bounds();
+  const originalPaths = await inputPaths();
+  assert.equal(originalPaths.length, 3);
   await page.focus(mic);
   await page.keyboard.press('Enter');
   await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible: true});
@@ -982,6 +986,8 @@ async function verifyCanvasVoice(page) {
   const outgoing = await page.$eval('[data-edge-id="main-conversation"] .bc-edge-line', path =>
     path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).y);
   assert.ok(Math.abs(outgoing - row.bottom) < 1, 'The conversation link follows the expanded bubble');
+  assert.deepEqual(await inputPaths(), originalPaths, 'Opening the recorder must keep all three input routes aligned');
+  await assertNeutralChrome(page, '#businessVoicePanel :is(.recording-wave span, .composer-icon svg)');
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
@@ -999,6 +1005,7 @@ async function verifyCanvasVoice(page) {
   await page.click(panel + ' #cancelRecording');
   await page.waitForSelector(panel, {hidden: true});
   const collapsed = await bounds();
+  assert.deepEqual(await inputPaths(), originalPaths, 'The input routes keep their alignment after recording');
   assert.ok(Math.abs(collapsed.width - closed.width) < 1 && Math.abs(collapsed.height - closed.height) < 1,
     'Cancelling restores the resting node size');
   assert.deepEqual(await page.evaluate(() => [canvasVoiceProbe.uploads.length,

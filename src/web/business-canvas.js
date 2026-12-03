@@ -518,7 +518,11 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   function toggleDetails(id, open) {
     const node = nodes.get(id), slot = detailSlots.get(id);
     if (!node || !slot) return;
-    if (open) slot.unit = 1 / Math.max(.7, view.scale);
+    if (open) {
+      slot.unit = 1 / Math.max(.7, view.scale);
+      // The panel keeps screen-sized controls. Let its text follow the surrounding graph.
+      if (slot.kind === "conversation") slot.body.style.setProperty("--bc-conversation-type-scale", 1 / slot.unit);
+    }
     positionVoicePanel();
     if (!open) return;
     // Keep a newly opened inline view readable even from an overview or the edge of the screen.

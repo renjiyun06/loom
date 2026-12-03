@@ -1249,9 +1249,26 @@ async function verifyBusinessPage(page, origin, publishReply) {
     assert.ok(Math.abs(viewport.width - bounds.width) < 2 && Math.abs(viewport.height - bounds.height) < 2,
       'The transcript fills the expanded node on both desktop and phone');
     assert.equal(await page.$(panel + ' :is(#chatActivityRail, #callQueue, #phoneActivityDrawer, #sessionToolbar, #composer)'), null);
+    if (!phone) publishReply();
+    await page.waitForSelector(panel + ' [data-id="canvas-live"] h2', {visible: true});
+    const checkType = async () => {
+      const sizes = await page.$eval(panel, body => {
+        const graph = body.closest('.bc-node');
+        const typeSize = el => parseFloat(getComputedStyle(el).fontSize) * (el.closest('foreignObject') || el).getScreenCTM().a;
+        return {label: typeSize(graph.querySelector('.bc-subtitle')), title: typeSize(graph.querySelector('.bc-title')),
+          question: typeSize(body.querySelector('[data-role="user"] .message-text')),
+          reply: typeSize(body.querySelector('[data-id="canvas-live"] strong')),
+          heading: typeSize(body.querySelector('[data-id="canvas-live"] h2')),
+          time: typeSize(body.querySelector('.message-time:not([hidden])'))};
+      });
+      assert.ok(Math.abs(sizes.reply - sizes.label) < .02 && Math.abs(sizes.question - sizes.label) < .02 &&
+        Math.abs(sizes.heading - sizes.title) < .02 && sizes.time < sizes.reply, JSON.stringify(sizes));
+    };
+    await checkType();
     if (!phone) {
-      publishReply();
-      await page.waitForSelector(panel + ' [data-id="canvas-live"] strong', {visible: true});
+      await page.click('#businessZoomIn');
+      await checkType();
+      await page.click('#businessZoomOut');
       assert.ok(await page.$(panel + ' [data-id="canvas-live"] .message-attachments a[download="讲义.pdf"]'));
       await page.$eval(panel + ' #loadHistory', b => b.click());
       await page.waitForSelector(panel + ' [data-id="fixture-0"]');
@@ -1822,7 +1839,7 @@ async function run() {
     canvasConversation = {messages: messages.slice(48), nextBefore: 49, busy: false};
     try {
       await verifyBusinessPage(shell, origin, () => canvasConversation.messages.push({
-        id: 'canvas-live', sequence: 65, role: 'assistant', text: '**画布里的新回复**',
+        id: 'canvas-live', sequence: 65, role: 'assistant', text: '# 回复标题\n\n**画布里的新回复**',
         attachments: [{id: 'handout', name: '讲义.pdf'}]}));
     } finally { canvasConversation = undefined; }
   }

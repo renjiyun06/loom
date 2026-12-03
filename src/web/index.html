@@ -214,9 +214,10 @@
       </main>
       <template id="zhihuReaderTemplate">
         <div class="zh-reader">
-          <div class="zh-controls"><span id="zhPhase" role="status"></span><button type="button" id="zhRun" disabled>启动浏览</button></div>
+          <div id="zhTopics" class="zh-topics" role="group" aria-label="推荐主题"></div>
+          <div class="zh-controls" hidden><span id="zhPhase" role="status"></span><button type="button" id="zhRun" disabled>启动浏览</button></div>
           <p id="zhNotice" role="status" hidden></p><p id="zhError" class="error" role="alert" hidden></p>
-          <section aria-label="阅读流"><div id="zhTopics" class="zh-topics" role="group" aria-label="按主题筛选"></div>
+          <section aria-label="阅读流">
             <div id="zhItems"></div><p id="zhEmpty">正在读取…</p>
             <button type="button" id="zhMore" hidden>加载更多</button>
           </section>

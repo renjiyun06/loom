@@ -3,35 +3,43 @@ export function createZhihuReader(api, expired) {
   const el = id => root.querySelector("#" + id);
   const element = (tag, text) => Object.assign(document.createElement(tag), {textContent: text});
   const topics = el("zhTopics"), items = el("zhItems"), more = el("zhMore"), run = el("zhRun");
-  let port, timer, pending, changing, topic = "", before = 0, running = false, rules = [];
-  let headKey, topicsKey, newest = 0, pagingFloor = 0;
+  let port, timer, pending, changing, state, ruleKey, streamKey, cursor = 0, hasMore = false;
   const shown = new Set();
+  const positionKey = "loom.zhihu.readingPosition";
+  let savedPosition;
+  if (performance.getEntriesByType("navigation")[0]?.type === "reload" && history.state?.zhihuOpen) {
+    try { savedPosition = JSON.parse(sessionStorage.getItem(positionKey)); } catch {}
+  }
 
   function message(id, value) {
     const node = el(id);
     node.textContent = value || "";
     node.hidden = !value;
   }
-  function report(error) {
-    if (error.status === 401) expired();
-    else message("zhError", error.message);
-  }
-  function runState() {
-    run.disabled = Boolean(changing) || (!running && !rules.some(rule => rule.enabled));
-    run.textContent = running ? "暂停浏览" : "启动浏览";
+  function controls() {
+    const history = state?.topic === "history";
+    run.parentElement.hidden = !state || history;
+    const rule = state?.rules.find(r => r.id === state.topic);
+    run.disabled = !rule?.enabled || Boolean(changing);
+    run.textContent = state?.running ? "暂停浏览" : state?.runId ? "再刷一轮" : "启动浏览";
+    for (const button of topics.children) {
+      button.disabled = Boolean(changing);
+      button.setAttribute("aria-pressed", String(button.dataset.topic === state?.topic));
+    }
+    el("zhPhase").textContent = history ? "" : state?.phase || "";
+    message("zhNotice", state?.notice);
   }
   function renderTopics() {
-    const key = JSON.stringify(rules.map(rule => [rule.id, rule.name]));
-    if (key !== topicsKey) {
-      topics.replaceChildren(...[{id: "", name: "全部"}, ...rules].map(rule => {
-        const button = element("button", rule.name);
-        button.type = "button";
-        button.dataset.topic = rule.id;
-        return button;
-      }));
-      topicsKey = key;
-    }
-    for (const button of topics.children) button.setAttribute("aria-pressed", String(button.dataset.topic === topic));
+    const list = [...state.rules, {id:"history", name:"历史推荐"}];
+    const key = JSON.stringify(list.map(r => [r.id, r.name]));
+    if (ruleKey === key) return;
+    ruleKey = key;
+    topics.replaceChildren(...list.map(rule => {
+      const button = element("button", rule.name);
+      button.type = "button";
+      button.dataset.topic = rule.id;
+      return button;
+    }));
   }
   function story(item) {
     const article = document.createElement("article");
@@ -61,116 +69,134 @@ export function createZhihuReader(api, expired) {
     pending?.abort();
     pending = null;
   }
-  function nearEnd() {
-    if (before && port?.clientHeight && port.scrollHeight - port.scrollTop - port.clientHeight < 80) read(before);
-  }
   function clearItems() {
     items.replaceChildren();
     shown.clear();
-    before = newest = pagingFloor = 0;
-    headKey = undefined;
+    cursor = 0; hasMore = false;
     more.hidden = true;
+    if (port) port.scrollTop = 0;
   }
-  function appendPage(data, cursor) {
-    for (const row of data.items) {
-      if (shown.has(row.id)) continue;
-      items.append(story(row));
-      shown.add(row.id);
+  function nearEnd() {
+    return port?.clientHeight > 0 && port.scrollHeight - port.scrollTop - port.clientHeight < 80;
+  }
+  function rememberPosition() {
+    if (!port || !streamKey || savedPosition) return;
+    try { sessionStorage.setItem(positionKey, JSON.stringify({key:streamKey, top:port.scrollTop})); } catch {}
+  }
+  function loadMore() {
+    rememberPosition();
+    if (hasMore && nearEnd()) read(true);
+  }
+  function restorePosition() {
+    if (!savedPosition || !port) return false;
+    if (savedPosition.key === streamKey) {
+      if (hasMore && port.scrollHeight - port.clientHeight < savedPosition.top) return true;
+      port.scrollTop = savedPosition.top;
     }
-    const tail = data.items.at(-1)?.cursor;
-    before = data.more && tail > pagingFloor && (!cursor || tail < cursor) ? tail : 0;
-    more.hidden = !before;
+    savedPosition = null;
+    return false;
   }
-  async function read(cursor = 0) {
-    if (!port || pending) return;
+  function emptyMessage() {
+    if (state.topic === "history") return "暂时没有已收录的推荐。";
+    if (state.running) return "正在寻找符合这个主题的新推荐…";
+    if (state.status === "done") return "本轮没有符合这个主题的新推荐。";
+    return state.runId ? "本轮尚未收录新推荐。" : "启动浏览后，这个主题的新推荐会出现在这里。";
+  }
+  async function read(nextPage = false) {
+    if (!port || pending || changing) return;
     const request = new AbortController();
+    const archive = state?.topic === "history";
+    const offset = archive && !nextPage ? 0 : cursor;
     pending = request;
     clearTimeout(timer);
-    let success = false;
+    let again = false;
     try {
-      const path = "zhihu?topic=" + encodeURIComponent(topic) + (cursor ? "&before=" + cursor : "");
-      const data = await api(path, {signal: request.signal});
+      const query = offset ? "?" + (archive ? "before=" : "after=") + offset : "";
+      const data = await api("zhihu" + query, {signal: request.signal});
       if (request !== pending) return;
-      running = Boolean(data.running);
-      rules = data.rules;
-      runState();
+      state = data;
       renderTopics();
-      el("zhPhase").textContent = data.phase;
-      message("zhNotice", data.notice);
-      const key = cursor ? null : JSON.stringify([data.items, data.more]);
-      if (cursor) appendPage(data, cursor);
-      else if (key !== headKey && (!shown.size || port.scrollTop <= 1)) {
-        clearItems();
-        appendPage(data, 0);
-        newest = data.items[0]?.cursor ?? 0;
-        headKey = key;
-      } else if (!before && data.items.some(row => !shown.has(row.id))) {
-        // Once the archive is exhausted, extend the current reading session at its end.
-        // If multiple new pages arrived, continue only as far back as the previous head.
-        pagingFloor = newest;
-        appendPage(data, 0);
-        newest = Math.max(newest, data.items[0].cursor);
-      }
-      message("zhEmpty", items.childElementCount ? "" : topic ? "这个主题还没有命中的推荐。" : "暂时没有入选的推荐。");
+      controls();
       message("zhError", "");
-      success = true;
+      const key = JSON.stringify([data.topic, data.runId]);
+      if (key !== streamKey) {
+        clearItems();
+        streamKey = key;
+        if (savedPosition?.key !== key) savedPosition = null;
+        rememberPosition();
+        if (offset) { again = true; return; }
+      }
+      // History is newest first. A live round uses increasing decision IDs, so every
+      // newly delivered match goes below the current article, even during a refresh.
+      if (data.topic !== "history" || !shown.size || nextPage) {
+        for (const row of data.items) {
+          if (!shown.has(row.id)) { items.append(story(row)); shown.add(row.id); }
+          cursor = row.cursor;
+        }
+        hasMore = Boolean(data.more && data.items.length);
+        more.hidden = !hasMore;
+      }
+      message("zhEmpty", shown.size ? "" : emptyMessage());
+      again = restorePosition() || (hasMore && nearEnd());
     } catch (error) {
-      if (request === pending) report(error);
+      if (request !== pending) return;
+      if (error.status === 401) expired();
+      else message("zhError", error.message);
     } finally {
-      if (request === pending) {
+      if (pending === request) {
         pending = null;
-        timer = setTimeout(read, running ? 4000 : 12000);
-        if (success) requestAnimationFrame(nearEnd);
+        timer = setTimeout(() => read(again), again ? 0 : state?.running ? 1500 : 10000);
       }
     }
   }
-
-  topics.addEventListener("click", event => {
-    const button = event.target.closest("button[data-topic]");
-    if (!port || !button || button.dataset.topic === topic) return;
+  async function command(action, fields) {
+    if (!state || changing) return;
     cancelRead();
-    topic = button.dataset.topic;
-    clearItems();
-    port.scrollTop = 0;
-    renderTopics();
-    message("zhEmpty", "正在读取…");
-    read();
-  });
-  more.addEventListener("click", () => { if (before) read(before); });
-  run.addEventListener("click", async () => {
-    if (changing) return;
-    const change = new AbortController();
-    changing = change;
-    runState();
+    const request = new AbortController();
+    changing = request;
+    controls();
+    let failure;
     try {
-      await api("zhihu/run", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({enabled: !running}), signal: change.signal});
-      if (changing === change && port) { cancelRead(); await read(); }
-    } catch (error) { if (changing === change && port) report(error); }
-    finally { if (changing === change) { changing = null; runState(); } }
+      await api("zhihu/" + action, {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({...fields, revision:state.revision}), signal:request.signal});
+    } catch (error) {
+      if (error.status === 401 && changing === request) expired();
+      else failure = error.message;
+    } finally {
+      if (changing === request) {
+        changing = null;
+        await read();
+        if (failure && port) message("zhError", failure);
+        controls();
+      }
+    }
+  }
+  topics.addEventListener("click", event => {
+    const topic = event.target.closest("button[data-topic]")?.dataset.topic;
+    if (topic && topic !== state?.topic) command("select", {topic});
   });
+  run.addEventListener("click", () => command("run", {topic:state.topic, enabled:!state.running}));
+  more.addEventListener("click", () => { if (hasMore) read(true); });
   return {
-    element: root,
+    element:root,
     show() {
       const host = root.closest(".bc-detail-body, #phoneZhihu");
-      if (port === host) return;
-      port?.removeEventListener("scroll", nearEnd);
+      if (host === port) return;
+      port?.removeEventListener("scroll", loadMore);
       port = host;
-      port?.addEventListener("scroll", nearEnd, {passive: true});
+      port?.addEventListener("scroll", loadMore, {passive:true});
       read();
     },
     hide(reset) {
-      port?.removeEventListener("scroll", nearEnd);
+      port?.removeEventListener("scroll", loadMore);
       port = null;
       cancelRead();
       if (reset) {
-        changing?.abort();
-        changing = null;
-        clearItems(); topics.replaceChildren();
-        rules = []; topic = ""; running = false; topicsKey = undefined;
-        runState();
-        message("zhError", ""); message("zhNotice", ""); message("zhEmpty", "正在读取…");
-        el("zhPhase").textContent = "";
+        changing?.abort(); changing = null;
+        state = ruleKey = streamKey = savedPosition = undefined;
+        try { sessionStorage.removeItem(positionKey); } catch {}
+        clearItems(); topics.replaceChildren(); controls();
+        message("zhError", ""); message("zhEmpty", "正在读取…");
       }
     }
   };

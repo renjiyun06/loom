@@ -245,7 +245,14 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     if (reader.element.parentElement !== host) host.append(reader.element);
     reader.show();
   }
-  phoneReader.addEventListener("toggle", syncReader);
+  function rememberReader(open) {
+    const surface = phoneVisible && phoneReader.closest("#chat") ? "drawer" : "business";
+    history.replaceState({...history.state, zhihuOpen: open ? surface : null}, "");
+  }
+  phoneReader.addEventListener("toggle", () => {
+    if (phoneVisible) rememberReader(phoneReader.open);
+    syncReader();
+  });
   phoneReader.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.defaultPrevented || !phoneReader.open) return;
     event.preventDefault();
@@ -264,6 +271,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       body.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
       toggle.setAttribute("aria-label", open ? "收起知乎推荐" : "展开知乎推荐");
+      rememberReader(open);
       onToggle("zhihu", open);
       syncReader();
     });

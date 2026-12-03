@@ -57,7 +57,11 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
   const jokeRuns = [];
+  const readerCalls = [];
   const bridge = {
+    zhihuView: (before, after) => { readerCalls.push(['view', before, after]); return {topic:'ai', items:[]}; },
+    zhihuSelect: (topic, revision) => { readerCalls.push(['select', topic, revision]); return {topic}; },
+    zhihuRun: (enabled, topic, revision) => { readerCalls.push(['run', enabled, topic, revision]); return {topic}; },
     startJoke: id => { const run = {id, status: 'running'}; jokeRuns.push(run); return run; },
     jokeRuns: () => jokeRuns,
     state: () => {
@@ -154,6 +158,18 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('the reader forwards scoped commands and validates both feed cursors', async () => {
+    const post = fields => ({method:'POST', headers:{Cookie, Origin:lan, 'Content-Type':'application/json'},
+      body:JSON.stringify(fields)});
+    assert.equal((await request(lan, '/api/zhihu')).status, 401);
+    assert.equal((await request(lan, '/api/zhihu?after=3', {headers:{Cookie}})).status, 200);
+    assert.equal((await request(lan, '/api/zhihu?before=42', {headers:{Cookie}})).status, 200);
+    assert.equal((await request(lan, '/api/zhihu?before=1&after=3', {headers:{Cookie}})).status, 400);
+    assert.equal((await request(lan, '/api/zhihu/select', post({topic:'math', revision:5}))).status, 200);
+    assert.equal((await request(lan, '/api/zhihu/run', post({enabled:true}))).status, 400);
+    assert.equal((await request(lan, '/api/zhihu/run', post({topic:'math', revision:6, enabled:true}))).status, 200);
+    assert.deepEqual(readerCalls, [['view',0,3], ['view',42,0], ['select','math',5], ['run',true,'math',6]]);
+  });
   await t.test('the canvas only starts a joke for a valid same-origin submission', async () => {
     const route = '/api/business/joke-runs';
     const id = '4bcc72fb-4b5a-4bf8-b136-fea63ac116cb';

@@ -118,6 +118,7 @@ const activityClient = {
 };
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
 let businessPage, businessLoad, openLinkedReader = false;
+let restoreZhihu = performance.getEntriesByType("navigation")[0]?.type === "reload" && history.state?.zhihuOpen;
 const phoneBusinessStage = $("phoneBusinessStage");
 function interactiveBusinessPage() {
   return workspacePage === "business" && !phoneNavigation.matches;
@@ -179,6 +180,9 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
     onBusinessToggle(open) {
       if (drawerBusinessOpen === open) return;
       drawerBusinessOpen = open;
+      if (!open && !document.hidden && history.state?.zhihuOpen === "drawer") {
+        history.replaceState({...history.state, zhihuOpen: null}, "");
+      }
       syncCanvasSurface();
     },
   },
@@ -296,7 +300,7 @@ function syncWorkspacePage() {
   }
   const activity = authenticated && !phoneNavigation.matches && location.hash === "#activity";
   const business = authenticated && location.hash === "#business" && Boolean($("businessPage"));
-  if (location.hash !== "#business") openLinkedReader = false;
+  if (location.hash !== "#business" && !(phoneNavigation.matches && drawerBusinessOpen)) openLinkedReader = false;
   const page = business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
   const changed = workspacePage !== page;
@@ -332,6 +336,18 @@ function syncWorkspacePage() {
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
+  if (authenticated && restoreZhihu) {
+    const restoreDrawer = restoreZhihu === "drawer" && showPhoneActivity;
+    restoreZhihu = null;
+    if (business) openLinkedReader = true;
+    if (restoreDrawer) requestAnimationFrame(() => {
+      if (!authenticated || workspacePage !== "chat" || !phoneNavigation.matches) return;
+      if ($("phoneActivityToggle").getAttribute("aria-expanded") !== "true") $("phoneActivityToggle").click();
+      openLinkedReader = true;
+      $("phoneBusinessTab").click();
+      syncCanvasSurface();
+    });
+  }
   for (const link of [$("navChat"), $("navActivity"), $("navBusiness")]) {
     if (!link) continue;
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");

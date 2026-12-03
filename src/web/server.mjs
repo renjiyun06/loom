@@ -130,8 +130,10 @@ async function readConversation(read) {
 
 const liveActions = {
   zhihuFeed: (topic, cursor) => gt(`LoomZhihuReader feed: ${smalltalkString(topic)} before: ${cursor}`),
+  zhihuView: (before, after) => gt(`LoomZhihuReader viewBefore: ${before} after: ${after}`),
+  zhihuSelect: (topic, revision) => gt(`LoomZhihuReader selectTopic: ${smalltalkString(topic)} revision: ${revision}`),
   zhihuItem: id => gt(`LoomZhihuReader contentAt: ${smalltalkString(id)}`),
-  zhihuRun: enabled => gt(`LoomZhihuReader running: ${enabled === true}`),
+  zhihuRun: (enabled, topic, revision) => gt(`LoomZhihuReader running: ${enabled === true} topic: ${smalltalkString(topic)} revision: ${revision}`),
   zhihuRule: rule => gt(`LoomZhihuReader saveRule: ${smalltalkJson(rule)}`),
   businessInventory: () => gt('LMWebConversation businessInventory'),
   projectSnapshot: id => gt(`LMWebConversation snapshotForProject: ${smalltalkString(id)}`),
@@ -578,18 +580,25 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else if (method === 'GET' && url.pathname === '/api/zhihu') {
       const topic = url.searchParams.get('topic') ?? '';
       const cursor = Number(url.searchParams.get('before') || 0);
-      if (!/^[a-zA-Z0-9-]{0,96}$/.test(topic) || !Number.isSafeInteger(cursor) || cursor < 0) throw new WebError(400, '阅读流参数无效。');
-      respond(response, 200, await bridge.zhihuFeed(topic, cursor));
+      const after = Number(url.searchParams.get('after') || 0);
+      if (!/^[a-zA-Z0-9-]{0,96}$/.test(topic) || !Number.isSafeInteger(cursor) || cursor < 0 ||
+          !Number.isSafeInteger(after) || after < 0 || (cursor && after)) throw new WebError(400, '阅读流参数无效。');
+      respond(response, 200, url.searchParams.has('topic') ? await bridge.zhihuFeed(topic, cursor) : await bridge.zhihuView(cursor, after));
     } else if (method === 'GET' && url.pathname === '/api/zhihu/item') {
       const id = url.searchParams.get('id') ?? '';
       if (!/^(article|answer)-\d+$/.test(id)) throw new WebError(400, '文章编号无效。');
       const item = await bridge.zhihuItem(id);
       if (!item) throw new WebError(404, '没有找到本地正文。');
       respond(response, 200, item);
-    } else if (method === 'POST' && url.pathname === '/api/zhihu/run') {
+    } else if (method === 'POST' && ['/api/zhihu/run', '/api/zhihu/select'].includes(url.pathname)) {
       const body = await jsonBody(request, 1024, '运行状态');
-      if (typeof body?.enabled !== 'boolean') throw new WebError(400, '启动状态无效。');
-      respond(response, 200, {ok: await bridge.zhihuRun(body.enabled)});
+      if (typeof body?.topic !== 'string' || !/^[a-zA-Z0-9-]{1,96}$/.test(body.topic) ||
+          !Number.isSafeInteger(body.revision) || body.revision < 0) throw new WebError(400, '请选择主题并刷新运行状态。');
+      if (url.pathname.endsWith('/select')) respond(response, 200, await bridge.zhihuSelect(body.topic, body.revision));
+      else {
+        if (typeof body.enabled !== 'boolean') throw new WebError(400, '启动状态无效。');
+        respond(response, 200, await bridge.zhihuRun(body.enabled, body.topic, body.revision));
+      }
     } else if (method === 'POST' && url.pathname === '/api/zhihu/rule') {
       const rule = await jsonBody(request, 32000, '筛选规则');
       if (typeof rule?.id !== 'string' || !/^[a-zA-Z0-9-]{1,96}$/.test(rule.id) ||

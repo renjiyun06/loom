@@ -247,7 +247,7 @@
 }
 .zh-reader button:disabled { color: var(--muted); }
 .zh-controls, .zh-topics { display: flex; align-items: center; gap: .45em; flex-wrap: wrap; }
-.zh-controls { justify-content: space-between; margin-bottom: .55em; }
+.zh-controls { justify-content: space-between; margin-block: .55em; }
 .zh-controls, .zh-matches, #zhNotice, #zhEmpty { color: var(--muted); }
 .zh-reader p { margin: .35em 0; }
 .zh-topics button { border-color: transparent; }

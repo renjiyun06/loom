@@ -1512,5 +1512,5 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  return {create, createChat};
+  return {create, createChat, createEventFeed};
 })();

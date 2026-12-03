@@ -1,0 +1,602 @@
+const SVG_NS = "http://www.w3.org/2000/svg";
+const LAYOUT_KEY = "loom.business-canvas.layout.v1";
+const MAX_COORD = 100000;
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const validCoord = value => Number.isFinite(value) && Math.abs(value) <= MAX_COORD;
+let canvasCount = 0;
+
+function element(tag, attributes = {}, content) {
+  const result = document.createElementNS(SVG_NS, tag);
+  for (const [name, value] of Object.entries(attributes)) result.setAttribute(name, value);
+  if (content != null) result.textContent = content;
+  return result;
+}
+
+function loadLayout() {
+  const positions = new Map();
+  let camera = null, fullView = false;
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY));
+    if (Array.isArray(saved?.nodes)) {
+      for (const entry of saved.nodes.slice(0, 1000)) {
+        if (Array.isArray(entry) && typeof entry[0] === "string" &&
+            entry.length === 3 && entry.slice(1).every(validCoord)) {
+          positions.set(entry[0], [entry[1], entry[2]]);
+        }
+      }
+    }
+    const view = saved?.view;
+    fullView = saved?.fullView === true;
+    if (view && validCoord(view.x) && validCoord(view.y) &&
+        Number.isFinite(view.scale) && view.scale >= 0.1 && view.scale <= 4) camera = view;
+  } catch { /* The canvas can be used with browser storage disabled. */ }
+  return { positions, camera, fullView };
+}
+
+const vectors = { left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1] };
+const opposite = { left: "right", right: "left", top: "bottom", bottom: "top" };
+const sideAliases = { n: "top", s: "bottom", e: "right", w: "left", north: "top",
+  south: "bottom", east: "right", west: "left" };
+function sideName(value) {
+  const name = String(value ?? "").toLowerCase();
+  return Object.hasOwn(vectors, name) ? name : sideAliases[name];
+}
+function portPoint(n, side, fraction) {
+  const t = Number.isFinite(fraction) ? clamp(fraction, 0, 1) : 0.5;
+  const notch = Math.min(10, n.height/6);
+  if (side === "left" && n.kind === "component") return [n.x + 5, n.y + n.height * t];
+  if (side === "left" || side === "right")
+    return [n.x + (side === "right" ? n.width : 0), n.y + n.height * t];
+  const x = n.width * t;
+  let y = side === "bottom" ? n.height : 0;
+  if (side === "bottom" && n.kind === "session") {
+    y -= notch;
+    if (x >= 24 && x <= 34) y += (34-x)/10 * notch;
+  }
+  if (side === "top" && n.kind === "project") y += clamp(x - Math.min(44, n.width * .32), 0, notch);
+  if (side === "top" && n.kind === "document") y += Math.max(0, x-(n.width-14));
+  return [n.x + x, n.y + y];
+}
+function stub(p, side, n) {
+  const [dx, dy] = vectors[side];
+  const x = dx ? n.x + (dx > 0 ? n.width : 0) : p[0];
+  const y = dy ? n.y + (dy > 0 ? n.height : 0) : p[1];
+  return [x + dx * 15, y + dy * 15];
+}
+function rectangle(n, pad = 0) {
+  return [n.x - pad, n.y - pad, n.x + n.width + pad, n.y + n.height + pad];
+}
+function crosses(a, b, box) {
+  const [l, t, r, d] = box;
+  return a[0] === b[0]
+    ? a[0] > l && a[0] < r && Math.max(a[1], b[1]) > t && Math.min(a[1], b[1]) < d
+    : a[1] > t && a[1] < d && Math.max(a[0], b[0]) > l && Math.min(a[0], b[0]) < r;
+}
+function simplify(points) {
+  const out = [];
+  for (const p of points) {
+    let b = out.at(-1);
+    if (b && p[0] === b[0] && p[1] === b[1]) continue;
+    const a = out.at(-2);
+    if (a && ((p[0] === b[0] && b[0] === a[0] && (b[1]-a[1])*(p[1]-b[1]) >= 0) ||
+              (p[1] === b[1] && b[1] === a[1] && (b[0]-a[0])*(p[0]-b[0]) >= 0))) out.pop();
+    out.push(p);
+  }
+  return out;
+}
+const distance = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+function sortNumbers(values) {
+  return [...new Set(values)].sort((a, b) => a - b);
+}
+
+// A sparse orthogonal grid supplies additional bends when an intervening node
+// obstructs both direct elbows. Grid lines coincide with padded node borders.
+function routeSegment(a, b, blocks) {
+  const clear = (p, q) => !blocks.some(box => crosses(p, q, box));
+  if ((a[0] === b[0] || a[1] === b[1]) && clear(a, b)) return [a, b];
+  for (const elbow of [[b[0], a[1]], [a[0], b[1]]]) {
+    if (clear(a, elbow) && clear(elbow, b)) return [a, elbow, b];
+  }
+  const xs = sortNumbers([a[0], b[0], ...blocks.flatMap(box => [box[0], box[2]])]);
+  const ys = sortNumbers([a[1], b[1], ...blocks.flatMap(box => [box[1], box[3]])]);
+  const queue = [];
+  const best = new Map();
+  function visit(x, y, axis, cost, previous) {
+    const key = (x * ys.length + y) * 3 + axis;
+    if ((best.get(key) ?? Infinity) <= cost) return;
+    best.set(key, cost);
+    const p = [xs[x], ys[y]];
+    queue.push({ x, y, p, axis, cost, key, estimate: cost + distance(p, b), previous });
+  }
+  visit(xs.indexOf(a[0]), ys.indexOf(a[1]), 0, 0, null);
+  while (queue.length) {
+    let ix = 0;
+    for (let i = 1; i < queue.length; i++) if (queue[i].estimate < queue[ix].estimate) ix = i;
+    const current = queue[ix];
+    queue[ix] = queue.at(-1);
+    queue.pop();
+    if (current.cost !== best.get(current.key)) continue;
+    if (distance(current.p, b) === 0) {
+      const path = [];
+      for (let step = current; step; step = step.previous) path.push(step.p);
+      return simplify(path.reverse());
+    }
+    for (const [dx, dy] of [[1,0], [-1,0], [0,1], [0,-1]]) {
+      const x = current.x + dx, y = current.y + dy;
+      if (x < 0 || y < 0 || x >= xs.length || y >= ys.length) continue;
+      const p = [xs[x], ys[y]], axis = dx ? 1 : 2;
+      if (clear(current.p, p)) visit(x, y, axis, current.cost + distance(current.p, p) +
+        (current.axis && current.axis !== axis ? 12 : 0), current);
+    }
+  }
+  // Overlapping nodes can enclose a port. Keep the connection visible and orthogonal.
+  return [a, [b[0], a[1]], b];
+}
+
+function edgeRoute(edge, source, target, blocks, useVia) {
+  const dx = target.x + target.width / 2 - source.x - source.width / 2;
+  const dy = target.y + target.height / 2 - source.y - source.height / 2;
+  const defaultSide = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left")
+    : (dy >= 0 ? "bottom" : "top");
+  const from = sideName(edge.fromSide) || defaultSide;
+  const to = sideName(edge.toSide) || (source.id === target.id ? "top" : opposite(defaultSide));
+  const a = portPoint(source, from, edge.fromPort), b = portPoint(target, to, edge.toPort);
+  const waypoints = [stub(a, from, source)];
+  if (useVia && Array.isArray(edge.via)) {
+    const supplied = edge.via.filter(p => Array.isArray(p) && p.length === 2 && p.every(validCoord));
+    if (!supplied.some(([x,y]) => blocks.some(([l,t,r,b]) => x > l && x < r && y > t && y < b)))
+      waypoints.push(...supplied);
+  }
+  waypoints.push(stub(b, to, target));
+  const points = [a];
+  for (let i = 1; i < waypoints.length; i++)
+    points.push(...routeSegment(waypoints[i - 1], waypoints[i], blocks));
+  return simplify([...points, b]);
+}
+
+function labelPoint(points, text, obstacles) {
+  const w = Math.max(22, [...text].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 6.4 : 12), 0) + 9);
+  let best = null;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], horizontal = a[1] === b[1];
+    const length = distance(a, b);
+    for (const t of [0.5, 0.33, 0.67]) {
+      const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
+      const box = [x-w/2, y-9, x+w/2, y+9];
+      const overlaps = obstacles.filter(o => o[0] < box[2] && o[2] > box[0] &&
+        o[1] < box[3] && o[3] > box[1]).length;
+      const score = overlaps * 10000 + (horizontal ? 0 : 40) +
+        Math.max(0, (horizontal ? w : 18) - length) * 3 - Math.min(200, length) / 8 +
+        Math.abs(t - 0.5) * 8;
+      if (!best || score < best.score) best = { x, y, box, score };
+    }
+  }
+  return best || { x: points[0][0], y: points[0][1], box: [0,0,0,0] };
+}
+
+const glyphs = {
+  channel: "M2 4H20V17H2ZM2 5L11 12L20 5",
+  session: "M3 3H19Q21 3 21 5V14Q21 16 19 16H10L5 20V16H3Q1 16 1 14V5Q1 3 3 3ZM6 8H16M6 11H13",
+  component: "M6 2H20V20H6V17M6 12V9M2 5H9V9H2ZM2 13H9V17H2Z",
+  project: "M1 6V4H9L12 7H21V18H1ZM2 9H20",
+  records: "M2 5C2 1 20 1 20 5V17C20 21 2 21 2 17ZM2 5C2 9 20 9 20 5M2 11C2 15 20 15 20 11",
+  document: "M4 2H14L19 7V20H4ZM14 2V7H19M7 11H15M7 15H14"
+};
+function outline(node) {
+  const w = node.width, h = node.height;
+  const notch = Math.min(10, h/6), corner = Math.min(7, h/5);
+  switch (node.kind) {
+    case "session":
+      return ["M" + corner + " 0H" + (w-corner) + "Q" + w + " 0 " + w + " " + corner +
+        "V" + (h-notch-corner) + "Q" + w + " " + (h-notch) + " " + (w-corner) + " " + (h-notch) +
+        "H34L24 " + h + "V" + (h-notch) + "H" + corner + "Q0 " + (h-notch) + " 0 " +
+        (h-notch-corner) + "V" + corner + "Q0 0 " + corner + " 0Z"];
+    case "project": {
+      const tab = Math.min(44, w * 0.32);
+      return ["M0 0H" + tab + "L" + (tab+notch) + " " + notch + "H" + w + "V" + h + "H0Z",
+        "M0 " + notch + "H" + (tab+notch)];
+    }
+    case "records":
+      return ["M0 " + notch + "Q0 0 " + (w/2) + " 0T" + w + " " + notch +
+        "V" + (h-notch) + "Q" + w + " " + h + " " + (w/2) + " " + h + "T0 " + (h-notch) + "Z",
+        "M0 " + notch + "Q" + (w/2) + " " + (notch*2.4) + " " + w + " " + notch];
+    case "document":
+      return ["M0 0H" + (w-14) + "L" + w + " 14V" + h + "H0Z", "M" + (w-14) + " 0V14H" + w];
+    case "component":
+      return ["M5 0H" + w + "V" + h + "H5Z",
+        "M0 " + (h*0.25) + "H10V" + (h*0.25+5) + "H0ZM0 " + (h*0.65) + "H10V" + (h*0.65+5) + "H0Z"];
+    default:
+      return ["M" + corner + " 0H" + (w-corner) + "Q" + w + " 0 " + w + " " + corner +
+        "V" + (h-corner) + "Q" + w + " " + h + " " + (w-corner) + " " + h + "H" + corner +
+        "Q0 " + h + " 0 " + (h-corner) + "V" + corner + "Q0 0 " + corner + " 0Z"];
+  }
+}
+function fitText(element, available) {
+  if (element.getComputedTextLength() <= available) return;
+  const chars = Array.from(element.textContent);
+  let lower = 0, upper = chars.length;
+  while (lower < upper) {
+    const mid = Math.ceil((lower + upper) / 2);
+    element.textContent = chars.slice(0, mid).join("") + "…";
+    if (element.getComputedTextLength() <= available) lower = mid;
+    else upper = mid - 1;
+  }
+  element.textContent = chars.slice(0, lower).join("") + "…";
+}
+function renderNode(group, node) {
+  const title = String(node.title ?? node.id), subtitle = String(node.subtitle ?? "");
+  group.setAttribute("data-kind", node.kind);
+  group.setAttribute("aria-label", [title, subtitle].filter(Boolean).join("，"));
+  const [shape, seams] = outline(node);
+  const center = node.height/2 + (node.kind === "session" ? -4 : node.kind === "records" ? 3 : 0);
+  group.replaceChildren(
+    element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
+  );
+  if (seams) group.append(element("path", { class: "bc-glyph", d: seams,
+    stroke: "currentColor", fill: node.kind === "component" ? "white" : "none" }));
+  const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
+    transform: "translate(14 " + (center - 10) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
+  const start = 40, available = node.width - start - 9;
+  const titleEl = element("text", { class: "bc-title", x: start, y: center + (subtitle ? -3 : 4),
+    "text-anchor": "start" }, title);
+  group.append(icon, titleEl);
+  fitText(titleEl, available);
+  if (subtitle) {
+    const sub = element("text", { class: "bc-subtitle", x: start, y: center + 15,
+      "text-anchor": "start" }, subtitle);
+    group.append(sub);
+    fitText(sub, available);
+  }
+}
+
+export function createBusinessCanvas({ svg, onSelect, onZoomChange }) {
+  const markerId = "business-canvas-arrow-" + (++canvasCount);
+  const defs = element("defs");
+  const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
+    markerWidth: 8, markerHeight: 8, orient: "auto", markerUnits: "userSpaceOnUse" });
+  marker.append(element("path", { class: "bc-arrow", d: "M0 0L10 5L0 10L2 5Z", fill: "currentColor" }));
+  defs.append(marker);
+  const world = element("g", { class: "bc-world" });
+  const edgesLayer = element("g", { class: "bc-edges" });
+  const nodesLayer = element("g", { class: "bc-nodes" });
+  world.append(edgesLayer, nodesLayer);
+  svg.replaceChildren(defs, world);
+  svg.classList.add("business-canvas");
+  const { positions, camera, fullView } = loadLayout();
+  const nodeGroups = new Map(), edgeGroups = new Map();
+  let nodes = new Map(), edges = [], selection = null, gesture = null;
+  const touches = new Map();
+  let pinch = null;
+  let viewMode = camera ? "manual" : fullView ? "fit" : "initial";
+  let view = camera || { x: 0, y: 0, scale: 1 };
+  let width = 0, height = 0, lastZoom = null, routes = [];
+  let previousSignature = "", previousGeometry = "", routeFrame = 0;
+
+  function save() {
+    try {
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify({ nodes: [...positions].map(([id, p]) =>
+        [id, ...p]), view: viewMode === "manual" ? view : null, fullView: viewMode === "fit" }));
+    } catch { /* Persistence is optional. */ }
+  }
+  function transform() {
+    world.setAttribute("transform", "translate(" + width/2 + " " + height/2 + ") scale(" +
+      view.scale + ") translate(" + (-view.x) + " " + (-view.y) + ")");
+    if (lastZoom !== view.scale) {
+      lastZoom = view.scale;
+      onZoomChange?.(view.scale);
+    }
+  }
+  function select(id, notify = true) {
+    if (selection !== null) {
+      const previous = nodeGroups.get(selection);
+      previous?.classList.remove("is-selected");
+      previous?.setAttribute("aria-pressed", "false");
+    }
+    selection = id;
+    const group = nodeGroups.get(id);
+    group?.classList.add("is-selected");
+    group?.setAttribute("aria-pressed", "true");
+    if (notify) onSelect?.(nodes.get(id)?.data ?? null);
+  }
+  function applyPosition(n) {
+    nodeGroups.get(n.id).setAttribute("transform", "translate(" + n.x + " " + n.y + ")");
+  }
+  function drawEdges() {
+    if (routeFrame) cancelAnimationFrame(routeFrame);
+    routeFrame = 0;
+    const blocks = [...nodes.values()].map(n => rectangle(n, 7));
+    const labelBlocks = blocks.slice();
+    routes = [];
+    const seen = new Set();
+    for (const e of edges) {
+      const source = nodes.get(e.source), target = nodes.get(e.target);
+      if (!source || !target || seen.has(e.id)) continue;
+      seen.add(e.id);
+      let group = edgeGroups.get(e.id);
+      if (!group) {
+        group = element("g", { class: "bc-edge", "data-edge-id": e.id });
+        group.append(element("path", { class: "bc-edge-hit", fill: "none", stroke: "transparent",
+          "stroke-width": 12 }), element("path", { class: "bc-edge-line", fill: "none", stroke: "currentColor",
+          "marker-end": "url(#" + markerId + ")" }), element("text", { class: "bc-edge-label",
+          "text-anchor": "middle", "dominant-baseline": "central" }));
+        edgeGroups.set(e.id, group);
+        edgesLayer.append(group);
+      }
+      const points = edgeRoute(e, source, target, blocks, !positions.has(source.id) && !positions.has(target.id));
+      routes.push(...points);
+      const d = points.map((p,i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
+      group.classList.toggle("is-active", !!e.active);
+      group.children[0].setAttribute("d", d);
+      group.children[1].setAttribute("d", d);
+      const label = String(e.label ?? ""), text = group.children[2];
+      text.textContent = label;
+      if (label) {
+        const place = labelPoint(points, label, labelBlocks);
+        labelBlocks.push(place.box);
+        routes.push([place.box[0], place.box[1]], [place.box[2], place.box[3]]);
+        text.setAttribute("x", place.x);
+        text.setAttribute("y", place.y);
+      }
+    }
+    for (const [id, group] of edgeGroups) {
+      if (!seen.has(id)) { group.remove(); edgeGroups.delete(id); }
+    }
+  }
+  function move(n, x, y) {
+    n.x = clamp(x, -MAX_COORD, MAX_COORD);
+    n.y = clamp(y, -MAX_COORD, MAX_COORD);
+    positions.set(n.id, [n.x, n.y]);
+    applyPosition(n);
+    if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
+  }
+  function fitView() {
+    if (!width || !height || !nodes.size) { transform(); return; }
+    const narrow = width <= 680 || (width <= 960 && height < 480 && matchMedia("(pointer: coarse)").matches);
+    if (viewMode === "initial" && narrow) {
+      const entry = nodes.get("channel");
+      const main = nodes.get("session:main");
+      const anchor = entry || main || nodes.values().next().value;
+      const scale = clamp(width / 430, .85, .95);
+      const left = Math.min(anchor.x, main?.x ?? anchor.x);
+      const top = Math.min(anchor.y, main?.y ?? anchor.y);
+      const insetX = Math.min(24, width * .05), insetY = clamp(height * .05, 18, 38);
+      view = { x: left + (width/2 - insetX)/scale, y: top + (height/2 - insetY)/scale, scale };
+      transform();
+      return;
+    }
+    const xs = [], ys = [];
+    for (const n of nodes.values()) { xs.push(n.x, n.x+n.width); ys.push(n.y, n.y+n.height); }
+    for (const [x,y] of routes) { xs.push(x); ys.push(y); }
+    const l = Math.min(...xs), r = Math.max(...xs), t = Math.min(...ys), b = Math.max(...ys);
+    const margin = Math.min(36, width * 0.055, height * 0.055);
+    view = { x: (l+r)/2, y: (t+b)/2, scale: clamp(Math.min((width-2*margin)/Math.max(1,r-l),
+      (height-2*margin)/Math.max(1,b-t)), 0.1, 1.25) };
+    transform();
+  }
+  function fit() {
+    if (routeFrame) drawEdges();
+    viewMode = "fit";
+    fitView();
+    save();
+  }
+  function resize() {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    if (width === rect.width && height === rect.height) return;
+    width = rect.width; height = rect.height;
+    svg.setAttribute("viewBox", [0,0,width,height].join(" "));
+    if (viewMode !== "manual") fitView(); else transform();
+  }
+  function update(graph) {
+    const incoming = Array.isArray(graph?.nodes) ? graph.nodes : [];
+    edges = (Array.isArray(graph?.edges) ? graph.edges : []).filter(e => e && e.id != null);
+    const next = new Map();
+    for (const data of incoming) {
+      if (!data || typeof data.id !== "string" || next.has(data.id) ||
+          !validCoord(data.x) || !validCoord(data.y) || !Number.isFinite(data.width) ||
+          !Number.isFinite(data.height) || data.width <= 0 || data.height <= 0) continue;
+      const [x,y] = positions.get(data.id) || [data.x,data.y];
+      const n = { ...data, x, y, data };
+      next.set(n.id, n);
+      let group = nodeGroups.get(n.id);
+      if (!group) {
+        group = element("g", { class: "bc-node", "data-node-id": n.id, role: "button",
+          tabindex: 0, "aria-pressed": "false" });
+        nodeGroups.set(n.id, group);
+        nodesLayer.append(group);
+      }
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle]);
+      if (signature !== group.dataset.appearance) {
+        renderNode(group, n);
+        group.dataset.appearance = signature;
+      }
+      applyPosition(n);
+    }
+    for (const [id, group] of nodeGroups) {
+      if (!next.has(id)) { group.remove(); nodeGroups.delete(id); }
+    }
+    nodes = next;
+    if (selection !== null && !nodes.has(selection)) select(null);
+    const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.width,n.height]));
+    const signature = JSON.stringify([geometry, edges.map(e =>
+      [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,!!e.active])]);
+    if (signature !== previousSignature) {
+      previousSignature = signature;
+      drawEdges();
+      if (viewMode !== "manual" && geometry !== previousGeometry) fitView();
+      previousGeometry = geometry;
+    }
+    resize();
+  }
+
+  function localPoint(event) {
+    const box = svg.getBoundingClientRect();
+    return [event.clientX - box.left, event.clientY - box.top];
+  }
+  function zoomBy(factor, point = [width/2, height/2]) {
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    const old = view.scale, scale = clamp(old * factor, 0.1, 4);
+    if (old === scale) return;
+    viewMode = "manual";
+    view = { x: view.x + (point[0]-width/2) * (1/old-1/scale),
+      y: view.y + (point[1]-height/2) * (1/old-1/scale), scale };
+    transform();
+    save();
+  }
+  function touchSpan() {
+    const [a, b] = touches.values();
+    return { x: (a[0]+b[0])/2, y: (a[1]+b[1])/2, distance: Math.hypot(b[0]-a[0], b[1]-a[1]) };
+  }
+  function startPinch() {
+    nodeGroups.get(gesture?.id)?.classList.remove("is-dragging");
+    gesture = null;
+    svg.classList.add("is-panning");
+    const span = touchSpan();
+    pinch = { distance: Math.max(1, span.distance), scale: view.scale,
+      x: view.x + (span.x-width/2)/view.scale, y: view.y + (span.y-height/2)/view.scale };
+    viewMode = "manual";
+  }
+  function updatePinch() {
+    const span = touchSpan();
+    const scale = clamp(pinch.scale * span.distance / pinch.distance, 0.1, 4);
+    view = { x: pinch.x - (span.x-width/2)/scale, y: pinch.y - (span.y-height/2)/scale, scale };
+    transform();
+  }
+  function press(e) {
+    if (e.button !== 0 && e.button !== 1) return;
+    const [x,y] = localPoint(e);
+    if (e.pointerType === "touch") {
+      if (gesture && !touches.has(gesture.pointer)) return;
+      touches.set(e.pointerId, [x,y]);
+    } else if (gesture || pinch || e.isPrimary === false) return;
+    // A pointer can disappear before the browser has delivered its cancellation.
+    try { svg.setPointerCapture(e.pointerId); } catch { /* The cancel event will clear the gesture. */ }
+    if (touches.size >= 2) {
+      if (touches.size === 2) startPinch();
+      e.preventDefault();
+      return;
+    }
+    const id = e.button === 0 ? e.target.closest?.(".bc-node")?.dataset.nodeId : null;
+    const n = nodes.get(id);
+    gesture = { pointer: e.pointerId, id: n?.id, x, y, startX: n?.x ?? view.x,
+      startY: n?.y ?? view.y, dragged: false, button: e.button };
+    if (n) nodeGroups.get(id).focus({ preventScroll: true });
+    e.preventDefault();
+  }
+  function track(e) {
+    if (touches.has(e.pointerId)) {
+      touches.set(e.pointerId, localPoint(e));
+      if (pinch) {
+        updatePinch();
+        e.preventDefault();
+        return;
+      }
+    }
+    if (!gesture || e.pointerId !== gesture.pointer) return;
+    const g = gesture, [x,y] = localPoint(e);
+    const dx = x-g.x, dy = y-g.y;
+    if (!g.dragged && Math.hypot(dx,dy) < 4) return;
+    if (!g.dragged) {
+      g.dragged = true;
+      viewMode = "manual";
+      if (g.id != null) nodeGroups.get(g.id)?.classList.add("is-dragging");
+      else svg.classList.add("is-panning");
+    }
+    if (g.id != null) {
+      const n = nodes.get(g.id);
+      if (n) move(n, g.startX + dx/view.scale, g.startY + dy/view.scale);
+    } else {
+      view = { ...view, x: g.startX - dx/view.scale, y: g.startY - dy/view.scale };
+      transform();
+    }
+    e.preventDefault();
+  }
+  function finish(e) {
+    if (e.type === "lostpointercapture" && e.target !== svg) return;
+    if (pinch && touches.has(e.pointerId)) {
+      if (e.type === "pointerup") track(e);
+      touches.delete(e.pointerId);
+      if (svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId);
+      if (touches.size >= 2) startPinch();
+      else {
+        pinch = null;
+        // The finger still on the glass may continue panning, never select or move a node.
+        const [pointer, [x,y]] = touches.entries().next().value;
+        gesture = { pointer, x, y, startX: view.x, startY: view.y, dragged: true, button: 0 };
+        save();
+      }
+      return;
+    }
+    if (!gesture || e.pointerId !== gesture.pointer) return;
+    if (e.type === "pointerup") track(e);
+    touches.delete(e.pointerId);
+    const g = gesture;
+    gesture = null;
+    if (svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId);
+    nodeGroups.get(g.id)?.classList.remove("is-dragging");
+    svg.classList.remove("is-panning");
+    if (g.dragged) {
+      if (routeFrame) drawEdges();
+      save();
+    } else if (e.type === "pointerup" && g.button === 0) select(nodes.has(g.id) ? g.id : null);
+  }
+  function wheel(e) {
+    if (!e.deltaY || gesture || pinch) return;
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
+    zoomBy(Math.exp(clamp(-e.deltaY * unit * 0.0015, -1.3, 1.3)), localPoint(e));
+  }
+  function key(e) {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "Escape") {
+      if (selection !== null) { e.preventDefault(); select(null); }
+      return;
+    }
+    const n = nodes.get(e.target.closest?.(".bc-node")?.dataset.nodeId);
+    if (!n) return;
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(n.id); return; }
+    const dir = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[e.key];
+    if (!dir) return;
+    e.preventDefault();
+    viewMode = "manual";
+    const step = e.shiftKey ? 40 : 8;
+    move(n, n.x + dir[0]*step, n.y + dir[1]*step);
+    save();
+  }
+  const events = new AbortController();
+  const listener = { signal: events.signal };
+  svg.addEventListener("pointerdown", press, listener);
+  svg.addEventListener("pointermove", track, listener);
+  svg.addEventListener("pointerup", finish, listener);
+  svg.addEventListener("pointercancel", finish, listener);
+  svg.addEventListener("lostpointercapture", finish, listener);
+  svg.addEventListener("keydown", key, listener);
+  svg.addEventListener("wheel", wheel, { ...listener, passive: false });
+  // Keyboard and assistive technology can activate an SVG button with a synthetic click.
+  svg.addEventListener("click", e => {
+    const id = e.target.closest?.(".bc-node")?.dataset.nodeId;
+    if (e.detail === 0 && nodes.has(id)) select(id);
+  }, listener);
+  const observer = new ResizeObserver(resize);
+  observer.observe(svg);
+  function reset() {
+    positions.clear();
+    for (const n of nodes.values()) {
+      n.x = n.data.x;
+      n.y = n.data.y;
+      applyPosition(n);
+    }
+    drawEdges();
+    viewMode = "initial";
+    fitView();
+    save();
+  }
+  function destroy() {
+    events.abort();
+    observer.disconnect();
+    if (routeFrame) cancelAnimationFrame(routeFrame);
+    svg.replaceChildren();
+  }
+  resize();
+  return { update, fit, zoomBy, reset, resize, clearSelection: () => select(null, false), destroy };
+}

@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/session-requests.css">
     <link rel="stylesheet" href="/session-requests-graph.css">
+    <link rel="stylesheet" href="/business.css">
     <script src="/session-activity.js" defer></script>
     <script src="/session-requests-graph.js" defer></script>
     <script src="/session-requests.js" defer></script>
@@ -62,6 +63,9 @@
         </a>
         <a class="workspace-link" id="navActivity" href="#activity" aria-label="会话活动">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        </a>
+        <a class="workspace-link" id="navBusiness" href="#business" aria-label="业务组件">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="5" rx="1"/><path d="M12 8v4M5.5 16v-4h13v4"/><rect x="2.5" y="16" width="6" height="5" rx="1"/><rect x="15.5" y="16" width="6" height="5" rx="1"/></svg>
         </a>
         <a class="workspace-link" id="navSessionRequests" href="#session-requests" aria-label="会话交办">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="7" r="2.2"/><circle cx="19" cy="17" r="2.2"/><path d="M8 7h12l-3-3m3 3-3 3M16 17H4l3-3m-3 3 3 3"/></svg>
@@ -126,6 +130,7 @@
                 <span class="chat-activity-summary" id="phoneActivitySummary">正在读取活动…</span>
                 <svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
               </button>
+              <a class="phone-business-link" id="phoneNavBusiness" href="#business">业务组件</a>
               <div class="phone-activity-content" id="phoneActivityContent" role="region" aria-label="活动记录" inert>
                 <div class="phone-activity-view" id="phoneActivityView">
                   <div class="phone-activity-sessions" role="group" aria-label="切换活动会话">
@@ -209,6 +214,37 @@
           <p id="activityConnection" class="activity-message" role="status" hidden></p>
           <p id="activityListNotice" class="activity-message" role="status" hidden></p>
           <div id="activitySessions" class="activity-sessions"></div>
+        </div>
+      </main>
+      <main class="business-page" id="businessPage" aria-labelledby="businessTitle" hidden>
+        <header class="business-header">
+          <a class="business-back" id="businessBack" href="#chat" aria-label="返回主会话">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14.5 5-7 7 7 7"/></svg>
+          </a>
+          <h1 id="businessTitle">业务组件</h1>
+          <span id="businessSummary" class="business-summary"></span>
+          <button type="button" class="quiet business-reset" id="businessReset">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v5h5M4.5 9a8 8 0 1 1-.2 6"/></svg>
+            还原布局
+          </button>
+        </header>
+        <div class="business-stage">
+          <p class="business-notice" id="businessNotice" role="status" hidden></p>
+          <svg class="business-canvas" id="businessCanvas" role="group" tabindex="0" aria-label="业务组件关系画布" aria-describedby="businessHelp"></svg>
+          <p class="business-help" id="businessHelp">拖动组件调整布局，拖动空白处平移</p>
+          <div class="business-tools" role="group" aria-label="画布视图">
+            <button type="button" id="businessZoomOut" aria-label="缩小画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+            <span id="businessZoomValue" aria-label="缩放比例">100%</span>
+            <button type="button" id="businessZoomIn" aria-label="放大画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+            <button type="button" id="businessFit" aria-label="适应画布"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></svg></button>
+          </div>
+          <aside class="business-detail" id="businessDetail" aria-labelledby="businessDetailTitle" hidden>
+            <header><h2 id="businessDetailTitle"></h2>
+              <button type="button" class="quiet toolbar-icon" id="businessDetailClose" aria-label="关闭组件详情"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+            </header>
+            <p id="businessDetailText"></p>
+            <ul id="businessRelations" aria-label="业务关系"></ul>
+          </aside>
         </div>
       </main>
       <main class="requests-page" id="sessionRequestsPage" aria-labelledby="requestTitle" hidden>

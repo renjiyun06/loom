@@ -882,10 +882,148 @@ async function verifyActivityCards(errors) {
   await page.close();
 }
 
+async function verifyBusinessPage(page, origin) {
+  const nodes = '#businessCanvas .bc-node[data-node-id]';
+  const zoom = () => page.$eval('#businessZoomValue', element => Number.parseFloat(element.textContent));
+  const positions = () => page.$$eval(nodes, elements => elements.map(element => {
+    const {x, y, width, height} = element.getBoundingClientRect();
+    return {id: element.dataset.nodeId, x, y, width, height};
+  }));
+  const phoneLayout = () => page.$$eval(nodes, elements => {
+    const canvas = document.querySelector('#businessCanvas').getBoundingClientRect();
+    const contains = rect => rect.left >= canvas.left - 1 && rect.top >= canvas.top - 1 &&
+      rect.right <= canvas.right + 1 && rect.bottom <= canvas.bottom + 1;
+    return elements.map(element => {
+      const title = element.querySelector('.bc-title');
+      return {id: element.dataset.nodeId, inside: contains(element.getBoundingClientRect()),
+        titleSize: Number.parseFloat(getComputedStyle(title).fontSize) * title.getScreenCTM().a};
+    });
+  });
+  function relativePosition(data, id, referenceId) {
+    const node = data.find(item => item.id === id);
+    const reference = data.find(item => item.id === referenceId);
+    assert.ok(node && reference && reference.width > 0, 'Both canvas nodes must have a measurable position');
+    return {x: (node.x - reference.x) / reference.width, y: (node.y - reference.y) / reference.width};
+  }
+  function assertSamePosition(actual, expected, message) {
+    assert.ok(Math.hypot(actual.x - expected.x, actual.y - expected.y) < .02,
+      `${message}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  }
+  const waitForCanvas = async () => {
+    await page.waitForSelector('#businessPage', {visible: true});
+    await page.waitForFunction((selector, ids) => {
+      const rendered = new Set([...document.querySelectorAll(selector)].map(node => node.dataset.nodeId));
+      return ids.every(id => rendered.has(id));
+    }, {}, nodes, ['delegation', 'project', 'snapshot', 'session:main', 'session:cedar', 'session:other']);
+  };
+
+  await page.setViewport({width: 1280, height: 760});
+  await page.goto(origin + '#chat');
+  await page.waitForSelector('#navBusiness', {visible: true});
+  await page.click('#navBusiness');
+  await waitForCanvas();
+  assert.equal(new URL(page.url()).hash, '#business');
+  assert.equal(await page.$eval('#navBusiness', link => link.getAttribute('aria-current')), 'page');
+  await page.waitForSelector('#chat', {hidden: true});
+
+  await page.click('#businessFit');
+  const before = await positions();
+  assert.equal(new Set(before.map(node => node.id)).size, before.length, 'Each canvas node needs a unique ID');
+  const target = await page.$$eval(nodes, elements => {
+    const canvas = document.querySelector('#businessCanvas').getBoundingClientRect();
+    for (const element of elements) {
+      const bounds = element.getBoundingClientRect();
+      const x = bounds.left + Math.min(24, bounds.width / 2);
+      const y = bounds.top + Math.min(20, bounds.height / 2);
+      if (x > canvas.left && x + 64 < canvas.right && y > canvas.top && y + 48 < canvas.bottom &&
+          document.elementFromPoint(x, y)?.closest('.bc-node[data-node-id]') === element) {
+        return {id: element.dataset.nodeId, x, y};
+      }
+    }
+    return null;
+  });
+  assert.ok(target, 'A canvas node must be visible and reachable for dragging');
+  const referenceId = before.find(node => node.id !== target.id).id;
+  const original = relativePosition(before, target.id, referenceId);
+  await page.mouse.move(target.x, target.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x + 64, target.y + 48, {steps: 8});
+  await page.mouse.up();
+  const dragged = relativePosition(await positions(), target.id, referenceId);
+  assert.ok(dragged.x > original.x + .1 && dragged.y > original.y + .1,
+    'Dragging must move the selected node relative to the other nodes');
+
+  await page.reload();
+  await waitForCanvas();
+  assert.equal(new URL(page.url()).hash, '#business');
+  assertSamePosition(relativePosition(await positions(), target.id, referenceId), dragged,
+    'Reloading must keep the manually positioned node');
+
+  await page.click('#businessFit');
+  const fittedZoom = await zoom();
+  assert.ok(Number.isFinite(fittedZoom) && fittedZoom > 0, 'The fitted zoom should be displayed');
+  await page.click('#businessZoomIn');
+  assert.ok(await zoom() > fittedZoom, 'Zoom in must increase the displayed zoom');
+  await page.click('#businessFit');
+  assert.equal(await zoom(), fittedZoom, 'Fit restores the zoom for the current node layout');
+  await page.click('#businessReset');
+  assertSamePosition(relativePosition(await positions(), target.id, referenceId), original,
+    'Reset must restore the default node layout');
+  await page.reload();
+  await waitForCanvas();
+  assertSamePosition(relativePosition(await positions(), target.id, referenceId), original,
+    'Reset must also clear the saved drag position');
+
+  await page.setViewport({width: 390, height: 844, hasTouch: true, isMobile: true});
+  await page.goto(origin + '#chat');
+  await page.waitForSelector('#phoneNavBusiness', {visible: true});
+  await page.tap('#phoneNavBusiness');
+  await waitForCanvas();
+  assert.equal(new URL(page.url()).hash, '#business');
+  const initialPhoneZoom = await zoom();
+  assert.ok(initialPhoneZoom >= 85 && initialPhoneZoom <= 95,
+    `The phone should start with readable zoom, got ${initialPhoneZoom}%`);
+  const initialPhoneNodes = await phoneLayout();
+  for (const id of ['channel', 'session:main']) {
+    const node = initialPhoneNodes.find(item => item.id === id);
+    assert.ok(node?.inside && node.titleSize >= 13, `The phone should open with a readable ${id} node`);
+  }
+  assert.ok(initialPhoneNodes.some(node => !node.inside), 'The initial phone view should focus on the starting nodes');
+  await page.tap('#businessFit');
+  const fittedPhoneZoom = await zoom();
+  assert.ok(fittedPhoneZoom < initialPhoneZoom, 'Fit should zoom out from the initial phone view');
+  const fittedPhoneNodes = await phoneLayout();
+  assert.deepEqual(fittedPhoneNodes.filter(node => !node.inside).map(node => node.id), [],
+    'Fit should bring every node inside the phone canvas');
+
+  const {x, y} = await page.$eval('#businessCanvas', canvas => {
+    const bounds = canvas.getBoundingClientRect();
+    return {x: Math.round(bounds.left + bounds.width / 2), y: Math.round(bounds.top + bounds.height / 3)};
+  });
+  const cdp = await page.createCDPSession();
+  const touchPoints = spread => [{x: x - spread, y, id: 1}, {x: x + spread, y, id: 2}];
+  try {
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: touchPoints(28)});
+    for (const spread of [40, 54, 68]) {
+      await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: touchPoints(spread)});
+    }
+    await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+  } finally {
+    await cdp.detach();
+  }
+  assert.ok(await zoom() > fittedPhoneZoom * 1.5, 'Spreading two fingers should zoom in on the phone canvas');
+  await page.waitForSelector('#businessBack', {visible: true});
+  await page.tap('#businessBack');
+  await page.waitForSelector('#chat', {visible: true});
+  await page.waitForSelector('#businessPage', {hidden: true});
+  assert.equal(new URL(page.url()).hash, '#chat');
+}
+
 async function run() {
   const errors = [];
   const requestsOnly = process.argv.includes('--session-requests-only');
-  if (!requestsOnly) await verifyActivityCards(errors);
+  const businessOnly = process.argv.includes('--business-only');
+  if (!requestsOnly && !businessOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -934,6 +1072,10 @@ async function run() {
     };
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
+    ['/business.css', ['business.css', 'text/css']],
+    ['/business-page.js', ['business-page.js', 'application/javascript']],
+    ['/business-components.js', ['business-components.js', 'application/javascript']],
+    ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
     ['/session-requests.css', ['session-requests.css', 'text/css']],
     ['/session-requests-graph.css', ['session-requests-graph.css', 'text/css']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
@@ -1110,6 +1252,13 @@ async function run() {
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
   const origin = 'https://loom.fixture.test/';
+  if (businessOnly) {
+    firstState.resolve();
+    await verifyBusinessPage(shell, origin);
+    assert.deepEqual(errors, []);
+    console.log('Business canvas navigation, saved layouts, readable phone view, full graph fit and pinch zoom passed.');
+    return;
+  }
   if (requestsOnly) {
     firstState.resolve();
     await shell.goto(origin);
@@ -1272,6 +1421,7 @@ async function run() {
   await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
   assert.ok(await shell.$('::-p-aria(主会话[role="link"])'));
   assert.ok(await shell.$('::-p-aria(会话活动[role="link"])'));
+  assert.ok(await shell.$('::-p-aria(业务组件[role="link"])'));
   assert.ok(await shell.$('::-p-aria(会话交办[role="link"])'));
   const rail = await shell.$eval('.workspace-nav', nav => ({width: nav.getBoundingClientRect().width, text: nav.innerText.trim(),
     logo: nav.querySelector('img')?.naturalWidth,
@@ -1279,7 +1429,7 @@ async function run() {
   assert.ok(rail.width > 0 && rail.width <= 64, JSON.stringify(rail));
   assert.equal(rail.text, '');
   assert.ok(rail.logo > 0);
-  assert.ok(rail.icons.length === 4 && rail.icons.every(width => width > 0));
+  assert.ok(rail.icons.length === 5 && rail.icons.every(width => width > 0));
   const logoFilters = await shell.$$eval('.app-logo', logos => logos.flatMap(logo => {
     const filters = [];
     for (let node = logo; node; node = node.parentElement) filters.push(getComputedStyle(node).filter);
@@ -2586,8 +2736,10 @@ async function run() {
   assert.equal(await shell.$eval('#phoneActivityDrawer', drawer => drawer.checkVisibility()), false);
   assert.deepEqual(signedOutRequestReads, [], 'Signed-out desktop and phone clients must not poll delegation data');
   assert.ok(queueReads >= 6);
+  signedIn = true;
+  await verifyBusinessPage(shell, origin);
   assert.deepEqual(errors, []);
-  console.log('Session activity, chat activity rail, main call queue, composer controls, chat reading position and phone layouts passed.');
+  console.log('Session activity, chat activity rail, main call queue, composer controls, chat reading position, business canvas and phone layouts passed.');
 }
 try {
   await run();

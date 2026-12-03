@@ -431,5 +431,5 @@
     });
     return {show() { if (!visible) { visible = true; feed.start(); } }, hide, reset};
   }
-  window.LoomSessionRequests = {create, createPhoneRequests, renderDetail};
+  window.LoomSessionRequests = {create, createPhoneRequests, renderDetail, watchTopology};
 })();

@@ -1,7 +1,6 @@
 import {businessComponents, stateNames} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
-import {createZhihuReader} from "./zhihu-reader.js";
 
 function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500, failureMessage}) {
   let running = false, pending, timer;
@@ -48,7 +47,7 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, onConversationToggle}) {
+export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, onConversationToggle, onReaderHost}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
@@ -65,7 +64,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     }
   }
 
-  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onConversationToggle,
+  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onConversationToggle, onReaderHost,
     onToggle(id, open) { desktopCanvas.toggleDetails(id, open); },
     onQueueChange() { if (canvas === phoneCanvas) schedulePaint(); },
   });
@@ -94,7 +93,6 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       }
     }
     canvas.update(graph);
-    details.setReaderAvailable(Boolean(sources?.inventory?.zhihu));
     if (readerRequested && details.openReader()) readerRequested = false;
   }
   function schedulePaint() {
@@ -228,37 +226,16 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   return {show, hide, reset, openReader, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
-function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle, onQueueChange}) {
+function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle, onQueueChange, onReaderHost}) {
   const activities = new Map();
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
-  const reader = createZhihuReader(api, onUnauthorized);
-  const phoneReader = document.getElementById("phoneZhihu");
-  const phoneReaderBody = phoneReader.querySelector(".bc-zhihu-body");
-  let readerView, phoneVisible = false;
+  let readerView;
 
   function syncReader() {
-    const host = visible && readerView && !readerView.body.hidden ? readerView.body :
-      phoneVisible && phoneReader.open && !phoneReader.hidden ? phoneReaderBody : null;
-    if (!host) { reader.hide(); return; }
-    if (reader.element.parentElement !== host) host.append(reader.element);
-    reader.show();
+    onReaderHost(visible && readerView && !readerView.body.hidden ? readerView.body : null);
   }
-  function rememberReader(open) {
-    const surface = phoneVisible && phoneReader.closest("#chat") ? "drawer" : "business";
-    history.replaceState({...history.state, zhihuOpen: open ? surface : null}, "");
-  }
-  phoneReader.addEventListener("toggle", () => {
-    if (phoneVisible) rememberReader(phoneReader.open);
-    syncReader();
-  });
-  phoneReader.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || event.defaultPrevented || !phoneReader.open) return;
-    event.preventDefault();
-    phoneReader.open = false;
-    phoneReader.querySelector("summary").focus({preventScroll: true});
-  });
   function createReaderView() {
     const body = element("section", "bc-detail-body bc-zhihu-body");
     body.id = "businessZhihu";
@@ -271,23 +248,13 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       body.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
       toggle.setAttribute("aria-label", open ? "收起知乎推荐" : "展开知乎推荐");
-      rememberReader(open);
+      history.replaceState({...history.state, zhihuOpen: open ? "business" : null}, "");
       onToggle("zhihu", open);
       syncReader();
     });
     return {toggle, body, dispose() { readerView = undefined; syncReader(); }};
   }
-  function setReaderAvailable(available) {
-    phoneReader.hidden = !available;
-    if (!available) phoneReader.open = false;
-    syncReader();
-  }
   function openReader() {
-    if (phoneVisible && !phoneReader.hidden) {
-      phoneReader.open = true;
-      syncReader();
-      return true;
-    }
     if (visible && readerView) {
       if (readerView.body.hidden) readerView.toggle.click();
       return true;
@@ -665,7 +632,6 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
   function show(phone) {
     visible = !phone;
-    phoneVisible = phone;
     syncReader();
     jokeView?.syncFeed();
     queueFeed.show();
@@ -673,7 +639,6 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
   function hide() {
     visible = false;
-    phoneVisible = false;
     syncReader();
     jokeView?.syncFeed();
     queueFeed.hide();
@@ -681,15 +646,11 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
   function reset() {
     hide();
-    reader.hide(true);
-    reader.element.remove();
-    phoneReader.open = false;
-    phoneReader.hidden = true;
     queueView = undefined;
     reconcile([]);
     queueData = undefined;
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, setReaderAvailable, openReader};
+  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader};
 }

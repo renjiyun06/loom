@@ -7,7 +7,7 @@ export function createZhihuReader(api, expired) {
   const shown = new Set();
   const positionKey = "loom.zhihu.readingPosition";
   let savedPosition;
-  if (performance.getEntriesByType("navigation")[0]?.type === "reload" && history.state?.zhihuOpen) {
+  if (performance.getEntriesByType("navigation")[0]?.type === "reload" && (location.hash === "#zhihu" || history.state?.zhihuOpen)) {
     try { savedPosition = JSON.parse(sessionStorage.getItem(positionKey)); } catch {}
   }
 
@@ -80,7 +80,7 @@ export function createZhihuReader(api, expired) {
     return port?.clientHeight > 0 && port.scrollHeight - port.scrollTop - port.clientHeight < 80;
   }
   function rememberPosition() {
-    if (!port || !streamKey || savedPosition) return;
+    if (!port?.clientHeight || !streamKey || savedPosition) return;
     try { sessionStorage.setItem(positionKey, JSON.stringify({key:streamKey, top:port.scrollTop})); } catch {}
   }
   function loadMore() {
@@ -175,12 +175,13 @@ export function createZhihuReader(api, expired) {
     const topic = event.target.closest("button[data-topic]")?.dataset.topic;
     if (topic && topic !== state?.topic) command("select", {topic});
   });
+  window.addEventListener("pagehide", rememberPosition);
   run.addEventListener("click", () => command("run", {topic:state.topic, enabled:!state.running}));
   more.addEventListener("click", () => { if (hasMore) read(true); });
   return {
     element:root,
-    show() {
-      const host = root.closest(".bc-detail-body, #phoneZhihu");
+    show(host) {
+      if (root.parentElement !== host) host.replaceChildren(root);
       if (host === port) return;
       port?.removeEventListener("scroll", loadMore);
       port = host;
@@ -188,6 +189,7 @@ export function createZhihuReader(api, expired) {
       read();
     },
     hide(reset) {
+      rememberPosition();
       port?.removeEventListener("scroll", loadMore);
       port = null;
       cancelRead();

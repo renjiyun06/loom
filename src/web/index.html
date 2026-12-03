@@ -70,7 +70,9 @@
       </nav>
       <main class="chat" id="chat" aria-label="主会话">
         <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
-          <img class="app-logo" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
+          <button class="phone-nav-toggle" type="button" aria-label="打开页面导航" aria-haspopup="dialog" aria-controls="phoneNav">
+            <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
+          </button>
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动与调用队列" hidden>
           <button class="chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
@@ -145,10 +147,6 @@
                 </div>
                 <div class="phone-business-panel" id="phoneBusinessPanel" hidden>
                   <div class="business-stage phone-business-stage" id="phoneBusinessStage">
-                    <details class="bc-phone-reader" id="phoneZhihu" hidden>
-                      <summary>知乎推荐</summary>
-                      <div class="bc-zhihu-body"></div>
-                    </details>
                     <div class="business-stage">
                       <p class="business-notice" id="phoneBusinessNotice" role="status" hidden></p>
                       <svg class="business-canvas" id="phoneBusinessCanvas" role="group" aria-label="业务组件关系图"></svg>
@@ -223,6 +221,25 @@
           </section>
         </div>
       </template>
+      <main class="phone-reader-page" id="phoneReaderPage" aria-labelledby="phoneReaderTitle" hidden>
+        <header class="phone-reader-header">
+          <button class="phone-nav-toggle" type="button" aria-label="打开页面导航" aria-haspopup="dialog" aria-controls="phoneNav">
+            <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
+          </button>
+          <h1 id="phoneReaderTitle">知乎推荐</h1>
+        </header>
+        <div class="phone-reader-feed" id="phoneReaderFeed" tabindex="0" role="region" aria-label="推荐阅读流"></div>
+      </main>
+      <dialog id="phoneNav" class="phone-nav" aria-labelledby="phoneNavTitle">
+        <header>
+          <h2 id="phoneNavTitle">页面</h2>
+          <button type="button" aria-label="关闭页面导航"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        </header>
+        <nav aria-label="手机页面">
+          <a href="#chat">主会话</a>
+          <a href="#zhihu">知乎推荐</a>
+        </nav>
+      </dialog>
       <main class="activity-page" id="activityPage" aria-label="会话活动" hidden>
         <div class="activity-workspace" tabindex="-1" aria-label="会话卡片">
           <p id="activityConnection" class="activity-message" role="status" hidden></p>

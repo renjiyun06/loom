@@ -284,12 +284,20 @@
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .desktop-business-stage { display: none; }
   .phone-business-stage { display: flex; flex-direction: column; }
-  .bc-phone-reader {
-    max-height: 72%; overflow: auto; overscroll-behavior: contain;
-    border-bottom: 1px solid var(--line); background: var(--surface); font-size: .875rem;
+  .phone-reader-feed .zh-reader {
+    max-width: 40rem; margin: 0 auto; font-size: .9375rem; line-height: 1.6; overflow-wrap: anywhere;
+    padding: 0 max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
   }
-  .bc-phone-reader > summary { position: sticky; top: 0; padding: .5em .65em; background: var(--surface); cursor: pointer; }
-  .bc-phone-reader .bc-zhihu-body { font: inherit; overflow: visible; }
+  .phone-reader-feed .zh-topics {
+    position: sticky; top: 0; z-index: 1; flex-wrap: nowrap; overflow-x: auto;
+    margin: 0; padding-block: .6rem; background: var(--surface);
+  }
+  .phone-reader-feed .zh-topics button { flex: none; min-height: 2.5rem; padding-inline: .85rem; border-radius: 2rem; }
+  .phone-reader-feed .zh-controls { margin: 0 0 .75rem; }
+  .phone-reader-feed .zh-controls button { min-height: 2.5rem; }
+  .phone-reader-feed .zh-story { padding-block: 1rem; }
+  .phone-reader-feed .zh-story h3 { font-size: 1.125rem; line-height: 1.45; }
+  .phone-reader-feed .zh-matches { padding-inline-start: 1.25em; font-size: .875rem; }
 }
 @media (forced-colors: active) {
   .bc-node { --node-line: ButtonText; --node-surface: Canvas; --state-ink: CanvasText; }

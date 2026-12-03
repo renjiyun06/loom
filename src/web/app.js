@@ -119,13 +119,32 @@ const activityClient = {
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
 let businessPage, businessLoad, openLinkedReader = false;
 let restoreZhihu = performance.getEntriesByType("navigation")[0]?.type === "reload" && history.state?.zhihuOpen;
+let zhihuReader, readerLoad, canvasReaderHost;
+function readerHost() {
+  if (!authenticated || document.hidden) return null;
+  if (workspacePage === "zhihu") return $("phoneReaderFeed");
+  return interactiveBusinessPage() ? canvasReaderHost : null;
+}
+function syncZhihuReader() {
+  const host = readerHost();
+  if (!host) { zhihuReader?.hide(); return; }
+  if (zhihuReader) { zhihuReader.show(host); return; }
+  if (readerLoad) return;
+  readerLoad = import("./zhihu-reader.js").then(({createZhihuReader}) => {
+    zhihuReader = createZhihuReader(api, activityClient.onUnauthorized);
+    syncZhihuReader();
+  }).catch(() => {
+    const current = readerHost();
+    if (current) current.textContent = "知乎推荐未能加载，请刷新重试。";
+  }).finally(() => { readerLoad = undefined; });
+}
 const phoneBusinessStage = $("phoneBusinessStage");
 function interactiveBusinessPage() {
   return workspacePage === "business" && !phoneNavigation.matches;
 }
 function shouldPauseRecording(source) {
   return workspacePage !== "chat" && !interactiveBusinessPage() &&
-    (workspacePage === "business" || source === "business");
+    (workspacePage === "business" || workspacePage === "zhihu" || source === "business");
 }
 function syncCanvasSurface() {
   const inDrawer = workspacePage === "chat" && phoneNavigation.matches && drawerBusinessOpen;
@@ -150,7 +169,10 @@ function syncBusinessPage(visible) {
   }
   if (businessLoad) return;
   businessLoad = import("./business-page.js").then(({createBusinessPage}) => {
-    businessPage = createBusinessPage({...activityClient, onConversationToggle(host) {
+    businessPage = createBusinessPage({...activityClient, onReaderHost(host) {
+      canvasReaderHost = host;
+      syncZhihuReader();
+    }, onConversationToggle(host) {
       conversationHost = host;
       syncWorkspacePage();
     }, onVoiceInput: () => {
@@ -180,9 +202,6 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
     onBusinessToggle(open) {
       if (drawerBusinessOpen === open) return;
       drawerBusinessOpen = open;
-      if (!open && !document.hidden && history.state?.zhihuOpen === "drawer") {
-        history.replaceState({...history.state, zhihuOpen: null}, "");
-      }
       syncCanvasSurface();
     },
   },
@@ -276,6 +295,58 @@ function rememberChatPosition() {
   return {anchor, offset: anchor && messageOffset(anchor), scrollTop: messageScroll.scrollTop};
 }
 
+const phoneNav = $("phoneNav");
+if (phoneNav) bindPhoneNavigation();
+
+function syncPhoneNavigation(page, changed) {
+  if (!phoneNav) return;
+  if (phoneNav.open && (changed || !authenticated || !phoneNavigation.matches)) phoneNav.close();
+  for (const link of phoneNav.querySelectorAll("a")) {
+    if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (changed && authenticated && phoneNavigation.matches && !document.hidden) {
+    const header = page === "zhihu" ? $("phoneReaderPage") : page === "chat" ? phoneChatHeader : null;
+    header?.querySelector(".phone-nav-toggle")?.focus({preventScroll:true});
+  }
+}
+
+function bindPhoneNavigation() {
+  function open() {
+    if (!authenticated || !phoneNavigation.matches || document.querySelector("dialog[open]")) return;
+    phoneNav.showModal();
+    phoneNav.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+  }
+  for (const button of document.querySelectorAll(".phone-nav-toggle")) button.addEventListener("click", open);
+  phoneNav.addEventListener("click", event => {
+    if (event.target.closest("a, button") ||
+        (event.target === phoneNav && event.clientX >= phoneNav.getBoundingClientRect().right)) phoneNav.close();
+  });
+
+  // Reserve only a rightward stroke from the left edge. Vertical scrolling and
+  // horizontal gestures inside content or the activity drawer keep their own handlers.
+  let start;
+  const shell = $("shell");
+  shell.addEventListener("touchstart", event => {
+    start = null;
+    const touch = event.touches[0];
+    if (!phoneNavigation.matches || event.touches.length !== 1 || touch.clientX > 40 ||
+        !["chat", "zhihu"].includes(workspacePage) || document.querySelector("dialog[open]") ||
+        event.target.closest("input, select, textarea, pre, .message-table, #zhTopics, #phoneActivityDrawer")) return;
+    start = {x:touch.clientX, y:touch.clientY};
+  }, {passive:true});
+  shell.addEventListener("touchmove", event => {
+    if (!start || event.touches.length !== 1) { start = null; return; }
+    const dx = event.touches[0].clientX - start.x;
+    const dy = Math.abs(event.touches[0].clientY - start.y);
+    if (dx < -8 || (dy > 8 && dy >= dx)) { start = null; return; }
+    if (dx < 12 || dx < dy * 1.5) return;
+    if (event.cancelable) event.preventDefault();
+    if (dx >= 48) { start = null; open(); }
+  }, {passive:false});
+  for (const type of ["touchend", "touchcancel"]) shell.addEventListener(type, () => { start = null; }, {passive:true});
+}
+
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
@@ -292,7 +363,12 @@ function syncWorkspacePage() {
       focused?.focus({preventScroll: true});
     }
   }
-  if (location.hash === "#zhihu" || location.hash === "#session-requests") {
+  if (authenticated && phoneNavigation.matches &&
+      ((restoreZhihu === "drawer" && (!location.hash || location.hash === "#chat")) ||
+       (history.state?.zhihuOpen === "business" && location.hash === "#business"))) {
+    history.replaceState({...history.state, zhihuOpen: null}, "", "#zhihu");
+  }
+  if ((!phoneNavigation.matches && location.hash === "#zhihu") || location.hash === "#session-requests") {
     openLinkedReader = location.hash === "#zhihu";
     history.replaceState(history.state, "", location.pathname + location.search + "#business");
   } else if (phoneNavigation.matches && location.hash === "#activity") {
@@ -300,10 +376,12 @@ function syncWorkspacePage() {
   }
   const activity = authenticated && !phoneNavigation.matches && location.hash === "#activity";
   const business = authenticated && location.hash === "#business" && Boolean($("businessPage"));
-  if (location.hash !== "#business" && !(phoneNavigation.matches && drawerBusinessOpen)) openLinkedReader = false;
-  const page = business ? "business" : activity ? "activity" : "chat";
+  const phoneReader = authenticated && phoneNavigation.matches && location.hash === "#zhihu";
+  if (location.hash !== "#business") openLinkedReader = false;
+  const page = phoneReader ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
   const changed = workspacePage !== page;
+  if (changed) zhihuReader?.hide();
   const nextReader = !authenticated ? null : chat ? "chat" : business && !phoneNavigation.matches && conversationHost ? "business" : null;
   const readerChanged = nextReader !== readingSurface;
   if (readerChanged && readingSurface) {
@@ -324,6 +402,8 @@ function syncWorkspacePage() {
   workspacePage = page;
   readingSurface = nextReader;
   chatPane.hidden = readingSurface !== "chat";
+  if ($("phoneReaderPage")) $("phoneReaderPage").hidden = !phoneReader;
+  syncPhoneNavigation(page, changed);
   $("activityPage").hidden = !activity;
   if ($("businessPage")) $("businessPage").hidden = !business;
   if (changed) {
@@ -337,23 +417,15 @@ function syncWorkspacePage() {
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
   if (authenticated && restoreZhihu) {
-    const restoreDrawer = restoreZhihu === "drawer" && showPhoneActivity;
     restoreZhihu = null;
     if (business) openLinkedReader = true;
-    if (restoreDrawer) requestAnimationFrame(() => {
-      if (!authenticated || workspacePage !== "chat" || !phoneNavigation.matches) return;
-      if ($("phoneActivityToggle").getAttribute("aria-expanded") !== "true") $("phoneActivityToggle").click();
-      openLinkedReader = true;
-      $("phoneBusinessTab").click();
-      syncCanvasSurface();
-    });
   }
   for (const link of [$("navChat"), $("navActivity"), $("navBusiness")]) {
     if (!link) continue;
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = business ? "业务组件 · Loom" : activity ? "会话活动 · Loom" : "Loom 主会话";
+  document.title = phoneReader ? "知乎推荐 · Loom" : business ? "业务组件 · Loom" : activity ? "会话活动 · Loom" : "Loom 主会话";
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";
@@ -363,6 +435,7 @@ function syncWorkspacePage() {
   if ((showRail || showPhoneActivity) && !document.hidden) chatActivity?.show();
   else chatActivity?.hide({keepDrawer: showPhoneActivity});
   syncCanvasSurface();
+  syncZhihuReader();
   if (showRail && !document.hidden) callQueue?.show();
   else callQueue?.hide();
   if (readerChanged && readingSurface) {
@@ -770,6 +843,8 @@ function leaveChat(message = "") {
   readingPositions.clear();
   sessionActivity?.reset();
   businessPage?.reset();
+  zhihuReader?.hide(true);
+  zhihuReader?.element.remove();
   chatActivity?.reset();
   callQueue?.reset();
   busy = false;

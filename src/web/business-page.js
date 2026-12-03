@@ -2,7 +2,7 @@ import {businessComponents, stateNames} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 
-export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput}) {
+export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, onConversationToggle}) {
   const byId = id => document.getElementById(id);
   const svg = byId("businessCanvas");
   const notice = byId("businessNotice");
@@ -18,8 +18,8 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     notice.hidden = !text;
   }
 
-  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized,
-    onToggle(kind, id, open) { canvas.toggleDetails(kind === "activity" ? "session:" + id : "call-queue", open); },
+  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onConversationToggle,
+    onToggle(id, open) { canvas.toggleDetails(id, open); },
   });
   const canvas = createBusinessCanvas({
     svg,
@@ -159,7 +159,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   return {show, hide, reset, positionVoicePanel: canvas.positionVoicePanel};
 }
 
-function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle}) {
+function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle}) {
   const activities = new Map();
   let registered = [], queueView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
@@ -229,7 +229,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       const open = body.hidden;
       body.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
-      onToggle("activity", id, open);
+      onToggle("session:" + id, open);
       history.disclosure(open);
       if (open && visible) history.show();
       else history.hide();
@@ -319,7 +319,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       body.hidden = !body.hidden;
       toggle.setAttribute("aria-expanded", String(!body.hidden));
       updateQueue();
-      onToggle("queue", "call-queue", !body.hidden);
+      onToggle("call-queue", !body.hidden);
       if (!body.hidden) queueFeed.refresh();
     });
     bindEscape(toggle, body);
@@ -328,6 +328,31 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
 
   function get(kind, id) {
+    if (kind === "conversation") {
+      const toggle = element("button", "bc-detail-toggle bc-conversation-toggle");
+      toggle.type = "button";
+      const arrow = element("span", "activity-card-chevron");
+      arrow.setAttribute("aria-hidden", "true");
+      toggle.append(arrow);
+      const body = element("div", "bc-detail-body bc-conversation-body");
+      body.id = "businessConversation";
+      body.hidden = true;
+      toggle.setAttribute("aria-controls", body.id);
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.setAttribute("aria-label", "展开网页对话");
+      toggle.addEventListener("click", () => {
+        const open = body.hidden;
+        // Save the canvas reading position while the original messages are still visible.
+        if (!open) onConversationToggle(null);
+        body.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.setAttribute("aria-label", open ? "收起网页对话" : "展开网页对话");
+        onToggle("channel", open);
+        if (open) onConversationToggle(body);
+      });
+      bindEscape(toggle, body);
+      return {toggle, body};
+    }
     if (kind === "queue") return queueView || createQueue();
     if (!activities.has(id)) activities.set(id, createActivity(id));
     return activities.get(id);

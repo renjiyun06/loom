@@ -275,7 +275,7 @@ function renderNode(group, node, voiceControl, detail) {
   const titleEl = element("text", { class: "bc-title", x: start, y: 0,
     "text-anchor": "start" }, title);
   content.append(icon, titleEl);
-  if (detail) {
+  if (detail && detail.kind !== "conversation") {
     const mid = (bodyTop + bodyBottom) / 2;
     const baseline = detail.kind === "activity" ? SESSION_HEADER_HEIGHT / 2 + 6 : mid - 6;
     content.setAttribute("transform", "translate(0 " + baseline + ")");
@@ -364,7 +364,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
 
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    return Math.max(node.data.width, Math.min(356, Math.max(120, width - 24)) * slot.unit);
+    const preferred = slot.kind === "conversation" ? 900 : 356;
+    return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
 
   function positionRecorder() {
@@ -411,12 +412,13 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     const w = Math.max(detailWidth(node, slot), voice?.width ?? 0);
     let h = node.data.height + voiceHeight;
     const activity = slot.kind === "activity";
-    const left = activity ? 1 : 12;
-    const summaryTop = activity ? SESSION_HEADER_HEIGHT : summaryBottom / 2;
-    slot.summary.setAttribute("x", left);
+    const conversation = slot.kind === "conversation";
+    const left = activity || conversation ? 1 : 12;
+    const summaryTop = conversation ? 1 : activity ? SESSION_HEADER_HEIGHT : summaryBottom / 2;
+    slot.summary.setAttribute("x", conversation ? w - 45 : left);
     slot.summary.setAttribute("y", summaryTop + voiceHeight);
-    slot.summary.setAttribute("width", w - 2 * left);
-    slot.summary.setAttribute("height", summaryBottom - summaryTop - 1);
+    slot.summary.setAttribute("width", conversation ? 44 : w - 2 * left);
+    slot.summary.setAttribute("height", conversation ? 32 : summaryBottom - summaryTop - 1);
     if (voiceControl && node.id === "session:main") {
       voiceControl.setAttribute("x", w - (voice?.centerInset ?? MIC_CENTER_INSET) - VOICE_BUTTON_SIZE / 2);
       voiceControl.setAttribute("y", (SESSION_HEADER_HEIGHT - VOICE_BUTTON_SIZE) / 2);
@@ -429,7 +431,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = Math.min(contentHeight, Math.max(84, height * .42));
+      const panelHeight = conversation ? Math.min(580, Math.max(120, height * .72)) :
+        Math.min(contentHeight, Math.max(84, height * .42));
       slot.panel.setAttribute("height", panelHeight);
       slot.panel.setAttribute("transform", "translate(9 " + (summaryBottom + voiceHeight) + ") scale(" + unit + ")");
       h += panelHeight * unit + 5;
@@ -752,8 +755,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       if (!group) {
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group", tabindex: 0 });
         group.append(element("g"));
-        if (details && ((n.kind === "session" && n.sessionId) || n.id === "call-queue")) {
-          const kind = n.kind === "session" ? "activity" : "queue";
+        if (details && ((n.kind === "session" && n.sessionId) || n.id === "call-queue" || n.id === "channel")) {
+          const kind = n.id === "channel" ? "conversation" : n.kind === "session" ? "activity" : "queue";
           const {toggle, body} = details.get(kind, n.sessionId);
           const summary = element("foreignObject", {class: "bc-summary-slot"});
           const panel = element("foreignObject", {class: "bc-panel-slot", width: 0, height: 0});
@@ -937,6 +940,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     if (g.dragged) {
       if (routeFrame) drawEdges();
       save();
+    } else if (e.type === "pointerup" && g.id === "channel") {
+      detailSlots.get(g.id)?.summary.firstElementChild.click();
     }
   }
   function wheel(e) {

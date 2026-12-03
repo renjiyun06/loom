@@ -66,7 +66,9 @@ const activeVoiceStates = new Set(["preparing", "uploading", "processing", "tran
 let session = 0;
 let authenticated = false;
 let workspacePage = "chat";
-let chatReadingPosition;
+let conversationHost;
+let readingSurface = "chat";
+const readingPositions = new Map();
 let busy = false;
 let activeMessageId;
 let suspendedMessageId;
@@ -127,7 +129,10 @@ function syncBusinessPage(visible) {
   }
   if (businessLoad) return;
   businessLoad = import("./business-page.js").then(({createBusinessPage}) => {
-    businessPage = createBusinessPage({...activityClient, onVoiceInput: () => {
+    businessPage = createBusinessPage({...activityClient, onConversationToggle(host) {
+      conversationHost = host;
+      syncWorkspacePage();
+    }, onVoiceInput: () => {
       if (!recording) return startRecording("business");
       (toggleRecordingButton.disabled ? confirmRecordingButton : toggleRecordingButton).focus({preventScroll: true});
     }});
@@ -233,10 +238,16 @@ function bindChatRailSeparator(separator) {
   });
 }
 
+function messageOffset(row) {
+  const viewport = messageScroll.getBoundingClientRect();
+  const scale = messageScroll.closest("foreignObject")?.getScreenCTM()?.d || 1;
+  return (row.getBoundingClientRect().top - viewport.top) / scale;
+}
+
 function rememberChatPosition() {
   const top = messageScroll.getBoundingClientRect().top;
   const anchor = Array.from(messageList.children).find(row => row.getBoundingClientRect().bottom > top);
-  return {anchor, offset: anchor && anchor.getBoundingClientRect().top - top, scrollTop: messageScroll.scrollTop};
+  return {anchor, offset: anchor && messageOffset(anchor), scrollTop: messageScroll.scrollTop};
 }
 
 function syncWorkspacePage() {
@@ -264,9 +275,24 @@ function syncWorkspacePage() {
   const page = business ? "business" : activity ? "activity" : requests ? "session-requests" : "chat";
   const chat = page === "chat";
   const changed = workspacePage !== page;
-  if (changed && workspacePage === "chat" && !following) chatReadingPosition = rememberChatPosition();
+  const nextReader = !authenticated ? null : chat ? "chat" : business && conversationHost ? "business" : null;
+  const readerChanged = nextReader !== readingSurface;
+  if (readerChanged && readingSurface) {
+    readingPositions.set(readingSurface, following ? null : rememberChatPosition());
+  }
+  const chatPane = $("chat");
+  const embedded = nextReader === "business";
+  const parent = embedded ? conversationHost : $("shell");
+  if (chatPane.parentElement !== parent) {
+    const before = embedded ? null : $("activityPage");
+    // A state-preserving move keeps a playing voice message alive in supporting browsers.
+    if (parent.moveBefore) parent.moveBefore(chatPane, before);
+    else parent.insertBefore(chatPane, before);
+    setText($("emptyChat").querySelector("h2"), embedded ? "暂无对话" : "开始聊天");
+  }
   workspacePage = page;
-  $("chat").hidden = !chat;
+  readingSurface = nextReader;
+  chatPane.hidden = !readingSurface;
   $("activityPage").hidden = !activity;
   if ($("sessionRequestsPage")) $("sessionRequestsPage").hidden = !requests;
   if ($("businessPage")) $("businessPage").hidden = !business;
@@ -274,9 +300,9 @@ function syncWorkspacePage() {
     setBusinessVoiceNotice("");
     if (recording?.source === "business" && !business && !chat && recording.phase === "recording") toggleRecording();
   }
-  const showRail = authenticated && chat && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
+  const showRail = readingSurface && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
   if (chatRail) chatRail.hidden = !showRail;
-  const showPhoneActivity = authenticated && chat && phoneNavigation.matches &&
+  const showPhoneActivity = readingSurface && phoneNavigation.matches &&
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
@@ -301,20 +327,16 @@ function syncWorkspacePage() {
   else chatActivity?.hide({keepDrawer: showPhoneActivity});
   if (showRail && !document.hidden) callQueue?.show();
   else callQueue?.hide();
-  if (changed && chat && authenticated) {
+  if (readerChanged && readingSurface) {
     stopToolbarRead();
     refreshToolbar(true);
-    resizeComposer();
-    if (chatReadingPosition && !following) {
-      const {anchor, offset, scrollTop} = chatReadingPosition;
-      if (anchor?.isConnected) {
-        messageScroll.scrollTop += anchor.getBoundingClientRect().top - messageScroll.getBoundingClientRect().top - offset;
-      } else {
-        messageScroll.scrollTop = scrollTop;
-      }
+    if (chat) resizeComposer();
+    const position = readingPositions.get(readingSurface);
+    if (position) {
+      const {anchor, offset, scrollTop} = position;
+      messageScroll.scrollTop = anchor?.isConnected ? messageScroll.scrollTop + messageOffset(anchor) - offset : scrollTop;
       updateFollowing();
-    }
-    chatReadingPosition = undefined;
+    } else scrollToLatest();
   }
 }
 
@@ -705,14 +727,15 @@ function leaveChat(message = "") {
   closeReplyNotification();
   clearRecording();
   authenticated = false;
-  chatReadingPosition = undefined;
+  conversationHost = undefined;
+  syncWorkspacePage();
+  readingPositions.clear();
   sessionActivity?.reset();
   sessionRequests?.reset();
   businessPage?.reset();
   phoneRequests?.reset();
   chatActivity?.reset();
   callQueue?.reset();
-  syncWorkspacePage();
   busy = false;
   activeMessageId = undefined;
   suspendedMessageId = undefined;
@@ -914,7 +937,7 @@ async function loadOlderMessages() {
     const page = await readMessagePage(`history?before=${before}`, request.signal);
     if (request !== historyRequest) return;
     const anchor = messageList.firstElementChild;
-    const anchorTop = anchor?.getBoundingClientRect().top;
+    const anchorTop = anchor && readingSurface ? messageOffset(anchor) : 0;
     // State polling may already have refreshed an out-of-page active message while history was loading.
     // Keep that row unless this page supplies a committed reply that has not yet appeared.
     for (let i = 0; i < page.messages.length;) {
@@ -926,7 +949,7 @@ async function loadOlderMessages() {
     historyBefore = page.nextBefore;
     updateHistoryButton();
     // Keep the former first row at the same position as history is prepended.
-    if (anchor && workspacePage === "chat") messageScroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+    if (anchor && readingSurface) messageScroll.scrollTop += messageOffset(anchor) - anchorTop;
     updateFollowing();
   } catch (error) {
     if (request !== historyRequest) return;
@@ -976,14 +999,14 @@ loginForm.addEventListener("submit", async (event) => {
 });
 
 function scrollToLatest() {
-  if (workspacePage !== "chat") return;
+  if (!readingSurface) return;
   following = true;
   messageScroll.scrollTop = messageScroll.scrollHeight;
   $("jumpButton").hidden = true;
 }
 
 function updateFollowing() {
-  if (workspacePage !== "chat") return;
+  if (!readingSurface) return;
   following = messageScroll.scrollHeight - messageScroll.scrollTop - messageScroll.clientHeight < 64;
   $("jumpButton").hidden = following;
 }
@@ -2000,7 +2023,7 @@ $("jumpButton").addEventListener("click", () => {
   messageScroll.focus({ preventScroll: true });
 });
 messageScroll.addEventListener("scroll", () => {
-  if (workspacePage !== "chat") return;
+  if (!readingSurface) return;
   updateFollowing();
   if (!following && !historyFailed && messageScroll.scrollTop < 96) loadOlderMessages();
 }, { passive: true });

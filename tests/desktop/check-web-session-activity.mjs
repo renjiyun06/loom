@@ -1230,9 +1230,70 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   await page.waitForSelector(sharedQueue + '[aria-expanded="false"]');
 }
 
-async function verifyBusinessPage(page, origin) {
+async function verifyBusinessPage(page, origin, publishReply) {
   const nodes = '#businessCanvas .bc-node[data-node-id]';
   const zoom = () => page.$eval('#businessZoomValue', element => Number.parseFloat(element.textContent));
+  async function checkConversation(phone) {
+    const toggle = '#businessCanvas [data-node-id="channel"] .bc-conversation-toggle';
+    const panel = '#businessConversation';
+    const open = () => phone ? page.tap(toggle) : page.click(toggle);
+    if (phone) await page.tap('#businessCanvas [data-node-id="channel"] .bc-title');
+    else await open();
+    await page.waitForSelector(panel + ' #messageList [data-id="fixture-63"]', {visible: true});
+    assert.equal(new URL(page.url()).hash, '#business');
+    assert.ok(await page.$(panel + ' [data-role="assistant"] pre'));
+    assert.ok(await page.$(panel + ' [data-id="fixture-60"] .message-voice audio'));
+    const viewport = await page.$eval(panel + ' #messageScroll', el => el.getBoundingClientRect().toJSON());
+    assert.ok(viewport.width > 260 && viewport.height > 160, 'Conversation should have space to read: ' + JSON.stringify(viewport));
+    for (const selector of ['#messageInput', '#attachButton', '#sendButton']) {
+      assert.equal(await page.$eval(panel + ' ' + selector, el => el.checkVisibility()), false);
+    }
+    await page.waitForSelector(panel + (phone ? ' #phoneActivityToggle' : ' #chatActivityToggle'), {visible: true});
+    if (!phone) {
+      publishReply();
+      await page.waitForSelector(panel + ' [data-id="canvas-live"] strong', {visible: true});
+      assert.ok(await page.$(panel + ' [data-id="canvas-live"] .message-attachments a[download="讲义.pdf"]'));
+      await page.$eval(panel + ' #loadHistory', b => b.click());
+      await page.waitForSelector(panel + ' [data-id="fixture-0"]');
+      const voice = panel + ' [data-id="fixture-6"] .message-voice';
+      await page.click(voice + ' .voice-play');
+      await page.waitForFunction(sel => document.querySelector(sel).currentTime > 0, {}, voice + ' audio');
+      await page.click(voice + ' .voice-play');
+      await page.$eval(panel + ' #messageScroll', el => { el.scrollTop = 240; });
+      await page.waitForSelector(panel + ' #jumpButton', {visible: true});
+      await page.click('#navChat');
+      await page.waitForSelector('#shell > #chat #messageInput', {visible: true});
+      assert.equal(await page.$eval('#messageInput', el => el.value), '聊天文字草稿');
+      await page.click('#navBusiness');
+      await page.waitForSelector(panel + ' #jumpButton', {visible: true});
+      assert.ok(await page.$eval(panel + ' #messageScroll', el => Math.abs(el.scrollTop - 240) < 2));
+      await page.click(panel + ' #jumpButton');
+      await page.waitForSelector(panel + ' #jumpButton', {hidden: true});
+      await page.focus(toggle);
+      await page.keyboard.press('Escape');
+    } else {
+      const before = await page.$eval(panel + ' #messageScroll', el => el.scrollTop);
+      const priorZoom = await zoom();
+      const scrollEnded = page.$eval(panel + ' #messageScroll', el =>
+        new Promise(resolve => el.addEventListener('scrollend', () => resolve(), {once: true})));
+      const touch = await page.createCDPSession();
+      const x = viewport.x + viewport.width / 2, y = viewport.y + viewport.height / 2;
+      try {
+        await touch.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+        for (const dy of [15, 40, 70, 100]) {
+          await touch.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x, y: y + dy}]});
+        }
+        await touch.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        await page.waitForFunction(top => document.getElementById('messageScroll').scrollTop < top - 20, {}, before);
+        await scrollEnded;
+        assert.equal(await zoom(), priorZoom);
+      } finally { await touch.detach(); }
+      await open();
+    }
+    await page.waitForSelector(toggle + '[aria-expanded="false"]');
+    assert.ok(await page.$('#shell > #chat #messageList'));
+    await page.click('#businessReset');
+  }
   const positions = () => page.$$eval(nodes, elements => elements.map(element => {
     const {x, y, width, height} = element.getBoundingClientRect();
     return {id: element.dataset.nodeId, x, y, width, height};
@@ -1336,6 +1397,7 @@ async function verifyBusinessPage(page, origin) {
   assert.equal(new URL(page.url()).hash, '#business');
   assert.equal(await page.$eval('#navBusiness', link => link.getAttribute('aria-current')), 'page');
   await page.waitForSelector('#chat', {hidden: true});
+  await checkConversation(false);
 
   assert.equal(await page.$eval('[data-node-id="channel:mail"] .bc-subtitle', el => el.textContent), '共 24 封');
   assert.equal(await page.$eval('[data-node-id="channel:mail"] .bc-side-metric.needs-attention', el => el.textContent), '2 封待办');
@@ -1427,6 +1489,7 @@ async function verifyBusinessPage(page, origin) {
   await page.waitForSelector('#phoneNavBusiness', {visible: true});
   await page.tap('#phoneNavBusiness');
   await waitForCanvas();
+  await checkConversation(true);
   assert.equal(new URL(page.url()).hash, '#business');
   const activityToggle = '#businessCanvas [data-node-id="session:main"] .bc-detail-toggle';
   const phoneInputs = await canvasInputRoutes(page);
@@ -1580,6 +1643,7 @@ async function run() {
   const desktopActive = Object.assign(messages.at(-8), {id: 'desktop-user', processing: true, cancellable: true, at: '2026-12-01T10:30:00Z'});
   messages.at(-6).at = desktopActive.at;
   let phoneMessageState;
+  let canvasConversation;
   const firstState = Promise.withResolvers();
   let settingsRead;
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
@@ -1726,6 +1790,11 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify({current, modelLabel: model.label, ...usage})});
     }
     if (pathname === '/api/state') await firstState.promise;
+    if (canvasConversation && pathname === '/api/history') {
+      const before = Number(searchParams.get('before'));
+      return request.respond({contentType: 'application/json', body: JSON.stringify({
+        messages: messages.filter(m => m.sequence < before), nextBefore: null})});
+    }
     if (pathname === '/api/settings' && request.method() === 'GET' && settingsRead) {
       const error = await settingsRead.promise;
       if (error) return request.respond({status: 503, contentType: 'application/json', body: JSON.stringify({error})});
@@ -1735,7 +1804,7 @@ async function run() {
       assert.equal(threadId, 'fixture-thread');
       Object.assign(current, {model, effort, fast});
     }
-    const data = pathname === '/api/state' ? phoneMessageState ?? {messages, activeMessageId: 'desktop', nextBefore: null, busy: false} :
+    const data = pathname === '/api/state' ? canvasConversation ?? phoneMessageState ?? {messages, activeMessageId: 'desktop', nextBefore: null, busy: false} :
       pathname === '/api/toolbar' ? {current, modelLabel: model.label, paused: queue?.paused ?? false, ...usage} :
       pathname === '/api/settings' ? {current, threadId: 'fixture-thread', models: [model, alternateModel]} : undefined;
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
@@ -1748,7 +1817,12 @@ async function run() {
       item(25, {...turn, title: '检查会话资料', status: 'running'})], turns: [{id: turn.turnId, status: 'running'}],
       context: [], nextBefore: null, cursor: '25-25'};
     queue = {current: a, waiting: [b]};
-    await verifyBusinessPage(shell, origin);
+    canvasConversation = {messages: messages.slice(48), nextBefore: 49, busy: false};
+    try {
+      await verifyBusinessPage(shell, origin, () => canvasConversation.messages.push({
+        id: 'canvas-live', sequence: 65, role: 'assistant', text: '**画布里的新回复**',
+        attachments: [{id: 'handout', name: '讲义.pdf'}]}));
+    } finally { canvasConversation = undefined; }
   }
   if (businessOnly) {
     firstState.resolve();

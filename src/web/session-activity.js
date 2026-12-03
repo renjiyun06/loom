@@ -1003,7 +1003,7 @@ globalThis.LoomSessionActivity = (() => {
     }
 
     function updateLabel() {
-      if (height > 0) toggle.setAttribute("aria-label", drawer.dataset.view === "requests" ? "收起交办图" : "收起活动记录");
+      if (height > 0) toggle.setAttribute("aria-label", drawer.dataset.view === "business" ? "收起业务组件" : "收起活动记录");
       else toggle.removeAttribute("aria-label");
     }
     function paint(value) {
@@ -1423,8 +1423,7 @@ globalThis.LoomSessionActivity = (() => {
     function syncPhonePanel() {
       const activity = phoneView === "activity";
       pager?.setVisible(chatVisible && phoneMode && activity);
-      phone.requests?.setExpanded(phoneMode && phonePanelOpen && !activity);
-      phone.requests?.setVisible(chatVisible && phoneMode && phonePanelOpen);
+      phone.onBusinessToggle(phoneMode && phonePanelOpen && !activity);
       if (phoneMode && phonePanelOpen && activity && !activityOpened) {
         activityOpened = true;
         pager?.setOpen(true);
@@ -1441,10 +1440,10 @@ globalThis.LoomSessionActivity = (() => {
       const activity = view === "activity";
       phone.drawer.dataset.view = view;
       phone.activityTab.setAttribute("aria-pressed", String(activity));
-      phone.requestTab.setAttribute("aria-pressed", String(!activity));
-      phone.content.setAttribute("aria-label", activity ? "活动记录" : "会话交办");
+      phone.businessTab.setAttribute("aria-pressed", String(!activity));
+      phone.content.setAttribute("aria-label", activity ? "活动记录" : "业务组件");
       phone.content.querySelector("#phoneActivityView").hidden = !activity;
-      phone.content.querySelector("#phoneRequestPanel").hidden = activity;
+      phone.content.querySelector("#phoneBusinessPanel").hidden = activity;
       drawer.updateLabel();
     }
     const drawer = phone && bindPhoneDrawer(phone, body, open => {
@@ -1452,13 +1451,13 @@ globalThis.LoomSessionActivity = (() => {
       if (!open) selectPhoneView("activity");
       syncPhonePanel();
     });
-    for (const tab of [phone?.activityTab, phone?.requestTab].filter(Boolean)) {
+    for (const tab of [phone?.activityTab, phone?.businessTab].filter(Boolean)) {
       tab.addEventListener("pointerdown", event => {
         if (document.activeElement?.matches("textarea")) event.preventDefault();
       });
       tab.addEventListener("click", () => {
         if (!phonePanelOpen) return;
-        selectPhoneView(tab === phone.requestTab ? "requests" : "activity");
+        selectPhoneView(tab === phone.businessTab ? "business" : "activity");
         syncPhonePanel();
       });
     }
@@ -1501,7 +1500,6 @@ globalThis.LoomSessionActivity = (() => {
       setPhoneMode, show() {chatVisible = true; transcript.show(); if (phone) syncPhonePanel();},
       hide({keepDrawer = false} = {}) {
         chatVisible = false;
-        phone?.requests?.setVisible(false);
         pager?.setVisible(false);
         if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();

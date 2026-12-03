@@ -15,7 +15,7 @@ const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles, proc
 
 async function assertNoTooltips(page) {
   const tips = await page.$$eval('body [title]:not([title=""]), [role="tooltip"], svg title', nodes =>
-    nodes.map(node => node.id || node.className || node.tagName));
+    nodes.filter(node => !node.closest('[hidden]')).map(node => node.id || node.className || node.tagName));
   assert.deepEqual(tips, [], 'Unexpected hover tips');
 }
 
@@ -470,7 +470,7 @@ async function assertPhoneActivityCollapsed(page) {
     const title = document.querySelector('#phoneActivitySummary .chat-summary-title');
     const content = document.getElementById('phoneActivityContent');
     const drawer = toggle.closest('#phoneActivityDrawer');
-    const tabs = ['phoneActivityTab', 'phoneRequestTab'].map(id => document.getElementById(id));
+    const tabs = ['phoneActivityTab', 'phoneBusinessTab'].map(id => document.getElementById(id));
     const bounds = drawer.getBoundingClientRect();
     return {collapsed: toggle.getAttribute('aria-expanded') === 'false' && content?.inert && content.getBoundingClientRect().height <= 1,
       drawer: drawer.nextElementSibling?.id === 'composer' &&
@@ -1505,8 +1505,42 @@ async function verifyBusinessPage(page, origin, publishReply) {
 
   await page.setViewport({width: 390, height: 844, hasTouch: true, isMobile: true});
   await page.goto(origin + '#chat');
-  await page.waitForSelector('#phoneNavBusiness', {visible: true});
-  await page.tap('#phoneNavBusiness');
+  await page.waitForSelector('#phoneActivityToggle', {visible: true});
+  assert.equal(await page.$('#phoneActivityDrawer a[href="#business"]'), null);
+  await page.tap('#phoneActivityToggle');
+  await page.tap('#phoneBusinessTab');
+  const drawerCanvas = '#phoneBusinessPanel #businessCanvas';
+  const drawerConversation = '#phoneBusinessPanel #businessConversation';
+  await page.waitForSelector(drawerCanvas + ' [data-node-id="channel"]', {visible: true});
+  assert.equal(new URL(page.url()).hash, '#chat');
+  const drawerZoom = await zoom();
+  await page.tap('#businessZoomIn');
+  assert.ok(await zoom() > drawerZoom);
+  await page.tap('#businessReset');
+  await page.tap(drawerCanvas + ' [data-node-id="channel"] .bc-title');
+  await page.waitForSelector(drawerConversation + ' [data-id="canvas-live"] h2', {visible: true});
+  assert.ok(await page.$('#chat > #messageScroll [data-id="canvas-live"] h2'));
+  assert.ok(await page.$(drawerConversation + ' [data-id="fixture-60"] audio'));
+  await page.$eval(drawerConversation + ' .load-history', button => button.click());
+  await page.waitForSelector(drawerConversation + ' [data-id="fixture-0"]');
+  assert.ok(await page.$('#chat > #messageScroll [data-id="fixture-0"]'));
+  await page.$eval(drawerConversation + ' .message-scroll', el => { el.scrollTop = 240; });
+  await page.waitForSelector(drawerConversation + ' .jump', {visible: true});
+  await page.tap('#phoneActivityTab');
+  await page.waitForSelector(drawerCanvas, {hidden: true});
+  await page.tap('#phoneBusinessTab');
+  await page.waitForSelector(drawerConversation + ' [data-id="fixture-0"]');
+  assert.ok(await page.$eval(drawerConversation + ' .message-scroll', el => Math.abs(el.scrollTop - 240) < 2));
+  await page.tap(drawerCanvas + ' .bc-conversation-toggle');
+  await page.tap('#businessReset');
+  await page.tap('#businessRecordButton');
+  await page.waitForSelector('#phoneBusinessPanel #toggleRecording:enabled', {visible: true});
+  await page.tap('#phoneActivityTab');
+  await page.waitForSelector('#composer #toggleRecording:enabled', {visible: true});
+  await page.tap('#composer #cancelRecording');
+  await page.tap('#phoneActivityToggle');
+  await page.waitForSelector('#phoneActivityToggle[aria-expanded="false"]');
+  await page.evaluate(() => { location.hash = 'business'; });
   await waitForCanvas();
   await checkConversation(true);
   assert.equal(new URL(page.url()).hash, '#business');
@@ -2559,7 +2593,7 @@ async function run() {
         content.inert !== open && (open ? content.clientHeight > 48 : content.clientHeight === 0) &&
         !content.parentElement.getAnimations().some(animation => animation.playState === 'running');
     }, {}, open);
-    const controls = await shell.evaluate(() => ['phoneActivitySummary', 'phoneActivityTab', 'phoneRequestTab'].map(id =>
+    const controls = await shell.evaluate(() => ['phoneActivitySummary', 'phoneActivityTab', 'phoneBusinessTab'].map(id =>
       document.getElementById(id).checkVisibility()));
     assert.deepEqual(controls, [!open, open, open], 'Only the main activity summary should show while the drawer is collapsed');
   }
@@ -2916,17 +2950,10 @@ async function run() {
     assert.ok(await shell.$eval('#phoneActivityToggle', toggle => toggle === document.activeElement));
     if (width === 390) assert.equal(await shell.$eval('#messageInput', node => node.value), '未发送的草稿');
   }
-  async function assertPhoneRequests() {
-    const panel = '#phoneRequestPanel';
-    const pair = panel + ' .sr-graph-pair[data-from="main"][data-to="cedar"]';
-    const request = panel + ' button[data-request-id="work"]';
-    const countAt = n => shell.waitForFunction(n => {
-      const count = document.getElementById('phoneRequestCount');
-      return n === 0 ? !count.checkVisibility() : count.checkVisibility() && count.textContent.trim() === String(n) &&
-        count.getAttribute('aria-label') === n + ' 笔未签收';
-    }, {}, n);
+  async function assertPhoneBusiness() {
+    const panel = '#phoneBusinessPanel';
     async function assertTabs(selected) {
-      const tabs = await shell.$$eval('#phoneActivityTab, #phoneRequestTab', nodes => nodes.map(tab => {
+      const tabs = await shell.$$eval('#phoneActivityTab, #phoneBusinessTab', nodes => nodes.map(tab => {
         const box = tab.getBoundingClientRect(), drawer = tab.closest('#phoneActivityDrawer').getBoundingClientRect();
         return {id: tab.id, pressed: tab.getAttribute('aria-pressed') === 'true',
           occupiesHalf: Math.abs(box.width - drawer.width / 2) <= 2 && Math.abs(box.bottom - drawer.bottom) <= 2,
@@ -2942,49 +2969,25 @@ async function run() {
     await dragPhoneDrawer(true);
     await assertTabs('phoneActivityTab');
     await waitForSelectedSession('main');
-    await shell.waitForSelector('#phoneActivityContent #chatActivityPanel', {visible: true});
-    await countAt(2);
-    assert.ok(requestsFixture.reads.every(([path]) => path === '/api/session-requests/topology'),
-      'The expanded activity tab should read only live topology for its badge');
-    await shell.tap('#phoneRequestTab');
-    await waitForPhoneDrawer(true);
-    await assertTabs('phoneRequestTab');
-    await shell.waitForSelector(pair, {visible: true});
-    const graph = await shell.$eval(panel, pane => {
-      const bounds = pane.getBoundingClientRect(), messages = document.getElementById('messageScroll').getBoundingClientRect();
-      return {height: bounds.height / innerHeight, width: bounds.width / innerWidth, chat: messages.height,
-        sessions: [...pane.querySelectorAll('.sr-graph-node')].map(node => node.dataset.session).sort()};
+    assert.equal(requestsFixture.reads.length, readsStart);
+    await shell.tap('#phoneBusinessTab');
+    await assertTabs('phoneBusinessTab');
+    await shell.waitForSelector(panel + ' [data-node-id="session:main"]', {visible: true});
+    const bounds = await shell.$eval(panel + ' svg.business-canvas', canvas => {
+      const graph = canvas.getBoundingClientRect(), chat = document.getElementById('messageScroll').getBoundingClientRect();
+      return {height: graph.height / innerHeight, width: graph.width / innerWidth, chat: chat.height};
     });
-    assert.deepEqual(graph.sessions, ['cedar', 'main']);
-    assert.ok(graph.height > .30 && graph.height < .65 && graph.width > .85 && graph.chat > 80,
-      'Both the graph and the main chat should fit above the composer: ' + JSON.stringify(graph));
-    assert.ok(requestsFixture.reads.slice(readsStart).every(([path]) => path === '/api/session-requests/topology'));
-    await shell.tap(pair);
-    await shell.waitForSelector(request, {visible: true});
-    assert.deepEqual(await shell.$$eval(panel + ' button[data-request-id]', nodes =>
-      nodes.filter(node => node.checkVisibility()).map(node => node.dataset.requestId).sort()), ['followup', 'work']);
-    await shell.tap(request);
-    const detail = panel + ' .sr-phone-detail';
-    await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('working input'), {}, detail);
-    assert.equal(await shell.$(detail + ' [data-fixture-probe]'), null);
-    await shell.tap(panel + ' button[aria-label="返回请求列表"]');
-    await shell.waitForSelector(request, {visible: true});
-    await shell.tap(panel + ' button[aria-label="返回交办图"]');
-    await shell.waitForSelector(pair, {visible: true});
+    assert.ok(bounds.height > .30 && bounds.height < .65 && bounds.width > .85 && bounds.chat > 80, JSON.stringify(bounds));
+    assert.equal(new URL(shell.url()).hash, '#chat');
     await shell.tap('#phoneActivityTab');
-    await waitForPhoneDrawer(true);
+    await assertTabs('phoneActivityTab');
     await shell.waitForSelector('#phoneActivityContent #chatActivityPanel', {visible: true});
-    await shell.tap('#phoneRequestTab');
-    await waitForPhoneDrawer(true);
-    await shell.waitForSelector(pair, {visible: true});
-    requestsFixture.acknowledge('followup');
-    await countAt(1);
-    assert.match(await shell.$eval(pair, node => node.innerText), /等待办理/);
+    await shell.tap('#phoneBusinessTab');
+    await shell.waitForSelector(panel + ' #businessCanvas', {visible: true});
     await dragPhoneDrawer(false);
     await assertPhoneActivityCollapsed(shell);
     const readsAtClose = requestsFixture.reads.length;
-    requestsFixture.acknowledge();
-    const title = '从交办返回后的主会话进度';
+    const title = '从架构图返回后的主会话进度';
     await push(item(88, {title, status: 'running'}));
     await shell.waitForFunction(title => document.querySelector('#phoneActivitySummary .chat-summary-title')?.textContent === title, {}, title);
     const draft = await shell.$eval('#messageInput', input => input.value);
@@ -2994,20 +2997,10 @@ async function run() {
     assert.equal(await shell.$eval('#messageInput', input => input.value), draft + '。');
     await assert.rejects(shell.waitForRequest(request => new URL(request.url()).pathname === '/api/session-requests/topology', {timeout: 3000}),
       {name: 'TimeoutError'}, 'The collapsed drawer should stop topology polling');
-    assert.equal(requestsFixture.reads.length, readsAtClose, 'No requests should be fetched after the graph closes');
-    await shell.tap('#phoneActivityToggle');
-    await waitForPhoneDrawer(true);
+    assert.equal(requestsFixture.reads.length, readsAtClose);
+    await dragPhoneDrawer(true);
     await assertTabs('phoneActivityTab');
-    await waitForSelectedSession('main');
-    await shell.waitForSelector('#phoneActivityContent #chatActivityPanel', {visible: true});
-    await countAt(0);
-    await shell.tap('#phoneRequestTab');
-    await shell.waitForFunction(selector => document.querySelector(selector)?.innerText.includes('当前没有未完成的委托'), {}, panel);
-    assert.equal(await shell.$(pair), null);
     await dragPhoneDrawer(false);
-    assert.ok(requestsFixture.reads.slice(readsStart).every(([path, query]) => path === '/api/session-requests/topology' ||
-      (path === '/api/session-requests/detail' && new URLSearchParams(query).get('id') === 'work')),
-      'The phone drawer should fetch details only for the request the reader opens');
   }
   for (const [width, height, fast, contextPercent, weeklyPercent, expected] of [
     [320, 640, true, 100, 0, ['100%', '100%']],
@@ -3052,7 +3045,7 @@ async function run() {
       assert.deepEqual(await controlPaint(shell, button), rest);
     }
     if (width === 320 || width === 390) await assertPhoneHistory(width);
-    if (width === 390) await assertPhoneRequests();
+    if (width === 390) await assertPhoneBusiness();
     if (width === 932) {
       await dragPhoneDrawer(true);
       await assertPhoneMessagesReachable(shell, touch);
@@ -3073,7 +3066,7 @@ async function run() {
     }
     await assertPhoneMessagesReachable(shell, touch);
     await assertComposerLayout(shell, true);
-    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, 0]);
+    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, width === 390 ? 2 : 0]);
     await assertUsage(shell, expected);
     await assertModelStatus(shell, model.label, fast === true, true);
     await assertNoTooltips(shell);

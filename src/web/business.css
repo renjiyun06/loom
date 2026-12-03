@@ -90,7 +90,7 @@
   border-radius: .5rem;
   background: var(--surface);
 }
-.business-tools button, .phone-business-link {
+.business-tools button {
   display: inline-flex; align-items: center; justify-content: center; color: var(--ink); text-decoration: none;
 }
 .business-tools button { width: 2.2rem; min-height: 2.15rem; border: 0; border-radius: .3rem; background: transparent; }
@@ -228,14 +228,7 @@
   max-height: none; overflow: visible; padding-inline: .3rem; border-top: 0;
 }
 .bc-queue-idle { margin-inline-start: auto; color: var(--muted); }
-.phone-business-link { display: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
-  .phone-activity-drawer:not([data-panel-open]) > .phone-activity-toggle { margin-inline-end: 4.4rem; }
-  .phone-business-link {
-    display: flex; grid-area: controls; justify-self: end; align-self: center; z-index: 1;
-    width: 4.25rem; min-height: 2rem; border-inline-start: 1px solid var(--line); font-size: .8rem;
-  }
-  .phone-activity-drawer[data-panel-open] .phone-business-link { display: none; }
   .business-tools { right: max(.75rem, env(safe-area-inset-right)); }
   .business-tools button { min-height: 2.75rem; width: 2.75rem; }
 }

@@ -916,6 +916,8 @@ async function verifyBusinessSessionStatus(page) {
   assert.match(await page.$eval(selector + ' .bc-detail-toggle', el => el.textContent), /空闲/);
   await page.evaluate(() => activityFeed.session({id:'other', state:'running', recent:[]}));
   await state('running');
+  assert.equal(await page.$('#businessCanvas [data-kind="session"] .bc-title ~ circle'), null,
+    'Session names should have no status dot, including while running');
   assert.match(await page.$eval(selector + ' .bc-detail-toggle', el => el.textContent), /运行中|工作中|办理中/);
   assert.ok(await page.$eval(selector, hasPulse, true), 'A running session should have visible activity');
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'reduce'}]);

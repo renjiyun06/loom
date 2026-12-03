@@ -38,7 +38,6 @@
   --node-line: var(--line);
   --node-surface: var(--surface);
   --state-ink: var(--muted);
-  --state-dot: #a0a0a0;
   outline: none;
   cursor: grab;
 }
@@ -56,15 +55,13 @@
 .bc-side-metric.needs-attention { fill: #845a1a; font-weight: 600; }
 .bc-tag-bg { fill: var(--active); pointer-events: none; }
 .bc-tag-text { font-size: 12px; }
-.bc-state-dot { fill: var(--state-dot); }
 .bc-node[data-state="running"] {
   --node-line: #76ae8a;
   --node-surface: #f7fbf8;
-  --state-dot: #218448;
   --state-ink: #286941;
 }
-.bc-node:is([data-state="queued"], [data-state="paused"]) { --state-dot: #a06b1a; --state-ink: #845a1a; }
-.bc-node:is([data-state="failed"], [data-state="interrupted"]) { --state-dot: #ab3036; --state-ink: #94383c; }
+.bc-node:is([data-state="queued"], [data-state="paused"]) { --state-ink: #845a1a; }
+.bc-node:is([data-state="failed"], [data-state="interrupted"]) { --state-ink: #94383c; }
 @media (prefers-reduced-motion: no-preference) {
   .bc-node[data-state="running"] .bc-shape { animation: bc-working 2.8s ease-in-out infinite; }
   @keyframes bc-working { 50% { stroke: #398159; } }
@@ -219,7 +216,7 @@
   .business-tools button { min-height: 2.75rem; width: 2.75rem; }
 }
 @media (forced-colors: active) {
-  .bc-node { --node-line: ButtonText; --node-surface: Canvas; --state-ink: CanvasText; --state-dot: CanvasText; }
+  .bc-node { --node-line: ButtonText; --node-surface: Canvas; --state-ink: CanvasText; }
   .bc-shape, .bc-seam, .bc-glyph, .bc-edge-line, .bc-arrow { stroke: CanvasText; }
   .bc-node[data-state="running"] .bc-shape { animation: none; stroke: Highlight; }
   .bc-title, .bc-subtitle, .bc-side-metric, .bc-side-metric.needs-attention, .bc-tag-text, .bc-edge-label { fill: CanvasText; }

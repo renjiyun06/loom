@@ -281,8 +281,6 @@ function renderNode(group, node, voiceControl, detail) {
     content.setAttribute("transform", "translate(0 " + baseline + ")");
     icon.setAttribute("transform", "translate(14 -14) scale(.9)");
     fitText(titleEl, node.data.width - start - (voiceControl ? VOICE_BUTTON_SIZE + 8 : 12));
-    if (node.state) content.append(element("circle", {class: "bc-state-dot",
-      cx: start + titleEl.getComputedTextLength() + 7, cy: -6, r: 3}));
     return;
   }
   let titleWidth = available;
@@ -296,9 +294,7 @@ function renderNode(group, node, voiceControl, detail) {
   }
   fitText(titleEl, titleWidth);
   if (subtitle) {
-    const inset = node.state ? 13 : 0;
-    if (node.state) content.append(element("circle", {class:"bc-state-dot", cx:start + 4, cy:16, r:3.25}));
-    const sub = element("text", { class: "bc-subtitle", x: start + inset, y: 20,
+    const sub = element("text", { class: "bc-subtitle", x: start, y: 20,
       "text-anchor": "start" }, subtitle);
     content.append(sub);
     if (node.sideMetric) {
@@ -318,7 +314,7 @@ function renderNode(group, node, voiceControl, detail) {
           }
         }
       }
-    } else fitText(sub, available - inset);
+    } else fitText(sub, available);
   }
   // Center the measured rows between the visible rim and the usable bottom of the shape.
   const bounds = content.getBBox();

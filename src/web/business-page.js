@@ -1,6 +1,7 @@
 import {businessComponents, stateNames} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
+import {createZhihuReader} from "./zhihu-reader.js";
 
 function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500, failureMessage}) {
   let running = false, pending, timer;
@@ -53,7 +54,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   const voicePanel = byId("businessVoicePanel");
   const sessions = new Map();
   let topology, topologyKey, sources, sourcesKey, cursor, recentCount;
-  let visible = false, frame = 0;
+  let visible = false, frame = 0, readerRequested = false;
   let topologyError = "", overviewError = "", sourceError = "", handoffError = "";
 
   function showNotice() {
@@ -93,6 +94,8 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       }
     }
     canvas.update(graph);
+    details.setReaderAvailable(Boolean(sources?.inventory?.zhihu));
+    if (readerRequested && details.openReader()) readerRequested = false;
   }
   function schedulePaint() {
     if (visible && !frame) frame = requestAnimationFrame(paint);
@@ -198,6 +201,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   }
   function hide() {
     visible = false;
+    readerRequested = false;
     requests.stop();
     overview.stop();
     details.hide();
@@ -218,7 +222,10 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     desktopCanvas.update({nodes: [], edges: []});
     phoneCanvas.update({nodes: [], edges: []});
   }
-  return {show, hide, reset, positionVoicePanel: desktopCanvas.positionVoicePanel};
+  function openReader() {
+    readerRequested = !details.openReader();
+  }
+  return {show, hide, reset, openReader, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
 function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle, onQueueChange}) {
@@ -226,6 +233,59 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
+  const reader = createZhihuReader(api, onUnauthorized);
+  const phoneReader = document.getElementById("phoneZhihu");
+  const phoneReaderBody = phoneReader.querySelector(".bc-zhihu-body");
+  let readerView, phoneVisible = false;
+
+  function syncReader() {
+    const host = visible && readerView && !readerView.body.hidden ? readerView.body :
+      phoneVisible && phoneReader.open && !phoneReader.hidden ? phoneReaderBody : null;
+    if (!host) { reader.hide(); return; }
+    if (reader.element.parentElement !== host) host.append(reader.element);
+    reader.show();
+  }
+  phoneReader.addEventListener("toggle", syncReader);
+  phoneReader.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || event.defaultPrevented || !phoneReader.open) return;
+    event.preventDefault();
+    phoneReader.open = false;
+    phoneReader.querySelector("summary").focus({preventScroll: true});
+  });
+  function createReaderView() {
+    const body = element("section", "bc-detail-body bc-zhihu-body");
+    body.id = "businessZhihu";
+    body.hidden = true;
+    body.tabIndex = 0;
+    body.setAttribute("aria-label", "知乎推荐阅读流");
+    const toggle = readerToggle(body, "展开知乎推荐");
+    toggle.addEventListener("click", () => {
+      const open = body.hidden;
+      body.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.setAttribute("aria-label", open ? "收起知乎推荐" : "展开知乎推荐");
+      onToggle("zhihu", open);
+      syncReader();
+    });
+    return {toggle, body, dispose() { readerView = undefined; syncReader(); }};
+  }
+  function setReaderAvailable(available) {
+    phoneReader.hidden = !available;
+    if (!available) phoneReader.open = false;
+    syncReader();
+  }
+  function openReader() {
+    if (phoneVisible && !phoneReader.hidden) {
+      phoneReader.open = true;
+      syncReader();
+      return true;
+    }
+    if (visible && readerView) {
+      if (readerView.body.hidden) readerView.toggle.click();
+      return true;
+    }
+    return false;
+  }
 
   function element(tag, className, value) {
     const el = document.createElement(tag);
@@ -549,6 +609,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
 
   function get(kind, node) {
+    if (kind === "zhihu") return readerView = createReaderView();
     if (kind === "joke") return jokeView = createJoke(node);
     if (kind === "snapshot") return createSnapshot(node);
     if (kind === "conversation") {
@@ -596,23 +657,31 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
   function show(phone) {
     visible = !phone;
+    phoneVisible = phone;
+    syncReader();
     jokeView?.syncFeed();
     queueFeed.show();
     if (visible) for (const view of activities.values()) if (!view.body.hidden) view.history.show();
   }
   function hide() {
     visible = false;
+    phoneVisible = false;
+    syncReader();
     jokeView?.syncFeed();
     queueFeed.hide();
     for (const view of activities.values()) view.history.hide();
   }
   function reset() {
     hide();
+    reader.hide(true);
+    reader.element.remove();
+    phoneReader.open = false;
+    phoneReader.hidden = true;
     queueView = undefined;
     reconcile([]);
     queueData = undefined;
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset};
+  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, setReaderAvailable, openReader};
 }

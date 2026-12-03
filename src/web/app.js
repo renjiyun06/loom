@@ -117,7 +117,7 @@ const activityClient = {
   onUnauthorized: () => leaveChat(signInExpired),
 };
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
-let businessPage, businessLoad;
+let businessPage, businessLoad, openLinkedReader = false;
 const phoneBusinessStage = $("phoneBusinessStage");
 function interactiveBusinessPage() {
   return workspacePage === "business" && !phoneNavigation.matches;
@@ -141,6 +141,10 @@ function syncBusinessPage(visible) {
   }
   if (businessPage) {
     businessPage.show(phoneNavigation.matches);
+    if (openLinkedReader) {
+      openLinkedReader = false;
+      businessPage.openReader();
+    }
     return;
   }
   if (businessLoad) return;
@@ -268,7 +272,6 @@ function rememberChatPosition() {
   return {anchor, offset: anchor && messageOffset(anchor), scrollTop: messageScroll.scrollTop};
 }
 
-let zhihuPage;
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
@@ -285,15 +288,16 @@ function syncWorkspacePage() {
       focused?.focus({preventScroll: true});
     }
   }
-  if (location.hash === "#session-requests") {
+  if (location.hash === "#zhihu" || location.hash === "#session-requests") {
+    openLinkedReader = location.hash === "#zhihu";
     history.replaceState(history.state, "", location.pathname + location.search + "#business");
   } else if (phoneNavigation.matches && location.hash === "#activity") {
     history.replaceState(history.state, "", location.pathname + location.search + "#chat");
   }
   const activity = authenticated && !phoneNavigation.matches && location.hash === "#activity";
   const business = authenticated && location.hash === "#business" && Boolean($("businessPage"));
-  const zhihu = authenticated && location.hash === "#zhihu" && Boolean($("zhihuPage"));
-  const page = zhihu ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
+  if (location.hash !== "#business") openLinkedReader = false;
+  const page = business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
   const changed = workspacePage !== page;
   const nextReader = !authenticated ? null : chat ? "chat" : business && !phoneNavigation.matches && conversationHost ? "business" : null;
@@ -318,11 +322,6 @@ function syncWorkspacePage() {
   chatPane.hidden = readingSurface !== "chat";
   $("activityPage").hidden = !activity;
   if ($("businessPage")) $("businessPage").hidden = !business;
-  if ($("zhihuPage")) $("zhihuPage").hidden = !zhihu;
-  if (zhihu && !document.hidden) {
-    zhihuPage ??= window.createZhihuPage(api, () => leaveChat(signInExpired));
-    zhihuPage.show();
-  } else zhihuPage?.hide(!authenticated);
   if (changed) {
     setBusinessVoiceNotice("");
   }
@@ -333,12 +332,12 @@ function syncWorkspacePage() {
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
-  for (const link of [$("navChat"), $("navActivity"), $("navBusiness"), $("navZhihu")]) {
+  for (const link of [$("navChat"), $("navActivity"), $("navBusiness")]) {
     if (!link) continue;
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = zhihu ? "知乎推荐 · Loom" : business ? "业务组件 · Loom" : activity ? "会话活动 · Loom" : "Loom 主会话";
+  document.title = business ? "业务组件 · Loom" : activity ? "会话活动 · Loom" : "Loom 主会话";
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";

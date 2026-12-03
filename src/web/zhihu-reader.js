@@ -1,5 +1,6 @@
-window.createZhihuPage = function createZhihuPage(api, expired) {
-  const el = id => document.getElementById(id);
+export function createZhihuReader(api, expired) {
+  const root = document.getElementById("zhihuReaderTemplate").content.firstElementChild.cloneNode(true);
+  const el = id => root.querySelector("#" + id);
   const element = (tag, text) => Object.assign(document.createElement(tag), {textContent: text});
   const form = el("zhForm"), edit = el("zhEdit"), topics = el("zhTopics"), items = el("zhItems");
   let visible = false, generation = 0, timer, topic = "", rules = [], running = false;
@@ -39,14 +40,9 @@ window.createZhihuPage = function createZhihuPage(api, expired) {
     const article = document.createElement("article");
     article.className = "zh-story";
     article.dataset.id = item.id;
-    const heading = document.createElement("h2");
+    const heading = element("h3", item.title);
     let url;
     try { url = new URL(item.url); } catch {}
-    if (url?.protocol === "https:" && ["www.zhihu.com", "zhuanlan.zhihu.com"].includes(url.hostname)) {
-      const link = element("a", item.title);
-      Object.assign(link, {href: url.href, target: "_blank", rel: "noopener noreferrer"});
-      heading.append(link);
-    } else heading.textContent = item.title;
     const matches = document.createElement("ul");
     matches.className = "zh-matches";
     for (const match of item.matches) {
@@ -58,6 +54,11 @@ window.createZhihuPage = function createZhihuPage(api, expired) {
     const body = document.createElement("p");
     body.className = "zh-body";
     details.append(element("summary", "本地正文"), body);
+    if (url?.protocol === "https:" && ["www.zhihu.com", "zhuanlan.zhihu.com"].includes(url.hostname)) {
+      const link = element("a", "在知乎查看原文 ↗");
+      Object.assign(link, {href: url.href, target: "_blank", rel: "noopener noreferrer"});
+      details.append(link);
+    }
     let loading = false, loaded = false;
     details.addEventListener("toggle", async () => {
       if (!details.open || loaded || loading) return;
@@ -171,6 +172,7 @@ window.createZhihuPage = function createZhihuPage(api, expired) {
     });
   });
   return {
+    element: root,
     show() {
       if (visible) return;
       visible = true;
@@ -187,4 +189,4 @@ window.createZhihuPage = function createZhihuPage(api, expired) {
       }
     }
   };
-};
+}

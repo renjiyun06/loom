@@ -1794,7 +1794,7 @@ async function run() {
     };
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
-    ['/zhihu.css', ['zhihu.css', 'text/css']], ['/zhihu-page.js', ['zhihu-page.js', 'application/javascript']],
+    ['/zhihu-reader.js', ['zhihu-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
@@ -2017,11 +2017,16 @@ async function run() {
     await shell.setViewport({width: 1280, height: 760});
     await shell.goto(origin + '#business');
     const card = '#businessCanvas [data-node-id="zhihu"]';
-    await shell.waitForSelector(card);
+    const toggle = card + ' .bc-reader-toggle';
+    await shell.waitForSelector(toggle);
+    assert.equal(await shell.$('#navZhihu, #zhihuPage'), null);
+    assert.equal(await shell.$eval(toggle, el => el.getAttribute('aria-expanded')), 'false');
+    const locationBefore = shell.url();
     await shell.$eval(card, node => node.focus());
     await shell.keyboard.press('Enter');
-    await shell.waitForSelector('.zh-story', {visible: true});
-    assert.equal(await shell.title(), '知乎推荐 · Loom');
+    await shell.waitForSelector(card + ' foreignObject .zh-story', {visible: true});
+    assert.equal(shell.url(), locationBefore);
+    assert.equal(await shell.title(), '业务组件 · Loom');
     await shell.click('.zh-story summary');
     await shell.waitForFunction(() => document.querySelector('.zh-body').textContent === '完整的本地正文');
     await shell.click('#zhRun');
@@ -2036,22 +2041,32 @@ async function run() {
     await shell.click('#zhTopics button:last-child');
     await shell.waitForSelector('#zhEmpty:not([hidden])');
     assert.equal(await shell.$$eval('.zh-story', nodes => nodes.length), 0);
+    await shell.focus('#zhTopics button:last-child');
+    await shell.keyboard.press('Escape');
+    await shell.waitForSelector('#businessZhihu', {hidden: true});
+    await shell.click(toggle);
+    await shell.waitForSelector('#businessZhihu', {visible: true});
+    assert.equal(shell.url(), locationBefore);
+    await shell.goto(origin + '#zhihu');
+    await shell.waitForSelector(card + ' .zh-reader', {visible: true});
+    assert.equal(new URL(shell.url()).hash, '#business');
+    await shell.click('#navChat');
     await shell.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
-    await shell.click('.zh-back');
     await shell.waitForSelector('#phoneActivityToggle', {visible: true});
     await shell.tap('#phoneActivityToggle');
     await shell.tap('#phoneBusinessTab');
-    await shell.waitForSelector('.zh-phone-link', {visible: true});
+    const phoneSummary = '#phoneBusinessPanel #phoneZhihu > summary';
+    await shell.waitForSelector(phoneSummary, {visible: true});
     await shell.$eval('#phoneActivityDrawer', async el => {
       await Promise.all(el.getAnimations({subtree: true}).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
     });
-    await shell.waitForFunction(() => {
-      const link = document.querySelector('.zh-phone-link'), box = link.getBoundingClientRect();
-      return !link.closest('[inert]') && link.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-    });
-    await shell.tap('.zh-phone-link');
-    await shell.waitForSelector('#zhihuPage', {visible: true});
-    assert.ok(await shell.$eval('#zhihuPage', e => e.scrollWidth <= e.clientWidth));
+    await shell.tap(phoneSummary);
+    await shell.waitForSelector('#phoneZhihu[open] .zh-reader', {visible: true});
+    assert.equal(new URL(shell.url()).hash, '#chat');
+    assert.ok(await shell.$eval('#phoneZhihu', e => e.scrollWidth <= e.clientWidth));
+    await shell.tap(phoneSummary);
+    await shell.waitForSelector('#phoneZhihu:not([open])');
+    assert.ok(await shell.$eval('#phoneBusinessCanvas', svg => svg.checkVisibility()));
   }
   if (zhihuOnly) {
     firstState.resolve();
@@ -2237,7 +2252,6 @@ async function run() {
   assert.ok(await shell.$('::-p-aria(主会话[role="link"])'));
   assert.ok(await shell.$('::-p-aria(会话活动[role="link"])'));
   assert.ok(await shell.$('::-p-aria(业务组件[role="link"])'));
-  assert.ok(await shell.$('::-p-aria(知乎推荐[role="link"])'));
   assert.equal(await shell.$('#navSessionRequests, #sessionRequestsPage'), null);
   const rail = await shell.$eval('.workspace-nav', nav => ({width: nav.getBoundingClientRect().width, text: nav.innerText.trim(),
     logo: nav.querySelector('img')?.naturalWidth,
@@ -2245,7 +2259,7 @@ async function run() {
   assert.ok(rail.width > 0 && rail.width <= 64, JSON.stringify(rail));
   assert.equal(rail.text, '');
   assert.ok(rail.logo > 0);
-  assert.ok(rail.icons.length === 5 && rail.icons.every(width => width > 0));
+  assert.ok(rail.icons.length === 4 && rail.icons.every(width => width > 0));
   const logoFilters = await shell.$$eval('.app-logo', logos => logos.flatMap(logo => {
     const filters = [];
     for (let node = logo; node; node = node.parentElement) filters.push(getComputedStyle(node).filter);

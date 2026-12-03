@@ -1455,7 +1455,13 @@ async function verifyBusinessPage(page, origin, publishReply) {
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
   assert.deepEqual(await page.$$eval('#businessPage .business-tools button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
     ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut']);
-  assert.ok(await page.$eval('#businessReset', button => button.closest('.business-tools')?.contains(document.getElementById('businessFit'))));
+  const toolbar = await page.$eval('#businessReset', button => {
+    const tools = button.closest('.business-tools').getBoundingClientRect();
+    const stage = button.closest('.business-stage').getBoundingClientRect();
+    return {right: stage.right - tools.right, bottom: stage.bottom - tools.bottom, text: button.innerText.trim(),
+      label: button.getAttribute('aria-label'), icon: button.querySelector('svg').checkVisibility()};
+  });
+  assert.deepEqual(toolbar, {right: 4, bottom: 4, text: '', label: '还原布局', icon: true});
   assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), '主会话');
   assert.equal(await page.$eval('[data-node-id="session:cedar"] .bc-title', el => el.textContent), 'cedar');
   await verifyCanvasVoice(page);

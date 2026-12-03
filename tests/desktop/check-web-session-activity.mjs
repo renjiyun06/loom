@@ -1504,8 +1504,12 @@ async function verifyBusinessPage(page, origin, publishReply) {
 
   await page.click('#businessFit');
   const folder = '#businessCanvas [data-node-id="project:chord"]';
-  const reader = folder + ' .bc-snapshot-body';
+  const card = '#businessCanvas [data-node-id="snapshot:chord"]';
+  const reader = card + ' .bc-snapshot-body';
+  assert.equal(await page.$(folder + ' .bc-reader-toggle'), null);
   await page.click(folder + ' .bc-shape');
+  assert.equal(await page.$eval(reader, el => el.hidden), true);
+  await page.click(card + ' .bc-shape');
   await page.waitForSelector(reader + ' strong', {visible: true});
   assert.equal(await page.$eval(reader + ' strong', el => el.textContent), '平面几何');
   assert.match(await page.$eval(reader + ' .bc-snapshot-meta', el => el.textContent), /覆盖 3 条归属对话.*序号 1–3/);
@@ -1513,13 +1517,12 @@ async function verifyBusinessPage(page, origin, publishReply) {
   await page.focus(reader);
   await page.keyboard.press('Escape');
   await page.waitForSelector(reader, {hidden: true});
-  await page.click('#businessFit');
-  const empty = '#businessCanvas [data-node-id="project:new-project"]';
-  await page.focus(empty + ' .bc-reader-toggle');
+  await page.focus(card + ' .bc-reader-toggle');
   await page.keyboard.press('Enter');
-  await page.waitForFunction(s => document.querySelector(s + ' .bc-snapshot-status')?.textContent === '尚未生成项目快照。', {}, empty);
-  await page.keyboard.press('Escape');
-  await page.waitForSelector(empty + ' .bc-snapshot-body', {hidden: true});
+  await page.waitForSelector(reader + ' strong', {visible: true});
+  await page.click(card + ' .bc-reader-toggle');
+  await page.waitForSelector(reader, {hidden: true});
+  assert.equal(await page.$('#businessCanvas [data-node-id="snapshot:new-project"]'), null);
 
   await page.click('#businessFit');
   const before = await positions();

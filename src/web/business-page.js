@@ -413,13 +413,12 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     body.id = "business-snapshot-" + (++nextId);
     body.tabIndex = 0;
     body.hidden = true;
-    const toggle = readerToggle(body, "展开" + node.title + "的项目快照");
-    const heading = element("h2", "bc-snapshot-heading", "最新快照");
+    const toggle = readerToggle(body, "展开" + node.title);
     const meta = element("p", "bc-snapshot-meta");
     const content = element("div", "message-text");
     const status = element("p", "bc-snapshot-status");
     status.setAttribute("role", "status");
-    body.append(heading, meta, status, content);
+    body.append(meta, status, content);
     let pending;
     function cancel() { pending?.abort(); pending = undefined; }
     async function read() {
@@ -430,7 +429,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       meta.textContent = "";
       content.replaceChildren();
       try {
-        const {snapshot} = await api("business/project-snapshot?project=" + encodeURIComponent(node.projectId), {signal: request.signal});
+        const {snapshot} = await api("business/project-snapshot?project=" + encodeURIComponent(node.snapshotProjectId), {signal: request.signal});
         if (request !== pending) return;
         if (!snapshot) { status.textContent = "尚未生成项目快照。"; return; }
         renderReply(content, snapshot.text);
@@ -451,8 +450,8 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     function update(next) {
       const changed = node.snapshotAt !== next.snapshotAt;
       node = next;
-      body.setAttribute("aria-label", node.title + "的项目快照");
-      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + node.title + "的项目快照");
+      body.setAttribute("aria-label", node.title);
+      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + node.title);
       if (changed && !body.hidden) read();
     }
     toggle.addEventListener("click", () => {

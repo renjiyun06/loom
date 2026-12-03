@@ -273,7 +273,7 @@ function renderNode(group, node, voiceControl, detail) {
   drawing.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
   );
-  if (seams) drawing.append(element("path", { class: "bc-seam", d: detail ? outline(node.data)[1] : seams,
+  if (seams) drawing.append(element("path", { class: "bc-seam", d: detail && !detail.headerToggle ? outline(node.data)[1] : seams,
     stroke: "currentColor", fill: node.kind === "component" ? "white" : "none" }));
   const content = element("g");
   drawing.append(content);
@@ -780,7 +780,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group" });
         if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
-        const kind = n.projectId ? "snapshot" : n.sessionId ? "activity" :
+        const kind = n.snapshotProjectId ? "snapshot" : n.sessionId ? "activity" :
           n.id === "channel" ? "conversation" : n.id === "call-queue" ? "queue" : null;
         if (details && kind) {
           const view = details.get(kind, n);

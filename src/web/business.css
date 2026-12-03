@@ -219,13 +219,13 @@
   overflow: auto; overscroll-behavior: contain; padding: .5em .65em;
   border-block-start: 1px solid var(--line); line-height: 1.55; overflow-wrap: anywhere;
 }
-.bc-snapshot-body > :is(h2, p) { margin: 0 0 .4em; }
+.bc-snapshot-body > p { margin: 0 0 .4em; }
 .bc-snapshot-body > p:empty { display: none; }
 .bc-snapshot-meta, .bc-snapshot-status { color: var(--muted); }
 :is(.bc-activity-body, .bc-conversation-body, .bc-snapshot-body) {
   font-size: calc(var(--bc-text-size) * var(--bc-panel-type-scale, 1));
 }
-.bc-snapshot-heading, :is(.bc-activity-body, .bc-conversation-body, .bc-snapshot-body) :is(.message-text h2, .empty-chat h2) {
+:is(.bc-activity-body, .bc-conversation-body, .bc-snapshot-body) :is(.message-text h2, .empty-chat h2) {
   font-size: calc(var(--bc-title-size) * var(--bc-panel-type-scale, 1));
 }
 .bc-snapshot-meta, .bc-activity-body .chat-summary-meta,

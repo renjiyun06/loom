@@ -1270,7 +1270,9 @@ async function verifyBusinessPage(page, origin, publishReply) {
     assert.ok(await page.$(panel + ' [data-id="fixture-60"] .message-voice audio'));
     const viewport = await page.$eval(panel + ' #messageScroll', el => el.getBoundingClientRect().toJSON());
     assert.ok(viewport.width > 260 && viewport.height > 160, 'Conversation should have space to read: ' + JSON.stringify(viewport));
-    assert.ok(viewport.width <= 761 && viewport.height <= 501, 'The opened transcript should stay compact: ' + JSON.stringify(viewport));
+    assert.ok(viewport.width <= 381 && viewport.height <= 501, 'The opened transcript should stay compact: ' + JSON.stringify(viewport));
+    assert.ok(await page.$eval(panel + ' #messageScroll', el => el.scrollWidth <= el.clientWidth + 1),
+      'Long code lines should scroll within their block without widening the transcript');
     const bounds = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
     assert.ok(Math.abs(viewport.width - bounds.width) < 2 && Math.abs(viewport.height - bounds.height) < 2,
       'The transcript fills the expanded desktop node');

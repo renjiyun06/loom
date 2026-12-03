@@ -364,7 +364,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
 
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    const preferred = slot.kind === "conversation" ? Math.min(760, width * .85) : 356;
+    const preferred = slot.kind === "conversation" ? Math.min(380, width * .425) : 356;
     return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
 

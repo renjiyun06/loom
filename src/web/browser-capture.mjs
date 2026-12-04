@@ -179,7 +179,7 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
     browser = await require('puppeteer-core').launch({
       executablePath: chromiumPath(),
       userDataDir: profile,
-      headless: true,
+      headless: false,
       pipe: true,
       defaultViewport: viewport,
       ignoreDefaultArgs: ['--mute-audio'],
@@ -190,7 +190,6 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
         '--remote-debugging-pipe',
         '--remote-debugging-port=0',
         '--remote-debugging-address=127.0.0.1',
-        `--screen-info={${captureSize.width}x${captureSize.height}}`,
         `--window-size=${viewport.width},${viewport.height + 128}`,
         '--auto-select-tab-capture-source-by-title=' + marker,
         '--autoplay-policy=no-user-gesture-required',

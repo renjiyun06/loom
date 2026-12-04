@@ -37,13 +37,13 @@
 }
 .business-minimap[hidden] { display: none; }
 .business-minimap:focus-visible { outline: 2px solid var(--focus-line); }
-.bc-mini-edges { fill: none; stroke: #b2b8b5; stroke-width: .75px; vector-effect: non-scaling-stroke; }
-.bc-mini-nodes { fill: #8b9790; }
-.bc-mini-view { fill: #398159; fill-opacity: .08; stroke: #39774f; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.bc-mini-edges { fill: none; stroke: #b6b6b6; stroke-width: .75px; vector-effect: non-scaling-stroke; }
+.bc-mini-nodes { fill: #949494; }
+.bc-mini-view { fill: var(--muted); fill-opacity: .08; stroke: var(--muted); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 @media (forced-colors: active) {
   .bc-mini-edges { stroke: GrayText; }
   .bc-mini-nodes { fill: CanvasText; }
-  .bc-mini-view { fill: none; stroke: Highlight; }
+  .bc-mini-view { fill: none; stroke: CanvasText; }
 }
 .phone-business-stage { display: none; }
 .phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }

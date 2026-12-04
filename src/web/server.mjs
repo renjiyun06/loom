@@ -18,6 +18,7 @@ import {readBusinessSources} from './business-sources.mjs';
 import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
+import {startBrowserAgent} from './browser-agent.mjs';
 
 const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.json'), 'utf8')
   .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
@@ -849,22 +850,29 @@ export async function start(config) {
   await fs.mkdir(path.dirname(sessionDatabase), {recursive: true});
   const bridge = createLiveBridge();
   const mermaid = createMermaidRenderer();
-  const browserWorkspace = createBrowserWorkspace(path.join(root, 'state', 'web', 'browser'));
+  const browserDirectory = path.join(root, 'state', 'web', 'browser');
+  const browserWorkspace = createBrowserWorkspace(browserDirectory);
   const loginSessions = new LoginSessions(sessionDatabase);
+  let server, agent;
   try {
-    const server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
+    server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
       createHandler({...config, origin, loginSessions, mermaid, browserWorkspace, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
     server.once('close', () => {
+      agent?.close();
       bridge.close();
       loginSessions.close();
       mermaid.close().catch(() => {});
       browserWorkspace.close().catch(() => {});
     });
     await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
+    agent = await startBrowserAgent(browserDirectory, browserWorkspace);
     return server;
   } catch (error) {
-    bridge.close();
-    loginSessions.close();
+    if (server?.listening) server.close();
+    else {
+      bridge.close();
+      loginSessions.close();
+    }
     throw error;
   }
 }

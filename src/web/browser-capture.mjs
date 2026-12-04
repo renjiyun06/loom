@@ -186,6 +186,10 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
       timeout: 20000,
       protocolTimeout: 20000,
       args: [
+        // Keep Loom's lifetime pipe, and allow the local agent to attach separately.
+        '--remote-debugging-pipe',
+        '--remote-debugging-port=0',
+        '--remote-debugging-address=127.0.0.1',
         `--screen-info={${captureSize.width}x${captureSize.height}}`,
         `--window-size=${viewport.width},${viewport.height + 128}`,
         '--auto-select-tab-capture-source-by-title=' + marker,
@@ -244,6 +248,18 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
     });
     await host.evaluate(setupCapture, captureSize);
     return {
+      async agentTarget(page) {
+        const session = await page.createCDPSession();
+        try {
+          const {targetInfo} = await session.send('Target.getTargetInfo');
+          const [port, route] = (await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/);
+          if (!/^\d{1,5}$/.test(port) || !/^\/devtools\/browser\/[\da-f-]+$/i.test(route))
+            throw Error('无法读取后台 Chrome 连接信息。');
+          return {endpoint: 'ws://127.0.0.1:' + port + route, targetId: targetInfo.targetId};
+        } finally {
+          await session.detach();
+        }
+      },
       async tab(id) {
         const page = await browser.newPage();
         try {

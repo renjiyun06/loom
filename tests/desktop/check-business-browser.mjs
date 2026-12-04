@@ -5,12 +5,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import {createRequire} from 'node:module';
-import {execFileSync} from 'node:child_process';
+import {execFile, execFileSync} from 'node:child_process';
+import {promisify} from 'node:util';
 import {fileURLToPath} from 'node:url';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
 import {createBrowserWorkspace} from '../../src/web/browser-workspace.mjs';
 import {openBrowserCapture} from '../../src/web/browser-capture.mjs';
+import {requestBrowserAgent, startBrowserAgent} from '../../src/web/browser-agent.mjs';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
 
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-browser-ui-'));
@@ -41,7 +43,7 @@ const proxy = http.createServer((req, res) => {
       <defs><pattern id="lines" width="1" height="32" patternUnits="userSpaceOnUse">
         <rect width="1" height="32" fill="white"/><rect width=".5" height="32" fill="black"/>
       </pattern></defs><rect width="128" height="32" fill="url(#lines)"/>
-    </svg></body>`;
+    </svg><button onclick="document.body.style.background='rgb(17,27,213)'">Change color</button></body>`;
   res.writeHead(200, {'Content-Type': 'text/html;charset=utf-8'}).end(new URL(req.url).pathname === '/static' ? staticPage : fixture);
 });
 proxy.on('connect', (req, s) => {
@@ -56,6 +58,8 @@ const sessions = new LoginSessions(':memory:');
 let handler;
 let httpInputs = 0;
 const fallback = process.argv.includes('--fallback');
+const testAgent = process.argv.includes('--agent'), session = 'loom-browser-test-' + process.pid;
+let control, agent;
 const site = http.createServer((req, res) => {
   if (req.url === '/api/business/browser/input') httpInputs++;
   if (fallback && req.url === '/api/business/browser/peer' && req.headers.cookie) return res.writeHead(503).end();
@@ -81,6 +85,20 @@ const chrome = await require('puppeteer-core').launch({
   args: ['--autoplay-policy=no-user-gesture-required']
 });
 try {
+  if (testAgent) {
+    control = await startBrowserAgent(directory, workspace);
+    const command = process.platform === 'win32' ? ['powershell.exe', '-NoProfile', '-File',
+      execFileSync('powershell.exe', ['-NoProfile','-Command','(Get-Command agent-browser.ps1).Source'],
+        {encoding:'utf8', windowsHide:true}).trim()] : ['agent-browser'];
+    agent = async (...args) => (await promisify(execFile)(command[0],
+      [...command.slice(1), '--session', session, ...args], {windowsHide:true, timeout:35000})).stdout;
+    const {endpoint, targetId} = await requestBrowserAgent(directory, 'attach', session);
+    assert.equal(new URL(endpoint).hostname, '127.0.0.1');
+    await agent('--cdp', endpoint, '--pin-tab', 'tab', targetId);
+    await agent('open', 'http://fixture.test/static');
+    assert.match(await agent('snapshot','-i'), /button "Change color"/);
+    assert.equal(workspace.state().tabs[0].url, 'http://fixture.test/static');
+  }
   assert.equal((await fetch(origin + '/api/business/browser/state')).status, 401);
   assert.equal((await fetch(origin + '/api/business/browser/peer', {method:'POST'})).status, 401);
   const [page] = await chrome.pages();
@@ -114,8 +132,10 @@ try {
   });
   const address = '.bc-browser-bar input',
     movie = '.bc-browser-screen video';
-  await page.type(address, 'http://fixture.test/static');
-  await page.keyboard.press('Enter');
+  if (!testAgent) {
+    await page.type(address, 'http://fixture.test/static');
+    await page.keyboard.press('Enter');
+  }
   await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout: 35000}, movie);
   assert.equal(await page.$eval(movie, v => v.srcObject instanceof MediaStream), !fallback,
     'Check the actual media transport, including the automatic fallback.');
@@ -135,6 +155,17 @@ try {
   console.log('Decoded static page:', detail);
   assert.ok(detail.width >= 1536 && detail.height >= 864, 'The card should receive the high-density page.');
   assert.ok(detail.stripeContrast >= 160, 'Fine strokes should remain distinguishable in the received video.');
+  if (testAgent) {
+    await agent('find','role','button','click','--name','Change color');
+    await page.waitForFunction(sel => {
+      const video = document.querySelector(sel), ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(video, video.videoWidth/2, video.videoHeight/2, 1, 1, 0, 0, 1, 1);
+      const [r,g,b] = ctx.getImageData(0, 0, 1, 1).data;
+      return b > 170 && r < 60 && g < 75;
+    }, {timeout:10000}, movie);
+    assert.deepEqual(await requestBrowserAgent(directory, 'release', session), {released:true});
+    console.log('agent-browser navigated before the viewer opened; a DOM click changed pixels in the live card.');
+  }
   await page.click(address, {clickCount:3});
   await page.keyboard.type('http://fixture.test/start');
   await page.keyboard.press('Enter');
@@ -271,8 +302,10 @@ try {
     'Real Chrome, authenticated audio/video, mouse and keyboard, collapsed playback, tabs and persistent bookmarks passed.'
   );
 } finally {
+  control?.close();
   await chrome.close();
   await workspace.close().catch(() => {});
+  if (agent) await agent('close').catch(() => {});
   sessions.close();
   await close(site);
   await close(proxy);

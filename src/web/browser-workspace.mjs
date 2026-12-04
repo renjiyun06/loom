@@ -36,6 +36,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     stopped = false;
   let idleTimer;
   const viewers = new Set();
+  const agents = new Set();
   const pages = new Map(),
     clients = new Map();
   function store() {
@@ -66,11 +67,11 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
   }
   function reapIdle() {
     clearTimeout(idleTimer);
-    if (!viewers.size && !stopped && engine) {
+    if (!viewers.size && !agents.size && !stopped && engine) {
       idleTimer = setTimeout(
         () =>
           serial(async () => {
-            if (!viewers.size && engine) await engine.close();
+            if (!viewers.size && !agents.size && engine) await engine.close();
           }).catch(() => {}),
         120000
       );
@@ -110,6 +111,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     if (!engine)
       engine = await openCapture(path.join(directory, 'chrome-profile'), () => {
         engine = undefined;
+        agents.clear();
         pages.clear();
         clients.clear();
       });
@@ -248,6 +250,22 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
   }
   return {
     state,
+    agent: (action, session, id) => serial(async () => {
+      if (typeof session !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(session))
+        throw new BrowserError('请选择有效的 agent-browser 会话。');
+      if (action === 'release') {
+        agents.delete(session);
+        reapIdle();
+        return {released: true};
+      }
+      if (action !== 'attach') throw new BrowserError('未知的后台浏览器操作。');
+      const tabId = id ?? state().active ?? add('');
+      const page = await live(tabId);
+      const target = await engine.agentTarget(page);
+      agents.add(session);
+      clearTimeout(idleTimer);
+      return {tabId, ...target};
+    }),
     change: (data) => serial(() => change(data)),
     input,
     async stream(id, response, offer) {

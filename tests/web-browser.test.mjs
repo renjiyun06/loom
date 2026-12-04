@@ -5,7 +5,28 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import {createBrowserWorkspace} from '../src/web/browser-workspace.mjs';
+import {requestBrowserAgent, startBrowserAgent} from '../src/web/browser-agent.mjs';
 import {openBrowserNetwork, publicAddress} from '../src/web/browser-network.mjs';
+
+test('the local control socket requires its file credential and rejects browser-origin requests', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-browser-agent-'));
+  t.after(() => fs.rm(dir, {recursive:true, force:true}));
+  let calls = 0;
+  const control = await startBrowserAgent(dir, {agent(action, session) { calls++; return {action, session}; }});
+  t.after(() => control.close());
+  const {socketPath, token} = JSON.parse(await fs.readFile(path.join(dir, 'agent-control.json'), 'utf8'));
+  for (const headers of [{}, {authorization:'Bearer ' + token, origin:'https://example.org'}]) {
+    const status = await new Promise((resolve, reject) => {
+      http.request({socketPath, method:'POST', path:'/attach/test', headers}, res => {
+        res.resume(); resolve(res.statusCode);
+      }).once('error', reject).end();
+    });
+    assert.equal(status, 403);
+  }
+  assert.equal(calls, 0);
+  assert.deepEqual(await requestBrowserAgent(dir, 'attach', 'test'), {action:'attach', session:'test'});
+  assert.equal(calls, 1);
+});
 
 test('saved browser tabs, order, bookmarks and selection survive reopening without launching Chrome', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-tab-state-'));

@@ -1,5 +1,5 @@
 "Persistent topic streams, independent selection, renewal, and targeted cancellation."
-| dir service legacy cls sourceClass source item makeItem page select start topicRule answer record token next other state stale items reopened client mock call secondSource |
+| dir service legacy cls sourceClass source item makeItem page select start topicRule answer record token next other state stale items reopened client mock call |
 dir := FileLocator temp / ('loom-reader-test-', UUID new asString).
 [
  makeItem := [:n | Dictionary new at:'id' put:('answer-',n asString); at:'kind' put:'answer';
@@ -52,10 +52,11 @@ dir := FileLocator temp / ('loom-reader-test-', UUID new asString).
  sourceClass compile:'nextCandidate ^ (self at: #cards) ifEmpty:[nil] ifNotEmpty:[:cards | cards removeFirst]'.
  sourceClass compile:'read: candidate self at: #reads put:(self at:#reads)+1. ^ ''网页正文'''.
  sourceClass compile:'close self at: #closed put:true'.
+ sourceClass compile:'refreshFeed self at:#refreshed put:true. self at:#cards put:(self at:#next ifAbsent:[OrderedCollection new])'.
  source := sourceClass new at:#cards put:({makeItem value:9. makeItem value:30. makeItem value:30} asOrderedCollection); at:#reads put:0; yourself.
  service source:source directory:dir.
  4 timesRepeat:[service stepRound:next].
- self assert: (source at:#closed). self assert:(source at:#reads)=1.
+ self assert:(source at:#refreshed). self assert:(source includesKey:#closed) not. self assert:(source at:#reads)=1.
  self assert:service currentRound=next. self assert:(page value at:'status')='running'.
  self assert: ((page value at:'items') collect:[:r|r at:'id']) asArray = #('answer-30').
  select value:'ai'. self assert:(page value at:'runId')=token.
@@ -94,7 +95,7 @@ dir := FileLocator temp / ('loom-reader-test-', UUID new asString).
  self assert:((reopened viewBefore:0 after:0) at:'topic')='ai'. self assert:reopened wanted not.
  self assert:((reopened contentAt:'answer-1') at:'text')='旧正文'.
 
- "Resume the same stream with a fresh source and hold its second model judgment inside the real invocation queue."
+ "Resume the same stream in the same browser tab and hold its second model judgment inside the real invocation queue."
  mock := LMCodexClient newAnonymousSubclass.
  mock compile:'cancelTransportFor: invocation invocation message arguments last signal'.
  client := mock new.
@@ -107,24 +108,21 @@ dir := FileLocator temp / ('loom-reader-test-', UUID new asString).
    feed at:#lateAnswer ]'.
  cls compile:'waitSeconds: count round: token (Delay forMilliseconds:5) wait'.
 
- source := sourceClass new at:#cards put:OrderedCollection new; yourself.
- secondSource := sourceClass new at:#cards put:({makeItem value:31} asOrderedCollection); at:#reads put:0;
+ source := sourceClass new at:#cards put:OrderedCollection new; at:#next put:({makeItem value:31} asOrderedCollection); at:#reads put:0;
   at:#client put:client; at:#entered put:Semaphore new; at:#release put:Semaphore new; at:#lateAnswer put:(answer value:topicRule); yourself.
- source at:#next put:secondSource.
- cls compile:'closeSource | next | next := source ifNotNil:[source at:#next ifAbsent:[nil]]. super closeSource. source := next'.
  cls removeSelector:#activate.
  service source:source directory:dir.
  select value:'math'. start value:'math'.
  [
-  self assert:((secondSource at:#entered) waitTimeoutSeconds:5) not.
-  call := secondSource at:#call.
-  self assert:(source at:#closed). self assert:call canCancel.
+  self assert:((source at:#entered) waitTimeoutSeconds:5) not.
+  call := source at:#call.
+  self assert:(source at:#refreshed). self assert:(source includesKey:#closed) not. self assert:call canCancel.
   select value:'ai'. self assert:call canCancel.
   select value:'math'. service running:false topic:'math' revision:(page value at:'revision').
   self assert:call isCancellationRequested.
-  250 timesRepeat:[(secondSource at:#closed ifAbsent:[false]) ifFalse:[(Delay forMilliseconds:10) wait]].
-  self assert:(secondSource at:#closed ifAbsent:[false]).
- ] ensure:[service running:false. (secondSource at:#release) signal].
+  250 timesRepeat:[(source at:#closed ifAbsent:[false]) ifFalse:[(Delay forMilliseconds:10) wait]].
+  self assert:(source at:#closed ifAbsent:[false]).
+ ] ensure:[service running:false. (source at:#release) signal].
  self assert:((page value at:'items') collect:[:r|r at:'id']) asArray = #('answer-30').
 ] ensure:[dir ensureDeleteAll].
 '知乎过滤流续读、分页、跨批次去重、暂停中断与过期回包验证通过'

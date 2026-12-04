@@ -1,7 +1,11 @@
 "Read Zhihu's recommendation page using the browser profile of the Loom session."
 | source |
+Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'zhihu-background-page.st') contents.
+Smalltalk globals at:#LMZhihuReaderSource ifPresent:[:previous |
+ #(root:session: start browser:timeout: browserOptions close) do:[:selector |
+  (previous includesSelector:selector) ifTrue:[previous removeSelector:selector]]].
 source := (Object << #LMZhihuRecommendationSource
- slots: #(root profile browserSession browserCLI pageScript started exhausted seen candidates);
+ slots: #(root profile backgroundPage pageScript started exhausted seen candidates);
  package: 'Loom-Application') install.
 
 source compile: 'root: installationRoot session: sessionId
@@ -12,35 +16,28 @@ source compile: 'root: installationRoot session: sessionId
   ifFalse: [ self error: ''Invalid Loom browser session ID'' ].
  root := installationRoot.
  profile := root / ''state'' / ''browser-profiles'' / name.
- browserSession := ''loom-zhihu-'', UUID new asString.
  started := false.
  exhausted := false.
  seen := Set new.
  candidates := OrderedCollection new'.
-source compile: 'findBrowserCLI
- | where paths |
- where := (OSEnvironment current at: ''SystemRoot'') asFileReference / ''System32'' / ''where.exe''.
- #(''agent-browser.exe'' ''agent-browser.cmd'') do: [ :name |
-  paths := [ LMPlatformTools run: where arguments: { ''$PATH:'', name } timeout: 5 ]
-   on: Error do: [ :error | '''' ].
-  paths lines do: [ :path | | executable |
-   path trimBoth ifNotEmpty: [
-    executable := path trimBoth asFileReference.
-    name = ''agent-browser.cmd'' ifTrue: [
-     executable := executable parent / ''node_modules'' / ''agent-browser'' / ''bin'' / ''agent-browser-win32-x64.exe'' ].
-    executable isFile ifTrue: [ ^ executable ] ] ] ].
- self error: ''agent-browser executable is unavailable on PATH'''.
 source compile: 'start
- started ifTrue: [ ^ self ].
+ started ifTrue:[^ self].
  self requireExactProfile.
- browserCLI := self findBrowserCLI.
  pageScript := (root / ''src'' / ''runtime'' / ''zhihu-recommendations-page.js'') contents.
- started := true.
- self browser: { ''open''. ''https://www.zhihu.com/'' } timeout: 40.
- 12 timesRepeat: [
-  (self enqueueCurrentCards) ifTrue: [ ^ self ].
-  (Delay forMilliseconds: 300) wait ].
- self error: ''The Zhihu recommendation feed did not load'''.
+ backgroundPage := LMZhihuBackgroundPage new.
+ backgroundPage open:''https://www.zhihu.com/'' profile:profile root:root.
+ started := true. self waitForFeed'.
+
+source compile: 'refreshFeed
+ backgroundPage navigate:''https://www.zhihu.com/''.
+ candidates removeAll. seen removeAll. exhausted := false.
+ self waitForFeed'.
+
+source compile: 'waitForFeed
+ 20 timesRepeat:[
+  self enqueueCurrentCards ifTrue:[^ self].
+  (Delay forMilliseconds:300) wait].
+ self error:''知乎推荐页未能加载。'''.
 source compile: 'requireExactProfile
  | name exact |
  "Loom session IDs can differ only by case, while Windows paths usually cannot."
@@ -50,21 +47,11 @@ source compile: 'requireExactProfile
  (exact notNil and: [ exact isDirectory ]) ifFalse: [
   self error: ''This Loom session has no browser profile. Open Zhihu and sign in first.'' ].
  profile := exact'.
-source compile: 'browserOptions
- ^ { ''--session''. browserSession. ''--profile''. profile fullName. ''--no-webmcp''. ''--json'' }'.
-source compile: 'browser: arguments timeout: seconds
- | options payload |
- options := self browserOptions.
- payload := STONJSON fromString: (LMPlatformTools run: browserCLI
-  arguments: options, arguments timeout: seconds).
- (payload at: ''success'' ifAbsent: [ false ]) ifFalse: [
-  self error: ''Zhihu browser command failed: '', (payload at: ''error'' ifAbsent: [ ''unknown error'' ]) asString ].
- ^ payload at: ''data'''.
 source compile: 'page: request
  | script reply |
- script := ''('', pageScript, '')('', (STONJSON toString: request), '')''.
- reply := (self browser: { ''eval''. ''-b''. ZnBase64Encoder new encode: script utf8Encoded } timeout: 15)
-  at: ''result''.
+ backgroundPage paintBackgroundPage.
+ script := ''('', pageScript, '')('', (STONJSON toString:request), '')''.
+ reply := backgroundPage evaluate:script.
  (reply at: ''state'') = ''pageError'' ifTrue: [ self error: (reply at: ''message'') ].
  ^ reply'.
 source compile: 'enqueueCurrentCards
@@ -93,7 +80,7 @@ source compile: 'read: candidate
  (reply at: ''state'') = ''ok'' ifTrue: [ ^ reply at: ''text'' ].
  (reply at: ''state'') = ''unavailable'' ifTrue: [ ^ nil ].
  (reply at: ''state'') = ''expand'' ifTrue: [
-  self browser: { ''click''. reply at: ''selector'' } timeout: 15 ].
+  (backgroundPage click:(reply at:''selector'')) ifFalse:[^ nil] ].
  request at: ''command'' put: ''read''.
  request at: ''previousLength'' put: (reply at: ''previousLength'' ifAbsent: [ nil ]).
  12 timesRepeat: [
@@ -103,8 +90,8 @@ source compile: 'read: candidate
   (reply at: ''state'') = ''unavailable'' ifTrue: [ ^ nil ] ].
  ^ nil'.
 source compile: 'close
- started ifFalse: [ ^ self ].
- started := false.
- exhausted := true.
- LMPlatformTools run: browserCLI arguments: { ''--session''. browserSession. ''close'' } timeout: 15'.
+ backgroundPage ifNotNil:[backgroundPage close. backgroundPage := nil].
+ started := false. exhausted := true'.
+#(findBrowserCLI browserOptions browser:timeout:) do:[:selector |
+ (source includesSelector:selector) ifTrue:[source removeSelector:selector]].
 source

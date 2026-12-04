@@ -1,44 +1,5 @@
-"Continuous reading uses one labelled tab in the dedicated, visible session."
-| browser reader service |
-browser := (LMZhihuRecommendationSource << #LMZhihuReaderSource slots: #(target attachOnly); package: 'Loom-Application') install.
-browser compile: 'root: installationRoot session: sessionId
- super root: installationRoot session: sessionId.
- browserSession := sessionId asString'.
-browser compile: 'start
- | tabs existing opened info |
- started ifTrue: [ ^ self ].
- self requireExactProfile.
- browserCLI := self findBrowserCLI.
- attachOnly := true.
- info := super browser: #(''session'' ''info'') timeout: 10.
- attachOnly := ((info at: ''runtime'' ifAbsent: [ nil ]) ifNil: [ Dictionary new ])
-  at: ''browserLaunched'' ifAbsent: [ false ].
- pageScript := (root / ''src'' / ''runtime'' / ''zhihu-recommendations-page.js'') contents.
- tabs := (super browser: #(''tab'' ''list'') timeout: 20) at: ''tabs''.
- attachOnly := true.
- existing := tabs detect: [ :tab | (tab at: ''label'' ifAbsent: [ nil ]) = ''loom-reader'' ] ifNone: [ nil ].
- existing ifNil: [
-  opened := super browser: #(''tab'' ''new'' ''--label'' ''loom-reader'') timeout: 20.
-  target := opened at: ''targetId'' ]
- ifNotNil: [ target := existing at: ''targetId'' ].
- self browser: #(''open'' ''https://www.zhihu.com/'') timeout: 40.
- started := true.
- 20 timesRepeat: [
-  self enqueueCurrentCards ifTrue: [ ^ self ].
-  (Delay forMilliseconds: 300) wait ].
- self error: ''知乎推荐页未能加载，请检查专用浏览器后重新启动。'''.
-browser compile: 'browser: arguments timeout: seconds
- target ifNotNil: [ super browser: { ''tab''. target } timeout: 10 ].
- ^ super browser: arguments timeout: seconds'.
-browser compile: 'browserOptions
- attachOnly == true ifTrue: [ ^ { ''--session''. browserSession. ''--json'' } ].
- ^ { ''--session''. browserSession. ''--profile''. profile fullName. ''--headed''. ''--json'' }'.
-browser compile: 'close
- target ifNotNil: [ | owned |
-  owned := target. target := nil.
-  super browser: { ''tab''. ''close''. owned } timeout: 15 ].
- started := false. exhausted := true'.
-
+"Continuous reading shares the background browser implementation with one-shot reading."
+| reader service |
 reader := (LoomZhihuRecommendations << #LMZhihuReader slots: #(worker mutex phase workerRound judgment); package: 'Loom-Application') install.
 reader compile: 'initializeAt: dir
  self source: nil directory: dir.
@@ -253,9 +214,11 @@ reader compile: 'judge: item rules: rules
 
 reader compile: 'stepRound: token
  | candidate item id rule text |
- source ifNil:[source := LMZhihuReaderSource new root:ExperimentRoot session:#zhihu; yourself].
+ source ifNil:[source := LMZhihuRecommendationSource new root:ExperimentRoot session:#zhihu; yourself].
  candidate := source nextCandidate.
- candidate ifNil:[phase := ''等待新推荐''. self closeSource. ^ self waitSeconds:20 round:token].
+ candidate ifNil:[
+  phase := ''等待新推荐''. self waitSeconds:20 round:token.
+  self currentRound=token ifTrue:[source refreshFeed]. ^ self].
  id := candidate at:''id''.
  rule := self ruleFor:id round:token.
  rule ifNil:[^ self waitSeconds:1 round:token].

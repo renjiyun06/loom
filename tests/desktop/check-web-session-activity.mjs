@@ -1284,6 +1284,111 @@ async function snapshotActivity(page, selector) {
   }));
 }
 
+async function verifyWorkspaceVoice(page, origin) {
+  await page.setViewport({width:1280, height:760, isMobile:false, hasTouch:false});
+  await page.goto(origin + '#activity');
+  await page.waitForSelector('#navActivity[aria-current="page"]', {visible:true});
+  const popup = '#voicePopup';
+  const active = popup + ' #toggleRecording[aria-label="暂停录音"]:enabled';
+  const openVoice = () => page.click('#recordButton');
+  const installProbe = () => page.evaluate(() => {
+    if (window.workspaceVoiceProbe) return;
+    const probe = window.workspaceVoiceProbe = {captures:0, uploads:[], deny:false};
+    const get = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async options => {
+      probe.captures++;
+      if (probe.deny) throw new DOMException('Denied', 'NotAllowedError');
+      probe.stream = await get(options);
+      return probe.stream;
+    };
+    const fetch = window.fetch.bind(window);
+    window.fetch = (resource, options) => {
+      if (new URL(resource, location.href).pathname === '/api/messages' && options?.body instanceof FormData) {
+        probe.uploads.push(options.body.get('audio'));
+        if (probe.uploads.length === 1) return Promise.resolve(new Response(JSON.stringify({error:'请重试发送'}), {status:503}));
+      }
+      return fetch(resource, options);
+    };
+  });
+  await installProbe();
+  await page.keyboard.down('Control');
+  await page.keyboard.down('Alt');
+  await page.keyboard.press('KeyV');
+  await page.keyboard.up('Alt');
+  await page.keyboard.up('Control');
+  assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
+  await openVoice();
+  await page.waitForSelector(active, {visible:true});
+  assert.ok(await page.$eval(popup, panel => {
+    const rect = panel.getBoundingClientRect();
+    return Math.abs(rect.x + rect.width / 2 - innerWidth / 2) < 2 && rect.top > innerHeight * .55 &&
+      rect.bottom < innerHeight - 24 && getComputedStyle(panel).animationName === 'voice-popup-in';
+  }));
+  for (const route of ['#navBusiness', '#navChat', '#navActivity']) {
+    await page.click(route);
+    await openVoice();
+    await page.waitForSelector(active, {visible:true});
+  }
+  await page.click(active);
+  await openVoice();
+  await page.waitForSelector(popup + ' #toggleRecording[aria-label="继续录音"]', {visible:true});
+  assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 1);
+  await page.click(popup + ' #confirmRecording');
+  await page.waitForFunction(() => document.querySelector('#voicePopupNotice').textContent === '请重试发送');
+  await page.click(popup + ' #confirmRecording');
+  await page.waitForFunction(() => document.querySelector('#voicePopupNotice').textContent === '录音已发送到主会话');
+  assert.ok(await page.evaluate(() => workspaceVoiceProbe.uploads.length === 2 && workspaceVoiceProbe.uploads[0].size > 0 &&
+    workspaceVoiceProbe.uploads[0] === workspaceVoiceProbe.uploads[1] && !workspaceVoiceProbe.stream.active));
+  await page.click('#closeVoicePopup');
+  await page.waitForSelector(popup, {hidden:true});
+
+  await page.click('#navChat');
+  await page.waitForSelector('#messageInput', {visible:true});
+  await page.type('#messageInput', '保留草稿');
+  const draftText = await page.$eval('#messageInput', input => input.value);
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
+  await openVoice();
+  await page.waitForSelector(active, {visible:true});
+  assert.equal(await page.$eval(popup, panel => getComputedStyle(panel).animationName), 'none');
+  await page.click(popup + ' #cancelRecording');
+  assert.deepEqual(await page.$eval('#messageInput', input => [input.value, document.activeElement.id]), [draftText,'recordButton']);
+  await page.emulateMediaFeatures([]);
+
+  await page.click('#navBusiness');
+  await page.waitForSelector('#businessTools #recordButton', {visible:true});
+  assert.ok(await page.$eval('#businessTools', tools => {
+    const buttons = [...tools.querySelectorAll('button')];
+    const rect = tools.getBoundingClientRect(), stage = tools.parentElement.getBoundingClientRect();
+    return buttons.length === 5 && buttons.at(-1).id === 'recordButton' &&
+      buttons.every(b => b.offsetWidth <= 30 && b.offsetHeight <= 30) &&
+      stage.right - rect.right < 12 && stage.bottom - rect.bottom < 12;
+  }));
+  await page.click('#businessRecordButton');
+  await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible:true});
+  const captures = await page.evaluate(() => workspaceVoiceProbe.captures);
+  await openVoice();
+  await page.waitForSelector(active, {visible:true});
+  assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), captures);
+  await page.click(popup + ' #cancelRecording');
+
+  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+  await installProbe();
+  await page.evaluate(() => { location.hash = 'zhihu'; workspaceVoiceProbe.deny = true; });
+  await page.waitForSelector('#phoneReaderPage', {visible:true});
+  await openVoice();
+  await page.waitForFunction(() => document.querySelector('#voicePopupNotice').checkVisibility() &&
+    document.querySelector('#voicePopupNotice').textContent.includes('允许访问麦克风'));
+  await page.tap('#closeVoicePopup');
+  await page.evaluate(() => { workspaceVoiceProbe.deny = false; });
+  await openVoice();
+  await page.waitForSelector(active, {visible:true});
+  assert.ok(await page.$eval(popup, panel => {
+    const r = panel.getBoundingClientRect();
+    return r.left >= 0 && r.right <= innerWidth && r.bottom < visualViewport.height && r.top > visualViewport.height / 2;
+  }));
+  await page.tap(popup + ' #cancelRecording');
+}
+
 async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) {
   const control = (kind, id) => '#businessCanvas [data-node-id="' + kind + ':' + id + '"] .bc-detail-toggle';
   const main = control('session', 'main'), other = control('session', 'other');
@@ -1643,7 +1748,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-subtitle', el => el.textContent), '1 份资料');
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
   assert.deepEqual(await page.$$eval('#businessPage .business-tools button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
-    ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut']);
+    ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut', 'recordButton']);
   const toolbar = await page.$eval('#businessReset', button => {
     const tools = button.closest('.business-tools').getBoundingClientRect();
     const stage = button.closest('.business-stage').getBoundingClientRect();
@@ -1861,18 +1966,18 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.waitForSelector('#businessPage', {hidden: true});
   assert.equal(new URL(page.url()).hash, '#chat');
   await page.tap('#recordButton');
-  await page.waitForSelector('#composer #recordingStrip #toggleRecording:enabled', {visible: true});
+  await page.waitForSelector('#voicePopup #recordingStrip #toggleRecording:enabled', {visible: true});
   await page.tap('#phoneChatHeader .phone-nav-toggle');
   await page.tap('#phoneNav [href="#zhihu"]');
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await page.goBack();
-  await page.waitForSelector('#composer #toggleRecording[aria-label="暂停录音"]', {visible:true});
-  await assertWaveformBars(page, '#composer', 12);
+  await page.waitForSelector('#voicePopup #toggleRecording[aria-label="暂停录音"]', {visible:true});
+  await assertWaveformBars(page, '#voicePopup', 24);
   assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.activeArtwork, 'Chat and Business use the same recording symbols');
-  await page.tap('#composer #toggleRecording');
-  await page.waitForSelector('#composer #resumeIcon', {visible: true});
+  await page.tap('#voicePopup #toggleRecording');
+  await page.waitForSelector('#voicePopup #resumeIcon', {visible: true});
   assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.pausedArtwork, 'Chat and Business use the same resume symbol');
-  await page.tap('#composer #cancelRecording');
+  await page.tap('#voicePopup #cancelRecording');
   await page.waitForSelector('#recordButton', {visible: true});
 }
 
@@ -1880,7 +1985,8 @@ async function run() {
   const errors = [];
   const businessOnly = process.argv.includes('--business-only');
   const zhihuOnly = process.argv.includes('--zhihu-only');
-  if (!businessOnly && !zhihuOnly) await verifyActivityCards(errors);
+  const voiceToolsOnly = process.argv.includes('--voice-tools-only');
+  if (!businessOnly && !zhihuOnly && !voiceToolsOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -2381,7 +2487,15 @@ async function run() {
       await verifyBusinessPage(shell, origin, () => canvasConversation.messages.push({
         id: 'canvas-live', sequence: 65, role: 'assistant', text: '# 回复标题\n\n**画布里的新回复**',
         attachments: [{id: 'handout', name: '讲义.pdf'}]}), jokeRuns);
+      await verifyWorkspaceVoice(shell, origin);
     } finally { canvasConversation = undefined; }
+  }
+  if (voiceToolsOnly) {
+    firstState.resolve();
+    await verifyWorkspaceVoice(shell, origin);
+    assert.deepEqual(errors, []);
+    console.log('Site-wide main voice button, navigation, capture, retry and focus recovery passed.');
+    return;
   }
   if (businessOnly) {
     firstState.resolve();

@@ -1161,6 +1161,36 @@ button[aria-expanded="true"] > .activity-card-chevron {
   background: #9e9e9e;
 }
 
+.voice-popup {
+  position: fixed; z-index: 40; inset-inline: 0; margin: 0 auto;
+  bottom: max(env(safe-area-inset-bottom), clamp(3rem, 11dvh, 6.5rem));
+  width: min(19rem, calc(100% - 2rem)); padding: .6rem .8rem;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line);
+  border-radius: .9rem; box-shadow: 0 .4rem 1.6rem rgb(0 0 0 / .13);
+}
+:root[data-visual-viewport] .voice-popup {
+  top: calc(var(--visible-top) + var(--visible-height) - max(env(safe-area-inset-bottom), clamp(1rem, var(--visible-height) * .11, 6.5rem)));
+  bottom: auto; translate: 0 -100%;
+}
+.voice-popup-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+  font-size: .8125rem; font-weight: 600;
+}
+#voicePopupState { color: var(--muted); font-size: .75rem; font-weight: 400; }
+.voice-popup .recording { height: auto; min-height: 2.75rem; padding: 0; border: 0; gap: .25rem; }
+.voice-popup .recording-wave { min-width: 0; flex: 1; justify-content: space-evenly; gap: 1px; }
+.voice-popup .composer-icon { width: 2.75rem; min-height: 2.75rem; }
+.voice-popup .composer-icon svg { width: 1.05rem; height: 1.05rem; }
+.voice-popup p { margin: .35rem 0 .15rem; color: var(--muted); overflow-wrap: anywhere; }
+@media (prefers-reduced-motion: no-preference) {
+  .voice-popup:not([hidden]) { animation: voice-popup-in 270ms ease-out; }
+  @keyframes voice-popup-in {
+    from { opacity: 0; transform: translateY(1.1rem) scale(.96); }
+    72% { opacity: 1; transform: translateY(-.2rem) scale(1.01); }
+    to { transform: none; }
+  }
+}
+
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
   :root { --inner-width: 100%; --chat-padding: .75rem; }
   .message-scroll { scrollbar-gutter: stable; }

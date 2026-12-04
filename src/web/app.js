@@ -18,6 +18,8 @@ const fileInput = $("fileInput");
 const sendButton = $("sendButton");
 const recordButton = $("recordButton");
 const recordingStrip = $("recordingStrip");
+const voicePopup = $("voicePopup");
+const chatVoiceHost = $("audioInput").parentElement;
 const cancelRecordingButton = $("cancelRecording");
 const toggleRecordingButton = $("toggleRecording");
 const confirmRecordingButton = $("confirmRecording");
@@ -87,6 +89,7 @@ let olderQueueRefreshBefore = Infinity;
 let files = [];
 let recording;
 let voiceNoticeTimer;
+let popupNoticeTimer;
 let toolbarStatus;
 let toolbarRead;
 let nextToolbarRead = 0;
@@ -172,7 +175,7 @@ function syncBusinessPage(visible) {
       conversationHost = host;
       syncWorkspacePage();
     }, onVoiceInput: () => {
-      if (!recording) return startRecording("business");
+      if (!recording) { closeVoicePopup(); return startRecording("business"); }
       (toggleRecordingButton.disabled ? confirmRecordingButton : toggleRecordingButton).focus({preventScroll: true});
     }});
     syncCanvasSurface();
@@ -831,6 +834,7 @@ function leaveChat(message = "") {
   olderQueueRefreshBefore = Infinity;
   latestReplyId = undefined;
   closeReplyNotification();
+  closeVoicePopup();
   clearRecording();
   authenticated = false;
   conversationHost = undefined;
@@ -1740,15 +1744,63 @@ function currentRecordButton() {
   return interactiveBusinessPage() ? $("businessRecordButton") : recordButton;
 }
 
+function syncPopupHost() {
+  if (voicePopup.hidden) return;
+  const host = document.querySelector("dialog:modal") ?? document.body;
+  if (voicePopup.parentElement !== host) host.append(voicePopup);
+}
+
+function closeVoicePopup() {
+  if (voicePopup.hidden) return;
+  const restore = voicePopup.contains(document.activeElement) || document.activeElement === document.body;
+  voicePopup.hidden = true;
+  clearTimeout(popupNoticeTimer);
+  showError("voicePopupNotice");
+  syncVoiceSurface();
+  if (restore && recordButton.getClientRects().length) recordButton.focus({preventScroll:true});
+}
+
+function openVoicePopup() {
+  if (voicePopup.hidden) {
+    voicePopup.hidden = false;
+    showError("voicePopupNotice");
+  }
+  clearTimeout(popupNoticeTimer);
+  syncPopupHost();
+  syncVoiceSurface();
+  if (!recording) startRecording(workspacePage === "chat" ? "chat" : "workspace");
+  const control = !toggleRecordingButton.disabled ? toggleRecordingButton :
+    recording?.file && !confirmRecordingButton.disabled ? confirmRecordingButton : voicePopup;
+  control.focus({preventScroll:true});
+}
+
 function syncVoiceSurface() {
   const panel = $("businessVoicePanel");
-  if (!panel) return;
-  const onCanvas = authenticated && interactiveBusinessPage();
-  panel.dataset.phase = recording?.phase ?? "";
-  if (onCanvas && recordingStrip.parentElement !== panel) panel.prepend(recordingStrip);
-  if (!onCanvas && recordingStrip.parentElement !== recordButton.parentElement) recordButton.before(recordingStrip);
-  panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
-  if (onCanvas) businessPage?.positionVoicePanel();
+  const floating = !voicePopup.hidden;
+  const board = interactiveBusinessPage();
+  const dock = $("workspaceVoiceDock");
+  const buttonHost = workspacePage === "chat" ? sendButton.parentElement : board ? $("businessTools") : dock;
+  if (recordButton.parentElement !== buttonHost) {
+    buttonHost.append(recordButton);
+  }
+  dock.hidden = !authenticated || buttonHost !== dock;
+  recordButton.setAttribute("aria-expanded", String(floating));
+  const onCanvas = panel && !floating && authenticated && board;
+  const host = floating ? $("voicePopupControls") : onCanvas ? panel : chatVoiceHost;
+  if (recordingStrip.parentElement !== host) {
+    if (host === chatVoiceHost) $("audioInput").before(recordingStrip);
+    else host.prepend(recordingStrip);
+  }
+  if (panel) {
+    panel.dataset.phase = recording?.phase ?? "";
+    panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
+    if (interactiveBusinessPage()) businessPage?.positionVoicePanel();
+  }
+  if (floating) {
+    const labels = {starting:"正在打开麦克风", recording:"录音中", paused:"已暂停", finishing:"正在结束录音", draft:"待发送"};
+    setText($("voicePopupState"), sending === "voice" ? "正在发送" : labels[recording?.phase]);
+    $("closeVoicePopup").hidden = Boolean(recording);
+  }
 }
 
 function setBusinessVoiceNotice(message, duration = 0) {
@@ -1762,7 +1814,8 @@ function setBusinessVoiceNotice(message, duration = 0) {
 }
 
 function showVoiceError(message = "") {
-  if (interactiveBusinessPage()) setBusinessVoiceNotice(message);
+  if (!voicePopup.hidden) showError("voicePopupNotice", message);
+  else if (interactiveBusinessPage()) setBusinessVoiceNotice(message);
   else showError("composerError", message);
 }
 
@@ -1776,11 +1829,10 @@ function updateComposer() {
   sendButton.disabled = !canSend || !(messageInput.value.trim() || files.length);
   setButtonLabel(sendButton, textLocked ? "发送中…" : "发送");
   setSendingIcon(sendButton, textLocked);
-  recordButton.hidden = Boolean(recording);
   recordingStrip.hidden = !recording;
   recordingStrip.setAttribute("aria-busy", String(voiceLocked));
-  setButtonLabel(recordButton, canRecord ? "开始录音" : "选择语音文件");
-  cancelRecordingButton.disabled = !recording || voiceLocked;
+  setButtonLabel(recordButton, recording ? "查看主会话录音" : canRecord ? "开始主会话录音" : "选择语音文件");
+  cancelRecordingButton.disabled = !recording || (voiceLocked && (phase !== "starting" || voicePopup.hidden));
   toggleRecordingButton.disabled = phase !== "recording" && !paused;
   confirmRecordingButton.disabled = !recording || !canSend;
   setButtonLabel(confirmRecordingButton, sending === "voice" ? "发送录音中…" : "发送录音");
@@ -1851,7 +1903,7 @@ function clearRecording() {
   } catch {}
   releaseRecordingDevices(draft);
   updateComposer();
-  if (restoreFocus) currentRecordButton()?.focus({ preventScroll: true });
+  if (restoreFocus) (voicePopup.hidden ? currentRecordButton() : voicePopup)?.focus({ preventScroll: true });
 }
 
 function drawWaveform(levels) {
@@ -1957,7 +2009,8 @@ async function startRecording(source) {
     draft.phase = "recording";
     startMeter(draft);
     updateComposer();
-    if (restoreFocus && (document.activeElement === document.body || document.activeElement === currentRecordButton())) {
+    if (document.activeElement === voicePopup ||
+        (restoreFocus && (document.activeElement === document.body || document.activeElement === currentRecordButton()))) {
       toggleRecordingButton.focus({ preventScroll: true });
     }
   } catch (error) {
@@ -2034,7 +2087,10 @@ async function submitMessage(audio) {
     }
     if (audio) {
       if (recording?.file === audio) clearRecording();
-      if (interactiveBusinessPage()) setBusinessVoiceNotice("录音已发送到主会话", 2500);
+      if (!voicePopup.hidden) {
+        showError("voicePopupNotice", "录音已发送到主会话");
+        popupNoticeTimer = setTimeout(closeVoicePopup, 2500);
+      } else if (interactiveBusinessPage()) setBusinessVoiceNotice("录音已发送到主会话", 2500);
     } else {
       resizeComposer();
     }
@@ -2115,12 +2171,17 @@ $("audioInput").addEventListener("change", (event) => {
   updateComposer();
   if (!confirmRecordingButton.disabled && document.activeElement === document.body) confirmRecordingButton.focus({ preventScroll: true });
 });
-recordButton.addEventListener("click", () => startRecording("chat"));
+recordButton.addEventListener("click", openVoicePopup);
+for (const type of ["toggle", "close"]) document.addEventListener(type, event => {
+  if (event.target instanceof HTMLDialogElement) syncPopupHost();
+}, true);
+$("closeVoicePopup").addEventListener("click", closeVoicePopup);
 toggleRecordingButton.addEventListener("click", toggleRecording);
 confirmRecordingButton.addEventListener("click", confirmRecording);
 cancelRecordingButton.addEventListener("click", () => {
   clearRecording();
   showVoiceError();
+  closeVoicePopup();
 });
 $("retryButton").addEventListener("click", refreshState);
 historyButton.addEventListener("click", loadOlderMessages);
@@ -2141,7 +2202,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
-window.addEventListener("pagehide", clearRecording);
+window.addEventListener("pagehide", () => { closeVoicePopup(); clearRecording(); });
 window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.hide(); chatActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);

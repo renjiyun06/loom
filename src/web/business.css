@@ -23,6 +23,28 @@
   display: block; width: 100%; height: 100%; touch-action: none; user-select: none; cursor: grab;
 }
 .business-canvas.is-panning, .business-canvas:has(.bc-node.is-dragging) { cursor: grabbing; }
+.business-minimap {
+  position: absolute;
+  left: max(.5rem, env(safe-area-inset-left));
+  bottom: max(.5rem, env(safe-area-inset-bottom));
+  width: clamp(6.5rem, 14%, 11rem);
+  aspect-ratio: 8 / 5;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+.business-minimap[hidden] { display: none; }
+.business-minimap:focus-visible { outline: 2px solid var(--focus-line); }
+.bc-mini-edges { fill: none; stroke: #b2b8b5; stroke-width: .75px; vector-effect: non-scaling-stroke; }
+.bc-mini-nodes { fill: #8b9790; }
+.bc-mini-view { fill: #398159; fill-opacity: .08; stroke: #39774f; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+@media (forced-colors: active) {
+  .bc-mini-edges { stroke: GrayText; }
+  .bc-mini-nodes { fill: CanvasText; }
+  .bc-mini-view { fill: none; stroke: Highlight; }
+}
 .phone-business-stage { display: none; }
 .phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }
 

@@ -358,7 +358,7 @@ function renderNode(group, node, voiceControl, detail) {
   if (!openConversation) centerVertically(content, middle);
 }
 
-export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePanel, details, readOnly = false }) {
+export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, voicePanel, details, readOnly = false }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -382,7 +382,8 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   let pinch = null;
   let viewMode = camera ? "manual" : fullView ? "fit" : "initial";
   let view = camera || { x: 0, y: 0, scale: 1 };
-  let width = 0, height = 0, lastZoom = null, routes = [];
+  let width = 0, height = 0, lastZoom = null, graphBounds = null;
+  const miniView = minimap?.querySelector(".bc-mini-view");
   let previousSignature = "", previousGeometry = "", routeFrame = 0;
   let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -584,6 +585,30 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       onZoomChange?.(view.scale);
     }
     positionVoicePanel();
+    updateMinimapView();
+  }
+  function updateMinimapView() {
+    if (!minimap) return;
+    minimap.toggleAttribute("hidden", !graphBounds || !width || !height);
+    if (minimap.hasAttribute("hidden")) return;
+    const w = width / view.scale, h = height / view.scale;
+    const x = view.x - w / 2, y = view.y - h / 2;
+    miniView.setAttribute("x", x);
+    miniView.setAttribute("y", y);
+    miniView.setAttribute("width", w);
+    miniView.setAttribute("height", h);
+    // Keep the viewport and the graph visible even when panning into empty space.
+    const left = Math.min(graphBounds.left, x), top = Math.min(graphBounds.top, y);
+    const spanX = Math.max(graphBounds.right, x + w) - left;
+    const spanY = Math.max(graphBounds.bottom, y + h) - top;
+    const pad = Math.max(spanX, spanY) * .045;
+    minimap.setAttribute("viewBox", [left - pad, top - pad, spanX + 2 * pad, spanY + 2 * pad].join(" "));
+  }
+  function centerView(x, y) {
+    viewMode = "manual";
+    view = { ...view, x: clamp(x, -MAX_COORD, MAX_COORD), y: clamp(y, -MAX_COORD, MAX_COORD) };
+    transform();
+    save();
   }
   function applyPosition(n) {
     nodeGroups.get(n.id).setAttribute("transform", "translate(" + n.x + " " + n.y + ")");
@@ -677,7 +702,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     routeFrame = 0;
     const blocks = [...nodes.values()].map(n => rectangle(n, 7));
     const labelBlocks = blocks.slice();
-    routes = [];
+    const routes = [], miniEdges = [];
     const seen = new Set();
     for (const e of edges) {
       const source = nodes.get(e.source), target = nodes.get(e.target);
@@ -698,6 +723,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       const points = edgeRoute(e, source, target, blocks, originalRoute);
       routes.push(...points);
       const d = points.map((p,i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
+      if (minimap) miniEdges.push(d);
       group.classList.toggle("is-active", !!e.active);
       group.children[0].setAttribute("d", d);
       group.children[1].setAttribute("d", d);
@@ -714,6 +740,23 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     for (const [id, group] of edgeGroups) {
       if (!seen.has(id)) { group.remove(); edgeGroups.delete(id); }
     }
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    const miniNodes = [];
+    for (const n of nodes.values()) {
+      left = Math.min(left, n.x); right = Math.max(right, n.x + n.width);
+      top = Math.min(top, n.y); bottom = Math.max(bottom, n.y + n.height);
+      if (minimap) miniNodes.push(`M${n.x} ${n.y}h${n.width}v${n.height}h${-n.width}Z`);
+    }
+    for (const [x, y] of routes) {
+      left = Math.min(left, x); right = Math.max(right, x);
+      top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    graphBounds = nodes.size ? {left, right, top, bottom} : null;
+    if (minimap) {
+      minimap.querySelector(".bc-mini-edges").setAttribute("d", miniEdges.join(" "));
+      minimap.querySelector(".bc-mini-nodes").setAttribute("d", miniNodes.join(" "));
+      updateMinimapView();
+    }
     if (flight?.group) {
       const target = playbackTarget(flight.event);
       if (target?.group !== flight.group || !flight.overlay.isConnected) finishFlight(false);
@@ -729,7 +772,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
   }
   function fitView() {
-    if (!width || !height || !nodes.size) { transform(); return; }
+    if (!width || !height || !graphBounds) { transform(); return; }
     if (viewMode === "initial" && narrowView()) {
       const entry = nodes.get("channel");
       const main = nodes.get("session:main");
@@ -742,10 +785,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       transform();
       return;
     }
-    const xs = [], ys = [];
-    for (const n of nodes.values()) { xs.push(n.x, n.x+n.width); ys.push(n.y, n.y+n.height); }
-    for (const [x,y] of routes) { xs.push(x); ys.push(y); }
-    const l = Math.min(...xs), r = Math.max(...xs), t = Math.min(...ys), b = Math.max(...ys);
+    const {left: l, right: r, top: t, bottom: b} = graphBounds;
     const margin = Math.min(36, width * 0.055, height * 0.055);
     view = { x: (l+r)/2, y: (t+b)/2, scale: clamp(Math.min((width-2*margin)/Math.max(1,r-l),
       (height-2*margin)/Math.max(1,b-t)), readOnly ? 0 : 0.1, 1.25) };
@@ -1015,6 +1055,21 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   }
   const events = new AbortController();
   const listener = { signal: events.signal };
+  if (minimap) {
+    minimap.addEventListener("click", event => {
+      const matrix = minimap.getScreenCTM();
+      if (!matrix) return;
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+      centerView(point.x, point.y);
+    }, listener);
+    minimap.addEventListener("keydown", event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const dir = {ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1]}[event.key];
+      if (!dir) return;
+      event.preventDefault();
+      centerView(view.x + dir[0] * width / view.scale / 4, view.y + dir[1] * height / view.scale / 4);
+    }, listener);
+  }
   if (!readOnly) {
     svg.addEventListener("click", e => {
       const button = e.target.closest?.(".bc-voice-button, .bc-detail-toggle");

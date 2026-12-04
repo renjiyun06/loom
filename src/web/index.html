@@ -368,6 +368,12 @@ SOFTWARE.</metadata>
         <div class="business-stage desktop-business-stage">
           <p class="business-notice" id="businessNotice" role="status" hidden></p>
           <svg class="business-canvas" id="businessCanvas" role="group" tabindex="0" aria-label="业务组件关系画布"></svg>
+          <svg id="businessMinimap" class="business-minimap" role="group" tabindex="0" aria-label="画布小地图" aria-describedby="businessMinimapHelp" aria-controls="businessCanvas" hidden>
+            <desc id="businessMinimapHelp">方框表示当前视野。点击定位，或使用方向键平移画布。</desc>
+            <path class="bc-mini-edges"></path>
+            <path class="bc-mini-nodes"></path>
+            <rect class="bc-mini-view"></rect>
+          </svg>
           <div class="canvas-toolbar business-voice-panel" id="businessVoicePanel" role="group" aria-label="主会话录音" hidden>
             <div class="voice-strip-controls" id="businessVoiceControls"></div>
             <span class="business-voice-caption" aria-hidden="true">主会话录音</span>

@@ -70,6 +70,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   });
   const desktopCanvas = createBusinessCanvas({
     svg: byId("businessCanvas"),
+    minimap: byId("businessMinimap"),
     details,
     onVoiceInput: voicePanel && onVoiceInput,
     voicePanel,

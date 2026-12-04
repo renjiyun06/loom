@@ -169,7 +169,7 @@ async function assertSharedIcons(page) {
         if (!id || document.getElementById(id)?.parentElement !== catalog) errors.push(id || 'empty icon reference');
       }
       for (const svg of root.querySelectorAll('svg')) {
-        if (svg.matches('.icon-library, .business-canvas, .loom-loading-spinner') || svg.closest('#repoLink')) continue;
+        if (svg.matches('.icon-library, .business-canvas, .business-minimap, .loom-loading-spinner') || svg.closest('#repoLink')) continue;
         if (!svg.querySelector(':scope > use')) errors.push(svg.outerHTML.slice(0, 100));
       }
     }
@@ -1825,6 +1825,30 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
 
   await page.click('#businessFit');
   const before = await positions();
+  const miniFrame = () => page.$eval('#businessMinimap .bc-mini-view', rect => {
+    const r = rect.getBBox();
+    const world = document.querySelector('#businessCanvas .bc-world');
+    const actual = world.ownerSVGElement.getBoundingClientRect();
+    const matrix = world.getScreenCTM();
+    const tl = new DOMPoint(r.x, r.y).matrixTransform(matrix);
+    const br = new DOMPoint(r.x + r.width, r.y + r.height).matrixTransform(matrix);
+    return {x: r.x, width: r.width, aligned: Math.max(Math.abs(tl.x - actual.left), Math.abs(tl.y - actual.top),
+      Math.abs(br.x - actual.right), Math.abs(br.y - actual.bottom)) < 1};
+  });
+  const miniNodes = () => page.$eval('#businessMinimap .bc-mini-nodes', path => path.getAttribute('d'));
+  const fittedFrame = await miniFrame();
+  assert.ok(fittedFrame.aligned);
+  assert.equal((await miniNodes()).split('M').length - 1, before.length);
+  await page.click('#businessZoomIn');
+  const zoomedFrame = await miniFrame();
+  assert.ok(zoomedFrame.aligned && zoomedFrame.width < fittedFrame.width);
+  await page.click('#businessMinimap', {offset: {x: 24, y: 22}});
+  const pickedFrame = await miniFrame();
+  assert.ok(pickedFrame.aligned && pickedFrame.x < zoomedFrame.x && pickedFrame.width === zoomedFrame.width);
+  await page.$eval('#businessMinimap', map => map.focus());
+  await page.keyboard.press('ArrowRight');
+  assert.ok((await miniFrame()).x > pickedFrame.x);
+  await page.click('#businessFit');
   assert.equal(new Set(before.map(node => node.id)).size, before.length, 'Each canvas node needs a unique ID');
   const blank = await page.$eval('#businessCanvas', canvas => {
     const rect = canvas.getBoundingClientRect();
@@ -1841,6 +1865,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.mouse.move(blank.x + 36, blank.y + 32, {steps: 6});
   await page.mouse.up();
   const panned = await positions();
+  const pannedFrame = await miniFrame();
+  assert.ok(pannedFrame.aligned && pannedFrame.x < fittedFrame.x);
   assert.ok(panned.every((n, i) => Math.abs(n.x - before[i].x - 36) < 1 && Math.abs(n.y - before[i].y - 32) < 1),
     'Dragging the background should pan all nodes together');
   await page.click('#businessFit');
@@ -1860,11 +1886,13 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.ok(target, 'A canvas node must be visible and reachable for dragging');
   const referenceId = before.find(node => node.id !== target.id).id;
   const original = relativePosition(before, target.id, referenceId);
+  const miniatureBeforeDrag = await miniNodes();
   await page.mouse.move(target.x, target.y);
   await page.mouse.down();
   await page.mouse.move(target.x + 64, target.y + 48, {steps: 8});
   await page.mouse.up();
   const dragged = relativePosition(await positions(), target.id, referenceId);
+  assert.notEqual(await miniNodes(), miniatureBeforeDrag);
   assert.ok(dragged.x > original.x + .1 && dragged.y > original.y + .1,
     'Dragging must move the selected node relative to the other nodes');
 

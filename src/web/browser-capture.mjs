@@ -6,7 +6,12 @@ import {root} from '../tools/paths.mjs';
 import {chromiumPath} from '../tools/chromium.mjs';
 import {openBrowserNetwork} from './browser-network.mjs';
 
-export const viewport = {width: 1024, height: 576, deviceScaleFactor: 1};
+// Keep layout and pointer input in CSS pixels. Capture at 1.5x so small text survives encoding.
+export const viewport = {width: 1024, height: 576, deviceScaleFactor: 1.5};
+const captureSize = {
+  width: viewport.width * viewport.deviceScaleFactor,
+  height: viewport.height * viewport.deviceScaleFactor
+};
 export const mediaType = 'video/webm;codecs=vp8,opus';
 const require = createRequire(path.join(root, 'runtime/mermaid/package.json'));
 
@@ -32,15 +37,16 @@ async function configurePeerOrigin(profile, origin) {
 
 // This function runs only in the private capture page. Each source is selected
 // while it is still our named blank tab, before navigating to the user's URL.
-function setupCapture() {
+function setupCapture(size) {
   const sources = new Map(),
     recorders = new Map(), peers = new Map();
   const audio = new AudioContext({sampleRate: 48000});
   const mix = audio.createMediaStreamDestination();
+  const dimensions = {width: {ideal: size.width, max: size.width}, height: {ideal: size.height, max: size.height}};
   window.captureHost = {
     async attach(id) {
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: {displaySurface: 'browser', width: {ideal: 1024}, height: {ideal: 576}, frameRate: {ideal: 30, max: 30}},
+        video: {displaySurface: 'browser', ...dimensions, frameRate: {ideal: 30, max: 30}},
         audio: {
           channelCount: 2,
           echoCancellation: false,
@@ -59,7 +65,8 @@ function setupCapture() {
       }
       // Static documents need regular frames as well, or the audio and video
       // buffered ranges can stop overlapping and a viewer never gets its first frame.
-      await track.applyConstraints({frameRate:{min:24,ideal:30,max:30}});
+      await track.applyConstraints({...dimensions, frameRate: {min: 24, ideal: 30, max: 30}});
+      track.contentHint = 'detail';
       const source = audio.createMediaStreamSource(stream);
       source.connect(mix);
       await audio.resume();
@@ -91,6 +98,10 @@ function setupCapture() {
         };
         await pc.setRemoteDescription({type: 'offer', sdp: offer});
         await pc.setLocalDescription(await pc.createAnswer());
+        const videoSender = pc.getSenders().find(sender => sender.track?.kind === 'video');
+        const parameters = videoSender.getParameters();
+        parameters.encodings[0].maxBitrate = 12_000_000;
+        await videoSender.setParameters(parameters);
         if (pc.iceGatheringState !== 'complete') await new Promise(resolve => {
           const timer = setTimeout(resolve, 2000);
           pc.onicegatheringstatechange = () => {
@@ -114,7 +125,7 @@ function setupCapture() {
       const input = new MediaStream([...sources.get(id).stream.getVideoTracks(), ...mix.stream.getAudioTracks()]);
       const recorder = new MediaRecorder(input, {
         mimeType,
-        videoBitsPerSecond: 2500000,
+        videoBitsPerSecond: 8_000_000,
         audioBitsPerSecond: 128000,
         videoKeyFrameIntervalDuration: 800
       });
@@ -175,6 +186,8 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
       timeout: 20000,
       protocolTimeout: 20000,
       args: [
+        `--screen-info={${captureSize.width}x${captureSize.height}}`,
+        `--window-size=${viewport.width},${viewport.height + 128}`,
         '--auto-select-tab-capture-source-by-title=' + marker,
         '--autoplay-policy=no-user-gesture-required',
         '--proxy-server=' + network.url,
@@ -229,7 +242,7 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
       entry.tail = next.catch(() => {}).finally(() => { entry.pending--; });
       return next;
     });
-    await host.evaluate(setupCapture);
+    await host.evaluate(setupCapture, captureSize);
     return {
       async tab(id) {
         const page = await browser.newPage();

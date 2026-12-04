@@ -35,7 +35,13 @@ history.pushState({},'', '/typed?q='+encodeURIComponent(e.target.value))}</scrip
 const proxy = http.createServer((req, res) => {
   if (new URL(req.url).hostname !== 'fixture.test') return res.writeHead(403).end();
   if (new URL(req.url).pathname === '/clip.webm') return res.writeHead(200, {'Content-Type':'video/webm','Content-Length':clip.length}).end(clip);
-  const staticPage = '<!doctype html><title>Static fixture</title><body style="background:rgb(7,170,64)">Static page</body>';
+  const staticPage = `<!doctype html><meta charset="utf-8"><title>Static fixture</title>
+    <body style="background:rgb(7,170,64)"><p style="font:12px sans-serif">网页小字 · 中文输入 · Text 0123456789</p>
+    <svg style="position:absolute;left:128px;top:128px" width="128" height="32" viewBox="0 0 96 24">
+      <defs><pattern id="lines" width="1" height="32" patternUnits="userSpaceOnUse">
+        <rect width="1" height="32" fill="white"/><rect width=".5" height="32" fill="black"/>
+      </pattern></defs><rect width="128" height="32" fill="url(#lines)"/>
+    </svg></body>`;
   res.writeHead(200, {'Content-Type': 'text/html;charset=utf-8'}).end(new URL(req.url).pathname === '/static' ? staticPage : fixture);
 });
 proxy.on('connect', (req, s) => {
@@ -113,6 +119,22 @@ try {
   await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout: 35000}, movie);
   assert.equal(await page.$eval(movie, v => v.srcObject instanceof MediaStream), !fallback,
     'Check the actual media transport, including the automatic fallback.');
+  // The fixture has three stripes per two CSS pixels; upscaling a blurred capture cannot recreate them.
+  const detail = await page.$eval(movie, v => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 1;
+    const ctx = canvas.getContext('2d');
+    const scale = v.videoWidth / 1024;
+    ctx.drawImage(v, 144 * scale, 144 * scale, 64 * scale, scale, 0, 0, canvas.width, 1);
+    const pixels = ctx.getImageData(0, 0, canvas.width, 1).data;
+    let difference = 0;
+    for (let i = 0; i < canvas.width; i += 2) difference += Math.abs(pixels[4*i] - pixels[4*(i+1)]);
+    return {width:v.videoWidth, height:v.videoHeight, stripeContrast:Math.round(2 * difference / canvas.width)};
+  });
+  console.log('Decoded static page:', detail);
+  assert.ok(detail.width >= 1536 && detail.height >= 864, 'The card should receive the high-density page.');
+  assert.ok(detail.stripeContrast >= 160, 'Fine strokes should remain distinguishable in the received video.');
   await page.click(address, {clickCount:3});
   await page.keyboard.type('http://fixture.test/start');
   await page.keyboard.press('Enter');

@@ -1014,6 +1014,12 @@ async function assertMainRows(page, {recording = false, expanded = false} = {}) 
   if (expanded) assert.ok(details.top >= summary.bottom - 1, 'Activity details follow the summary: ' + diagnostic);
 }
 
+async function assertWaveformBars(page, surface, perWave) {
+  const counts = await page.$$eval(surface + ' .recording-wave', waves => waves.map(wave =>
+    [...wave.children].filter(bar => bar.getBoundingClientRect().width > 0).length));
+  assert.deepEqual(counts, [perWave, perWave], 'Visible waveform samples on ' + surface);
+}
+
 async function assertCanvasVoiceIconSizes(page) {
   const sizes = await page.evaluate(() => {
     // Compare the artwork including its stroke, across both SVG and HTML recorder surfaces.
@@ -1299,6 +1305,11 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   await page.click('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
   await assertMainRows(page, {recording: true, expanded: true});
+  await assertWaveformBars(page, '#businessVoicePanel', 20);
+  await close(main);
+  await assertWaveformBars(page, '#businessVoicePanel', 10);
+  await open(main);
+  await assertWaveformBars(page, '#businessVoicePanel', 20);
   assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   await page.click('#businessVoicePanel #cancelRecording');
   await page.waitForSelector('#businessVoicePanel', {hidden: true});
@@ -1794,6 +1805,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(new URL(page.url()).hash, '#chat');
   await page.tap('#recordButton');
   await page.waitForSelector('#composer #recordingStrip #toggleRecording:enabled', {visible: true});
+  await assertWaveformBars(page, '#composer', 12);
   await page.tap('#composer #cancelRecording');
   await page.waitForSelector('#recordButton', {visible: true});
 }

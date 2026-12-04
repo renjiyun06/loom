@@ -38,7 +38,7 @@ const diagramZoomIn = $("diagramZoomIn");
 const diagramZoomOut = $("diagramZoomOut");
 const diagramFit = $("diagramFit");
 const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
-  Array.from({ length: 12 }, () => wave.appendChild(document.createElement("span"))));
+  Array.from({ length: 24 }, () => wave.appendChild(document.createElement("span"))));
 const composerStatus = $("composerStatus");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const phoneNavigation = window.matchMedia("(max-width: 52rem), (pointer: coarse) and (max-height: 32rem)");
@@ -1881,7 +1881,7 @@ function startMeter(draft) {
       levels.push(Math.min(100, Math.round(300 * Math.sqrt(energy / samples.length))));
       if (levels.length > waveBars.length) levels.shift();
       drawWaveform(levels);
-    }, 50);
+    }, 25); // 48 samples retain the same 1.2 seconds of audio at either waveform density.
   } catch {
     context.close().catch(() => {});
     draft.audioContext = undefined;

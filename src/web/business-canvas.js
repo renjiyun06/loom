@@ -423,7 +423,9 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
     }
     const scale = view.scale, margin = 6;
     // Lay out the inline recorder in the same units as the SVG card.
-    const rowWidth = node ? detailWidth(node, detailSlots.get(node.id)) : 0;
+    const slot = node && detailSlots.get(node.id);
+    const rowWidth = node ? detailWidth(node, slot) : 0;
+    voicePanel.toggleAttribute("data-session-expanded", Boolean(slot && !slot.body.hidden));
     voicePanel.style.width = rowWidth + "px";
     voicePanel.style.setProperty("--voice-scale", scale);
     const x = node ? width / 2 + (node.x - view.x) * scale : 0;

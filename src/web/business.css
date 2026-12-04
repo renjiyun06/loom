@@ -154,7 +154,9 @@
 }
 .business-voice-panel .recording-wave { justify-content: space-around; gap: 0; }
 .business-voice-panel .recording-wave span { width: 1px; max-width: 6%; background: var(--ink); }
-.business-voice-panel .recording-wave span:nth-child(6n + 1) { display: none; }
+/* Omit one sample pair in six. The compact row shows just the later sample in each remaining pair. */
+.business-voice-panel .recording-wave span:is(:nth-child(12n + 1), :nth-child(12n + 2)),
+.business-voice-panel:not([data-session-expanded]) .recording-wave span:nth-child(odd) { display: none; }
 .business-voice-panel[data-phase="paused"] .recording-wave span,
 .business-voice-panel[data-phase="draft"] .recording-wave span { background: var(--muted); }
 .business-voice-panel #toggleRecording { grid-column: 4; grid-row: 1; }

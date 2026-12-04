@@ -1168,6 +1168,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   #composer .recording { height: 44px; }
 }
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }
+#composer .recording-wave span:nth-child(odd) { display: none; }
 .recording-wave span {
   width: 2px;
   height: 3px;

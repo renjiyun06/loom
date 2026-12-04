@@ -2105,6 +2105,7 @@ async function run() {
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
     ['/browser-card.js', ['browser-card.js', 'application/javascript']],
+    ['/browser-peer.js', ['browser-peer.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],

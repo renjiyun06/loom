@@ -28,7 +28,10 @@ const fixture = `<!doctype html><title>Media fixture</title><style>*{margin:0}bu
 video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1}</style>
 <video src="/clip.webm" autoplay loop></video>
 <button onclick="document.title='Clicked';history.pushState({},'', '/clicked')">Click</button><input aria-label="text">
-<script>document.querySelector('input').oninput=e=>{history.pushState({},'', '/typed?q='+encodeURIComponent(e.target.value))}</script>`;
+<div id="echo" style="position:absolute;left:600px;top:20px;width:80px;height:80px;background:black"></div>
+<script>document.querySelector('input').oninput=e=>{
+document.getElementById('echo').style.background=e.target.value.length%2?'white':'black';
+history.pushState({},'', '/typed?q='+encodeURIComponent(e.target.value))}</script>`;
 const proxy = http.createServer((req, res) => {
   if (new URL(req.url).hostname !== 'fixture.test') return res.writeHead(403).end();
   if (new URL(req.url).pathname === '/clip.webm') return res.writeHead(200, {'Content-Type':'video/webm','Content-Length':clip.length}).end(clip);
@@ -45,7 +48,13 @@ const workspace = createBrowserWorkspace(directory, (profile, lost) =>
 );
 const sessions = new LoginSessions(':memory:');
 let handler;
-const site = http.createServer((req, res) => handler(req, res));
+let httpInputs = 0;
+const fallback = process.argv.includes('--fallback');
+const site = http.createServer((req, res) => {
+  if (req.url === '/api/business/browser/input') httpInputs++;
+  if (fallback && req.url === '/api/business/browser/peer' && req.headers.cookie) return res.writeHead(503).end();
+  handler(req, res);
+});
 const origin = await listen(site);
 handler = createHandler(
   {
@@ -67,8 +76,10 @@ const chrome = await require('puppeteer-core').launch({
 });
 try {
   assert.equal((await fetch(origin + '/api/business/browser/state')).status, 401);
+  assert.equal((await fetch(origin + '/api/business/browser/peer', {method:'POST'})).status, 401);
   const [page] = await chrome.pages();
-  await page.setCookie({name: '__Host-loom-web', value: sessions.issue(origin), url: origin, secure: true, path: '/'});
+  const login = sessions.issue(origin);
+  await page.setCookie({name: '__Host-loom-web', value: login, url: origin, secure: true, path: '/'});
   await page.goto(origin);
   await page.evaluate(async () => {
     const {createBrowserCard} = await import('/browser-card.js');
@@ -83,7 +94,7 @@ try {
       api,
       fetchApi,
       onUnauthorized() {
-        throw Error('auth lost');
+        window.browserAuthLost = true;
       },
       onToggle() {}
     });
@@ -100,6 +111,8 @@ try {
   await page.type(address, 'http://fixture.test/static');
   await page.keyboard.press('Enter');
   await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout: 35000}, movie);
+  assert.equal(await page.$eval(movie, v => v.srcObject instanceof MediaStream), !fallback,
+    'Check the actual media transport, including the automatic fallback.');
   await page.click(address, {clickCount:3});
   await page.keyboard.type('http://fixture.test/start');
   await page.keyboard.press('Enter');
@@ -129,7 +142,7 @@ try {
       if (!v.meter) {
         const ctx = new AudioContext();
         await ctx.resume();
-        const input = ctx.createMediaElementSource(v),
+        const input = v.srcObject ? ctx.createMediaStreamSource(v.srcObject) : ctx.createMediaElementSource(v),
           analyser = ctx.createAnalyser();
         input.connect(analyser);
         analyser.connect(ctx.destination);
@@ -152,9 +165,48 @@ try {
   await page.mouse.click(box.x + (220 / 1024) * box.width, box.y + (25 / 576) * box.height);
   await page.keyboard.type('Loom');
   await page.waitForFunction(() => document.querySelector('.bc-browser-bar input').value.endsWith('q=Loom'));
+  // Time a real keydown through remote input, rendering, encoding and presentation.
+  const timings = [];
+  for (let i = 0; i < 14; i++) {
+    await page.$eval(movie, (video, white) => {
+      const ctx = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+      window.keyEcho = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(Error('Key echo missing from presented video')), 7000);
+        document.addEventListener('keydown', () => {
+          const start = performance.now();
+          function frame() {
+            ctx.drawImage(video, video.videoWidth * 640 / 1024, video.videoHeight * 60 / 576, 1, 1, 0, 0, 1, 1);
+            const red = ctx.getImageData(0, 0, 1, 1).data[0];
+            if (white ? red > 200 : red < 40) {
+              clearTimeout(timeout);
+              resolve(performance.now() - start);
+            } else video.requestVideoFrameCallback(frame);
+          }
+          video.requestVideoFrameCallback(frame);
+        }, {once: true, capture: true});
+      });
+    }, i % 2 === 0);
+    await page.keyboard.type('a');
+    const elapsed = await page.evaluate(() => window.keyEcho);
+    if (i >= 2) timings.push(elapsed);
+  }
+  timings.sort((a,b) => a-b);
+  assert.equal(httpInputs > 0, fallback, 'Direct mode should use the ordered WebRTC input channel.');
+  console.log('Keydown to visible echo (same host), samples=%d median=%d ms p90=%d ms',
+    timings.length, Math.round((timings[5]+timings[6])/2), Math.round(timings[10]));
+  const keyboard = await page.createCDPSession();
+  await keyboard.send('Input.imeSetComposition', {text:'zhongwen', selectionStart:8, selectionEnd:8});
+  await keyboard.send('Input.insertText', {text:'中文'});
+  await page.waitForFunction(() => new URL(document.querySelector('.bc-browser-bar input').value)
+    .searchParams.get('q') === 'Loom' + 'a'.repeat(14) + '中文');
   await page.click('[aria-label="收藏此页"]');
   await page.waitForSelector('.bc-browser-shelf:nth-child(2) button');
   await page.click('[aria-label="收起浏览器"]');
+  const collapsedAt = await page.$eval(movie, v => v.currentTime);
+  await page.waitForFunction((sel, last) => {
+    const v = document.querySelector(sel);
+    return !v.paused && !v.muted && v.currentTime > last + 0.25;
+  }, {}, movie, collapsedAt);
   const peak = await amplitude();
   assert.ok(
     peak > 0.005,
@@ -173,11 +225,16 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll('.bc-browser-chips')[0].querySelectorAll('button').length === 2
   );
+  await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout:35000}, movie);
   await page.click('[aria-label="关闭当前标签页"]');
   await page.waitForFunction(
     () => document.querySelectorAll('.bc-browser-chips')[0].querySelectorAll('button').length === 1
   );
   const before = workspace.state();
+  await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout:35000}, movie);
+  sessions.revoke(login, origin);
+  await page.waitForFunction(() => window.browserAuthLost && !document.querySelector('.bc-browser-screen video').srcObject,
+    {timeout:15000});
   await page.goto('about:blank');
   await workspace.close();
   const reopened = createBrowserWorkspace(directory);

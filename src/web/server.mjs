@@ -32,6 +32,7 @@ const assets = new Map([
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
   ['/business-canvas.js', ['business-canvas.js', 'text/javascript; charset=utf-8']],
   ['/browser-card.js', ['browser-card.js', 'text/javascript; charset=utf-8']],
+  ['/browser-peer.js', ['browser-peer.js', 'text/javascript; charset=utf-8']],
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
@@ -571,10 +572,19 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         else if (method === 'POST' && action === 'input') {
           await browserWorkspace.input(await jsonBody(request, 96000, '浏览器输入'));
           respond(response, 200, {ok:true});
-        } else if (method === 'GET' && action === 'stream') {
+        } else if ((method === 'GET' && action === 'stream') || (method === 'POST' && action === 'peer')) {
+          let id = url.searchParams.get('id'), offer;
+          if (action === 'peer') {
+            const data = await jsonBody(request, 64000, 'WebRTC');
+            // The viewer dials the host candidates in the answer. Do not accept client destination candidates.
+            if (typeof data?.sdp !== 'string' || !data.sdp.startsWith('v=0') || /^a=(candidate:|remote-candidates:)/im.test(data.sdp))
+              throw new WebError(400, 'WebRTC 连接信息无效。');
+            id = data.id;
+            offer = data.sdp;
+          }
           const check = setInterval(() => { if (!loginSessions.expiry(session.token, requestOrigin)) response.destroy(); }, 5000);
           response.once('close', () => clearInterval(check));
-          await browserWorkspace.stream(url.searchParams.get('id'), response);
+          await browserWorkspace.stream(id, response, offer);
         } else throw new WebError(404, '找不到这个浏览器操作。');
       } catch (error) {
         if (error instanceof BrowserError) throw new WebError(error.status, error.message);

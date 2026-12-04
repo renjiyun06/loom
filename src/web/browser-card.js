@@ -1,3 +1,5 @@
+import {playBrowserPeer} from './browser-peer.js';
+
 const base = 'business/browser/';
 const mime = 'video/webm;codecs=vp8,opus';
 
@@ -94,6 +96,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     disposed = false,
     timer;
   let stream,
+    inputChannel,
     mediaURL,
     connectedId,
     reconnect,
@@ -199,8 +202,10 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     clearTimeout(reconnect);
     stream?.abort();
     stream = null;
+    inputChannel = undefined;
     connectedId = undefined;
     video.pause();
+    video.srcObject = null;
     video.removeAttribute('src');
     video.load();
     if (mediaURL) URL.revokeObjectURL(mediaURL);
@@ -238,6 +243,24 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     }
     try {
       notice.textContent = '正在连接 Chrome…';
+      if (typeof RTCPeerConnection === 'function') {
+        try {
+          await playBrowserPeer({id, video, fetchApi, signal,
+            onReady(channel) {
+              if (signal.aborted) return;
+              inputChannel = channel;
+              notice.textContent = 'WebRTC 直连';
+              retry.hidden = true;
+            },
+            onAutoplayBlocked() { sound.hidden = false; }
+          });
+        } catch (error) {
+          if (signal.aborted) return;
+          inputChannel = undefined;
+          if (error.status === 401 || error.status === 403) throw error;
+          notice.textContent = '正在连接兼容模式…';
+        }
+      }
       if (!window.MediaSource?.isTypeSupported(mime))
         throw Error('当前浏览器不支持实时画面，请用 Chrome 或 Edge 打开。');
       const source = new MediaSource();
@@ -267,7 +290,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
         video.playbackRate = lag > 1.4 ? 1.04 : 1;
         if (!started) {
           started = true;
-          notice.textContent = '';
+          notice.textContent = '兼容模式';
           retry.hidden = true;
           video.play().catch(() => {
             if (!signal.aborted) sound.hidden = false;
@@ -288,7 +311,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
   }
   const modifiers = (e) => (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
   let pending = [],
-    sending = false;
+    sending = false, pointerFrame;
   async function flush() {
     if (sending || disposed) return;
     sending = true;
@@ -297,6 +320,10 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
         const id = pending[0].id,
           events = [];
         while (pending.length && pending[0].id === id && events.length < 48) events.push(pending.shift().event);
+        if (id === connectedId && inputChannel?.readyState === 'open') {
+          inputChannel.send(JSON.stringify(events));
+          continue;
+        }
         await api(base + 'input', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -316,7 +343,11 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     const last = pending.at(-1);
     if (event.type === 'mouseMoved' && last?.id === id && last.event.type === event.type) last.event = event;
     else pending.push({id, event});
-    flush();
+    if (event.type !== 'mouseMoved') flush();
+    else if (!pointerFrame) pointerFrame = requestAnimationFrame(() => {
+      pointerFrame = undefined;
+      flush();
+    });
   }
   function mouse(type, e, extra = {}) {
     const box = pad.getBoundingClientRect();
@@ -434,6 +465,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
       clearInterval(timer);
       pending = [];
       disconnect();
+      cancelAnimationFrame(pointerFrame);
     }
   };
 }

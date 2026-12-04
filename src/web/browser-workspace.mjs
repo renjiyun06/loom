@@ -250,7 +250,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     state,
     change: (data) => serial(() => change(data)),
     input,
-    async stream(id, response) {
+    async stream(id, response, offer) {
       if (response.destroyed) return;
       viewers.add(response);
       clearTimeout(idleTimer);
@@ -263,7 +263,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
         await serial(async () => {
           if (response.destroyed) return;
           await live(id);
-          if (!response.destroyed) await engine.stream(id, response);
+          if (!response.destroyed) await engine.stream(id, response, offer, offer ? input : undefined);
         });
       } catch (error) {
         release();

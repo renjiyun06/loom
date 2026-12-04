@@ -6,6 +6,9 @@
   color: var(--ink);
 }
 .business-stage {
+  /* 24-unit voice icons use the same 0.9 scale as the session glyph. */
+  --bc-voice-icon-size: 21.6px;
+  --bc-glyph-color: #737373;
   position: relative;
   overflow: hidden;
   flex: 1;
@@ -50,7 +53,9 @@
 .bc-shape { fill: var(--node-surface); }
 .bc-shape, .bc-seam { stroke: var(--node-line); stroke-width: 1; stroke-linejoin: round; }
 .bc-node[data-kind="component"] .bc-seam { fill: var(--node-surface); }
-.bc-glyph { fill: none; stroke: #737373; stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+.bc-glyph, .bc-voice-button svg, .business-voice-panel .composer-icon > svg:not(.loom-loading-spinner) {
+  fill: none; stroke: var(--bc-glyph-color); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round;
+}
 .bc-title, .bc-subtitle { font-family: inherit; text-anchor: start; pointer-events: none; }
 .bc-title { fill: var(--ink); font-size: var(--bc-title-size); font-weight: 620; }
 .bc-subtitle { fill: var(--state-ink); font-size: var(--bc-text-size); }
@@ -108,9 +113,9 @@
 .business-voice-panel {
   position: absolute;
   z-index: 2;
-  --voice-hit: 32px;
-  --voice-action-size: 17px;
-  --voice-row-height: 36px;
+  --voice-action-size: var(--bc-voice-icon-size);
+  --voice-hit: max(var(--voice-min-hit, 32px), var(--voice-action-size));
+  --voice-row-height: max(var(--voice-min-height, 36px), var(--voice-action-size));
   padding: 1px 5px 3px;
 }
 .business-voice-panel:not([data-docked]) {
@@ -125,6 +130,8 @@
   border-top: 1px solid var(--line);
 }
 .business-voice-panel[data-docked] {
+  --voice-action-size: calc(var(--bc-voice-icon-size) * var(--voice-scale, 1));
+  width: min(calc(100% - 12px), max(210px, calc(3 * var(--voice-hit) + 72px)));
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -159,35 +166,30 @@
   color: var(--muted);
 }
 .business-voice-panel .composer-icon > svg { width: var(--voice-action-size); height: var(--voice-action-size); }
-/* The shared recorder artwork has different insets inside its 24-unit viewBoxes. */
-.business-voice-panel :is(#cancelRecording, #toggleRecording, #confirmRecording) svg > * { transform-origin: center; }
-.business-voice-panel #cancelRecording path { transform: scale(1.5); }
-.business-voice-panel #toggleRecording svg > * { transform: scale(1.1); }
-.business-voice-panel #confirmRecording path { transform: scale(1.2); }
-.business-voice-panel #confirmRecording svg {
-  padding: 2px;
-  border-radius: 50%;
-  background: var(--ink);
-  color: var(--surface);
-  stroke-width: 2.25;
-}
+.business-voice-panel .chat-voice-mark { display: none; }
+.business-voice-panel .canvas-voice-mark { display: inline; }
 .business-voice-panel p { margin: 6px 4px; font-size: .8125rem; color: var(--muted); overflow-wrap: anywhere; }
 @media (pointer: coarse) {
-  .business-voice-panel { --voice-hit: 44px; --voice-row-height: 44px; }
+  .business-voice-panel { --voice-min-hit: 44px; --voice-min-height: 44px; }
 }
 @media (forced-colors: active) {
   .business-voice-panel .recording-wave span { background: CanvasText; }
-  .business-voice-panel #confirmRecording svg { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .business-stage { --bc-glyph-color: CanvasText; }
 }
 .bc-voice-button {
   width: 100%; height: 100%; display: grid; place-items: center;
   padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink); touch-action: manipulation;
 }
 .bc-voice-button svg {
-  width: 21px; height: 21px;
-  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  width: var(--bc-voice-icon-size); height: var(--bc-voice-icon-size);
 }
-.bc-voice-button:focus-visible { outline-offset: -2px; }
+.bc-voice-button:focus-visible, .business-voice-panel .composer-icon:focus-visible {
+  position: relative; outline: none;
+}
+.bc-voice-button:focus-visible::after, .business-voice-panel .composer-icon:focus-visible::after {
+  content: ""; position: absolute; bottom: 1px; width: 12px; left: calc(50% - 6px);
+  border-bottom: 2px solid currentColor; pointer-events: none;
+}
 .bc-detail-toggle {
   display: flex; align-items: center; gap: 5px; width: 100%; height: 100%; min-height: 0;
   padding: 0 4px; border: 0; border-radius: 4px; background: transparent;

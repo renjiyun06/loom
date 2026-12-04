@@ -166,16 +166,28 @@
                   </button>
                   <div class="recording" id="recordingStrip" role="group" aria-label="录音" hidden>
                     <button class="quiet composer-icon" type="button" id="cancelRecording" aria-label="取消录音">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg>
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path class="chat-voice-mark" d="m18 6-12 12M6 6l12 12"/>
+                        <path class="canvas-voice-mark" d="M2 2l20 20M22 2 2 22"/>
+                      </svg>
                     </button>
                     <div class="recording-wave" aria-hidden="true"></div>
                     <button class="quiet composer-icon" type="button" id="toggleRecording" aria-label="暂停录音">
-                      <svg viewBox="0 0 24 24" aria-hidden="true" id="pauseIcon"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></svg>
-                      <svg viewBox="0 0 24 24" aria-hidden="true" id="resumeIcon" hidden><path d="M5 5a2 2 0 0 1 3-1.73l12 7a2 2 0 0 1 0 3.46l-12 7A2 2 0 0 1 5 19Z"/></svg>
+                      <svg viewBox="0 0 24 24" aria-hidden="true" id="pauseIcon">
+                        <g class="chat-voice-mark"><rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/></g>
+                        <path class="canvas-voice-mark" d="M3 2v20M21 2v20"/>
+                      </svg>
+                      <svg viewBox="0 0 24 24" aria-hidden="true" id="resumeIcon" hidden>
+                        <path class="chat-voice-mark" d="M5 5a2 2 0 0 1 3-1.73l12 7a2 2 0 0 1 0 3.46l-12 7A2 2 0 0 1 5 19Z"/>
+                        <path class="canvas-voice-mark" d="m3 2 18 10-18 10Z"/>
+                      </svg>
                     </button>
                     <div class="recording-wave" aria-hidden="true"></div>
                     <button class="quiet composer-icon" type="button" id="confirmRecording" aria-label="发送录音">
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 6-11 11-5-5"/></svg>
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path class="chat-voice-mark" d="m20 6-11 11-5-5"/>
+                        <path class="canvas-voice-mark" d="m2 12 7 8L22 4"/>
+                      </svg>
                     </button>
                   </div>
                   <button class="quiet composer-icon" type="button" id="recordButton" aria-label="开始录音">

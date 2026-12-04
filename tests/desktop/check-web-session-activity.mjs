@@ -1017,15 +1017,16 @@ async function assertMainRows(page, {recording = false, expanded = false} = {}) 
 async function assertCanvasVoiceIconSizes(page) {
   const sizes = await page.evaluate(() => {
     // Compare the artwork including its stroke, across both SVG and HTML recorder surfaces.
-    const inkSpan = shapes => {
-      const boxes = Array.from(shapes, shape => {
+    const ink = shapes => {
+      const boxes = Array.from(shapes).filter(shape => getComputedStyle(shape).display !== 'none').map(shape => {
         const box = shape.getBoundingClientRect();
-        const halfStroke = parseFloat(getComputedStyle(shape).strokeWidth) * shape.getScreenCTM().a / 2;
+        const stroke = parseFloat(getComputedStyle(shape).strokeWidth) * shape.getScreenCTM().a;
+        const halfStroke = stroke / 2;
         return {left: box.left - halfStroke, right: box.right + halfStroke,
-          top: box.top - halfStroke, bottom: box.bottom + halfStroke};
+          top: box.top - halfStroke, bottom: box.bottom + halfStroke, stroke};
       });
       const extent = (end, start) => Math.max(...boxes.map(b => b[end])) - Math.min(...boxes.map(b => b[start]));
-      return Math.max(extent('right', 'left'), extent('bottom', 'top'));
+      return {span: Math.max(extent('right', 'left'), extent('bottom', 'top')), strokes: boxes.map(b => b.stroke)};
     };
     const session = document.querySelector('#businessCanvas [data-node-id="session:main"] .bc-glyph');
     const panel = document.querySelector('#businessVoicePanel');
@@ -1033,16 +1034,26 @@ async function assertCanvasVoiceIconSizes(page) {
     const confirm = panel.querySelector('#confirmRecording svg');
     const toggle = panel.querySelector('#toggleRecording svg:not([hidden])');
     const scale = document.querySelector('#businessCanvas .bc-world').getScreenCTM().a;
-    const recorderScale = panel.hasAttribute('data-docked') ? 1 : scale;
     const micBox = mic.getBoundingClientRect(), confirmBox = confirm.getBoundingClientRect();
-    return {session: inkSpan([session]) / scale, mic: inkSpan(mic.children) / scale,
-      // The filled disc is part of the visible confirm icon.
-      recorder: [inkSpan(panel.querySelector('#cancelRecording svg').children), inkSpan(toggle.children),
-        confirmBox.width].map(span => span / recorderScale),
+    const icons = [mic, panel.querySelector('#cancelRecording svg'), toggle, confirm].map(svg => {
+      const box = svg.getBoundingClientRect(), button = svg.closest('button').getBoundingClientRect();
+      const plain = [svg, svg.closest('button')].every(el => {
+        const style = getComputedStyle(el);
+        return parseFloat(style.borderTopWidth) === 0 && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+          style.boxShadow === 'none' && style.outlineStyle === 'none';
+      });
+      return {...ink(svg.children), plain,
+        fits: box.left >= button.left - 1 && box.right <= button.right + 1 && box.top >= button.top - 1 && box.bottom <= button.bottom + 1};
+    });
+    return {session: ink([session]), scale, icons,
       inline: !panel.hasAttribute('data-docked'), centerDelta: micBox.left + micBox.width / 2 - confirmBox.left - confirmBox.width / 2};
   });
-  assert.ok(Math.abs(sizes.mic - sizes.session) < 1, JSON.stringify(sizes));
-  for (const size of sizes.recorder) assert.ok(size > .75 * sizes.session && size < .95 * sizes.session, JSON.stringify(sizes));
+  for (const icon of sizes.icons) {
+    const diagnostic = JSON.stringify(sizes);
+    assert.ok(icon.plain && icon.fits && icon.strokes.length, diagnostic);
+    assert.ok(Math.abs(icon.span - sizes.session.span) < .15 * sizes.scale, diagnostic);
+    assert.ok(icon.strokes.every(stroke => Math.abs(stroke - sizes.session.strokes[0]) < .02 * sizes.scale), diagnostic);
+  }
   if (sizes.inline) assert.ok(Math.abs(sizes.centerDelta) <= 1, JSON.stringify(sizes));
 }
 
@@ -1109,6 +1120,8 @@ async function verifyCanvasVoice(page) {
   await page.focus(mic);
   await page.keyboard.press('Enter');
   await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible: true});
+  assert.ok(await page.$eval(toggle, button => button.matches(':focus-visible') &&
+    parseFloat(getComputedStyle(button, '::after').borderBottomWidth) > 0), 'Keyboard focus has a visible underline');
   assert.deepEqual(await micPaint(), [plain, plain]);
   await assertMainRows(page, {recording: true});
   const open = await bounds();
@@ -1139,8 +1152,13 @@ async function verifyCanvasVoice(page) {
     await assertCanvasVoiceIconSizes(page);
   }
   assert.ok(await page.$eval('#businessZoomValue', el => parseInt(el.textContent) >= 300));
+  await page.click('#businessZoomIn');
+  await page.click('#businessZoomIn');
+  assert.equal(await page.$eval('#businessZoomValue', el => el.textContent), '400%');
+  await assertCanvasVoiceIconSizes(page);
   await page.click('#businessReset');
-  for (let i = 0; i < 3; i++) await page.click('#businessZoomOut');
+  for (let i = 0; i < 12; i++) await page.click('#businessZoomOut');
+  assert.equal(await page.$eval('#businessZoomValue', el => el.textContent), '10%');
   await page.waitForSelector(panel + '[data-docked] #toggleRecording:enabled', {visible: true});
   await assertCanvasVoiceIconSizes(page);
   assert.ok(await page.$eval(toggle, el => {

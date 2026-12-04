@@ -422,7 +422,6 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       return;
     }
     const scale = view.scale, margin = 6;
-    const available = Math.max(1, width - 2 * margin);
     // Lay out the inline recorder in the same units as the SVG card.
     const rowWidth = node ? detailWidth(node, detailSlots.get(node.id)) : 0;
     voicePanel.style.width = rowWidth + "px";
@@ -441,7 +440,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       return rowHeight;
     } else {
       // Zooming out or panning away must leave the active recorder within reach.
-      voicePanel.style.width = Math.min(available, 210) + "px";
+      voicePanel.style.removeProperty("width");
       voicePanel.style.left = Math.min(margin, width / 2) + "px";
       const tools = svg.parentElement.querySelector(".business-tools");
       const bottom = tools ? tools.offsetTop : height;

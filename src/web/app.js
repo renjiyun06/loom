@@ -90,7 +90,6 @@ let olderQueueRefreshBefore = Infinity;
 let files = [];
 let recording;
 let voiceNoticeTimer;
-let inlineNoticeTimer;
 let toolbarStatus;
 let toolbarRead;
 let nextToolbarRead = 0;
@@ -1750,7 +1749,6 @@ function closeInlineVoice() {
   const restore = inlineVoice.contains(document.activeElement) || document.activeElement === document.body;
   inlineVoice.hidden = true;
   inlineVoice.removeAttribute("data-opening");
-  clearTimeout(inlineNoticeTimer);
   showError("inlineVoiceNotice");
   syncVoiceSurface();
   if (restore && recordButton.getClientRects().length) recordButton.focus({preventScroll:true});
@@ -1762,7 +1760,6 @@ function openInlineVoice() {
     inlineVoice.setAttribute("data-opening", "");
     showError("inlineVoiceNotice");
   }
-  clearTimeout(inlineNoticeTimer);
   syncVoiceSurface();
   if (!recording) startRecording(workspacePage === "chat" ? "chat" : "workspace");
   const control = !toggleRecordingButton.disabled ? toggleRecordingButton :
@@ -2085,10 +2082,8 @@ async function submitMessage(audio) {
     }
     if (audio) {
       if (recording?.file === audio) clearRecording();
-      if (!inlineVoice.hidden) {
-        showError("inlineVoiceNotice", "录音已发送到主会话");
-        inlineNoticeTimer = setTimeout(closeInlineVoice, 2500);
-      } else if (interactiveBusinessPage()) setBusinessVoiceNotice("录音已发送到主会话", 2500);
+      if (!inlineVoice.hidden) closeInlineVoice();
+      else if (interactiveBusinessPage()) setBusinessVoiceNotice("录音已发送到主会话", 2500);
     } else {
       resizeComposer();
     }

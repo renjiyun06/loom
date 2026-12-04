@@ -1340,7 +1340,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(dockMic, '#workspaceVoiceDock');
   assert.equal(await page.$eval('#inlineVoiceControls', controls => getComputedStyle(controls).animationName), 'voice-expand-left');
-  for (const [route, host] of [['#navBusiness', '#businessTools'], ['#navChat', '.composer-actions'], ['#navActivity', '#workspaceVoiceDock']]) {
+  for (const [route, host] of [['#navChat', '.composer-actions'], ['#navActivity', '#workspaceVoiceDock'], ['#navBusiness', '#businessTools']]) {
     await page.click(route);
     await page.waitForSelector(host + ' ' + active, {visible:true});
   }
@@ -1350,11 +1350,13 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.click(inline + ' #confirmRecording');
   await page.waitForFunction(() => document.querySelector('#inlineVoiceNotice').textContent === '请重试发送');
   await page.click(inline + ' #confirmRecording');
-  await page.waitForFunction(() => document.querySelector('#inlineVoiceNotice').textContent === '录音已发送到主会话');
+  await page.waitForFunction(() => workspaceVoiceProbe.uploads.length === 2 &&
+    !document.querySelector('#confirmRecording .loom-loading-spinner'));
+  assert.ok(await page.$eval('#businessTools #recordButton', button => button.checkVisibility()));
+  assert.ok(await page.$$eval('#inlineVoiceNotice, #businessVoiceNotice', notices =>
+    notices.every(notice => notice.hidden && !notice.textContent)));
   assert.ok(await page.evaluate(() => workspaceVoiceProbe.uploads.length === 2 && workspaceVoiceProbe.uploads[0].size > 0 &&
     workspaceVoiceProbe.uploads[0] === workspaceVoiceProbe.uploads[1] && !workspaceVoiceProbe.stream.active));
-  await page.click('#dismissVoiceNotice');
-  await page.waitForSelector(inline, {hidden:true});
 
   await page.click('#navChat');
   await page.waitForSelector('#messageInput', {visible:true});
@@ -1379,10 +1381,16 @@ async function verifyWorkspaceVoice(page, origin) {
       buttons.every(b => b.offsetWidth <= 30 && b.offsetHeight <= 30) &&
       stage.right - rect.right < 12 && stage.bottom - rect.bottom < 12;
   }));
+  for (const id of ['businessZoomOut', 'businessZoomIn', 'businessFit', 'businessReset', 'recordButton']) {
+    await assertNoMouseFeedback(page, '#businessTools #' + id);
+  }
   const canvasMic = await micRect();
   await openVoice();
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(canvasMic, '#businessTools');
+  for (const id of ['cancelRecording', 'toggleRecording', 'confirmRecording']) {
+    await assertNoMouseFeedback(page, inline + ' #' + id);
+  }
   await page.click(inline + ' #cancelRecording');
   await page.click('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible:true});

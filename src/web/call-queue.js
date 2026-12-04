@@ -24,6 +24,7 @@ function queueView({root, element, setText, refresh}) {
     const details = element("details");
     const summary = element("summary");
     summary.append(element("span", "queue-row-state"), element("span", "queue-row-title"), element("span", "queue-preview"));
+    summary.append(LoomIcons.create("chevron-right", "queue-row-chevron"));
     details.append(summary, element("dl", "queue-meta"));
     row.append(details);
     return row;
@@ -152,13 +153,16 @@ function watchQueues({api, endpoint, update, unavailable, onUnauthorized}) {
   };
 }
 
-function bindSessionControl({button, session, api, reload, reportError, onUnauthorized}) {
+function bindSessionControl({button, session, iconOnly = false, api, reload, reportError, onUnauthorized}) {
   let paused;
   let busy = false;
   const label = session === "main" ? "主会话" : session + " 会话";
   function render() {
     const action = paused ? "继续" : "暂停";
-    button.textContent = action;
+    if (button.textContent !== action) {
+      button.textContent = action;
+      if (iconOnly) button.prepend(LoomIcons.create(paused ? "play" : "pause"));
+    }
     button.setAttribute("aria-label", action + label);
     button.dataset.paused = String(paused === true);
     button.disabled = busy || typeof paused !== "boolean";
@@ -219,8 +223,7 @@ globalThis.LoomCallQueue = {
     const count = element("span", "queue-count");
     count.hidden = true;
     preview.append(element("span", "sr-only", "调用队列 "), element("span", "queue-headlines"), count);
-    const arrow = element("span", "activity-card-chevron");
-    arrow.setAttribute("aria-hidden", "true");
+    const arrow = LoomIcons.create("chevron-down", "activity-card-chevron");
     toggle.append(element("span", "rail-panel-title", "调用队列"), preview, arrow);
     const panel = element("div", "queue-panel");
     panel.id = panelId;

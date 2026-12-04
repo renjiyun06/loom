@@ -214,7 +214,6 @@
 .bc-activity-toggle .chat-summary-title { font-size: inherit; }
 .bc-activity-toggle .chat-summary-meta { font-size: var(--bc-caption-size); }
 .bc-detail-toggle .activity-card-chevron { margin-inline-end: 2px; }
-.bc-activity-toggle[aria-expanded="false"] > .activity-card-chevron { margin-block-start: -.24rem; }
 .bc-summary-slot .bc-queue-toggle { min-height: 0; padding: 0 4px; }
 .bc-panel-slot { overflow: hidden; }
 .bc-detail-body {
@@ -229,7 +228,7 @@
 .bc-reader-toggle:is(:hover, :focus-visible) { background: transparent; }
 .bc-joke-controls { display: flex; align-items: center; height: 100%; }
 .bc-joke-controls button { flex: 1; justify-content: center; height: 36px; padding: 4px; }
-.bc-joke-play svg { width: 20px; height: 20px; fill: currentColor; }
+.bc-joke-play svg { width: 20px; height: 20px; }
 .bc-joke-play:disabled { opacity: .45; }
 .bc-joke-body > p { margin: 0; color: var(--muted); }
 .bc-joke-body article + article { border-top: 1px solid var(--line); margin-top: .65em; padding-top: .65em; }

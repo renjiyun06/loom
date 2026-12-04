@@ -158,7 +158,28 @@ async function assertRepositoryLink(page, phone = false) {
     'The repository link should be accessible at the end of the ' + (phone ? 'phone header' : 'desktop sidebar') + ': ' + JSON.stringify(placement));
 }
 
+async function assertSharedIcons(page) {
+  const problems = await page.evaluate(() => {
+    const catalog = document.querySelector('.icon-library defs');
+    const roots = [document, ...Array.from(document.querySelectorAll('template'), template => template.content)];
+    const errors = [];
+    for (const root of roots) {
+      for (const use of root.querySelectorAll('use')) {
+        const id = use.getAttribute('href')?.slice(1);
+        if (!id || document.getElementById(id)?.parentElement !== catalog) errors.push(id || 'empty icon reference');
+      }
+      for (const svg of root.querySelectorAll('svg')) {
+        if (svg.matches('.icon-library, .business-canvas, .loom-loading-spinner') || svg.closest('#repoLink')) continue;
+        if (!svg.querySelector(':scope > use')) errors.push(svg.outerHTML.slice(0, 100));
+      }
+    }
+    return errors;
+  });
+  assert.deepEqual(problems, [], 'Web controls and their templates must reference the shared icon catalog');
+}
+
 async function assertComposerLayout(page, phone = false) {
+  await assertSharedIcons(page);
   await assertRepositoryLink(page, phone);
   const controls = ['toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
   const layout = await page.evaluate(ids => {
@@ -710,6 +731,7 @@ async function verifyActivityCards(errors) {
     await page.click(heading('empty'));
     await page.click(control);
     await page.waitForSelector(control + '[aria-label="继续empty 会话"]');
+    await assertSharedIcons(page);
     assert.equal(await page.$eval(switcher('empty'), n => n.getAttribute('aria-expanded')), 'false');
     assert.equal(await page.$eval(card('main') + ' .session-pause', n => n.textContent), '暂停');
     await page.click(control);
@@ -1021,9 +1043,11 @@ async function assertWaveformBars(page, surface, perWave) {
 }
 
 async function visibleRecorderArtwork(page) {
-  return page.$$eval('#recordingStrip button > svg', svgs => svgs.filter(svg => svg.checkVisibility()).map(svg =>
-    [...svg.querySelectorAll('path, rect')].filter(shape => shape.getBoundingClientRect().width > 0)
-      .map(shape => shape.outerHTML)));
+  return page.$$eval('#recordingStrip button > svg', svgs => svgs.filter(svg => svg.checkVisibility()).map(svg => {
+    const use = svg.querySelector('use');
+    if (!use || use.getBBox().width <= 0) throw new Error('Missing recorder artwork');
+    return use.getAttribute('href');
+  }));
 }
 
 async function assertCanvasVoiceIconSizes(page) {
@@ -1136,6 +1160,7 @@ async function verifyCanvasVoice(page) {
     parseFloat(getComputedStyle(button, '::after').borderBottomWidth) > 0), 'Keyboard focus has a visible underline');
   assert.deepEqual(await micPaint(), [plain, plain]);
   await assertMainRows(page, {recording: true});
+  await assertSharedIcons(page);
   const open = await bounds();
   const row = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
   assert.ok(Math.abs(closed.x - open.x) < 1 && Math.abs(closed.y - open.y) < 1 &&
@@ -1407,7 +1432,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
         const node = button.closest('.bc-node');
         const box = selector => node.querySelector(selector).getBoundingClientRect();
         const shape = box('.bc-shape'), body = node.querySelector('.bc-conversation-body');
-        const arrow = box('.queue-chevron path'), title = box('.bc-title'), icon = box('.bc-glyph');
+        const arrow = box('.queue-chevron use'), title = box('.bc-title'), icon = box('.bc-glyph');
         const total = box('.bc-subtitle'), pending = box('.bc-side-metric');
         const center = rect => (rect.top + rect.bottom) / 2;
         return {middle: (shape.top + (body.hidden ? shape.bottom : body.getBoundingClientRect().top)) / 2,

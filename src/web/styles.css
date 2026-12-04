@@ -21,6 +21,11 @@
 }
 
 * { box-sizing: border-box; scrollbar-width: thin; -webkit-tap-highlight-color: transparent; }
+.icon-library { position: absolute; overflow: hidden; pointer-events: none; }
+.ui-icon {
+  width: 1em; height: 1em; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
 @supports not (scrollbar-color: auto) {
   * { scrollbar-width: auto; }
   ::-webkit-scrollbar { width: .4375rem; height: .4375rem; }
@@ -453,12 +458,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   align-self: stretch; width: var(--card-action-width);
   gap: 0; padding: 0; font-size: 0;
 }
-.activity-card-header .session-pause::before {
-  content: ""; box-sizing: border-box; width: .48rem; height: .68rem; border-inline: 2px solid currentColor;
-}
-.activity-card-header .session-pause[data-paused="true"]::before {
-  width: 0; height: 0; border: solid transparent; border-width: .36rem 0 .36rem .56rem; border-left-color: currentColor;
-}
+.activity-card-header .session-pause svg { width: .95rem; height: .95rem; }
 .session-control-error { margin: .25rem .85rem; }
 #sessionPause { margin-inline-start: auto; min-height: 2.75rem; }
 #sessionPause + .send { margin-inline-start: .15rem; }
@@ -479,16 +479,10 @@ a { color: var(--accent); text-underline-offset: .15em; }
   display: inline-flex;
   flex: none;
 }
-.session-state::before {
-  content: "";
-  width: .49rem;
-  height: .49rem;
-  border-radius: 50%;
-  background: #979797;
-}
-.session-state[data-state="running"]::before { background: #218448; }
-.session-state[data-state="queued"]::before { background: #a06b1a; }
-.session-state[data-state="unbound"]::before { background: transparent; border: 1px solid #979797; }
+.session-state svg { width: .56rem; height: .56rem; color: #979797; fill: currentColor; }
+.session-state[data-state="running"] svg { color: #218448; }
+.session-state[data-state="queued"] svg { color: #a06b1a; }
+.session-state[data-state="unbound"] svg { fill: none; }
 .session-name, .session-model {
   min-width: 0;
   overflow: hidden;
@@ -527,18 +521,14 @@ a { color: var(--accent); text-underline-offset: .15em; }
 }
 .activity-card-chevron {
   flex: none;
-  width: .39rem;
-  height: .39rem;
-  margin-block-start: -.16rem;
+  width: .85rem;
+  height: .85rem;
   margin-inline-start: auto;
-  margin-inline-end: calc((var(--card-action-width) - .39rem) / 2);
-  border: solid var(--muted);
-  border-width: 0 1.35px 1.35px 0;
-  transform: rotate(45deg);
+  margin-inline-end: calc((var(--card-action-width) - .85rem) / 2);
+  color: var(--muted);
 }
 button[aria-expanded="true"] > .activity-card-chevron {
-  margin-block-start: .2rem;
-  transform: rotate(225deg);
+  transform: rotate(180deg);
 }
 .activity-icon {
   display: inline-flex;
@@ -807,7 +797,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   color: var(--ink);
 }
 .voice-controls button:disabled { color: var(--muted); opacity: .55; }
-.voice-controls svg { display: block; width: 1em; height: 1em; fill: currentColor; }
+.voice-controls svg { display: block; width: 1em; height: 1em; }
 .voice-controls .voice-pause-icon, .message-voice-player[data-playing="true"] .voice-play-icon { display: none; }
 .message-voice-player[data-playing="true"] .voice-pause-icon { display: block; }
 .message-voice-time { white-space: nowrap; font-size: .875em; font-variant-numeric: tabular-nums; }
@@ -985,18 +975,14 @@ button[aria-expanded="true"] > .activity-card-chevron {
   list-style: none;
 }
 .queue-list summary::-webkit-details-marker { display: none; }
-.queue-list summary::after {
-  content: "";
+.queue-row-chevron {
   flex: none;
-  width: .35rem;
-  height: .35rem;
+  width: .75rem;
+  height: .75rem;
   align-self: center;
   margin-inline: auto .2rem;
-  border-block-start: 1px solid currentColor;
-  border-inline-end: 1px solid currentColor;
-  transform: rotate(45deg);
 }
-.queue-list details[open] summary::after { transform: rotate(135deg); }
+.queue-list details[open] > summary .queue-row-chevron { transform: rotate(90deg); }
 .queue-row-state { flex: none; min-width: 3.65em; font-variant-numeric: tabular-nums; }
 .queue-row-title { flex: 0 1 auto; }
 .queue-preview { flex: 1 3 0%; }

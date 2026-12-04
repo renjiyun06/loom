@@ -180,12 +180,8 @@ function labelPoint(points, text, obstacles) {
 }
 
 const glyphs = {
-  channel: "M2 4H20V17H2ZM2 5L11 12L20 5",
-  session: "M3 3H19Q21 3 21 5V14Q21 16 19 16H10L5 20V16H3Q1 16 1 14V5Q1 3 3 3ZM6 8H16M6 11H13",
-  component: "M6 2H20V20H6V17M6 12V9M2 5H9V9H2ZM2 13H9V17H2Z",
-  project: "M1 6V4H9L12 7H21V18H1ZM2 9H20",
-  records: "M2 5C2 1 20 1 20 5V17C20 21 2 21 2 17ZM2 5C2 9 20 9 20 5M2 11C2 15 20 15 20 11",
-  document: "M4 2H14L19 7V20H4ZM14 2V7H19M7 11H15M7 15H14"
+  channel: "mail", session: "message-square-text", component: "component",
+  project: "folder", records: "database", document: "file-text",
 };
 function outline(node) {
   const w = node.width, h = node.height;
@@ -244,10 +240,7 @@ function createVoiceControl(onClick) {
   button.setAttribute("aria-label", "主会话语音输入");
   button.setAttribute("aria-controls", "businessVoicePanel");
   button.setAttribute("aria-expanded", "false");
-  const mic = element("svg", {viewBox: "0 0 24 24", "aria-hidden": "true"});
-  mic.append(element("path", {d: "M12 19v3m7-12v2a7 7 0 0 1-14 0v-2"}),
-    element("rect", {x: 9, y: 2, width: 6, height: 13, rx: 3}));
-  button.append(mic);
+  button.append(LoomIcons.create("mic"));
   button.addEventListener("click", onClick);
   slot.append(button);
   return slot;
@@ -295,8 +288,9 @@ function renderNode(group, node, voiceControl, detail) {
     stroke: "currentColor", fill: node.kind === "component" ? "white" : "none" }));
   const content = element("g");
   drawing.append(content);
-  const icon = element("path", { class: "bc-glyph", d: glyphs[node.kind] || glyphs.component,
-    transform: "translate(14 " + (subtitle ? -5 : -14) + ") scale(0.9)", fill: "none", stroke: "currentColor" });
+  const icon = LoomIcons.reference(glyphs[node.kind] || glyphs.component);
+  icon.classList.add("bc-glyph");
+  icon.setAttribute("transform", "translate(14 " + (subtitle ? -5 : -14) + ") scale(0.9)");
   const start = 40, right = node.width - (detail?.controlsWidth ?? (detail?.headerToggle ? 32 : 12)) - (voiceControl ? VOICE_BUTTON_SIZE : 0);
   const available = right - start;
   const titleEl = element("text", { class: "bc-title", x: start, y: 0,

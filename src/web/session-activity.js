@@ -1,5 +1,26 @@
 "use strict";
 
+// Static markup and dynamic controls reference the same offline sprite in index.html.
+globalThis.LoomIcons = (() => {
+  const namespace = "http://www.w3.org/2000/svg";
+  function reference(name) {
+    const use = document.createElementNS(namespace, "use");
+    use.setAttribute("href", "#lucide-" + name);
+    return use;
+  }
+  function create(name, className) {
+    const svg = document.createElementNS(namespace, "svg");
+    svg.classList.add("ui-icon");
+    if (className) svg.classList.add(className);
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    svg.append(reference(name));
+    return svg;
+  }
+  return {create, reference};
+})();
+
 globalThis.LoomSessionActivity = (() => {
   const states = new Map(Object.entries({
     running: "运行中", queued: "排队中", idle: "空闲", unbound: "未绑定",
@@ -16,60 +37,20 @@ globalThis.LoomSessionActivity = (() => {
     if (value) node.textContent = value;
     return node;
   }
-  // Outlines from assets/icons/lucide. Only local paths are used for event glyphs.
   const glyphs = new Map([
-    ["request", ["Loom 调用",
-      "M 22 12 16 12 14 15 10 15 8 12 2 12 " +
-      "M 5.45 5.11 L 2 12 V 18 C 2 19.1046 2.8954 20 4 20 H 20 C 21.1046 20 22 19.1046 22 18 V 12 L 18.55 5.11 C 18.2123 4.4303 17.5189 4.0004 16.76 4 H 7.24 C 6.4811 4.0004 5.7877 4.4303 5.45 5.11 Z"]],
-    ["message", ["消息",
-      "M 22 17 C 22 18.1046 21.1046 19 20 19 H 6.828 C 6.2976 19.0001 5.789 19.2109 5.414 19.586 L 3.212 21.788 C 3.0089 21.991 2.7036 22.0517 2.4383 21.9419 C 2.173 21.832 2 21.5731 2 21.286 V 5 C 2 3.8954 2.8954 3 4 3 H 20 C 21.1046 3 22 3.8954 22 5 Z"]],
-    ["thinking", ["思考",
-      "M 12 18 V 5 " +
-      "M 15 13 C 13.2229 12.4805 12.0011 10.8515 12 9 C 11.9989 10.8515 10.7771 12.4805 9 13 " +
-      "M 17.707 6.294 C 18.2383 5.1818 18.0352 3.8578 17.1951 2.956 C 16.3549 2.0541 15.0486 1.7579 13.9016 2.2092 C 12.7546 2.6605 12.0004 3.7674 12 5 C 11.9996 3.7674 11.2454 2.6605 10.0984 2.2092 C 8.9514 1.7579 7.6451 2.0541 6.8049 2.956 C 5.9648 3.8578 5.7617 5.1818 6.293 6.294 " +
-      "M 17.996 5.125 C 19.187 5.4312 20.171 6.2683 20.6642 7.3948 C 21.1573 8.5214 21.1049 9.8122 20.522 10.895 " +
-      "M 18 18 C 19.811 18.0007 21.3966 16.7845 21.8653 15.0352 C 22.334 13.2858 21.5688 11.4398 20 10.535 " +
-      "M 19.967 17.482 C 20.158 18.9597 19.5118 20.421 18.2903 21.2741 C 17.0688 22.1273 15.4743 22.2307 14.1527 21.5426 C 12.8312 20.8545 12.0016 19.489 12 17.999 C 11.9984 19.489 11.1688 20.8545 9.8473 21.5426 C 8.5257 22.2307 6.9312 22.1273 5.7097 21.2741 C 4.4882 20.421 3.842 18.9597 4.033 17.482 " +
-      "M 6 18 C 4.189 18.0007 2.6034 16.7845 2.1347 15.0352 C 1.666 13.2858 2.4312 11.4398 4 10.535 " +
-      "M 6.004 5.125 C 4.813 5.4312 3.829 6.2683 3.3358 7.3948 C 2.8427 8.5214 2.8951 9.8122 3.478 10.895"]],
-    ["tool", ["工具调用",
-      "M 14.7 6.3 C 14.3189 6.6888 14.3189 7.3112 14.7 7.7 L 16.3 9.3 C 16.6888 9.6811 17.3112 9.6811 17.7 9.3 L 20.806 6.195 C 21.126 5.873 21.669 5.975 21.789 6.413 C 22.4058 8.6563 21.6702 11.0539 19.9014 12.5652 C 18.1326 14.0766 15.6496 14.4292 13.53 13.47 L 5.62 21.38 C 4.7916 22.2082 3.4487 22.2079 2.6205 21.3795 C 1.7923 20.5511 1.7926 19.2082 2.621 18.38 L 10.531 10.47 C 9.5718 8.3504 9.9244 5.8674 11.4358 4.0986 C 12.9471 2.3298 15.3447 1.5942 17.588 2.211 C 18.026 2.331 18.128 2.873 17.807 3.195 Z"]],
-    ["command", ["执行命令",
-      "M 12 19 H 20 " +
-      "M 4 17 L 10 11 L 4 5"]],
-    ["file", ["文件操作",
-      "M 14.364 13.634 C 14.1262 13.8716 13.9522 14.1653 13.858 14.488 L 13.021 17.358 C 12.9699 17.5333 13.0184 17.7225 13.1474 17.8516 C 13.2765 17.9806 13.4657 18.0291 13.641 17.978 L 16.511 17.141 C 16.8337 17.0468 17.1274 16.8728 17.365 16.635 L 21.378 12.626 C 22.2075 11.7965 22.2075 10.4515 21.378 9.622 C 20.5485 8.7925 19.2035 8.7925 18.374 9.622 Z " +
-      "M 14.487 7.858 C 14.1851 7.6776 14.0001 7.3517 14 7 V 2 " +
-      "M 20 19.645 V 20 C 20 21.1046 19.1046 22 18 22 H 6 C 4.8954 22 4 21.1046 4 20 V 4 C 4 2.8954 4.8954 2 6 2 H 14 C 14.6394 1.999 15.2527 2.2531 15.704 2.706 L 18.22 5.222 " +
-      "M 8 18 H 9"]],
-    ["search", ["检索",
-      "M 21 21 L 16.66 16.66 " +
-      "M 3 11 a 8 8 0 1 0 16 0 a 8 8 0 1 0 -16 0"]],
-    ["plan", ["计划",
-      "M 13 5 H 21 " +
-      "M 13 12 H 21 " +
-      "M 13 19 H 21 " +
-      "M 3 17 L 5 19 L 9 15 " +
-      "M 3 7 L 5 9 L 9 5"]],
-    ["response", ["会话回复",
-      "M 22 17 C 22 18.1046 21.1046 19 20 19 H 6.828 C 6.2976 19.0001 5.789 19.2109 5.414 19.586 L 3.212 21.788 C 3.0089 21.991 2.7036 22.0517 2.4383 21.9419 C 2.173 21.832 2 21.5731 2 21.286 V 5 C 2 3.8954 2.8954 3 4 3 H 20 C 21.1046 3 22 3.8954 22 5 Z " +
-      "M 10 8 L 7 11 L 10 14 " +
-      "M 17 14 V 13 C 17 11.8954 16.1046 11 15 11 H 7"]],
-    ["status", ["状态",
-      "M 22 12 H 19.52 C 18.6218 11.9981 17.8325 12.5952 17.59 13.46 L 15.24 21.82 C 15.2089 21.9267 15.1111 22 15 22 C 14.8889 22 14.7911 21.9267 14.76 21.82 L 9.24 2.18 C 9.2089 2.0733 9.1111 2 9 2 C 8.8889 2 8.7911 2.0733 8.76 2.18 L 6.41 10.54 C 6.1685 11.4013 5.3845 11.9974 4.49 12 H 2"]],
-    ["error", ["异常",
-      "M 2 12 a 10 10 0 1 0 20 0 a 10 10 0 1 0 -20 0 " +
-      "M 12 8 L 12 12 " +
-      "M 12 16 L 12.01 16"]],
-    ["context", ["整理上下文",
-      "M 15 15 L 21 21 M 15 15 V 19.8 M 15 15 H 19.8 " +
-      "M 9 19.8 V 15 M 9 15 H 4.2 M 9 15 L 3 21 " +
-      "M 15 4.2 V 9 M 15 9 H 19.8 M 15 9 L 21 3 " +
-      "M 9 4.2 V 9 M 9 9 H 4.2 M 9 9 L 3 3"]],
-    ["runtime", ["运行时代码",
-      "M 18 16 L 22 12 L 18 8 " +
-      "M 6 8 L 2 12 L 6 16 " +
-      "M 14.5 4 L 9.5 20"]],
+    ["request", ["Loom 调用", "inbox"]],
+    ["message", ["消息", "message-square"]],
+    ["thinking", ["思考", "brain"]],
+    ["tool", ["工具调用", "wrench"]],
+    ["command", ["执行命令", "terminal"]],
+    ["file", ["文件操作", "file-pen-line"]],
+    ["search", ["检索", "search"]],
+    ["plan", ["计划", "list-checks"]],
+    ["response", ["会话回复", "message-square-reply"]],
+    ["status", ["状态", "activity"]],
+    ["error", ["异常", "circle-alert"]],
+    ["context", ["整理上下文", "shrink"]],
+    ["runtime", ["运行时代码", "code-xml"]],
   ]);
 
   const typeKinds = new Map(Object.entries({
@@ -93,50 +74,24 @@ globalThis.LoomSessionActivity = (() => {
     }
     if (node.dataset.icon === kind) return;
     node.dataset.icon = kind;
-    const [label, outline] = glyphs.get(kind);
+    const [label, iconName] = glyphs.get(kind);
     const alt = element("span", "sr-only");
     text(alt, label);
-    node.replaceChildren(alt, outlineIcon(outline));
-  }
-
-  const svgNamespace = "http://www.w3.org/2000/svg";
-  function iconFrame() {
-    const svg = document.createElementNS(svgNamespace, "svg");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("focusable", "false");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("width", "16");
-    svg.setAttribute("height", "16");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "1.65");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-    return svg;
-  }
-
-  function outlineIcon(outline) {
-    const svg = iconFrame();
-    const path = document.createElementNS(svgNamespace, "path");
-    path.setAttribute("d", outline);
-    svg.append(path);
-    return svg;
+    node.replaceChildren(alt, LoomIcons.create(iconName));
   }
 
   function runningIcon() {
-    const svg = iconFrame();
-    svg.classList.add("loom-loading-spinner");
-    const track = document.createElementNS(svgNamespace, "circle");
-    track.setAttribute("cx", "12");
-    track.setAttribute("cy", "12");
-    track.setAttribute("r", "9");
+    const svg = LoomIcons.create("circle", "loom-loading-spinner");
+    // The progress track is animated per instance, with two opposing highlights.
+    const track = document.getElementById("lucide-circle").firstElementChild.cloneNode(false);
+    track.setAttribute("transform", "translate(1.2 1.2) scale(.9)");
     const arcs = track.cloneNode(false);
     track.setAttribute("stroke-opacity", ".22");
     // Two equal highlights on opposite sides keep the visible weight centered.
     arcs.setAttribute("pathLength", "100");
     arcs.setAttribute("stroke-dasharray", "37.5 12.5");
     arcs.classList.add("activity-spinner-arcs");
-    svg.append(track, arcs);
+    svg.replaceChildren(track, arcs);
     return svg;
   }
 
@@ -285,7 +240,7 @@ globalThis.LoomSessionActivity = (() => {
       text(name, names.get(id) || id);
       const state = element("span", "session-state");
       const stateLabel = element("span", "sr-only");
-      state.append(stateLabel);
+      state.append(LoomIcons.create("circle"), stateLabel);
       const context = element("span", "session-context");
       const contextLabel = element("span", "session-context-label");
       text(contextLabel, "上下文 ");
@@ -305,7 +260,7 @@ globalThis.LoomSessionActivity = (() => {
       const error = element("p", "error session-control-error");
       error.hidden = true;
       error.setAttribute("role", "alert");
-      const setPaused = LoomCallQueue.bindSessionControl({button: control, session: id, api, onUnauthorized,
+      const setPaused = LoomCallQueue.bindSessionControl({button: control, session: id, iconOnly: true, api, onUnauthorized,
         reload: queueFeed.reload, reportError(message) { error.hidden = !message; text(error, message); }});
       header.append(heading, control);
       const body = element("div", "activity-card-body");
@@ -320,8 +275,7 @@ globalThis.LoomSessionActivity = (() => {
       const activityName = element("span", "sr-only", "活动记录 ");
       const activityLabel = element("span", "rail-panel-title", "活动记录");
       const preview = element("span", "activity-card-preview");
-      const arrow = element("span", "activity-card-chevron");
-      arrow.setAttribute("aria-hidden", "true");
+      const arrow = LoomIcons.create("chevron-down", "activity-card-chevron");
       activityToggle.append(activityLabel, activityName, preview, arrow);
       root.append(header, error, queue.root, activityToggle, body);
       // The overview stream invalidates all expanded transcripts. Per-card HTTP
@@ -450,9 +404,9 @@ globalThis.LoomSessionActivity = (() => {
     ["running", ["运行中"]],
     ["completed", ["成功"]],
     ["failed", ["失败"]],
-    ["interrupted", ["已中断", "M8 5v14 M16 5v14"]],
-    ["pending", ["等待中", "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18 M12 7v5l3 2"]],
-    ["unknown", ["未知", "M8.5 8a3.5 3.5 0 1 1 6.5 2q-.5 1-2 2-1 .7-1 2.5 M12 18h.01"]],
+    ["interrupted", ["已中断", "pause"]],
+    ["pending", ["等待中", "clock"]],
+    ["unknown", ["未知", "circle-question-mark"]],
   ]);
 
   function chatSummaryLine(item, line) {
@@ -471,13 +425,13 @@ globalThis.LoomSessionActivity = (() => {
     const state = meta.firstElementChild;
     const status = item.status || "unknown";
     if (state.dataset.state !== status) {
-      const [name, outline] = chatStatuses.get(status) || chatStatuses.get("unknown");
+      const [name, iconName] = chatStatuses.get(status) || chatStatuses.get("unknown");
       state.dataset.state = status;
       state.classList.toggle("sr-only", status === "completed");
-      if (status === "running" || outline) {
+      if (status === "running" || iconName) {
         const alt = element("span", "sr-only");
         text(alt, name);
-        state.replaceChildren(alt, status === "running" ? runningIcon() : outlineIcon(outline));
+        state.replaceChildren(alt, status === "running" ? runningIcon() : LoomIcons.create(iconName));
       } else {
         state.textContent = name;
       }

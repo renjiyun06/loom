@@ -318,8 +318,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     toggle.setAttribute("aria-expanded", "false");
     const summary = window.LoomSessionActivity.createRollingSummary();
     const name = element("span", "sr-only", id + " 活动记录 ");
-    const arrow = element("span", "activity-card-chevron");
-    arrow.setAttribute("aria-hidden", "true");
+    const arrow = LoomIcons.create("chevron-down", "activity-card-chevron");
     toggle.append(name, summary.element, arrow);
     const history = window.LoomSessionActivity.createTranscript({api, renderReply, onUnauthorized, body,
       sessionId: id, openSummaries: id === "main" ? openSummaries : undefined});
@@ -411,8 +410,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     toggle.setAttribute("aria-controls", body.id);
     toggle.setAttribute("aria-expanded", "false");
     const summary = element("span", "bc-queue-summary");
-    const arrow = element("span", "activity-card-chevron");
-    arrow.setAttribute("aria-hidden", "true");
+    const arrow = LoomIcons.create("chevron-down", "activity-card-chevron");
     toggle.append(element("span", "sr-only", "调用队列 "), summary, arrow);
     const content = element("div", "bc-queue-groups");
     const empty = element("div", "queue-empty bc-queue-no-sessions", "正在读取队列…");
@@ -434,7 +432,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   function readerToggle(body, label) {
     const toggle = element("button", "bc-detail-toggle bc-reader-toggle");
     toggle.type = "button";
-    toggle.innerHTML = '<svg class="queue-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
+    toggle.append(LoomIcons.create("chevron-down", "queue-chevron"));
     toggle.setAttribute("aria-controls", body.id);
     toggle.setAttribute("aria-expanded", "false");
     toggle.setAttribute("aria-label", label);
@@ -452,7 +450,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     const toggle = readerToggle(body, "展开笑话运行记录");
     const play = element("button", "bc-detail-toggle bc-joke-play");
     play.type = "button";
-    play.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4.8a1 1 0 0 1 1.5-.8l11 7.2a1 1 0 0 1 0 1.6l-11 7.2a1 1 0 0 1-1.5-.8z"/></svg>';
+    play.append(LoomIcons.create("play"));
     controls.append(play, toggle);
     const notice = element("p");
     notice.setAttribute("role", "status");

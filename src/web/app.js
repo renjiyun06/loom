@@ -1486,7 +1486,8 @@ function attachmentChip(file, onRemove) {
   label.append(icon.content.cloneNode(true), element("span", "attachment-name", name));
   item.append(label);
   if (onRemove) {
-    const remove = element("button", "quiet attachment-remove", "×");
+    const remove = element("button", "quiet attachment-remove");
+    remove.append(LoomIcons.create("x"));
     remove.type = "button";
     remove.setAttribute("aria-label", `移除附件 ${name}`);
     remove.addEventListener("click", onRemove);

@@ -1,5 +1,6 @@
 answer: message
  "The first two arguments are the user message and an LMReplyContext. Its prompt is the prepared text. Its history objects provide databaseFile for custom read-only queries when earlier records are relevant. For files, resolve attachmentIds using context conversation attachment: and fileForAttachment:.
+ Send a standalone user-facing update to this Chat using context conversation postAssistantMessage: text when the task calls for it.
  For correctAndReplyTo:usingContext:publishCorrection:, make only minimal edits to the raw transcript in the message text.
  Fix clear recognition errors using conversation context and leave uncertain words as transcribed.
  Remove meaningless hesitation sounds such as 呃 or 嗯. Reduce obvious stumbles such as 我我我的 to 我的 or 你你你的 to 你的.
@@ -17,7 +18,7 @@ answer: message
  Return a GT Dictionary with text (the complete user-facing reply), browserAction, and projectIds. Use browserAction 'none' if you did not use a browser, 'keep' if the browser may still be needed or the user is using it, and 'close' if you used it and confirmed it can be closed. Loom will handle the close in a separate call.
  Set projectIds to an Array of registered project ID Strings for the user message and final reply together. Prefer projects the user explicitly identifies, then clear continuity with an earlier turn or task. Use context projects list for valid IDs (the registry may be nil), and context conversation projectIdsForMessage: or recordsForProject:limit: to retrieve earlier context. Project history exposes corrected speech as correctedTranscript when available. Include all projects directly involved in the request. Return #() for chat or uncertain attribution. If attribution affects a requested action, confirm it before proceeding. When the user corrects a past turn, use the conversation's replaceProjectIds:forMessage: with the original message ID. Keep projectIds in the return metadata."
  | session input context audio correction publish reply |
- session := LoomCodex session: #main.
+ session := self chatClient.
  audio := (message at: 'kind' ifAbsent: [ nil ]) = 'audio'.
  input := audio ifTrue: [ message copy ] ifFalse: [ message ].
  audio ifTrue: [
@@ -25,7 +26,7 @@ answer: message
   correction ifNotNil: [
    (correction at: 'ok') ifFalse: [ self error: (correction at: 'error') ].
    input at: 'text' put: (correction at: 'text') ] ].
- context := (LoomApplications replyContextFor: input from: 'conversation')
+ context := (LoomApplications replyContextFor: input from: 'conversation' conversation: self)
   prompt: (self preparePrompt: input); yourself.
  (correction notNil and: [ (message at: 'priorityParentId' ifAbsent: [ nil ]) isNil ])
   ifTrue: [ ^ session requireThread: (correction at: 'threadId')

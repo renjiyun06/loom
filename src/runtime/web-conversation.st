@@ -2,7 +2,7 @@
 | web |
 web := (Object << #LMWebConversation slots: #(); package: 'Loom-Conversation') install.
 web class compile: 'conversation
- ^ Smalltalk globals at: #LoomConversation'.
+ ^ LMWebChatScope value ifNil: [Smalltalk globals at: #LoomConversation]'.
 web class compile: 'businessInventory
  | projects scheduler |
  projects := Smalltalk globals at: #LoomProjects ifAbsent: [ nil ].
@@ -67,7 +67,7 @@ web class compile: 'startCanvasJoke: id
  do: [ :selector | (web class includesSelector: selector) ifTrue: [ web class removeSelector: selector ] ].
 web class compile: 'store
  self conversation waitForStorage.
- ^ Smalltalk globals at: #LoomConversationStore'.
+ ^ self conversation store'.
 web class compile: 'codexHost
  | host |
  host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ self error: ''Codex 配置正在加载。'' ].
@@ -79,7 +79,7 @@ LMInvocationQueue compile: 'webCallQueue
   Dictionary new at: ''paused'' put: (paused == true); at: ''current'' put: (items first ifNotNil: #queueDescriptor);
    at: ''waiting'' put: (items third collect: #queueDescriptor); yourself ]'.
 web class compile: 'callQueue
- ^ (LoomCodex session: #main) callQueue webCallQueue'.
+ ^ self conversation chatClient callQueue webCallQueue'.
 web class compile: 'session: identifier paused: flag
  (self codexHost registry session: identifier) ifNil: [ ^ nil ].
  ^ Dictionary new at: ''paused'' put: ((LoomCodex session: identifier) paused: flag); yourself'.
@@ -264,13 +264,13 @@ web class compile: 'publicActivityDetail: entry
   otherwise: [ status ifNil: [ ''状态未记录'' ] ]).
  ^ String lf join: lines'.
 web class compile: 'settings
- ^ self codexHost settingsForClient: LoomCodex clientKey'.
+ ^ self codexHost settingsForClient: self conversation chatClient clientKey'.
 web class compile: 'toolbarStatus
  | options current model usage contextPercent weekly |
  options := self settings.
  current := options at: ''current''.
  model := (options at: ''models'') detect: [ :entry | (entry at: ''id'') = (current at: ''model'') ].
- usage := self codexHost usageForMain.
+ usage := self codexHost usageFor: self conversation chatClient.
  contextPercent := (usage at: ''context'' ifAbsent: [ nil ]) ifNotNil: [ :context | | recent window |
   recent := context at: ''recent'' ifAbsent: [ nil ].
   window := context at: ''window'' ifAbsent: [ nil ].
@@ -281,7 +281,7 @@ web class compile: 'toolbarStatus
  ^ Dictionary new
   at: ''current'' put: current;
   at: ''modelLabel'' put: (model at: ''label'');
-  at: ''paused'' put: LoomCodex isPaused;
+  at: ''paused'' put: self conversation chatClient isPaused;
   at: ''contextPercent'' put: contextPercent;
   at: ''weeklyPercent'' put: weekly;
   at: ''canRotate'' put: ((options at: ''threadId'') notNil and: [ self conversation isIdleForWebRotation ]);
@@ -297,7 +297,7 @@ web class compile: 'saveSettings: values
  "Reuse the native configure handler. It validates the combination and active thread in the settings store."
  host performRequest: (Dictionary new
   at: ''id'' put: UUID new asString; at: ''action'' put: ''configure'';
-  at: ''clientKey'' put: LoomCodex clientKey; at: ''prompt'' put: (STONJSON toString: values);
+  at: ''clientKey'' put: self conversation chatClient clientKey; at: ''prompt'' put: (STONJSON toString: values);
   yourself).
  ^ self settings'.
 web class compile: 'newConversation
@@ -305,7 +305,7 @@ web class compile: 'newConversation
  ^ self toolbarStatus'.
 LMConversation compile: 'isIdleForWebRotation
  | jobs |
- (self isProcessing or: [ LoomCodex activeRequestId notNil ]) ifTrue: [ ^ false ].
+ (self isProcessing or: [ client activeRequestId notNil ]) ifTrue: [ ^ false ].
  ^ (self pendingInputs anySatisfy: [ :input | | audioId job |
   audioId := input at: ''audioId'' ifAbsent: [ nil ].
   audioId ifNil: [ true ] ifNotNil: [
@@ -317,7 +317,7 @@ LMConversation compile: 'isIdleForWebRotation
 LMConversation compile: 'rotateWebCodexConversation
  ^ mutex critical: [
   self isIdleForWebRotation ifFalse: [ self error: ''请等当前消息处理完毕后再重置模型上下文。'' ].
-  ((LMWebConversation settings at: ''threadId'') notNil) ifTrue: [ LoomSessions rotate: #main ] ]'.
+  client threadId ifNotNil: [ LoomSessions rotate: self chatId ] ]'.
 web class compile: 'recordsWithLimit: limit
  ^ self recordsWithLimit: limit before: nil'.
 web class compile: 'recordsWithLimit: limit before: before

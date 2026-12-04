@@ -91,12 +91,13 @@ host compile: 'settingsForClient: key
  thread := registry database: [ :db |
   (registry binding: key on: db) ifNotNil: [ :binding | binding at: ''threadId'' ] ].
  ^ settings optionsForThread: thread'.
-host compile: 'usageForMain
+host compile: 'usageForMain ^ self usageFor: LoomCodex'.
+host compile: 'usageFor: client
  | thread current usage |
  usage := transport usage.
  usage ifNil: [ ^ Dictionary new ].
- thread := LoomCodex threadId.
- current := transport activeForClient: LoomCodex clientKey.
+ thread := client threadId.
+ current := transport activeForClient: client clientKey.
  current ifNotNil: [
   thread := current at: ''threadId'' ifAbsent: [ thread ] ].
  ^ usage snapshotFor: thread'.

@@ -837,7 +837,11 @@ globalThis.LoomSessionActivity = (() => {
       live.hidden = true;
       summary();
     }
-    return {show, hide, reset, disclosure, preload, refresh: () => feed.refresh?.()};
+    return {show, hide, reset, disclosure, preload, setSession(id) {
+      reset();
+      sessionId = id;
+      transcript.setAttribute("aria-label", (names.get(id) || id) + "的活动记录");
+    }, refresh: () => feed.refresh?.()};
   }
 
   function createCardFeed({api, sessionId, getCursor, onUnauthorized, onStatus, update}) {
@@ -963,7 +967,7 @@ globalThis.LoomSessionActivity = (() => {
     }
 
     function updateLabel() {
-      if (height > 0) toggle.setAttribute("aria-label", drawer.dataset.view === "business" ? "收起业务组件" : "收起活动记录");
+      if (height > 0) toggle.setAttribute("aria-label", ({business: "收起业务组件", queue: "收起调用队列", activity: "收起活动记录"})[drawer.dataset.view]);
       else toggle.removeAttribute("aria-label");
     }
     function paint(value) {
@@ -1092,8 +1096,9 @@ globalThis.LoomSessionActivity = (() => {
     const listNotice = content.querySelector("#phoneActivitySessionsNotice");
     const track = content.querySelector(".phone-activity-track");
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-    const panels = new Map([["main", {body: mainPanel}]]);
-    let ids = ["main"], selected = "main", open = false, visible = false;
+    let baseId = "main";
+    const panels = new Map([[baseId, {body: mainPanel}]]);
+    let ids = [baseId], selected = baseId, open = false, visible = false;
     let listRequest, timer, preview, motion, nameMotion, dragOrigin, lastDrag = 0, offset = 0;
 
     function label(slot, id) {
@@ -1259,13 +1264,13 @@ globalThis.LoomSessionActivity = (() => {
       try {
         const data = await api("sessions", {signal: request.signal});
         if (request !== listRequest) return;
-        ids = ["main", ...data.sessions.filter(id => id !== "main")];
+        ids = [baseId, ...data.sessions.filter(id => id !== baseId)];
         if (!ids.includes(selected) || (preview && preview.id !== ids[ids.indexOf(selected) + preview.direction])) {
           cancelSwipe();
           finish(false);
           if (!ids.includes(selected)) {
             hidePanel(selected);
-            selected = "main";
+            selected = baseId;
             mainPanel.hidden = false;
           }
         }
@@ -1295,18 +1300,25 @@ globalThis.LoomSessionActivity = (() => {
       cancelSwipe();
       finish(false);
       for (const [id, view] of panels) {
-        if (id === "main") continue;
+        if (id === baseId) continue;
         view.history.hide();
         view.body.remove();
         panels.delete(id);
       }
-      selected = "main";
-      ids = ["main"];
+      selected = baseId;
+      ids = [baseId];
       listNotice.hidden = true;
       paint();
     }
 
-    return {setOpen, setVisible(value) {
+    return {setOpen, setSession(id) {
+      setOpen(false);
+      panels.delete(baseId);
+      baseId = selected = id;
+      panels.set(id, {body: mainPanel});
+      ids = [id];
+      paint();
+    }, setVisible(value) {
       if (visible === value) return;
       visible = value;
       if (visible && open) {readList(); panels.get(selected).history?.show(); warmNeighbors();}
@@ -1383,7 +1395,8 @@ globalThis.LoomSessionActivity = (() => {
     function syncPhonePanel() {
       const activity = phoneView === "activity";
       pager?.setVisible(chatVisible && phoneMode && activity);
-      phone.onBusinessToggle(phoneMode && phonePanelOpen && !activity);
+      phone.onBusinessToggle(phoneMode && phonePanelOpen && phoneView === "business");
+      phone.onQueueToggle?.(chatVisible && phoneMode && phonePanelOpen && phoneView === "queue");
       if (phoneMode && phonePanelOpen && activity && !activityOpened) {
         activityOpened = true;
         pager?.setOpen(true);
@@ -1400,10 +1413,13 @@ globalThis.LoomSessionActivity = (() => {
       const activity = view === "activity";
       phone.drawer.dataset.view = view;
       phone.activityTab.setAttribute("aria-pressed", String(activity));
-      phone.businessTab.setAttribute("aria-pressed", String(!activity));
-      phone.content.setAttribute("aria-label", activity ? "活动记录" : "业务组件");
+      phone.businessTab.setAttribute("aria-pressed", String(view === "business"));
+      phone.queueTab?.setAttribute("aria-pressed", String(view === "queue"));
+      phone.content.setAttribute("aria-label", activity ? "活动记录" : view === "queue" ? "调用队列" : "业务组件");
       phone.content.querySelector("#phoneActivityView").hidden = !activity;
-      phone.content.querySelector("#phoneBusinessPanel").hidden = activity;
+      phone.content.querySelector("#phoneBusinessPanel").hidden = view !== "business";
+      const queuePanel = phone.content.querySelector("#phoneQueuePanel");
+      if (queuePanel) queuePanel.hidden = view !== "queue";
       drawer.updateLabel();
     }
     const drawer = phone && bindPhoneDrawer(phone, body, open => {
@@ -1411,13 +1427,13 @@ globalThis.LoomSessionActivity = (() => {
       if (!open) selectPhoneView("activity");
       syncPhonePanel();
     });
-    for (const tab of [phone?.activityTab, phone?.businessTab].filter(Boolean)) {
+    for (const tab of [phone?.activityTab, phone?.queueTab, phone?.businessTab].filter(Boolean)) {
       tab.addEventListener("pointerdown", event => {
         if (document.activeElement?.matches("textarea")) event.preventDefault();
       });
       tab.addEventListener("click", () => {
         if (!phonePanelOpen) return;
-        selectPhoneView(tab === phone.businessTab ? "business" : "activity");
+        selectPhoneView(tab === phone.businessTab ? "business" : tab === phone.queueTab ? "queue" : "activity");
         syncPhonePanel();
       });
     }
@@ -1457,7 +1473,15 @@ globalThis.LoomSessionActivity = (() => {
     }
 
     return {
-      setPhoneMode, show() {chatVisible = true; transcript.show(); if (phone) syncPhonePanel();},
+      setPhoneMode, setSession(id) {
+        transcript.setSession(id);
+        pager?.setSession(id);
+        if (phoneMode && phonePanelOpen && phoneView === "activity") {
+          pager?.setOpen(true);
+          setPanelOpen(true);
+        }
+        if (chatVisible) transcript.show();
+      }, show() {chatVisible = true; transcript.show(); if (phone) syncPhonePanel();},
       hide({keepDrawer = false} = {}) {
         chatVisible = false;
         pager?.setVisible(false);

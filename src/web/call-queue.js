@@ -156,8 +156,10 @@ function watchQueues({api, endpoint, update, unavailable, onUnauthorized}) {
 function bindSessionControl({button, session, iconOnly = false, api, reload, reportError, onUnauthorized}) {
   let paused;
   let busy = false;
-  const label = session === "main" ? "主会话" : session + " 会话";
+  const currentSession = typeof session === "function" ? session : () => session;
   function render() {
+    const id = currentSession();
+    const label = id === "main" ? "主会话" : id + " 会话";
     const action = paused ? "继续" : "暂停";
     if (button.textContent !== action) {
       button.textContent = action;
@@ -169,16 +171,17 @@ function bindSessionControl({button, session, iconOnly = false, api, reload, rep
   }
   button.addEventListener("click", async () => {
     if (button.disabled) return;
+    const id = currentSession();
     busy = true;
     render();
     reportError("");
     try {
       const state = await api("session-pause", {method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({session, paused: !paused})});
-      paused = state.paused;
+        body: JSON.stringify({session: id, paused: !paused})});
+      if (id === currentSession()) paused = state.paused;
     } catch (error) {
       if (error.status === 401) onUnauthorized();
-      else reportError(error.message || "会话开关暂时不可用。");
+      else if (id === currentSession()) reportError(error.message || "会话开关暂时不可用。");
     } finally {
       busy = false;
       render();
@@ -186,7 +189,7 @@ function bindSessionControl({button, session, iconOnly = false, api, reload, rep
     }
   });
   render();
-  return value => { if (!busy) { paused = value; render(); } };
+  return value => { paused = value; render(); };
 }
 
 globalThis.LoomCallQueue = {

@@ -21,7 +21,8 @@ const runtimeLinks = ['node', 'codex', 'gtoolkit', 'audio', 'media'];
 const genericQueueOnly = process.argv.includes('--generic-queue-only');
 const sessionRequestsOnly = process.argv.includes('--session-requests-only');
 const assistantMessagesOnly = process.argv.includes('--assistant-messages-only');
-const mockCodex = genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
+const namedChatOnly = process.argv.includes('--chat-entries-only');
+const mockCodex = namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -620,6 +621,7 @@ async function run() {
         path.join(root, 'tests/desktop/FakeCodexAppServer.cs')], {windowsHide: true});
   }
   fs.writeFileSync(path.join(fixture, 'config/runtime.json'), JSON.stringify({...config, gui: false}));
+  fs.copyFileSync(path.join(root, 'config/chat-entries.json'), path.join(fixture, 'config/chat-entries.json'));
   fs.copyFileSync(path.join(root, 'config/codex.json'), path.join(fixture, 'config/codex.json'));
   fs.symlinkSync(path.join(root, 'assets'), path.join(fixture, 'assets'), 'junction');
   for (const name of runtimeLinks) fs.symlinkSync(path.join(root, 'runtime', name), path.join(fixture, 'runtime', name), 'junction');
@@ -628,9 +630,44 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (namedChatOnly) {
+    await waitForApplication('web-conversation', 'ready');
+    await waitForApplication('voice', 'ready');
+    assert.deepEqual(await gt("LMChatEntries ids", 'registered-chats'), ['main', 'cedar']);
+    await gt("LoomCodex paused: true", 'hold-main');
+    const mainId = await gt("LMWebConversation submitText: 'Main text' files: #()", 'main-queue-message');
+    const cedarId = await gt("LMChatEntries in: 'cedar' do: [LMWebConversation submitText: 'Cedar text' files: #()]", 'cedar-queue-message');
+    const reply = (chat, id) => {
+      const dir = chat === 'main' ? 'conversation' : 'chat-sessions/cedar';
+      const db = new DatabaseSync(path.join(fixture, 'state', dir, 'conversation.sqlite'), {readOnly: true});
+      try {
+        db.exec('PRAGMA busy_timeout = 5000');
+        const row = db.prepare('SELECT data FROM replies WHERE id=?').get(id);
+        return row ? JSON.parse(row.data) : null;
+      } finally { db.close(); }
+    };
+    assert.equal((await until('Cedar answers while main waits', () => reply('cedar', cedarId), 90000)).text, 'Cedar text reply');
+    assert.equal(await reply('main', mainId), null);
+    fs.writeFileSync(path.join(fixture, 'voice-correction-release'), '');
+    fs.writeFileSync(path.join(fixture, 'voice-reply-release'), '');
+    const voiceId = await gt(`| job |
+      job := LoomGtVoice makeJob: 'Cedar recording' original: 'original.webm'.
+      job at: 'state' put: 'completed'; at: 'transcript' put: 'Cedar speech'. LoomGtVoice save: job.
+      (LMChatEntries at: 'cedar') submitAudio: (job at: 'id') text: ''`, 'cedar-transcribed-recording');
+    assert.equal((await until('Cedar voice reply', () => reply('cedar', voiceId), 90000)).text, 'Cedar speech corrected reply');
+    const outgoing = await gt("(LMChatEntries at: 'cedar') postAssistantMessage: 'Cedar update'", 'cedar-proactive-update');
+    assert.deepEqual(await gt("LoomConversation records collect: [:row | row at: 'id']", 'main-records'), [mainId]);
+    assert.deepEqual(await gt("(LMChatEntries at: 'cedar') records collect: [:row | row at: 'id']", 'cedar-records'), [cedarId, voiceId, outgoing]);
+    await gt("LoomCodex paused: false", 'resume-main');
+    assert.equal((await until('Main finishes its own message', () => reply('main', mainId), 90000)).text, 'Main text reply');
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-named-chat-fixture');
+    await stoppedAfter(false);
+    console.log('Parallel named Chat dispatch, voice correction, proactive delivery and independent stores passed.');
+    return;
+  }
   if (assistantMessagesOnly) {
     await verifyAssistantMessages(core);
     await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-assistant-messages-fixture');

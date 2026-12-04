@@ -87,5 +87,21 @@ test('authenticated state and history read committed chat data while GT is pause
   assert.equal(history.body.nextBefore, null);
   assert.deepEqual(history.body.messages.map(message => [message.id, message.text]),
     [['past-user', 'older message'], ['past-assistant', 'saved reply']]);
+  assert.deepEqual((await request('/api/chat-entries')).body.sessions, ['main', 'cedar']);
+  assert.equal((await request('/api/chat/cedar/state', {})).status, 401);
+  assert.equal((await request('/api/chat/tool-only/state')).status, 404);
+  const cedarDir = path.join(fixture, 'chat-sessions', 'cedar');
+  await fs.mkdir(cedarDir, {recursive: true});
+  const cedar = new DatabaseSync(path.join(cedarDir, 'conversation.sqlite'));
+  try {
+    for (const {sql} of database.prepare("SELECT sql FROM sqlite_master WHERE type='table'").all()) cedar.exec(sql);
+    cedar.prepare('INSERT INTO messages VALUES (?, ?, NULL, ?)').run('independent', 1,
+      JSON.stringify({id: 'independent', role: 'assistant', text: 'Cedar only'}));
+    const named = await request('/api/chat/cedar/state');
+    assert.equal(named.status, 200);
+    assert.equal(named.body.busy, false);
+    assert.deepEqual(named.body.messages.map(m => m.text), ['Cedar only']);
+    assert.deepEqual((await request('/api/state')).body.messages, now.body.messages);
+  } finally { cedar.close(); }
   assert.deepEqual(await fs.readdir(mailbox), ['checkpoint-paused.st']);
 });

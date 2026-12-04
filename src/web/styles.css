@@ -1042,6 +1042,24 @@ button[aria-expanded="true"] > .activity-card-chevron {
   padding: .14rem 0 0 .32rem;
   border-block-start: 1px solid #e9e9e9;
 }
+.chat-identity { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+.chat-picker { position: relative; flex: none; font-size: .75rem; }
+.chat-picker button {
+  display: inline-flex; align-items: center; gap: .25rem; padding: .28rem .35rem;
+  min-height: 1.9rem; border: 0; border-radius: .3rem; background: transparent;
+  color: var(--ink); font: inherit; text-align: start;
+}
+.chat-picker button svg { width: .75rem; height: .75rem; }
+.chat-picker button:focus-visible { outline: none; box-shadow: none; background: var(--active); }
+.chat-options {
+  position: absolute; z-index: 5; inset-inline-start: 0; bottom: calc(100% + .25rem);
+  display: grid; gap: .1rem; min-width: 8rem; max-width: min(18rem, 80vw);
+  max-height: min(15rem, 40vh); overflow: auto; padding: .25rem;
+  border: 1px solid var(--line); border-radius: .45rem; background: var(--surface);
+  box-shadow: 0 .18rem .8rem rgb(0 0 0 / .08);
+}
+.chat-options button { width: 100%; justify-content: space-between; padding-inline: .55rem; }
+.chat-options button[aria-selected="true"] { font-weight: 600; }
 .composer-model, .composer-usage {
   display: flex;
   align-items: baseline;
@@ -1053,7 +1071,9 @@ button[aria-expanded="true"] > .activity-card-chevron {
   font-size: .75rem;
   line-height: 1.4;
 }
-.composer-model { color: var(--ink); }
+.composer-model { flex-wrap: nowrap; color: var(--ink); }
+.composer-model > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer-model > span:not(:first-child) { flex: none; }
 .composer-model > span { max-width: 100%; overflow-wrap: anywhere; }
 .composer-usage > div { display: inline-flex; align-items: baseline; gap: .22rem; }
 .composer-usage dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
@@ -1341,7 +1361,9 @@ button[aria-expanded="true"] > .activity-card-chevron {
     overflow: hidden;
   }
   .phone-activity-drawer:not([data-panel-open]) .phone-activity-content { display: none; }
-  .phone-activity-view, .phone-business-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  .phone-queue-panel, .phone-activity-view, .phone-business-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+  .phone-queue-panel .queue-panel { flex: 1; }
+  .phone-queue-panel .queue-resize-edge { display: none; }
   .phone-activity-pages { position: relative; flex: 1; min-height: 0; overflow: clip; }
   .phone-activity-track { position: absolute; inset: 0; }
   .phone-activity-track > .chat-activity-panel { position: absolute; inset: 0 auto 0 0; width: 100%; }
@@ -1378,7 +1400,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-chat-header {
     --phone-logo-size: 1.75rem;
     display: grid;
-    grid-template: "logo model actions" 1fr "logo usage actions" 1fr / auto minmax(0, 1fr) auto;
+    grid-template: "logo usage actions" auto / auto minmax(0, 1fr) auto;
     align-items: center;
     column-gap: .55rem;
     min-width: 0;
@@ -1416,19 +1438,10 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-reader-header h1 { margin: 0; font-size: 1.05rem; }
   .phone-reader-feed { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
   .phone-chat-header .composer-session { display: contents; }
-  .phone-chat-header :is(.composer-model, .composer-usage) {
-    align-items: center;
-    flex-wrap: nowrap;
-    block-size: calc(var(--phone-logo-size) / 2);
-    font-size: .75rem;
-    font-weight: 400;
-    line-height: calc(var(--phone-logo-size) / 2);
-    white-space: nowrap;
+  .composer > .chat-identity {
+    margin-inline: .15rem; padding-inline: .32rem; border-block-start: 1px solid var(--line);
   }
-  .phone-chat-header .composer-model { grid-area: model; align-self: end; }
-  .phone-chat-header .composer-model > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .phone-chat-header .composer-model > :not(:first-child) { flex: none; }
-  .phone-chat-header .composer-usage { grid-area: usage; align-self: start; }
+  .phone-chat-header .composer-usage { grid-area: usage; align-items: center; flex-wrap: wrap; }
   .phone-chat-header .composer-session-actions { grid-area: actions; gap: .05rem; }
   .phone-chat-header .composer-session-actions .quiet { min-height: 2.75rem; }
   .phone-chat-header .toolbar-icon { width: 2.5rem; }

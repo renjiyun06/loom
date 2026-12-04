@@ -58,10 +58,10 @@ const recordsSql = (selection) => `
   LEFT JOIN replies r ON r.id = m.id
   ORDER BY m.sequence`;
 
-export function createConversationReader({directory, audioDirectory, runtimeDirectory, pageSize = 30}) {
+export function createConversationReader({directory, audioDirectory, runtimeDirectory, activeFile = 'web-conversation-state.json', pageSize = 30}) {
   const count = Number.isInteger(pageSize) ? Math.max(1, Math.min(pageSize, 200)) : 50;
   const statusPath = path.join(runtimeDirectory, 'runtime-status.json');
-  const activePath = path.join(runtimeDirectory, 'web-conversation-state.json');
+  const activePath = path.join(runtimeDirectory, activeFile);
   let database;
   let queries;
 

@@ -338,17 +338,18 @@ service compile: 'query: job
 (job at: ''state'') = ''completed'' ifTrue: [ self wakeConversation ]'.
 service compile: 'wakeConversation
  self isCurrent ifFalse: [ ^ self ].
-((LoomConversation storageStatus at: ''phase'') = ''ready'') ifTrue: [ LoomConversation start ]'.
+((LoomConversation storageStatus at: ''phase'') = ''ready'') ifTrue: [ LMChatEntries conversations do: #start ]'.
 service compile: 'recoverQueuedMessages
- | revision |
+ | revision chats |
 ((LoomConversation storageStatus at: ''phase'') = ''ready'') ifFalse: [ ^ self ].
-revision := LoomConversation storageRevision.
+chats := LMChatEntries conversations.
+revision := chats collect: #storageRevision.
 revision = conversationRevision ifTrue: [ ^ self ].
-(LoomConversation storage: ''audio-messages'') do: [ :message |
+chats do: [ :chat | (chat storage: ''audio-messages'') do: [ :message |
  | job |
  job := jobs at: (message at: ''audioId'') ifAbsent: [ nil ].
  (job notNil and: [ (job includesKey: ''messageId'') not ]) ifTrue: [
-  self submit: (job at: ''id'') message: (message at: ''id'') ] ].
+  self submit: (job at: ''id'') message: (message at: ''id'') ] ] ].
 conversationRevision := revision'.
 service compile: 'run: action on: job
  | id process |

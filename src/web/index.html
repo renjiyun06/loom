@@ -212,6 +212,7 @@ SOFTWARE.</metadata>
             <div class="phone-activity-drawer" id="phoneActivityDrawer" data-view="activity" hidden>
               <div class="phone-drawer-tabs" role="group" aria-label="选择抽屉内容">
                 <button type="button" id="phoneActivityTab" aria-pressed="true" aria-controls="phoneActivityView"><span>活动</span></button>
+                <button type="button" id="phoneQueueTab" aria-pressed="false" aria-controls="phoneQueuePanel"><span>调用队列</span></button>
                 <button type="button" id="phoneBusinessTab" aria-pressed="false" aria-controls="phoneBusinessPanel"><span>业务组件</span></button>
               </div>
               <button class="phone-activity-toggle" id="phoneActivityToggle" type="button" aria-controls="phoneActivityContent" aria-expanded="false">
@@ -239,6 +240,7 @@ SOFTWARE.</metadata>
                     <div class="phone-activity-track"></div>
                   </div>
                 </div>
+                <div class="phone-queue-panel" id="phoneQueuePanel" hidden></div>
                 <div class="phone-business-panel" id="phoneBusinessPanel" hidden>
                   <div class="business-stage phone-business-stage" id="phoneBusinessStage">
                     <div class="business-stage">
@@ -294,10 +296,19 @@ SOFTWARE.</metadata>
                 </div>
               </div>
               <div class="composer-session" id="sessionToolbar">
-                <div class="composer-model" role="group" aria-label="当前模型配置">
-                  <span><span class="sr-only">模型 </span><span id="toolbarModel">—</span></span>
-                  <span><span class="sr-only">思考强度 </span><span id="toolbarEffort">—</span></span>
-                  <span id="toolbarFast" hidden>Fast</span>
+                <div class="chat-identity" id="chatIdentity">
+                  <div class="chat-picker" id="chatPicker" hidden>
+                    <button type="button" id="chatSession" aria-haspopup="listbox" aria-expanded="false" aria-controls="chatOptions" aria-label="切换聊天会话，当前为主会话">
+                      <span id="chatSessionName">主会话</span>
+                      <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#lucide-chevron-down"></use></svg>
+                    </button>
+                    <div class="chat-options" id="chatOptions" role="listbox" aria-label="聊天会话" hidden></div>
+                  </div>
+                  <div class="composer-model" role="group" aria-label="当前模型配置">
+                    <span><span class="sr-only">模型 </span><span id="toolbarModel">—</span></span>
+                    <span><span class="sr-only">思考强度 </span><span id="toolbarEffort">—</span></span>
+                    <span id="toolbarFast" hidden>Fast</span>
+                  </div>
                 </div>
                 <dl class="composer-usage" aria-label="当前用量">
                   <div><dt>上下文占用</dt><dd id="toolbarContext">—</dd></div>

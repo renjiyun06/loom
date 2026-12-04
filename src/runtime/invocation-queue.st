@@ -268,8 +268,8 @@ scheduler compile: 'conversationMessageIdsFor: conversation
   { ids ifEmpty: [ nil ] ifNotEmpty: [ ids last ]. ids size > 1 ifTrue: [ ids nextToLast ] } ]'.
 LMInvocation compile: 'publishChatState
  (queueDescriptor notNil and: [ queueDescriptor includesKey: ''messageId'' ]) ifTrue: [
-  Smalltalk globals at: #LoomConversation ifPresent: [ :conversation |
-   conversation publishWebConversationState ] ]'.
+  Smalltalk globals at: #LMChatEntries ifPresent: [:entries |
+   (entries forClient: queue client) ifNotNil: #publishWebConversationState] ]'.
 scheduler compile: 'snapshot
  | request thread |
  request := client activeRequestId. thread := client priorityThreadForRequest: request.

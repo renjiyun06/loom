@@ -146,7 +146,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
     selector = #correctAndReplyTo:usingContext:publishCorrection: ifTrue: [
       context := loomMessage arguments second.
       prompt := input at: 'text'.
-      ((input at: 'kind') = 'audio' and: [ context prompt = prompt ]) ifFalse: [ self error: 'missing raw transcript' ].
+      ((input at: 'kind') = 'audio' and: [ context conversation chatId = loomSessionId and: [ context prompt = prompt ] ]) ifFalse: [ self error: 'missing raw transcript' ].
       LMPlatformTools writeJSON: (input at: 'id') to: ExperimentRoot / 'voice-turn-started.json'.
       gate := ExperimentRoot / 'voice-correction-release'.
       deadline := DateAndTime now + 30 seconds.
@@ -163,7 +163,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
       selector = #replyTo:usingContext: ifTrue: [
         context := loomMessage arguments second.
         (context source = 'conversation' and: [ context messageId = (input at: 'id') and: [
-         context conversation == LoomConversation and: [ context activities == LoomNativeCodexHost registry ] ] ])
+         context conversation chatId = loomSessionId and: [ context activities == LoomNativeCodexHost registry ] ] ])
           ifFalse: [ self error: 'wrong desktop invocation context' ].
         prompt := input at: 'text'.
         (prompt beginsWith: 'browser fixture ') ifTrue: [

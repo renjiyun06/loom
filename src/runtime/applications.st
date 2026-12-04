@@ -27,7 +27,9 @@ replyContext compile: 'loomCallDescriptionFor: message
  | selector input fields subject |
  selector := message selector. input := message arguments first.
  (source = ''conversation'' and: [ #(replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: selector ])
-  ifTrue: [ ^ self class chatDescriptionFor: input selector: selector ].
+  ifTrue: [ fields := self class chatDescriptionFor: input selector: selector.
+   (conversation notNil and: [conversation chatId ~= ''main'']) ifTrue: [fields at: ''source'' put: conversation chatId, '' 对话''].
+   ^ fields ].
  (source = ''mail'' and: [ #(replyToMail:usingContext: correctMailReply:for:usingContext:) includes: selector ])
   ifTrue: [
    fields := Dictionary new at: ''source'' put: ''邮件''; yourself.
@@ -66,11 +68,13 @@ applications class compile: 'statusFor: name
   ifFalse: [ ^ Dictionary new at: ''phase'' put: ''starting''; yourself ].
  ^ self statuses at: name ifAbsent: [ Dictionary new at: ''phase'' put: ''starting''; yourself ]'.
 applications class compile: 'replyContextFor: message from: source
+ ^ self replyContextFor: message from: source conversation: (Smalltalk globals at: #LoomConversation ifAbsent: [nil])'.
+applications class compile: 'replyContextFor: message from: source conversation: chat
  ^ LMReplyContext new
   source: source message: message;
   mail: (Smalltalk globals at: #LoomGtMail ifAbsent: [ nil ])
    weixin: (Smalltalk globals at: #LoomGtWeixin ifAbsent: [ nil ])
-   conversation: (Smalltalk globals at: #LoomConversation ifAbsent: [ nil ])
+   conversation: chat
    activities: ((Smalltalk globals at: #LoomNativeCodexHost) registry);
   yourself'.
 applications class compile: 'attempt: name during: operation
@@ -137,10 +141,10 @@ applications class compile: 'install
   self load: ''voice.st'' ].
  modelLoaded
   ifTrue: [
-   self attempt: ''conversation'' during: [ self initializeConversationStorage ].
+   self attempt: ''conversation'' during: [ self initializeConversationStorage. self load: ''chat-entries.st''. LMChatEntries configure ].
    self attempt: ''voice'' during: [ self initializeVoice ].
    self attempt: ''web-conversation'' during: [ self load: ''web-conversation.st'' ].
-   ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LoomConversation start ] ]
+   ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LMChatEntries conversations do: #start ] ]
   ifFalse: [ self statuses at: ''conversation'' put: (self statusFor: ''conversation-model'') ].
  self initializeWeb.
  self initializeWebTunnel.

@@ -158,6 +158,32 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('Cedar media uses its conversation directory and signs the complete scoped path', async () => {
+    const directory = path.join(root, 'state', 'chat-sessions', 'cedar');
+    await fs.mkdir(directory, {recursive: true});
+    const assetDirectory = await fs.mkdtemp(path.join(directory, 'web-origin-test-'));
+    const attachment = path.join(assetDirectory, 'sample.txt');
+    await fs.writeFile(attachment, 'Cedar attachment');
+    bridge.forChat = id => {
+      assert.equal(id, 'cedar');
+      return {state: () => ({messages: [{id: 'named', audio: {id: 'recording'}, attachments: [{id: 'sample'}]}]}),
+        audio: bridge.audio, attachment: () => ({name: 'sample.txt', path: attachment})};
+    };
+    try {
+      const response = await request(publicOrigin, '/api/chat/cedar/state', {headers: {Authorization}});
+      const message = JSON.parse(response.body).messages[0];
+      for (const item of [message.audio, message.attachments[0]]) {
+        assert.ok(item.url.startsWith('/api/chat/cedar/'));
+        assert.equal((await request(publicOrigin, item.url)).status, 200);
+        assert.equal((await request(publicOrigin, item.url.replace('/chat/cedar', ''))).status, 401);
+      }
+      assert.equal((await request(publicOrigin, message.attachments[0].url)).body, 'Cedar attachment');
+    } finally {
+      delete bridge.forChat;
+      await fs.unlink(attachment);
+      await fs.rmdir(assetDirectory);
+    }
+  });
   await t.test('the reader forwards scoped commands and validates both feed cursors', async () => {
     const post = fields => ({method:'POST', headers:{Cookie, Origin:lan, 'Content-Type':'application/json'},
       body:JSON.stringify(fields)});

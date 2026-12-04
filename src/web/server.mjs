@@ -18,6 +18,9 @@ import {readBusinessSources} from './business-sources.mjs';
 import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 
+const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.json'), 'utf8')
+  .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
+
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
@@ -141,33 +144,52 @@ const liveActions = {
   startJoke: id => gt(`LMWebConversation startCanvasJoke: ${smalltalkString(id)}`),
   sessionCallQueues: () => gt('LMWebConversation sessionCallQueues'),
   setSessionPaused: (id, paused) => gt(`LMWebConversation session: ${smalltalkString(id)} paused: ${paused}`),
-  callQueue: () => gt('LMWebConversation callQueue'),
   activityPage: (session, before) => gt(`LMWebConversation activityPageFor: ${smalltalkString(session)} before: ${before ?? 'nil'}`),
   activityDetail: (session, seq) => gt(`LMWebConversation activityDetailFor: ${smalltalkString(session)} sequence: ${seq}`),
-  toolbarStatus: () => gt('LMWebConversation toolbarStatus'),
-  settings: () => gt('LMWebConversation settings'),
-  saveSettings: values => gt(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
-  newConversation: () => gt('LMWebConversation newConversation', 15_000),
-  submit: (text, files, priority = false) => gt(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 30_000),
-  submitAudio: (file, text, files, priority = false) => gt(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 90_000),
-  prioritizeMessage: id => gt(`LMWebConversation prioritizeMessage: ${smalltalkJson(id)}`),
-  cancelMessage: id => gt(`LMWebConversation cancelMessage: ${smalltalkJson(id)}`),
-  attachment: id => gt(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
-  audio: id => gt(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
 };
+
+function chatActions(run) {
+  return {
+    callQueue: () => run('LMWebConversation callQueue'),
+    toolbarStatus: () => run('LMWebConversation toolbarStatus'),
+    settings: () => run('LMWebConversation settings'),
+    saveSettings: values => run(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
+    newConversation: () => run('LMWebConversation newConversation', 15_000),
+    submit: (text, files, priority = false) => run(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 30_000),
+    submitAudio: (file, text, files, priority = false) => run(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 90_000),
+    prioritizeMessage: id => run(`LMWebConversation prioritizeMessage: ${smalltalkJson(id)}`),
+    cancelMessage: id => run(`LMWebConversation cancelMessage: ${smalltalkJson(id)}`),
+    attachment: id => run(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
+    audio: id => run(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
+  };
+}
+
+function conversationDirectory(id, main = path.join(root, 'state', 'conversation')) {
+  return id === 'main' ? main : path.join(path.dirname(main), 'chat-sessions', id);
+}
 
 export function createLiveBridge(conversationStorage = {
   directory: path.join(root, 'state', 'conversation'),
   audioDirectory: path.join(root, 'state', 'audio'),
   runtimeDirectory: paths.ipc,
 }) {
-  const reader = createConversationReader({...conversationStorage, pageSize: historyPageSize});
-  return {
-    ...liveActions,
-    state: () => readConversation(() => reader.state()),
-    history: before => readConversation(() => reader.history(before)),
-    close: () => reader.close(),
-  };
+  const readers = new Map();
+  function forChat(id) {
+    if (!chatEntryIds.includes(id)) throw new WebError(404, '这个会话未注册 Chat 入口。');
+    if (readers.has(id)) return readers.get(id).actions;
+    const main = id === 'main';
+    const reader = createConversationReader({...conversationStorage, pageSize: historyPageSize,
+      directory: conversationDirectory(id, conversationStorage.directory),
+      activeFile: main ? undefined : `web-conversation-state-${id}.json`});
+    const run = main ? gt : (expression, timeout) => gt(`LMChatEntries in: ${smalltalkString(id)} do: [${expression}]`, timeout);
+    const actions = {...chatActions(run),
+      state: () => readConversation(() => reader.state()),
+      history: before => readConversation(() => reader.history(before))};
+    readers.set(id, {actions, reader});
+    return actions;
+  }
+  return {...liveActions, ...forChat('main'), forChat,
+    close() { for (const {reader} of readers.values()) reader.close(); }};
 }
 
 async function bodyOf(request, limit) {
@@ -308,9 +330,9 @@ function downloadName(name) {
   return encodeURIComponent(String(name).toWellFormed()).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`);
 }
 
-async function serveFile(request, response, info, {audio, preview}) {
+async function serveFile(request, response, info, {audio, preview, chatId}) {
   if (!info || typeof info.path !== 'string') throw new WebError(404, '文件不可用。');
-  const base = audio ? path.join(root, 'state', 'audio') : path.join(root, 'state', 'conversation');
+  const base = audio ? path.join(root, 'state', 'audio') : conversationDirectory(chatId);
   const [resolvedBase, resolvedPath] = await Promise.all([fs.realpath(base), fs.realpath(info.path)])
     .catch(() => { throw new WebError(404, '文件不可用。'); });
   if (!inside(resolvedBase, resolvedPath)) throw new WebError(404, '文件不可用。');
@@ -378,8 +400,12 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const attempts = new Map();
   const overview = createOverviewStream(overviewDatabase);
   const chatActivity = createChatActivityStream(overviewDatabase);
-  let stateCache = {};
-  let queueCache = {};
+  const stateCaches = new Map();
+  const queueCaches = new Map();
+  function cacheFor(map, id) {
+    if (!map.has(id)) map.set(id, {});
+    return map.get(id);
+  }
   let sessionQueuesCache = {};
   const inventoryCache = {};
 
@@ -428,7 +454,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
 
   // Native audio controls and download links cannot send an Authorization header.
   // Share only a short-lived capability for the particular file, never the session token.
-  function withAssetUrls(state, session) {
+  function withAssetUrls(state, session, prefix = '/api') {
     if (!Array.isArray(state?.messages)) return state;
     const now = Date.now();
     for (const [id, entry] of assetSessions) if (entry.expires <= now) assetSessions.delete(id);
@@ -436,7 +462,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const expires = Math.min(session.expires, (Math.floor(now / assetWindow) + 2) * assetWindow);
     function view(item, kind) {
       if (!item?.id) return item;
-      const pathname = `/api/${kind}/${encodeURIComponent(item.id)}`;
+      const pathname = `${prefix}/${kind}/${encodeURIComponent(item.id)}`;
       const signature = assetSignature(session.assetId, expires, pathname);
       return {...item, url: `${pathname}?media=${session.assetId}.${expires}.${signature}`};
     }
@@ -513,9 +539,17 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     }
 
     if (!url.pathname.startsWith('/api/')) throw new WebError(404, '找不到这个页面。');
-    const file = ['GET', 'HEAD'].includes(method) ? assetRoute.exec(url.pathname) : null;
+    const scoped = /^\/api\/chat\/([^/]+)\/(.+)$/.exec(url.pathname);
+    const chatId = scoped?.[1] ?? 'main';
+    const routePath = scoped ? '/api/' + scoped[2] : url.pathname;
+    const file = ['GET', 'HEAD'].includes(method) ? assetRoute.exec(routePath) : null;
     const session = authorized(request, publicRequest, requestOrigin);
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
+    if (scoped && (!chatEntryIds.includes(chatId) || (!file && ![
+      'state','history','messages','messages/promote','messages/cancel','settings','toolbar','new-conversation','call-queue'
+    ].includes(scoped[2])))) throw new WebError(404, '找不到这个对话入口。');
+    const chat = scoped ? bridge.forChat(chatId) : bridge;
+    url.pathname = routePath;
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
@@ -531,6 +565,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       assetSessions.delete(session.assetId);
       if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
+    } else if (method === 'GET' && url.pathname === '/api/chat-entries') {
+      respond(response, 200, {sessions: chatEntryIds});
     } else if (method === 'GET' && url.pathname === '/api/sessions') {
       let sessions;
       try { sessions = readSessionIds(overviewDatabase); }
@@ -667,7 +703,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       const state = await bridge.setSessionPaused(activitySessionId(body.session), body.paused);
       if (!state) throw new WebError(404, '找不到这个会话。');
-      queueCache = {};
+      queueCaches.clear();
       sessionQueuesCache = {};
       respond(response, 200, state);
     } else if (method === 'GET' && url.pathname === '/api/session-call-queues') {
@@ -675,14 +711,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         () => readSnapshot(sessionQueuesCache, () => bridge.sessionCallQueues()));
       if (!response.destroyed) respond(response, 200, queues);
     } else if (method === 'GET' && url.pathname === '/api/call-queue') {
-      const queue = await observeSync('call-queue', channel, response, () => readSnapshot(queueCache, () => bridge.callQueue()));
+      const queue = await observeSync('call-queue', channel, response, () => readSnapshot(cacheFor(queueCaches, chatId), () => chat.callQueue()));
       // Already-open tabs still read these three fields from the previous queue format.
       if (!response.destroyed) respond(response, 200, {current: queue.current, waiting: queue.waiting, paused: queue.paused === true,
         next: queue.waiting[0] ?? null, suspended: null, pendingInputs: []});
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
-        const value = await readSnapshot(stateCache, () => bridge.state());
-        return publicRequest ? withAssetUrls(value, session) : value;
+        const value = await readSnapshot(cacheFor(stateCaches, chatId), () => chat.state());
+        return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
       if (!response.destroyed) respond(response, 200, state);
     } else if (method === 'GET' && url.pathname === '/api/history') {
@@ -692,19 +728,19 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         throw new WebError(400, '历史消息位置无效。');
       }
       const page = await observeSync('history', channel, response, async () => {
-        const value = await bridge.history(before);
-        return publicRequest ? withAssetUrls(value, session) : value;
+        const value = await chat.history(before);
+        return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
       if (!response.destroyed) respond(response, 200, page);
     } else if (method === 'GET' && url.pathname === '/api/toolbar') {
-      respond(response, 200, await bridge.toolbarStatus());
+      respond(response, 200, await chat.toolbarStatus());
     } else if (method === 'GET' && url.pathname === '/api/settings') {
-      respond(response, 200, await bridge.settings());
+      respond(response, 200, await chat.settings());
     } else if (method === 'POST' && url.pathname === '/api/settings') {
-      respond(response, 200, await bridge.saveSettings(await settingsFrom(request)));
+      respond(response, 200, await chat.saveSettings(await settingsFrom(request)));
     } else if (method === 'POST' && url.pathname === '/api/new-conversation') {
       if ((await bodyOf(request, 4096)).length) throw new WebError(400, '重置模型上下文的请求须使用空正文。');
-      respond(response, 200, await bridge.newConversation());
+      respond(response, 200, await chat.newConversation());
     } else if (method === 'POST' && url.pathname === '/api/mermaid') {
       let value;
       try { value = JSON.parse(await bodyOf(request, 32 * 1024)); }
@@ -721,18 +757,18 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       if (!response.destroyed) response.writeHead(200, {'Content-Type': 'image/png'}).end(image);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
-      const id = await stageMessage(request, requestOrigin, bridge);
-      stateCache = {};
-      queueCache = {};
+      const id = await stageMessage(request, requestOrigin, chat);
+      stateCaches.delete(chatId);
+      queueCaches.clear();
       sessionQueuesCache = {};
       respond(response, 201, {id});
     } else if (method === 'POST' && ['/api/messages/promote', '/api/messages/cancel'].includes(url.pathname)) {
       const cancel = url.pathname === '/api/messages/cancel';
       const action = cancel ? '取消' : '插队';
       const messageId = targetMessageId(await jsonBody(request, 4096, action));
-      const result = cancel ? await bridge.cancelMessage(messageId) : await bridge.prioritizeMessage(messageId);
-      stateCache = {};
-      queueCache = {};
+      const result = cancel ? await chat.cancelMessage(messageId) : await chat.prioritizeMessage(messageId);
+      stateCaches.delete(chatId);
+      queueCaches.clear();
       sessionQueuesCache = {};
       if (result?.ok !== true) {
         throw new WebError(409, typeof result?.error === 'string' && result.error
@@ -743,8 +779,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!file) throw new WebError(404, '找不到这个内容。');
       const audio = file[1] === 'audio';
       const preview = !audio && url.searchParams.get('preview') === '1';
-      const info = await (audio ? bridge.audio(file[2]) : bridge.attachment(file[2]));
-      await serveFile(request, response, info, {audio, preview});
+      const info = await (audio ? chat.audio(file[2]) : chat.attachment(file[2]));
+      await serveFile(request, response, info, {audio, preview, chatId});
     }
   }
 

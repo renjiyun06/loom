@@ -10,6 +10,9 @@ conversation comment: 'A persistent conversation program living in the GT image.
 conversation compile: 'initialize
  super initialize. client := LoomCodex session: #main. gate := Semaphore new. mutex := Mutex new'.
 conversation class compile: 'bootstrapVersion ^ 4'.
+conversation compile: 'chatId ^ ''main'''.
+conversation compile: 'chatClient ^ client'.
+conversation compile: 'store ^ Smalltalk globals at: #LoomConversationStore ifAbsent: [ nil ]'.
 conversation compile: 'directory
  ^ ExperimentRoot / ''state'' / ''conversation'''.
 conversation compile: 'write: object to: file
@@ -24,7 +27,7 @@ conversation compile: 'write: object to: file
 conversation compile: 'storage: action options: options
  | store |
  self waitForStorage.
- store := Smalltalk globals at: #LoomConversationStore.
+ store := self store.
  action = ''records'' ifTrue: [ ^ store records ].
  action = ''project-ids'' ifTrue: [ ^ store projectIdsForMessage: (options at: ''id'') ].
  action = ''project-records'' ifTrue: [
@@ -66,9 +69,9 @@ conversation compile: 'storage: action
  ^ self storage: action options: Dictionary new'.
 conversation compile: 'databaseFile
  self waitForStorage.
- ^ (Smalltalk globals at: #LoomConversationStore) databaseFile'.
+ ^ self store databaseFile'.
 conversation compile: 'storageRevision
- ^ (Smalltalk globals at: #LoomConversationStore ifAbsent: [ nil ]) ifNotNil: #revision'.
+ ^ self store ifNotNil: #revision'.
 conversation compile: 'attachment: id
  ^ self storage: ''attachment'' options: (Dictionary new at: ''attachmentId'' put: id; yourself)'.
 conversation compile: 'fileForAttachment: attachment
@@ -109,15 +112,16 @@ conversation compile: 'displayMessageIds
 conversation compile: 'displayMessageId ^ self displayMessageIds first'.
 conversation compile: 'isProcessing ^ self displayMessageId notNil'.
 conversation compile: 'publishWebConversationState
- self == (Smalltalk globals at: #LoomConversation ifAbsent: [ nil ]) ifFalse: [ ^ self ].
+ (self chatId = ''main'' and: [self ~~ (Smalltalk globals at: #LoomConversation ifAbsent: [nil])]) ifTrue: [^ self].
  mutex critical: [ | ids |
   ids := self displayMessageIds.
   [ LMPlatformTools writeJSON: (Dictionary new
      at: ''session'' put: LoomRuntimeSessionId;
      at: ''currentId'' put: ids first;
      at: ''suspendedMessageId'' put: ids second; yourself)
-    to: LoomIPC / ''web-conversation-state.json'' ]
+    to: LoomIPC / self webStateFilename ]
    on: Error do: [ :error | self traceCr: error messageText ] ]'.
+conversation compile: 'webStateFilename ^ ''web-conversation-state.json'''.
 conversation compile: 'submitMessage: message
  | id |
  id := mutex critical: [ | request |

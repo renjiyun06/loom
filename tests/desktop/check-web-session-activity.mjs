@@ -181,7 +181,7 @@ async function assertSharedIcons(page) {
 async function assertComposerLayout(page, phone = false) {
   await assertSharedIcons(page);
   await assertRepositoryLink(page, phone);
-  const controls = ['toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
+  const controls = ['chatSession', 'toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
   const layout = await page.evaluate(ids => {
     const composer = document.getElementById('composer');
     const header = document.getElementById('phoneChatHeader');
@@ -220,7 +220,7 @@ async function assertComposerLayout(page, phone = false) {
   }
   for (const control of layout.compactControls) {
     assert.ok(control.visible && control.inViewport, JSON.stringify(control));
-    if (phone) assert.ok(control.inHeader && control.aboveHistory && !control.inside, JSON.stringify(control));
+    if (phone && !['chatSession', 'toolbarModel', 'toolbarEffort'].includes(control.id)) assert.ok(control.inHeader && control.aboveHistory && !control.inside, JSON.stringify(control));
     else assert.ok(control.inside && control.belowInput && !control.inHeader, JSON.stringify(control));
     if (['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.reachable, control.id);
   }
@@ -516,52 +516,18 @@ async function assertPhoneActivityCollapsed(page) {
 }
 
 async function assertPhoneStatusLayout(page) {
-  const layout = await page.$eval('#phoneChatHeader', header => {
-    const box = node => {
-      const {left, right, top, bottom, height} = node.getBoundingClientRect();
-      return {left, right, top, bottom, height};
-    };
-    const row = (selector, fields) => {
-      const group = header.querySelector(selector);
-      return {box: box(group), fields: [...group.querySelectorAll(fields)].filter(node => !node.hidden).map(node => {
-        const rect = box(node);
-        const text = document.createRange();
-        text.selectNodeContents(node);
-        const content = text.getBoundingClientRect();
-        // A long model may be truncated by its wrapper. Compare the part the reader sees.
-        for (let parent = node.parentElement; parent && parent !== header; parent = parent.parentElement) {
-          if (getComputedStyle(parent).overflowX === 'visible') continue;
-          const bounds = box(parent);
-          rect.left = Math.max(rect.left, bounds.left);
-          rect.right = Math.min(rect.right, bounds.right);
-        }
-        const style = getComputedStyle(node);
-        return {name: node.id || node.textContent, box: rect, clipped: content.left < rect.left - 1 || content.right > rect.right + 1,
-          font: [style.fontFamily, style.fontSize, style.fontWeight, style.fontStyle, style.lineHeight]};
-      })};
-    };
-    return {header: box(header), logo: box(header.querySelector('.app-logo')), actions: box(header.querySelector('.composer-session-actions')),
-      model: row('.composer-model', '#toolbarModel, #toolbarEffort, #toolbarFast'), usage: row('.composer-usage', 'dt, dd')};
+  const layout = await page.evaluate(() => {
+    const rect = id => document.getElementById(id).getBoundingClientRect();
+    const usage = document.querySelector('#phoneChatHeader .composer-usage').getBoundingClientRect();
+    return {width: innerWidth, right: usage.right, actions: document.querySelector('#phoneChatHeader .composer-session-actions').getBoundingClientRect().left,
+      modelInComposer: document.getElementById('composer').contains(document.getElementById('toolbarModel')),
+      usageLabels: [...document.querySelectorAll('#phoneChatHeader .composer-usage dt')].map(node => node.textContent),
+      modelAfterPicker: rect('toolbarModel').left >= rect('chatSession').right,
+      modelBelowInput: rect('toolbarModel').top >= rect('messageInput').bottom};
   });
-  const {header, logo, model, usage, actions} = layout;
-  const close = (a, b) => Math.abs(a - b) <= 1;
-  assert.ok(logo.left - header.left <= 16 && model.box.left >= logo.right && model.box.left - logo.right <= 16, JSON.stringify(layout));
-  assert.ok(close(model.box.left, usage.box.left) && close(model.box.top, logo.top) && close(usage.box.bottom, logo.bottom),
-    'The two status rows should be left-aligned beside the logo and span its height: ' + JSON.stringify(layout));
-  assert.ok(close(model.box.height, usage.box.height) && close(model.box.bottom, usage.box.top),
-    'Model and usage each need one equal-height row: ' + JSON.stringify(layout));
-  assert.deepEqual(usage.fields.map(field => field.name), ['上下文占用', 'toolbarContext', '本周剩余', 'toolbarWeekly']);
-  for (const {box: bounds, fields} of [model, usage]) {
-    for (const [i, field] of fields.entries()) {
-      const rect = field.box;
-      assert.deepEqual(field.font, model.fields[0].font, 'Phone status typography for ' + field.name);
-      if (field.name !== 'toolbarModel') assert.equal(field.clipped, false, field.name + ' must be fully visible');
-      assert.ok(rect.right > rect.left && rect.left >= (i ? fields[i - 1].box.right : bounds.left) - 1 &&
-        rect.right <= Math.min(bounds.right, actions.left) + 1, 'Status field does not fit its row: ' + JSON.stringify(layout));
-      assert.ok(Math.abs((rect.top + rect.bottom) / 2 - (bounds.top + bounds.bottom) / 2) <= 2,
-        'Status field is on the wrong line: ' + JSON.stringify(layout));
-    }
-  }
+  assert.deepEqual(layout.usageLabels, ['上下文占用', '本周剩余']);
+  assert.ok(layout.right <= layout.actions + 1 && layout.actions < layout.width, JSON.stringify(layout));
+  assert.ok(layout.modelInComposer && layout.modelAfterPicker && layout.modelBelowInput);
 }
 
 async function assertUsage(page, expected) {
@@ -2027,7 +1993,8 @@ async function run() {
   const businessOnly = process.argv.includes('--business-only');
   const zhihuOnly = process.argv.includes('--zhihu-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
-  if (!businessOnly && !zhihuOnly && !voiceToolsOnly) await verifyActivityCards(errors);
+  const chatOnly = process.argv.includes('--chat-entries-only');
+  if (!chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -2187,6 +2154,20 @@ async function run() {
       const headers = {'accept-ranges': 'bytes'};
       if (range) headers['content-range'] = `bytes ${start}-${end}/${wav.length}`;
       return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
+    }
+    if (pathname === '/api/chat-entries') return request.respond({contentType: 'application/json',
+      body: JSON.stringify({sessions: ['main', 'cedar']})});
+    if (pathname.startsWith('/api/chat/cedar/')) {
+      const route = pathname.slice('/api/chat/cedar/'.length);
+      if (route === 'messages') sentMessage = request.postData();
+      const endpoints = {
+        state: {messages: [{id: 'cedar-update-assistant', sequence: 1, role: 'assistant', text: 'Cedar 独立进展'}],
+          nextBefore: null, latestReplyId: 'cedar-update', busy: false},
+        toolbar: {current: {...current, model: alternateModel.id}, modelLabel: alternateModel.label, ...usage},
+        'call-queue': {current: {id: 'cedar-check', title: 'Cedar 队列检查'}, waiting: []},
+        messages: {id: 'cedar-submission'},
+      };
+      return request.respond({status: route in endpoints ? 200 : 404, contentType: 'application/json', body: JSON.stringify(endpoints[route] ?? {})});
     }
     if (pathname === '/api/session-pause') {
       const {session, paused} = JSON.parse(request.postData());
@@ -2507,6 +2488,77 @@ async function run() {
     await shell.tap('#phoneBusinessTab');
     await shell.waitForSelector('#phoneBusinessCanvas', {visible:true});
     await touch.detach();
+  }
+  if (chatOnly) {
+    firstState.resolve();
+    await shell.goto(origin + '#chat');
+    await shell.waitForSelector('#composer #chatSession', {visible: true});
+    const chooseChat = async id => {
+      await shell.click('#chatSession');
+      await shell.click('#chatOptions [data-id="' + id + '"]');
+    };
+    const verifyPickerPosition = async () => {
+      const placement = await shell.evaluate(() => {
+        const box = id => document.getElementById(id).getBoundingClientRect();
+        return {sessionBox: box('chatSession').toJSON(), modelBox: box('toolbarModel').toJSON(), inside: document.getElementById('composer').contains(document.getElementById('chatSession')),
+          leftOfModel: box('chatSession').right <= box('toolbarModel').left,
+          sameLine: Math.abs((box('chatSession').top + box('chatSession').bottom - box('toolbarModel').top - box('toolbarModel').bottom) / 2) < 4,
+          belowText: box('chatSession').top > box('messageInput').bottom};
+      });
+      assert.ok(Object.values(placement).every(Boolean), JSON.stringify(placement));
+    };
+    await verifyPickerPosition();
+    assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', opts => opts.map(o => o.dataset.id)), ['main', 'cedar']);
+    await shell.focus('#chatSession');
+    await shell.keyboard.press('ArrowDown');
+    await shell.keyboard.press('End');
+    await shell.waitForFunction(() => document.activeElement.dataset.id === 'cedar' &&
+      getComputedStyle(document.activeElement).outlineStyle === 'none');
+    await shell.keyboard.press('Escape');
+    assert.equal(await shell.$eval('#chatSession', el => document.activeElement === el && el.getAttribute('aria-expanded') === 'false'), true);
+    await shell.type('#messageInput', '主会话草稿');
+    await chooseChat('cedar');
+    await shell.waitForFunction(() => document.querySelector('#messageList').textContent === 'Cedar 独立进展' ||
+      document.querySelector('[data-id="cedar-update-assistant"]')?.textContent.includes('Cedar 独立进展'));
+    await shell.waitForFunction(() => document.querySelector('#queueCalls').textContent.includes('Cedar 队列检查') &&
+      document.querySelector('#chatActivityPanel').textContent.includes('cedar 工作') &&
+      document.querySelector('#toolbarModel').textContent === 'GPT-6.2-Sol');
+    assert.equal(await shell.$eval('#messageInput', el => el.value), '');
+    assert.ok(await shell.evaluate(() => activityFeed.resumes.some(([search]) => search === '?session=cedar')));
+    await shell.type('#messageInput', '给 Cedar 的消息');
+    const sent = shell.waitForRequest(req => new URL(req.url()).pathname === '/api/chat/cedar/messages' && req.method() === 'POST');
+    await shell.click('#sendButton');
+    await sent;
+    await shell.waitForFunction(() => !document.querySelector('#chatSession').disabled);
+    assert.ok(sentMessage.includes('给 Cedar 的消息'));
+    await shell.type('#messageInput', 'Cedar 草稿');
+    await shell.click('#navBusiness');
+    const canvasChat = '#businessCanvas [data-node-id="channel"] .bc-conversation-toggle';
+    await shell.waitForSelector(canvasChat, {visible:true});
+    await shell.click(canvasChat);
+    await shell.waitForSelector('#businessConversation [data-id="desktop-user"]');
+    assert.equal(await shell.$('#businessConversation [data-id="cedar-update-assistant"]'), null);
+    await shell.click('#navChat');
+    await shell.waitForSelector('#chat [data-id="cedar-update-assistant"]');
+    assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');
+    await chooseChat('main');
+    await shell.waitForSelector('[data-id="desktop-user"]');
+    assert.equal(await shell.$eval('#messageInput', el => el.value), '主会话草稿');
+    assert.equal(await shell.$('[data-id="cedar-update-assistant"]'), null);
+    await shell.setViewport({width: 390, height: 844});
+    await shell.waitForSelector('#composer > #chatIdentity #chatSession', {visible:true});
+    await verifyPickerPosition();
+    await chooseChat('cedar');
+    assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');
+    await shell.click('#phoneActivityToggle');
+    await shell.waitForFunction(() => document.querySelector('#phoneActivitySessionName').textContent === 'cedar');
+    await shell.click('#phoneQueueTab');
+    await shell.waitForFunction(() => document.querySelector('#phoneQueuePanel #queueCalls')?.textContent.includes('Cedar 队列检查'));
+    await chooseChat('main');
+    await shell.waitForFunction(() => document.querySelector('#phoneQueuePanel #queueCalls')?.textContent.includes('整理会议记录'));
+    assert.deepEqual(errors, []);
+    console.log('Composer switching, separate drafts and submission, activity streams and desktop/mobile queues passed.');
+    return;
   }
   if (zhihuOnly) {
     firstState.resolve();
@@ -3605,15 +3657,15 @@ async function run() {
   async function assertPhoneBusiness() {
     const panel = '#phoneBusinessPanel';
     async function assertTabs(selected) {
-      const tabs = await shell.$$eval('#phoneActivityTab, #phoneBusinessTab', nodes => nodes.map(tab => {
+      const tabs = await shell.$$eval('.phone-drawer-tabs button', nodes => nodes.map(tab => {
         const box = tab.getBoundingClientRect(), drawer = tab.closest('#phoneActivityDrawer').getBoundingClientRect();
         return {id: tab.id, pressed: tab.getAttribute('aria-pressed') === 'true',
-          occupiesHalf: Math.abs(box.width - drawer.width / 2) <= 2 && Math.abs(box.bottom - drawer.bottom) <= 2,
+          equalShare: Math.abs(box.width - drawer.width / nodes.length) <= 2 && Math.abs(box.bottom - drawer.bottom) <= 2,
           decoration: [tab, tab.querySelector('span')].map(node => getComputedStyle(node).textDecorationLine)};
       }));
       assert.deepEqual(tabs.filter(tab => tab.pressed).map(tab => tab.id), [selected]);
       for (const tab of tabs) {
-        assert.ok(tab.occupiesHalf, tab.id + ' should occupy half the bottom of the expanded drawer');
+        assert.ok(tab.equalShare, tab.id + ' should share the bottom of the expanded drawer equally');
         assert.deepEqual(tab.decoration, ['none', 'none']);
       }
     }

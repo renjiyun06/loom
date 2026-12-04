@@ -9,6 +9,7 @@
   /* 24-unit voice icons use the same 0.9 scale as the session glyph. */
   --bc-voice-icon-size: 21.6px;
   --bc-glyph-color: #737373;
+  --bc-glyph-stroke: 1.3px;
   position: relative;
   overflow: hidden;
   flex: 1;
@@ -54,7 +55,7 @@
 .bc-shape, .bc-seam { stroke: var(--node-line); stroke-width: 1; stroke-linejoin: round; }
 .bc-node[data-kind="component"] .bc-seam { fill: var(--node-surface); }
 .bc-glyph, .bc-voice-button svg, .business-voice-panel .composer-icon > svg:not(.loom-loading-spinner) {
-  fill: none; stroke: var(--bc-glyph-color); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round;
+  fill: none; stroke: var(--bc-glyph-color); stroke-width: var(--bc-glyph-stroke); stroke-linecap: round; stroke-linejoin: round;
 }
 .bc-title, .bc-subtitle { font-family: inherit; text-anchor: start; pointer-events: none; }
 .bc-title { fill: var(--ink); font-size: var(--bc-title-size); font-weight: 620; }
@@ -159,8 +160,10 @@
 .business-voice-panel:not([data-session-expanded]) .recording-wave span:nth-child(odd) { display: none; }
 .business-voice-panel[data-phase="paused"] .recording-wave span,
 .business-voice-panel[data-phase="draft"] .recording-wave span { background: var(--muted); }
-.business-voice-panel #toggleRecording { grid-column: 4; grid-row: 1; }
-.business-voice-panel #confirmRecording { grid-column: 5; grid-row: 1; }
+/* Longest side of the original Chat artwork, in its 24-unit viewBox. */
+.business-voice-panel #cancelRecording { --mark-span: 12; }
+.business-voice-panel #toggleRecording { --mark-span: 18; grid-column: 4; grid-row: 1; }
+.business-voice-panel #confirmRecording { --mark-span: 16; grid-column: 5; grid-row: 1; }
 .business-voice-panel .recording .composer-icon {
   width: 100%;
   min-height: var(--voice-row-height);
@@ -168,8 +171,12 @@
   color: var(--muted);
 }
 .business-voice-panel .composer-icon > svg { width: var(--voice-action-size); height: var(--voice-action-size); }
-.business-voice-panel .chat-voice-mark { display: none; }
-.business-voice-panel .canvas-voice-mark { display: inline; }
+.business-voice-panel .composer-icon > svg:not(.loom-loading-spinner) > * {
+  /* Match the microphone's 20-unit span and keep its stroke weight after scaling. */
+  transform-origin: center;
+  transform: scale(calc(20 / var(--mark-span)));
+  stroke-width: calc(var(--bc-glyph-stroke) * var(--mark-span) / 20);
+}
 .business-voice-panel p { margin: 6px 4px; font-size: .8125rem; color: var(--muted); overflow-wrap: anywhere; }
 @media (pointer: coarse) {
   .business-voice-panel { --voice-min-hit: 44px; --voice-min-height: 44px; }

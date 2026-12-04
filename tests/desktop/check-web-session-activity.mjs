@@ -1020,6 +1020,12 @@ async function assertWaveformBars(page, surface, perWave) {
   assert.deepEqual(counts, [perWave, perWave], 'Visible waveform samples on ' + surface);
 }
 
+async function visibleRecorderArtwork(page) {
+  return page.$$eval('#recordingStrip button > svg', svgs => svgs.filter(svg => svg.checkVisibility()).map(svg =>
+    [...svg.querySelectorAll('path, rect')].filter(shape => shape.getBoundingClientRect().width > 0)
+      .map(shape => shape.outerHTML)));
+}
+
 async function assertCanvasVoiceIconSizes(page) {
   const sizes = await page.evaluate(() => {
     // Compare the artwork including its stroke, across both SVG and HTML recorder surfaces.
@@ -1144,9 +1150,11 @@ async function verifyCanvasVoice(page) {
   assert.deepEqual(await inputPaths(), originalPaths, 'Opening the recorder must keep all three input routes aligned');
   await assertNeutralChrome(page, '#businessVoicePanel :is(.recording-wave span, .composer-icon svg)');
   await assertCanvasVoiceIconSizes(page);
+  const activeArtwork = await visibleRecorderArtwork(page);
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
+  const pausedArtwork = await visibleRecorderArtwork(page);
   for (const deltaY of [0, 160, -160, -650, -650]) {
     if (deltaY) {
       const bubble = await bounds();
@@ -1216,6 +1224,7 @@ async function verifyCanvasVoice(page) {
   assert.equal(sent.draft, '聊天文字草稿');
   assert.match(sent.draftFiles, /chat-draft.txt/);
   assert.equal(new URL(page.url()).hash, '#business');
+  return {activeArtwork, pausedArtwork};
 }
 
 async function snapshotActivity(page, selector) {
@@ -1596,7 +1605,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.deepEqual(toolbar, {right: 4, bottom: 4, text: '', label: '还原布局', icon: true});
   assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), '主会话');
   assert.equal(await page.$eval('[data-node-id="session:cedar"] .bc-title', el => el.textContent), 'cedar');
-  await verifyCanvasVoice(page);
+  const canvasRecorder = await verifyCanvasVoice(page);
   await verifyBusinessSessionStatus(page);
   await verifyCanvasSessionDetails(page, chatSnapshot, historyReads);
   page.off('request', watchHistory);
@@ -1806,6 +1815,10 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.tap('#recordButton');
   await page.waitForSelector('#composer #recordingStrip #toggleRecording:enabled', {visible: true});
   await assertWaveformBars(page, '#composer', 12);
+  assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.activeArtwork, 'Chat and Business use the same recording symbols');
+  await page.tap('#composer #toggleRecording');
+  await page.waitForSelector('#composer #resumeIcon', {visible: true});
+  assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.pausedArtwork, 'Chat and Business use the same resume symbol');
   await page.tap('#composer #cancelRecording');
   await page.waitForSelector('#recordButton', {visible: true});
 }

@@ -198,14 +198,18 @@ verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation
  other := store register: 'Settings-other'.
  ownerKey := owner at: 'clientKey'.
  otherKey := other at: 'clientKey'.
- verify value: ([ settings save: override forClient: ownerKey thread: nil. false ] on: Error do: [ :error | true ])
-  value: 'settings cannot be stored against an unbound Loom session'.
+ settings save: override forClient: ownerKey thread: nil.
+ verify value: (((settings optionsForClient: ownerKey) at: 'current') = override and: [
+  ((settings optionsForClient: otherKey) at: 'current') = defaults ])
+  value: 'a registered session can be configured before its first Codex thread'.
  bindThread := [ :key :thread | | id |
   id := UUID new asString.
   store beginCreate: key request: id.
   store bind: thread key: key request: id ].
  bindThread value: ownerKey value: 'owner-settings-thread'.
  bindThread value: otherKey value: 'other-settings-thread'.
+ verify value: ((effective value: 'owner-settings-thread') = #('fixture-alternate' 'high' 'priority'))
+  value: 'first bind uses the saved Loom session preference'.
  settings save: override forClient: ownerKey thread: 'owner-settings-thread'.
  options := settings optionsForThread: 'owner-settings-thread'.
  verify value: ((options at: 'threadId') = 'owner-settings-thread' and: [
@@ -217,10 +221,16 @@ verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation
  verify value: ([ settings save: override forClient: otherKey thread: 'owner-settings-thread'. false ]
   on: Error do: [ :error | true ]) value: 'a settings save checks the selected client as well as the native thread'.
 
+ store database: [:db |
+  db execute: 'DROP TABLE session_settings'.
+  db execute: 'INSERT INTO thread_settings VALUES (?,?)' values: {'retired-thread'. STONJSON toString: override}.
+  db execute: 'PRAGMA user_version=12'].
  store := LMNativeSessionRegistry new initializeAt: directory; yourself.
  settings := LMNativeCodexSettings new initializeAt: file; registry: store; models: catalog; yourself.
  verify value: ((effective value: 'owner-settings-thread') = #('fixture-alternate' 'high' 'priority') and: [
   (store threadSettingsAt: 'owner-settings-thread') notNil ]) value: 'thread settings survive reopening the registry'.
+ verify value: ((store database: [:db | db execute: 'SELECT session_id FROM session_settings']) asArray = #('Settings-owner'))
+  value: 'migration imports only explicitly configured currently bound threads'.
  settings save: updatedDefaults.
  verify value: (((settings optionsForThread: nil) at: 'current') = updatedDefaults and: [
   (effective value: 'owner-settings-thread') = #('fixture-alternate' 'high' 'priority') ])
@@ -231,11 +241,13 @@ verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation
  requestFor := [ :action | Dictionary new at: 'id' put: UUID new asString;
   at: 'action' put: action; at: 'clientKey' put: ownerKey; yourself ].
  store reset: (requestFor value: 'newConversation').
+ verify value: (((settings optionsForClient: ownerKey) at: 'current') = override)
+  value: 'reset preserves settings while the new native thread is still unbound'.
  bindThread value: ownerKey value: 'rotated-settings-thread'.
  verify value: ([ settings save: override forClient: ownerKey thread: 'owner-settings-thread'. false ]
   on: Error do: [ :error | true ]) value: 'saving a panel opened before rotation cannot overwrite the replacement'.
- verify value: ((effective value: 'rotated-settings-thread') = #('fixture' 'high' 'default'))
-  value: 'rotation gives the same Loom session a new thread with the current defaults'.
+ verify value: ((effective value: 'rotated-settings-thread') = #('fixture-alternate' 'high' 'priority'))
+  value: 'rotation gives the same Loom session a new thread with its own saved settings'.
 
  settings save: override forClient: ownerKey thread: 'rotated-settings-thread'.
  original := (requestFor value: 'ask') at: 'objectInvocation' put: true; yourself.
@@ -248,8 +260,12 @@ verify value: ((binding at: 'state') = 'unbound' and: [ (binding at: 'generation
  store beginCall: retry.
  store beginCreate: ownerKey request: (retry at: 'id').
  store bind: 'recovered-settings-thread' key: ownerKey request: (retry at: 'id').
- verify value: ((effective value: 'recovered-settings-thread') = #('fixture' 'high' 'default'))
-  value: 'recovery starts a replacement thread using defaults even when the interrupted thread had an override'
+ verify value: ((effective value: 'recovered-settings-thread') = #('fixture-alternate' 'high' 'priority'))
+  value: 'recovery starts a replacement thread with the saved session settings'.
+ settings save: nil forSession: owner.
+ verify value: ((effective value: 'recovered-settings-thread') = #('fixture' 'high' 'default') and: [
+  (store threadSettingsAt: 'recovered-settings-thread') isNil ])
+  value: 'clearing the session setting restores the latest global defaults'
 ] value.
 protected := base / 'missing-registry'.
 LMPlatformTools writeJSON: (Dictionary new at: 'installationId' put: 'stale'; yourself) to: protected / 'registry.json'.

@@ -63,6 +63,7 @@ host compile: 'isCurrent
 host compile: 'isToolProcess
  ^ transport notNil and: [ transport isToolProcess ]'.
 host compile: 'registry ^ registry'.
+host compile: 'settings ^ settings'.
 host compile: 'continuationParamsFor: thread
  ^ self continuationParamsFor: thread original: nil'.
 host compile: 'continuationParamsFor: thread original: original
@@ -87,10 +88,7 @@ host compile: 'priorityThreadForRequest: requestId client: key
 host compile: 'claimFromQueue: queue forRun: run
  ^ transport claimFromQueue: queue forRun: run'.
 host compile: 'settingsForClient: key
- | thread |
- thread := registry database: [ :db |
-  (registry binding: key on: db) ifNotNil: [ :binding | binding at: ''threadId'' ] ].
- ^ settings optionsForThread: thread'.
+ ^ settings optionsForClient: key'.
 host compile: 'usageForMain ^ self usageFor: LoomCodex'.
 host compile: 'usageFor: client
  | thread current usage |

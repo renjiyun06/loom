@@ -22,6 +22,10 @@ manager class compile: 'register: id ^ self command: ''register'' for: (self nor
 manager class compile: 'describe: id as: description
  ^ self command: ''describe'' for: (self normalizedId: id)
   fields: (Dictionary new at: ''description'' put: description; yourself)'.
+manager class compile: 'modelSettingsFor: id put: values
+ "Set model, effort and fast on a registered Loom session, including before its first turn. Pass nil to inherit the installation defaults."
+ ^ self command: ''modelSettings'' for: (self normalizedId: id)
+  fields: (Dictionary new at: ''settings'' put: values; yourself)'.
 manager class compile: 'recover: identifier request: requestId
  ^ self command: ''recover'' for: (self normalizedId: identifier) request: requestId'.
 manager class compile: 'rotate: identifier

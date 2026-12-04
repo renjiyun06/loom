@@ -22,7 +22,8 @@ const genericQueueOnly = process.argv.includes('--generic-queue-only');
 const sessionRequestsOnly = process.argv.includes('--session-requests-only');
 const assistantMessagesOnly = process.argv.includes('--assistant-messages-only');
 const namedChatOnly = process.argv.includes('--chat-entries-only');
-const mockCodex = namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
+const settingsOnly = process.argv.includes('--model-settings-only');
+const mockCodex = settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -602,6 +603,83 @@ async function verifySuspendedChatCancellation({flag, submit, cancel, replyFor})
   assert.equal((await replyFor(parent)).cancelled, true);
 }
 
+async function verifyModelSettings() {
+  await gt(`#('activity-timeline.st' 'activity-dashboard-reader.st') do: [ :name |
+    Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / name) contents ]. true`, 'load-standalone-activity-readers');
+  const nativeContract = await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-codex-contract.st') contents",
+    'native-codex-contract');
+  assert.equal(nativeContract, 'GT Codex contract passed');
+  const defaults = read(path.join(fixture, 'config/codex.json'));
+  const override = {model: 'offline', effort: defaults.effort === 'medium' ? 'high' : 'medium', fast: !defaults.fast};
+  const turnSettings = async (sessionId, label, expected) => {
+    const run = await submitModel(`(LoomSessions session: '${sessionId}') ask: 'fixture-turn-settings'`, label);
+    const result = await run();
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const {threadId, ...params} = JSON.parse(result.value);
+    assert.deepEqual(params, {model: expected.model, effort: expected.effort, serviceTier: expected.fast ? 'priority' : 'default'});
+    const starts = fs.readFileSync(path.join(fixture, 'workspace', 'fixture-thread-starts.jsonl'), 'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    if (label !== 'settings-overridden-turn') {
+      const start = starts.find(row => row.threadId === threadId).args;
+      assert.deepEqual([start.model, start.config.model_reasoning_effort, start.serviceTier],
+        [expected.model, expected.effort, params.serviceTier]);
+    }
+    return threadId;
+  };
+  const scopedSession = 'settings-override-fixture';
+  const scopedThread = await turnSettings(scopedSession, 'settings-initial-thread', defaults);
+  const description = '验证会话配置\n记录线程切换结果';
+  const described = await gt(`LoomSessions describe: '${scopedSession}' as: ('验证会话配置', String lf, '记录线程切换结果')`,
+    'describe-session');
+  assert.equal(described.description, description);
+  const listed = await gt('LoomSessions list', 'list-session-descriptions');
+  assert.equal(listed.find(session => session.id === scopedSession).description, description);
+  const settingsOverview = () => {
+    const db = new DatabaseSync(path.join(fixture, 'state', 'sessions', 'sessions.sqlite'), {readOnly: true});
+    try {
+      return {
+        revision: db.prepare('SELECT seq FROM loom_web_overview WHERE session_id=?').get(scopedSession).seq,
+        recent: db.prepare('SELECT seq,summary FROM loom_web_recent WHERE session_id=? ORDER BY seq').all(scopedSession),
+      };
+    } finally { db.close(); }
+  };
+  const beforeSettings = settingsOverview();
+  const values = JSON.stringify({...override, threadId: scopedThread});
+  const configure = await submitModel(`(LoomSessions session: '${scopedSession}') configure: (STONJSON fromString: '${values}')`,
+    'settings-thread-override');
+  assert.deepEqual(await configure(), {ok: true, value: ''});
+  const afterSettings = settingsOverview();
+  assert.ok(afterSettings.revision > beforeSettings.revision, 'A changed thread preference should reach open cards');
+  assert.deepEqual(afterSettings.recent, beforeSettings.recent, 'Changing a preference should not create a fictional activity');
+  const saveUsage = (thread, recent) => gt(`LoomNativeCodexHost registry saveTokenUsage: (Dictionary new
+    at: 'recent' put: ${recent}; at: 'window' put: 10000; yourself) for: '${thread}'. true`, 'save-session-usage');
+  await saveUsage(scopedThread, 3180);
+  const afterUsage = settingsOverview();
+  assert.ok(afterUsage.revision > afterSettings.revision, 'Changed context use should reach the bound session card');
+  assert.deepEqual(afterUsage.recent, beforeSettings.recent);
+  await saveUsage(scopedThread, 3180);
+  await saveUsage('fixture-unbound-usage-thread', 7000);
+  assert.deepEqual(settingsOverview(), afterUsage);
+  assert.equal(await turnSettings(scopedSession, 'settings-overridden-turn', override), scopedThread);
+  assert.notEqual(await turnSettings('settings-independent-fixture', 'settings-independent-thread', defaults), scopedThread);
+  const rotated = await gt(`LoomSessions rotate: '${scopedSession}'`, 'settings-rotate-thread');
+  assert.equal(rotated.threadId, null);
+  assert.equal(rotated.description, description);
+  assert.notEqual(await turnSettings(scopedSession, 'settings-replacement-thread', override), scopedThread);
+  assert.equal((await gt(`LoomSessions describe: '${scopedSession}' as: '  '`, 'clear-session-description')).description, null);
+  const fresh = 'settings-unbound-fixture';
+  await gt(`LoomSessions register: '${fresh}'`, 'register-unbound-settings');
+  const configureFresh = values => gt(`LoomSessions modelSettingsFor: '${fresh}' put: ${values}`, 'configure-unbound-settings');
+  const beforeStart = await configureFresh(`(STONJSON fromString: '${JSON.stringify(override)}')`);
+  assert.equal(beforeStart.threadId, null);
+  assert.deepEqual(beforeStart.current, override);
+  assert.deepEqual((await gt(`LoomSessions show: '${fresh}'`, 'inspect-session-preference')).modelSettings, override);
+  await turnSettings(fresh, 'first-thread-with-session-settings', override);
+  assert.deepEqual((await configureFresh('nil')).current, defaults);
+  assert.equal((await gt(`LoomSessions show: '${fresh}'`, 'inspect-cleared-preference')).modelSettings, null);
+  await gt(`LoomSessions rotate: '${fresh}'`, 'reset-cleared-session');
+  await turnSettings(fresh, 'replacement-after-clearing', defaults);
+}
+
 async function run() {
   fs.cpSync(path.join(root, 'src'), path.join(fixture, 'src'), {recursive: true});
   fs.mkdirSync(path.join(fixture, 'tests'));
@@ -630,9 +708,17 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (settingsOnly) {
+    await waitForApplication('web-conversation', 'ready');
+    await verifyModelSettings();
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-settings-fixture');
+    await stoppedAfter(false);
+    console.log('Session settings migration, first thread, rotation, clearing and native start/turn parameters passed.');
+    return;
+  }
   if (namedChatOnly) {
     await waitForApplication('web-conversation', 'ready');
     await waitForApplication('voice', 'ready');
@@ -870,62 +956,7 @@ async function run() {
   };
   let thread, uncertain, savedConversationHistory;
   if (mockCodex) {
-    await gt(`#('activity-timeline.st' 'activity-dashboard-reader.st') do: [ :name |
-      Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / name) contents ]. true`, 'load-standalone-activity-readers');
-    const nativeContract = await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-codex-contract.st') contents",
-      'native-codex-contract');
-    assert.equal(nativeContract, 'GT Codex contract passed');
-    const defaults = read(path.join(fixture, 'config/codex.json'));
-    const override = {model: 'offline', effort: defaults.effort === 'medium' ? 'high' : 'medium', fast: !defaults.fast};
-    const turnSettings = async (sessionId, label, expected) => {
-      const run = await submitModel(`(LoomSessions session: '${sessionId}') ask: 'fixture-turn-settings'`, label);
-      const result = await run();
-      assert.equal(result.ok, true, JSON.stringify(result));
-      const {threadId, ...params} = JSON.parse(result.value);
-      assert.deepEqual(params, {model: expected.model, effort: expected.effort, serviceTier: expected.fast ? 'priority' : 'default'});
-      return threadId;
-    };
-    const scopedSession = 'settings-override-fixture';
-    const scopedThread = await turnSettings(scopedSession, 'settings-initial-thread', defaults);
-    const description = '验证会话配置\n记录线程切换结果';
-    const described = await gt(`LoomSessions describe: '${scopedSession}' as: ('验证会话配置', String lf, '记录线程切换结果')`,
-      'describe-session');
-    assert.equal(described.description, description);
-    const listed = await gt('LoomSessions list', 'list-session-descriptions');
-    assert.equal(listed.find(session => session.id === scopedSession).description, description);
-    const settingsOverview = () => {
-      const db = new DatabaseSync(path.join(fixture, 'state', 'sessions', 'sessions.sqlite'), {readOnly: true});
-      try {
-        return {
-          revision: db.prepare('SELECT seq FROM loom_web_overview WHERE session_id=?').get(scopedSession).seq,
-          recent: db.prepare('SELECT seq,summary FROM loom_web_recent WHERE session_id=? ORDER BY seq').all(scopedSession),
-        };
-      } finally { db.close(); }
-    };
-    const beforeSettings = settingsOverview();
-    const values = JSON.stringify({...override, threadId: scopedThread});
-    const configure = await submitModel(`(LoomSessions session: '${scopedSession}') configure: (STONJSON fromString: '${values}')`,
-      'settings-thread-override');
-    assert.deepEqual(await configure(), {ok: true, value: ''});
-    const afterSettings = settingsOverview();
-    assert.ok(afterSettings.revision > beforeSettings.revision, 'A changed thread preference should reach open cards');
-    assert.deepEqual(afterSettings.recent, beforeSettings.recent, 'Changing a preference should not create a fictional activity');
-    const saveUsage = (thread, recent) => gt(`LoomNativeCodexHost registry saveTokenUsage: (Dictionary new
-      at: 'recent' put: ${recent}; at: 'window' put: 10000; yourself) for: '${thread}'. true`, 'save-session-usage');
-    await saveUsage(scopedThread, 3180);
-    const afterUsage = settingsOverview();
-    assert.ok(afterUsage.revision > afterSettings.revision, 'Changed context use should reach the bound session card');
-    assert.deepEqual(afterUsage.recent, beforeSettings.recent);
-    await saveUsage(scopedThread, 3180);
-    await saveUsage('fixture-unbound-usage-thread', 7000);
-    assert.deepEqual(settingsOverview(), afterUsage);
-    assert.equal(await turnSettings(scopedSession, 'settings-overridden-turn', override), scopedThread);
-    assert.notEqual(await turnSettings('settings-independent-fixture', 'settings-independent-thread', defaults), scopedThread);
-    const rotated = await gt(`LoomSessions rotate: '${scopedSession}'`, 'settings-rotate-thread');
-    assert.equal(rotated.threadId, null);
-    assert.equal(rotated.description, description);
-    assert.notEqual(await turnSettings(scopedSession, 'settings-replacement-thread', defaults), scopedThread);
-    assert.equal((await gt(`LoomSessions describe: '${scopedSession}' as: '  '`, 'clear-session-description')).description, null);
+    await verifyModelSettings();
 
     await gt("LoomApplications load: 'weixin.st'. true", 'load-weixin');
     const weixinReply = await submitModel("LMGtWeixin new answer: (Dictionary new at: 'id' put: 'fixture-id'; at: 'text' put: '微信'; yourself)",

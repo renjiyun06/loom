@@ -41,6 +41,9 @@ record := registry session: sessionId.
 record ifNil: [ self error: ''Loom session does not exist: '', sessionId ].
 record := self runningStateFor: record pending: pending.
 kind = ''show'' ifTrue: [ ^ record ].
+kind = ''modelSettings'' ifTrue: [
+ settings save: (request at: ''settings'') forSession: record.
+ ^ settings optionsForClient: (record at: ''clientKey'') ].
 kind = ''recover'' ifTrue: [
  self isStopping ifTrue: [ self error: ''Loom 正在退出'' ].
  transport requestHandoffFor: (record at: ''clientKey'') request: (request at: ''requestId'' ifAbsent: [ nil ]).

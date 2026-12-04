@@ -19,6 +19,16 @@ settings compile: 'options
  ^ self optionsWithCurrent: self current'.
 settings compile: 'optionsForThread: thread
  ^ (self optionsWithCurrent: (self currentForThread: thread)) at: ''threadId'' put: thread; yourself'.
+settings compile: 'optionsForClient: key
+ | binding current |
+ binding := (registry modelConfigurationForClient: key) ifNil: [Dictionary new].
+ current := (binding at: ''settings'' ifAbsent: [nil]) ifNil: [self current].
+ ^ (self optionsWithCurrent: current) at: ''threadId'' put: (binding at: ''threadId'' ifAbsent: [nil]); yourself'.
+settings compile: 'save: values forSession: session
+ | selected |
+ selected := values ifNotNil: [self validated: values against:
+  ((self optionsForClient: (session at: ''clientKey'')) at: ''current'')].
+ ^ registry saveModelSettings: selected forSession: (session at: ''id'')'.
 settings compile: 'optionsWithCurrent: current
  | models |
 models := (catalog reject: [ :model | model at: ''hidden'' ifAbsent: [ false ] ]) collect: [ :model |
@@ -40,9 +50,9 @@ settings compile: 'save: value
  ^ self options'.
 settings compile: 'save: value forClient: key thread: thread
  | selected |
- selected := self validated: value against: (self currentForThread: thread).
+ selected := self validated: value against: ((self optionsForClient: key) at: ''current'').
  registry saveThreadSettings: selected forClient: key thread: thread.
- ^ self optionsForThread: thread'.
+ ^ self optionsForClient: key'.
 settings compile: 'validated: value against: current
  | model fast |
 fast := value at: ''fast'' ifAbsent: [ nil ].

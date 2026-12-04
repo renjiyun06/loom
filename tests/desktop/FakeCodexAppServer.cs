@@ -426,6 +426,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
                         serviceTiers=new[] { new { id="priority" } } } } }); break;
                 case "thread/start":
                     threadId="fixture-"+Guid.NewGuid().ToString("D");
+                    File.AppendAllText("fixture-thread-starts.jsonl",Json.Serialize(new {threadId,args})+"\n");
                     Reply(id,new { thread=new { id=threadId }, model="offline" }); break;
                 case "thread/resume":
                     threadId=(string)args["threadId"];

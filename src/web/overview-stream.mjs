@@ -31,11 +31,12 @@ function sessionView(row, options, latestSummary) {
 
 function overviewFeed(db) {
   const latestSummary = createLatestActivitySummary(db);
-  const select = `SELECT o.seq, o.session_id AS id, o.state, t.settings_json AS settings, u.data AS usage,
+  const select = `SELECT o.seq, o.session_id AS id, o.state, COALESCE(t.settings_json,p.settings_json) AS settings, u.data AS usage,
     (SELECT json_group_array(json_object('seq',seq,'text',summary,'kind',kind,'tool',tool)) FROM
       (SELECT seq,summary,kind,tool FROM loom_web_recent WHERE session_id=o.session_id ORDER BY seq)) AS recent
     FROM loom_web_overview o LEFT JOIN loom_sessions s ON s.id=o.session_id
     LEFT JOIN bindings b ON b.client_key=s.client_key LEFT JOIN thread_settings t ON t.thread_id=b.thread_id
+    LEFT JOIN session_settings p ON p.session_id=s.id
     LEFT JOIN loom_thread_usage u ON u.thread_id=b.thread_id`;
   const snapshot = db.prepare(select + ' ORDER BY o.seq');
   const changes = db.prepare(select + ' WHERE o.seq > ? ORDER BY o.seq LIMIT ?');

@@ -38,7 +38,7 @@ create ifTrue: [
    ''PRAGMA user_version=1'') do: [ :sql | db execute: sql ].
  db execute: ''INSERT INTO meta VALUES (?,?)'' values: {''installation_id''. UUID new asString} ].
 version := (db execute: ''PRAGMA user_version'') first asNumber.
-(#(1 2 3 4 5 6 7 8 9 10 11 12) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
+(#(1 2 3 4 5 6 7 8 9 10 11 12 13) includes: version) ifFalse: [ self error: ''Invalid session registry schema; recovery is required'' ].
 version < 2 ifTrue: [
  db execute: ''CREATE TABLE calls(request_id TEXT PRIMARY KEY,state TEXT NOT NULL,request_json TEXT NOT NULL,result_json TEXT)'' ].
 version < 3 ifTrue: [
@@ -85,6 +85,12 @@ version < 11 ifTrue: [
 version < 12 ifTrue: [
  self ensureInvocationCancellationsOn: db.
  db execute: ''PRAGMA user_version=12'' ].
+version < 13 ifTrue: [
+ db execute: ''CREATE TABLE IF NOT EXISTS session_settings(session_id TEXT PRIMARY KEY REFERENCES loom_sessions(id), settings_json TEXT NOT NULL)''.
+ db execute: ''INSERT OR IGNORE INTO session_settings(session_id,settings_json)
+  SELECT s.id,t.settings_json FROM loom_sessions s JOIN bindings b USING(client_key)
+  JOIN thread_settings t ON t.thread_id=b.thread_id WHERE b.state=''''bound''''''.
+ db execute: ''PRAGMA user_version=13'' ].
  self ensureWebOverviewOn: db'.
 registry compile: 'ensureInvocationCancellationsOn: db
  db execute: ''CREATE TABLE IF NOT EXISTS invocation_cancellations(
@@ -399,7 +405,8 @@ registry compile: 'sessionIdFor: key
 registry compile: 'session: id on: db
  | data binding threads |
 self validateSession: id.
-data := self record: ''SELECT json_object(''''id'''',id,''''clientKey'''',client_key,''''createdAt'''',created_at,''''description'''',description) FROM loom_sessions WHERE id=?'' values: {id} on: db.
+data := self record: ''SELECT json_object(''''id'''',id,''''clientKey'''',client_key,''''createdAt'''',created_at,''''description'''',description,
+ ''''modelSettings'''',json(p.settings_json)) FROM loom_sessions s LEFT JOIN session_settings p ON p.session_id=s.id WHERE s.id=?'' values: {id} on: db.
 data ifNil: [ ^ nil ].
 binding := self binding: (data at: ''clientKey'') on: db.
 binding keysAndValuesDo: [ :key :value | data at: key put: value ].
@@ -462,18 +469,40 @@ registry compile: 'recordSessionMessageError: reason at: sequence between: first
 registry compile: 'threadSettingsAt: thread
  ^ self database: [ :db |
   self record: ''SELECT settings_json FROM thread_settings WHERE thread_id=?'' values: { thread } on: db ]'.
+registry compile: 'modelConfigurationForClient: key
+ ^ self database: [:db |
+  self record: ''SELECT json_object(''''threadId'''',b.thread_id,''''settings'''',json(COALESCE(t.settings_json,p.settings_json)))
+   FROM bindings b LEFT JOIN loom_sessions s USING(client_key)
+   LEFT JOIN session_settings p ON p.session_id=s.id LEFT JOIN thread_settings t ON t.thread_id=b.thread_id
+   WHERE b.client_key=?'' values: {key} on: db]'.
+registry compile: 'saveModelSettings: value forSession: id
+ ^ self database: [:db | db transaction: [ | key binding |
+  key := self one: ''SELECT client_key FROM loom_sessions WHERE id=?'' values: {id} on: db.
+  key ifNil: [self error: ''Loom 会话尚未登记''].
+  binding := self binding: key on: db.
+  self writeModelSettings: value forSession: id thread: (binding at: ''threadId'') on: db]]'.
 registry compile: 'saveThreadSettings: value forClient: key thread: thread
  ^ self database: [ :db | db transaction: [
-  | binding |
+  | binding id |
   binding := self binding: key on: db.
-  (thread isString and: [ thread isNotEmpty and: [ binding notNil and: [
-   (binding at: ''threadId'') = thread ] ] ]) ifFalse: [
+  id := self one: ''SELECT id FROM loom_sessions WHERE client_key=?'' values: {key} on: db.
+  (binding notNil and: [(binding at: ''threadId'') = thread and: [
+   thread notNil or: [id notNil and: [(binding at: ''state'') = ''unbound'']]]]) ifFalse: [
     self error: ''当前 Codex 会话已切换或尚未建立，请重新打开设置'' ].
-  db execute: ''INSERT INTO thread_settings(thread_id,settings_json) VALUES (?,?)
-   ON CONFLICT(thread_id) DO UPDATE SET settings_json=excluded.settings_json''
-   values: { thread. STONJSON toString: value }.
-  self touchWebOverviewWhere: ''session_id=(SELECT id FROM loom_sessions WHERE client_key=?)'' values: {key} on: db.
-  value ] ]'.
+  self writeModelSettings: value forSession: id thread: thread on: db ] ]'.
+registry compile: 'writeModelSettings: value forSession: id thread: thread on: db
+ | json |
+ json := value ifNotNil: [STONJSON toString: value].
+ id ifNotNil: [
+  value ifNil: [db execute: ''DELETE FROM session_settings WHERE session_id=?'' values: {id}]
+   ifNotNil: [db execute: ''INSERT INTO session_settings(session_id,settings_json) VALUES (?,?)
+    ON CONFLICT(session_id) DO UPDATE SET settings_json=excluded.settings_json'' values: {id. json}].
+  self touchWebOverviewWhere: ''session_id=?'' values: {id} on: db].
+ thread ifNotNil: [
+  value ifNil: [db execute: ''DELETE FROM thread_settings WHERE thread_id=?'' values: {thread}]
+   ifNotNil: [db execute: ''INSERT INTO thread_settings(thread_id,settings_json) VALUES (?,?)
+    ON CONFLICT(thread_id) DO UPDATE SET settings_json=excluded.settings_json'' values: {thread. json}]].
+ ^ value'.
 registry compile: 'sessions
  ^ self database: [ :db |
  (db execute: ''SELECT id FROM loom_sessions ORDER BY (id=''''main'''') DESC, id'') collect: [ :id | self session: id on: db ] ]'.
@@ -502,6 +531,9 @@ registry compile: 'bind: thread key: key request: id
   (binding at: ''state'') = ''creating'' and: [ (binding at: ''requestId'') = id and: [ thread isString and: [ thread isNotEmpty ] ] ] ])
   ifFalse: [ self error: ''Unexpected conversation creation result'' ].
  db execute: ''UPDATE bindings SET state=''''bound'''',thread_id=?,updated_at=? WHERE client_key=?'' values: {thread. self now. key}.
+ db execute: ''INSERT INTO thread_settings(thread_id,settings_json)
+  SELECT ?,p.settings_json FROM session_settings p JOIN loom_sessions s ON s.id=p.session_id WHERE s.client_key=?
+  ON CONFLICT(thread_id) DO UPDATE SET settings_json=excluded.settings_json'' values: {thread. key}.
  self log: key event: ''bound'' generation: (binding at: ''generation'') thread: thread request: id on: db ] ]'.
 registry compile: 'callResult: id on: db
  | result info request binding |

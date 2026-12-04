@@ -17,6 +17,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
   db.exec(`CREATE TABLE loom_web_recent(session_id TEXT, seq INTEGER, summary TEXT, kind TEXT, tool TEXT, PRIMARY KEY(session_id,seq)) WITHOUT ROWID;
     CREATE TABLE loom_sessions(id TEXT PRIMARY KEY,client_key TEXT);
     CREATE TABLE bindings(client_key TEXT PRIMARY KEY,thread_id TEXT);
+    CREATE TABLE session_settings(session_id TEXT PRIMARY KEY,settings_json TEXT);
     CREATE TABLE thread_settings(thread_id TEXT PRIMARY KEY,settings_json TEXT);
     CREATE TABLE loom_thread_usage(thread_id TEXT PRIMARY KEY,data TEXT);
     CREATE TABLE loom_web_model_options(id INTEGER PRIMARY KEY,defaults TEXT,labels TEXT);
@@ -24,6 +25,8 @@ test('overview uses authenticated snapshots and sends session changes in increas
     INSERT INTO bindings VALUES('default','main-thread'),('cedar-client',NULL);`);
   const standard = {model: 'base', effort: 'medium', fast: false};
   const override = {model: 'focused', effort: 'high', fast: true};
+  const unbound = {...standard, fast: true};
+  db.prepare('INSERT INTO session_settings VALUES(?,?)').run('cedar', JSON.stringify(unbound));
   const labels = {base: 'Base Model', focused: 'Focused Model'};
   db.prepare('INSERT INTO loom_web_model_options VALUES(1,?,?)').run(JSON.stringify(standard), JSON.stringify(labels));
   const saveThread = db.prepare('INSERT OR REPLACE INTO thread_settings VALUES(?,?)');
@@ -277,7 +280,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
   const done = {seq: 4, text: '处理完成', kind: 'response'};
   const cedarStart = {seq: 5, text: '准备回复', kind: 'message'};
   const snapshot = {type: 'snapshot', seq: 2, data: {sessions: [
-    session('main', 'running', override, [first]), session('cedar', 'unbound', standard, []),
+    session('main', 'running', override, [first]), session('cedar', 'unbound', unbound, []),
   ]}};
   assert.deepEqual(await fromLan(), snapshot);
   assert.deepEqual(await fromPublic(), snapshot);
@@ -292,7 +295,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
     assert.deepEqual(await next(), {type: 'session', seq: 4,
       data: session('main', 'idle', override, [first, tool, done])});
     assert.deepEqual(await next(), {type: 'session', seq: 5,
-      data: session('cedar', 'running', standard, [cedarStart])});
+      data: session('cedar', 'running', unbound, [cedarStart])});
   }
 
   const connectedLater = await stream(origin, {Cookie});
@@ -312,7 +315,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
     assert.deepEqual(await next(), {type: 'session', seq: 6,
       data: session('main', 'idle', reconfigured, [first, tool, done])});
     assert.deepEqual(await next(), {type: 'session', seq: 7,
-      data: session('cedar', 'idle', standard, [cedarStart, cedarDone])});
+      data: session('cedar', 'idle', unbound, [cedarStart, cedarDone])});
   }
   // Token updates have their own SSE cursors and preserve the three actual activities.
   for (const [contextUsed, contextWindow, contextPercent] of [[0, 100, 0], [5, null, null], [120, 100, 100]]) {

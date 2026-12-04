@@ -423,6 +423,8 @@ transport compile: 'threadOptions: workspace
 transport compile: 'dynamicTools
  ^ { STONJSON fromString: ''{"type":"function","name":"runtime_eval","description":"Evaluate Smalltalk in the live GT runtime. Every evaluation runs in a managed process, including inspection and serialization. Inspect kind: completed returns value or valueClass, subrequest returns requestId. Use loomRun request: id to inspect and loomRun answer: id with: object to resume. Object calls bind loomCaller, loomMessage, loomSessionId and loomReturn. See AGENTS.md.","inputSchema":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"],"additionalProperties":false}}'' }'.
 transport compile: 'openThreadFor: current request: request in: workspace
+ ^ self openThreadFor: current request: request in: workspace settings: LoomNativeCodexHost settings'.
+transport compile: 'openThreadFor: current request: request in: workspace settings: settings
  | key id binding thread options result |
 key := current at: ''clientKey''.
 id := current at: ''requestId''.
@@ -434,9 +436,13 @@ request at: ''requiredThreadId'' ifPresent: [ :required |
 (binding at: ''state'') = ''creating'' ifTrue: [
  self error: ''Previous conversation creation has an uncertain outcome; refusing to create another conversation'' ].
 options := self threadOptions: workspace.
-thread ifNil: [
+thread ifNil: [ | defaults |
+ defaults := settings turnParamsFrom: ((settings optionsForClient: key) at: ''current'').
+ options at: ''model'' put: (defaults at: ''model'');
+  at: ''serviceTier'' put: (defaults at: ''serviceTier'');
+  at: ''config'' put: (Dictionary new at: ''model_reasoning_effort'' put: (defaults at: ''effort''); yourself);
+  at: ''dynamicTools'' put: self dynamicTools.
  registry beginCreate: key request: id.
- options at: ''dynamicTools'' put: self dynamicTools.
  result := self rpc: ''thread/start'' params: options.
  thread := (result at: ''thread'') at: ''id''.
  registry bind: thread key: key request: id.
@@ -471,7 +477,7 @@ self registerTurn: current.
    ifTrue: [ current at: ''cancelRequested'' put: true ].
   (current at: ''cancelRequested'' ifAbsent: [ false ]) ifTrue: [ ^ self cancellationReceiptDuring: current ].
   request at: ''parentExecutionId'' ifPresent: [ :id | current at: ''parentExecution'' put: (self executionAt: id) ].
-  thread := self openThreadFor: current request: request in: workspace.
+  thread := self openThreadFor: current request: request in: workspace settings: settings.
   params := (settings turnParamsForThread: thread) at: ''threadId'' put: thread;
    at: ''input'' put: {Dictionary new at: ''type'' put: ''text''; at: ''text'' put: (request at: ''prompt'');
     at: ''text_elements'' put: #(); yourself}; yourself.

@@ -18,7 +18,8 @@ const fileInput = $("fileInput");
 const sendButton = $("sendButton");
 const recordButton = $("recordButton");
 const recordingStrip = $("recordingStrip");
-const voicePopup = $("voicePopup");
+const workspaceVoice = $("workspaceVoice");
+const inlineVoice = $("inlineVoice");
 const chatVoiceHost = $("audioInput").parentElement;
 const cancelRecordingButton = $("cancelRecording");
 const toggleRecordingButton = $("toggleRecording");
@@ -89,7 +90,7 @@ let olderQueueRefreshBefore = Infinity;
 let files = [];
 let recording;
 let voiceNoticeTimer;
-let popupNoticeTimer;
+let inlineNoticeTimer;
 let toolbarStatus;
 let toolbarRead;
 let nextToolbarRead = 0;
@@ -175,7 +176,7 @@ function syncBusinessPage(visible) {
       conversationHost = host;
       syncWorkspacePage();
     }, onVoiceInput: () => {
-      if (!recording) { closeVoicePopup(); return startRecording("business"); }
+      if (!recording) { closeInlineVoice(); return startRecording("business"); }
       (toggleRecordingButton.disabled ? confirmRecordingButton : toggleRecordingButton).focus({preventScroll: true});
     }});
     syncCanvasSurface();
@@ -834,7 +835,7 @@ function leaveChat(message = "") {
   olderQueueRefreshBefore = Infinity;
   latestReplyId = undefined;
   closeReplyNotification();
-  closeVoicePopup();
+  closeInlineVoice();
   clearRecording();
   authenticated = false;
   conversationHost = undefined;
@@ -1744,49 +1745,46 @@ function currentRecordButton() {
   return interactiveBusinessPage() ? $("businessRecordButton") : recordButton;
 }
 
-function syncPopupHost() {
-  if (voicePopup.hidden) return;
-  const host = document.querySelector("dialog:modal") ?? document.body;
-  if (voicePopup.parentElement !== host) host.append(voicePopup);
-}
-
-function closeVoicePopup() {
-  if (voicePopup.hidden) return;
-  const restore = voicePopup.contains(document.activeElement) || document.activeElement === document.body;
-  voicePopup.hidden = true;
-  clearTimeout(popupNoticeTimer);
-  showError("voicePopupNotice");
+function closeInlineVoice() {
+  if (inlineVoice.hidden) return;
+  const restore = inlineVoice.contains(document.activeElement) || document.activeElement === document.body;
+  inlineVoice.hidden = true;
+  inlineVoice.removeAttribute("data-opening");
+  clearTimeout(inlineNoticeTimer);
+  showError("inlineVoiceNotice");
   syncVoiceSurface();
   if (restore && recordButton.getClientRects().length) recordButton.focus({preventScroll:true});
 }
 
-function openVoicePopup() {
-  if (voicePopup.hidden) {
-    voicePopup.hidden = false;
-    showError("voicePopupNotice");
+function openInlineVoice() {
+  if (inlineVoice.hidden) {
+    inlineVoice.hidden = false;
+    inlineVoice.setAttribute("data-opening", "");
+    showError("inlineVoiceNotice");
   }
-  clearTimeout(popupNoticeTimer);
-  syncPopupHost();
+  clearTimeout(inlineNoticeTimer);
   syncVoiceSurface();
   if (!recording) startRecording(workspacePage === "chat" ? "chat" : "workspace");
   const control = !toggleRecordingButton.disabled ? toggleRecordingButton :
-    recording?.file && !confirmRecordingButton.disabled ? confirmRecordingButton : voicePopup;
+    recording?.file && !confirmRecordingButton.disabled ? confirmRecordingButton : inlineVoice;
   control.focus({preventScroll:true});
 }
 
 function syncVoiceSurface() {
   const panel = $("businessVoicePanel");
-  const floating = !voicePopup.hidden;
+  const expanded = !inlineVoice.hidden;
   const board = interactiveBusinessPage();
   const dock = $("workspaceVoiceDock");
   const buttonHost = workspacePage === "chat" ? sendButton.parentElement : board ? $("businessTools") : dock;
-  if (recordButton.parentElement !== buttonHost) {
-    buttonHost.append(recordButton);
+  if (workspaceVoice.parentElement !== buttonHost) {
+    inlineVoice.removeAttribute("data-opening");
+    buttonHost.append(workspaceVoice);
   }
   dock.hidden = !authenticated || buttonHost !== dock;
-  recordButton.setAttribute("aria-expanded", String(floating));
-  const onCanvas = panel && !floating && authenticated && board;
-  const host = floating ? $("voicePopupControls") : onCanvas ? panel : chatVoiceHost;
+  recordButton.hidden = expanded;
+  recordButton.setAttribute("aria-expanded", String(expanded));
+  const onCanvas = panel && !expanded && authenticated && board;
+  const host = expanded ? $("inlineVoiceControls") : onCanvas ? panel : chatVoiceHost;
   if (recordingStrip.parentElement !== host) {
     if (host === chatVoiceHost) $("audioInput").before(recordingStrip);
     else host.prepend(recordingStrip);
@@ -1796,10 +1794,10 @@ function syncVoiceSurface() {
     panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
     if (interactiveBusinessPage()) businessPage?.positionVoicePanel();
   }
-  if (floating) {
+  if (expanded) {
     const labels = {starting:"正在打开麦克风", recording:"录音中", paused:"已暂停", finishing:"正在结束录音", draft:"待发送"};
-    setText($("voicePopupState"), sending === "voice" ? "正在发送" : labels[recording?.phase]);
-    $("closeVoicePopup").hidden = Boolean(recording);
+    setText($("inlineVoiceState"), sending === "voice" ? "正在发送" : labels[recording?.phase]);
+    $("dismissVoiceNotice").hidden = Boolean(recording);
   }
 }
 
@@ -1814,7 +1812,7 @@ function setBusinessVoiceNotice(message, duration = 0) {
 }
 
 function showVoiceError(message = "") {
-  if (!voicePopup.hidden) showError("voicePopupNotice", message);
+  if (!inlineVoice.hidden) showError("inlineVoiceNotice", message);
   else if (interactiveBusinessPage()) setBusinessVoiceNotice(message);
   else showError("composerError", message);
 }
@@ -1832,7 +1830,7 @@ function updateComposer() {
   recordingStrip.hidden = !recording;
   recordingStrip.setAttribute("aria-busy", String(voiceLocked));
   setButtonLabel(recordButton, recording ? "查看主会话录音" : canRecord ? "开始主会话录音" : "选择语音文件");
-  cancelRecordingButton.disabled = !recording || (voiceLocked && (phase !== "starting" || voicePopup.hidden));
+  cancelRecordingButton.disabled = !recording || (voiceLocked && (phase !== "starting" || inlineVoice.hidden));
   toggleRecordingButton.disabled = phase !== "recording" && !paused;
   confirmRecordingButton.disabled = !recording || !canSend;
   setButtonLabel(confirmRecordingButton, sending === "voice" ? "发送录音中…" : "发送录音");
@@ -1903,7 +1901,7 @@ function clearRecording() {
   } catch {}
   releaseRecordingDevices(draft);
   updateComposer();
-  if (restoreFocus) (voicePopup.hidden ? currentRecordButton() : voicePopup)?.focus({ preventScroll: true });
+  if (restoreFocus) (inlineVoice.hidden ? currentRecordButton() : inlineVoice)?.focus({ preventScroll: true });
 }
 
 function drawWaveform(levels) {
@@ -2009,7 +2007,7 @@ async function startRecording(source) {
     draft.phase = "recording";
     startMeter(draft);
     updateComposer();
-    if (document.activeElement === voicePopup ||
+    if (document.activeElement === inlineVoice ||
         (restoreFocus && (document.activeElement === document.body || document.activeElement === currentRecordButton()))) {
       toggleRecordingButton.focus({ preventScroll: true });
     }
@@ -2087,9 +2085,9 @@ async function submitMessage(audio) {
     }
     if (audio) {
       if (recording?.file === audio) clearRecording();
-      if (!voicePopup.hidden) {
-        showError("voicePopupNotice", "录音已发送到主会话");
-        popupNoticeTimer = setTimeout(closeVoicePopup, 2500);
+      if (!inlineVoice.hidden) {
+        showError("inlineVoiceNotice", "录音已发送到主会话");
+        inlineNoticeTimer = setTimeout(closeInlineVoice, 2500);
       } else if (interactiveBusinessPage()) setBusinessVoiceNotice("录音已发送到主会话", 2500);
     } else {
       resizeComposer();
@@ -2171,17 +2169,14 @@ $("audioInput").addEventListener("change", (event) => {
   updateComposer();
   if (!confirmRecordingButton.disabled && document.activeElement === document.body) confirmRecordingButton.focus({ preventScroll: true });
 });
-recordButton.addEventListener("click", openVoicePopup);
-for (const type of ["toggle", "close"]) document.addEventListener(type, event => {
-  if (event.target instanceof HTMLDialogElement) syncPopupHost();
-}, true);
-$("closeVoicePopup").addEventListener("click", closeVoicePopup);
+recordButton.addEventListener("click", openInlineVoice);
+$("dismissVoiceNotice").addEventListener("click", closeInlineVoice);
 toggleRecordingButton.addEventListener("click", toggleRecording);
 confirmRecordingButton.addEventListener("click", confirmRecording);
 cancelRecordingButton.addEventListener("click", () => {
   clearRecording();
   showVoiceError();
-  closeVoicePopup();
+  closeInlineVoice();
 });
 $("retryButton").addEventListener("click", refreshState);
 historyButton.addEventListener("click", loadOlderMessages);
@@ -2202,7 +2197,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
-window.addEventListener("pagehide", () => { closeVoicePopup(); clearRecording(); });
+window.addEventListener("pagehide", () => { closeInlineVoice(); clearRecording(); });
 window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.hide(); chatActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);

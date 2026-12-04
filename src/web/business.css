@@ -106,12 +106,15 @@
   width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0; border: 0;
   border-radius: .25rem; background: transparent; color: var(--ink);
 }
-.business-tools button:hover, .business-tools #recordButton[aria-expanded="true"] { background: var(--active); }
+.business-tools button:hover { background: var(--active); }
 .business-tools svg, .business-tools #recordButton svg { width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #businessZoomValue { min-width: 2.6rem; text-align: center; font-variant-numeric: tabular-nums; font-size: .75rem; }
-.business-tools #businessFit, #businessTools #recordButton { border-inline-start: 1px solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
+.business-tools #businessFit { border-inline-start: 1px solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
+.business-tools .workspace-voice { --voice-button-width: 1.75rem; --voice-button-height: 1.75rem; }
+#businessTools .workspace-voice { box-shadow: inset 1px 0 var(--line); }
 .workspace-voice-dock { z-index: 5; }
 @media (pointer: coarse) {
+  .business-tools .workspace-voice { --voice-button-width: 2.75rem; --voice-button-height: 2.75rem; }
   .business-tools button, .business-tools #recordButton { width: 2.75rem; height: 2.75rem; }
 }
 .business-notice {

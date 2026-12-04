@@ -1019,7 +1019,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   max-height: clamp(2.75rem, calc(var(--visible-height) * .24), 10rem);
 }
 .composer-actions, .tool-buttons { display: flex; align-items: center; gap: .2rem; }
-.composer-actions { flex-wrap: wrap; padding: 0 .15rem .15rem; }
+.composer-actions { flex-wrap: wrap; justify-content: flex-end; padding: 0 .15rem .15rem; }
 .composer-status { margin: 0; color: var(--muted); font-size: .75rem; }
 .tool-buttons { flex: none; gap: 0; }
 .composer-icon, .send { width: 2.5rem; min-height: 2.75rem; padding: 0; color: var(--accent); }
@@ -1153,7 +1153,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   #composer .recording { height: 44px; }
 }
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }
-#composer .recording-wave span:nth-child(odd) { display: none; }
+#composer .tool-buttons .recording-wave span:nth-child(odd) { display: none; }
 .recording-wave span {
   width: 2px;
   height: 3px;
@@ -1161,33 +1161,68 @@ button[aria-expanded="true"] > .activity-card-chevron {
   background: #9e9e9e;
 }
 
-.voice-popup {
-  position: fixed; z-index: 40; inset-inline: 0; margin: 0 auto;
-  bottom: max(env(safe-area-inset-bottom), clamp(3rem, 11dvh, 6.5rem));
-  width: min(19rem, calc(100% - 2rem)); padding: .6rem .8rem;
-  color: var(--ink); background: var(--surface); border: 1px solid var(--line);
-  border-radius: .9rem; box-shadow: 0 .4rem 1.6rem rgb(0 0 0 / .13);
+.workspace-voice {
+  --voice-button-width: 2.125rem;
+  --voice-button-height: 2.25rem;
+  --voice-strip-width: clamp(9rem, 47vw, 12rem);
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
 }
-:root[data-visual-viewport] .voice-popup {
-  top: calc(var(--visible-top) + var(--visible-height) - max(env(safe-area-inset-bottom), clamp(1rem, var(--visible-height) * .11, 6.5rem)));
-  bottom: auto; translate: 0 -100%;
+#inlineVoiceControls:has(> .recording:not([hidden])) {
+  display: flex;
+  justify-content: flex-end;
+  width: var(--voice-strip-width);
+  overflow: clip;
 }
-.voice-popup-heading {
-  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
-  font-size: .8125rem; font-weight: 600;
+#inlineVoiceControls .recording {
+  flex: 0 0 var(--voice-strip-width);
+  min-width: 0;
+  height: var(--voice-button-height);
+  padding: 0;
+  border: 0;
+  gap: 0;
 }
-#voicePopupState { color: var(--muted); font-size: .75rem; font-weight: 400; }
-.voice-popup .recording { height: auto; min-height: 2.75rem; padding: 0; border: 0; gap: .25rem; }
-.voice-popup .recording-wave { min-width: 0; flex: 1; justify-content: space-evenly; gap: 1px; }
-.voice-popup .composer-icon { width: 2.75rem; min-height: 2.75rem; }
-.voice-popup .composer-icon svg { width: 1.05rem; height: 1.05rem; }
-.voice-popup p { margin: .35rem 0 .15rem; color: var(--muted); overflow-wrap: anywhere; }
+#inlineVoiceControls .recording .composer-icon, #dismissVoiceNotice {
+  flex: none;
+  width: var(--voice-button-width);
+  height: var(--voice-button-height);
+  min-height: 0;
+}
+#inlineVoiceControls .recording-wave {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-evenly;
+  gap: 0;
+}
+#inlineVoiceControls .recording-wave span { max-width: 6%; }
+#inlineVoiceNotice {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  bottom: calc(100% + .4rem);
+  width: max-content;
+  max-width: min(18rem, 85vw);
+  margin: 0;
+  padding: .35rem .6rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: var(--surface);
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .workspace-voice { --voice-button-width: 2.5rem; --voice-button-height: 2.75rem; }
+}
+@media (max-width: 22rem) {
+  .composer-actions .workspace-voice { --voice-strip-width: 8.5rem; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .voice-popup:not([hidden]) { animation: voice-popup-in 270ms ease-out; }
-  @keyframes voice-popup-in {
-    from { opacity: 0; transform: translateY(1.1rem) scale(.96); }
-    72% { opacity: 1; transform: translateY(-.2rem) scale(1.01); }
-    to { transform: none; }
+  #inlineVoice[data-opening] #inlineVoiceControls:has(> .recording:not([hidden])) { animation: voice-expand-left 180ms ease-out; }
+  @keyframes voice-expand-left {
+    from { width: var(--voice-button-width); }
+    to { width: var(--voice-strip-width); }
   }
 }
 

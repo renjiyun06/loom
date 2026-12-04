@@ -279,9 +279,19 @@ SOFTWARE.</metadata>
                 <button class="quiet send" id="sendButton" type="submit" aria-label="发送" disabled>
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg>
                 </button>
-                <button class="quiet composer-icon" type="button" id="recordButton" aria-label="开始主会话录音" aria-controls="voicePopup" aria-expanded="false">
-                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-mic"></use></svg>
-                </button>
+                <div class="workspace-voice" id="workspaceVoice">
+                  <button class="quiet composer-icon" type="button" id="recordButton" aria-label="开始主会话录音" aria-controls="inlineVoice" aria-expanded="false">
+                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-mic"></use></svg>
+                  </button>
+                  <div id="inlineVoice" role="group" aria-label="主会话语音输入" tabindex="-1" hidden>
+                    <span class="sr-only" id="inlineVoiceState" role="status"></span>
+                    <div id="inlineVoiceControls"></div>
+                    <button class="quiet composer-icon" id="dismissVoiceNotice" type="button" aria-label="关闭语音提示" hidden>
+                      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg>
+                    </button>
+                    <p id="inlineVoiceNotice" role="status" hidden></p>
+                  </div>
+                </div>
               </div>
               <div class="composer-session" id="sessionToolbar">
                 <div class="composer-model" role="group" aria-label="当前模型配置">
@@ -362,17 +372,6 @@ SOFTWARE.</metadata>
       </main>
       <div class="business-tools workspace-voice-dock" id="workspaceVoiceDock" hidden></div>
     </div>
-    <section class="voice-popup" id="voicePopup" aria-label="主会话语音输入" tabindex="-1" hidden>
-      <div class="voice-popup-heading">
-        <span>主会话语音</span>
-        <span id="voicePopupState" role="status"></span>
-        <button class="quiet composer-icon" id="closeVoicePopup" type="button" aria-label="关闭语音提示" hidden>
-          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg>
-        </button>
-      </div>
-      <div id="voicePopupControls"></div>
-      <p id="voicePopupNotice" role="status" hidden></p>
-    </section>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
       <form id="settingsForm" method="post">
         <div class="settings-heading">

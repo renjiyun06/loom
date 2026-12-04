@@ -1288,9 +1288,27 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.setViewport({width:1280, height:760, isMobile:false, hasTouch:false});
   await page.goto(origin + '#activity');
   await page.waitForSelector('#navActivity[aria-current="page"]', {visible:true});
-  const popup = '#voicePopup';
-  const active = popup + ' #toggleRecording[aria-label="暂停录音"]:enabled';
+  const inline = '#inlineVoice';
+  const active = inline + ' #toggleRecording[aria-label="暂停录音"]:enabled';
   const openVoice = () => page.click('#recordButton');
+  const micRect = () => page.$eval('#recordButton', mic => mic.getBoundingClientRect().toJSON());
+  const assertExpandedAt = async (mic, host) => {
+    const row = await page.$eval(host + ' #inlineVoiceControls', async controls => {
+      await Promise.all(controls.getAnimations().map(animation => animation.finished));
+      return ['#cancelRecording', '#toggleRecording', '#confirmRecording'].map(selector => {
+        const button = controls.querySelector(selector), rect = button.getBoundingClientRect();
+        const target = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        return {...rect.toJSON(), reachable: button.contains(target)};
+      });
+    });
+    const [cancel, pause, send] = row;
+    assert.ok(row.every(button => button.reachable), 'All recording controls are reachable: ' + JSON.stringify(row));
+    assert.ok(cancel.left >= 0 && cancel.right <= pause.left && pause.right <= send.left, JSON.stringify(row));
+    assert.ok(cancel.left < mic.left && row.every(button => Math.abs(button.y + button.height / 2 - mic.y - mic.height / 2) <= 1),
+      'Controls expand left on the same row: ' + JSON.stringify({mic, row}));
+    assert.ok(Math.abs(send.right - mic.right) <= 1 && Math.abs(send.width - mic.width) <= 1,
+      'Send occupies the original microphone position: ' + JSON.stringify({mic, send}));
+  };
   const installProbe = () => page.evaluate(() => {
     if (window.workspaceVoiceProbe) return;
     const probe = window.workspaceVoiceProbe = {captures:0, uploads:[], deny:false};
@@ -1317,76 +1335,91 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.keyboard.up('Alt');
   await page.keyboard.up('Control');
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
+  const dockMic = await micRect();
   await openVoice();
   await page.waitForSelector(active, {visible:true});
-  assert.ok(await page.$eval(popup, panel => {
-    const rect = panel.getBoundingClientRect();
-    return Math.abs(rect.x + rect.width / 2 - innerWidth / 2) < 2 && rect.top > innerHeight * .55 &&
-      rect.bottom < innerHeight - 24 && getComputedStyle(panel).animationName === 'voice-popup-in';
-  }));
-  for (const route of ['#navBusiness', '#navChat', '#navActivity']) {
+  await assertExpandedAt(dockMic, '#workspaceVoiceDock');
+  assert.equal(await page.$eval('#inlineVoiceControls', controls => getComputedStyle(controls).animationName), 'voice-expand-left');
+  for (const [route, host] of [['#navBusiness', '#businessTools'], ['#navChat', '.composer-actions'], ['#navActivity', '#workspaceVoiceDock']]) {
     await page.click(route);
-    await openVoice();
-    await page.waitForSelector(active, {visible:true});
+    await page.waitForSelector(host + ' ' + active, {visible:true});
   }
   await page.click(active);
-  await openVoice();
-  await page.waitForSelector(popup + ' #toggleRecording[aria-label="继续录音"]', {visible:true});
+  await page.waitForSelector(inline + ' #toggleRecording[aria-label="继续录音"]', {visible:true});
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 1);
-  await page.click(popup + ' #confirmRecording');
-  await page.waitForFunction(() => document.querySelector('#voicePopupNotice').textContent === '请重试发送');
-  await page.click(popup + ' #confirmRecording');
-  await page.waitForFunction(() => document.querySelector('#voicePopupNotice').textContent === '录音已发送到主会话');
+  await page.click(inline + ' #confirmRecording');
+  await page.waitForFunction(() => document.querySelector('#inlineVoiceNotice').textContent === '请重试发送');
+  await page.click(inline + ' #confirmRecording');
+  await page.waitForFunction(() => document.querySelector('#inlineVoiceNotice').textContent === '录音已发送到主会话');
   assert.ok(await page.evaluate(() => workspaceVoiceProbe.uploads.length === 2 && workspaceVoiceProbe.uploads[0].size > 0 &&
     workspaceVoiceProbe.uploads[0] === workspaceVoiceProbe.uploads[1] && !workspaceVoiceProbe.stream.active));
-  await page.click('#closeVoicePopup');
-  await page.waitForSelector(popup, {hidden:true});
+  await page.click('#dismissVoiceNotice');
+  await page.waitForSelector(inline, {hidden:true});
 
   await page.click('#navChat');
   await page.waitForSelector('#messageInput', {visible:true});
   await page.type('#messageInput', '保留草稿');
   const draftText = await page.$eval('#messageInput', input => input.value);
+  const chatMic = await micRect();
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
   await openVoice();
   await page.waitForSelector(active, {visible:true});
-  assert.equal(await page.$eval(popup, panel => getComputedStyle(panel).animationName), 'none');
-  await page.click(popup + ' #cancelRecording');
+  await assertExpandedAt(chatMic, '.composer-actions');
+  assert.equal(await page.$eval('#inlineVoiceControls', controls => getComputedStyle(controls).animationName), 'none');
+  await page.click(inline + ' #cancelRecording');
   assert.deepEqual(await page.$eval('#messageInput', input => [input.value, document.activeElement.id]), [draftText,'recordButton']);
   await page.emulateMediaFeatures([]);
 
   await page.click('#navBusiness');
   await page.waitForSelector('#businessTools #recordButton', {visible:true});
   assert.ok(await page.$eval('#businessTools', tools => {
-    const buttons = [...tools.querySelectorAll('button')];
+    const buttons = [...tools.querySelectorAll('button')].filter(b => b.checkVisibility());
     const rect = tools.getBoundingClientRect(), stage = tools.parentElement.getBoundingClientRect();
     return buttons.length === 5 && buttons.at(-1).id === 'recordButton' &&
       buttons.every(b => b.offsetWidth <= 30 && b.offsetHeight <= 30) &&
       stage.right - rect.right < 12 && stage.bottom - rect.bottom < 12;
   }));
+  const canvasMic = await micRect();
+  await openVoice();
+  await page.waitForSelector(active, {visible:true});
+  await assertExpandedAt(canvasMic, '#businessTools');
+  await page.click(inline + ' #cancelRecording');
   await page.click('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible:true});
   const captures = await page.evaluate(() => workspaceVoiceProbe.captures);
   await openVoice();
   await page.waitForSelector(active, {visible:true});
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), captures);
-  await page.click(popup + ' #cancelRecording');
+  await page.click(inline + ' #cancelRecording');
 
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
   await installProbe();
   await page.evaluate(() => { location.hash = 'zhihu'; workspaceVoiceProbe.deny = true; });
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await openVoice();
-  await page.waitForFunction(() => document.querySelector('#voicePopupNotice').checkVisibility() &&
-    document.querySelector('#voicePopupNotice').textContent.includes('允许访问麦克风'));
-  await page.tap('#closeVoicePopup');
+  await page.waitForFunction(() => document.querySelector('#inlineVoiceNotice').checkVisibility() &&
+    document.querySelector('#inlineVoiceNotice').textContent.includes('允许访问麦克风'));
+  await page.tap('#dismissVoiceNotice');
   await page.evaluate(() => { workspaceVoiceProbe.deny = false; });
+  const phoneMic = await micRect();
   await openVoice();
   await page.waitForSelector(active, {visible:true});
-  assert.ok(await page.$eval(popup, panel => {
+  await assertExpandedAt(phoneMic, '#workspaceVoiceDock');
+  assert.ok(await page.$eval(inline, panel => {
     const r = panel.getBoundingClientRect();
     return r.left >= 0 && r.right <= innerWidth && r.bottom < visualViewport.height && r.top > visualViewport.height / 2;
   }));
-  await page.tap(popup + ' #cancelRecording');
+  await page.tap(inline + ' #cancelRecording');
+  await page.waitForSelector('#workspaceVoiceDock #recordButton', {visible:true});
+  await page.setViewport({width:320,height:700,isMobile:true,hasTouch:true});
+  await page.evaluate(() => { location.hash = 'chat'; });
+  await page.waitForSelector('.composer-actions #recordButton', {visible:true});
+  const phoneChatMic = await micRect();
+  await openVoice();
+  await page.waitForSelector(active, {visible:true});
+  await assertExpandedAt(phoneChatMic, '.composer-actions');
+  await page.tap(inline + ' #cancelRecording');
+  await page.waitForSelector('.composer-actions #recordButton', {visible:true});
 }
 
 async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) {
@@ -1966,18 +1999,18 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.waitForSelector('#businessPage', {hidden: true});
   assert.equal(new URL(page.url()).hash, '#chat');
   await page.tap('#recordButton');
-  await page.waitForSelector('#voicePopup #recordingStrip #toggleRecording:enabled', {visible: true});
+  await page.waitForSelector('#inlineVoice #recordingStrip #toggleRecording:enabled', {visible: true});
   await page.tap('#phoneChatHeader .phone-nav-toggle');
   await page.tap('#phoneNav [href="#zhihu"]');
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await page.goBack();
-  await page.waitForSelector('#voicePopup #toggleRecording[aria-label="暂停录音"]', {visible:true});
-  await assertWaveformBars(page, '#voicePopup', 24);
+  await page.waitForSelector('#inlineVoice #toggleRecording[aria-label="暂停录音"]', {visible:true});
+  await assertWaveformBars(page, '#inlineVoice', 24);
   assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.activeArtwork, 'Chat and Business use the same recording symbols');
-  await page.tap('#voicePopup #toggleRecording');
-  await page.waitForSelector('#voicePopup #resumeIcon', {visible: true});
+  await page.tap('#inlineVoice #toggleRecording');
+  await page.waitForSelector('#inlineVoice #resumeIcon', {visible: true});
   assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.pausedArtwork, 'Chat and Business use the same resume symbol');
-  await page.tap('#voicePopup #cancelRecording');
+  await page.tap('#inlineVoice #cancelRecording');
   await page.waitForSelector('#recordButton', {visible: true});
 }
 

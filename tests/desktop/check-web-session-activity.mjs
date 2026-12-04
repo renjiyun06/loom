@@ -966,11 +966,12 @@ async function assertMainRows(page, {recording = false, expanded = false} = {}) 
     const details = document.getElementById(summary.getAttribute('aria-controls'));
     const panel = document.getElementById('businessVoicePanel');
     const recording = panel.querySelector('#recordingStrip')?.checkVisibility();
-    const border = getComputedStyle(summary);
+    const controls = summary.closest('.bc-session-controls');
+    const border = getComputedStyle(controls);
     return {shape: rect(node.querySelector('.bc-shape')), scale: node.getScreenCTM().a,
       title: rect(node.querySelector('.bc-title')), mic: rect(document.getElementById('businessRecordButton')),
       info: rect(node.querySelector('.bc-session-info')),
-      summary: rect(summary), divider: [border.borderTopStyle, parseFloat(border.borderTopWidth), border.borderTopColor],
+      summary: rect(controls), divider: [border.borderTopStyle, parseFloat(border.borderTopWidth), border.borderTopColor],
       recorder: recording ? rect(panel) : null,
       send: recording ? rect(panel.querySelector('#confirmRecording')) : null,
       expanded: summary.getAttribute('aria-expanded'), details: details.checkVisibility() ? rect(details) : null};
@@ -1438,7 +1439,8 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
   await assertMainRows(page, {expanded: true});
   assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   assert.deepEqual((await snapshotActivity(page, mainPanel)).messages, expectedActivity.messages, 'The canvas uses the same grouped messages and Markdown as Chat');
-  assert.equal(await page.$eval(main + ' .chat-summary-row > .chat-summary-title', el => el.textContent), expectedActivity.tool);
+  const footer = mainPanel + ' .bc-session-footer';
+  assert.equal(await page.$eval(footer + ' .chat-summary-row > .chat-summary-title', el => el.textContent), expectedActivity.tool);
   assert.equal(await page.$(mainPanel + ' .chat-turn-live'), null);
   async function checkActivityType() {
     const sizes = await page.$eval(mainPanel, body => {
@@ -1450,11 +1452,11 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
       const reference = name => parseFloat(canvasStyle.getPropertyValue(name)) * scale;
       return {
         body: reference('--bc-text-size'), heading: size(title), caption: reference('--bc-caption-size'),
-        summary: size(node.querySelector('.bc-activity-toggle .chat-activity-current')),
+        summary: size(body.querySelector('.bc-session-footer .chat-activity-current')),
         question: size(body.querySelector('[data-side="incoming"]:not([hidden])')),
         reply: size(body.querySelector('[data-side="outgoing"] strong')),
         replyHeading: size(body.querySelector('.message-text h2')),
-        status: size(node.querySelector('.bc-activity-toggle .chat-summary-meta')),
+        status: size(body.querySelector('.bc-session-footer .chat-summary-meta')),
       };
     });
     for (const field of ['summary', 'question', 'reply']) {
@@ -1497,9 +1499,9 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
     activityFeed.session({id:'main', state:'running', latestActivity:tool, recent:[]});
   });
   await page.waitForFunction(s => document.querySelector(s)?.textContent.includes('核对最新记录') &&
-    document.querySelector(s).textContent.includes('0.203 秒'), {}, main);
+    document.querySelector(s).textContent.includes('0.203 秒'), {}, footer);
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id="session:main"] .chat-summary-duration', labels =>
-    labels.filter(el => el.checkVisibility() && el.textContent === '0.203 秒').map(el => !!el.closest('.bc-activity-toggle'))), [true]);
+    labels.filter(el => el.checkVisibility() && el.textContent === '0.203 秒').map(el => !!el.closest('.bc-session-footer'))), [true]);
   assert.ok(Math.abs(await page.$eval(transcript, el => el.scrollTop) - scroll.top) <= 2, 'A live update preserves the reader’s position');
   await close(main);
   await page.waitForFunction(() => activityFeed.clients.size === 0);
@@ -1568,10 +1570,36 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     const main = '#businessCanvas [data-node-id="session:main"]';
     const toggle = main + ' .bc-activity-toggle';
     const panel = main + ' .bc-conversation-body';
+    const tabs = main + ' .bc-session-tabs';
+    async function checkSessionView(label) {
+      const layout = await page.$eval(main, node => {
+        const tabs = node.querySelector('.bc-session-tabs');
+        const buttons = [...tabs.querySelectorAll('button')], active = buttons.find(b => b.getAttribute('aria-pressed') === 'true');
+        const pane = document.getElementById(active.getAttribute('aria-controls'));
+        const rect = el => el.getBoundingClientRect();
+        const footer = node.querySelector('.bc-session-footer');
+        return {active: active.textContent, ordered: rect(tabs).bottom <= rect(pane).top + 1 &&
+          rect(pane).height > 0 && rect(pane).bottom <= rect(footer).top + 1 && rect(footer).height > 0,
+          colors: buttons.map(b => getComputedStyle(b).color),
+          weight: Number(getComputedStyle(active).fontWeight),
+          inactiveWeight: Number(getComputedStyle(buttons.find(b => b !== active)).fontWeight),
+          underlined: buttons.some(b =>
+            getComputedStyle(b).borderBottomWidth !== '0px' || getComputedStyle(b).textDecorationLine.includes('underline')),
+          summaryCount: node.querySelectorAll('.bc-session-footer > .chat-activity-current').length};
+      });
+      assert.equal(layout.active, label);
+      assert.ok(layout.ordered, 'Tabs, scrollable pane and activity footer should appear in order');
+      assert.equal(layout.summaryCount, 1);
+      assert.notEqual(...layout.colors);
+      assert.ok(layout.weight === 600 && layout.inactiveWeight < layout.weight);
+      assert.equal(layout.underlined, false);
+    }
     assert.equal(await page.$('#businessCanvas [data-node-id="channel"]'), null);
     await page.click(toggle);
+    await checkSessionView('活动');
     await page.click(main + ' .bc-session-tabs button:last-child');
     await page.waitForSelector(panel + ' .message-list [data-id="fixture-63"]', {visible: true});
+    await checkSessionView('对话');
     assert.equal(new URL(page.url()).hash, '#business');
     assert.ok(await page.$(panel + ' [data-role="assistant"] pre'));
     assert.ok(await page.$(panel + ' [data-id="fixture-60"] .message-voice audio'));
@@ -1631,8 +1659,12 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     assert.ok(await page.$eval(panel + ' .message-scroll', (el, top) => Math.abs(el.scrollTop - top) < 2, readingTop));
     await page.click(panel + ' .jump');
     await page.waitForSelector(panel + ' .jump', {hidden: true});
-    await page.click(main + ' .bc-session-tabs button:first-child');
-    await page.focus(toggle);
+    await page.click(tabs + ' button[aria-pressed="true"]');
+    await page.waitForSelector(toggle + '[aria-expanded="false"] .chat-activity-current', {visible: true});
+    await page.waitForSelector(tabs, {hidden: true});
+    await page.click(toggle);
+    await checkSessionView('活动');
+    await page.focus(tabs + ' button:last-child');
     await page.keyboard.press('Escape');
     await page.waitForSelector(toggle + '[aria-expanded="false"]');
     assert.ok(await page.$('#shell > #chat #messageList'));
@@ -1691,7 +1723,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     assert.equal(await page.$eval('[data-node-id="program:joke"] .bc-title', el => el.textContent), 'LoomJoke 讲个笑话');
     await checkNodeSpacing();
     const splitRows = await page.$$eval('#businessCanvas [data-node-id^="session:"]', sessions => sessions.map(node => {
-      const summary = node.querySelector('.bc-activity-toggle'), rule = getComputedStyle(summary);
+      const summary = node.querySelector('.bc-session-controls'), rule = getComputedStyle(summary);
       const box = node.querySelector('.bc-shape').getBoundingClientRect(), row = summary.getBoundingClientRect();
       const title = node.querySelector('.bc-title').getBoundingClientRect(), scale = node.getScreenCTM().a;
       return {id: node.dataset.nodeId, topGap: (row.top - title.bottom) / scale,

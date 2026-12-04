@@ -279,7 +279,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     const state = row?.state;
     const latest = !overviewNotice && state === "running" && row.latestActivity;
     const fallback = overviewNotice ? "活动连接中断" : stateNames.get(state) || "状态未知";
-    view.toggle.title = id + " 活动记录 · " + (latest?.title || fallback);
+    view.toggle.title = view.body.hidden ? id + " 活动记录 · " + (latest?.title || fallback) : "收起会话详情";
     view.summary.update(latest || null, fallback,
       roll && view.body.hidden, false);
   }
@@ -300,14 +300,14 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     },
   });
 
-  function bindEscape(toggle, body) {
+  function bindEscape(toggle, body, controls = toggle) {
     function close(event) {
       if (event.defaultPrevented || event.key !== "Escape" || body.hidden) return;
       event.preventDefault();
       toggle.click();
       toggle.focus({preventScroll: true});
     }
-    for (const target of [toggle, body]) target.addEventListener("keydown", close);
+    for (const target of [controls, body]) target.addEventListener("keydown", close);
   }
 
   function createConversation(id, body) {
@@ -417,6 +417,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
 
   function createActivity(id) {
+    const controls = element("div", "bc-session-controls");
     const toggle = element("button", "bc-detail-toggle bc-activity-toggle");
     const body = element("div", "bc-detail-body bc-session-body");
     body.id = "business-session-" + (++nextId);
@@ -425,17 +426,21 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     toggle.setAttribute("aria-controls", body.id);
     toggle.setAttribute("aria-expanded", "false");
     const summary = window.LoomSessionActivity.createRollingSummary();
-    const name = element("span", "sr-only", id + " 会话详情 ");
-    toggle.append(name, summary.element, LoomIcons.create("chevron-down", "activity-card-chevron"));
+    const arrow = LoomIcons.create("chevron-down", "activity-card-chevron");
+    const name = element("span", "sr-only", "展开 " + id + " 会话详情 ");
+    toggle.append(name, summary.element, arrow);
 
     const tabs = element("div", "bc-session-tabs");
     tabs.setAttribute("role", "group");
     tabs.setAttribute("aria-label", "会话视图");
+    tabs.hidden = true;
+    controls.append(tabs, toggle);
     const activity = element("div", "bc-activity-body chat-activity-panel");
     const chat = element("div", "bc-conversation-body");
+    const footer = element("div", "bc-session-footer");
     activity.id = body.id + "-activity";
     chat.id = body.id + "-chat";
-    body.append(tabs, activity, chat);
+    body.append(activity, chat, footer);
     const history = window.LoomSessionActivity.createTranscript({api, renderReply, onUnauthorized, body: activity,
       sessionId: id, showToolFooter: false, openSummaries: id === "main" ? (signal, cursor) => openSummaries(signal, cursor, id) : undefined});
     let selected = activity, reader;
@@ -458,20 +463,31 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       const button = element("button", "", label);
       button.type = "button";
       button.setAttribute("aria-controls", panel.id);
-      button.addEventListener("click", () => select(panel));
+      button.addEventListener("click", () => {
+        if (selected !== panel) select(panel);
+        else {
+          toggle.click();
+          toggle.focus({preventScroll: true});
+        }
+      });
       tabs.append(button);
     }
     select(activity);
-    const view = {toggle, body, summary, history, sync, dispose() { history.reset(); reader?.dispose(); }};
+    const view = {controls, toggle, body, summary, history, sync, dispose() { history.reset(); reader?.dispose(); }};
     toggle.addEventListener("click", () => {
       const open = body.hidden;
       body.hidden = !open;
+      tabs.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
+      name.textContent = (open ? "收起 " : "展开 ") + id + " 会话详情 ";
+      if (open) footer.append(summary.element);
+      else toggle.insertBefore(summary.element, arrow);
+      paintActivity(id, view, false);
       onToggle("session:" + id, open);
-      if (selected === activity) history.disclosure(open);
-      sync();
+      history.disclosure(open);
+      if (open) sync(); else select(activity);
     });
-    bindEscape(toggle, body);
+    bindEscape(toggle, body, controls);
     paintActivity(id, view, false);
     return view;
   }

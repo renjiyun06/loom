@@ -2,6 +2,7 @@ import { describeHandoff } from "./business-playback.js";
 import { SESSION_ACTIVITY_TOP } from "./business-components.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
+const CANVAS_BUTTON = ".bc-voice-button, .bc-summary-slot button";
 const LAYOUT_KEY = "loom.business-canvas.layout.v1";
 const MAX_COORD = 100000;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -924,7 +925,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       buttonPress.cancelled = true;
       return;
     }
-    const button = e.target.closest?.(".bc-voice-button, .bc-detail-toggle");
+    const button = e.target.closest?.(CANVAS_BUTTON);
     if (button) {
       if (e.button !== 0) return;
       buttonPress = {id: e.pointerId, x: e.clientX, y: e.clientY, active: true,
@@ -1030,7 +1031,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   function key(e) {
     if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey ||
-        e.target.closest?.(".bc-voice-button, .bc-detail-toggle, .bc-detail-body")) return;
+        e.target.closest?.("button, .bc-detail-body")) return;
     const n = nodes.get(e.target.closest?.(".bc-node")?.dataset.nodeId);
     if (!n) return;
     if (detailSlots.get(n.id)?.kind === "zhihu" && (e.key === "Enter" || e.key === " ")) {
@@ -1066,7 +1067,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   if (!readOnly) {
     svg.addEventListener("click", e => {
-      const button = e.target.closest?.(".bc-voice-button, .bc-detail-toggle");
+      const button = e.target.closest?.(CANVAS_BUTTON);
       if (button && e.detail && (buttonPress?.cancelled || (button.matches(".bc-voice-button") && e.detail > 1))) {
         e.stopPropagation();
         e.preventDefault();

@@ -321,7 +321,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     const arrow = LoomIcons.create("chevron-down", "activity-card-chevron");
     toggle.append(name, summary.element, arrow);
     const history = window.LoomSessionActivity.createTranscript({api, renderReply, onUnauthorized, body,
-      sessionId: id, openSummaries: id === "main" ? openSummaries : undefined});
+      sessionId: id, showToolFooter: false, openSummaries: id === "main" ? openSummaries : undefined});
     const view = {toggle, body, summary, history};
     toggle.addEventListener("click", () => {
       const open = body.hidden;

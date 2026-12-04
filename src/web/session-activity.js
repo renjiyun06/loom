@@ -447,7 +447,7 @@ globalThis.LoomSessionActivity = (() => {
     return line;
   }
 
-  function createTranscript({api, openSummaries, renderReply, onUnauthorized, body, sessionId, onSummary}) {
+  function createTranscript({api, openSummaries, renderReply, onUnauthorized, body, sessionId, onSummary, showToolFooter = true}) {
     let visible = false, ready = false, connection = "", pageRequest, nextBefore, cursor;
     let needsRecentPage = true, retryRecent, recentFailures = 0, readingEarlier = false;
     let preloadAttempted = false, scrollToRecentOnShow = false;
@@ -473,12 +473,15 @@ globalThis.LoomSessionActivity = (() => {
     const connectionNotice = element("p", "activity-message");
     connectionNotice.setAttribute("role", "status");
     connectionNotice.hidden = true;
-    const footer = element("div", "chat-turn-live");
-    footer.setAttribute("role", "status");
-    footer.setAttribute("aria-label", "本轮工具活动");
-    footer.hidden = true;
     transcript.append(more, message, timeline);
-    body.append(connectionNotice, transcript, live, footer);
+    body.append(connectionNotice, transcript, live);
+    const footer = showToolFooter ? element("div", "chat-turn-live") : null;
+    if (footer) {
+      footer.setAttribute("role", "status");
+      footer.setAttribute("aria-label", "本轮工具活动");
+      footer.hidden = true;
+      body.append(footer);
+    }
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
     function summary(roll = false) {
       notice(connectionNotice, body.hidden ? "" : connection, true);
@@ -523,6 +526,7 @@ globalThis.LoomSessionActivity = (() => {
     }
 
     function updateFooter() {
+      if (!footer) return;
       let newest;
       for (const turn of turns.values()) {
         if (turn.lastSeq && (!newest || turn.firstSeq > newest.firstSeq)) newest = turn;
@@ -822,8 +826,10 @@ globalThis.LoomSessionActivity = (() => {
       rows.clear();
       turns.clear();
       timeline.replaceChildren();
-      footer.replaceChildren();
-      footer.hidden = true;
+      if (footer) {
+        footer.replaceChildren();
+        footer.hidden = true;
+      }
       more.hidden = false;
       text(more, "加载更早的活动");
       notice(message, "");

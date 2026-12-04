@@ -1467,7 +1467,9 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   const mainPanel = await open(main);
   await assertMainRows(page, {expanded: true});
   assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
-  assert.deepEqual(await snapshotActivity(page, mainPanel), expectedActivity, 'The canvas uses the same grouped messages, Markdown and live footer as Chat');
+  assert.deepEqual((await snapshotActivity(page, mainPanel)).messages, expectedActivity.messages, 'The canvas uses the same grouped messages and Markdown as Chat');
+  assert.equal(await page.$eval(main + ' .chat-summary-row > .chat-summary-title', el => el.textContent), expectedActivity.tool);
+  assert.equal(await page.$(mainPanel + ' .chat-turn-live'), null);
   async function checkActivityType() {
     const sizes = await page.$eval(mainPanel, body => {
       const node = body.closest('.bc-node');
@@ -1482,11 +1484,10 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
         question: size(body.querySelector('[data-side="incoming"]:not([hidden])')),
         reply: size(body.querySelector('[data-side="outgoing"] strong')),
         replyHeading: size(body.querySelector('.message-text h2')),
-        footer: size(body.querySelector('.chat-turn-live .chat-summary-title')),
-        status: size(body.querySelector('.chat-turn-live .chat-summary-meta')),
+        status: size(node.querySelector('.bc-activity-toggle .chat-summary-meta')),
       };
     });
-    for (const field of ['summary', 'question', 'reply', 'footer']) {
+    for (const field of ['summary', 'question', 'reply']) {
       assert.ok(Math.abs(sizes[field] - sizes.body) < .02, JSON.stringify(sizes));
     }
     assert.ok(Math.abs(sizes.replyHeading - sizes.heading) < .02 &&
@@ -1518,15 +1519,22 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   });
   assert.ok(scroll.range > 80 && scroll.top > 0, 'Long activity is scrollable inside the node');
   await page.waitForFunction(() => activityFeed.clients.size === 1);
-  await page.evaluate(() => activityFeed.send({seq: 26, revision: 26, turnId: 'canvas-task', turnStatus: 'running',
-    kind: 'tool', title: '正在核对最新记录', status: 'running'}));
-  await page.waitForFunction(s => document.querySelector(s)?.textContent === '正在核对最新记录',
-    {}, mainPanel + ' .chat-turn-live .chat-summary-title');
+  await page.evaluate(() => {
+    const tool = {seq: 26, revision: 26, turnId: 'canvas-task', turnStatus: 'running',
+      kind: 'tool', title: '核对最新记录', status: 'completed', durationMs: 203};
+    activityFeed.send(tool);
+    activityFeed.session({id:'main', state:'running', latestActivity:tool, recent:[]});
+  });
+  await page.waitForFunction(s => document.querySelector(s)?.textContent.includes('核对最新记录') &&
+    document.querySelector(s).textContent.includes('0.203 秒'), {}, main);
+  assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id="session:main"] .chat-summary-duration', labels =>
+    labels.filter(el => el.checkVisibility() && el.textContent === '0.203 秒').map(el => !!el.closest('.bc-activity-toggle'))), [true]);
   assert.ok(Math.abs(await page.$eval(transcript, el => el.scrollTop) - scroll.top) <= 2, 'A live update preserves the reader’s position');
   await close(main);
   await page.waitForFunction(() => activityFeed.clients.size === 0);
   const otherPanel = await open(other, true);
   await page.waitForSelector(otherPanel + ' .chat-turn[data-turn-id="other-turn"] strong', {visible: true});
+  assert.equal(await page.$(otherPanel + ' .chat-turn-live'), null);
   assert.equal(await page.$eval(otherPanel + ' strong', el => el.textContent), '独立会话');
   await close(other);
   const queuePanel = await open(sharedQueue, true);

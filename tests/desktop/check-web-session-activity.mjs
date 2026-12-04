@@ -1051,6 +1051,35 @@ async function assertCanvasVoiceIconSizes(page) {
   }
 }
 
+async function verifyDepthView(page) {
+  const state = () => page.evaluate(() => {
+    const canvas=document.querySelector('#businessCanvas'), orbit=canvas.querySelector('.bc-orbit-world');
+    return {flat:canvas.querySelector('.bc-world').getAttribute('transform'),
+      projected:orbit.getAttribute('transform'), upper:canvas.querySelector('.bc-sheet-upper').getAttribute('points'),
+      lower:canvas.querySelector('.bc-sheet-lower').getAttribute('points'),
+      saved:localStorage.getItem('loom.business-canvas.layout.v1')};
+  });
+  const before=await state();
+  await page.click('#businessDepth');
+  await page.waitForFunction(()=>document.querySelector('.bc-depth-decor').style.opacity === '1');
+  const start=await state();
+  assert.ok(start.projected && start.upper !== start.lower);
+  assert.equal(await page.$$eval('.bc-depth-link', links=>links.filter(l=>l.getTotalLength()>10 && getComputedStyle(l).display!=='none').length),2);
+  const box=await page.$eval('#businessOrbit',el=>el.getBoundingClientRect().toJSON());
+  await page.mouse.move(box.x+box.width*.54,box.y+box.height*.4);
+  await page.mouse.down(); await page.mouse.move(box.x+box.width*.62,box.y+box.height*.45,{steps:5}); await page.mouse.up();
+  const rotated=await state(); assert.notEqual(rotated.projected,start.projected);
+  await page.focus('#businessDepthGap'); await page.keyboard.press('End');
+  const spaced=await state(); assert.notEqual(spaced.lower,rotated.lower);
+  await page.mouse.wheel({deltaY:-170}); await page.waitForFunction(previous=>
+    document.querySelector('.bc-orbit-world').getAttribute('transform')!==previous,{},spaced.projected);
+  await page.click('#businessDepthHome'); assert.equal((await state()).projected,start.projected);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
+  const after=await state(); assert.equal(after.projected,null);
+  assert.equal(after.flat,before.flat); assert.equal(after.saved,before.saved);
+}
+
 async function verifyCanvasVoice(page) {
   const mic = '#businessRecordButton';
   const panel = '#businessVoicePanel';
@@ -1799,6 +1828,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.deepEqual(toolbar, {right: 4, bottom: 4, text: '', label: '还原布局', icon: true});
   assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), '主会话');
   assert.equal(await page.$eval('[data-node-id="session:cedar"] .bc-title', el => el.textContent), 'cedar');
+  await verifyDepthView(page);
   const canvasRecorder = await verifyCanvasVoice(page);
   await verifyBusinessSessionStatus(page);
   await verifyCanvasSessionDetails(page, chatSnapshot);
@@ -2122,6 +2152,7 @@ async function run() {
     ['/browser-peer.js', ['browser-peer.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
+    ['/business-depth.js', ['business-depth.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],

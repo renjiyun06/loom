@@ -1,4 +1,5 @@
 import { describeHandoff } from "./business-playback.js";
+import { createDepthView } from "./business-depth.js";
 import { SESSION_ACTIVITY_TOP } from "./business-components.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -377,6 +378,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   let previousSignature = "", previousGeometry = "", routeFrame = 0;
   let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const depth = minimap && createDepthView(svg, world, () => ({nodes, bounds: graphBounds, view, width, height}), positionRecorder);
 
   // Extend the actual speech bubble so that the canvas routes links to its new perimeter.
   function sizeNode(node, w, h) {
@@ -406,13 +408,13 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const title = nodeGroups.get(id)?.querySelector(".bc-title")?.getBoundingClientRect();
     const centerX = mic ? mic.x + mic.width / 2 : stage.left;
     const centerY = mic ? mic.y + mic.height / 2 : stage.top;
-    const buttonSize = svg.parentElement.querySelector("#businessReset").offsetWidth;
+    const buttonSize = svg.closest(".business-stage").querySelector("#businessReset").offsetWidth;
     // Keep the title readable and the confirm button centered on the microphone.
     const space = centerX - Math.max(stage.left, title?.right ?? stage.left) - 6;
     const headerSpace = SESSION_HEADER_HEIGHT * view.scale - 4;
     const scale = Math.min(1, headerSpace / (buttonSize + 6), space / (2.5 * buttonSize + 24));
     const half = (buttonSize / 2 + 3) * scale;
-    const inline = mic && title && view.scale >= .5 && scale >= .5 && centerX + half <= stage.right &&
+    const inline = !depth?.active && mic && title && view.scale >= .5 && scale >= .5 && centerX + half <= stage.right &&
       centerY - half >= stage.top && centerY + half <= stage.bottom;
     voicePanel.toggleAttribute("data-docked", !inline);
     if (inline) {
@@ -585,6 +587,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     positionVoicePanel();
     updateMinimapView();
+    depth?.render();
   }
   function updateMinimapView() {
     if (!minimap) return;
@@ -751,6 +754,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       top = Math.min(top, y); bottom = Math.max(bottom, y);
     }
     graphBounds = nodes.size ? {left, right, top, bottom} : null;
+    depth?.render();
     if (minimap) {
       minimap.querySelector(".bc-mini-edges").setAttribute("d", miniEdges.join(" "));
       minimap.querySelector(".bc-mini-nodes").setAttribute("d", miniNodes.join(" "));
@@ -1126,6 +1130,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     save();
   }
   function destroy() {
+    depth?.destroy();
     finishFlight(false);
     for (const slot of detailSlots.values()) slot.dispose?.();
     events.abort();
@@ -1135,5 +1140,5 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, destroy, toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
+  return { update, fit, zoomBy, reset, resize, destroy, leaveDepth: () => depth?.leave(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
 }

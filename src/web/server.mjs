@@ -32,6 +32,7 @@ const assets = new Map([
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
   ['/business-canvas.js', ['business-canvas.js', 'text/javascript; charset=utf-8']],
+  ['/business-depth.js', ['business-depth.js', 'text/javascript; charset=utf-8']],
   ['/browser-card.js', ['browser-card.js', 'text/javascript; charset=utf-8']],
   ['/browser-peer.js', ['browser-peer.js', 'text/javascript; charset=utf-8']],
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],

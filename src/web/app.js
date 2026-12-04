@@ -89,7 +89,6 @@ let latestSequence;
 let olderQueueRefreshBefore = Infinity;
 let files = [];
 let recording;
-let voiceNoticeTimer;
 let toolbarStatus;
 let toolbarRead;
 let nextToolbarRead = 0;
@@ -1781,13 +1780,12 @@ function syncVoiceSurface() {
   recordButton.hidden = expanded;
   recordButton.setAttribute("aria-expanded", String(expanded));
   const onCanvas = panel && !expanded && authenticated && board;
-  const host = expanded ? $("inlineVoiceControls") : onCanvas ? panel : chatVoiceHost;
+  const host = expanded ? $("inlineVoiceControls") : onCanvas ? $("businessVoiceControls") : chatVoiceHost;
   if (recordingStrip.parentElement !== host) {
     if (host === chatVoiceHost) $("audioInput").before(recordingStrip);
     else host.prepend(recordingStrip);
   }
   if (panel) {
-    panel.dataset.phase = recording?.phase ?? "";
     panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
     if (interactiveBusinessPage()) businessPage?.positionVoicePanel();
   }
@@ -1798,14 +1796,12 @@ function syncVoiceSurface() {
   }
 }
 
-function setBusinessVoiceNotice(message, duration = 0) {
-  window.clearTimeout(voiceNoticeTimer);
+function setBusinessVoiceNotice(message) {
   const notice = $("businessVoiceNotice");
   if (!notice) return;
   setText(notice, message);
   notice.hidden = !message;
   syncVoiceSurface();
-  if (duration) voiceNoticeTimer = window.setTimeout(() => setBusinessVoiceNotice(""), duration);
 }
 
 function showVoiceError(message = "") {
@@ -1827,7 +1823,7 @@ function updateComposer() {
   recordingStrip.hidden = !recording;
   recordingStrip.setAttribute("aria-busy", String(voiceLocked));
   setButtonLabel(recordButton, recording ? "查看主会话录音" : canRecord ? "开始主会话录音" : "选择语音文件");
-  cancelRecordingButton.disabled = !recording || (voiceLocked && (phase !== "starting" || inlineVoice.hidden));
+  cancelRecordingButton.disabled = !recording || (voiceLocked && phase !== "starting");
   toggleRecordingButton.disabled = phase !== "recording" && !paused;
   confirmRecordingButton.disabled = !recording || !canSend;
   setButtonLabel(confirmRecordingButton, sending === "voice" ? "发送录音中…" : "发送录音");
@@ -2082,8 +2078,7 @@ async function submitMessage(audio) {
     }
     if (audio) {
       if (recording?.file === audio) clearRecording();
-      if (!inlineVoice.hidden) closeInlineVoice();
-      else if (interactiveBusinessPage()) setBusinessVoiceNotice("录音已发送到主会话", 2500);
+      closeInlineVoice();
     } else {
       resizeComposer();
     }

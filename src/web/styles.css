@@ -1149,8 +1149,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
 @media (pointer: coarse) {
   .voice-controls button { min-width: 40px; min-height: 40px; }
   #recordButton { width: 2.5rem; min-height: 2.75rem; }
-  #composer .recording .composer-icon { width: 2rem; min-height: 42px; }
-  #composer .recording { height: 44px; }
+  #composer .tool-buttons .recording .composer-icon { width: 2rem; min-height: 42px; }
+  #composer .tool-buttons .recording { height: 44px; }
 }
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }
 #composer .tool-buttons .recording-wave span:nth-child(odd) { display: none; }
@@ -1161,22 +1161,19 @@ button[aria-expanded="true"] > .activity-card-chevron {
   background: #9e9e9e;
 }
 
-.workspace-voice {
+.workspace-voice, .business-voice-panel {
   --voice-button-width: 2.125rem;
   --voice-button-height: 2.25rem;
   --voice-strip-width: clamp(9rem, 47vw, 12rem);
-  position: relative;
-  flex: none;
-  display: flex;
-  align-items: center;
 }
-#inlineVoiceControls:has(> .recording:not([hidden])) {
+.workspace-voice { position: relative; flex: none; display: flex; align-items: center; }
+.voice-strip-controls:has(> .recording:not([hidden])) {
   display: flex;
   justify-content: flex-end;
   width: var(--voice-strip-width);
   overflow: clip;
 }
-#inlineVoiceControls .recording {
+.voice-strip-controls .recording {
   flex: 0 0 var(--voice-strip-width);
   min-width: 0;
   height: var(--voice-button-height);
@@ -1184,20 +1181,20 @@ button[aria-expanded="true"] > .activity-card-chevron {
   border: 0;
   gap: 0;
 }
-#inlineVoiceControls .recording .composer-icon, #dismissVoiceNotice {
+.voice-strip-controls .recording .composer-icon, #dismissVoiceNotice {
   flex: none;
   width: var(--voice-button-width);
   height: var(--voice-button-height);
   min-height: 0;
 }
-#inlineVoiceControls .recording-wave {
+.voice-strip-controls .recording-wave {
   flex: 1;
   min-width: 0;
   justify-content: space-evenly;
   gap: 0;
 }
-#inlineVoiceControls .recording-wave span { max-width: 6%; }
-#inlineVoiceNotice {
+.voice-strip-controls .recording-wave span { max-width: 6%; }
+#inlineVoiceNotice, #businessVoiceNotice {
   position: absolute;
   z-index: 1;
   inset-inline-end: 0;
@@ -1219,7 +1216,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .composer-actions .workspace-voice { --voice-strip-width: 8.5rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  #inlineVoice[data-opening] #inlineVoiceControls:has(> .recording:not([hidden])) { animation: voice-expand-left 180ms ease-out; }
+  :is(#inlineVoice[data-opening], .business-voice-panel) .voice-strip-controls:has(> .recording:not([hidden])) { animation: voice-expand-left 180ms ease-out; }
   @keyframes voice-expand-left {
     from { width: var(--voice-button-width); }
     to { width: var(--voice-strip-width); }

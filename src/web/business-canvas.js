@@ -47,7 +47,7 @@ function sideName(value) {
 function portPoint(n, side, fraction) {
   const t = Number.isFinite(fraction) ? clamp(fraction, 0, 1) : 0.5;
   const notch = Math.min(10, n.height/6);
-  // Port fractions belong to the graph layout. Expanding the recorder only moves the perimeter.
+  // Port fractions belong to the graph layout. Expanding a detail only moves the perimeter.
   if (side === "left" || side === "right") {
     const leftInset = n.kind === "component" ? 5 : 0;
     return [n.x + (side === "right" ? n.width : leftInset), n.y + n.data.height * t];
@@ -379,7 +379,6 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
   const touches = new Map();
   let buttonPress = null;
   const voiceControl = onVoiceInput && createVoiceControl(event => onVoiceInput(event.currentTarget));
-  voicePanel?.style.setProperty("--mic-center-inset", MIC_CENTER_INSET + "px");
   let pinch = null;
   let viewMode = camera ? "manual" : fullView ? "fit" : "initial";
   let view = camera || { x: 0, y: 0, scale: 1 };
@@ -409,52 +408,47 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
 
   function positionRecorder() {
     if (!voicePanel || !voiceControl) return;
-    const node = nodes.get("session:main");
     const strip = voicePanel.querySelector(".recording");
     voiceControl.firstElementChild.setAttribute("aria-expanded", String(!voicePanel.hidden && !!strip && !strip.hidden));
-    if (voicePanel.hidden || !width || !height) {
-      return;
-    }
-    const scale = view.scale, margin = 6;
-    // Lay out the inline recorder in the same units as the SVG card.
-    const slot = node && detailSlots.get(node.id);
-    const rowWidth = node ? detailWidth(node, slot) : 0;
-    voicePanel.toggleAttribute("data-session-expanded", Boolean(slot && !slot.body.hidden));
-    voicePanel.style.width = rowWidth + "px";
-    voicePanel.style.setProperty("--voice-scale", scale);
-    const x = node ? width / 2 + (node.x - view.x) * scale : 0;
-    const headerY = node ? height / 2 + (node.y - view.y) * scale : 0;
-    const y = headerY + SESSION_ACTIVITY_TOP * scale;
-    voicePanel.removeAttribute("data-docked");
-    const rowHeight = voicePanel.offsetHeight;
-    const inline = node && scale >= .5 && x >= 1 && x + rowWidth * scale < width &&
-      headerY >= 0 && headerY + (node.data.height + rowHeight) * scale < height;
+    if (voicePanel.hidden || !width || !height) return;
+
+    const stage = svg.getBoundingClientRect();
+    const mic = voiceControl.getBoundingClientRect();
+    const title = nodeGroups.get("session:main")?.querySelector(".bc-title")?.getBoundingClientRect();
+    const centerX = mic.x + mic.width / 2, centerY = mic.y + mic.height / 2;
+    const buttonSize = svg.parentElement.querySelector("#businessReset").offsetWidth;
+    // Keep the title readable and the confirm button centered on the microphone.
+    const space = centerX - Math.max(stage.left, title?.right ?? stage.left) - 6;
+    const headerSpace = SESSION_HEADER_HEIGHT * view.scale - 4;
+    const scale = Math.min(1, headerSpace / (buttonSize + 6), space / (2.5 * buttonSize + 24));
+    const half = (buttonSize / 2 + 3) * scale;
+    const inline = title && view.scale >= .5 && scale >= .5 && centerX + half <= stage.right &&
+      centerY - half >= stage.top && centerY + half <= stage.bottom;
     voicePanel.toggleAttribute("data-docked", !inline);
     if (inline) {
-      voicePanel.style.left = x + "px";
-      voicePanel.style.top = y + "px";
-      return rowHeight;
+      voicePanel.style.right = (stage.right - centerX) + "px";
+      voicePanel.style.top = (centerY - stage.top) + "px";
+      voicePanel.style.setProperty("--voice-scale", scale);
+      voicePanel.style.setProperty("--voice-available", (space / scale + buttonSize / 2) + "px");
     } else {
-      // Zooming out or panning away must leave the active recorder within reach.
-      voicePanel.style.removeProperty("width");
-      voicePanel.style.left = Math.min(margin, width / 2) + "px";
-      const tools = svg.parentElement.querySelector(".business-tools");
-      const bottom = tools ? tools.offsetTop : height;
-      voicePanel.style.top = Math.max(margin, bottom - voicePanel.offsetHeight - margin) + "px";
+      // Keep the active controls reachable when the microphone is small or off screen.
+      voicePanel.style.removeProperty("right");
+      voicePanel.style.removeProperty("top");
+      voicePanel.style.removeProperty("--voice-available");
     }
   }
 
-  function layoutDetail(node, slot, voiceHeight = 0) {
+  function layoutDetail(node, slot) {
     const summaryBottom = outline(node.data)[3] ?? node.data.height;
     const w = detailWidth(node, slot);
-    let h = node.data.height + voiceHeight;
+    let h = node.data.height;
     const activity = slot.kind === "activity";
     const {headerToggle} = slot;
     const left = activity || headerToggle ? 1 : 12;
     const summaryTop = headerToggle && slot.kind !== "joke" ? 1 : activity ? SESSION_ACTIVITY_TOP : summaryBottom / 2;
     const controlsWidth = slot.controlsWidth ?? 44;
     slot.summary.setAttribute("x", headerToggle ? w - controlsWidth - 1 : left);
-    slot.summary.setAttribute("y", summaryTop + voiceHeight);
+    slot.summary.setAttribute("y", summaryTop);
     slot.summary.setAttribute("width", headerToggle ? controlsWidth : w - 2 * left);
     slot.summary.setAttribute("height", summaryBottom - summaryTop - 1);
     if (voiceControl && node.id === "session:main") {
@@ -473,7 +467,7 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
       slot.panel.setAttribute("height", panelHeight);
-      slot.panel.setAttribute("transform", "translate(9 " + (summaryBottom + voiceHeight) + ") scale(" + unit + ")");
+      slot.panel.setAttribute("transform", "translate(9 " + summaryBottom + ") scale(" + unit + ")");
       h += panelHeight * unit + 5;
     }
     sizeNode(node, w, h);
@@ -532,26 +526,20 @@ export function createBusinessCanvas({ svg, onZoomChange, onVoiceInput, voicePan
       moved = true;
     }
     if (moved && !routeFrame) routeFrame = requestAnimationFrame(drawEdges);
-    return moved;
   }
 
   function positionVoicePanel() {
-    const voiceHeight = positionRecorder();
     let expanded = false;
     for (const [id, slot] of detailSlots) {
       const node = nodes.get(id);
       if (!node) continue;
-      layoutDetail(node, slot, id === "session:main" ? voiceHeight : 0);
+      layoutDetail(node, slot);
       expanded ||= !slot.body.hidden;
     }
-    // The first pass also restores displaced nodes when the last detail closes.
-    const moved = (expanded || detailSpaceReserved) && placeDetailNodes(expanded);
+    // Restore displaced nodes when the last detail closes before positioning the recorder.
+    if (expanded || detailSpaceReserved) placeDetailNodes(expanded);
     detailSpaceReserved = expanded;
-    if (moved && voicePanel && !voicePanel.hidden) {
-      const main = nodes.get("session:main"), slot = detailSlots.get("session:main");
-      const repositioned = positionRecorder();
-      if (main && slot) layoutDetail(main, slot, repositioned);
-    }
+    positionRecorder();
   }
 
   function toggleDetails(id, open) {

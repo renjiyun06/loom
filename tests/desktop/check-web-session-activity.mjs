@@ -1019,8 +1019,8 @@ async function assertMainRows(page, {recording = false, expanded = false} = {}) 
   assert.ok(shape.width / scale > 188 && shape.height / scale > 76, 'The main bubble has room for distinct rows: ' + diagnostic);
   assert.ok(title.right < mic.left && Math.abs(centerY(title) - centerY(mic)) < 8 * scale,
     'Title and microphone share the header row: ' + diagnostic);
-  assert.ok(info.top >= Math.max(title.bottom, mic.bottom) - 1 && info.bottom <= (recorder || summary).top + 1,
-    'The session settings fit between the header and the recorder or activity row: ' + diagnostic);
+  assert.ok(info.top >= Math.max(title.bottom, mic.bottom) - 1 && info.bottom <= summary.top + 1,
+    'The session settings fit between the header and the activity row: ' + diagnostic);
   assert.ok(Math.max(title.bottom, mic.bottom) <= summary.top + 1,
     'The activity summary is below the header: ' + diagnostic);
   assert.ok(Math.abs(summary.left - shape.left) <= 2 * scale && Math.abs(summary.right - shape.right) <= 2 * scale,
@@ -1028,9 +1028,9 @@ async function assertMainRows(page, {recording = false, expanded = false} = {}) 
   assert.ok(divider[0] === 'solid' && divider[1] >= 1 && !['transparent','rgba(0, 0, 0, 0)'].includes(divider[2]),
     'The summary starts with a visible horizontal rule: ' + diagnostic);
   if (recording) {
-    assert.ok(Math.max(title.bottom, mic.bottom) <= recorder.top + 1 && recorder.bottom <= summary.top + 1,
-      'The recording controls sit between the header and activity: ' + diagnostic);
-    assert.ok(Math.abs(centerX(mic) - centerX(send)) <= 1,
+    assert.ok(title.right <= recorder.left + 1 && recorder.bottom <= info.top + 1,
+      'The recorder fits beside the title, above the session settings: ' + diagnostic);
+    assert.ok(Math.abs(centerX(mic) - centerX(send)) <= 1 && Math.abs(centerY(mic) - centerY(send)) <= 1,
       'Microphone and send centers differ by more than one screen pixel: ' + diagnostic);
   }
   if (expanded) assert.ok(details.top >= summary.bottom - 1, 'Activity details follow the summary: ' + diagnostic);
@@ -1051,46 +1051,29 @@ async function visibleRecorderArtwork(page) {
 }
 
 async function assertCanvasVoiceIconSizes(page) {
-  const sizes = await page.evaluate(() => {
-    // Compare the artwork including its stroke, across both SVG and HTML recorder surfaces.
-    const ink = shapes => {
-      const boxes = Array.from(shapes).filter(shape => getComputedStyle(shape).display !== 'none').map(shape => {
-        const box = shape.getBoundingClientRect();
-        const stroke = parseFloat(getComputedStyle(shape).strokeWidth) * shape.getScreenCTM().a;
-        const halfStroke = stroke / 2;
-        return {left: box.left - halfStroke, right: box.right + halfStroke,
-          top: box.top - halfStroke, bottom: box.bottom + halfStroke, stroke};
-      });
-      const extent = (end, start) => Math.max(...boxes.map(b => b[end])) - Math.min(...boxes.map(b => b[start]));
-      return {span: Math.max(extent('right', 'left'), extent('bottom', 'top')), strokes: boxes.map(b => b.stroke)};
-    };
-    const session = document.querySelector('#businessCanvas [data-node-id="session:main"] .bc-glyph');
+  const sizes = await page.evaluate(async () => {
     const panel = document.querySelector('#businessVoicePanel');
-    const mic = document.querySelector('#businessRecordButton svg');
-    const confirm = panel.querySelector('#confirmRecording svg');
-    const toggle = panel.querySelector('#toggleRecording svg:not([hidden])');
-    const scale = document.querySelector('#businessCanvas .bc-world').getScreenCTM().a;
-    const micBox = mic.getBoundingClientRect(), confirmBox = confirm.getBoundingClientRect();
-    const icons = [mic, panel.querySelector('#cancelRecording svg'), toggle, confirm].map(svg => {
-      const box = svg.getBoundingClientRect(), button = svg.closest('button').getBoundingClientRect();
-      const plain = [svg, svg.closest('button')].every(el => {
-        const style = getComputedStyle(el);
-        return parseFloat(style.borderTopWidth) === 0 && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
-          style.boxShadow === 'none' && style.outlineStyle === 'none';
-      });
-      return {...ink(svg.children), plain,
-        fits: box.left >= button.left - 1 && box.right <= button.right + 1 && box.top >= button.top - 1 && box.bottom <= button.bottom + 1};
-    });
-    return {session: ink([session]), scale, icons,
-      inline: !panel.hasAttribute('data-docked'), centerDelta: micBox.left + micBox.width / 2 - confirmBox.left - confirmBox.width / 2};
+    const controls = document.querySelector('#businessVoiceControls');
+    await Promise.all(controls.getAnimations().map(animation => animation.finished));
+    const mic = document.querySelector('#businessRecordButton').getBoundingClientRect();
+    const toolbar = document.querySelector('#businessTools #recordButton');
+    const reference = getComputedStyle(toolbar.querySelector('svg'));
+    const buttons = [...controls.querySelectorAll('button')];
+    return {inline: !panel.hasAttribute('data-docked'), mic: mic.toJSON(),
+      send: buttons.at(-1).getBoundingClientRect().toJSON(),
+      matches: buttons.every(button => {
+        const style = getComputedStyle(button.querySelector('svg:not([hidden])'));
+        return style.width === reference.width && style.height === reference.height &&
+          style.strokeWidth === reference.strokeWidth && button.offsetWidth === toolbar.offsetWidth &&
+          button.offsetHeight === toolbar.offsetHeight;
+      })};
   });
-  for (const icon of sizes.icons) {
-    const diagnostic = JSON.stringify(sizes);
-    assert.ok(icon.plain && icon.fits && icon.strokes.length, diagnostic);
-    assert.ok(Math.abs(icon.span - sizes.session.span) < .15 * sizes.scale, diagnostic);
-    assert.ok(icon.strokes.every(stroke => Math.abs(stroke - sizes.session.strokes[0]) < .02 * sizes.scale), diagnostic);
+  assert.ok(sizes.matches, 'The card and toolbar share icon sizing, stroke and button dimensions: ' + JSON.stringify(sizes));
+  if (sizes.inline) {
+    const {mic, send} = sizes;
+    assert.ok(Math.abs(mic.x + mic.width / 2 - send.x - send.width / 2) <= 1 &&
+      Math.abs(mic.y + mic.height / 2 - send.y - send.height / 2) <= 1, JSON.stringify(sizes));
   }
-  if (sizes.inline) assert.ok(Math.abs(sizes.centerDelta) <= 1, JSON.stringify(sizes));
 }
 
 async function verifyCanvasVoice(page) {
@@ -1162,11 +1145,7 @@ async function verifyCanvasVoice(page) {
   await assertMainRows(page, {recording: true});
   await assertSharedIcons(page);
   const open = await bounds();
-  const row = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
-  assert.ok(Math.abs(closed.x - open.x) < 1 && Math.abs(closed.y - open.y) < 1 &&
-    open.height >= closed.height + row.height - 1, 'The speech bubble expands below its original header');
-  assert.ok(Math.abs(open.x - row.x) < 1 && Math.abs(open.right - row.right) < 1 && row.bottom < open.bottom,
-    'The recording controls share the bubble outline and leave its tail visible');
+  assert.deepEqual(open, closed, 'Recording in the header keeps the card and activity rows in place');
   const outgoing = await page.$eval('[data-edge-id="main-conversation"] .bc-edge-line', path =>
     path.getPointAtLength(0).matrixTransform(path.getScreenCTM()).y);
   const scale = await page.$eval(outline, shape => shape.getScreenCTM().a);
@@ -1255,8 +1234,8 @@ async function verifyCanvasVoice(page) {
   await page.click(confirm);
   await posted;
   await page.waitForSelector(panel + ' #recordingStrip', {hidden: true});
-  await page.waitForFunction(() => document.querySelector('#businessVoiceNotice').checkVisibility() &&
-    document.querySelector('#businessVoiceNotice').textContent.includes('录音已发送到主会话'));
+  assert.ok(await page.$eval(panel, node => node.hidden));
+  assert.ok(await page.$eval(mic, button => button.checkVisibility()));
   const sent = await page.evaluate(() => {
     const {uploads, recorder} = canvasVoiceProbe;
     return {attempts: uploads.length, sameAudio: uploads[0].file === uploads[1].file,
@@ -1385,15 +1364,28 @@ async function verifyWorkspaceVoice(page, origin) {
     await assertNoMouseFeedback(page, '#businessTools #' + id);
   }
   const canvasMic = await micRect();
+  const recorderStyle = () => page.$eval('#recordingStrip', strip => {
+    const style = node => getComputedStyle(node);
+    const frame = style(strip.closest('.canvas-toolbar'));
+    const wave = style(strip.querySelector('.recording-wave span'));
+    const buttons = [...strip.querySelectorAll('button')].map(button => {
+      const icon = style(button.querySelector('svg:not([hidden])'));
+      return [button.offsetWidth, button.offsetHeight, icon.width, icon.height, icon.stroke, icon.strokeWidth];
+    });
+    return [frame.backgroundColor, frame.border, frame.borderRadius, wave.backgroundColor, buttons,
+      [...strip.children].map(child => child.id || child.className)];
+  });
   await openVoice();
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(canvasMic, '#businessTools');
+  const toolbarStyle = await recorderStyle();
   for (const id of ['cancelRecording', 'toggleRecording', 'confirmRecording']) {
     await assertNoMouseFeedback(page, inline + ' #' + id);
   }
   await page.click(inline + ' #cancelRecording');
   await page.click('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible:true});
+  assert.deepEqual(await recorderStyle(), toolbarStyle, 'The card recorder uses the same frame, buttons and waves as the toolbar');
   const captures = await page.evaluate(() => workspaceVoiceProbe.captures);
   await openVoice();
   await page.waitForSelector(active, {visible:true});
@@ -1508,11 +1500,11 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   await page.click('#businessRecordButton');
   await page.waitForSelector('#businessVoicePanel #toggleRecording:enabled', {visible: true});
   await assertMainRows(page, {recording: true, expanded: true});
-  await assertWaveformBars(page, '#businessVoicePanel', 20);
+  await assertWaveformBars(page, '#businessVoicePanel', 24);
   await close(main);
-  await assertWaveformBars(page, '#businessVoicePanel', 10);
+  await assertWaveformBars(page, '#businessVoicePanel', 24);
   await open(main);
-  await assertWaveformBars(page, '#businessVoicePanel', 20);
+  await assertWaveformBars(page, '#businessVoicePanel', 24);
   assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   await page.click('#businessVoicePanel #cancelRecording');
   await page.waitForSelector('#businessVoicePanel', {hidden: true});

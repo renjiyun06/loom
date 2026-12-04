@@ -285,7 +285,7 @@ SOFTWARE.</metadata>
                   </button>
                   <div id="inlineVoice" role="group" aria-label="主会话语音输入" tabindex="-1" hidden>
                     <span class="sr-only" id="inlineVoiceState" role="status"></span>
-                    <div id="inlineVoiceControls"></div>
+                    <div class="voice-strip-controls" id="inlineVoiceControls"></div>
                     <button class="quiet composer-icon" id="dismissVoiceNotice" type="button" aria-label="关闭语音提示" hidden>
                       <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg>
                     </button>
@@ -357,11 +357,12 @@ SOFTWARE.</metadata>
         <div class="business-stage desktop-business-stage">
           <p class="business-notice" id="businessNotice" role="status" hidden></p>
           <svg class="business-canvas" id="businessCanvas" role="group" tabindex="0" aria-label="业务组件关系画布"></svg>
-          <div class="business-voice-panel" id="businessVoicePanel" role="group" aria-label="主会话录音" hidden>
+          <div class="canvas-toolbar business-voice-panel" id="businessVoicePanel" role="group" aria-label="主会话录音" hidden>
+            <div class="voice-strip-controls" id="businessVoiceControls"></div>
             <span class="business-voice-caption" aria-hidden="true">主会话录音</span>
             <p id="businessVoiceNotice" role="status" hidden></p>
           </div>
-          <div class="business-tools" id="businessTools" role="group" aria-label="画布工具">
+          <div class="canvas-toolbar business-tools" id="businessTools" role="group" aria-label="画布工具">
             <button type="button" id="businessZoomOut" aria-label="缩小画布"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-minus"></use></svg></button>
             <span id="businessZoomValue" aria-label="缩放比例">100%</span>
             <button type="button" id="businessZoomIn" aria-label="放大画布"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-plus"></use></svg></button>
@@ -370,7 +371,7 @@ SOFTWARE.</metadata>
           </div>
         </div>
       </main>
-      <div class="business-tools workspace-voice-dock" id="workspaceVoiceDock" hidden></div>
+      <div class="canvas-toolbar business-tools workspace-voice-dock" id="workspaceVoiceDock" hidden></div>
     </div>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
       <form id="settingsForm" method="post">

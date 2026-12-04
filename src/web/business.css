@@ -6,8 +6,6 @@
   color: var(--ink);
 }
 .business-stage {
-  /* 24-unit voice icons use the same 0.9 scale as the session glyph. */
-  --bc-voice-icon-size: 21.6px;
   --bc-glyph-color: #737373;
   --bc-glyph-stroke: 1.3px;
   position: relative;
@@ -54,7 +52,7 @@
 .bc-shape { fill: var(--node-surface); }
 .bc-shape, .bc-seam { stroke: var(--node-line); stroke-width: 1; stroke-linejoin: round; }
 .bc-node[data-kind="component"] .bc-seam { fill: var(--node-surface); }
-.bc-glyph, .bc-voice-button svg, .business-voice-panel .composer-icon > svg:not(.loom-loading-spinner) {
+.bc-glyph {
   fill: none; stroke: var(--bc-glyph-color); stroke-width: var(--bc-glyph-stroke); stroke-linecap: round; stroke-linejoin: round;
 }
 .bc-title, .bc-subtitle { font-family: inherit; text-anchor: start; pointer-events: none; }
@@ -94,27 +92,29 @@
   bottom: max(4px, env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
+}
+.canvas-toolbar {
   padding: .1rem;
   border: 1px solid var(--line);
   border-radius: .5rem;
   background: var(--surface);
 }
-.business-tools button {
+.canvas-toolbar button {
   display: inline-flex; align-items: center; justify-content: center; color: var(--ink); text-decoration: none;
 }
-.business-tools button, .business-tools #recordButton {
+.canvas-toolbar button, .canvas-toolbar #recordButton {
   width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0; border: 0;
   border-radius: .25rem; background: transparent; color: var(--ink);
 }
-.business-tools svg, .business-tools #recordButton svg { width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.canvas-toolbar svg, .canvas-toolbar #recordButton svg, .bc-voice-button svg { width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #businessZoomValue { min-width: 2.6rem; text-align: center; font-variant-numeric: tabular-nums; font-size: .75rem; }
 .business-tools #businessFit { border-inline-start: 1px solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
-.business-tools .workspace-voice { --voice-button-width: 1.75rem; --voice-button-height: 1.75rem; }
+.canvas-toolbar, .canvas-toolbar .workspace-voice { --voice-button-width: 1.75rem; --voice-button-height: 1.75rem; }
 #businessTools .workspace-voice { box-shadow: inset 1px 0 var(--line); }
 .workspace-voice-dock { z-index: 5; }
 @media (pointer: coarse) {
-  .business-tools .workspace-voice { --voice-button-width: 2.75rem; --voice-button-height: 2.75rem; }
-  .business-tools button, .business-tools #recordButton { width: 2.75rem; height: 2.75rem; }
+  .canvas-toolbar, .canvas-toolbar .workspace-voice { --voice-button-width: 2.75rem; --voice-button-height: 2.75rem; }
+  .canvas-toolbar button, .canvas-toolbar #recordButton { width: 2.75rem; height: 2.75rem; }
 }
 .business-notice {
   position: absolute; z-index: 1; top: .8rem; left: 1rem; max-width: calc(100% - 2rem); margin: 0;
@@ -123,84 +123,37 @@
 .business-voice-panel {
   position: absolute;
   z-index: 2;
-  --voice-action-size: var(--bc-voice-icon-size);
-  --voice-hit: max(var(--voice-min-hit, 32px), var(--voice-action-size));
-  --voice-row-height: max(var(--voice-min-height, 36px), var(--voice-action-size));
-  padding: 1px 5px 3px;
-}
-.business-voice-panel:not([data-docked]) {
-  padding-inline-end: calc(var(--mic-center-inset) - var(--voice-hit) / 2);
-  transform-origin: top left;
-  transform: scale(var(--voice-scale, 1));
-}
-.business-voice-panel::before {
-  content: "";
-  position: absolute;
-  inset: 0 8px auto;
-  border-top: 1px solid var(--line);
+  width: max-content;
+  --voice-strip-width: min(12rem, var(--voice-available, 12rem));
+  transform-origin: right center;
+  transform: translateY(-50%) scale(var(--voice-scale, 1)) translateX(calc(var(--voice-button-width) / 2 + .1rem + 1px));
 }
 .business-voice-panel[data-docked] {
-  --voice-action-size: calc(var(--bc-voice-icon-size) * var(--voice-scale, 1));
-  width: min(calc(100% - 12px), max(210px, calc(3 * var(--voice-hit) + 72px)));
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  outline: 1px solid var(--line);
-  border-radius: 7px;
+  right: auto;
+  left: 6px;
+  top: auto;
+  bottom: calc(var(--voice-button-height) + 1rem);
+  transform: none;
 }
-.business-voice-panel[data-docked]::before { content: none; }
+.business-voice-panel:not(:has(.recording:not([hidden]))) {
+  width: calc(var(--voice-button-width) + .2rem + 2px);
+  height: calc(var(--voice-button-height) + .2rem + 2px);
+  visibility: hidden;
+}
+#businessVoiceNotice { visibility: visible; }
+.business-voice-panel[data-docked] #businessVoiceNotice { inset-inline: 0 auto; }
+.business-voice-panel:not([data-docked]) #businessVoiceNotice { top: calc(100% + .3rem); bottom: auto; }
 .business-voice-caption { display: none; }
-.business-voice-panel[data-docked] .business-voice-caption {
-  display: block; order: -1; margin: 4px 5px 0; font-size: .75rem; color: var(--muted);
-}
-.business-voice-panel .recording {
-  display: grid;
-  grid-template-columns: var(--voice-hit) repeat(2, minmax(0, 1fr)) repeat(2, var(--voice-hit));
-  align-items: center;
-  gap: 0;
-  height: var(--voice-row-height);
-  border: 0;
-  padding: 0;
-}
-.business-voice-panel .recording-wave { justify-content: space-around; gap: 0; }
-.business-voice-panel .recording-wave span { width: 1px; max-width: 6%; background: var(--ink); }
-/* Omit one sample pair in six. The compact row shows just the later sample in each remaining pair. */
-.business-voice-panel .recording-wave span:is(:nth-child(12n + 1), :nth-child(12n + 2)),
-.business-voice-panel:not([data-session-expanded]) .recording-wave span:nth-child(odd) { display: none; }
-.business-voice-panel[data-phase="paused"] .recording-wave span,
-.business-voice-panel[data-phase="draft"] .recording-wave span { background: var(--muted); }
-/* Longest side of the original Chat artwork, in its 24-unit viewBox. */
-.business-voice-panel #cancelRecording { --mark-span: 12; }
-.business-voice-panel #toggleRecording { --mark-span: 18; grid-column: 4; grid-row: 1; }
-.business-voice-panel #confirmRecording { --mark-span: 16; grid-column: 5; grid-row: 1; }
-.business-voice-panel .recording .composer-icon {
-  width: 100%;
-  min-height: var(--voice-row-height);
-  border: 0;
-  color: var(--muted);
-}
-.business-voice-panel .composer-icon > svg { width: var(--voice-action-size); height: var(--voice-action-size); }
-.business-voice-panel .composer-icon > svg:not(.loom-loading-spinner) > * {
-  /* Match the microphone's 20-unit span and keep its stroke weight after scaling. */
-  transform-origin: center;
-  transform: scale(calc(20 / var(--mark-span)));
-  stroke-width: calc(var(--bc-glyph-stroke) * var(--mark-span) / 20);
-}
-.business-voice-panel p { margin: 6px 4px; font-size: .8125rem; color: var(--muted); overflow-wrap: anywhere; }
-@media (pointer: coarse) {
-  .business-voice-panel { --voice-min-hit: 44px; --voice-min-height: 44px; }
-}
+.business-voice-panel[data-docked] .business-voice-caption { display: block; margin-inline: .3rem; font-size: .75rem; color: var(--muted); }
 @media (forced-colors: active) {
-  .business-voice-panel .recording-wave span { background: CanvasText; }
+  .voice-strip-controls .recording-wave span { background: CanvasText; }
   .business-stage { --bc-glyph-color: CanvasText; }
 }
 .bc-voice-button {
   width: 100%; height: 100%; display: grid; place-items: center;
   padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink); touch-action: manipulation;
 }
-.bc-voice-button svg {
-  width: var(--bc-voice-icon-size); height: var(--bc-voice-icon-size);
-}
+.bc-voice-button[aria-expanded="true"] { visibility: hidden; }
 .bc-voice-button:focus-visible, .business-voice-panel .composer-icon:focus-visible {
   position: relative; outline: none;
 }

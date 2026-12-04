@@ -176,6 +176,7 @@
   padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink); touch-action: manipulation;
 }
 .bc-voice-button[aria-expanded="true"] { visibility: hidden; }
+.bc-voice-button:disabled { opacity: .45; }
 .bc-voice-button:focus-visible, .business-voice-panel .composer-icon:focus-visible {
   position: relative; outline: none;
 }

@@ -1051,7 +1051,7 @@ async function verifyCanvasVoice(page) {
   const bounds = () => page.$eval(outline, shape => shape.getBoundingClientRect().toJSON());
   const inputPaths = () => canvasInputRoutes(page);
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="session:"] .bc-voice-button', buttons =>
-    buttons.map(button => button.closest('[data-node-id]').dataset.nodeId)), ['session:main']);
+    buttons.map(button => button.closest('[data-node-id]').dataset.nodeId).sort()), ['session:cedar', 'session:main']);
 
   // Exercise Chromium's real recorder on its synthetic microphone; reject one upload locally.
   await page.evaluate(() => {
@@ -1063,7 +1063,7 @@ async function verifyCanvasVoice(page) {
     };
     const fetch = window.fetch.bind(window);
     window.fetch = (resource, options) => {
-      if (new URL(resource, location.href).pathname === '/api/messages' && options?.body instanceof FormData) {
+      if (new URL(resource, location.href).pathname === '/api/chat/cedar/messages' && options?.body instanceof FormData) {
         const form = options.body, file = form.get('audio');
         probe.uploads.push({file, text: form.get('text'), files: form.getAll('files').map(item => item.name)});
         if (probe.uploads.length === 1) {
@@ -1176,8 +1176,11 @@ async function verifyCanvasVoice(page) {
       return stream;
     };
   });
-  await page.click(mic);
+  const cedarMic = '#businessCanvas .bc-voice-button[data-session="cedar"]';
+  await page.click(cedarMic);
   await page.waitForFunction(() => Boolean(canvasVoiceProbe.allow));
+  assert.ok(await page.$eval('#businessTools #recordButton', button => button.disabled));
+  assert.ok(await page.$eval(mic, button => button.disabled));
   await page.click('#navActivity');
   await page.evaluate(() => canvasVoiceProbe.allow());
   await page.waitForFunction(() => canvasVoiceProbe.recorder.state === 'recording');
@@ -1188,6 +1191,8 @@ async function verifyCanvasVoice(page) {
       canvasVoiceProbe.recorder.state === 'recording' && canvasVoiceProbe.recorder.stream.active));
   }
   await page.waitForSelector(confirm + ':enabled', {visible: true});
+  assert.equal(await page.$eval(panel, el => el.getAttribute('aria-label')), 'cedar录音');
+  assert.equal(await page.$eval(cedarMic, el => el.getAttribute('aria-expanded')), 'true');
   await page.waitForFunction(() => [...document.querySelectorAll('#businessVoicePanel .recording-wave span')]
     .some(bar => parseFloat(bar.style.height) > 3));
   await page.click(confirm);
@@ -1195,7 +1200,7 @@ async function verifyCanvasVoice(page) {
     !document.querySelector('#confirmRecording').disabled &&
     document.querySelector('#businessVoiceNotice').checkVisibility() &&
     document.querySelector('#businessVoiceNotice').textContent.includes('测试用录音发送失败'));
-  const posted = page.waitForRequest(request => new URL(request.url()).pathname === '/api/messages' &&
+  const posted = page.waitForRequest(request => new URL(request.url()).pathname === '/api/chat/cedar/messages' &&
     request.method() === 'POST' && request.headers()['content-type']?.startsWith('multipart/form-data'));
   await page.click(confirm);
   await posted;
@@ -1473,6 +1478,7 @@ async function verifyCanvasSessionDetails(page, expectedActivity, historyReads) 
   await open(main);
   await assertWaveformBars(page, '#businessVoicePanel', 24);
   assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
+  await page.$eval('#businessVoiceControls', controls => Promise.all(controls.getAnimations().map(a => a.finished)));
   await page.click('#businessVoicePanel #cancelRecording');
   await page.waitForSelector('#businessVoicePanel', {hidden: true});
   await assertMainRows(page, {expanded: true});
@@ -2561,6 +2567,17 @@ async function run() {
     assert.ok(sentMessage.includes('给 Cedar 的消息'));
     await shell.type('#messageInput', 'Cedar 草稿');
     await shell.click('#navBusiness');
+    const toolbarMic = '#businessTools #recordButton';
+    await shell.waitForSelector(toolbarMic, {visible: true});
+    assert.equal(await shell.$eval(toolbarMic, el => el.getAttribute('aria-label')), '开始主会话录音');
+    await shell.click(toolbarMic);
+    await shell.waitForFunction(() => [...document.querySelectorAll('#inlineVoice .recording-wave span')]
+      .some(bar => parseFloat(bar.style.height) > 3));
+    const mainAudio = shell.waitForRequest(req => new URL(req.url()).pathname === '/api/messages' &&
+      req.method() === 'POST' && req.headers()['content-type']?.startsWith('multipart/form-data'));
+    await shell.click('#inlineVoice #confirmRecording');
+    await mainAudio;
+    await shell.waitForSelector('#inlineVoice', {hidden: true});
     const canvasChat = '#businessCanvas [data-node-id="channel"] .bc-conversation-toggle';
     await shell.waitForSelector(canvasChat, {visible:true});
     await shell.click(canvasChat);

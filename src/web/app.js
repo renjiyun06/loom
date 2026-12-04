@@ -68,7 +68,7 @@ const voiceLabels = new Map(Object.entries({
 const activeVoiceStates = new Set(["preparing", "uploading", "processing", "transcribing", "correcting"]);
 const chatPicker = $("chatSession");
 const chatOptions = $("chatOptions");
-let registeredChats = [];
+let registeredChats = ["main"];
 const chatDrafts = new Map();
 let chatId = "main";
 let historyChatId = "main";
@@ -79,7 +79,7 @@ function chatPath(path, id = chatId) {
   return id === "main" ? path : `chat/${encodeURIComponent(id)}/${path}`;
 }
 
-function chatLabel() { return chatId === "main" ? "主会话" : chatId; }
+function chatLabel(id = chatId) { return id === "main" ? "主会话" : id; }
 
 async function refreshChatEntries() {
   if (!chatPicker || chatEntriesRequest || Date.now() < nextChatEntriesRead) return;
@@ -89,6 +89,7 @@ async function refreshChatEntries() {
     const data = await api("chat-entries", {signal: request.signal});
     if (chatEntriesRequest !== request || !Array.isArray(data?.sessions) || !data.sessions.includes("main")) return;
     registeredChats = data.sessions;
+    businessPage?.refreshChatEntries();
     chatOptions.replaceChildren(...registeredChats.map(id => {
       const option = element("button", "", id === "main" ? "主会话" : id);
       option.type = "button";
@@ -280,8 +281,11 @@ function syncBusinessPage(visible) {
     }, onConversationToggle(host) {
       conversationHost = host;
       syncWorkspacePage();
-    }, onVoiceInput: () => {
-      if (!recording) { closeInlineVoice(); return startRecording("business"); }
+    }, isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
+      if (recording && recording.chatId !== id) return;
+      $("businessVoicePanel").dataset.session = id;
+      closeInlineVoice();
+      if (!recording) return startRecording("business", id);
       (toggleRecordingButton.disabled ? confirmRecordingButton : toggleRecordingButton).focus({preventScroll: true});
     }});
     syncCanvasSurface();
@@ -991,6 +995,7 @@ function resetChatView(switching = false) {
   fileInput.value = "";
   $("audioInput").value = "";
   delete $("audioInput").dataset.source;
+  delete $("audioInput").dataset.session;
   showError("composerError");
   renderToolbar();
   renderDraftFiles();
@@ -1003,7 +1008,7 @@ function leaveChat(message = "") {
   nextChatEntriesRead = 0;
   chatDrafts.clear();
   chatId = "main";
-  if (chatPicker) { showChatOptions(false); $("chatPicker").hidden = true; registeredChats = []; }
+  if (chatPicker) { showChatOptions(false); $("chatPicker").hidden = true; registeredChats = ["main"]; }
   resetChatView();
   chatActivity?.setSession?.(chatId);
   updateChatLabels();
@@ -1889,7 +1894,9 @@ function setSendingIcon(button, pending) {
 }
 
 function currentRecordButton() {
-  return interactiveBusinessPage() ? $("businessRecordButton") : recordButton;
+  if (!interactiveBusinessPage()) return recordButton;
+  const id = $("businessVoicePanel").dataset.session ?? "main";
+  return $("businessCanvas").querySelector(`.bc-voice-button[data-session="${CSS.escape(id)}"]`) ?? recordButton;
 }
 
 function closeInlineVoice() {
@@ -1903,6 +1910,7 @@ function closeInlineVoice() {
 }
 
 function openInlineVoice() {
+  if (recordButton.disabled) return;
   if (inlineVoice.hidden) {
     inlineVoice.hidden = false;
     inlineVoice.setAttribute("data-opening", "");
@@ -1917,8 +1925,11 @@ function openInlineVoice() {
 
 function syncVoiceSurface() {
   const panel = $("businessVoicePanel");
-  const expanded = !inlineVoice.hidden;
   const board = interactiveBusinessPage();
+  const toolbarChat = workspacePage === "chat" ? chatId : "main";
+  const otherDraft = Boolean(recording && recording.chatId !== toolbarChat);
+  if (otherDraft) inlineVoice.hidden = true;
+  const expanded = !inlineVoice.hidden;
   const dock = $("workspaceVoiceDock");
   const buttonHost = workspacePage === "chat" ? sendButton.parentElement : board ? $("businessTools") : dock;
   if (workspaceVoice.parentElement !== buttonHost) {
@@ -1926,19 +1937,25 @@ function syncVoiceSurface() {
     buttonHost.append(workspaceVoice);
   }
   dock.hidden = !authenticated || buttonHost !== dock;
-  const source = recording?.source ?? workspacePage;
-  const voiceLabel = source === "chat" ? chatLabel() : "主会话";
+  const voiceLabel = chatLabel(toolbarChat);
   inlineVoice.setAttribute("aria-label", voiceLabel + "语音输入");
-  setButtonLabel(recordButton, recording ? "查看" + voiceLabel + "录音" : canRecord ? "开始" + voiceLabel + "录音" : "选择语音文件");
+  recordButton.disabled = otherDraft;
+  setButtonLabel(recordButton, recording && !otherDraft ? "查看" + voiceLabel + "录音" : canRecord ? "开始" + voiceLabel + "录音" : "选择语音文件");
   recordButton.hidden = expanded;
   recordButton.setAttribute("aria-expanded", String(expanded));
   const onCanvas = panel && !expanded && authenticated && board;
+  recordingStrip.hidden = !recording || (otherDraft && !onCanvas);
   const host = expanded ? $("inlineVoiceControls") : onCanvas ? $("businessVoiceControls") : chatVoiceHost;
   if (recordingStrip.parentElement !== host) {
     if (host === chatVoiceHost) $("audioInput").before(recordingStrip);
     else host.prepend(recordingStrip);
   }
   if (panel) {
+    if (recording) panel.dataset.session = recording.chatId;
+    panel.toggleAttribute("data-recording", Boolean(recording));
+    const label = chatLabel(panel.dataset.session ?? "main") + "录音";
+    setButtonLabel(panel, label);
+    setText(panel.querySelector(".business-voice-caption"), label);
     panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
     if (interactiveBusinessPage()) businessPage?.positionVoicePanel();
   }
@@ -1974,7 +1991,6 @@ function updateComposer() {
   sendButton.disabled = !canSend || !(messageInput.value.trim() || files.length);
   setButtonLabel(sendButton, textLocked ? "发送中…" : "发送");
   setSendingIcon(sendButton, textLocked);
-  recordingStrip.hidden = !recording;
   recordingStrip.setAttribute("aria-busy", String(voiceLocked));
   cancelRecordingButton.disabled = !recording || (voiceLocked && phase !== "starting");
   toggleRecordingButton.disabled = phase !== "recording" && !paused;
@@ -2101,18 +2117,19 @@ function finishRecording(draft, chunks, type) {
   }
 }
 
-async function startRecording(source) {
+async function startRecording(source, targetChat = source === "chat" ? chatId : "main") {
   if (!authenticated || recording) return;
   if (!canRecord) {
     showVoiceError(window.isSecureContext
       ? "这个浏览器不支持直接录音，可以选择已有的语音文件。"
       : "浏览器录音需要安全的 HTTPS 连接，也可以选择已有的语音文件。");
     $("audioInput").dataset.source = source;
+    $("audioInput").dataset.session = targetChat;
     $("audioInput").click();
     return;
   }
   const restoreFocus = document.activeElement === currentRecordButton();
-  const draft = { phase: "starting", restoreFocus, source };
+  const draft = { phase: "starting", restoreFocus, source, chatId: targetChat };
   recording = draft;
   drawWaveform([]);
   showVoiceError();
@@ -2185,7 +2202,7 @@ function toggleRecording() {
 function confirmRecording() {
   if (confirmRecordingButton.disabled) return;
   const draft = recording;
-  draft.withAttachments = draft.source === "chat" && workspacePage === "chat";
+  draft.withAttachments = draft.source === "chat" && workspacePage === "chat" && draft.chatId === chatId;
   draft.restoreFocus = document.activeElement === confirmRecordingButton;
   if (draft.file) {
     submitMessage(draft.file);
@@ -2222,7 +2239,8 @@ async function submitMessage(audio) {
   updateComposer();
   reportError();
   try {
-    await api(chatPath("messages", audio && recording?.source !== "chat" ? "main" : chatId), { method: "POST", body: form, failure: "消息发送失败，请重试。" });
+    const destination = audio ? recording.chatId : chatId;
+    await api(chatPath("messages", destination), { method: "POST", body: form, failure: "消息发送失败，请重试。" });
     if (generation !== session) return;
     if (!audio) messageInput.value = "";
     if (includeFiles) {
@@ -2236,8 +2254,10 @@ async function submitMessage(audio) {
       resizeComposer();
     }
     if (workspacePage === "chat") scrollToLatest();
-    busy = true;
-    callQueue?.refresh();
+    if (destination === chatId) {
+      busy = true;
+      callQueue?.refresh();
+    }
   } catch (error) {
     if (generation !== session) return;
     if (error.status === 401) {
@@ -2299,14 +2319,16 @@ composer.addEventListener("paste", (event) => {
 $("audioInput").addEventListener("change", (event) => {
   const [file] = event.target.files;
   const source = event.target.dataset.source ?? "chat";
+  const targetChat = event.target.dataset.session ?? chatId;
   delete event.target.dataset.source;
+  delete event.target.dataset.session;
   event.target.value = "";
   if (!file || recording || !authenticated) return;
   if (!file.size || file.size >= uploadLimit) {
     showVoiceError(file.size ? "语音文件须小于 128 MB。" : "语音文件为空。");
     return;
   }
-  recording = { phase: "draft", file, source, restoreFocus: document.activeElement === currentRecordButton() };
+  recording = { phase: "draft", file, source, chatId: targetChat, restoreFocus: document.activeElement === currentRecordButton() };
   drawWaveform([]);
   showVoiceError();
   updateComposer();

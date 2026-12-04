@@ -47,7 +47,7 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, onConversationToggle, onReaderHost}) {
+export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, onConversationToggle, onReaderHost}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
@@ -73,6 +73,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     minimap: byId("businessMinimap"),
     details,
     onVoiceInput: voicePanel && onVoiceInput,
+    isInteractiveChat,
     voicePanel,
     onZoomChange(scale) { byId("businessZoomValue").textContent = Math.round(scale * 100) + "%"; },
   });
@@ -224,7 +225,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   function openReader() {
     readerRequested = !details.openReader();
   }
-  return {show, hide, reset, openReader, positionVoicePanel: desktopCanvas.positionVoicePanel};
+  return {show, hide, reset, openReader, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
 function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle, onQueueChange, onReaderHost}) {

@@ -231,17 +231,18 @@ const VOICE_BUTTON_SIZE = 44;
 const SESSION_HEADER_HEIGHT = 48;
 const MIC_CENTER_INSET = VOICE_BUTTON_SIZE / 2 + 6;
 
-function createVoiceControl(onClick) {
+function createVoiceControl(node, onVoiceInput) {
   const slot = element("foreignObject", {width: VOICE_BUTTON_SIZE, height: VOICE_BUTTON_SIZE});
   const button = document.createElement("button");
   button.type = "button";
-  button.id = "businessRecordButton";
+  if (node.sessionId === "main") button.id = "businessRecordButton";
+  button.dataset.session = node.sessionId;
   button.className = "bc-voice-button";
-  button.setAttribute("aria-label", "主会话语音输入");
+  button.setAttribute("aria-label", node.title + "语音输入");
   button.setAttribute("aria-controls", "businessVoicePanel");
   button.setAttribute("aria-expanded", "false");
   button.append(LoomIcons.create("mic"));
-  button.addEventListener("click", onClick);
+  button.addEventListener("click", () => onVoiceInput(button.dataset.session));
   slot.append(button);
   return slot;
 }
@@ -358,7 +359,7 @@ function renderNode(group, node, voiceControl, detail) {
   if (!openConversation) centerVertically(content, middle);
 }
 
-export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, voicePanel, details, readOnly = false }) {
+export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, details, readOnly = false }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -378,7 +379,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   let nodes = new Map(), edges = [], gesture = null;
   const touches = new Map();
   let buttonPress = null;
-  const voiceControl = onVoiceInput && createVoiceControl(event => onVoiceInput(event.currentTarget));
   let pinch = null;
   let viewMode = camera ? "manual" : fullView ? "fit" : "initial";
   let view = camera || { x: 0, y: 0, scale: 1 };
@@ -408,22 +408,21 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function positionRecorder() {
-    if (!voicePanel || !voiceControl) return;
-    const strip = voicePanel.querySelector(".recording");
-    voiceControl.firstElementChild.setAttribute("aria-expanded", String(!voicePanel.hidden && !!strip && !strip.hidden));
-    if (voicePanel.hidden || !width || !height) return;
+    if (!voicePanel || voicePanel.hidden || !width || !height) return;
 
     const stage = svg.getBoundingClientRect();
-    const mic = voiceControl.getBoundingClientRect();
-    const title = nodeGroups.get("session:main")?.querySelector(".bc-title")?.getBoundingClientRect();
-    const centerX = mic.x + mic.width / 2, centerY = mic.y + mic.height / 2;
+    const id = "session:" + (voicePanel.dataset.session ?? "main");
+    const mic = nodes.get(id)?.voice?.getBoundingClientRect();
+    const title = nodeGroups.get(id)?.querySelector(".bc-title")?.getBoundingClientRect();
+    const centerX = mic ? mic.x + mic.width / 2 : stage.left;
+    const centerY = mic ? mic.y + mic.height / 2 : stage.top;
     const buttonSize = svg.parentElement.querySelector("#businessReset").offsetWidth;
     // Keep the title readable and the confirm button centered on the microphone.
     const space = centerX - Math.max(stage.left, title?.right ?? stage.left) - 6;
     const headerSpace = SESSION_HEADER_HEIGHT * view.scale - 4;
     const scale = Math.min(1, headerSpace / (buttonSize + 6), space / (2.5 * buttonSize + 24));
     const half = (buttonSize / 2 + 3) * scale;
-    const inline = title && view.scale >= .5 && scale >= .5 && centerX + half <= stage.right &&
+    const inline = mic && title && view.scale >= .5 && scale >= .5 && centerX + half <= stage.right &&
       centerY - half >= stage.top && centerY + half <= stage.bottom;
     voicePanel.toggleAttribute("data-docked", !inline);
     if (inline) {
@@ -452,9 +451,14 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     slot.summary.setAttribute("y", summaryTop);
     slot.summary.setAttribute("width", headerToggle ? controlsWidth : w - 2 * left);
     slot.summary.setAttribute("height", summaryBottom - summaryTop - 1);
-    if (voiceControl && node.id === "session:main") {
-      voiceControl.setAttribute("x", w - MIC_CENTER_INSET - VOICE_BUTTON_SIZE / 2);
-      voiceControl.setAttribute("y", (SESSION_HEADER_HEIGHT - VOICE_BUTTON_SIZE) / 2);
+    if (node.voice) {
+      node.voice.setAttribute("x", w - MIC_CENTER_INSET - VOICE_BUTTON_SIZE / 2);
+      node.voice.setAttribute("y", (SESSION_HEADER_HEIGHT - VOICE_BUTTON_SIZE) / 2);
+      const active = voicePanel.hasAttribute("data-recording");
+      const owner = voicePanel.dataset.session === node.sessionId;
+      const button = node.voice.firstElementChild;
+      button.disabled = active && !owner;
+      button.setAttribute("aria-expanded", String(active && owner && !voicePanel.hidden));
     }
     const open = !slot.body.hidden;
     slot.panel.style.display = open ? "" : "none";
@@ -816,8 +820,10 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       const [x,y] = positions.get(data.id) || [data.x,data.y];
       const n = { ...data, x, y, data };
       next.set(n.id, n);
-      const voice = n.id === "session:main" && voiceControl;
       const previous = nodes.get(n.id);
+      if (onVoiceInput && n.sessionId && isInteractiveChat(n.sessionId)) {
+        n.voice = previous?.voice ?? createVoiceControl(n, onVoiceInput);
+      } else previous?.voice?.remove();
       if (previous && previous.data.width === data.width && previous.data.height === data.height) {
         n.width = previous.width;
         n.height = previous.height;
@@ -848,17 +854,17 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
           detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: ["conversation", "snapshot", "joke", "zhihu"].includes(kind), unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
-        if (voice) group.append(voice);
         nodeGroups.set(n.id, group);
         nodesLayer.append(group);
       }
+      if (n.voice && n.voice.parentNode !== group) group.append(n.voice);
       detailSlots.get(n.id)?.update?.(n);
       // Descriptions follow the stored records even when visible counts stay stable.
       if (n.detail && group.getAttribute("aria-description") !== n.detail) group.setAttribute("aria-description", n.detail);
       else if (!n.detail) group.removeAttribute("aria-description");
-      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.sideMetric, n.needsAttention, n.sessionInfo]);
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.sideMetric, n.needsAttention, n.sessionInfo, !!n.voice]);
       if (signature !== group.dataset.appearance) {
-        renderNode(group, n, voice, detailSlots.get(n.id));
+        renderNode(group, n, n.voice, detailSlots.get(n.id));
         if (flight?.group === group && !flight.line) {
           flight.label.setAttribute("x", n.width/2);
           group.append(flight.overlay);
@@ -1073,7 +1079,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   if (!readOnly) {
     svg.addEventListener("click", e => {
       const button = e.target.closest?.(".bc-voice-button, .bc-detail-toggle");
-      if (button && e.detail && (buttonPress?.cancelled || (button.id === "businessRecordButton" && e.detail > 1))) {
+      if (button && e.detail && (buttonPress?.cancelled || (button.matches(".bc-voice-button") && e.detail > 1))) {
         e.stopPropagation();
         e.preventDefault();
       }

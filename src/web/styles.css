@@ -1176,7 +1176,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
 #composer .tool-buttons > .recording .recording-wave span:nth-child(odd) { display: none; }
 .recording-wave span {
   width: 2px;
-  height: 3px;
+  height: 20px;
+  transform: scaleY(.15);
   border-radius: 1px;
   background: #9e9e9e;
 }
@@ -1238,10 +1239,18 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .composer-actions .workspace-voice { --voice-strip-width: 8.5rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :is(#inlineVoice[data-opening], .business-voice-panel) .voice-strip-controls:has(> .recording:not([hidden])) { animation: voice-expand-left 180ms ease-out; }
-  @keyframes voice-expand-left {
-    from { width: var(--voice-button-width); }
-    to { width: var(--voice-strip-width); }
+  .voice-strip-controls {
+    --voice-closed-clip: inset(0 0 0 calc(100% - var(--voice-button-width)));
+  }
+  .tool-buttons .voice-strip-controls {
+    --voice-closed-clip: inset(0 calc(100% - var(--voice-button-width)) 0 0);
+  }
+  :is(#inlineVoice[data-opening], .business-voice-panel) .voice-strip-controls:has(> .recording:not([hidden])) {
+    animation: voice-reveal 180ms ease-out;
+  }
+  @keyframes voice-reveal {
+    from { clip-path: var(--voice-closed-clip); }
+    to { clip-path: inset(0); }
   }
 }
 

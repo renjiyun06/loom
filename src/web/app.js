@@ -2081,7 +2081,8 @@ function clearRecording() {
 function drawWaveform(levels) {
   const offset = waveBars.length - levels.length;
   for (const [index, bar] of waveBars.entries()) {
-    bar.style.height = `${Math.round(3 + (levels[index - offset] ?? 0) * .17)}px`;
+    const height = Math.round(3 + (levels[index - offset] ?? 0) * .17);
+    bar.style.transform = `scaleY(${height / 20})`;
   }
 }
 

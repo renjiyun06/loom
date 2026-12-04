@@ -241,8 +241,7 @@ function createVoiceControl(onClick) {
   button.type = "button";
   button.id = "businessRecordButton";
   button.className = "bc-voice-button";
-  button.title = "主会话语音输入";
-  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-label", "主会话语音输入");
   button.setAttribute("aria-controls", "businessVoicePanel");
   button.setAttribute("aria-expanded", "false");
   const mic = element("svg", {viewBox: "0 0 24 24", "aria-hidden": "true"});

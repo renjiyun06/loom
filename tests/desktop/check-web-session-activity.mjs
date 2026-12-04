@@ -1036,12 +1036,13 @@ async function assertCanvasVoiceIconSizes(page) {
     const recorderScale = panel.hasAttribute('data-docked') ? 1 : scale;
     const micBox = mic.getBoundingClientRect(), confirmBox = confirm.getBoundingClientRect();
     return {session: inkSpan([session]) / scale, mic: inkSpan(mic.children) / scale,
-      recorder: [panel.querySelector('#cancelRecording svg'), toggle, confirm].map(svg => inkSpan(svg.children) / recorderScale),
-      micDisc: micBox.width / scale, confirmDisc: confirmBox.width / recorderScale,
+      // The filled disc is part of the visible confirm icon.
+      recorder: [inkSpan(panel.querySelector('#cancelRecording svg').children), inkSpan(toggle.children),
+        confirmBox.width].map(span => span / recorderScale),
       inline: !panel.hasAttribute('data-docked'), centerDelta: micBox.left + micBox.width / 2 - confirmBox.left - confirmBox.width / 2};
   });
-  for (const size of [sizes.mic, ...sizes.recorder]) assert.ok(Math.abs(size - sizes.session) < 1, JSON.stringify(sizes));
-  assert.ok(Math.abs(sizes.micDisc - sizes.confirmDisc) < .5, JSON.stringify(sizes));
+  assert.ok(Math.abs(sizes.mic - sizes.session) < 1, JSON.stringify(sizes));
+  for (const size of sizes.recorder) assert.ok(size > .75 * sizes.session && size < .95 * sizes.session, JSON.stringify(sizes));
   if (sizes.inline) assert.ok(Math.abs(sizes.centerDelta) <= 1, JSON.stringify(sizes));
 }
 
@@ -1083,7 +1084,19 @@ async function verifyCanvasVoice(page) {
     const bounds = button.getBoundingClientRect();
     return {x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2};
   });
+  const micPaint = () => page.$eval(mic, button => [button, button.querySelector('svg')].map(el => {
+    const style = getComputedStyle(el);
+    return [style.borderTopWidth, style.backgroundColor, style.boxShadow];
+  }));
+  const plain = ['0px', 'rgba(0, 0, 0, 0)', 'none'];
+  await page.mouse.move(0, 0);
+  assert.deepEqual(await micPaint(), [plain, plain]);
+  assert.equal(await page.$eval(mic, button => button.title), '');
+  const nodeFill = () => page.$eval(outline, shape => getComputedStyle(shape).fill);
+  const restingFill = await nodeFill();
   await page.mouse.move(point.x, point.y);
+  assert.deepEqual(await micPaint(), [plain, plain]);
+  assert.equal(await nodeFill(), restingFill, 'Hovering the microphone should not highlight the session card');
   await page.mouse.down();
   await page.mouse.move(point.x + 12, point.y, {steps: 3});
   await page.mouse.up();
@@ -1096,6 +1109,7 @@ async function verifyCanvasVoice(page) {
   await page.focus(mic);
   await page.keyboard.press('Enter');
   await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible: true});
+  assert.deepEqual(await micPaint(), [plain, plain]);
   await assertMainRows(page, {recording: true});
   const open = await bounds();
   const row = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());

@@ -1083,10 +1083,11 @@ async function verifyDepthView(page) {
         const p=Array.from(sheet.points,({x,y})=>point(sheet.parentElement,x,y));
         return {back:distance(p[0],p[1]), front:distance(p[3],p[2])};
       });
-      const pins=document.querySelectorAll('.bc-depth-pin'), cards=document.querySelectorAll('.bc-depth-card');
-      const errors=Array.from(document.querySelectorAll('.bc-depth-link'),(line,i)=>{
-        const top=point(pins[i].parentElement,0,0);
-        const bottom=edgePoint(cards[i],'50%','-1px');
+      const errors=Array.from(document.querySelectorAll('.bc-depth-link'),line=>{
+        const id='[data-execution-id="'+CSS.escape(line.dataset.executionId)+'"]';
+        const marker=document.querySelector('.bc-depth-anchors g'+id+'[data-source="'+CSS.escape(line.dataset.source)+'"]');
+        const top=point(marker,0,0);
+        const bottom=edgePoint(document.querySelector('.bc-depth-card'+id),'50%','-1px');
         return Math.max(distance(top,edgePoint(line,'0','50%')),distance(bottom,edgePoint(line,'100%','50%')));
       });
       return {widths,errors};
@@ -1101,7 +1102,18 @@ async function verifyDepthView(page) {
   for (const sheet of home.widths) assert.ok(sheet.front > sheet.back * 1.10, JSON.stringify(home));
   assert.ok(home.widths[0].front > home.widths[1].front, 'The closer of two identical sheets appears larger');
   assert.ok(home.errors.every(e=>e<1), JSON.stringify(home));
-  assert.equal(await page.$$eval('.bc-depth-link', links=>links.filter(l=>l.offsetWidth>10 && getComputedStyle(l).display!=='none').length),2);
+  assert.ok(home.errors.length>=4);
+  assert.ok((await page.$$('.bc-depth-card')).length>=9);
+  await page.click('.bc-depth-card[data-execution-id="invocations"]');
+  const inspector='.bc-execution-inspector:not([hidden])';
+  await page.waitForFunction(sel=>document.querySelector(sel)?.textContent.includes('cedar-call'),{},inspector);
+  assert.ok((await page.$eval(inspector,el=>el.textContent)).includes('核对样稿编号'));
+  assert.ok(await page.$('.bc-depth-link[data-execution-id="invocations"][data-source="call-queue"]'));
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$(inspector),null);
+  await page.focus('.bc-depth-card[data-execution-id="queues"]'); await page.keyboard.press('Enter');
+  await page.waitForSelector(inspector);
+  await page.click(inspector+' header button');
   const sessionHit='.bc-session-target[data-session-node="session:main"]';
   const raised='.bc-session-panel';
   await page.click(sessionHit);
@@ -1117,6 +1129,7 @@ async function verifyDepthView(page) {
     const pin=edgePoint(hit,'0'), base=edgePoint(panel,'100%'), top=edgePoint(panel,'0');
     return {error:Math.hypot(pin.x-base.x,pin.y-base.y),rise:base.y-top.y,matrix:panel.style.transform};
   });
+  await page.$eval(raised+' .bc-session-panel-card',card=>Promise.all(card.getAnimations().map(animation=>animation.finished)));
   const opened=await geometry();
   assert.ok(opened.error<2 && opened.rise>35,JSON.stringify(opened));
   await page.click(raised+' .bc-session-tabs button:last-child');
@@ -2240,6 +2253,7 @@ async function run() {
     ['/browser-peer.js', ['browser-peer.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
+    ['/business-execution.js', ['business-execution.js', 'application/javascript']],
     ['/business-depth.js', ['business-depth.js', 'application/javascript']],
     ['/business-scene.js', ['business-scene.js', 'application/javascript']],
     ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'application/javascript']],

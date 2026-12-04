@@ -51,7 +51,8 @@ web class compile: 'canvasProgram: entry
   (receiver notNil and: [ receiver respondsTo: (entry at: ''selector'') ])
    ifFalse: [ phase := ''unavailable'' ] ].
  program := Dictionary new at: ''id'' put: (entry at: ''id''); at: ''name'' put: (entry at: ''name'');
-  at: ''description'' put: (entry at: ''description''); at: ''phase'' put: phase; yourself.
+  at: ''description'' put: (entry at: ''description''); at: ''phase'' put: phase;
+  at: ''receiver'' put: (entry at: ''receiver'') asString; at: ''selector'' put: (entry at: ''selector'') asString; yourself.
  (self isCanvasJoke: entry) ifTrue: [ program at: ''action'' put: ''joke'' ].
  ^ program'.
 web class compile: 'isCanvasJoke: entry

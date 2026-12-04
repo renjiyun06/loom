@@ -23,7 +23,7 @@ function sessionView(row, options, latestSummary) {
     if (!entry.tool) delete entry.tool;
     return entry;
   });
-  return {id: row.id, state: row.state, recent, latestActivity: latestSummary(row.id),
+  return {id: row.id, threadId: row.threadId, state: row.state, recent, latestActivity: latestSummary(row.id),
     model, modelLabel: options.labels[model] || model, effort: settings?.effort ?? null, fast: settings?.fast ?? null,
     contextUsed, contextWindow, contextPercent,
     activity: recent.at(-1) ?? null};
@@ -31,7 +31,7 @@ function sessionView(row, options, latestSummary) {
 
 function overviewFeed(db) {
   const latestSummary = createLatestActivitySummary(db);
-  const select = `SELECT o.seq, o.session_id AS id, o.state, COALESCE(t.settings_json,p.settings_json) AS settings, u.data AS usage,
+  const select = `SELECT o.seq, o.session_id AS id, b.thread_id AS threadId, o.state, COALESCE(t.settings_json,p.settings_json) AS settings, u.data AS usage,
     (SELECT json_group_array(json_object('seq',seq,'text',summary,'kind',kind,'tool',tool)) FROM
       (SELECT seq,summary,kind,tool FROM loom_web_recent WHERE session_id=o.session_id ORDER BY seq)) AS recent
     FROM loom_web_overview o LEFT JOIN loom_sessions s ON s.id=o.session_id

@@ -1,4 +1,5 @@
 import {businessComponents, stateNames} from "./business-components.js";
+import {executionObjects} from "./business-execution.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 import {createBrowserCard} from "./browser-card.js";
@@ -53,7 +54,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
   const sessions = new Map();
-  let topology, topologyKey, sources, sourcesKey, cursor, recentCount;
+  let topology, topologyKey, sources, sourcesKey, cursor, recentCount, recentHandoffs, recentKey;
   let visible = false, frame = 0, readerRequested = false;
   let topologyError = "", overviewError = "", sourceError = "", handoffError = "";
 
@@ -70,10 +71,11 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
       if (id === "browser" && open) phoneBrowser?.releaseMedia();
       desktopCanvas.toggleDetails(id, open);
     },
-    onQueueChange() { if (canvas === phoneCanvas) schedulePaint(); },
+    onQueueChange: schedulePaint,
   });
   const desktopCanvas = createBusinessCanvas({
     svg: byId("businessCanvas"),
+    readExecution: (endpoint, signal) => api(endpoint, {signal}),
     minimap: byId("businessMinimap"),
     details,
     onVoiceInput: voicePanel && onVoiceInput,
@@ -113,6 +115,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     frame = 0;
     if (!visible) return;
     const graph = businessComponents({sessions: Array.from(sessions.values()), topology, sources, recentCount});
+    if (canvas === desktopCanvas) graph.execution = executionObjects({sessions, queues:details.queues(), sources, topology, recent:recentHandoffs, sourceError, handoffError});
     details.reconcile(graph.nodes.filter(node => node.kind === "session").map(node => node.sessionId));
     if (canvas === phoneCanvas) {
       for (const node of graph.nodes) {
@@ -146,7 +149,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
       for (const row of rows) {
         const {id} = row;
         const previous = sessions.get(id);
-        if (!previous || ["state", "modelLabel", "model", "effort", "fast", "contextPercent"].some(key => previous[key] !== row[key])) changed = true;
+        if (!previous || ["state", "threadId", "modelLabel", "model", "effort", "fast", "contextPercent"].some(key => previous[key] !== row[key])) changed = true;
         sessions.set(id, row);
         details.updateSession(row, type === "session");
       }
@@ -183,14 +186,15 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
       const key = JSON.stringify(value);
       if (key !== sourcesKey) { sources = value; sourcesKey = key; schedulePaint(); }
     },
-    onError(message) { sourceError = message; showNotice(); },
+    onError(message) { sourceError = message; sourcesKey = undefined; schedulePaint(); showNotice(); },
   });
   const handoffs = watchFeed({
     fetchPage: signal => api("business/handoffs" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""), {signal}),
     onUnauthorized, failureMessage: "暂时无法更新交办记录。",
     onData(page) {
       cursor = page.cursor;
-      if (recentCount !== page.recent.length) { recentCount = page.recent.length; schedulePaint(); }
+      const key = JSON.stringify(page.recent);
+      if (key !== recentKey || handoffError) { recentKey = key; recentHandoffs = page.recent; recentCount = page.recent.length; schedulePaint(); }
       handoffError = "";
       showNotice();
       playback.update(page);
@@ -198,6 +202,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     },
     onError(message, error) {
       handoffError = message;
+      schedulePaint();
       if (error.status === 400 && cursor) { cursor = null; playback.reset(); }
       showNotice();
     },
@@ -250,7 +255,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     details.reset();
     sessions.clear();
     topology = topologyKey = undefined;
-    sources = sourcesKey = recentCount = undefined;
+    sources = sourcesKey = recentCount = recentHandoffs = recentKey = undefined;
     overviewError = topologyError = sourceError = handoffError = "";
     desktopCanvas.update({nodes: [], edges: []});
     phoneCanvas.update({nodes: [], edges: []});
@@ -264,7 +269,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
 function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {
   const activities = new Map();
   let registered = [], queueView, jokeView;
-  let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
+  let visible = false, nextId = 0, overviewNotice = "", queueData, queueKey, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
   let readerView, browserView, raisedSession;
 
@@ -319,14 +324,15 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
 
   const queueFeed = window.LoomCallQueue.watch({api, endpoint: "session-call-queues", onUnauthorized,
     update(data) {
-      queueData = data;
-      queueNotice = "";
-      updateQueue();
-      onQueueChange();
+      const key = JSON.stringify(data);
+      if (key !== queueKey) {
+        queueKey = key; queueData = data; queueNotice = "";
+        updateQueue(); onQueueChange();
+      }
       return Object.values(data).some(queue => queue.current || queue.waiting.length);
     },
     unavailable() {
-      queueData = undefined;
+      queueData = queueKey = undefined;
       queueNotice = "暂时无法读取调用队列";
       updateQueue();
       onQueueChange();
@@ -837,10 +843,10 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     browserView = undefined;
     queueView = undefined;
     reconcile([]);
-    queueData = undefined;
+    queueData = queueKey = undefined;
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, mountRaisedSession, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader,
+  return {get, mountRaisedSession, updateSession, setOverviewStatus, reconcile, queueSummary, queues: () => queueData, show, hide, reset, openReader,
     releaseBrowserMedia() { browserView?.releaseMedia(); }};
 }

@@ -273,7 +273,7 @@ test('overview uses authenticated snapshots and sends session changes in increas
   function session(id, state, settings, recent, usage = id === 'main' ? initialUsage : unknown) {
     const latestActivity = id === 'main' ? {seq:143, kind:'message', title:'更新进度', status:'completed'} :
       {seq:3, kind:'tool', title:'runtime_eval', status:'running'};
-    return {id, state, latestActivity, ...settings, ...usage, modelLabel: labels[settings.model], recent, activity: recent.at(-1) ?? null};
+    return {id, threadId: id === 'main' ? 'main-thread' : null, state, latestActivity, ...settings, ...usage, modelLabel: labels[settings.model], recent, activity: recent.at(-1) ?? null};
   }
   const first = {seq: 1, text: '准备回复', kind: 'message'};
   const tool = {seq: 3, text: '读取消息', kind: 'tool', tool: 'runtime_eval'};

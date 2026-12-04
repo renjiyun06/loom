@@ -350,7 +350,7 @@ function renderNode(group, node, voiceControl, detail) {
   centerVertically(content, middle);
 }
 
-export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, details, readOnly = false, onBrowser }) {
+export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, details, readExecution, readOnly = false, onBrowser }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -367,7 +367,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   const nodeGroups = new Map(), edgeGroups = new Map();
   const detailSlots = new Map();
   let detailSpaceReserved = false;
-  let nodes = new Map(), edges = [], gesture = null;
+  let nodes = new Map(), edges = [], execution = [], gesture = null;
   const touches = new Map();
   let buttonPress = null;
   let pinch = null;
@@ -378,7 +378,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   let previousSignature = "", previousGeometry = "", routeFrame = 0;
   let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const depth = minimap && createDepthView(svg, world, () => ({nodes, bounds: graphBounds, view, width, height}), positionRecorder, details?.mountRaisedSession);
+  const depth = minimap && createDepthView(svg, world, () => ({nodes, bounds: graphBounds, view, width, height, execution}), positionRecorder, details?.mountRaisedSession, readExecution);
   const viewport = depth ? svg.parentElement : svg;
 
   // Extend the actual speech bubble so that the canvas routes links to its new perimeter.
@@ -811,6 +811,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (viewMode !== "manual") fitView(); else transform();
   }
   function update(graph) {
+    execution = graph?.execution ?? [];
     const incoming = Array.isArray(graph?.nodes) ? graph.nodes : [];
     edges = (Array.isArray(graph?.edges) ? graph.edges : []).filter(e => e && e.id != null);
     const next = new Map();
@@ -913,6 +914,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     resize();
     positionVoicePanel();
+    if (depth?.active) depth.render();
   }
 
   function localPoint(event) {

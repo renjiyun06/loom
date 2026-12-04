@@ -3,10 +3,7 @@ import { Scene, Group, Object3D, PerspectiveCamera, Vector3, Matrix4, CSS3DRende
 const homeYaw = -10, homeTilt = 48;
 const rad = degrees => degrees * Math.PI / 180;
 const mix = (a,b,t) => a + (b-a)*t;
-const samples = [
-  {label:"主题筛选", x:.32, y:.82, sources:["zhihu", "session:main"]},
-  {label:"阅读记录", x:.69, y:.82, sources:["browser", "zhihu"]},
-];
+
 
 function svgChild(parent, tag, cls, text) {
   const el = document.createElementNS("http://www.w3.org/2000/svg",tag);
@@ -24,6 +21,64 @@ function surface(parent, cls, text, tag = "div") {
   el.style.pointerEvents = "none";
   parent.add(object);
   return object;
+}
+
+function element(tag, className, parent) {
+  const node=document.createElement(tag);
+  if (className) node.className=className;
+  parent.append(node);
+  return node;
+}
+
+function createExecutionInspector(input, readExecution, onClose) {
+  const pane=element("aside","bc-execution-inspector",input.parentElement);
+  pane.hidden=true;
+  pane.setAttribute("aria-label","执行对象详情");
+  const header=element("header","",pane), title=element("h3","",header);
+  const close=element("button","",header);
+  close.type="button"; close.textContent="收起"; close.addEventListener("click",onClose);
+  const type=element("div","bc-execution-type",pane);
+  const explanation=element("p","",pane), parents=element("p","bc-execution-parents",pane);
+  const rows=element("dl","",pane);
+  let selected, controller, snapshot, signature, timer;
+  function cancel() {
+    clearTimeout(timer);
+    controller?.abort();
+    controller=undefined;
+  }
+  function update(item, sources) {
+    selected=item; pane.hidden=false;
+    const data=item.endpoint ? snapshot : item.rows;
+    const records=data?.length ? data : [["记录",item.endpoint && !snapshot ? "正在读取…" : item.empty || "暂无记录。"]];
+    const key=JSON.stringify([item.title,item.type,item.explanation,sources,records,item.warning]);
+    if (key===signature) return;
+    signature=key;
+    title.textContent=item.title; type.textContent=item.type; explanation.textContent=item.explanation;
+    parents.textContent="关联业务 · "+sources.join("、");
+    const fragment=document.createDocumentFragment();
+    for (const [label,value] of [...(item.warning?[["更新状态",item.warning]]:[]),...records]) {
+      element("dt","",fragment).textContent=label;
+      element("dd","",fragment).textContent=value;
+    }
+    rows.replaceChildren(fragment);
+  }
+  return {update, open(item, sources) {
+    cancel(); snapshot=signature=undefined;
+    update(item,sources); rows.scrollTop=0; close.focus({preventScroll:true});
+    if (!item.endpoint) return;
+    const request=new AbortController();
+    controller=request;
+    timer=setTimeout(()=>request.abort(),15000);
+    Promise.resolve().then(()=>readExecution(item.endpoint,request.signal)).then(data=>{
+      if (controller===request) snapshot=item.read(data);
+    }).catch(()=>{
+      if (controller===request) snapshot=[["读取状态","读取失败，重新打开可重试。"]];
+    }).finally(()=>{
+      if (controller!==request) return;
+      clearTimeout(timer); controller=undefined; update(selected,sources);
+    });
+  }, hide() { cancel(); selected=snapshot=signature=undefined; pane.hidden=true; },
+  destroy() { cancel(); pane.remove(); }};
 }
 
 function moveCanvas(parent, svg) {
@@ -66,7 +121,7 @@ function connect(line, source, target, space, eye) {
   line.element.style.width = length+"px";
 }
 
-export function createBusinessScene(svg, world, input, mountSession, redraw) {
+export function createBusinessScene(svg, world, input, mountSession, redraw, readExecution) {
   const drawing = svg.parentElement;
   const renderer = new CSS3DRenderer();
   const host = renderer.domElement;
@@ -78,7 +133,7 @@ export function createBusinessScene(svg, world, input, mountSession, redraw) {
   const lowerGraphic = surface(bottom,"bc-lower-surface");
   const lowerSvg = svgChild(lowerGraphic.element,"svg","bc-depth-plane");
   const lower = svgChild(lowerSvg,"polygon","bc-sheet bc-sheet-lower");
-  const lowerTitle = svgChild(lowerSvg,"text","bc-sheet-title","示例层");
+  const lowerTitle = svgChild(lowerSvg,"text","bc-sheet-title","执行层");
   const upperGraphic = surface(top,"bc-upper-surface");
   upperGraphic.element.inert = true;
   lowerGraphic.element.setAttribute("aria-hidden","true");
@@ -89,21 +144,86 @@ export function createBusinessScene(svg, world, input, mountSession, redraw) {
   const upper = svgChild(decor,"polygon","bc-sheet bc-sheet-upper");
   const upperTitle = svgChild(decor,"text","bc-sheet-title","业务层");
   const anchors = svgChild(world,"g","bc-depth-anchors");
-  const links = samples.map(sample=>{
-    const pin = new Object3D(); top.add(pin);
-    const badge = surface(bottom,"bc-depth-card",sample.label);
-    const port = new Object3D(); port.position.y=24; badge.add(port);
-    const ribbon = surface(graph,"bc-depth-link");
-    const marker = svgChild(anchors,"g");
-    svgChild(marker,"circle","bc-depth-pin").setAttribute("r",3.5);
-    const label = svgChild(marker,"text","bc-depth-source");
-    label.setAttribute("x",8); label.setAttribute("y",-4);
-    return {sample,pin,badge,port,ribbon,marker,label};
-  });
+  const cards=new Map(), links=new Map();
+  const overviewLinks=new Set(["clients","queues","handoffs","registry","projects"]);
+  let selected;
+  const inspector=createExecutionInspector(input,readExecution,()=>{closePanel(true); redraw();});
+  function closeExecution(focus) {
+    if (!selected) return false;
+    const card=cards.get(selected);
+    selected=undefined; inspector.hide();
+    if (card) {
+      card.object.element.setAttribute("aria-expanded","false");
+      if (focus) card.object.element.focus({preventScroll:true});
+    }
+    return true;
+  }
+  function toggleExecution(id) {
+    const same=selected===id, card=cards.get(id);
+    closePanel();
+    if (!same && card) {
+      selected=id;
+      inspector.open(card.item,card.parents.map(node=>node.title));
+    }
+    redraw();
+  }
+  function syncExecution(items,nodes,l,t,gx,gy,progress,eye) {
+    const visible=items.map(item=>({item,parents:item.parents.map(id=>nodes.get(id)).filter(Boolean)}))
+      .filter(entry=>entry.parents.length);
+    const ids=new Set(visible.map(v=>v.item.id)), used=new Set();
+    for (const [id,card] of cards) if (!ids.has(id)) {
+      if (id===selected) closeExecution(false);
+      card.object.removeFromParent(); cards.delete(id);
+    }
+    const columns=Math.max(1,Math.ceil(visible.length/2));
+    const width=Math.min(274,gx/columns*.89), height=Math.min(91,gy*.15);
+    visible.forEach(({item,parents},i)=>{
+      let card=cards.get(item.id);
+      if (!card) {
+        const object=surface(bottom,"bc-depth-card",null,"button");
+        object.element.type="button"; object.element.dataset.executionId=item.id;
+        object.element.style.pointerEvents="auto";
+        const title=element("strong","",object.element), summary=element("span","",object.element);
+        const port=new Object3D(); object.add(port);
+        card={object,title,summary,port}; cards.set(item.id,card);
+      }
+      card.item=item; card.parents=parents;
+      const {object,title,summary,port}=card, active=selected===item.id;
+      object.element.setAttribute("aria-expanded",String(active));
+      if (title.textContent!==item.title) title.textContent=item.title;
+      if (summary.textContent!==item.summary) summary.textContent=item.summary;
+      Object.assign(object.element.style,{width:width+"px",height:height+"px",opacity:progress});
+      object.position.set(l+(i%columns+.5)*gx/columns,-(t+gy*(i<columns ? .62 : .87)),.2);
+      port.position.y=height/2;
+      if (active) inspector.update(item,parents.map(node=>node.title));
+      const displayed=selected ? (active ? parents : []) : (overviewLinks.has(item.id) ? parents.slice(0,1) : []);
+      for (const source of displayed) {
+        const key=JSON.stringify([item.id,source.id]);
+        used.add(key);
+        let link=links.get(key);
+        if (!link) {
+          const pin=new Object3D(); top.add(pin);
+          const marker=svgChild(anchors,"g");
+          marker.dataset.executionId=item.id; marker.dataset.source=source.id;
+          svgChild(marker,"circle","bc-depth-pin").setAttribute("r",4);
+          const ribbon=surface(graph,"bc-depth-link");
+          ribbon.element.dataset.executionId=item.id; ribbon.element.dataset.source=source.id;
+          link={pin,marker,ribbon}; links.set(key,link);
+        }
+        const {pin,marker,ribbon}=link, x=source.x+source.width, y=source.y+source.height*.6;
+        pin.position.set(x,-y,0); place(marker,x,y);
+        ribbon.element.style.opacity=progress*(active?1:.7);
+        connect(ribbon,pin,port,graph,eye);
+      }
+    });
+    for (const [key,{pin,marker,ribbon}] of links) if (!used.has(key)) {
+      pin.removeFromParent(); ribbon.removeFromParent(); marker.remove(); links.delete(key);
+    }
+  }
   const targets=new Map();
   let panel;
   function closePanel(focus=false) {
-    if (!panel) return false;
+    if (!panel) return closeExecution(focus);
     const current=panel;
     panel=undefined;
     current.release();
@@ -192,13 +312,13 @@ export function createBusinessScene(svg, world, input, mountSession, redraw) {
     orbit.removeAttribute("transform"); decor.style.display = anchors.style.display = "none";
   }
   flat();
-  function draw({bounds,nodes,view,width:w,height:h}, controls, spacing, progress) {
+  function draw({bounds,nodes,execution,view,width:w,height:h}, controls, spacing, progress) {
     if (!bounds || !w || !h) { flat(); return; }
     host.hidden = false;
     const l=bounds.left-32, r=bounds.right+32, t=bounds.top-32, b=bounds.bottom+32;
     const gx=r-l, gy=b-t, mx=(l+r)/2, my=(t+b)/2;
     const unit = Math.max(.001,Math.min(w/gx,h/gy));
-    const halfGap = Math.min(gx,gy)*.22;
+    const halfGap = Math.min(gx,gy)*.27;
     const size = renderer.getSize();
     if (size.width!==w || size.height!==h) renderer.setSize(w,h);
     const focal = h/(2*Math.tan(rad(20)));
@@ -228,22 +348,12 @@ export function createBusinessScene(svg, world, input, mountSession, redraw) {
     decor.style.display = anchors.style.display = "";
     decor.style.opacity = anchors.style.opacity = lowerGraphic.element.style.opacity = progress;
     const eye=graph.worldToLocal(camera.position.clone());
-    for (const {sample,pin,badge,port,ribbon,marker,label} of links) {
-      const source=sample.sources.map(id=>nodes.get(id)).find(Boolean);
-      badge.position.set(l+sample.x*gx,-(t+sample.y*gy),.1);
-      badge.element.style.opacity=ribbon.element.style.opacity=progress;
-      ribbon.visible=!!source; marker.style.display=source?"":"none";
-      if (!source) continue;
-      const x=source.x+source.width, y=source.y+source.height*.6;
-      pin.position.set(x,-y,0); place(marker,x,y);
-      if (label.textContent!==source.title) label.textContent=source.title;
-      connect(ribbon,pin,port,graph,eye);
-    }
+    syncExecution(execution,nodes,l,t,gx,gy,progress,eye);
     renderer.render(scene,camera);
     if (!mounted) { moveCanvas(upperGraphic.element,svg); mounted=true; }
   }
-  return { draw, flat, toggleSession, closePanel, destroy() {
-    flat(); decor.remove(); anchors.remove();
+  return { draw, flat, toggleSession, toggleExecution, closePanel, destroy() {
+    flat(); inspector.destroy(); decor.remove(); anchors.remove();
     moveCanvas(svg,world); orbit.remove(); host.remove(); scene.clear();
   }};
 }

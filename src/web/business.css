@@ -67,8 +67,29 @@
 .bc-depth-link { height: 2.8px; background: repeating-linear-gradient(to right,#238572 0 8px,transparent 8px 12px); }
 .bc-depth-pin { fill: #16725f; }
 .bc-depth-source { fill: #176757; stroke: var(--surface); stroke-width: 4px; paint-order: stroke; font-size: 18px; font-weight: 600; }
-.bc-depth-card { width: 168px; height: 48px; box-sizing: border-box; display: grid; place-items: center;
-  border: 1px solid #70a99a; border-radius: 6px; background: #fff; color: #195b4e; font: 550 21px system-ui, sans-serif; }
+.bc-depth-card { box-sizing: border-box; display: flex; flex-direction: column; justify-content: center;
+  gap: 3px; align-items: flex-start; text-align: left; padding: 5px 12px;
+  border: 1px solid #6a9f8e; box-shadow: inset 4px 0 #388c74; border-radius: 7px;
+  background: #fbfefc; color: #194f43; font: 600 23px/1.2 system-ui, sans-serif; cursor: pointer; }
+.bc-depth-card span { color: #3b6657; font-size: 17px; font-weight: 450; }
+.bc-depth-card:hover, .bc-depth-card[aria-expanded="true"] { background: #d3eee0; border-color: #217054; }
+.bc-depth-card:focus-visible { outline: 3px solid #19795c; outline-offset: 3px; }
+.bc-execution-inspector { position: absolute; z-index: 4; right: .65rem; top: 3.3rem;
+  width: min(330px, 39%); max-height: calc(100% - 5rem); box-sizing: border-box; display: flex;
+  flex-direction: column; padding: .9rem 1rem; border: 1px solid #a4c4b8; border-radius: .65rem;
+  color: #193f33; background: #fbfefc; box-shadow: 0 4px 20px #1e473015; }
+.bc-execution-inspector[hidden] { display: none; }
+.bc-execution-inspector header { display: flex; gap: .6rem; align-items: center; justify-content: space-between; }
+.bc-execution-inspector h3 { font-size: 1.06rem; margin: 0; }
+.bc-execution-inspector header button { font: inherit; font-size: .82rem; color: #315e4e; background: #edf6f0;
+  border: 1px solid #c4d9cd; border-radius: .3rem; cursor: pointer; padding: .2rem .5rem; }
+.bc-execution-type { color: #416757; font: .76rem/1.5 ui-monospace,monospace; margin-top: .15rem; overflow-wrap: anywhere; }
+.bc-execution-inspector p { margin: .55rem 0 0; line-height: 1.55; font-size: .86rem; }
+.bc-execution-inspector .bc-execution-parents { max-height: 4.5em; overflow: auto; color: #496357; font-size: .77rem; }
+.bc-execution-inspector dl { min-height: 1rem; overflow: auto; overscroll-behavior: contain; margin: .6rem 0 0;
+  border-top: 1px solid #d1dfd6; font-size: .83rem; line-height: 1.45; }
+.bc-execution-inspector dt { font-weight: 650; margin-top: .65rem; }
+.bc-execution-inspector dd { margin: .1rem 0 .55rem; white-space: pre-line; overflow-wrap: anywhere; color: #385447; }
 .bc-sheet-title { fill: #435b55; stroke: var(--surface); stroke-width: 4px; paint-order: stroke; font-size: 20px; font-weight: 650; }
 @media (forced-colors: active) {
   .bc-sheet { fill: Canvas; stroke: CanvasText; }

@@ -1179,6 +1179,9 @@ async function verifyCanvasVoice(page) {
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
+  await page.click('#navActivity');
+  await page.click('#navBusiness');
+  assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
   const pausedArtwork = await visibleRecorderArtwork(page);
   for (const deltaY of [0, 160, -160, -650, -650]) {
     if (deltaY) {
@@ -1218,7 +1221,27 @@ async function verifyCanvasVoice(page) {
   assert.deepEqual(await page.evaluate(() => [canvasVoiceProbe.uploads.length,
     ...canvasVoiceProbe.recorder.stream.getTracks().map(track => track.readyState)]), [0, 'ended']);
 
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices;
+    const get = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async options => {
+      const stream = await get(options);
+      await new Promise(resolve => { canvasVoiceProbe.allow = resolve; });
+      devices.getUserMedia = get;
+      return stream;
+    };
+  });
   await page.click(mic);
+  await page.waitForFunction(() => Boolean(canvasVoiceProbe.allow));
+  await page.click('#navActivity');
+  await page.evaluate(() => canvasVoiceProbe.allow());
+  await page.waitForFunction(() => canvasVoiceProbe.recorder.state === 'recording');
+  await page.evaluate(() => { canvasVoiceProbe.crossPage = canvasVoiceProbe.recorder; });
+  for (const route of ['#navChat', '#navBusiness', '#navActivity', '#navBusiness']) {
+    await page.click(route);
+    assert.ok(await page.evaluate(() => canvasVoiceProbe.crossPage === canvasVoiceProbe.recorder &&
+      canvasVoiceProbe.recorder.state === 'recording' && canvasVoiceProbe.recorder.stream.active));
+  }
   await page.waitForSelector(confirm + ':enabled', {visible: true});
   await page.waitForFunction(() => [...document.querySelectorAll('#businessVoicePanel .recording-wave span')]
     .some(bar => parseFloat(bar.style.height) > 3));
@@ -1839,6 +1862,11 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(new URL(page.url()).hash, '#chat');
   await page.tap('#recordButton');
   await page.waitForSelector('#composer #recordingStrip #toggleRecording:enabled', {visible: true});
+  await page.tap('#phoneChatHeader .phone-nav-toggle');
+  await page.tap('#phoneNav [href="#zhihu"]');
+  await page.waitForSelector('#phoneReaderPage', {visible:true});
+  await page.goBack();
+  await page.waitForSelector('#composer #toggleRecording[aria-label="暂停录音"]', {visible:true});
   await assertWaveformBars(page, '#composer', 12);
   assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.activeArtwork, 'Chat and Business use the same recording symbols');
   await page.tap('#composer #toggleRecording');
@@ -1978,7 +2006,6 @@ async function run() {
   const story = n => ({id: 'answer-' + n, cursor: n, title: '一次对照实验 ' + n,
     url: 'https://www.zhihu.com/question/1/answer/' + n, summary: '作者记录了实验结果。',
     matches: [{name: 'AI 实证', reason: '列出了测量结果。'}]});
-  const readerArchive = Array.from({length: 23}, (_, i) => story(42 - i));
   const readerRequests = [], readerCommands = [], rounds = new Map();
   let readerTopic = 'ai', readerRevision = 0;
   function readerState() {
@@ -1986,12 +2013,11 @@ async function run() {
     const status = round?.status || 'idle';
     return {topic: readerTopic, revision: readerRevision, running: status === 'running' ? 1 : 0,
       runId: round?.token || null, status, rules: readerRules, notice: '',
-      phase: {idle:'待启动', running:'正在筛选', paused:'已暂停', done:'本轮已看完'}[status]};
+      phase: {idle:'待启动', running:'正在筛选', paused:'已暂停'}[status]};
   }
   function addMatch(n) {
     const item = story(n);
     rounds.get(readerTopic).items.push(item);
-    readerArchive.unshift(item);
   }
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
@@ -2071,9 +2097,8 @@ async function run() {
       readerRequests.push(pathname + search);
       let rows = [];
       if (pathname === '/api/zhihu') {
-        const before = Number(searchParams.get('before')), after = Number(searchParams.get('after'));
-        rows = readerTopic === 'history' ? readerArchive.filter(row => !before || row.cursor < before) :
-          (rounds.get(readerTopic)?.items || []).filter(row => row.cursor > after);
+        const after = Number(searchParams.get('after'));
+        rows = (rounds.get(readerTopic)?.items || []).filter(row => row.cursor > after);
       } else if (pathname === '/api/zhihu/select' || pathname === '/api/zhihu/run') {
         const command = JSON.parse(request.postData());
         readerCommands.push(command);
@@ -2081,12 +2106,14 @@ async function run() {
         readerRevision++;
         const round = rounds.get(readerTopic);
         if (pathname.endsWith('/select')) {
-          if (round?.status === 'running') round.status = 'paused';
           readerTopic = command.topic;
         } else {
           assert.equal(command.topic, readerTopic);
           assert.notEqual(readerTopic, 'history');
-          if (command.enabled) rounds.set(readerTopic, {token: 'round-' + readerRevision, status:'running', items:[]});
+          if (command.enabled) {
+            for (const previous of rounds.values()) previous.status = 'paused';
+            rounds.set(readerTopic, {token:'run-' + readerRevision, status:'running', items:round?.items || []});
+          }
           else round.status = 'paused';
         }
       } else return request.respond({status: 404});
@@ -2180,9 +2207,9 @@ async function run() {
     assert.equal(shell.url(), locationBefore);
     assert.equal(await shell.title(), '业务组件 · Loom');
     assert.equal(await shell.$('#businessZhihu form, #businessZhihu details'), null);
-    await runLabel('启动浏览');
+    await runLabel('开启筛选');
     await shell.click('#zhRun');
-    await runLabel('暂停浏览');
+    await runLabel('暂停筛选');
     addMatch(43);
     await shell.waitForSelector('.zh-story[data-id="answer-43"]', {visible:true});
     for (let n = 44; n <= 64; n++) addMatch(n);
@@ -2198,46 +2225,49 @@ async function run() {
     assert.deepEqual(ids, Array.from({length:23}, (_, i) => 'answer-' + (43 + i)));
     await shell.reload({waitUntil:'domcontentloaded'});
     await selected('ai');
-    await runLabel('暂停浏览');
+    await runLabel('暂停筛选');
     await shell.waitForFunction(top => Math.abs(document.querySelector('#businessZhihu').scrollTop - top) <= 1, {}, position);
     assert.equal(readerCommands.length, 1);
+    const mark = await shell.evaluate(() => JSON.parse(localStorage.getItem('loom.zhihu.position.ai')));
+    assert.notEqual(mark.id, 'answer-43');
     await clickTopic('math');
-    assert.equal(rounds.get('ai').status, 'paused');
-    await runLabel('启动浏览');
+    assert.equal(rounds.get('ai').status, 'running');
+    await runLabel('开启筛选');
     await waitCount(0);
     await shell.click('#zhRun');
-    await runLabel('暂停浏览');
+    await runLabel('暂停筛选');
+    assert.equal(rounds.get('ai').status, 'paused');
     addMatch(66);
     await shell.waitForSelector('.zh-story[data-id="answer-66"]');
-    rounds.get('math').status = 'done';
-    readerRevision++;
-    await runLabel('再刷一轮');
-    assert.equal(await shell.$eval('#zhPhase', e => e.textContent), '本轮已看完');
     await shell.click('#zhRun');
-    await runLabel('暂停浏览');
-    await waitCount(0);
-    await shell.click('#zhRun');
-    await runLabel('再刷一轮');
+    await runLabel('继续筛选');
     assert.equal(rounds.get('math').status, 'paused');
     await shell.click('#zhRun');
-    await runLabel('暂停浏览');
-    await clickTopic('history');
-    assert.equal(rounds.get('math').status, 'paused');
-    await shell.waitForSelector('#zhRun', {hidden:true});
-    await waitCount(20);
+    await runLabel('暂停筛选');
+    await waitCount(1);
     const link = await shell.$eval('.zh-story h3 a', a => [a.textContent, a.href, a.target]);
     assert.deepEqual(link, ['一次对照实验 66', 'https://www.zhihu.com/question/1/answer/66', '_blank']);
-    await scrollPanel('#businessZhihu', -1);
-    await waitCount(40);
-    await scrollPanel('#businessZhihu', -1);
-    await waitCount(readerArchive.length);
-    assert.ok(readerRequests.includes('/api/zhihu?before=47'));
-    assert.ok(readerRequests.every(path => !/^\/api\/zhihu\/(?:item|rule)/.test(path)));
+    assert.equal(await shell.$('#zhTopics [data-topic="history"]'), null);
+    // A changed height above the bookmark makes a saved scrollTop point at the wrong story.
+    await shell.addStyleTag({content:'.zh-story[data-id="answer-43"] {padding-bottom: 110px;}'});
+    await clickTopic('ai');
+    await runLabel('继续筛选');
+    assert.equal(rounds.get('math').status, 'running');
+    const atBookmark = () => shell.waitForFunction(mark => {
+      const port = document.querySelector('#businessZhihu');
+      const row = port.querySelector('[data-id="' + mark.id + '"]');
+      const scale = port.getBoundingClientRect().height / port.offsetHeight;
+      return row && Math.abs((port.querySelector('.zh-toolbar').getBoundingClientRect().bottom -
+        row.getBoundingClientRect().top) / scale - mark.offset) <= 1;
+    }, {}, mark);
+    await atBookmark();
+    assert.ok(readerRequests.some(path => path.includes('?after=')));
     await shell.focus('#zhTopics button:last-child');
     await shell.keyboard.press('Escape');
     await shell.waitForSelector('#businessZhihu', {hidden: true});
     await shell.click(toggle);
     await shell.waitForSelector('#businessZhihu', {visible: true});
+    await atBookmark();
     assert.equal(shell.url(), locationBefore);
     await shell.goto(origin + '#zhihu');
     await shell.waitForSelector(card + ' .zh-reader', {visible: true});
@@ -2277,14 +2307,15 @@ async function run() {
     assert.equal(new URL(shell.url()).hash, '#zhihu');
     assert.equal(await shell.title(), '知乎推荐 · Loom');
     assert.ok(await shell.$eval(feed, e => e.scrollWidth <= e.clientWidth && e.clientHeight > innerHeight * .8));
-    await selected('history');
-    await shell.waitForSelector('#zhRun', {hidden:true});
-    while (await shell.$eval(feed, e => e.querySelectorAll('.zh-story').length) < readerArchive.length) {
+    await selected('ai');
+    await runLabel('继续筛选');
+    while (await shell.$eval(feed, e => e.querySelectorAll('.zh-story').length) < rounds.get('ai').items.length) {
       const previous = await shell.$$eval(feed + ' .zh-story', rows => rows.length);
       await scrollPanel(feed, -1);
       await shell.waitForFunction(n => document.querySelectorAll('#phoneReaderFeed .zh-story').length > n, {}, previous);
     }
     const phonePosition = await scrollPanel(feed, -1);
+    await shell.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
     const commandCount = readerCommands.length;
     await shell.goBack();
     await shell.waitForSelector(chatLogo, {visible:true});
@@ -2298,9 +2329,9 @@ async function run() {
     await positionRestored();
     assert.equal(readerCommands.length, commandCount);
     await clickTopic('ai');
-    await runLabel('再刷一轮');
+    await runLabel('继续筛选');
     await shell.tap('#zhRun');
-    await runLabel('暂停浏览');
+    await runLabel('暂停筛选');
     addMatch(67);
     await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
     const liveCommands = readerCommands.length;
@@ -2315,7 +2346,7 @@ async function run() {
     await shell.waitForSelector(chatLogo, {visible:true});
     await shell.goBack();
     await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
-    await runLabel('暂停浏览');
+    await runLabel('暂停筛选');
     assert.equal(readerCommands.length, liveCommands);
     await shell.setViewport({width:1280, height:760, isMobile:true, hasTouch:true});
     await shell.waitForSelector(card + ' [data-id="answer-67"]', {visible:true});
@@ -2334,7 +2365,7 @@ async function run() {
     firstState.resolve();
     await checkReader();
     assert.deepEqual(errors, []);
-    console.log('Zhihu rounds, live results, paging, mobile sidebar gestures, history navigation and reload recovery passed.');
+    console.log('Continuous Zhihu filters, stable per-topic positions, live results, paging, mobile sidebar gestures, history navigation and reload recovery passed.');
     return;
   }
   async function checkBusiness() {

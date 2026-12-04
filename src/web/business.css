@@ -260,6 +260,7 @@
   background: var(--surface); border: 1px solid var(--line); border-radius: 4px;
 }
 .zh-reader button:disabled { color: var(--muted); }
+.zh-toolbar { position: sticky; top: 0; z-index: 1; display: flow-root; background: var(--surface); }
 .zh-controls, .zh-topics { display: flex; align-items: center; gap: .45em; flex-wrap: wrap; }
 .zh-controls { justify-content: space-between; margin-block: .55em; }
 .zh-controls, .zh-matches, #zhNotice, #zhEmpty { color: var(--muted); }
@@ -298,7 +299,7 @@
     padding: 0 max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
   }
   .phone-reader-feed .zh-topics {
-    position: sticky; top: 0; z-index: 1; flex-wrap: nowrap; overflow-x: auto;
+    flex-wrap: nowrap; overflow-x: auto;
     margin: 0; padding-block: .6rem; background: var(--surface);
   }
   .phone-reader-feed .zh-topics button { flex: none; min-height: 2.5rem; padding-inline: .85rem; border-radius: 2rem; }

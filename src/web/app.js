@@ -142,10 +142,6 @@ const phoneBusinessStage = $("phoneBusinessStage");
 function interactiveBusinessPage() {
   return workspacePage === "business" && !phoneNavigation.matches;
 }
-function shouldPauseRecording(source) {
-  return workspacePage !== "chat" && !interactiveBusinessPage() &&
-    (workspacePage === "business" || workspacePage === "zhihu" || source === "business");
-}
 function syncCanvasSurface() {
   const inDrawer = workspacePage === "chat" && phoneNavigation.matches && drawerBusinessOpen;
   const visible = authenticated && (workspacePage === "business" || inDrawer);
@@ -409,7 +405,6 @@ function syncWorkspacePage() {
   if (changed) {
     setBusinessVoiceNotice("");
   }
-  if (recording?.phase === "recording" && shouldPauseRecording(recording.source)) toggleRecording();
   const showRail = readingSurface === "chat" && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
   if (chatRail) chatRail.hidden = !showRail;
   const showPhoneActivity = readingSurface === "chat" && phoneNavigation.matches &&
@@ -1962,7 +1957,6 @@ async function startRecording(source) {
     draft.phase = "recording";
     startMeter(draft);
     updateComposer();
-    if (shouldPauseRecording(source)) toggleRecording();
     if (restoreFocus && (document.activeElement === document.body || document.activeElement === currentRecordButton())) {
       toggleRecordingButton.focus({ preventScroll: true });
     }

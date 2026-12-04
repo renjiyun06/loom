@@ -138,6 +138,12 @@
 .canvas-toolbar, .canvas-toolbar .workspace-voice { --voice-button-width: 1.75rem; --voice-button-height: 1.75rem; }
 #businessTools .workspace-voice { box-shadow: inset 1px 0 var(--line); }
 .workspace-voice-dock { z-index: 5; }
+@media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
+  :is(.workspace-voice-dock, .business-voice-panel):has(.recording:not([hidden])) {
+    background: transparent;
+    border-color: transparent;
+  }
+}
 @media (pointer: coarse) {
   .canvas-toolbar, .canvas-toolbar .workspace-voice { --voice-button-width: 2.75rem; --voice-button-height: 2.75rem; }
   .canvas-toolbar button, .canvas-toolbar #recordButton { width: 2.75rem; height: 2.75rem; }

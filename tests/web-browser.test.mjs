@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import {createBrowserWorkspace} from '../src/web/browser-workspace.mjs';
+import {openBrowserNetwork, publicAddress} from '../src/web/browser-network.mjs';
+
+test('saved browser tabs, order, bookmarks and selection survive reopening without launching Chrome', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-tab-state-'));
+  t.after(() => fs.rm(dir, {recursive: true, force: true}));
+  let workspace = createBrowserWorkspace(dir, () => assert.fail('Chrome should open only for a live page'));
+  assert.deepEqual(workspace.state(), {tabs: [], bookmarks: [], active: null});
+  const one = (await workspace.change({action: 'new', url: 'example.org'})).active;
+  const two = (await workspace.change({action: 'new', url: 'https://www.w3.org/'})).active;
+  await workspace.change({action: 'select', id: one});
+  await workspace.change({action: 'bookmark', id: one});
+  const state = workspace.state();
+  assert.equal(state.tabs[0].id, one);
+  assert.equal(state.tabs[1].id, two);
+  assert.equal(state.bookmarks[0].url, 'https://example.org/');
+  await workspace.close();
+  workspace = createBrowserWorkspace(dir);
+  assert.deepEqual(workspace.state(), state);
+  await assert.rejects(workspace.change({action: 'new', url: 'file:///C:/Windows'}), /HTTP/);
+  const after = await workspace.change({action: 'close', id: one});
+  assert.equal(after.active, two);
+  assert.equal(after.bookmarks.length, 1);
+  await workspace.close();
+});
+
+test('browser network excludes host services, private IPs and mapped addresses', async (t) => {
+  for (const ip of [
+    '127.0.0.1',
+    '10.1.2.3',
+    '192.168.1.1',
+    '172.16.2.3',
+    '169.254.169.254',
+    '::1',
+    '::ffff:127.0.0.1',
+    'fd12::1',
+    '2002:7f00:1::'
+  ])
+    assert.equal(publicAddress(ip), false, ip);
+  assert.equal(publicAddress('1.1.1.1'), true);
+  assert.equal(publicAddress('2606:4700:4700::1111'), true);
+  const proxy = await openBrowserNetwork();
+  t.after(() => proxy.close());
+  const address = new URL(proxy.url);
+  const code = await new Promise((resolve, reject) => {
+    http
+      .get({hostname: address.hostname, port: address.port, path: 'http://localhost/'}, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      })
+      .on('error', reject);
+  });
+  assert.equal(code, 403);
+});

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import readline from 'node:readline/promises';
+import {chromiumPath} from '../tools/chromium.mjs';
 
 const origin = 'http://loom-mermaid.invalid';
 const sourceRoot = import.meta.dirname;
@@ -26,17 +27,6 @@ const document = `<!doctype html>
 <div id="diagram"></div>
 <script type="module" src="/page.mjs"></script>
 </body></html>`;
-
-function chromiumPath() {
-  const programFiles = [process.env.ProgramW6432, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA];
-  const candidates = programFiles.filter(Boolean).flatMap((base) => [
-    path.join(base, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    path.join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-  ]);
-  const executable = candidates.find(existsSync);
-  if (!executable) throw new Error('未找到 Chrome 或 Edge。');
-  return executable;
-}
 
 async function respond(request) {
   const url = new URL(request.url());

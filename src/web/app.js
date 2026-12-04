@@ -273,7 +273,7 @@ function syncBusinessPage(visible) {
   }
   if (businessLoad) return;
   businessLoad = import("./business-page.js").then(({createBusinessPage}) => {
-    businessPage = createBusinessPage({...activityClient, onReaderHost(host) {
+    businessPage = createBusinessPage({...activityClient, fetchApi, onReaderHost(host) {
       canvasReaderHost = host;
       syncZhihuReader();
     }, createCardMessages, isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {

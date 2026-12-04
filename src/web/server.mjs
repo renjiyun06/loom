@@ -17,6 +17,7 @@ import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from 
 import {readBusinessSources} from './business-sources.mjs';
 import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
+import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
 
 const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.json'), 'utf8')
   .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
@@ -30,6 +31,7 @@ const assets = new Map([
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
   ['/business-canvas.js', ['business-canvas.js', 'text/javascript; charset=utf-8']],
+  ['/browser-card.js', ['browser-card.js', 'text/javascript; charset=utf-8']],
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
@@ -381,7 +383,7 @@ async function readSnapshot(cache, read, maxAge = 700) {
 }
 
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic,
-  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, businessRoot = root, mermaid}, bridge = createLiveBridge()) {
+  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, businessRoot = root, mermaid, browserWorkspace}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
       typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
@@ -558,7 +560,29 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
-    if (method === 'POST' && url.pathname === '/api/logout') {
+    if (url.pathname.startsWith('/api/business/browser/')) {
+      if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
+        throw new WebError(403, '请求来源不匹配。');
+      if (!browserWorkspace) throw new WebError(503, '浏览器组件尚未就绪。');
+      const action = url.pathname.slice('/api/business/browser/'.length);
+      try {
+        if (method === 'GET' && action === 'state') respond(response, 200, browserWorkspace.state());
+        else if (method === 'POST' && action === 'action') respond(response, 200, await browserWorkspace.change(await jsonBody(request, 16000, '浏览器')));
+        else if (method === 'POST' && action === 'input') {
+          await browserWorkspace.input(await jsonBody(request, 96000, '浏览器输入'));
+          respond(response, 200, {ok:true});
+        } else if (method === 'GET' && action === 'stream') {
+          const check = setInterval(() => { if (!loginSessions.expiry(session.token, requestOrigin)) response.destroy(); }, 5000);
+          response.once('close', () => clearInterval(check));
+          await browserWorkspace.stream(url.searchParams.get('id'), response);
+        } else throw new WebError(404, '找不到这个浏览器操作。');
+      } catch (error) {
+        if (error instanceof BrowserError) throw new WebError(error.status, error.message);
+        if (error instanceof WebError) throw error;
+        console.error('Business browser:', error.name, String(error.message).slice(0,240));
+        throw new WebError(503, '专用 Chrome 暂时无法连接，请重试。');
+      }
+    } else if (method === 'POST' && url.pathname === '/api/logout') {
       loginSessions.revoke(session.token, requestOrigin);
       overview.revoke(session.token, requestOrigin);
       chatActivity.revoke(session.token, requestOrigin);
@@ -815,14 +839,16 @@ export async function start(config) {
   await fs.mkdir(path.dirname(sessionDatabase), {recursive: true});
   const bridge = createLiveBridge();
   const mermaid = createMermaidRenderer();
+  const browserWorkspace = createBrowserWorkspace(path.join(root, 'state', 'web', 'browser'));
   const loginSessions = new LoginSessions(sessionDatabase);
   try {
     const server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
-      createHandler({...config, origin, loginSessions, mermaid, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
+      createHandler({...config, origin, loginSessions, mermaid, browserWorkspace, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
     server.once('close', () => {
       bridge.close();
       loginSessions.close();
       mermaid.close().catch(() => {});
+      browserWorkspace.close().catch(() => {});
     });
     await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
     return server;

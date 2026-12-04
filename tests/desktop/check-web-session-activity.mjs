@@ -385,8 +385,10 @@ async function assertPhoneMessageMetadata(page, activeMessage, desktopAnimation)
     ['queued', '等待处理', ['promote', 'cancel']], ['priority', '优先排队中', ['cancel']],
     ['short', '等待处理', ['promote', 'cancel']],
   ];
-  const measure = id => page.$eval('[data-id="' + id + '-user"]', row => {
+  const measure = id => page.$eval('[data-id="' + id + '-user"]', async row => {
     row.scrollIntoView({block: 'center'});
+    // The scroll handler hides the jump-to-latest button when the last row comes into view.
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const body = row.querySelector('.message-body').getBoundingClientRect();
     const time = row.querySelector('.message-time');
     const date = time.getBoundingClientRect();
@@ -1964,10 +1966,14 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
         return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
           rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1;
       });
-      return {outside: outside.map(n => n.dataset.nodeId), controls: svg.parentElement.querySelectorAll(
-        'button, a, [tabindex], [aria-expanded], foreignObject, .business-tools').length};
+      return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.parentElement.querySelectorAll(
+        'button, a, [tabindex], [aria-expanded], foreignObject, .business-tools')].map(el => el.dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: 0});
+    assert.deepEqual(stage, {outside: [], controls: ['browser']});
+    await page.tap(selector + ' [data-node-id="browser"]');
+    await page.waitForSelector('.phone-browser-dialog[open] .bc-browser-bar', {visible:true});
+    await page.tap('.phone-browser-dialog > button');
+    await page.waitForSelector('.phone-browser-dialog', {hidden:true});
     const geometry = () => page.$eval(selector, svg => [svg.querySelector('.bc-world').getAttribute('transform'),
       ...[...svg.querySelectorAll('.bc-node')].map(n => n.getAttribute('transform'))]);
     const before = await geometry();
@@ -2098,6 +2104,7 @@ async function run() {
     ['/zhihu-reader.js', ['zhihu-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
+    ['/browser-card.js', ['browser-card.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],

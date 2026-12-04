@@ -279,8 +279,6 @@ function renderNode(group, node, voiceControl, detail) {
   const [shape, seams, bodyTop = 0, shapeBottom = node.height] = outline(node);
   const bodyBottom = shapeBottom - (node.height - node.data.height);
   const middle = (bodyTop + bodyBottom) / 2;
-  const conversation = detail?.kind === "conversation";
-  const openConversation = conversation && !detail.body.hidden;
   const drawing = group.firstElementChild;
   drawing.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
@@ -322,41 +320,31 @@ function renderNode(group, node, voiceControl, detail) {
     titleWidth -= tagWidth + 7;
   }
   fitText(titleEl, titleWidth);
-  if (openConversation) {
-    centerVertically(titleEl, middle);
-    const glyph = icon.getBBox();
-    icon.setAttribute("transform", "translate(14 " + (middle - .9 * (glyph.y + glyph.height / 2)) + ") scale(.9)");
-  }
   if (subtitle) {
-    const fields = openConversation ? element("g") : content;
-    if (openConversation) content.append(fields);
-    const fieldStart = openConversation ? start + titleEl.getComputedTextLength() + 10 : start;
-    const fieldWidth = right - fieldStart;
-    const sub = element("text", { class: "bc-subtitle", x: fieldStart, y: 20,
+    const sub = element("text", { class: "bc-subtitle", x: start, y: 20,
       "text-anchor": "start" }, subtitle);
-    fields.append(sub);
+    content.append(sub);
     if (node.sideMetric) {
       const metric = element("text", {class:"bc-side-metric", x:right, y:20, "text-anchor":"end"}, node.sideMetric);
       metric.classList.toggle("needs-attention", !!node.needsAttention);
-      fields.append(metric);
+      content.append(metric);
       // Use two lines when the values outgrow the row, keeping both counts readable.
-      if (sub.getComputedTextLength() + metric.getComputedTextLength() + 8 > fieldWidth) {
-        if (!openConversation) icon.setAttribute("transform", "translate(14 -14) scale(0.9)");
-        metric.setAttribute("x", fieldStart);
+      if (sub.getComputedTextLength() + metric.getComputedTextLength() + 8 > available) {
+        icon.setAttribute("transform", "translate(14 -14) scale(0.9)");
+        metric.setAttribute("x", start);
         metric.setAttribute("y", 38);
         metric.setAttribute("text-anchor", "start");
         for (const field of [sub, metric]) {
-          if (field.getComputedTextLength() > fieldWidth) {
-            field.setAttribute("textLength", fieldWidth);
+          if (field.getComputedTextLength() > available) {
+            field.setAttribute("textLength", available);
             field.setAttribute("lengthAdjust", "spacingAndGlyphs");
           }
         }
       }
-    } else fitText(sub, fieldWidth);
-    if (openConversation) centerVertically(fields, middle);
+    } else fitText(sub, available);
   }
   // Center the measured rows between the visible rim and the usable bottom of the shape.
-  if (!openConversation) centerVertically(content, middle);
+  centerVertically(content, middle);
 }
 
 export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, details, readOnly = false }) {
@@ -778,7 +766,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   function fitView() {
     if (!width || !height || !graphBounds) { transform(); return; }
     if (viewMode === "initial" && narrowView()) {
-      const entry = nodes.get("channel");
+      const entry = nodes.get("channel:mail");
       const main = nodes.get("session:main");
       const anchor = entry || main || nodes.values().next().value;
       const scale = clamp(width / 430, .85, .95);
@@ -842,7 +830,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
         const kind = n.jokeReady !== undefined ? "joke" : n.snapshotProjectId ? "snapshot" : n.sessionId ? "activity" :
-          n.id === "zhihu" ? "zhihu" : n.id === "channel" ? "conversation" : n.id === "call-queue" ? "queue" : null;
+          n.id === "zhihu" ? "zhihu" : n.id === "call-queue" ? "queue" : null;
         if (details && kind) {
           const view = details.get(kind, n);
           const {toggle, body} = view;
@@ -851,7 +839,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
           summary.append(view.controls ?? toggle);
           panel.append(body);
           group.append(summary, panel);
-          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: ["conversation", "snapshot", "joke", "zhihu"].includes(kind), unit: 1});
+          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: ["snapshot", "joke", "zhihu"].includes(kind), unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
         nodeGroups.set(n.id, group);

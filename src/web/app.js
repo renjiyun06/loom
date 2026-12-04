@@ -71,7 +71,6 @@ const chatOptions = $("chatOptions");
 let registeredChats = ["main"];
 const chatDrafts = new Map();
 let chatId = "main";
-let historyChatId = "main";
 let chatEntriesRequest, nextChatEntriesRead = 0;
 let session = 0;
 
@@ -176,11 +175,10 @@ for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, e
 });
 let authenticated = false;
 let workspacePage = "chat";
-let conversationHost;
 let drawerBusinessOpen = false;
 let drawerQueueOpen = false;
 let readingSurface = "chat";
-const readingPositions = new Map();
+let chatReadingPosition;
 let busy = false;
 let activeMessageId;
 let suspendedMessageId;
@@ -222,7 +220,7 @@ const activityClient = {
   api,
   renderReply: (target, value) => renderAnswer(target, value, false),
   openOverview: signal => fetchApi("overview/events", {signal, headers: {Accept: "text/event-stream"}}),
-  openSummaries: (signal, cursor) => fetchApi("chat-activity/events" + (chatId === "main" ? "" : "?session=" + encodeURIComponent(chatId)), {signal,
+  openSummaries: (signal, cursor, owner = chatId) => fetchApi("chat-activity/events" + (owner === "main" ? "" : "?session=" + encodeURIComponent(owner)), {signal,
     headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
 };
@@ -278,10 +276,7 @@ function syncBusinessPage(visible) {
     businessPage = createBusinessPage({...activityClient, onReaderHost(host) {
       canvasReaderHost = host;
       syncZhihuReader();
-    }, onConversationToggle(host) {
-      conversationHost = host;
-      syncWorkspacePage();
-    }, isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
+    }, createCardMessages, isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
       if (recording && recording.chatId !== id) return;
       $("businessVoicePanel").dataset.session = id;
       closeInlineVoice();
@@ -505,29 +500,12 @@ function syncWorkspacePage() {
   const chat = page === "chat";
   const changed = workspacePage !== page;
   if (changed) zhihuReader?.hide();
-  const nextReader = !authenticated ? null : chat ? "chat" : business && !phoneNavigation.matches && conversationHost ? "business" : null;
+  const nextReader = authenticated && chat ? "chat" : null;
   const readerChanged = nextReader !== readingSurface;
   if (readerChanged && readingSurface) {
-    readingPositions.set(readingSurface, following ? null : rememberChatPosition());
-  }
-  const nextHistoryId = nextReader === "business" ? "main" : chatId;
-  if (historyChatId !== nextHistoryId) {
-    historyChatId = nextHistoryId;
-    resetMessageHistory();
-    if (authenticated) refreshState();
+    chatReadingPosition = following ? null : rememberChatPosition();
   }
   const chatPane = $("chat");
-  const embedded = nextReader === "business";
-  const parent = embedded ? conversationHost : chatPane;
-  if (messageScroll.parentElement !== parent) {
-    const before = embedded ? null : chatPane.querySelector(".chat-bottom");
-    // A state-preserving move keeps a playing voice message alive in supporting browsers.
-    if (parent.moveBefore) parent.moveBefore(messageScroll, before);
-    else parent.insertBefore(messageScroll, before);
-    if (embedded) parent.append($("jumpButton"));
-    else composer.parentElement.prepend($("jumpButton"));
-    setText($("emptyChat").querySelector("h2"), embedded ? "暂无对话" : "开始聊天");
-  }
   workspacePage = page;
   readingSurface = nextReader;
   chatPane.hidden = readingSurface !== "chat";
@@ -573,7 +551,7 @@ function syncWorkspacePage() {
     stopToolbarRead();
     refreshToolbar(true);
     if (chat) resizeComposer();
-    const position = readingPositions.get(readingSurface);
+    const position = chatReadingPosition;
     if (position) {
       const {anchor, offset, scrollTop} = position;
       messageScroll.scrollTop = anchor?.isConnected ? messageScroll.scrollTop + messageOffset(anchor) - offset : scrollTop;
@@ -975,7 +953,6 @@ function resetMessageHistory() {
 
 function resetChatView(switching = false) {
   session += 1;
-  historyChatId = chatId;
   resetMessageHistory();
   stopToolbarRead();
   toolbarAction = undefined;
@@ -986,7 +963,7 @@ function resetChatView(switching = false) {
   showToolbarNotice();
   closeInlineVoice();
   clearRecording();
-  readingPositions.clear();
+  chatReadingPosition = undefined;
   if (!switching) chatActivity?.reset();
   callQueue?.reset();
   sending = false;
@@ -1013,7 +990,6 @@ function leaveChat(message = "") {
   chatActivity?.setSession?.(chatId);
   updateChatLabels();
   authenticated = false;
-  conversationHost = undefined;
   syncWorkspacePage();
   sessionActivity?.reset();
   businessPage?.reset();
@@ -1135,8 +1111,8 @@ async function refreshState() {
   }
 }
 
-async function readMessagePage(path, signal) {
-  const page = await api(chatPath(path, historyChatId), { signal });
+async function readMessagePage(path, signal, owner = chatId) {
+  const page = await api(chatPath(path, owner), { signal });
   if (!Array.isArray(page?.messages)) throw new Error("Loom 返回了无法读取的消息记录。");
   return page;
 }
@@ -1167,15 +1143,10 @@ async function refreshOlderUnansweredMessages(previousId, state, missing, reques
   if (!page || request !== poll || request.signal.aborted) return;
   olderQueueRefreshBefore = page.nextBefore ?? Infinity;
 
-  const groups = new Map();
-  for (const message of page.messages) {
-    const sequence = message.sequence;
-    if (!tracked.has(sequence)) continue;
-    if (!groups.has(sequence)) groups.set(sequence, []);
-    groups.get(sequence).push(message);
-  }
   // The history page can include gaps between tracked rows. Merge each sequence independently.
-  for (const messages of groups.values()) renderMessagePage(messages);
+  for (const group of messageGroups(page.messages)) {
+    if (tracked.has(group[0].sequence)) renderMessagePage(group);
+  }
   if (following) scrollToLatest();
 }
 
@@ -1202,12 +1173,7 @@ async function loadOlderMessages() {
     const anchorTop = anchor && readingSurface ? messageOffset(anchor) : 0;
     // State polling may already have refreshed an out-of-page active message while history was loading.
     // Keep that row unless this page supplies a committed reply that has not yet appeared.
-    for (let i = 0; i < page.messages.length;) {
-      const start = i++;
-      while (i < page.messages.length && page.messages[i].sequence === page.messages[start].sequence) i++;
-      const messages = page.messages.slice(start, i);
-      if (messages.some(message => !messageNodes.has(message.id))) renderMessagePage(messages);
-    }
+    prependMessagePage(page.messages);
     historyBefore = page.nextBefore;
     updateHistoryButton();
     // Keep the former first row at the same position as history is prepended.
@@ -1628,7 +1594,7 @@ imagePreviewImage.addEventListener("error", () => {
   showError("imagePreviewStatus", "图片无法预览，可以下载后查看。");
 });
 
-function attachmentChip(file, onRemove) {
+function attachmentChip(file, onRemove, owner = chatId) {
   const name = file.name || "下载附件";
   const canPreview = previewableImageExtension.test(name.trimEnd());
   const icon = $(canPreview || /\.svg$/i.test(name.trimEnd()) ? "attachmentImageIcon" : "attachmentFileIcon");
@@ -1644,14 +1610,14 @@ function attachmentChip(file, onRemove) {
     remove.addEventListener("click", onRemove);
     item.append(remove);
   } else {
-    label.href = file.url || "/api/" + chatPath("attachment/" + encodeURIComponent(file.id), historyChatId);
+    label.href = file.url || "/api/" + chatPath("attachment/" + encodeURIComponent(file.id), owner);
     label.download = file.name || "";
     if (canPreview) enableImagePreview(label, name);
   }
   return item;
 }
 
-function newMessage() {
+function newMessage(card) {
   const row = element("li", "message");
   const time = element("time", "message-time");
   time.hidden = true;
@@ -1688,7 +1654,7 @@ function newMessage() {
   details.append(state);
   footer.append(details, time);
   row.append(body, footer);
-  const node = { row, footer, details, time, audio, voiceFallback, content, attachments, corrections, correctionList, state, statusText, dots, promote, cancel, error };
+  const node = { card, row, footer, details, time, audio, voiceFallback, content, attachments, corrections, correctionList, state, statusText, dots, promote, cancel, error };
   promote.addEventListener("click", () => actOnMessage(node, "promote"));
   cancel.addEventListener("click", () => actOnMessage(node, "cancel"));
   return node;
@@ -1697,7 +1663,8 @@ function newMessage() {
 async function actOnMessage(node, action) {
   if (!authenticated || node[action].hidden || node[action].disabled) return;
   const generation = session;
-  const owner = historyChatId;
+  const owner = node.card?.id ?? chatId;
+  const current = () => node.row.isConnected && (node.card || generation === session);
   const messageId = node.row.dataset.id.slice(0, -"-user".length);
   node.promote.disabled = node.cancel.disabled = true;
   node.error.hidden = true;
@@ -1708,7 +1675,7 @@ async function actOnMessage(node, action) {
       body: JSON.stringify({ messageId }),
       failure: action === "cancel" ? "取消失败，请重试。" : "插队失败，请重试。",
     });
-    if (generation !== session || owner !== historyChatId) return;
+    if (!current()) return;
     if (action === "cancel") {
       node.cancelled = true;
       node.unanswered = node.cancellable = false;
@@ -1716,24 +1683,25 @@ async function actOnMessage(node, action) {
     } else if (!node.promote.hidden) {
       updateMessageState(node, false, true, true);
     }
-    callQueue?.refresh();
+    if (owner === chatId) callQueue?.refresh();
   } catch (error) {
-    if (generation !== session || owner !== historyChatId) return;
+    if (!current()) return;
     if (error.status === 401) leaveChat(signInExpired);
     else {
       setText(node.error, error.message);
       node.error.hidden = false;
     }
   } finally {
-    if (generation === session && owner === historyChatId) {
-      stopPolling();
-      await refreshState();
-      if (generation === session && owner === historyChatId) node.promote.disabled = node.cancel.disabled = false;
+    if (current()) {
+      if (!node.card) { stopPolling(); await refreshState(); }
+      if (current()) node.promote.disabled = node.cancel.disabled = false;
     }
   }
 }
 
 function updateMessage(node, data) {
+  const owner = node.card?.id ?? chatId;
+  const media = node.card?.media ?? mediaNodes;
   const user = data.role === "user";
   node.row.dataset.role = data.role;
   if (node.at !== data.at) {
@@ -1765,18 +1733,18 @@ function updateMessage(node, data) {
   const attachments = Array.isArray(data.attachments) ? data.attachments : [];
   const attachmentSignature = JSON.stringify(attachments);
   if (node.attachmentSignature !== attachmentSignature) {
-    node.attachments.replaceChildren(...attachments.filter((file) => file.id).map((file) => attachmentChip(file)));
+    node.attachments.replaceChildren(...attachments.filter((file) => file.id).map((file) => attachmentChip(file, null, owner)));
     node.attachments.hidden = !node.attachments.childElementCount;
     node.attachmentSignature = attachmentSignature;
   }
   const audio = data.audio;
   if (publicSession && (audio?.url || attachments.some((file) => file.url))) {
-    mediaNodes.add(node);
+    media.add(node);
     node.refreshMediaAt = Date.now() + mediaRefreshInterval;
   } else {
-    mediaNodes.delete(node);
+    media.delete(node);
   }
-  const source = audio?.id && audio.playable !== false ? audio.url || "/api/" + chatPath("audio/" + encodeURIComponent(audio.id), historyChatId) : "";
+  const source = audio?.id && audio.playable !== false ? audio.url || "/api/" + chatPath("audio/" + encodeURIComponent(audio.id), owner) : "";
   const showPlayer = source || (Number.isFinite(audio?.durationSeconds) && audio.durationSeconds > 0);
   if (node.voicePlayer && (!showPlayer || node.audioId !== audio?.id)) {
     node.voicePlayer.dispose();
@@ -1798,8 +1766,8 @@ function updateMessage(node, data) {
   node.cancelled = user && data.cancelled === true;
   node.cancellable = user && data.cancellable === true;
   node.unanswered = node.cancellable || (user && (data.queued === true || data.processing === true || data.waitingToResume === true));
-  const processing = node.unanswered && data.id === `${activeMessageId}-user`;
-  const waiting = node.unanswered && data.id === `${suspendedMessageId}-user`;
+  const processing = node.unanswered && data.id === `${node.card ? node.card.activeMessageId : activeMessageId}-user`;
+  const waiting = node.unanswered && data.id === `${node.card ? node.card.suspendedMessageId : suspendedMessageId}-user`;
   const queued = node.unanswered && data.queued === true && !processing && !waiting;
   updateMessageState(node, processing, queued, data.priority === true, waiting);
 }
@@ -1821,39 +1789,89 @@ function updateMessageState(node, processing, queued, priority, waiting = false)
   if (node.promote.hidden && node.cancel.hidden) node.error.hidden = true;
 }
 
-function removeMessage(row) {
-  const node = messageNodes.get(row.dataset.id);
+function removeMessage(row, nodes = messageNodes) {
+  const node = nodes.get(row.dataset.id);
   node.voicePlayer?.dispose();
-  mediaNodes.delete(node);
-  messageNodes.delete(row.dataset.id);
+  (node.card?.media ?? mediaNodes).delete(node);
+  nodes.delete(row.dataset.id);
   const next = row.nextElementSibling;
   releaseDiagrams(row);
   row.remove();
   return next;
 }
 
-function renderMessagePage(messages) {
+function renderMessagePage(messages, card) {
+  const nodes = card?.nodes ?? messageNodes, list = card?.list ?? messageList;
   if (!messages.length) return;
   const first = messages[0];
-  let current = messageNodes.get(first.id)?.row ?? null;
-  if (!current && first.sequence <= Number(messageList.lastElementChild?.dataset.sequence)) {
-    current = Array.from(messageList.children).find((row) => Number(row.dataset.sequence) >= first.sequence) ?? null;
+  let current = nodes.get(first.id)?.row ?? null;
+  if (!current && first.sequence <= Number(list.lastElementChild?.dataset.sequence)) {
+    current = Array.from(list.children).find((row) => Number(row.dataset.sequence) >= first.sequence) ?? null;
   }
   for (const message of messages) {
-    while (current && Number(current.dataset.sequence) < message.sequence) current = removeMessage(current);
-    let node = messageNodes.get(message.id);
+    while (current && Number(current.dataset.sequence) < message.sequence) current = removeMessage(current, nodes);
+    let node = nodes.get(message.id);
     if (!node) {
-      node = newMessage();
+      node = newMessage(card);
       node.row.dataset.id = message.id;
       node.row.dataset.sequence = message.sequence;
-      messageNodes.set(message.id, node);
+      nodes.set(message.id, node);
     }
     updateMessage(node, message);
     if (current === node.row) current = current.nextElementSibling;
-    else messageList.insertBefore(node.row, current);
+    else list.insertBefore(node.row, current);
   }
-  while (current && Number(current.dataset.sequence) <= messages.at(-1).sequence) current = removeMessage(current);
-  $("emptyChat").hidden = true;
+  while (current && Number(current.dataset.sequence) <= messages.at(-1).sequence) current = removeMessage(current, nodes);
+  if (!card) $("emptyChat").hidden = true;
+}
+
+function* messageGroups(messages) {
+  for (let i = 0; i < messages.length;) {
+    const start = i++;
+    while (i < messages.length && messages[i].sequence === messages[start].sequence) i++;
+    yield messages.slice(start, i);
+  }
+}
+
+function prependMessagePage(messages, card) {
+  const nodes = card?.nodes ?? messageNodes;
+  for (const group of messageGroups(messages)) {
+    if (group.some(message => !nodes.has(message.id))) renderMessagePage(group, card);
+  }
+}
+
+function createCardMessages(id, list) {
+  const card = {id, list, nodes: new Map(), media: new Set()};
+  let refreshBefore = Infinity;
+  return {
+    read: (path, signal) => readMessagePage(path, signal, id),
+    prepend: messages => prependMessagePage(messages, card),
+    render(batches, older, state) {
+      card.activeMessageId = state.activeMessageId;
+      card.suspendedMessageId = state.suspendedMessageId;
+      if (older) {
+        for (const group of messageGroups(older.messages)) {
+          if (group.some(message => card.nodes.has(message.id))) renderMessagePage(group, card);
+        }
+        refreshBefore = older.nextBefore ?? Infinity;
+      }
+      for (const batch of batches) if (batch?.length) renderMessagePage(batch, card);
+    },
+    olderSequence(batches) {
+      const now = Date.now();
+      const refreshed = new Set(batches.flatMap(batch => (batch ?? []).map(message => message.sequence)));
+      const candidates = [];
+      for (const node of card.nodes.values()) {
+        const sequence = Number(node.row.dataset.sequence);
+        if (!refreshed.has(sequence) && (node.unanswered || (card.media.has(node) && node.refreshMediaAt <= now))) candidates.push(sequence);
+      }
+      candidates.sort((a, b) => b - a);
+      return candidates.find(sequence => sequence < refreshBefore) ?? candidates[0];
+    },
+    dispose() {
+      while (list.firstElementChild) removeMessage(list.firstElementChild, card.nodes);
+    },
+  };
 }
 
 async function refreshHistoryMedia(request) {

@@ -47,7 +47,7 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, onConversationToggle, onReaderHost}) {
+export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, onReaderHost}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
@@ -64,7 +64,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     }
   }
 
-  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onConversationToggle, onReaderHost,
+  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, isInteractiveChat, createCardMessages, onReaderHost,
     onToggle(id, open) { desktopCanvas.toggleDetails(id, open); },
     onQueueChange() { if (canvas === phoneCanvas) schedulePaint(); },
   });
@@ -228,7 +228,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   return {show, hide, reset, openReader, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
-function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, onConversationToggle, onQueueChange, onReaderHost}) {
+function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {
   const activities = new Map();
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
@@ -310,29 +310,166 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     for (const target of [toggle, body]) target.addEventListener("keydown", close);
   }
 
+  function createConversation(id, body) {
+    const scroll = element("div", "message-scroll");
+    scroll.tabIndex = 0;
+    scroll.setAttribute("aria-label", id + " 聊天记录");
+    const history = element("div", "history");
+    const more = element("button", "quiet load-history", "加载更早的消息");
+    more.type = "button";
+    more.hidden = true;
+    const notice = element("p", "activity-message");
+    notice.setAttribute("role", "status");
+    const list = element("ol", "message-list");
+    const jump = element("button", "quiet jump", "回到最新消息");
+    jump.type = "button";
+    jump.hidden = true;
+    history.append(more, notice, list);
+    scroll.append(history);
+    body.append(scroll, jump);
+    const messages = createCardMessages(id, list);
+    let latest, before, pending, registeredChat, loaded = false, following = true;
+    function status(text) { setText(notice, text); notice.hidden = !text; }
+    function bottom() { scroll.scrollTop = scroll.scrollHeight; following = true; jump.hidden = true; }
+    async function earlier() {
+      if (pending || before == null) return;
+      const request = pending = new AbortController();
+      more.disabled = true;
+      const timeout = setTimeout(() => request.abort(), 15000);
+      try {
+        const page = await messages.read("history?before=" + before, request.signal);
+        if (request !== pending) return;
+        const anchor = list.firstElementChild, top = anchor?.offsetTop;
+        messages.prepend(page.messages);
+        before = page.nextBefore;
+        more.hidden = before == null;
+        more.textContent = "加载更早的消息";
+        if (anchor?.isConnected) scroll.scrollTop += anchor.offsetTop - top;
+      } catch (error) {
+        if (request !== pending) return;
+        if (error.status === 401) onUnauthorized();
+        else more.textContent = "重试加载更早的消息";
+      } finally {
+        clearTimeout(timeout);
+        if (request === pending) { pending = undefined; more.disabled = false; }
+      }
+    }
+    more.addEventListener("click", earlier);
+    jump.addEventListener("click", bottom);
+    scroll.addEventListener("scroll", () => {
+      if (!scroll.clientHeight) return;
+      following = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 48;
+      jump.hidden = following;
+      if (!following && scroll.scrollTop < 96) earlier();
+    });
+    const feed = watchFeed({onUnauthorized, interval: 2000, failureMessage: "暂时无法读取对话，正在重试。",
+      async fetchPage(signal) {
+        const state = await messages.read("state", signal), missed = [];
+        let cursor = state.nextBefore;
+        while (latest != null && cursor > latest + 1) {
+          const page = await messages.read("history?before=" + cursor, signal);
+          missed.push(page.messages);
+          cursor = page.nextBefore;
+        }
+        const batches = [...missed.reverse(), state.messages, state.olderActiveMessages,
+          state.olderSuspendedMessages, state.olderLatestReplyMessages];
+        const sequence = messages.olderSequence(batches);
+        const older = sequence == null ? null : await messages.read("history?before=" + (sequence + 1), signal);
+        return {state, batches, older};
+      },
+      onData({state, batches, older}) {
+        if (!loaded) before = state.nextBefore;
+        loaded = true;
+        messages.render(batches, older, state);
+        latest = state.messages.at(-1)?.sequence;
+        more.hidden = before == null;
+        status(list.childElementCount ? "" : "暂无对话");
+        if (following) bottom();
+      },
+      onError: status,
+    });
+    function stop() {
+      feed.stop();
+      pending?.abort();
+      pending = undefined;
+      more.disabled = false;
+      for (const audio of body.querySelectorAll("audio")) audio.pause();
+    }
+    return {
+      show(registered) {
+        if (registered) {
+          if (!loaded && !registeredChat) status("正在读取对话…");
+          feed.start();
+        } else if (registeredChat !== false) {
+          stop();
+          messages.dispose();
+          latest = before = undefined;
+          following = true;
+          loaded = false;
+          more.hidden = jump.hidden = true;
+          status("此会话尚未接入网页聊天。");
+        }
+        registeredChat = registered;
+      },
+      hide: stop,
+      dispose() { stop(); messages.dispose(); },
+    };
+  }
+
   function createActivity(id) {
     const toggle = element("button", "bc-detail-toggle bc-activity-toggle");
-    const body = element("div", "bc-detail-body bc-activity-body chat-activity-panel");
-    body.id = "business-activity-" + (++nextId);
+    const body = element("div", "bc-detail-body bc-session-body");
+    body.id = "business-session-" + (++nextId);
     body.hidden = true;
     toggle.type = "button";
     toggle.setAttribute("aria-controls", body.id);
     toggle.setAttribute("aria-expanded", "false");
     const summary = window.LoomSessionActivity.createRollingSummary();
-    const name = element("span", "sr-only", id + " 活动记录 ");
-    const arrow = LoomIcons.create("chevron-down", "activity-card-chevron");
-    toggle.append(name, summary.element, arrow);
-    const history = window.LoomSessionActivity.createTranscript({api, renderReply, onUnauthorized, body,
-      sessionId: id, showToolFooter: false, openSummaries: id === "main" ? openSummaries : undefined});
-    const view = {toggle, body, summary, history};
+    const name = element("span", "sr-only", id + " 会话详情 ");
+    toggle.append(name, summary.element, LoomIcons.create("chevron-down", "activity-card-chevron"));
+
+    const tabs = element("div", "bc-session-tabs");
+    tabs.setAttribute("role", "group");
+    tabs.setAttribute("aria-label", "会话视图");
+    const activity = element("div", "bc-activity-body chat-activity-panel");
+    const chat = element("div", "bc-conversation-body");
+    activity.id = body.id + "-activity";
+    chat.id = body.id + "-chat";
+    body.append(tabs, activity, chat);
+    const history = window.LoomSessionActivity.createTranscript({api, renderReply, onUnauthorized, body: activity,
+      sessionId: id, showToolFooter: false, openSummaries: id === "main" ? (signal, cursor) => openSummaries(signal, cursor, id) : undefined});
+    let selected = activity, reader;
+    function sync() {
+      const open = visible && !body.hidden;
+      activity.hidden = selected !== activity;
+      chat.hidden = selected !== chat;
+      if (open && !activity.hidden) history.show(); else history.hide();
+      if (open && !chat.hidden) {
+        reader ??= createConversation(id, chat);
+        reader.show(isInteractiveChat(id));
+      } else reader?.hide();
+    }
+    function select(panel) {
+      selected = panel;
+      for (const button of tabs.children) button.setAttribute("aria-pressed", String(button.getAttribute("aria-controls") === panel.id));
+      sync();
+    }
+    for (const [label, panel] of [["活动", activity], ["对话", chat]]) {
+      const button = element("button", "", label);
+      button.type = "button";
+      button.setAttribute("aria-controls", panel.id);
+      button.addEventListener("click", () => select(panel));
+      tabs.append(button);
+    }
+    select(activity);
+    const view = {toggle, body, summary, history, sync, dispose() { history.reset(); reader?.dispose(); }};
     toggle.addEventListener("click", () => {
       const open = body.hidden;
       body.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
       onToggle("session:" + id, open);
-      history.disclosure(open);
-      if (open && visible) history.show();
-      else history.hide();
+      if (selected === activity) history.disclosure(open);
+      sync();
     });
     bindEscape(toggle, body);
     paintActivity(id, view, false);
@@ -587,24 +724,6 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     if (kind === "zhihu") return readerView = createReaderView();
     if (kind === "joke") return jokeView = createJoke(node);
     if (kind === "snapshot") return createSnapshot(node);
-    if (kind === "conversation") {
-      const body = element("div", "bc-detail-body bc-conversation-body");
-      body.id = "businessConversation";
-      body.hidden = true;
-      const toggle = readerToggle(body, "展开网页对话");
-      toggle.classList.add("bc-conversation-toggle");
-      toggle.addEventListener("click", () => {
-        const open = body.hidden;
-        // Save the canvas reading position while the original messages are still visible.
-        if (!open) onConversationToggle(null);
-        body.hidden = !open;
-        toggle.setAttribute("aria-expanded", String(open));
-        toggle.setAttribute("aria-label", open ? "收起网页对话" : "展开网页对话");
-        onToggle("channel", open);
-        if (open) onConversationToggle(body);
-      });
-      return {toggle, body};
-    }
     if (kind === "queue") return queueView || createQueue();
     const id = node.sessionId;
     if (!activities.has(id)) activities.set(id, createActivity(id));
@@ -614,7 +733,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     const view = activities.get(row.id);
     if (!view) return;
     paintActivity(row.id, view, live);
-    if (visible && !view.body.hidden) view.history.refresh();
+    if (visible && !view.body.hidden && !view.body.querySelector(".bc-activity-body").hidden) view.history.refresh();
   }
   function setOverviewStatus(message) {
     if (overviewNotice === message) return;
@@ -624,9 +743,10 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   function reconcile(ids) {
     const present = new Set(ids);
     for (const [id, view] of activities) if (!present.has(id)) {
-      view.history.reset();
+      view.dispose();
       activities.delete(id);
     }
+    for (const view of activities.values()) if (!view.body.hidden) view.sync();
     registered = [...present];
     updateQueue();
   }
@@ -635,14 +755,14 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     syncReader();
     jokeView?.syncFeed();
     queueFeed.show();
-    if (visible) for (const view of activities.values()) if (!view.body.hidden) view.history.show();
+    for (const view of activities.values()) view.sync();
   }
   function hide() {
     visible = false;
     syncReader();
     jokeView?.syncFeed();
     queueFeed.hide();
-    for (const view of activities.values()) view.history.hide();
+    for (const view of activities.values()) view.sync();
   }
   function reset() {
     hide();

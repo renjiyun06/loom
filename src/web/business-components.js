@@ -89,9 +89,8 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     return parts.join("，");
   }
   const inputs = [
-    ["web", "channel", "网页对话", "未答", left, "统计用户发来的消息；未答表示尚无已保存的回复。"],
-    ["mail", "channel:mail", "邮件", "待办", 270, "统计已接入的来件和等待后续处理的邮件。"],
-    ["weixin", "channel:weixin", "微信", "待回复", 510, "统计收到的微信消息和仍在办理或发送回复的消息。"],
+    ["mail", "channel:mail", "邮件", "待办", left, "统计已接入的来件和等待后续处理的邮件。"],
+    ["weixin", "channel:weixin", "微信", "待回复", 270, "统计收到的微信消息和仍在办理或发送回复的消息。"],
   ].map(([key, id, title, unit, x, explanation]) => {
     const data = sources?.channels?.[key];
     const measure = key === "mail" ? " 封" : " 条";
@@ -173,13 +172,13 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     if (isLeft) {
       edge(tag + ":out", session, relay, outgoing.join("、"), "right", "left", .27, .27);
       edge(tag + ":in", relay, session, incomingLabel, "left", "right", .77, .77, [], live.length > 0);
-      // Both are structural links. Only main handles these three user channels.
+      // Both are structural links. Mail and Weixin are routed to main.
       if (name === "main") {
         inputs.forEach((input, i) => {
           const targetPort = .30 + i * .29;
           const y = 147 - i * 13;
           const route = [[input.x + input.width / 2, y], [session.x + session.width * targetPort, y]];
-          edge(input.id + "-main", input, session, ["对话", "收件", "接收消息"][i], "bottom", "top", .5, targetPort, route);
+          edge(input.id + "-main", input, session, ["收件", "接收消息"][i], "bottom", "top", .5, targetPort, route);
         });
         edge("main-conversation", session, conversation, "留下网页问答", "bottom", "top", .44 * conversation.width / session.width, .44);
       }

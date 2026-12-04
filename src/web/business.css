@@ -219,9 +219,20 @@
 .bc-joke-body article + article { border-top: 1px solid var(--line); margin-top: .65em; padding-top: .65em; }
 .bc-joke-meta { margin: 0; color: var(--muted); font-size: .86em; }
 .bc-joke-text { margin: .2em 0 0; white-space: pre-wrap; }
+.bc-session-body {
+  display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  border-block-start: 1px solid var(--line);
+}
+.bc-session-tabs { display: flex; gap: .8em; padding-inline: .6em; border-bottom: 1px solid var(--line); }
+.bc-session-tabs button {
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+  color: var(--muted); font: inherit; min-height: 2em; padding: .2em .15em;
+}
+.bc-session-tabs button[aria-pressed="true"] { color: var(--ink); border-bottom-color: currentColor; }
+.bc-session-body > .chat-activity-panel { border-block-start: 0; }
 .bc-conversation-body {
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  border-block-start: 1px solid var(--line); --inner-width: 100%;
+  min-height: 0; --inner-width: 100%;
 }
 :is(.bc-snapshot-body, .bc-joke-body, .bc-zhihu-body) {
   overflow: auto; overscroll-behavior: contain; padding: .5em .65em;
@@ -230,7 +241,7 @@
 .bc-snapshot-body > p { margin: 0 0 .4em; }
 .bc-snapshot-body > p:empty { display: none; }
 .bc-snapshot-meta, .bc-snapshot-status { color: var(--muted); }
-:is(.bc-activity-body, .bc-conversation-body, .bc-snapshot-body, .bc-joke-body, .bc-zhihu-body) {
+:is(.bc-session-body, .bc-activity-body, .bc-conversation-body, .bc-snapshot-body, .bc-joke-body, .bc-zhihu-body) {
   font-size: calc(var(--bc-text-size) * var(--bc-panel-type-scale, 1));
 }
 :is(.bc-activity-body, .bc-conversation-body, .bc-snapshot-body) :is(.message-text h2, .empty-chat h2) {
@@ -263,7 +274,7 @@
 .bc-conversation-body > .jump {
   position: static; place-self: end center; margin-block-end: .4rem; transform: none;
 }
-.bc-conversation-body .empty-chat p { display: none; }
+.bc-conversation-body .history { position: relative; }
 .bc-queue-summary {
   min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }

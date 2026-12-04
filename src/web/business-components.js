@@ -263,5 +263,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       connectItem("schedule-item:" + task.id, schedules, n, "排期");
     });
   }
-  return {nodes, edges};
+  return {nodes, edges, exampleLayer: {
+    source: "browser", title: "示例层", nodeTitle: "示例节点", relation: "跨层示例",
+  }};
 }

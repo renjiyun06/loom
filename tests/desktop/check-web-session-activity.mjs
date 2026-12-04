@@ -1051,105 +1051,6 @@ async function assertCanvasVoiceIconSizes(page) {
   }
 }
 
-async function verifyDepthView(page) {
-  const state = () => page.evaluate(() => {
-    const canvas=document.querySelector('#businessCanvas'), plate=document.querySelector('.bc-space-plate');
-    const block=document.querySelector('.bc-space-block[data-form="session"]');
-    const active=document.querySelector('.desktop-business-stage').hasAttribute('data-depth');
-    return {flat:canvas.querySelector('.bc-world').getAttribute('transform'), saved:localStorage.getItem('loom.business-canvas.layout.v1'),
-      projected:active && plate ? plate.style.transform+' '+plate.parentElement.style.transform : '',
-      relief:block?.style.getPropertyValue('--solid-depth')};
-  });
-  const ready='.bc-scene[data-ready="true"]';
-  const before=await state();
-  await page.click('#businessDepth'); await page.waitForSelector(ready);
-  const start=await state();
-  assert.ok(start.projected.includes('perspective(') && start.projected.includes('matrix3d('));
-  assert.ok(parseFloat(start.relief)>0);
-  const coverage=await page.evaluate(()=>{
-    const flats=[...document.querySelectorAll('#businessCanvas [data-node-id]')].map(n=>n.dataset.nodeId).sort();
-    const spatial=[...document.querySelectorAll('[data-space-node]')].map(n=>n.dataset.spaceNode).sort();
-    const zone=id=>document.querySelector('[data-space-node="'+id+'"]').parentElement.dataset.zone;
-    return {flats,spatial,group:zone('project:chord')===zone('material:chord'), screen:getComputedStyle(document.querySelector('[data-space-node="browser"]')).transform};
-  });
-  assert.deepEqual(coverage.flats,coverage.spatial);
-  assert.ok(coverage.group && coverage.screen.startsWith('matrix3d('));
-  const inspector='.bc-session-panel';
-  await page.click('[data-space-node="call-queue"]');
-  await page.waitForFunction(sel=>document.querySelector(sel)?.textContent.includes('核对样稿编号'),{},inspector);
-  assert.ok(await page.$('.bc-space-block[data-related] [data-space-node="session:cedar"]'));
-  await page.keyboard.press('Escape');
-  await page.focus('[data-space-node="material:chord"]'); await page.keyboard.press('Enter');
-  await page.waitForSelector(inspector+'[data-owner="material:chord"]');
-  await page.$eval(inspector+' .bc-session-panel-card',card=>Promise.all(card.getAnimations().map(a=>a.finished)));
-  await page.click(inspector+' .bc-space-relations button');
-  await page.waitForSelector(inspector+'[data-owner="project:chord"]');
-  await page.keyboard.press('Escape');
-  const sessionHit='[data-space-node="session:main"]';
-  const raised='.bc-session-panel';
-  await page.click(sessionHit);
-  await page.waitForSelector(raised+' .bc-activity-body li[data-seq]',{visible:true});
-  const geometry=()=>page.evaluate(()=>{
-    function edgePoint(el,top) {
-      const probe=document.createElement('i');
-      Object.assign(probe.style,{position:'absolute',width:'0',height:'0',left:'50%',top});
-      el.append(probe);
-      const {x,y}=probe.getBoundingClientRect(); probe.remove(); return {x,y};
-    }
-    const hit=document.querySelector('.bc-space-cap[aria-expanded="true"]'), panel=document.querySelector('.bc-session-panel');
-    const pin=edgePoint(hit,'0'), base=edgePoint(panel,'100%'), top=edgePoint(panel,'0');
-    return {error:Math.hypot(pin.x-base.x,pin.y-base.y),rise:base.y-top.y,matrix:panel.style.transform};
-  });
-  await page.$eval(raised+' .bc-session-panel-card',card=>Promise.all(card.getAnimations().map(animation=>animation.finished)));
-  const opened=await geometry();
-  assert.ok(opened.error<2 && opened.rise>35,JSON.stringify(opened));
-  await page.click(raised+' .bc-session-tabs button:last-child');
-  await page.waitForSelector(raised+' .bc-conversation-body .message-list [data-id="fixture-63"]',{visible:true});
-  await page.focus('#businessOrbit'); await page.keyboard.press('ArrowRight');
-  const turned=await geometry(); assert.ok(turned.error<2 && turned.matrix!==opened.matrix,JSON.stringify(turned));
-  await page.keyboard.press('Escape');
-  assert.equal(await page.$(raised),null);
-  assert.equal(await page.$eval('#businessDepth',el=>el.getAttribute('aria-pressed')),'true');
-  await page.focus(sessionHit); await page.keyboard.press('Enter');
-  await page.waitForSelector(raised+' .bc-session-tabs');
-  await page.click(raised+' header button');
-  assert.equal(await page.$(raised),null);
-  await page.click('#businessDepthHome');
-  const box=await page.$eval('#businessOrbit',el=>el.getBoundingClientRect().toJSON());
-  await page.mouse.move(box.x+box.width*.54,box.y+box.height*.4);
-  await page.mouse.down(); await page.mouse.move(box.x+box.width*.62,box.y+box.height*.45,{steps:5}); await page.mouse.up();
-  const rotated=await state(); assert.notEqual(rotated.projected,start.projected);
-  await page.focus('#businessDepthGap'); await page.keyboard.press('End');
-  const spaced=await state(); assert.notEqual(spaced.relief,rotated.relief);
-  await page.mouse.wheel({deltaY:-170}); await page.waitForFunction(previous=>{
-    const el=document.querySelector('.bc-space-plate');
-    return el.style.transform+' '+el.parentElement.style.transform!==previous;
-  },{},spaced.projected);
-  await page.click('#businessDepthHome'); assert.equal((await state()).projected,start.projected);
-  await page.keyboard.press('Escape');
-  await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
-  const after=await state(); assert.equal(after.projected,'');
-  assert.equal(after.flat,before.flat); assert.equal(after.saved,before.saved);
-  const mainSelector='#businessCanvas [data-node-id="session:main"]';
-  const activity=mainSelector+' .bc-activity-toggle';
-  await page.click(activity);
-  await page.waitForSelector(activity+'[aria-expanded="true"]');
-  const mainCard=await page.$(mainSelector);
-  const originalBox=await mainCard.boundingBox();
-  await page.click('#businessDepth');
-  await page.waitForSelector(ready);
-  await page.mouse.move(box.x+box.width*.45,box.y+box.height*.3);
-  await page.mouse.down(); await page.mouse.move(box.x+box.width*.45,box.y+box.height*.3+250,{steps:8}); await page.mouse.up();
-  await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
-  assert.ok(await mainCard.evaluate((el,sel)=>el===document.querySelector(sel),mainSelector),'Docking returns the original live card');
-  assert.deepEqual(await mainCard.boundingBox(),originalBox);
-  assert.equal(await page.$eval(activity,el=>el.getAttribute('aria-expanded')),'true');
-  await page.click(activity);
-  await page.waitForSelector(activity+'[aria-expanded="false"]');
-  // Opening details zooms the regular canvas. Restore the fixture's home view.
-  await page.click('#businessReset');
-}
-
 async function verifyCanvasVoice(page) {
   const mic = '#businessRecordButton';
   const panel = '#businessVoicePanel';
@@ -1898,7 +1799,24 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.deepEqual(toolbar, {right: 4, bottom: 4, text: '', label: '还原布局', icon: true});
   assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), '主会话');
   assert.equal(await page.$eval('[data-node-id="session:cedar"] .bc-title', el => el.textContent), 'cedar');
-  await verifyDepthView(page);
+  assert.equal(await page.$('#businessDepth, #businessOrbit'), null);
+  const layerPlacement = () => page.$eval('#businessCanvas', canvas => {
+    const layer = canvas.querySelector('.bc-layer-guide');
+    const sample = layer.querySelector('.bc-example-node rect').getBoundingClientRect();
+    const business = Array.from(canvas.querySelectorAll('.bc-node .bc-shape'), el => el.getBoundingClientRect());
+    const split = layer.querySelector('.bc-layer-divider').getBoundingClientRect().top;
+    const link = layer.querySelector('.bc-example-link');
+    const projected = p => new DOMPoint(p.x, p.y).matrixTransform(link.getScreenCTM());
+    const end = projected(link.getPointAtLength(link.getTotalLength()));
+    const start = projected(link.getPointAtLength(0));
+    const browser = canvas.querySelector('[data-node-id="browser"] .bc-shape').getBoundingClientRect();
+    return {titles: [...layer.querySelectorAll('.bc-layer-title')].map(el => el.textContent),
+      separate: business.every(r => r.bottom < split) && split < sample.top,
+      connected: Math.abs(end.x - sample.left) < 2 && Math.abs(end.y - (sample.top + sample.height/2)) < 2 &&
+        Math.abs(start.y - browser.bottom) < 2 && start.x >= browser.left && start.x <= browser.right};
+  });
+  const expectedLayers = {titles: ['业务层', '示例层'], separate: true, connected: true};
+  assert.deepEqual(await layerPlacement(), expectedLayers);
   const canvasRecorder = await verifyCanvasVoice(page);
   await verifyBusinessSessionStatus(page);
   await verifyCanvasSessionDetails(page, chatSnapshot);
@@ -1972,7 +1890,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   const miniNodes = () => page.$eval('#businessMinimap .bc-mini-nodes', path => path.getAttribute('d'));
   const fittedFrame = await miniFrame();
   assert.ok(fittedFrame.aligned);
-  assert.equal((await miniNodes()).split('M').length - 1, before.length);
+  assert.deepEqual(await layerPlacement(), expectedLayers);
+  assert.equal((await miniNodes()).split('M').length - 1, before.length + 1, 'The minimap includes the example node');
   await page.click('#businessZoomIn');
   const zoomedFrame = await miniFrame();
   assert.ok(zoomedFrame.aligned && zoomedFrame.width < fittedFrame.width);
@@ -2222,10 +2141,6 @@ async function run() {
     ['/browser-peer.js', ['browser-peer.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
-    ['/business-space-layout.js', ['business-space-layout.js', 'application/javascript']],
-    ['/business-depth.js', ['business-depth.js', 'application/javascript']],
-    ['/business-scene.js', ['business-scene.js', 'application/javascript']],
-    ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],

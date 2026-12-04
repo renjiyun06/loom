@@ -1,5 +1,4 @@
 import { describeHandoff } from "./business-playback.js";
-import { createDepthView } from "./business-depth.js";
 import { SESSION_ACTIVITY_TOP } from "./business-components.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -358,16 +357,28 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   marker.append(element("path", { class: "bc-arrow", d: "M0 0L10 5L0 10L2 5Z", fill: "currentColor" }));
   defs.append(marker);
   const world = element("g", { class: "bc-world" });
+  const layerGuide = element("g", {class: "bc-layer-guide", role: "group"});
+  const businessTitle = element("text", {class: "bc-layer-title"}, "业务层");
+  const divider = element("line", {class: "bc-layer-divider"});
+  const exampleTitle = element("text", {class: "bc-layer-title"});
+  const exampleLink = element("path", {class: "bc-example-link", "marker-end": "url(#" + markerId + ")"});
+  const exampleLabel = element("text", {class: "bc-edge-label", "dominant-baseline": "central"});
+  const exampleNode = element("g", {class: "bc-example-node"});
+  const sampleWidth = 150, sampleHeight = 48;
+  const sampleText = element("text", {x: sampleWidth/2, y: sampleHeight/2, "text-anchor": "middle", "dominant-baseline": "central"});
+  exampleNode.append(element("rect", {width: sampleWidth, height: sampleHeight, rx: 6}), sampleText);
+  layerGuide.append(divider, exampleLink, businessTitle, exampleTitle, exampleLabel, exampleNode);
+  let exampleLayer;
   const edgesLayer = element("g", { class: "bc-edges" });
   const nodesLayer = element("g", { class: "bc-nodes" });
-  world.append(edgesLayer, nodesLayer);
+  world.append(layerGuide, edgesLayer, nodesLayer);
   svg.replaceChildren(defs, world);
   svg.classList.add("business-canvas");
   const { positions, camera, fullView } = readOnly ? {positions: new Map(), fullView: true} : loadLayout();
   const nodeGroups = new Map(), edgeGroups = new Map();
   const detailSlots = new Map();
   let detailSpaceReserved = false;
-  let nodes = new Map(), edges = [], space = {}, gesture = null;
+  let nodes = new Map(), edges = [], gesture = null;
   const touches = new Map();
   let buttonPress = null;
   let pinch = null;
@@ -378,8 +389,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   let previousSignature = "", previousGeometry = "", routeFrame = 0;
   let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const depth = minimap && createDepthView(svg, () => ({nodes, edges, bounds: graphBounds, width, height, space, handoff:flight?.action}), positionRecorder, details?.mountSpatialDetail);
-  const viewport = depth ? svg.parentElement : svg;
 
   // Extend the actual speech bubble so that the canvas routes links to its new perimeter.
   function sizeNode(node, w, h) {
@@ -409,13 +418,13 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const title = nodeGroups.get(id)?.querySelector(".bc-title")?.getBoundingClientRect();
     const centerX = mic ? mic.x + mic.width / 2 : stage.left;
     const centerY = mic ? mic.y + mic.height / 2 : stage.top;
-    const buttonSize = svg.closest(".business-stage").querySelector("#businessReset").offsetWidth;
+    const buttonSize = svg.parentElement.querySelector("#businessReset").offsetWidth;
     // Keep the title readable and the confirm button centered on the microphone.
     const space = centerX - Math.max(stage.left, title?.right ?? stage.left) - 6;
     const headerSpace = SESSION_HEADER_HEIGHT * view.scale - 4;
     const scale = Math.min(1, headerSpace / (buttonSize + 6), space / (2.5 * buttonSize + 24));
     const half = (buttonSize / 2 + 3) * scale;
-    const inline = !depth?.active && mic && title && view.scale >= .5 && scale >= .5 && centerX + half <= stage.right &&
+    const inline = mic && title && view.scale >= .5 && scale >= .5 && centerX + half <= stage.right &&
       centerY - half >= stage.top && centerY + half <= stage.bottom;
     voicePanel.toggleAttribute("data-docked", !inline);
     if (inline) {
@@ -588,7 +597,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     positionVoicePanel();
     updateMinimapView();
-    depth?.render();
   }
   function updateMinimapView() {
     if (!minimap) return;
@@ -632,7 +640,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (!flight) return;
     const f = flight;
     flight = null;
-    if (depth?.active) depth.render();
     cancelAnimationFrame(f.frame);
     clearTimeout(f.timer);
     f.group?.classList.remove("is-playing");
@@ -666,7 +673,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     return new Promise(resolve => {
       const f = flight = { ...target, event, resolve, progress: 0, frame: 0, timer: 0 };
       if (!target) { holdFlight(); return; }
-      if (depth?.active) depth.render();
       f.overlay = element("g", { class: "bc-handoff", "data-event-key": event.key,
         "data-kind": event.kind, "aria-hidden": "true", "pointer-events": "none" });
       f.label = element("text", { class: "bc-handoff-label", "text-anchor": "middle",
@@ -701,6 +707,48 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   function narrowView() {
     return width <= 680 || (width <= 960 && height < 480 && matchMedia("(pointer: coarse)").matches);
+  }
+  // The example follows the live extent of the business layer, including moved
+  // nodes and open details. Its position is never written to the saved layout.
+  function drawLayerGuide(bounds, blocks, labelBlocks, miniNodes, miniEdges) {
+    const source = nodes.get(exampleLayer?.source);
+    layerGuide.style.display = source && bounds ? "" : "none";
+    if (!source || !bounds) return;
+    const {left, right, top, bottom} = bounds;
+    const split = bottom + 24;
+    const x = Math.max(left + 150, Math.min(right - sampleWidth, source.x + source.width + 52));
+    const y = split + 35;
+    const target = {id: "layer-example", x, y, width: sampleWidth, height: sampleHeight,
+      data: {width: sampleWidth, height: sampleHeight}};
+    const sourcePort = portPoint(source, "bottom");
+    const points = edgeRoute({fromSide: "bottom", toSide: "left", via: [[sourcePort[0], y + sampleHeight/2]]},
+      source, target, blocks, true);
+    const line = points.map(([px,py],i) => (i ? "L" : "M") + px + " " + py).join(" ");
+    const label = labelPoint(points, exampleLayer.relation,
+      [...labelBlocks, rectangle(target, 5), [x, split + 3, x + 90, split + 26], [left, split - 2, right, split + 2]]);
+    businessTitle.setAttribute("x", left); businessTitle.setAttribute("y", top - 17);
+    divider.setAttribute("x1", left); divider.setAttribute("x2", Math.max(right, x + sampleWidth));
+    divider.setAttribute("y1", split); divider.setAttribute("y2", split);
+    exampleTitle.setAttribute("x", x); exampleTitle.setAttribute("y", split + 23);
+    exampleTitle.textContent = exampleLayer.title;
+    exampleLink.setAttribute("d", line);
+    exampleLabel.textContent = exampleLayer.relation;
+    exampleLabel.setAttribute("x", label.x); exampleLabel.setAttribute("y", label.y);
+    exampleNode.setAttribute("transform", `translate(${x} ${y})`);
+    sampleText.textContent = exampleLayer.nodeTitle;
+    layerGuide.setAttribute("aria-label", `业务层的${source.title}到${exampleLayer.title}的${exampleLayer.nodeTitle}，${exampleLayer.relation}`);
+    if (minimap) {
+      miniNodes.push(`M${x} ${y}h${sampleWidth}v${sampleHeight}h${-sampleWidth}Z`);
+      miniEdges.push(line);
+    }
+    bounds.top = top - 39;
+    bounds.right = Math.max(right, x + sampleWidth, label.box[2]);
+    bounds.left = Math.min(left, label.box[0]);
+    bounds.bottom = y + sampleHeight;
+    for (const [px,py] of points) {
+      bounds.left = Math.min(bounds.left, px); bounds.right = Math.max(bounds.right, px);
+      bounds.top = Math.min(bounds.top, py); bounds.bottom = Math.max(bounds.bottom, py);
+    }
   }
   function drawEdges() {
     if (routeFrame) cancelAnimationFrame(routeFrame);
@@ -757,7 +805,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       top = Math.min(top, y); bottom = Math.max(bottom, y);
     }
     graphBounds = nodes.size ? {left, right, top, bottom} : null;
-    depth?.render();
+    drawLayerGuide(graphBounds, blocks, labelBlocks, miniNodes, miniEdges);
     if (minimap) {
       minimap.querySelector(".bc-mini-edges").setAttribute("d", miniEdges.join(" "));
       minimap.querySelector(".bc-mini-nodes").setAttribute("d", miniNodes.join(" "));
@@ -804,8 +852,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     save();
   }
   function resize() {
-    // The desktop SVG can be tilted in 3D. Measure its unprojected viewport.
-    const rect = viewport.getBoundingClientRect();
+    const rect = svg.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     if (width === rect.width && height === rect.height) return;
     width = rect.width; height = rect.height;
@@ -813,7 +860,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (viewMode !== "manual") fitView(); else transform();
   }
   function update(graph) {
-    space = graph?.space ?? {};
+    exampleLayer = graph?.exampleLayer;
     const incoming = Array.isArray(graph?.nodes) ? graph.nodes : [];
     edges = (Array.isArray(graph?.edges) ? graph.edges : []).filter(e => e && e.id != null);
     const next = new Map();
@@ -906,7 +953,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     nodes = next;
     const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.data.width,n.data.height]));
-    const signature = JSON.stringify([geometry, edges.map(e =>
+    const signature = JSON.stringify([geometry, exampleLayer, edges.map(e =>
       [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,!!e.active])]);
     if (signature !== previousSignature) {
       previousSignature = signature;
@@ -916,7 +963,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     resize();
     positionVoicePanel();
-    if (depth?.active) depth.render();
   }
 
   function localPoint(event) {
@@ -1118,7 +1164,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (e.matches && flight?.line) holdFlight();
   }, listener);
   const observer = new ResizeObserver(resize);
-  observer.observe(viewport);
+  observer.observe(svg);
   const queueObserver = new ResizeObserver(entries => {
     if (entries.some(entry => entry.target.closest(".bc-detail-body")?.hidden === false)) positionVoicePanel();
   });
@@ -1136,7 +1182,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     save();
   }
   function destroy() {
-    depth?.destroy();
     finishFlight(false);
     for (const slot of detailSlots.values()) slot.dispose?.();
     events.abort();
@@ -1146,5 +1191,5 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, destroy, leaveDepth: () => depth?.leave(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
+  return { update, fit, zoomBy, reset, resize, destroy, toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
 }

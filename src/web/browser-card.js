@@ -350,7 +350,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     });
   }
   function mouse(type, e, extra = {}) {
-    // Local pointer coordinates also follow the inclined screen in the spatial view.
+    // Use coordinates local to the input surface at any canvas zoom.
     send({
       type,
       x: Math.max(0, Math.min(1, e.offsetX / (pad.clientWidth || 1))),

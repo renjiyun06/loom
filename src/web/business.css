@@ -83,6 +83,9 @@
 .phone-business-stage { display: none; }
 .phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }
 .phone-business-stage [data-node-id="browser"] { pointer-events: auto; cursor: pointer; }
+.phone-business-stage [data-node-id^="artifacts:"] { pointer-events: auto; cursor: pointer; }
+.phone-artifact-projects { display:flex; gap:.4rem; flex:none; overflow-x:auto; padding:.3rem .5rem; }
+.phone-artifact-projects button { flex:none; font-size:.875rem; }
 .phone-browser-dialog[open] { display:grid; grid-template-rows:auto auto minmax(0,1fr); gap:6px;
   width:96vw; height:84dvh; max-width:100vw; padding:8px; border:1px solid var(--line); background:var(--surface); color:var(--ink); }
 .phone-browser-dialog > button { justify-self:end; }

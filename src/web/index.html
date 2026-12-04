@@ -243,6 +243,7 @@ SOFTWARE.</metadata>
                 <div class="phone-queue-panel" id="phoneQueuePanel" hidden></div>
                 <div class="phone-business-panel" id="phoneBusinessPanel" hidden>
                   <div class="business-stage phone-business-stage" id="phoneBusinessStage">
+                    <nav class="phone-artifact-projects" id="phoneArtifactProjects" aria-label="项目制品" hidden></nav>
                     <div class="business-stage">
                       <p class="business-notice" id="phoneBusinessNotice" role="status" hidden></p>
                       <svg class="business-canvas" id="phoneBusinessCanvas" role="group" aria-label="业务组件关系图"></svg>
@@ -436,6 +437,14 @@ SOFTWARE.</metadata>
           <button class="quiet settings-action" type="submit" id="saveSettings" disabled>保存设置</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="artifactViewer" class="artifact-viewer" aria-labelledby="artifactTitle">
+      <header>
+        <button id="artifactBack" class="quiet" type="button" hidden>返回列表</button>
+        <div><h2 id="artifactTitle">项目制品</h2><small id="artifactMeta"></small></div>
+        <button id="artifactClose" type="button" class="quiet" autofocus>关闭</button>
+      </header>
+      <div id="artifactBody" class="artifact-body"></div>
     </dialog>
     <dialog class="image-preview" id="imagePreview" aria-labelledby="imagePreviewTitle">
       <div class="image-preview-header">

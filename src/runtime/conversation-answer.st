@@ -1,6 +1,7 @@
 answer: message
  "The first two arguments are the user message and an LMReplyContext. Its prompt is the prepared text. Its history objects provide databaseFile for custom read-only queries when earlier records are relevant. For files, resolve attachmentIds using context conversation attachment: and fileForAttachment:.
  Send a standalone user-facing update to this Chat using context conversation postAssistantMessage: text when the task calls for it.
+ When delivering a finished web page, app bundle, document or media file as a project artifact, look up LoomBusinessPrograms at: 'project-artifact'. Publish the finished file or build directory using the current reply context. The web reply links to the returned immutable version and the project lists its latest version.
  For correctAndReplyTo:usingContext:publishCorrection:, make only minimal edits to the raw transcript in the message text.
  Fix clear recognition errors using conversation context and leave uncertain words as transcribed.
  Remove meaningless hesitation sounds such as 呃 or 嗯. Reduce obvious stumbles such as 我我我的 to 我的 or 你你你的 to 你的.

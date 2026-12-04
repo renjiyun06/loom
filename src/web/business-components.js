@@ -218,6 +218,13 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     }
 
     let childY = projectRowY;
+    if (entry.artifactCount != null) {
+      const artifacts = node("artifacts:"+id,"document",name+"的制品",entry.artifactCount+" 件制品",
+        documentsX,childY,215,76,"打开这个项目已交付的制品。");
+      artifacts.artifactProjectId = id;
+      edge("project-artifacts:"+id,instance,artifacts,"交付","right","left");
+      childY += 100;
+    }
     if (materialCount > 0) {
       const material = node("material:" + id, "document", name + "的资料", summary,
         documentsX, childY, 215, 76, [name + "收录 " + summary, ...materialNames].join("\n"));

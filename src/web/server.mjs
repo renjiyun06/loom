@@ -19,6 +19,8 @@ import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
 import {startBrowserAgent} from './browser-agent.mjs';
+import {artifactFile, artifactCounts, projectArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
+import {createArtifactPreview} from './artifact-content.mjs';
 
 const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.json'), 'utf8')
   .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
@@ -27,6 +29,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/artifact-viewer.js', ['artifact-viewer.js', 'text/javascript; charset=utf-8']],
   ['/zhihu-reader.js', ['zhihu-reader.js', 'text/javascript; charset=utf-8']],
   ['/business-page.js', ['business-page.js', 'text/javascript; charset=utf-8']],
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
@@ -415,6 +418,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   }
   let sessionQueuesCache = {};
   const inventoryCache = {};
+  const artifactDatabase = artifactFile(businessRoot);
+  const previews = createArtifactPreview(artifactDatabase, loginSessions);
 
   async function observeSync(operation, channel, response, read) {
     const started = performance.now();
@@ -504,6 +509,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const url = new URL(request.url, requestOrigin);
     if (url.origin !== requestOrigin) throw new WebError(421, '请从已配置的 Loom 网页地址打开。');
     const method = request.method;
+    if (url.pathname.startsWith('/artifact-content/') && ['GET','HEAD'].includes(method)) {
+      await previews.serve(request,response,url);
+      return;
+    }
     if (method === 'POST' && (request.headers['sec-fetch-site'] === 'cross-site' ||
         ((publicRequest || request.headers.origin) && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -561,7 +570,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
-      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs'].includes(url.pathname) &&
+      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs',
+      '/api/artifacts', '/api/artifacts/open'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -598,6 +608,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
     } else if (method === 'POST' && url.pathname === '/api/logout') {
       loginSessions.revoke(session.token, requestOrigin);
+      previews.revoke(session.token);
       overview.revoke(session.token, requestOrigin);
       chatActivity.revoke(session.token, requestOrigin);
       assetSessions.delete(session.assetId);
@@ -683,7 +694,20 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else if (method === 'GET' && url.pathname === '/api/business/sources') {
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
       const inventory = await readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null);
-      respond(response, 200, {...readBusinessSources(businessRoot), inventory});
+      const counts = artifactCounts(artifactDatabase);
+      const projects = inventory?.projects?.map(p=>({...p, artifactCount:counts.get(p.id) ?? 0}));
+      respond(response, 200, {...readBusinessSources(businessRoot), inventory:projects ? {...inventory,projects} : inventory});
+    } else if (method === 'GET' && url.pathname === '/api/artifacts') {
+      const id = url.searchParams.get('project');
+      if (!id) throw new WebError(400,'请指定项目。');
+      const inventory = await readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000);
+      const project = inventory?.projects?.find(p=>p.id===id);
+      if (!project) throw new WebError(404,'找不到这个项目。');
+      respond(response,200,{name:project.name,artifacts:projectArtifacts(artifactDatabase,id)});
+    } else if (method === 'GET' && url.pathname === '/api/artifacts/open') {
+      const preview = previews.open(url.searchParams.get('id'),session,requestOrigin);
+      if (!preview) throw new WebError(404,'找不到这个制品版本。');
+      respond(response,200,preview);
     } else if (url.pathname === '/api/business/joke-runs' && (method === 'GET' || method === 'POST')) {
       if (url.searchParams.size) throw new WebError(400, '笑话运行记录不接受查询参数。');
       if (method === 'GET') {
@@ -755,7 +779,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         next: queue.waiting[0] ?? null, suspended: null, pendingInputs: []});
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
-        const value = await readSnapshot(cacheFor(stateCaches, chatId), () => chat.state());
+        const value = await readSnapshot(cacheFor(stateCaches, chatId), async () =>
+          withReplyArtifacts(artifactDatabase,chatId,await chat.state()));
         return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
       if (!response.destroyed) respond(response, 200, state);
@@ -766,7 +791,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         throw new WebError(400, '历史消息位置无效。');
       }
       const page = await observeSync('history', channel, response, async () => {
-        const value = await chat.history(before);
+        const value = withReplyArtifacts(artifactDatabase,chatId,await chat.history(before));
         return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
       if (!response.destroyed) respond(response, 200, page);

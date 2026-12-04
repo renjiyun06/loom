@@ -350,7 +350,7 @@ function renderNode(group, node, voiceControl, detail) {
   centerVertically(content, middle);
 }
 
-export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, details, readOnly = false, onBrowser }) {
+export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, details, readOnly = false, onBrowser, openArtifacts }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -841,6 +841,16 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       }
       if (!group) {
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group" });
+        if (n.artifactProjectId && openArtifacts) {
+          const open = () => openArtifacts({project:n.artifactProjectId,title:n.title},group);
+          group.setAttribute("role","button");
+          group.setAttribute("aria-haspopup","dialog");
+          group.setAttribute("tabindex","0");
+          if (readOnly) group.addEventListener("click",open);
+          group.addEventListener("keydown",event=>{
+            if (event.key==="Enter" || event.key===" ") { event.preventDefault(); open(); }
+          });
+        }
         if (onBrowser && n.id === "browser") {
           group.setAttribute("role","button");
           group.setAttribute("tabindex","0");
@@ -1049,6 +1059,9 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (g.dragged) {
       if (routeFrame) drawEdges();
       save();
+    } else if (e.type === "pointerup" && nodes.get(g.id)?.artifactProjectId) {
+      const node = nodes.get(g.id);
+      openArtifacts?.({project:node.artifactProjectId,title:node.title},nodeGroups.get(g.id));
     } else if (e.type === "pointerup" && detailSlots.get(g.id)?.headerToggle) {
       detailSlots.get(g.id).toggle.click();
     }

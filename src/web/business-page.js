@@ -48,7 +48,7 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, fetchApi, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, onReaderHost}) {
+export function createBusinessPage({api, fetchApi, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, onReaderHost, openArtifacts}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
@@ -76,6 +76,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     svg: byId("businessCanvas"),
     minimap: byId("businessMinimap"),
     details,
+    openArtifacts,
     onVoiceInput: voicePanel && onVoiceInput,
     isInteractiveChat,
     voicePanel,
@@ -105,7 +106,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     phoneBrowser.setVisible(true);
     phoneBrowser.setOpen(true);
   }
-  const phoneCanvas = createBusinessCanvas({svg: byId("phoneBusinessCanvas"), readOnly: true, onBrowser: openPhoneBrowser});
+  const phoneCanvas = createBusinessCanvas({svg: byId("phoneBusinessCanvas"), readOnly: true, onBrowser: openPhoneBrowser, openArtifacts});
   let canvas = desktopCanvas;
   let playback = createBusinessPlayback({canvas});
 
@@ -181,7 +182,24 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
       sourceError = value.inventory ? "" : "暂时无法读取运行中的项目和程序名册。";
       showNotice();
       const key = JSON.stringify(value);
-      if (key !== sourcesKey) { sources = value; sourcesKey = key; schedulePaint(); }
+      if (key !== sourcesKey) {
+        sources = value; sourcesKey = key;
+        const nav = byId("phoneArtifactProjects");
+        const projects = value.inventory?.projects?.filter(p=>p.artifactCount != null) ?? [];
+        const projectKey = JSON.stringify(projects.map(p=>[p.id,p.name]));
+        if (nav && nav.dataset.projects !== projectKey) {
+          nav.dataset.projects = projectKey;
+          nav.replaceChildren(...projects.map(p=>{
+            const button = document.createElement("button");
+            button.type = "button"; button.className = "quiet";
+            button.textContent = p.name+"的制品";
+            button.addEventListener("click",()=>openArtifacts({project:p.id,title:p.name+"的制品"},button));
+            return button;
+          }));
+          nav.hidden = !projects.length;
+        }
+        schedulePaint();
+      }
     },
     onError(message) { sourceError = message; showNotice(); },
   });

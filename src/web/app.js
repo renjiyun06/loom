@@ -218,12 +218,22 @@ if (publicSession) {
 }
 const activityClient = {
   api,
+  openArtifacts: openArtifactViewer,
   renderReply: (target, value) => renderAnswer(target, value, false),
   openOverview: signal => fetchApi("overview/events", {signal, headers: {Accept: "text/event-stream"}}),
   openSummaries: (signal, cursor, owner = chatId) => fetchApi("chat-activity/events" + (owner === "main" ? "" : "?session=" + encodeURIComponent(owner)), {signal,
     headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
 };
+async function openArtifactViewer(target, trigger) {
+  const generation = session;
+  try {
+    const {showArtifact} = await import("./artifact-viewer.js");
+    if (authenticated && generation === session) showArtifact(api,target,trigger);
+  } catch {
+    if (authenticated && generation === session) window.alert("制品查看器未能加载，请刷新后重试。");
+  }
+}
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
 let businessPage, businessLoad, openLinkedReader = false;
 let restoreZhihu = performance.getEntriesByType("navigation")[0]?.type === "reload" && history.state?.zhihuOpen;
@@ -972,6 +982,7 @@ function resetChatView(switching = false) {
 }
 
 function leaveChat(message = "") {
+  if ($("artifactViewer")?.open) $("artifactViewer").close();
   setPublicToken();
   chatEntriesRequest?.abort();
   chatEntriesRequest = undefined;
@@ -1619,6 +1630,8 @@ function newMessage(card) {
   const voiceFallback = element("span", "", "语音消息");
   audio.append(voiceFallback);
   const content = element("div", "message-text");
+  const artifacts = element("div", "message-artifacts");
+  artifacts.hidden = true;
   const attachments = element("ul", "attachment-list message-attachments");
   attachments.setAttribute("aria-label", "附件");
   const corrections = element("div", "message-corrections");
@@ -1643,11 +1656,11 @@ function newMessage(card) {
   error.setAttribute("role", "alert");
   error.hidden = true;
   state.append(status, promote, cancel, error);
-  body.append(attachments, audio, content, corrections);
+  body.append(attachments, audio, content, artifacts, corrections);
   details.append(state);
   footer.append(details, time);
   row.append(body, footer);
-  const node = { card, row, footer, details, time, audio, voiceFallback, content, attachments, corrections, correctionList, state, statusText, dots, promote, cancel, error };
+  const node = { card, row, footer, details, time, audio, voiceFallback, content, attachments, artifacts, corrections, correctionList, state, statusText, dots, promote, cancel, error };
   promote.addEventListener("click", () => actOnMessage(node, "promote"));
   cancel.addEventListener("click", () => actOnMessage(node, "cancel"));
   return node;
@@ -1717,6 +1730,20 @@ function updateMessage(node, data) {
     node.text = text;
   }
   const corrections = Array.isArray(data.corrections) ? data.corrections : [];
+  const artifacts = data.artifacts ?? [];
+  const artifactIds = artifacts.map(item=>item.id).join(",");
+  if (artifactIds !== node.artifactIds) {
+    node.artifacts.replaceChildren(...artifacts.map(item=>{
+      const button = element("button","artifact-card");
+      button.type = "button";
+      button.setAttribute("aria-haspopup","dialog");
+      button.append(element("strong","",item.title),element("span","","制品 · 第 "+item.version+" 版"));
+      button.addEventListener("click",()=>openArtifactViewer(item,button));
+      return button;
+    }));
+    node.artifacts.hidden = !artifacts.length;
+    node.artifactIds = artifactIds;
+  }
   const correctionSignature = JSON.stringify(corrections);
   if (node.correctionSignature !== correctionSignature) {
     node.correctionList.replaceChildren(...corrections.map((correction) => element("li", "", correction)));

@@ -169,7 +169,7 @@ async function assertSharedIcons(page) {
         if (!id || document.getElementById(id)?.parentElement !== catalog) errors.push(id || 'empty icon reference');
       }
       for (const svg of root.querySelectorAll('svg')) {
-        if (svg.matches('.business-drawing > .bc-depth-plane, .business-drawing > .bc-depth-lines')) continue;
+        if (svg.matches('.bc-lower-surface > .bc-depth-plane')) continue;
         if (svg.matches('.icon-library, .business-canvas, .business-minimap, .loom-loading-spinner') || svg.closest('#repoLink')) continue;
         if (!svg.querySelector(':scope > use')) errors.push(svg.outerHTML.slice(0, 100));
       }
@@ -1054,9 +1054,10 @@ async function assertCanvasVoiceIconSizes(page) {
 
 async function verifyDepthView(page) {
   const state = () => page.evaluate(() => {
-    const canvas=document.querySelector('#businessCanvas'), lower=document.querySelector('.bc-depth-plane');
+    const canvas=document.querySelector('#businessCanvas'), lower=document.querySelector('.bc-lower-surface');
+    const upper=canvas.closest('.bc-upper-surface');
     return {flat:canvas.querySelector('.bc-world').getAttribute('transform'),
-      projected:canvas.style.transform, lower:lower.style.transform,
+      projected:upper ? upper.style.transform+' '+upper.parentElement.style.transform : '', lower:lower?.style.transform,
       saved:localStorage.getItem('loom.business-canvas.layout.v1')};
   });
   async function measureProjection() {
@@ -1070,6 +1071,13 @@ async function verifyDepthView(page) {
         return [box.x+box.width/2,box.y+box.height/2];
       }
       const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+      function edgePoint(el,left,top) {
+        const probe=document.createElement('i');
+        Object.assign(probe.style,{position:'absolute',width:'0',height:'0',left,top});
+        el.append(probe);
+        const box=probe.getBoundingClientRect(); probe.remove();
+        return [box.x, box.y];
+      }
       const widths=['.bc-sheet-upper','.bc-sheet-lower'].map(sel=>{
         const sheet=document.querySelector(sel);
         const p=Array.from(sheet.points,({x,y})=>point(sheet.parentElement,x,y));
@@ -1078,23 +1086,22 @@ async function verifyDepthView(page) {
       const pins=document.querySelectorAll('.bc-depth-pin'), cards=document.querySelectorAll('.bc-depth-card');
       const errors=Array.from(document.querySelectorAll('.bc-depth-link'),(line,i)=>{
         const top=point(pins[i].parentElement,0,0);
-        const bottom=point(cards[i],0,cards[i].querySelector('rect').y.baseVal.value);
-        return Math.max(distance(top,point(line.parentElement,line.x1.baseVal.value,line.y1.baseVal.value)),
-          distance(bottom,point(line.parentElement,line.x2.baseVal.value,line.y2.baseVal.value)));
+        const bottom=edgePoint(cards[i],'50%','-1px');
+        return Math.max(distance(top,edgePoint(line,'0','50%')),distance(bottom,edgePoint(line,'100%','50%')));
       });
       return {widths,errors};
     });
   }
   const before=await state();
   await page.click('#businessDepth');
-  await page.waitForFunction(()=>document.querySelector('.bc-depth-decor').style.opacity === '1');
+  await page.waitForFunction(()=>document.querySelector('.bc-depth-decor')?.style.opacity === '1');
   const start=await state();
-  assert.ok(start.projected.startsWith('matrix3d(') && start.projected !== start.lower);
+  assert.ok(start.projected.includes('perspective(') && start.projected.includes('matrix3d('));
   const home = await measureProjection();
   for (const sheet of home.widths) assert.ok(sheet.front > sheet.back * 1.10, JSON.stringify(home));
   assert.ok(home.widths[0].front > home.widths[1].front, 'The closer of two identical sheets appears larger');
   assert.ok(home.errors.every(e=>e<1), JSON.stringify(home));
-  assert.equal(await page.$$eval('.bc-depth-link', links=>links.filter(l=>l.getTotalLength()>10 && getComputedStyle(l).display!=='none').length),2);
+  assert.equal(await page.$$eval('.bc-depth-link', links=>links.filter(l=>l.offsetWidth>10 && getComputedStyle(l).display!=='none').length),2);
   const box=await page.$eval('#businessOrbit',el=>el.getBoundingClientRect().toJSON());
   await page.mouse.move(box.x+box.width*.54,box.y+box.height*.4);
   await page.mouse.down(); await page.mouse.move(box.x+box.width*.62,box.y+box.height*.45,{steps:5}); await page.mouse.up();
@@ -1102,14 +1109,34 @@ async function verifyDepthView(page) {
   await page.focus('#businessDepthGap'); await page.keyboard.press('End');
   const spaced=await state(); assert.notEqual(spaced.lower,rotated.lower);
   assert.ok((await measureProjection()).errors.every(e=>e<1),'Both endpoints stay attached after rotating and changing the gap');
-  await page.mouse.wheel({deltaY:-170}); await page.waitForFunction(previous=>
-    document.querySelector('#businessCanvas').style.transform!==previous,{},spaced.projected);
+  await page.mouse.wheel({deltaY:-170}); await page.waitForFunction(previous=>{
+    const el=document.querySelector('.bc-upper-surface');
+    return el.style.transform+' '+el.parentElement.style.transform!==previous;
+  },{},spaced.projected);
   assert.ok((await measureProjection()).errors.every(e=>e<1),'Zoom preserves projected link endpoints');
   await page.click('#businessDepthHome'); assert.equal((await state()).projected,start.projected);
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
   const after=await state(); assert.equal(after.projected,'');
   assert.equal(after.flat,before.flat); assert.equal(after.saved,before.saved);
+  const mainSelector='#businessCanvas [data-node-id="session:main"]';
+  const activity=mainSelector+' .bc-activity-toggle';
+  await page.click(activity);
+  await page.waitForSelector(activity+'[aria-expanded="true"]');
+  const mainCard=await page.$(mainSelector);
+  const originalBox=await mainCard.boundingBox();
+  await page.click('#businessDepth');
+  await page.waitForFunction(()=>document.querySelector('.bc-depth-decor').style.opacity==='1');
+  await page.mouse.move(box.x+box.width*.45,box.y+box.height*.3);
+  await page.mouse.down(); await page.mouse.move(box.x+box.width*.45,box.y+box.height*.3+250,{steps:8}); await page.mouse.up();
+  await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
+  assert.ok(await mainCard.evaluate((el,sel)=>el===document.querySelector(sel),mainSelector),'Docking returns the original live card');
+  assert.deepEqual(await mainCard.boundingBox(),originalBox);
+  assert.equal(await page.$eval(activity,el=>el.getAttribute('aria-expanded')),'true');
+  await page.click(activity);
+  await page.waitForSelector(activity+'[aria-expanded="false"]');
+  // Opening details zooms the regular canvas. Restore the fixture's home view.
+  await page.click('#businessReset');
 }
 
 async function verifyCanvasVoice(page) {
@@ -2185,6 +2212,8 @@ async function run() {
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
     ['/business-depth.js', ['business-depth.js', 'application/javascript']],
+    ['/business-scene.js', ['business-scene.js', 'application/javascript']],
+    ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],

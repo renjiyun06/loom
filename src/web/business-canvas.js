@@ -379,6 +379,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const depth = minimap && createDepthView(svg, world, () => ({nodes, bounds: graphBounds, view, width, height}), positionRecorder);
+  const viewport = depth ? svg.parentElement : svg;
 
   // Extend the actual speech bubble so that the canvas routes links to its new perimeter.
   function sizeNode(node, w, h) {
@@ -802,7 +803,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   function resize() {
     // The desktop SVG can be tilted in 3D. Measure its unprojected viewport.
-    const rect = (depth ? svg.parentElement : svg).getBoundingClientRect();
+    const rect = viewport.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     if (width === rect.width && height === rect.height) return;
     width = rect.width; height = rect.height;
@@ -1113,7 +1114,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (e.matches && flight?.line) holdFlight();
   }, listener);
   const observer = new ResizeObserver(resize);
-  observer.observe(svg);
+  observer.observe(viewport);
   const queueObserver = new ResizeObserver(entries => {
     if (entries.some(entry => entry.target.closest(".bc-detail-body")?.hidden === false)) positionVoicePanel();
   });

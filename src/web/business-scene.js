@@ -1,0 +1,162 @@
+import { Scene, Group, Object3D, PerspectiveCamera, Vector3, Matrix4, CSS3DRenderer, CSS3DObject } from "./vendor/three-scene.r180.js";
+
+const homeYaw = -10, homeTilt = 48;
+const rad = degrees => degrees * Math.PI / 180;
+const mix = (a,b,t) => a + (b-a)*t;
+const samples = [
+  {label:"主题筛选", x:.32, y:.82, sources:["zhihu", "session:main"]},
+  {label:"阅读记录", x:.69, y:.82, sources:["browser", "zhihu"]},
+];
+
+function svgChild(parent, tag, cls, text) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg",tag);
+  if (cls) el.setAttribute("class",cls);
+  if (text) el.textContent = text;
+  parent.append(el);
+  return el;
+}
+
+function surface(parent, cls, text) {
+  const el = document.createElement("div");
+  el.className = cls;
+  if (text) el.textContent = text;
+  const object = new CSS3DObject(el);
+  parent.add(object);
+  return object;
+}
+
+function moveCanvas(parent, svg) {
+  // A state-preserving move keeps live media and embedded controls connected.
+  if (parent.moveBefore) parent.moveBefore(svg,null);
+  else parent.append(svg);
+}
+
+const homeRotation = new Matrix4().makeRotationX(-rad(homeTilt)).multiply(new Matrix4().makeRotationZ(-rad(homeYaw)));
+function fitDistance(w,h,halfWidth,halfHeight,halfGap,focal) {
+  let distance = Math.hypot(halfWidth,halfHeight,halfGap*1.45)*1.05;
+  const point = new Vector3();
+  for (const x of [-halfWidth,halfWidth]) for (const y of [-halfHeight,halfHeight]) {
+    for (const z of [-halfGap,halfGap]) {
+      point.set(x,y,z).applyMatrix4(homeRotation);
+      const horizontal = Math.abs(point.x)/Math.max(1,w/2-40);
+      const vertical = Math.abs(point.y)/Math.max(1,h/2-55);
+      distance = Math.max(distance,point.z+focal*Math.max(horizontal,vertical));
+    }
+  }
+  return distance;
+}
+
+// Give the ribbon a real length and orientation between two scene objects.
+// Its narrow side turns toward the viewer so it remains legible edge-on.
+function connect(line, source, target, space, eye) {
+  const a = space.worldToLocal(source.getWorldPosition(new Vector3()));
+  const b = space.worldToLocal(target.getWorldPosition(new Vector3()));
+  const along = b.clone().sub(a);
+  const length = along.length();
+  if (!length) { line.visible = false; return; }
+  along.divideScalar(length);
+  line.position.addVectors(a,b).multiplyScalar(.5);
+  const side = new Vector3().crossVectors(eye.clone().sub(line.position),along);
+  if (side.lengthSq() < 1e-12) {
+    side.crossVectors(Math.abs(along.y)<.9 ? new Vector3(0,1,0) : new Vector3(1,0,0),along);
+  }
+  side.normalize();
+  line.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(along,side,new Vector3().crossVectors(along,side)));
+  line.element.style.width = length+"px";
+}
+
+export function createBusinessScene(svg, world) {
+  const drawing = svg.parentElement;
+  const renderer = new CSS3DRenderer();
+  const host = renderer.domElement;
+  host.className = "bc-scene";
+  host.setAttribute("aria-hidden","true");
+  drawing.append(host);
+  const scene = new Scene(), camera = new PerspectiveCamera(40,1,.1,1000000);
+  const rig = new Group(), graph = new Group(), top = new Group(), bottom = new Group();
+  scene.add(rig); rig.add(graph); graph.add(bottom,top);
+  const lowerGraphic = surface(bottom,"bc-lower-surface");
+  const lowerSvg = svgChild(lowerGraphic.element,"svg","bc-depth-plane");
+  const lower = svgChild(lowerSvg,"polygon","bc-sheet bc-sheet-lower");
+  const lowerTitle = svgChild(lowerSvg,"text","bc-sheet-title","示例层");
+  const upperGraphic = surface(top,"bc-upper-surface");
+  const orbit = svgChild(svg,"g","bc-orbit-world");
+  moveCanvas(orbit,world);
+  const decor = svgChild(world,"g","bc-depth-decor");
+  world.prepend(decor);
+  const upper = svgChild(decor,"polygon","bc-sheet bc-sheet-upper");
+  const upperTitle = svgChild(decor,"text","bc-sheet-title","业务层");
+  const anchors = svgChild(world,"g","bc-depth-anchors");
+  const links = samples.map(sample=>{
+    const pin = new Object3D(); top.add(pin);
+    const badge = surface(bottom,"bc-depth-card",sample.label);
+    const port = new Object3D(); port.position.y=24; badge.add(port);
+    const ribbon = surface(graph,"bc-depth-link");
+    const marker = svgChild(anchors,"g");
+    svgChild(marker,"circle","bc-depth-pin").setAttribute("r",3.5);
+    const label = svgChild(marker,"text","bc-depth-source");
+    label.setAttribute("x",8); label.setAttribute("y",-4);
+    return {sample,pin,badge,port,ribbon,marker,label};
+  });
+  let mounted = false;
+  const place = (el,x,y) => el.setAttribute("transform",`translate(${x} ${y})`);
+  function flat() {
+    if (mounted) { moveCanvas(drawing,svg); mounted=false; }
+    host.hidden = true;
+    orbit.removeAttribute("transform"); decor.style.display = anchors.style.display = "none";
+  }
+  flat();
+  function draw({bounds,nodes,view,width:w,height:h}, controls, spacing, progress) {
+    if (!bounds || !w || !h) { flat(); return; }
+    host.hidden = false;
+    const l=bounds.left-32, r=bounds.right+32, t=bounds.top-32, b=bounds.bottom+32;
+    const gx=r-l, gy=b-t, mx=(l+r)/2, my=(t+b)/2;
+    const unit = Math.max(.001,Math.min(w/gx,h/gy));
+    const halfGap = Math.min(gx,gy)*.22;
+    const size = renderer.getSize();
+    if (size.width!==w || size.height!==h) renderer.setSize(w,h);
+    const focal = h/(2*Math.tan(rad(20)));
+    camera.aspect=w/h; camera.zoom=mix(1,controls.zoom,progress);
+    camera.position.z=mix(focal,fitDistance(w,h,gx*unit/2,gy*unit/2,halfGap*unit,focal),progress);
+    camera.setViewOffset(w,h,-controls.panX*progress,-controls.panY*progress,w,h);
+    rig.rotation.set(-rad(controls.tilt*progress),0,-rad(controls.yaw*progress));
+    rig.scale.setScalar(mix(view.scale,unit,progress));
+    graph.position.set(-mix(view.x,mx,progress),mix(view.y,my,progress),0);
+    top.position.z=halfGap*spacing*progress;
+    bottom.position.z=-top.position.z;
+
+    // Keep the actual business SVG (including expanded cards) on its scene
+    // plane. The outer group adapts its current flat camera to the world units.
+    upperGraphic.position.set(mx,-my,0); upperGraphic.scale.setScalar(1/unit);
+    upperGraphic.element.style.width=w+"px"; upperGraphic.element.style.height=h+"px";
+    const layout=new DOMMatrix().translate(w/2,h/2).scale(unit).translate(-mx,-my);
+    const flatView=new DOMMatrix().translate(w/2,h/2).scale(view.scale).translate(-view.x,-view.y);
+    orbit.setAttribute("transform",layout.multiply(flatView.inverse()).toString());
+    lowerGraphic.position.set(mx,-my,0);
+    lowerGraphic.element.style.width=gx+"px"; lowerGraphic.element.style.height=gy+"px";
+    lowerSvg.setAttribute("viewBox",[l,t,gx,gy].join(" "));
+    const corners=[[l,t],[r,t],[r,b],[l,b]].join(" ");
+    upper.setAttribute("points",corners); lower.setAttribute("points",corners);
+    place(upperTitle,l+12,t+22); place(lowerTitle,l+12,b-8);
+    decor.style.display = anchors.style.display = "";
+    decor.style.opacity = anchors.style.opacity = lowerGraphic.element.style.opacity = progress;
+    const eye=graph.worldToLocal(camera.position.clone());
+    for (const {sample,pin,badge,port,ribbon,marker,label} of links) {
+      const source=sample.sources.map(id=>nodes.get(id)).find(Boolean);
+      badge.position.set(l+sample.x*gx,-(t+sample.y*gy),.1);
+      badge.element.style.opacity=ribbon.element.style.opacity=progress;
+      ribbon.visible=!!source; marker.style.display=source?"":"none";
+      if (!source) continue;
+      const x=source.x+source.width, y=source.y+source.height*.6;
+      pin.position.set(x,-y,0); place(marker,x,y);
+      if (label.textContent!==source.title) label.textContent=source.title;
+      connect(ribbon,pin,port,graph,eye);
+    }
+    renderer.render(scene,camera);
+    if (!mounted) { moveCanvas(upperGraphic.element,svg); mounted=true; }
+  }
+  return { draw, flat, destroy() {
+    flat(); decor.remove(); anchors.remove();
+    moveCanvas(svg,world); orbit.remove(); host.remove(); scene.clear();
+  }};
+}

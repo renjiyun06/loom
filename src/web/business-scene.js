@@ -1,359 +1,220 @@
-import { Scene, Group, Object3D, PerspectiveCamera, Vector3, Matrix4, CSS3DRenderer, CSS3DObject } from "./vendor/three-scene.r180.js";
+import {Scene, Group, PerspectiveCamera, Vector3, Matrix4, CSS3DRenderer, CSS3DObject} from "./vendor/three-scene.r180.js";
+import {businessSpaceLayout} from "./business-space-layout.js";
 
-const homeYaw = -10, homeTilt = 48;
-const rad = degrees => degrees * Math.PI / 180;
-const mix = (a,b,t) => a + (b-a)*t;
+const rad=degrees=>degrees*Math.PI/180;
+const orientation=new Matrix4().makeRotationX(-rad(39)).multiply(new Matrix4().makeRotationZ(rad(9)));
+const heights={session:25,queue:20,project:12,page:7,screen:13,heading:1,index:8,port:10,tile:12};
 
-
-function svgChild(parent, tag, cls, text) {
-  const el = document.createElementNS("http://www.w3.org/2000/svg",tag);
-  if (cls) el.setAttribute("class",cls);
-  if (text) el.textContent = text;
-  parent.append(el);
-  return el;
+function el(parent,tag,cls,text) {
+  const child=document.createElement(tag);
+  if (cls) child.className=cls;
+  if (text) child.textContent=text;
+  parent.append(child);
+  return child;
 }
-
-function surface(parent, cls, text, tag = "div") {
-  const el = document.createElement(tag);
-  el.className = cls;
-  if (text) el.textContent = text;
-  const object = new CSS3DObject(el);
-  el.style.pointerEvents = "none";
+function face(parent,cls,tag="div") {
+  const node=document.createElement(tag);
+  node.className=cls;
+  const object=new CSS3DObject(node);
   parent.add(object);
   return object;
 }
-
-function element(tag, className, parent) {
-  const node=document.createElement(tag);
-  if (className) node.className=className;
-  parent.append(node);
-  return node;
+function solid(parent,cls) {
+  const object=face(parent,cls+" bc-solid");
+  const base=object.element;
+  for (const side of ["north","south","west","east"]) el(base,"i","bc-wall bc-wall-"+side).ariaHidden="true";
+  return object;
+}
+function size(object,w,h) {
+  object.element.style.width=w+"px";
+  object.element.style.height=h+"px";
+}
+function fit(w,h,sw,sh,focal) {
+  let distance=0;
+  for (const x of [-sw/2,sw/2]) for (const y of [-sh/2,sh/2]) for (const z of [-14,90]) {
+    const p=new Vector3(x,y,z).applyMatrix4(orientation);
+    distance=Math.max(distance,p.z+focal*Math.max(Math.abs(p.x)/Math.max(1,w/2-24),Math.abs(p.y)/Math.max(1,h/2-43)));
+  }
+  return Math.max(150,distance);
 }
 
-function createExecutionInspector(input, readExecution, onClose) {
-  const pane=element("aside","bc-execution-inspector",input.parentElement);
-  pane.hidden=true;
-  pane.setAttribute("aria-label","执行对象详情");
-  const header=element("header","",pane), title=element("h3","",header);
-  const close=element("button","",header);
-  close.type="button"; close.textContent="收起"; close.addEventListener("click",onClose);
-  const type=element("div","bc-execution-type",pane);
-  const explanation=element("p","",pane), parents=element("p","bc-execution-parents",pane);
-  const rows=element("dl","",pane);
-  let selected, controller, snapshot, signature, timer;
-  function cancel() {
-    clearTimeout(timer);
-    controller?.abort();
-    controller=undefined;
+export function createBusinessScene(input,mountDetail,redraw) {
+  const renderer=new CSS3DRenderer(), host=renderer.domElement;
+  host.className="bc-scene"; input.append(host);
+  const scene=new Scene(), camera=new PerspectiveCamera(40,1,.1,1000000);
+  const rig=new Group(), graph=new Group();
+  scene.add(rig); rig.add(graph);
+  const targets=new Map(), bases=new Map();
+  let state,layout,panel,lastNodes,spacing=1;
+
+  function makeTarget(entry) {
+    const object=solid(graph,"bc-space-block");
+    const cap=el(object.element,"button","bc-space-cap");
+    cap.type="button"; cap.dataset.spaceNode=entry.node.id;
+    cap.setAttribute("aria-expanded","false");
+    const glyph=window.LoomIcons.create(({channel:"mail",session:"message-square-text",project:"folder",records:"database",document:"file-text"})[entry.node.kind] || "component");
+    glyph.classList.add("bc-space-glyph"); cap.append(glyph);
+    const title=el(cap,"strong","bc-space-title"), sub=el(cap,"span","bc-space-sub");
+    const marker=el(cap,"i","bc-space-mark"); marker.ariaHidden="true";
+    return {object,cap,title,sub,marker};
   }
-  function update(item, sources) {
-    selected=item; pane.hidden=false;
-    const data=item.endpoint ? snapshot : item.rows;
-    const records=data?.length ? data : [["记录",item.endpoint && !snapshot ? "正在读取…" : item.empty || "暂无记录。"]];
-    const key=JSON.stringify([item.title,item.type,item.explanation,sources,records,item.warning]);
-    if (key===signature) return;
-    signature=key;
-    title.textContent=item.title; type.textContent=item.type; explanation.textContent=item.explanation;
-    parents.textContent="关联业务 · "+sources.join("、");
+  function neighbors(id) {
+    const related=new Map();
+    for (const edge of state.edges) {
+      const out=edge.source===id, incoming=edge.target===id;
+      if (!out && !incoming) continue;
+      const peer=out?edge.target:edge.source;
+      const labels=related.get(peer)??[];
+      if (edge.label && !labels.includes(edge.label)) labels.push(edge.label);
+      related.set(peer,labels);
+    }
+    for (const [owner,q] of Object.entries(state.space.queues??{})) {
+      const name="session:"+owner;
+      if (!q.current && !q.waiting.length) continue;
+      if (id==="call-queue") related.set(name,[q.paused?"队列已暂停":"会话调用"]);
+      if (id===name) related.set("call-queue",["会话调用"]);
+    }
+    return related;
+  }
+  function syncRelations() {
+    const related=panel ? neighbors(panel.id) : new Map();
+    for (const [id,target] of targets) {
+      target.cap.setAttribute("aria-expanded",String(id===panel?.id));
+      target.object.element.toggleAttribute("data-related",related.has(id));
+    }
+    if (!panel) return;
+    const entries=[...related].filter(([id])=>state.nodes.has(id)).map(([id,labels])=>[id,state.nodes.get(id).title,labels.join("、")]);
+    const key=JSON.stringify(entries);
+    if (key===panel.relationsKey) return;
+    panel.relationsKey=key;
     const fragment=document.createDocumentFragment();
-    for (const [label,value] of [...(item.warning?[["更新状态",item.warning]]:[]),...records]) {
-      element("dt","",fragment).textContent=label;
-      element("dd","",fragment).textContent=value;
+    for (const [id,title,label] of entries) {
+      const button=el(fragment,"button","",label ? title+" · "+label : title);
+      button.type="button"; button.title=label?title+" · "+label:title;
+      button.addEventListener("click",()=>openNode(id));
     }
-    rows.replaceChildren(fragment);
+    panel.related.replaceChildren(fragment);
+    panel.related.hidden=!entries.length;
   }
-  return {update, open(item, sources) {
-    cancel(); snapshot=signature=undefined;
-    update(item,sources); rows.scrollTop=0; close.focus({preventScroll:true});
-    if (!item.endpoint) return;
-    const request=new AbortController();
-    controller=request;
-    timer=setTimeout(()=>request.abort(),15000);
-    Promise.resolve().then(()=>readExecution(item.endpoint,request.signal)).then(data=>{
-      if (controller===request) snapshot=item.read(data);
-    }).catch(()=>{
-      if (controller===request) snapshot=[["读取状态","读取失败，重新打开可重试。"]];
-    }).finally(()=>{
-      if (controller!==request) return;
-      clearTimeout(timer); controller=undefined; update(selected,sources);
-    });
-  }, hide() { cancel(); selected=snapshot=signature=undefined; pane.hidden=true; },
-  destroy() { cancel(); pane.remove(); }};
-}
-
-function moveCanvas(parent, svg) {
-  // A state-preserving move keeps live media and embedded controls connected.
-  if (parent.moveBefore) parent.moveBefore(svg,null);
-  else parent.append(svg);
-}
-
-const homeRotation = new Matrix4().makeRotationX(-rad(homeTilt)).multiply(new Matrix4().makeRotationZ(-rad(homeYaw)));
-function fitDistance(w,h,halfWidth,halfHeight,halfGap,focal) {
-  let distance = Math.hypot(halfWidth,halfHeight,halfGap*1.45)*1.05;
-  const point = new Vector3();
-  for (const x of [-halfWidth,halfWidth]) for (const y of [-halfHeight,halfHeight]) {
-    for (const z of [-halfGap,halfGap]) {
-      point.set(x,y,z).applyMatrix4(homeRotation);
-      const horizontal = Math.abs(point.x)/Math.max(1,w/2-40);
-      const vertical = Math.abs(point.y)/Math.max(1,h/2-55);
-      distance = Math.max(distance,point.z+focal*Math.max(horizontal,vertical));
-    }
-  }
-  return distance;
-}
-
-// Give the ribbon a real length and orientation between two scene objects.
-// Its narrow side turns toward the viewer so it remains legible edge-on.
-function connect(line, source, target, space, eye) {
-  const a = space.worldToLocal(source.getWorldPosition(new Vector3()));
-  const b = space.worldToLocal(target.getWorldPosition(new Vector3()));
-  const along = b.clone().sub(a);
-  const length = along.length();
-  if (!length) { line.visible = false; return; }
-  along.divideScalar(length);
-  line.position.addVectors(a,b).multiplyScalar(.5);
-  const side = new Vector3().crossVectors(eye.clone().sub(line.position),along);
-  if (side.lengthSq() < 1e-12) {
-    side.crossVectors(Math.abs(along.y)<.9 ? new Vector3(0,1,0) : new Vector3(1,0,0),along);
-  }
-  side.normalize();
-  line.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(along,side,new Vector3().crossVectors(along,side)));
-  line.element.style.width = length+"px";
-}
-
-export function createBusinessScene(svg, world, input, mountSession, redraw, readExecution) {
-  const drawing = svg.parentElement;
-  const renderer = new CSS3DRenderer();
-  const host = renderer.domElement;
-  host.className = "bc-scene";
-  input.append(host);
-  const scene = new Scene(), camera = new PerspectiveCamera(40,1,.1,1000000);
-  const rig = new Group(), graph = new Group(), top = new Group(), bottom = new Group();
-  scene.add(rig); rig.add(graph); graph.add(bottom,top);
-  const lowerGraphic = surface(bottom,"bc-lower-surface");
-  const lowerSvg = svgChild(lowerGraphic.element,"svg","bc-depth-plane");
-  const lower = svgChild(lowerSvg,"polygon","bc-sheet bc-sheet-lower");
-  const lowerTitle = svgChild(lowerSvg,"text","bc-sheet-title","执行层");
-  const upperGraphic = surface(top,"bc-upper-surface");
-  upperGraphic.element.inert = true;
-  lowerGraphic.element.setAttribute("aria-hidden","true");
-  const orbit = svgChild(svg,"g","bc-orbit-world");
-  moveCanvas(orbit,world);
-  const decor = svgChild(world,"g","bc-depth-decor");
-  world.prepend(decor);
-  const upper = svgChild(decor,"polygon","bc-sheet bc-sheet-upper");
-  const upperTitle = svgChild(decor,"text","bc-sheet-title","业务层");
-  const anchors = svgChild(world,"g","bc-depth-anchors");
-  const cards=new Map(), links=new Map();
-  const overviewLinks=new Set(["clients","queues","handoffs","registry","projects"]);
-  let selected;
-  const inspector=createExecutionInspector(input,readExecution,()=>{closePanel(true); redraw();});
-  function closeExecution(focus) {
-    if (!selected) return false;
-    const card=cards.get(selected);
-    selected=undefined; inspector.hide();
-    if (card) {
-      card.object.element.setAttribute("aria-expanded","false");
-      if (focus) card.object.element.focus({preventScroll:true});
-    }
-    return true;
-  }
-  function toggleExecution(id) {
-    const same=selected===id, card=cards.get(id);
-    closePanel();
-    if (!same && card) {
-      selected=id;
-      inspector.open(card.item,card.parents.map(node=>node.title));
-    }
-    redraw();
-  }
-  function syncExecution(items,nodes,l,t,gx,gy,progress,eye) {
-    const visible=items.map(item=>({item,parents:item.parents.map(id=>nodes.get(id)).filter(Boolean)}))
-      .filter(entry=>entry.parents.length);
-    const ids=new Set(visible.map(v=>v.item.id)), used=new Set();
-    for (const [id,card] of cards) if (!ids.has(id)) {
-      if (id===selected) closeExecution(false);
-      card.object.removeFromParent(); cards.delete(id);
-    }
-    const columns=Math.max(1,Math.ceil(visible.length/2));
-    const width=Math.min(274,gx/columns*.89), height=Math.min(91,gy*.15);
-    visible.forEach(({item,parents},i)=>{
-      let card=cards.get(item.id);
-      if (!card) {
-        const object=surface(bottom,"bc-depth-card",null,"button");
-        object.element.type="button"; object.element.dataset.executionId=item.id;
-        object.element.style.pointerEvents="auto";
-        const title=element("strong","",object.element), summary=element("span","",object.element);
-        const port=new Object3D(); object.add(port);
-        card={object,title,summary,port}; cards.set(item.id,card);
-      }
-      card.item=item; card.parents=parents;
-      const {object,title,summary,port}=card, active=selected===item.id;
-      object.element.setAttribute("aria-expanded",String(active));
-      if (title.textContent!==item.title) title.textContent=item.title;
-      if (summary.textContent!==item.summary) summary.textContent=item.summary;
-      Object.assign(object.element.style,{width:width+"px",height:height+"px",opacity:progress});
-      object.position.set(l+(i%columns+.5)*gx/columns,-(t+gy*(i<columns ? .62 : .87)),.2);
-      port.position.y=height/2;
-      if (active) inspector.update(item,parents.map(node=>node.title));
-      const displayed=selected ? (active ? parents : []) : (overviewLinks.has(item.id) ? parents.slice(0,1) : []);
-      for (const source of displayed) {
-        const key=JSON.stringify([item.id,source.id]);
-        used.add(key);
-        let link=links.get(key);
-        if (!link) {
-          const pin=new Object3D(); top.add(pin);
-          const marker=svgChild(anchors,"g");
-          marker.dataset.executionId=item.id; marker.dataset.source=source.id;
-          svgChild(marker,"circle","bc-depth-pin").setAttribute("r",4);
-          const ribbon=surface(graph,"bc-depth-link");
-          ribbon.element.dataset.executionId=item.id; ribbon.element.dataset.source=source.id;
-          link={pin,marker,ribbon}; links.set(key,link);
-        }
-        const {pin,marker,ribbon}=link, x=source.x+source.width, y=source.y+source.height*.6;
-        pin.position.set(x,-y,0); place(marker,x,y);
-        ribbon.element.style.opacity=progress*(active?1:.7);
-        connect(ribbon,pin,port,graph,eye);
-      }
-    });
-    for (const [key,{pin,marker,ribbon}] of links) if (!used.has(key)) {
-      pin.removeFromParent(); ribbon.removeFromParent(); marker.remove(); links.delete(key);
-    }
-  }
-  const targets=new Map();
-  let panel;
   function closePanel(focus=false) {
-    if (!panel) return closeExecution(focus);
-    const current=panel;
-    panel=undefined;
-    current.release();
-    current.object.removeFromParent();
-    current.hinge.removeFromParent();
-    const trigger=targets.get(current.id)?.element;
-    trigger?.setAttribute("aria-expanded","false");
-    if (focus) (trigger || input).focus({preventScroll:true});
+    if (!panel) return false;
+    const {id,release,object,hinge}=panel; panel=undefined;
+    release?.dispose?.(); object.removeFromParent(); hinge.removeFromParent();
+    syncRelations();
+    if (focus) (targets.get(id)?.cap??input).focus({preventScroll:true});
     return true;
   }
-
-  // The panel's lower edge is the hinge. Its local Y axis tilts toward +Z
-  // in the business layer, so orbiting reveals its side and its attachment.
-  function toggleSession(node) {
-    const same=panel?.id===node.id;
-    closePanel(true);
-    if (same || !mountSession) return;
-    const hinge=new Group();
-    top.add(hinge);
-    hinge.position.set(node.x+node.width/2,-node.y,.6);
-    hinge.rotation.x=rad(78);
-    const object=surface(hinge,"bc-session-panel");
-    const el=object.element;
-    el.style.pointerEvents="auto";
-    el.setAttribute("role","region");
-    el.setAttribute("aria-label",node.title+" · 会话详情");
-    const card=document.createElement("div");
-    card.className="bc-session-panel-card";
-    const header=document.createElement("header");
-    const title=document.createElement("strong");
-    title.textContent=node.title;
-    const close=document.createElement("button");
-    close.type="button"; close.textContent="收起";
+  function anchorPanel() {
+    if (!panel) return;
+    const target=targets.get(panel.id);
+    if (!target) { closePanel(); return; }
+    const entry=layout.cards.get(panel.id);
+    const p=target.object.position;
+    panel.hinge.position.set(p.x,p.y+entry.h/2,p.z+1);
+  }
+  function openNode(id) {
+    const same=panel?.id===id, target=targets.get(id);
+    closePanel();
+    if (same || !target) { redraw(); return; }
+    const node=state.nodes.get(id), hinge=new Group();
+    graph.add(hinge); hinge.rotation.x=rad(70);
+    const object=face(hinge,"bc-session-panel");
+    object.element.dataset.owner=id; object.element.style.pointerEvents="auto";
+    object.element.setAttribute("role","region"); object.element.setAttribute("aria-label",node.title+"详情");
+    const card=el(object.element,"div","bc-session-panel-card");
+    const header=el(card,"header","");
+    el(header,"strong","",node.title);
+    const close=el(header,"button","","收起"); close.type="button";
     close.setAttribute("aria-label","收起"+node.title+"详情");
-    close.addEventListener("click",()=>closePanel(true));
-    header.append(title,close); card.append(header); el.append(card);
-    const release=mountSession(node,card,()=>closePanel(true));
+    close.addEventListener("click",()=>{closePanel(true);redraw();});
+    const body=el(card,"div","bc-space-detail");
+    const related=el(card,"nav","bc-space-relations"); related.setAttribute("aria-label","相关业务组件");
+    panel={id,object,hinge,related,body};
+    panel.release=mountDetail(node,body,()=>{closePanel(true);redraw();},state.space);
     const {width,height}=renderer.getSize();
-    el.style.width=Math.min(420,width*.66)+"px";
-    const panelHeight=Math.min(290,height*.46);
-    el.style.height=panelHeight+"px";
+    const panelHeight=Math.min(340,height*.50);
+    size(object,Math.min(id==="browser"?530:400,width*.77),panelHeight);
     object.position.y=panelHeight/2;
-    // Set a readable size when opened, then let the panel follow scene zoom.
-    const anchor=hinge.getWorldPosition(new Vector3()).applyMatrix4(camera.matrixWorldInverse);
-    const pixelsPerUnit=height*.5*camera.projectionMatrix.elements[5]*rig.scale.x/Math.max(1,-anchor.z);
-    hinge.scale.setScalar(Math.min(3,1/Math.max(.01,pixelsPerUnit)));
-    panel={id:node.id,hinge,object,release};
-    targets.get(node.id)?.element.setAttribute("aria-expanded","true");
-    redraw();
-    const rect=el.getBoundingClientRect(), bounds=input.getBoundingClientRect();
-    const inset=16;
-    const dx=Math.max(0,bounds.left+inset-rect.left)-Math.max(0,rect.right-bounds.right+inset);
-    const dy=Math.max(0,bounds.top+inset-rect.top)-Math.max(0,rect.bottom-bounds.bottom+inset);
+    anchorPanel();
+    const loc=hinge.getWorldPosition(new Vector3()).applyMatrix4(camera.matrixWorldInverse);
+    const pixelScale=height*.5*camera.projectionMatrix.elements[5]*rig.scale.x/Math.max(1,-loc.z);
+    hinge.scale.setScalar(1/Math.max(.08,pixelScale));
+    syncRelations(); redraw();
+    const r=object.element.getBoundingClientRect(), box=input.getBoundingClientRect(), pad=18;
+    const dx=Math.max(0,box.left+pad-r.left)-Math.max(0,r.right-box.right+pad);
+    const dy=Math.max(0,box.top+pad-r.top)-Math.max(0,r.bottom-box.bottom+pad);
     if (dx || dy) redraw(dx,dy);
     close.focus({preventScroll:true});
   }
-
-  function syncSessions(nodes) {
-    if (!mountSession) return;
-    for (const [id,target] of targets) if (!nodes.get(id)?.sessionId) {
-      if (panel?.id===id) closePanel();
-      target.removeFromParent(); targets.delete(id);
+  function syncPlate(plate,progress) {
+    let base=bases.get(plate.id);
+    if (!base) {
+      base=solid(graph,"bc-space-plate");
+      base.element.dataset.group=plate.id;
+      if (plate.label) el(base.element,"span","bc-space-heading",plate.label);
+      base.element.ariaHidden="true"; bases.set(plate.id,base);
     }
-    for (const node of nodes.values()) {
-      if (!node.sessionId) continue;
-      let target=targets.get(node.id);
-      if (!target) {
-        target=surface(top,"bc-session-target",null,"button");
-        target.element.type="button"; target.element.dataset.sessionNode=node.id;
-        target.element.style.pointerEvents="auto";
-        target.element.setAttribute("aria-expanded","false");
-        targets.set(node.id,target);
+    const depth=(plate.level?5:12)*spacing;
+    size(base,plate.w,plate.h); base.element.style.setProperty("--solid-depth",depth+"px");
+    base.element.toggleAttribute("data-nested",!!plate.level);
+    base.position.set(plate.x+plate.w/2,-plate.y-plate.h/2,(plate.level?7*spacing:0)*progress);
+  }
+  function syncBlock(entry,progress) {
+    const {node,x,y,w,h,form,zone}=entry;
+    let target=targets.get(node.id);
+    if (!target) { target=makeTarget(entry); targets.set(node.id,target); }
+    const {object,cap,title,sub,marker}=target, root=object.element;
+    const depth=heights[form]*spacing*progress;
+    const event=state.handoff;
+    const live=event && [event.source,event.target,event.node].includes(node.id);
+    const subtitle=live?event.label:node.id==="call-queue"?state.space.queueLabel:node.subtitle;
+    root.toggleAttribute("data-handoff",!!live);
+    if (form==="queue") {
+      const queues=Object.values(state.space.queues??{});
+      const current=queues.filter(q=>q.current).length, waiting=queues.reduce((n,q)=>n+q.waiting.length,0);
+      const key=current+"/"+waiting;
+      if (marker.dataset.count!==key) {
+        marker.dataset.count=key; marker.replaceChildren();
+        for (let i=0;i<Math.min(6,current+waiting);i++) el(marker,"i",i<current?"current":"waiting");
       }
-      target.element.setAttribute("aria-label","查看"+node.title+"的活动和对话");
-      target.element.style.width=node.width+"px"; target.element.style.height=node.height+"px";
-      target.position.set(node.x+node.width/2,-node.y-node.height/2,.35);
-      if (panel?.id===node.id) panel.hinge.position.set(node.x+node.width/2,-node.y,.6);
     }
+    if (title.textContent!==node.title) title.textContent=node.title;
+    if (sub.textContent!==(subtitle||"")) sub.textContent=subtitle||"";
+    root.dataset.form=form; root.dataset.zone=zone;
+    root.toggleAttribute("data-working",node.state==="running");
+    root.style.setProperty("--solid-depth",depth+"px");
+    root.style.setProperty("--incline",(form==="screen"?-34:form==="page"?-9:0)*progress+"deg");
+    size(object,w,h);
+    object.position.set(x+w/2,-y-h/2,(zone.startsWith("family:")?8:1)*spacing+depth);
+    cap.title=[node.title,subtitle].filter(Boolean).join(" · ");
   }
-  let mounted = false;
-  const place = (el,x,y) => el.setAttribute("transform",`translate(${x} ${y})`);
-  function flat() {
-    closePanel();
-    if (mounted) { moveCanvas(drawing,svg); mounted=false; }
-    host.hidden = true;
-    orbit.removeAttribute("transform"); decor.style.display = anchors.style.display = "none";
-  }
-  flat();
-  function draw({bounds,nodes,execution,view,width:w,height:h}, controls, spacing, progress) {
-    if (!bounds || !w || !h) { flat(); return; }
-    host.hidden = false;
-    const l=bounds.left-32, r=bounds.right+32, t=bounds.top-32, b=bounds.bottom+32;
-    const gx=r-l, gy=b-t, mx=(l+r)/2, my=(t+b)/2;
-    const unit = Math.max(.001,Math.min(w/gx,h/gy));
-    const halfGap = Math.min(gx,gy)*.27;
-    const size = renderer.getSize();
-    if (size.width!==w || size.height!==h) renderer.setSize(w,h);
-    const focal = h/(2*Math.tan(rad(20)));
-    camera.aspect=w/h; camera.zoom=mix(1,controls.zoom,progress);
-    camera.position.z=mix(focal,fitDistance(w,h,gx*unit/2,gy*unit/2,halfGap*unit,focal),progress);
-    camera.setViewOffset(w,h,-controls.panX*progress,-controls.panY*progress,w,h);
+  function draw(next,controls,relief,progress) {
+    if (!next.nodes.size || !next.width || !next.height) { flat(); return; }
+    const changed=lastNodes!==next.nodes;
+    state=next; spacing=relief;
+    if (changed) { lastNodes=next.nodes; layout=businessSpaceLayout(next.nodes); }
+    host.hidden=false;
+    const {width:w,height:h}=next, sw=layout.width, sh=layout.height;
+    const sizeNow=renderer.getSize();
+    if (sizeNow.width!==w || sizeNow.height!==h) renderer.setSize(w,h);
+    const focal=h/(2*Math.tan(rad(20)));
+    camera.aspect=w/h; camera.zoom=controls.zoom;
+    camera.position.z=fit(w,h,sw,sh,focal);
+    camera.setViewOffset(w,h,-controls.panX,-controls.panY,w,h);
     rig.rotation.set(-rad(controls.tilt*progress),0,-rad(controls.yaw*progress));
-    rig.scale.setScalar(mix(view.scale,unit,progress));
-    graph.position.set(-mix(view.x,mx,progress),mix(view.y,my,progress),0);
-    top.position.z=halfGap*spacing*progress;
-    bottom.position.z=-top.position.z;
-    syncSessions(nodes);
-
-    // Keep the actual business SVG (including expanded cards) on its scene
-    // plane. The outer group adapts its current flat camera to the world units.
-    upperGraphic.position.set(mx,-my,0); upperGraphic.scale.setScalar(1/unit);
-    upperGraphic.element.style.width=w+"px"; upperGraphic.element.style.height=h+"px";
-    const layout=new DOMMatrix().translate(w/2,h/2).scale(unit).translate(-mx,-my);
-    const flatView=new DOMMatrix().translate(w/2,h/2).scale(view.scale).translate(-view.x,-view.y);
-    orbit.setAttribute("transform",layout.multiply(flatView.inverse()).toString());
-    lowerGraphic.position.set(mx,-my,0);
-    lowerGraphic.element.style.width=gx+"px"; lowerGraphic.element.style.height=gy+"px";
-    lowerSvg.setAttribute("viewBox",[l,t,gx,gy].join(" "));
-    const corners=[[l,t],[r,t],[r,b],[l,b]].join(" ");
-    upper.setAttribute("points",corners); lower.setAttribute("points",corners);
-    place(upperTitle,l+12,t+22); place(lowerTitle,l+12,b-8);
-    decor.style.display = anchors.style.display = "";
-    decor.style.opacity = anchors.style.opacity = lowerGraphic.element.style.opacity = progress;
-    const eye=graph.worldToLocal(camera.position.clone());
-    syncExecution(execution,nodes,l,t,gx,gy,progress,eye);
-    renderer.render(scene,camera);
-    if (!mounted) { moveCanvas(upperGraphic.element,svg); mounted=true; }
+    graph.position.set(-sw/2,sh/2,0);
+    for (const plate of layout.plates) syncPlate(plate,progress);
+    for (const entry of layout.cards.values()) syncBlock(entry,progress);
+    if (changed) {
+      const groups=new Set(layout.plates.map(p=>p.id));
+      for (const [id,b] of bases) if (!groups.has(id)) { b.removeFromParent();bases.delete(id); }
+      for (const [id,t] of targets) if (!layout.cards.has(id)) { t.object.removeFromParent();targets.delete(id); }
+      anchorPanel(); syncRelations();
+      if (panel) panel.release?.update?.(state.nodes.get(panel.id),state.space);
+    }
+    anchorPanel(); renderer.render(scene,camera);
+    host.dataset.ready=String(progress===1);
   }
-  return { draw, flat, toggleSession, toggleExecution, closePanel, destroy() {
-    flat(); inspector.destroy(); decor.remove(); anchors.remove();
-    moveCanvas(svg,world); orbit.remove(); host.remove(); scene.clear();
-  }};
+  function flat() { closePanel(); host.hidden=true; delete host.dataset.ready; }
+  return {draw,flat,openNode,closePanel,destroy(){flat();host.remove();scene.clear();}};
 }

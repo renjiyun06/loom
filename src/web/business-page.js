@@ -1,5 +1,4 @@
 import {businessComponents, stateNames} from "./business-components.js";
-import {executionObjects} from "./business-execution.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 import {createBrowserCard} from "./browser-card.js";
@@ -75,7 +74,6 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
   });
   const desktopCanvas = createBusinessCanvas({
     svg: byId("businessCanvas"),
-    readExecution: (endpoint, signal) => api(endpoint, {signal}),
     minimap: byId("businessMinimap"),
     details,
     onVoiceInput: voicePanel && onVoiceInput,
@@ -115,8 +113,8 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     frame = 0;
     if (!visible) return;
     const graph = businessComponents({sessions: Array.from(sessions.values()), topology, sources, recentCount});
-    if (canvas === desktopCanvas) graph.execution = executionObjects({sessions, queues:details.queues(), sources, topology, recent:recentHandoffs, sourceError, handoffError});
     details.reconcile(graph.nodes.filter(node => node.kind === "session").map(node => node.sessionId));
+    if (canvas === desktopCanvas) graph.space = {queueLabel:details.queueSummary().label, queues:details.queues(), recent:recentHandoffs, handoffError};
     if (canvas === phoneCanvas) {
       for (const node of graph.nodes) {
         if (node.id === "call-queue") node.subtitle = details.queueSummary().label;
@@ -271,10 +269,10 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueKey, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
-  let readerView, browserView, raisedSession;
+  let readerView, browserView, raisedSession, spatialReaderHost;
 
   function syncReader() {
-    onReaderHost(visible && readerView && !readerView.body.hidden ? readerView.body : null);
+    onReaderHost(visible ? spatialReaderHost || (readerView && !readerView.body.hidden ? readerView.body : null) : null);
   }
   function createReaderView() {
     const body = element("section", "bc-detail-body bc-zhihu-body");
@@ -539,6 +537,72 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     return () => { raisedSession=undefined; view.dispose(); };
   }
 
+  function mountSpatialDetail(node, host, close, space) {
+    if (node.sessionId) {
+      host.classList.add("bc-space-session");
+      return {dispose:mountRaisedSession(node,host,close)};
+    }
+    if (node.id==="browser") {
+      const view=createBrowserCard({api,fetchApi,onUnauthorized,onToggle() {}});
+      view.body.id="businessSpatialBrowser";
+      host.append(view.library,view.body);
+      view.setVisible(true); view.setOpen(true);
+      return {dispose:()=>view.dispose()};
+    }
+    if (node.id==="zhihu") {
+      host.classList.add("bc-zhihu-body");
+      spatialReaderHost=host; syncReader();
+      return {dispose() { spatialReaderHost=undefined; syncReader(); }};
+    }
+    if (node.snapshotProjectId) {
+      const view=createSnapshot(node,()=>{});
+      host.append(view.body); view.toggle.click();
+      return {update:next=>view.update(next),dispose:view.dispose};
+    }
+    const text=element("p","bc-space-description");
+    const list=element("div","bc-space-rows");
+    host.append(text,list);
+    let previous;
+    function update(next,model) {
+      setText(text,next.detail || next.subtitle || "");
+      if (next.id==="call-queue") {
+        setText(text,queueSummary().title);
+        const key=JSON.stringify([registered,queueKey,queueNotice]);
+        if (key===previous) return;
+        previous=key;
+        const expanded=new Set([...list.querySelectorAll("details[open]")].map(d=>d.dataset.call));
+        list.replaceChildren();
+        for (const id of new Set([...registered,...Object.keys(queueData??{})])) {
+          const q=queueData?.[id], name=element("strong","",id);
+          list.append(name);
+          if (!q?.current && !q?.waiting?.length) list.append(element("p","",queueNotice || "暂无调用"));
+          const calls=[...(q?.current ? [[q.paused?"已暂停":"当前",q.current]] : []),
+            ...(q?.waiting??[]).map((call,i)=>["等待 "+(i+1),call])];
+          for (const [status,call] of calls) {
+            const item=element("details"); item.dataset.call=call.id; item.open=expanded.has(call.id);
+            item.append(element("summary","",status+" · "+(call.title||call.selector||call.id)),
+              element("p","",[call.source,call.selector,call.summary,call.id].filter(Boolean).join("\n")));
+            list.append(item);
+          }
+        }
+      } else if (next.id==="record") {
+        const key=JSON.stringify([model.recent,model.handoffError]);
+        if (key===previous) return;
+        previous=key; list.replaceChildren();
+        if (model.handoffError) list.append(element("p","",model.handoffError));
+        for (const r of model.recent??[]) {
+          const item=element("details");
+          item.append(element("summary","",r.from+" → "+r.to+" · "+(r.acknowledged?"已签收":r.state)),
+            element("p","",[r.requestPreview,r.id].filter(Boolean).join("\n")));
+          list.append(item);
+        }
+        if (!model.recent?.length) list.append(element("p","",model.recent?"暂无交办记录。":"正在读取…"));
+      }
+    }
+    update(node,space);
+    return {update};
+  }
+
   function createQueueGroup(id) {
     const card = window.LoomCallQueue.createCard({id, element, setText, refresh: queueFeed.refresh,
       panelId: "business-session-queue-" + (++nextId)});
@@ -726,7 +790,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       dispose() { submitting?.abort(); feed.stop(); jokeView = undefined; }};
   }
 
-  function createSnapshot(node) {
+  function createSnapshot(node, disclosure=onToggle) {
     const body = element("section", "bc-detail-body bc-snapshot-body");
     body.id = "business-snapshot-" + (++nextId);
     body.tabIndex = 0;
@@ -776,7 +840,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       body.hidden = !body.hidden;
       toggle.setAttribute("aria-expanded", String(!body.hidden));
       update(node);
-      onToggle(node.id, !body.hidden);
+      disclosure(node.id, !body.hidden);
       if (body.hidden) cancel();
       else { body.scrollTop = 0; read(); }
     });
@@ -847,6 +911,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, mountRaisedSession, updateSession, setOverviewStatus, reconcile, queueSummary, queues: () => queueData, show, hide, reset, openReader,
+  return {get, mountSpatialDetail, updateSession, setOverviewStatus, reconcile, queueSummary, queues:()=>queueData, show, hide, reset, openReader,
     releaseBrowserMedia() { browserView?.releaseMedia(); }};
 }

@@ -2,7 +2,7 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const angle = n => ((n+180)%360+360)%360-180;
 const mix = (a,b,t) => a + (b-a)*t;
 
-export function createDepthView(svg, world, scene, onMode, mountSession, readExecution) {
+export function createDepthView(svg, scene, onMode, mountDetail) {
   const stage = svg.closest(".desktop-business-stage"), find = s => stage?.querySelector(s);
   const toggle = find("#businessDepth"), input = find("#businessOrbit");
   if (!toggle || !input) return null;
@@ -11,7 +11,7 @@ export function createDepthView(svg, world, scene, onMode, mountSession, readExe
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const listeners = new AbortController(), listen = (el, name, fn, extra) =>
     el.addEventListener(name, fn, {signal:listeners.signal, ...extra});
-  const initial = () => ({yaw:-10, tilt:48, zoom:1, panX:0, panY:0});
+  const initial = () => ({yaw:-9, tilt:39, zoom:1, panX:0, panY:0});
   let camera=initial(), active=false, progress=0, frame=0, drag;
   let space, loading, disposed=false;
 
@@ -29,9 +29,9 @@ export function createDepthView(svg, world, scene, onMode, mountSession, readExe
     try {
       const {createBusinessScene}=await pending;
       if (disposed || loading!==pending || !scene().bounds) return;
-      space=createBusinessScene(svg,world,input,mountSession,(dx=0,dy=0)=>{
+      space=createBusinessScene(input,mountDetail,(dx=0,dy=0)=>{
         camera.panX+=dx; camera.panY+=dy; render();
-      }, readExecution);
+      });
       setMode(true);
     } catch (error) {
       if (disposed || loading!==pending) return;
@@ -82,7 +82,7 @@ export function createDepthView(svg, world, scene, onMode, mountSession, readExe
   listen(gap,"input",render);
   listen(input,"pointerdown",e=>{
     if(!active || drag || e.target.closest(".bc-session-panel") || (e.button!==0 && e.button!==1)) return;
-    const trigger=e.target.closest(".bc-session-target, .bc-depth-card");
+    const trigger=e.target.closest("[data-space-node]");
     input.focus({preventScroll:true}); input.setPointerCapture(e.pointerId);
     drag={id:e.pointerId, x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1,trigger,moved:false,...camera};
     input.classList.add("dragging"); e.preventDefault();
@@ -104,14 +104,10 @@ export function createDepthView(svg, world, scene, onMode, mountSession, readExe
       finishDrag();
       if(trigger) activate(trigger); else if(faceOn) back();});
   function activate(trigger) {
-    if (trigger.dataset.executionId) space.toggleExecution(trigger.dataset.executionId);
-    else {
-      const node=scene().nodes.get(trigger.dataset.sessionNode);
-      if (node) space.toggleSession(node);
-    }
+    space.openNode(trigger.dataset.spaceNode);
   }
   listen(input,"click",e=>{
-    const trigger=e.target.closest(".bc-session-target, .bc-depth-card");
+    const trigger=e.target.closest("[data-space-node]");
     if (active && trigger && e.detail===0) activate(trigger);
   });
   function zoom(factor, dx=0, dy=0) {

@@ -350,11 +350,11 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     });
   }
   function mouse(type, e, extra = {}) {
-    const box = pad.getBoundingClientRect();
+    // Local pointer coordinates also follow the inclined screen in the spatial view.
     send({
       type,
-      x: Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - box.top) / box.height)),
+      x: Math.max(0, Math.min(1, e.offsetX / (pad.clientWidth || 1))),
+      y: Math.max(0, Math.min(1, e.offsetY / (pad.clientHeight || 1))),
       button: ['left', 'middle', 'right'][e.button],
       buttons: e.buttons,
       modifiers: modifiers(e),

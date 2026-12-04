@@ -169,6 +169,7 @@ async function assertSharedIcons(page) {
         if (!id || document.getElementById(id)?.parentElement !== catalog) errors.push(id || 'empty icon reference');
       }
       for (const svg of root.querySelectorAll('svg')) {
+        if (svg.matches('.business-drawing > .bc-depth-plane, .business-drawing > .bc-depth-lines')) continue;
         if (svg.matches('.icon-library, .business-canvas, .business-minimap, .loom-loading-spinner') || svg.closest('#repoLink')) continue;
         if (!svg.querySelector(':scope > use')) errors.push(svg.outerHTML.slice(0, 100));
       }
@@ -1053,17 +1054,46 @@ async function assertCanvasVoiceIconSizes(page) {
 
 async function verifyDepthView(page) {
   const state = () => page.evaluate(() => {
-    const canvas=document.querySelector('#businessCanvas'), orbit=canvas.querySelector('.bc-orbit-world');
+    const canvas=document.querySelector('#businessCanvas'), lower=document.querySelector('.bc-depth-plane');
     return {flat:canvas.querySelector('.bc-world').getAttribute('transform'),
-      projected:orbit.getAttribute('transform'), upper:canvas.querySelector('.bc-sheet-upper').getAttribute('points'),
-      lower:canvas.querySelector('.bc-sheet-lower').getAttribute('points'),
+      projected:canvas.style.transform, lower:lower.style.transform,
       saved:localStorage.getItem('loom.business-canvas.layout.v1')};
   });
+  async function measureProjection() {
+    return page.evaluate(() => {
+      // Measure painted positions independently of the camera's matrix code.
+      function point(parent,x,y) {
+        const mark=document.createElementNS('http://www.w3.org/2000/svg','rect');
+        for (const [k,v] of Object.entries({x:x-.01,y:y-.01,width:.02,height:.02})) mark.setAttribute(k,v);
+        parent.append(mark);
+        const box=mark.getBoundingClientRect(); mark.remove();
+        return [box.x+box.width/2,box.y+box.height/2];
+      }
+      const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+      const widths=['.bc-sheet-upper','.bc-sheet-lower'].map(sel=>{
+        const sheet=document.querySelector(sel);
+        const p=Array.from(sheet.points,({x,y})=>point(sheet.parentElement,x,y));
+        return {back:distance(p[0],p[1]), front:distance(p[3],p[2])};
+      });
+      const pins=document.querySelectorAll('.bc-depth-pin'), cards=document.querySelectorAll('.bc-depth-card');
+      const errors=Array.from(document.querySelectorAll('.bc-depth-link'),(line,i)=>{
+        const top=point(pins[i].parentElement,0,0);
+        const bottom=point(cards[i],0,cards[i].querySelector('rect').y.baseVal.value);
+        return Math.max(distance(top,point(line.parentElement,line.x1.baseVal.value,line.y1.baseVal.value)),
+          distance(bottom,point(line.parentElement,line.x2.baseVal.value,line.y2.baseVal.value)));
+      });
+      return {widths,errors};
+    });
+  }
   const before=await state();
   await page.click('#businessDepth');
   await page.waitForFunction(()=>document.querySelector('.bc-depth-decor').style.opacity === '1');
   const start=await state();
-  assert.ok(start.projected && start.upper !== start.lower);
+  assert.ok(start.projected.startsWith('matrix3d(') && start.projected !== start.lower);
+  const home = await measureProjection();
+  for (const sheet of home.widths) assert.ok(sheet.front > sheet.back * 1.10, JSON.stringify(home));
+  assert.ok(home.widths[0].front > home.widths[1].front, 'The closer of two identical sheets appears larger');
+  assert.ok(home.errors.every(e=>e<1), JSON.stringify(home));
   assert.equal(await page.$$eval('.bc-depth-link', links=>links.filter(l=>l.getTotalLength()>10 && getComputedStyle(l).display!=='none').length),2);
   const box=await page.$eval('#businessOrbit',el=>el.getBoundingClientRect().toJSON());
   await page.mouse.move(box.x+box.width*.54,box.y+box.height*.4);
@@ -1071,12 +1101,14 @@ async function verifyDepthView(page) {
   const rotated=await state(); assert.notEqual(rotated.projected,start.projected);
   await page.focus('#businessDepthGap'); await page.keyboard.press('End');
   const spaced=await state(); assert.notEqual(spaced.lower,rotated.lower);
+  assert.ok((await measureProjection()).errors.every(e=>e<1),'Both endpoints stay attached after rotating and changing the gap');
   await page.mouse.wheel({deltaY:-170}); await page.waitForFunction(previous=>
-    document.querySelector('.bc-orbit-world').getAttribute('transform')!==previous,{},spaced.projected);
+    document.querySelector('#businessCanvas').style.transform!==previous,{},spaced.projected);
+  assert.ok((await measureProjection()).errors.every(e=>e<1),'Zoom preserves projected link endpoints');
   await page.click('#businessDepthHome'); assert.equal((await state()).projected,start.projected);
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
-  const after=await state(); assert.equal(after.projected,null);
+  const after=await state(); assert.equal(after.projected,'');
   assert.equal(after.flat,before.flat); assert.equal(after.saved,before.saved);
 }
 

@@ -801,7 +801,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     save();
   }
   function resize() {
-    const rect = svg.getBoundingClientRect();
+    // The desktop SVG can be tilted in 3D. Measure its unprojected viewport.
+    const rect = (depth ? svg.parentElement : svg).getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     if (width === rect.width && height === rect.height) return;
     width = rect.width; height = rect.height;

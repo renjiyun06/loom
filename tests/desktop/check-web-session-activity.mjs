@@ -220,7 +220,7 @@ async function assertComposerLayout(page, phone = false) {
   }
   for (const control of layout.compactControls) {
     assert.ok(control.visible && control.inViewport, JSON.stringify(control));
-    if (phone && !['chatSession', 'toolbarModel', 'toolbarEffort'].includes(control.id)) assert.ok(control.inHeader && control.aboveHistory && !control.inside, JSON.stringify(control));
+    if (phone && ['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.inHeader && control.aboveHistory && !control.inside, JSON.stringify(control));
     else assert.ok(control.inside && control.belowInput && !control.inHeader, JSON.stringify(control));
     if (['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.reachable, control.id);
   }
@@ -520,16 +520,22 @@ async function assertPhoneActivityCollapsed(page) {
 async function assertPhoneStatusLayout(page) {
   const layout = await page.evaluate(() => {
     const rect = id => document.getElementById(id).getBoundingClientRect();
-    const usage = document.querySelector('#phoneChatHeader .composer-usage').getBoundingClientRect();
-    return {width: innerWidth, right: usage.right, actions: document.querySelector('#phoneChatHeader .composer-session-actions').getBoundingClientRect().left,
-      modelInComposer: document.getElementById('composer').contains(document.getElementById('toolbarModel')),
-      usageLabels: [...document.querySelectorAll('#phoneChatHeader .composer-usage dt')].map(node => node.textContent),
-      modelAfterPicker: rect('toolbarModel').left >= rect('chatSession').right,
-      modelBelowInput: rect('toolbarModel').top >= rect('messageInput').bottom};
+    const footer = document.getElementById('sessionToolbar');
+    const context = rect('toolbarContext'), weekly = footer.querySelector('.weekly-usage').getBoundingClientRect();
+    const last = document.getElementById('toolbarFast').hidden ? rect('toolbarEffort') : rect('toolbarFast');
+    return {noHeaderUsage: !document.querySelector('#phoneChatHeader .composer-usage'),
+      inFooter: ['chatSession','toolbarModel','toolbarEffort','toolbarContext','toolbarWeekly'].every(id => footer.contains(document.getElementById(id))),
+      compactLabel: footer.querySelector('.context-usage dt').getBoundingClientRect().width <= 1,
+      contextGap: context.left - last.right, weeklyGap: weekly.left - context.right,
+      endGap: footer.getBoundingClientRect().right - weekly.right,
+      contextAligned: Math.abs(context.top - last.top) <= 3,
+      weeklyWrapped: weekly.top >= context.bottom,
+      text: footer.querySelector('.weekly-usage dt').innerText};
   });
-  assert.deepEqual(layout.usageLabels, ['上下文占用', '本周剩余']);
-  assert.ok(layout.right <= layout.actions + 1 && layout.actions < layout.width, JSON.stringify(layout));
-  assert.ok(layout.modelInComposer && layout.modelAfterPicker && layout.modelBelowInput);
+  assert.ok(layout.noHeaderUsage && layout.inFooter && layout.compactLabel && layout.contextAligned, JSON.stringify(layout));
+  assert.ok(layout.contextGap >= 0 && layout.contextGap <= 10 && (layout.weeklyWrapped || layout.weeklyGap >= 4) &&
+    layout.endGap >= 0 && layout.endGap <= 8, JSON.stringify(layout));
+  assert.equal(layout.text, '本周剩余');
 }
 
 async function assertUsage(page, expected) {
@@ -2630,7 +2636,7 @@ async function run() {
     assert.equal(await shell.$eval('#messageInput', el => el.value), '主会话草稿');
     assert.equal(await shell.$('#chat [data-id="cedar-update-assistant"]'), null);
     await shell.setViewport({width: 390, height: 844});
-    await shell.waitForSelector('#composer > #chatIdentity #chatSession', {visible:true});
+    await shell.waitForSelector('#composer #chatIdentity #chatSession', {visible:true});
     await verifyPickerPosition();
     await chooseChat('cedar');
     assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');
@@ -3292,31 +3298,31 @@ async function run() {
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
 
   await shell.evaluate(() => {
-    window.testToolbar = document.querySelector('.composer-session');
+    window.testToolbar = document.querySelector('.composer-session-actions');
     window.testActivityPanel = document.querySelector('#chatActivityPanel');
   });
   await shell.waitForFunction(() => activityFeed.clients.size === 1);
   const desktopStreams = await shell.evaluate(() => activityFeed.opens);
   assert.deepEqual(requestsFixture.reads, [], 'The desktop chat should not read the delegation topology');
   await shell.setViewport({width: 720, height: 760});
-  await shell.waitForSelector('#phoneChatHeader .composer-session');
+  await shell.waitForSelector('#phoneChatHeader .composer-session-actions');
   await shell.waitForSelector('#phoneActivitySummary .chat-summary-title', {visible: true});
   await assertPhoneActivityCollapsed(shell);
   await assertPhoneStatusLayout(shell);
-  assert.ok(await shell.$eval('#phoneChatHeader .composer-session', group => group === window.testToolbar));
+  assert.ok(await shell.$eval('#phoneChatHeader .composer-session-actions', group => group === window.testToolbar));
   assert.equal(await shell.$eval('#messageInput', node => node.value), '普通草稿');
   await shell.click('#phoneActivityToggle');
   await waitForPhoneDrawer(true);
   assert.ok(await shell.$eval('#phoneActivityContent #chatActivityPanel', panel => panel === window.testActivityPanel));
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
     shell.setViewport({width: 1280, height: 760})]);
-  await shell.waitForSelector('#composer .composer-session');
+  await shell.waitForSelector('#composer .composer-session-actions');
   requestsFixture = createSessionRequestsFixture();
   assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size]), [desktopStreams, 1], 'Resizing must preserve the activity feed');
   assert.ok(await shell.$eval('#chatActivityRail #chatActivityPanel', panel => panel === window.testActivityPanel));
   assert.equal(await shell.$eval('#phoneActivityToggle', toggle => toggle.checkVisibility()), false);
   await assertCompactRail(shell);
-  assert.ok(await shell.$eval('#composer .composer-session', group => group === window.testToolbar));
+  assert.ok(await shell.$eval('#composer .composer-session-actions', group => group === window.testToolbar));
   assert.deepEqual(await shell.evaluate(() => [document.querySelector('#messageInput').value,
     document.querySelector('#messageScroll').scrollTop]), ['普通草稿', top]);
   await assertComposerLayout(shell);

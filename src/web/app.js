@@ -461,24 +461,17 @@ function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
   if (phoneChatHeader && sessionToolbar) {
-    const parent = phoneNavigation.matches ? phoneChatHeader : composer;
-    if (sessionToolbar.parentElement !== parent) {
+    const actions = newConversationButton.parentElement;
+    const parent = phoneNavigation.matches ? phoneChatHeader : sessionToolbar;
+    if (actions.parentElement !== parent) {
       const active = document.activeElement;
-      const focused = sessionToolbar.contains(active) || active === repoLink ? active : null;
-      parent.append(sessionToolbar);
+      const focused = actions.contains(active) || active === repoLink ? active : null;
+      parent.append(actions);
       if (repoLink) {
         const links = phoneNavigation.matches ? newConversationButton.parentElement : $("navChat").parentElement;
         links.append(repoLink);
       }
       focused?.focus({preventScroll: true});
-    }
-  }
-  const identity = $("chatIdentity");
-  if (identity) {
-    const host = phoneNavigation.matches ? composer : sessionToolbar;
-    if (identity.parentElement !== host) {
-      if (phoneNavigation.matches) host.append(identity);
-      else host.prepend(identity);
     }
   }
   if (authenticated && phoneNavigation.matches &&

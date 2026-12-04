@@ -229,6 +229,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
   }
   function hide() {
     visible = false;
+    desktopCanvas.leaveDepth();
     if (phoneDialog?.open) phoneDialog.close();
     readerRequested = false;
     requests.stop();

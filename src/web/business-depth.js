@@ -2,7 +2,7 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const angle = n => ((n+180)%360+360)%360-180;
 const mix = (a,b,t) => a + (b-a)*t;
 
-export function createDepthView(svg, world, scene, onMode) {
+export function createDepthView(svg, world, scene, onMode, mountSession) {
   const stage = svg.closest(".desktop-business-stage"), find = s => stage?.querySelector(s);
   const toggle = find("#businessDepth"), input = find("#businessOrbit");
   if (!toggle || !input) return null;
@@ -29,7 +29,9 @@ export function createDepthView(svg, world, scene, onMode) {
     try {
       const {createBusinessScene}=await pending;
       if (disposed || loading!==pending || !scene().bounds) return;
-      space=createBusinessScene(svg,world);
+      space=createBusinessScene(svg,world,input,mountSession,(dx=0,dy=0)=>{
+        camera.panX+=dx; camera.panY+=dy; render();
+      });
       setMode(true);
     } catch (error) {
       if (disposed || loading!==pending) return;
@@ -55,6 +57,7 @@ export function createDepthView(svg, world, scene, onMode) {
   function setMode(next, instant=false) {
     if (next && !scene().bounds) return;
     cancelAnimationFrame(frame); frame=0; finishDrag();
+    if (!next) space?.closePanel();
     active=next; const target=next?1:0, start=progress, begin=performance.now();
     toggle.setAttribute("aria-pressed",String(next)); toggle.textContent=next?"返回平面":"立体视图";
     options.hidden=hint.hidden=!next;
@@ -78,35 +81,49 @@ export function createDepthView(svg, world, scene, onMode) {
   listen(home,"click",()=>{camera=initial(); gap.value="100"; render();});
   listen(gap,"input",render);
   listen(input,"pointerdown",e=>{
-    if(!active || drag || (e.button!==0 && e.button!==1)) return;
+    if(!active || drag || e.target.closest(".bc-session-panel") || (e.button!==0 && e.button!==1)) return;
+    const trigger=e.target.closest(".bc-session-target");
     input.focus({preventScroll:true}); input.setPointerCapture(e.pointerId);
-    drag={id:e.pointerId, x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1,...camera};
+    drag={id:e.pointerId, x:e.clientX,y:e.clientY,pan:e.shiftKey||e.button===1,trigger,moved:false,...camera};
     input.classList.add("dragging"); e.preventDefault();
   });
   listen(input,"pointermove",e=>{
     if(!drag || e.pointerId!==drag.id) return;
     const dx=e.clientX-drag.x, dy=e.clientY-drag.y;
+    if (!drag.moved && Math.hypot(dx,dy)<4) return;
+    drag.moved=true;
     if(drag.pan) {camera.panX=drag.panX+dx;camera.panY=drag.panY+dy;}
     else {camera.yaw=angle(drag.yaw+dx*.24);camera.tilt=clamp(drag.tilt-dy*.22,0,170);}
     render();
   });
   for (const name of ["pointerup","pointercancel","lostpointercapture"])
     listen(input,name,e=>{if(drag?.id!==e.pointerId)return;
-      const faceOn=name==="pointerup" && !drag.pan && camera.tilt<=3;
-      finishDrag(); if(faceOn) back();});
+      const released=name==="pointerup" && !drag.pan;
+      const node=released && !drag.moved && drag.trigger && scene().nodes.get(drag.trigger.dataset.sessionNode);
+      const faceOn=released && drag.moved && camera.tilt<=3;
+      finishDrag();
+      if(node) space.toggleSession(node); else if(faceOn) back();});
+  listen(input,"click",e=>{
+    const id=e.target.closest(".bc-session-target")?.dataset.sessionNode;
+    if (active && id && e.detail===0) {
+      const node=scene().nodes.get(id);
+      if (node) space.toggleSession(node);
+    }
+  });
   function zoom(factor, dx=0, dy=0) {
     const old=camera.zoom; camera.zoom=clamp(old*factor,.45,5);
     const ratio=camera.zoom/old;
     camera.panX=dx+(camera.panX-dx)*ratio;camera.panY=dy+(camera.panY-dy)*ratio;render();
   }
   listen(input,"wheel",e=>{
+    if(e.target.closest(".bc-session-panel")) return;
     e.preventDefault();const rect=input.getBoundingClientRect();
     const dy=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?rect.height:1);
     zoom(Math.exp(clamp(-dy*.0015,-1,1)),e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2);
   },{passive:false});
   listen(stage,"keydown",e=>{
-    if(!active)return;
-    if(e.key==="Escape"){e.preventDefault();back();return;}
+    if(!active || e.defaultPrevented)return;
+    if(e.key==="Escape"){e.preventDefault();if (!space?.closePanel(true)) back();return;}
     if(e.target!==input)return;
     const dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
     if(dir){

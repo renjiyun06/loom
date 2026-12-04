@@ -1102,6 +1102,35 @@ async function verifyDepthView(page) {
   assert.ok(home.widths[0].front > home.widths[1].front, 'The closer of two identical sheets appears larger');
   assert.ok(home.errors.every(e=>e<1), JSON.stringify(home));
   assert.equal(await page.$$eval('.bc-depth-link', links=>links.filter(l=>l.offsetWidth>10 && getComputedStyle(l).display!=='none').length),2);
+  const sessionHit='.bc-session-target[data-session-node="session:main"]';
+  const raised='.bc-session-panel';
+  await page.click(sessionHit);
+  await page.waitForSelector(raised+' .bc-activity-body li[data-seq]',{visible:true});
+  const geometry=()=>page.evaluate(()=>{
+    function edgePoint(el,top) {
+      const probe=document.createElement('i');
+      Object.assign(probe.style,{position:'absolute',width:'0',height:'0',left:'50%',top});
+      el.append(probe);
+      const {x,y}=probe.getBoundingClientRect(); probe.remove(); return {x,y};
+    }
+    const hit=document.querySelector('.bc-session-target[aria-expanded="true"]'), panel=document.querySelector('.bc-session-panel');
+    const pin=edgePoint(hit,'0'), base=edgePoint(panel,'100%'), top=edgePoint(panel,'0');
+    return {error:Math.hypot(pin.x-base.x,pin.y-base.y),rise:base.y-top.y,matrix:panel.style.transform};
+  });
+  const opened=await geometry();
+  assert.ok(opened.error<2 && opened.rise>35,JSON.stringify(opened));
+  await page.click(raised+' .bc-session-tabs button:last-child');
+  await page.waitForSelector(raised+' .bc-conversation-body .message-list [data-id="fixture-63"]',{visible:true});
+  await page.focus('#businessOrbit'); await page.keyboard.press('ArrowRight');
+  const turned=await geometry(); assert.ok(turned.error<2 && turned.matrix!==opened.matrix,JSON.stringify(turned));
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$(raised),null);
+  assert.equal(await page.$eval('#businessDepth',el=>el.getAttribute('aria-pressed')),'true');
+  await page.focus(sessionHit); await page.keyboard.press('Enter');
+  await page.waitForSelector(raised+' .bc-session-tabs');
+  await page.click(raised+' header button');
+  assert.equal(await page.$(raised),null);
+  await page.click('#businessDepthHome');
   const box=await page.$eval('#businessOrbit',el=>el.getBoundingClientRect().toJSON());
   await page.mouse.move(box.x+box.width*.54,box.y+box.height*.4);
   await page.mouse.down(); await page.mouse.move(box.x+box.width*.62,box.y+box.height*.45,{steps:5}); await page.mouse.up();

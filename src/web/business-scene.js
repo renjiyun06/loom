@@ -16,11 +16,12 @@ function svgChild(parent, tag, cls, text) {
   return el;
 }
 
-function surface(parent, cls, text) {
-  const el = document.createElement("div");
+function surface(parent, cls, text, tag = "div") {
+  const el = document.createElement(tag);
   el.className = cls;
   if (text) el.textContent = text;
   const object = new CSS3DObject(el);
+  el.style.pointerEvents = "none";
   parent.add(object);
   return object;
 }
@@ -65,13 +66,12 @@ function connect(line, source, target, space, eye) {
   line.element.style.width = length+"px";
 }
 
-export function createBusinessScene(svg, world) {
+export function createBusinessScene(svg, world, input, mountSession, redraw) {
   const drawing = svg.parentElement;
   const renderer = new CSS3DRenderer();
   const host = renderer.domElement;
   host.className = "bc-scene";
-  host.setAttribute("aria-hidden","true");
-  drawing.append(host);
+  input.append(host);
   const scene = new Scene(), camera = new PerspectiveCamera(40,1,.1,1000000);
   const rig = new Group(), graph = new Group(), top = new Group(), bottom = new Group();
   scene.add(rig); rig.add(graph); graph.add(bottom,top);
@@ -80,6 +80,8 @@ export function createBusinessScene(svg, world) {
   const lower = svgChild(lowerSvg,"polygon","bc-sheet bc-sheet-lower");
   const lowerTitle = svgChild(lowerSvg,"text","bc-sheet-title","示例层");
   const upperGraphic = surface(top,"bc-upper-surface");
+  upperGraphic.element.inert = true;
+  lowerGraphic.element.setAttribute("aria-hidden","true");
   const orbit = svgChild(svg,"g","bc-orbit-world");
   moveCanvas(orbit,world);
   const decor = svgChild(world,"g","bc-depth-decor");
@@ -98,9 +100,93 @@ export function createBusinessScene(svg, world) {
     label.setAttribute("x",8); label.setAttribute("y",-4);
     return {sample,pin,badge,port,ribbon,marker,label};
   });
+  const targets=new Map();
+  let panel;
+  function closePanel(focus=false) {
+    if (!panel) return false;
+    const current=panel;
+    panel=undefined;
+    current.release();
+    current.object.removeFromParent();
+    current.hinge.removeFromParent();
+    const trigger=targets.get(current.id)?.element;
+    trigger?.setAttribute("aria-expanded","false");
+    if (focus) (trigger || input).focus({preventScroll:true});
+    return true;
+  }
+
+  // The panel's lower edge is the hinge. Its local Y axis tilts toward +Z
+  // in the business layer, so orbiting reveals its side and its attachment.
+  function toggleSession(node) {
+    const same=panel?.id===node.id;
+    closePanel(true);
+    if (same || !mountSession) return;
+    const hinge=new Group();
+    top.add(hinge);
+    hinge.position.set(node.x+node.width/2,-node.y,.6);
+    hinge.rotation.x=rad(78);
+    const object=surface(hinge,"bc-session-panel");
+    const el=object.element;
+    el.style.pointerEvents="auto";
+    el.setAttribute("role","region");
+    el.setAttribute("aria-label",node.title+" · 会话详情");
+    const card=document.createElement("div");
+    card.className="bc-session-panel-card";
+    const header=document.createElement("header");
+    const title=document.createElement("strong");
+    title.textContent=node.title;
+    const close=document.createElement("button");
+    close.type="button"; close.textContent="收起";
+    close.setAttribute("aria-label","收起"+node.title+"详情");
+    close.addEventListener("click",()=>closePanel(true));
+    header.append(title,close); card.append(header); el.append(card);
+    const release=mountSession(node,card,()=>closePanel(true));
+    const {width,height}=renderer.getSize();
+    el.style.width=Math.min(420,width*.66)+"px";
+    const panelHeight=Math.min(290,height*.46);
+    el.style.height=panelHeight+"px";
+    object.position.y=panelHeight/2;
+    // Set a readable size when opened, then let the panel follow scene zoom.
+    const anchor=hinge.getWorldPosition(new Vector3()).applyMatrix4(camera.matrixWorldInverse);
+    const pixelsPerUnit=height*.5*camera.projectionMatrix.elements[5]*rig.scale.x/Math.max(1,-anchor.z);
+    hinge.scale.setScalar(Math.min(3,1/Math.max(.01,pixelsPerUnit)));
+    panel={id:node.id,hinge,object,release};
+    targets.get(node.id)?.element.setAttribute("aria-expanded","true");
+    redraw();
+    const rect=el.getBoundingClientRect(), bounds=input.getBoundingClientRect();
+    const inset=16;
+    const dx=Math.max(0,bounds.left+inset-rect.left)-Math.max(0,rect.right-bounds.right+inset);
+    const dy=Math.max(0,bounds.top+inset-rect.top)-Math.max(0,rect.bottom-bounds.bottom+inset);
+    if (dx || dy) redraw(dx,dy);
+    close.focus({preventScroll:true});
+  }
+
+  function syncSessions(nodes) {
+    if (!mountSession) return;
+    for (const [id,target] of targets) if (!nodes.get(id)?.sessionId) {
+      if (panel?.id===id) closePanel();
+      target.removeFromParent(); targets.delete(id);
+    }
+    for (const node of nodes.values()) {
+      if (!node.sessionId) continue;
+      let target=targets.get(node.id);
+      if (!target) {
+        target=surface(top,"bc-session-target",null,"button");
+        target.element.type="button"; target.element.dataset.sessionNode=node.id;
+        target.element.style.pointerEvents="auto";
+        target.element.setAttribute("aria-expanded","false");
+        targets.set(node.id,target);
+      }
+      target.element.setAttribute("aria-label","查看"+node.title+"的活动和对话");
+      target.element.style.width=node.width+"px"; target.element.style.height=node.height+"px";
+      target.position.set(node.x+node.width/2,-node.y-node.height/2,.35);
+      if (panel?.id===node.id) panel.hinge.position.set(node.x+node.width/2,-node.y,.6);
+    }
+  }
   let mounted = false;
   const place = (el,x,y) => el.setAttribute("transform",`translate(${x} ${y})`);
   function flat() {
+    closePanel();
     if (mounted) { moveCanvas(drawing,svg); mounted=false; }
     host.hidden = true;
     orbit.removeAttribute("transform"); decor.style.display = anchors.style.display = "none";
@@ -124,6 +210,7 @@ export function createBusinessScene(svg, world) {
     graph.position.set(-mix(view.x,mx,progress),mix(view.y,my,progress),0);
     top.position.z=halfGap*spacing*progress;
     bottom.position.z=-top.position.z;
+    syncSessions(nodes);
 
     // Keep the actual business SVG (including expanded cards) on its scene
     // plane. The outer group adapts its current flat camera to the world units.
@@ -155,7 +242,7 @@ export function createBusinessScene(svg, world) {
     renderer.render(scene,camera);
     if (!mounted) { moveCanvas(upperGraphic.element,svg); mounted=true; }
   }
-  return { draw, flat, destroy() {
+  return { draw, flat, toggleSession, closePanel, destroy() {
     flat(); decor.remove(); anchors.remove();
     moveCanvas(svg,world); orbit.remove(); host.remove(); scene.clear();
   }};

@@ -266,7 +266,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
-  let readerView, browserView;
+  let readerView, browserView, raisedSession;
 
   function syncReader() {
     onReaderHost(visible && readerView && !readerView.body.hidden ? readerView.body : null);
@@ -449,7 +449,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     };
   }
 
-  function createActivity(id) {
+  function createActivity(id, disclosureChanged = onToggle) {
     const controls = element("div", "bc-session-controls");
     const toggle = element("button", "bc-detail-toggle bc-activity-toggle");
     const body = element("div", "bc-detail-body bc-session-body");
@@ -506,9 +506,8 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       tabs.append(button);
     }
     select(activity);
-    const view = {controls, toggle, body, summary, history, sync, dispose() { history.reset(); reader?.dispose(); }};
-    toggle.addEventListener("click", () => {
-      const open = body.hidden;
+    const view = {controls, toggle, body, summary, history, sync, setOpen, dispose() { history.reset(); reader?.dispose(); }};
+    function setOpen(open) {
       body.hidden = !open;
       tabs.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
@@ -516,13 +515,22 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       if (open) footer.append(summary.element);
       else toggle.insertBefore(summary.element, arrow);
       paintActivity(id, view, false);
-      onToggle("session:" + id, open);
       history.disclosure(open);
       if (open) sync(); else select(activity);
-    });
+      disclosureChanged("session:" + id, open);
+    }
+    toggle.addEventListener("click", () => setOpen(body.hidden));
     bindEscape(toggle, body, controls);
     paintActivity(id, view, false);
     return view;
+  }
+
+  function mountRaisedSession(node, container, close) {
+    const view=createActivity(node.sessionId, (_id,open)=>{ if (!open) close(); });
+    raisedSession={id:node.sessionId,view};
+    container.append(view.controls,view.body);
+    view.setOpen(true);
+    return () => { raisedSession=undefined; view.dispose(); };
   }
 
   function createQueueGroup(id) {
@@ -784,15 +792,17 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     return activities.get(id);
   }
   function updateSession(row, live = true) {
-    const view = activities.get(row.id);
-    if (!view) return;
-    paintActivity(row.id, view, live);
-    if (visible && !view.body.hidden && !view.body.querySelector(".bc-activity-body").hidden) view.history.refresh();
+    for (const view of [activities.get(row.id), raisedSession?.id===row.id && raisedSession.view]) {
+      if (!view) continue;
+      paintActivity(row.id, view, live);
+      if (visible && !view.body.hidden && !view.body.querySelector(".bc-activity-body").hidden) view.history.refresh();
+    }
   }
   function setOverviewStatus(message) {
     if (overviewNotice === message) return;
     overviewNotice = message;
     for (const [id, view] of activities) paintActivity(id, view, false);
+    if (raisedSession) paintActivity(raisedSession.id,raisedSession.view,false);
   }
   function reconcile(ids) {
     const present = new Set(ids);
@@ -801,6 +811,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       activities.delete(id);
     }
     for (const view of activities.values()) if (!view.body.hidden) view.sync();
+    raisedSession?.view.sync();
     registered = [...present];
     updateQueue();
   }
@@ -830,6 +841,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader,
+  return {get, mountRaisedSession, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader,
     releaseBrowserMedia() { browserView?.releaseMedia(); }};
 }

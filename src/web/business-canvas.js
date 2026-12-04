@@ -378,7 +378,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   let previousSignature = "", previousGeometry = "", routeFrame = 0;
   let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const depth = minimap && createDepthView(svg, world, () => ({nodes, bounds: graphBounds, view, width, height}), positionRecorder);
+  const depth = minimap && createDepthView(svg, world, () => ({nodes, bounds: graphBounds, view, width, height}), positionRecorder, details?.mountRaisedSession);
   const viewport = depth ? svg.parentElement : svg;
 
   // Extend the actual speech bubble so that the canvas routes links to its new perimeter.

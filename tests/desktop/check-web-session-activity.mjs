@@ -1257,8 +1257,16 @@ async function verifyWorkspaceVoice(page, origin) {
     const [cancel, pause, send] = row;
     assert.ok(row.every(button => button.reachable), 'All recording controls are reachable: ' + JSON.stringify(row));
     assert.ok(cancel.left >= 0 && cancel.right <= pause.left && pause.right <= send.left, JSON.stringify(row));
-    assert.ok(cancel.left < mic.left && row.every(button => Math.abs(button.y + button.height / 2 - mic.y - mic.height / 2) <= 1),
-      'Controls expand left on the same row: ' + JSON.stringify({mic, row}));
+    assert.ok(row.every(button => Math.abs(button.y + button.height / 2 - mic.y - mic.height / 2) <= 1),
+      'Controls stay on the microphone row: ' + JSON.stringify({mic, row}));
+    if (host === '.composer-actions') {
+      const attachment = await page.$eval('#attachButton', el => el.getBoundingClientRect().toJSON());
+      assert.ok(Math.abs(attachment.right - mic.left) <= 1 && Math.abs(attachment.right - cancel.left) <= 1 &&
+        Math.abs(attachment.top + attachment.height / 2 - mic.top - mic.height / 2) <= 1,
+        'The microphone and expanded strip start immediately after the attachment: ' + JSON.stringify({attachment, mic, row}));
+      return;
+    }
+    assert.ok(cancel.left < mic.left, 'Floating toolbars expand to the left.');
     assert.ok(Math.abs(send.right - mic.right) <= 1 && Math.abs(send.width - mic.width) <= 1,
       'Send occupies the original microphone position: ' + JSON.stringify({mic, send}));
   };

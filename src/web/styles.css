@@ -1169,11 +1169,11 @@ button[aria-expanded="true"] > .activity-card-chevron {
 @media (pointer: coarse) {
   .voice-controls button { min-width: 40px; min-height: 40px; }
   #recordButton { width: 2.5rem; min-height: 2.75rem; }
-  #composer .tool-buttons .recording .composer-icon { width: 2rem; min-height: 42px; }
-  #composer .tool-buttons .recording { height: 44px; }
+  #composer .tool-buttons > .recording .composer-icon { width: 2rem; min-height: 42px; }
+  #composer .tool-buttons > .recording { height: 44px; }
 }
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }
-#composer .tool-buttons .recording-wave span:nth-child(odd) { display: none; }
+#composer .tool-buttons > .recording .recording-wave span:nth-child(odd) { display: none; }
 .recording-wave span {
   width: 2px;
   height: 3px;
@@ -1193,6 +1193,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   width: var(--voice-strip-width);
   overflow: clip;
 }
+.tool-buttons .voice-strip-controls:has(> .recording:not([hidden])) { justify-content: flex-start; }
+.tool-buttons #inlineVoiceNotice { inset-inline: 0 auto; }
 .voice-strip-controls .recording {
   flex: 0 0 var(--voice-strip-width);
   min-width: 0;

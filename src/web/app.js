@@ -1949,10 +1949,11 @@ function syncVoiceSurface() {
   if (otherDraft) inlineVoice.hidden = true;
   const expanded = !inlineVoice.hidden;
   const dock = $("workspaceVoiceDock");
-  const buttonHost = workspacePage === "chat" ? sendButton.parentElement : board ? $("businessTools") : dock;
+  const buttonHost = workspacePage === "chat" ? chatVoiceHost : board ? $("businessTools") : dock;
   if (workspaceVoice.parentElement !== buttonHost) {
     inlineVoice.removeAttribute("data-opening");
-    buttonHost.append(workspaceVoice);
+    if (buttonHost === chatVoiceHost) $("attachButton").after(workspaceVoice);
+    else buttonHost.append(workspaceVoice);
   }
   dock.hidden = !authenticated || buttonHost !== dock;
   const voiceLabel = chatLabel(toolbarChat);

@@ -1159,7 +1159,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 #recordButton, .recording .composer-icon { color: #737373; }
 #recordButton { width: 2.125rem; min-height: 2.25rem; }
 .recording .composer-icon { width: 1.75rem; min-height: 2rem; border-radius: 4px; }
-#composer :is(#recordButton, .recording .composer-icon) svg { width: .875rem; height: .875rem; }
+#composer .recording .composer-icon svg { width: .875rem; height: .875rem; }
 @media (pointer: coarse) {
   .voice-controls button { min-width: 40px; min-height: 40px; }
   #recordButton { width: 2.5rem; min-height: 2.75rem; }

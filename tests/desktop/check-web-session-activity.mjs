@@ -176,13 +176,20 @@ async function assertComposerLayout(page, phone = false) {
         reachable: control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))};
     });
     const logo = header.querySelector('img');
+    const iconSize = id => {
+      const {width, height} = document.querySelector('#' + id + ' > svg').getBoundingClientRect();
+      return [width, height];
+    };
     return {compactControls, width: document.documentElement.scrollWidth, viewport: innerWidth, scrollTop: scroll.top,
+      attachment: iconSize('attachButton'), microphone: iconSize('recordButton'),
       headerBottom: header.getBoundingClientRect().bottom,
       headerHeight: header.getBoundingClientRect().height, logo: logo?.naturalWidth && logo.getBoundingClientRect().width,
       bottomActions: ['sendButton', 'attachButton'].every(id => composer.contains(document.getElementById(id)))};
   }, controls);
   assert.ok(layout.width <= layout.viewport, 'The shell overflows horizontally');
   assert.ok(layout.bottomActions);
+  assert.ok(layout.attachment.every(size => size > 0));
+  assert.deepEqual(layout.microphone, layout.attachment, 'Chat microphone and attachment icons should be the same size');
   if (phone) {
     assert.ok(layout.logo > 0 && layout.headerHeight > 0 && layout.headerHeight <= 112, JSON.stringify(layout));
     assert.ok(Math.abs(layout.headerBottom - layout.scrollTop) <= 1,
@@ -1007,6 +1014,37 @@ async function assertMainRows(page, {recording = false, expanded = false} = {}) 
   if (expanded) assert.ok(details.top >= summary.bottom - 1, 'Activity details follow the summary: ' + diagnostic);
 }
 
+async function assertCanvasVoiceIconSizes(page) {
+  const sizes = await page.evaluate(() => {
+    // Compare the artwork including its stroke, across both SVG and HTML recorder surfaces.
+    const inkSpan = shapes => {
+      const boxes = Array.from(shapes, shape => {
+        const box = shape.getBoundingClientRect();
+        const halfStroke = parseFloat(getComputedStyle(shape).strokeWidth) * shape.getScreenCTM().a / 2;
+        return {left: box.left - halfStroke, right: box.right + halfStroke,
+          top: box.top - halfStroke, bottom: box.bottom + halfStroke};
+      });
+      const extent = (end, start) => Math.max(...boxes.map(b => b[end])) - Math.min(...boxes.map(b => b[start]));
+      return Math.max(extent('right', 'left'), extent('bottom', 'top'));
+    };
+    const session = document.querySelector('#businessCanvas [data-node-id="session:main"] .bc-glyph');
+    const panel = document.querySelector('#businessVoicePanel');
+    const mic = document.querySelector('#businessRecordButton svg');
+    const confirm = panel.querySelector('#confirmRecording svg');
+    const toggle = panel.querySelector('#toggleRecording svg:not([hidden])');
+    const scale = document.querySelector('#businessCanvas .bc-world').getScreenCTM().a;
+    const recorderScale = panel.hasAttribute('data-docked') ? 1 : scale;
+    const micBox = mic.getBoundingClientRect(), confirmBox = confirm.getBoundingClientRect();
+    return {session: inkSpan([session]) / scale, mic: inkSpan(mic.children) / scale,
+      recorder: [panel.querySelector('#cancelRecording svg'), toggle, confirm].map(svg => inkSpan(svg.children) / recorderScale),
+      micDisc: micBox.width / scale, confirmDisc: confirmBox.width / recorderScale,
+      inline: !panel.hasAttribute('data-docked'), centerDelta: micBox.left + micBox.width / 2 - confirmBox.left - confirmBox.width / 2};
+  });
+  for (const size of [sizes.mic, ...sizes.recorder]) assert.ok(Math.abs(size - sizes.session) < 1, JSON.stringify(sizes));
+  assert.ok(Math.abs(sizes.micDisc - sizes.confirmDisc) < .5, JSON.stringify(sizes));
+  if (sizes.inline) assert.ok(Math.abs(sizes.centerDelta) <= 1, JSON.stringify(sizes));
+}
+
 async function verifyCanvasVoice(page) {
   const mic = '#businessRecordButton';
   const panel = '#businessVoicePanel';
@@ -1072,6 +1110,7 @@ async function verifyCanvasVoice(page) {
   assert.ok(Math.abs(outgoing - bubbleFloor) < 1, 'The conversation link follows the expanded bubble');
   assert.deepEqual(await inputPaths(), originalPaths, 'Opening the recorder must keep all three input routes aligned');
   await assertNeutralChrome(page, '#businessVoicePanel :is(.recording-wave span, .composer-icon svg)');
+  await assertCanvasVoiceIconSizes(page);
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
@@ -1083,31 +1122,13 @@ async function verifyCanvasVoice(page) {
       await page.mouse.wheel({deltaY});
       await page.waitForFunction(value => document.querySelector('#businessZoomValue').textContent !== value, {}, previous);
     }
-    const icons = await page.evaluate(() => {
-      const measure = selector => {
-        const svg = document.querySelector(selector);
-        const rect = svg.getBoundingClientRect();
-        return {diameter: rect.width, center: rect.left + rect.width / 2,
-          glyph: svg.firstElementChild.getScreenCTM().a * svg.viewBox.baseVal.width};
-      };
-      return {scale: document.querySelector('#businessCanvas .bc-world').getScreenCTM().a,
-        mic: measure('#businessRecordButton > svg'), confirm: measure('#confirmRecording > svg'),
-        cancel: measure('#cancelRecording > svg'), resume: measure('#resumeIcon'),
-        docked: document.querySelector('#businessVoicePanel').hasAttribute('data-docked')};
-    });
-    const recorderScale = icons.docked ? 1 : icons.scale;
-    assert.ok(Math.abs(icons.mic.diameter - 20 * icons.scale) < .5, JSON.stringify(icons));
-    assert.ok(Math.abs(icons.mic.glyph - 14 * icons.scale) < .5, JSON.stringify(icons));
-    assert.ok(Math.abs(icons.confirm.diameter - 20 * recorderScale) < .5, JSON.stringify(icons));
-    for (const icon of [icons.confirm, icons.cancel, icons.resume]) {
-      assert.ok(Math.abs(icon.glyph - 14 * recorderScale) < .5, JSON.stringify(icons));
-    }
-    if (!icons.docked) assert.ok(Math.abs(icons.mic.center - icons.confirm.center) <= 1, JSON.stringify(icons));
+    await assertCanvasVoiceIconSizes(page);
   }
   assert.ok(await page.$eval('#businessZoomValue', el => parseInt(el.textContent) >= 300));
   await page.click('#businessReset');
   for (let i = 0; i < 3; i++) await page.click('#businessZoomOut');
   await page.waitForSelector(panel + '[data-docked] #toggleRecording:enabled', {visible: true});
+  await assertCanvasVoiceIconSizes(page);
   assert.ok(await page.$eval(toggle, el => {
     const rect = el.getBoundingClientRect();
     return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));

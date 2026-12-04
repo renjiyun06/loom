@@ -23,9 +23,10 @@
 .business-canvas.is-panning, .business-canvas:has(.bc-node.is-dragging) { cursor: grabbing; }
 .phone-business-stage { display: none; }
 .desktop-business-stage {
-  --voice-glyph-size: 14px;
-  --voice-disc-size: 20px;
-  --voice-disc-padding: calc((var(--voice-disc-size) - var(--voice-glyph-size)) / 2);
+  /* The microphone's 22-unit ink span in its 24-unit viewBox matches the session glyph at this size. */
+  --voice-glyph-size: 21px;
+  --voice-disc-padding: 2px;
+  --voice-disc-size: calc(var(--voice-glyph-size) + 2 * var(--voice-disc-padding));
 }
 .phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }
 
@@ -163,6 +164,11 @@
   color: var(--muted);
 }
 .business-voice-panel .composer-icon > svg { width: var(--voice-glyph-size); height: var(--voice-glyph-size); }
+/* The shared recorder artwork has different insets inside its 24-unit viewBoxes. */
+.business-voice-panel :is(#cancelRecording, #toggleRecording, #confirmRecording) svg > * { transform-origin: center; }
+.business-voice-panel #cancelRecording path { transform: scale(1.5); }
+.business-voice-panel #toggleRecording svg > * { transform: scale(1.1); }
+.business-voice-panel #confirmRecording path { transform: scale(1.2); }
 .business-voice-panel #confirmRecording svg {
   width: var(--voice-disc-size); height: var(--voice-disc-size); padding: var(--voice-disc-padding);
   border-radius: 50%;

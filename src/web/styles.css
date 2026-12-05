@@ -1248,13 +1248,13 @@ button[aria-expanded="true"] > .activity-card-chevron {
 #voiceRecipientList button {
   flex: none; width: auto; min-width: var(--voice-button-width); height: var(--voice-button-height);
   max-width: 12rem; padding-inline: .55rem; display: block; overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; font-size: var(--type-body); color: var(--ink);
+  white-space: nowrap; font-size: var(--type-small); color: var(--ink);
 }
 #voiceRecipientList p { margin: 0; padding-inline: .55rem; font-size: var(--type-caption); }
 #voiceRecipientList button:is(:hover, :focus-visible) { background: var(--active); }
 #voiceDestination {
   max-width: min(9rem, 24vw); padding-inline: .5rem; border-inline-end: 1px solid var(--line);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-size: var(--type-body);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-size: var(--type-small);
 }
 .voice-strip-controls:has(> .recording:not([hidden])) {
   display: flex;

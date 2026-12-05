@@ -1830,7 +1830,7 @@ async function verifyWorkspaceVoice(page, origin) {
     const rect = list.getBoundingClientRect();
     return Math.abs(rect.y + rect.height / 2 - mic.y - mic.height / 2) <= 1;
   }, dockMic), 'Recipients expand on the microphone row');
-  assert.deepEqual(await page.$$eval('#voiceRecipientList [data-id]', options => options.map(o=>o.dataset.id)), ['main','cedar']);
+  assert.deepEqual(await page.$$eval('#voiceRecipientList [data-id]', options => options.map(o=>[o.dataset.id,o.textContent])), [['main','main'],['cedar','cedar']]);
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
   await openVoice();
@@ -1893,6 +1893,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await openVoice();
   await chooseRecipient('main');
   await page.waitForSelector(active, {visible:true});
+  assert.equal(await page.$eval('#voiceDestination', el=>el.innerText), 'main');
   await assertExpandedAt(canvasMic, '#businessTools');
   const toolbarStyle = await recorderStyle();
   assert.deepEqual(chatStyle, toolbarStyle, 'Chat and Business should display the same expanded recorder');

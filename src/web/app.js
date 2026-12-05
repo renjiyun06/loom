@@ -2108,7 +2108,7 @@ function closeInlineVoice() {
 function renderVoiceRecipients() {
   if (nextChatEntriesRead === Infinity) {
     voiceRecipients.replaceChildren(...registeredChats.map(id => {
-      const option = element("button", "quiet", chatLabel(id));
+      const option = element("button", "quiet", id);
       option.type = "button";
       option.dataset.id = id;
       return option;
@@ -2204,12 +2204,13 @@ function syncVoiceSurface() {
   const inlineChat = inlineVoice.dataset.recipient ?? (trigger === businessToolbarRecord ? workspaceChat : toolbarChat);
   if (recording && recording.chatId !== inlineChat) inlineVoice.hidden = true;
   const expanded = !inlineVoice.hidden;
-  inlineVoice.setAttribute("aria-label", voiceRecipients.hidden ? chatLabel(inlineChat) + "语音输入" : "选择语音接收会话");
+  const inlineName = inlineVoice.dataset.recipient ?? chatLabel(inlineChat);
+  inlineVoice.setAttribute("aria-label", voiceRecipients.hidden ? inlineName + "语音输入" : "选择语音接收会话");
   const destination = $("voiceDestination");
   destination.hidden = !expanded || !inlineVoice.dataset.recipient;
-  if (!destination.hidden) setText(destination, chatLabel(inlineChat));
+  if (!destination.hidden) setText(destination, inlineName);
   function updateTrigger(button, id, global) {
-    const label = chatLabel(id);
+    const label = global ? id : chatLabel(id);
     button.disabled = Boolean(recording && recording.chatId !== id);
     setButtonLabel(button, recording && !button.disabled ? "查看" + label + "录音" : global && !recording ?
       "选择语音接收会话" : canRecord ? "开始" + label + "录音" : "选择语音文件");

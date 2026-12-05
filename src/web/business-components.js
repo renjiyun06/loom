@@ -4,6 +4,7 @@ export const stateNames = new Map(Object.entries({
 }));
 
 export const SESSION_ACTIVITY_TOP = 73;
+export const CARD_TAB_ROW_HEIGHT = 38;
 
 function sessionsByName(sessions, topology) {
   const byName = new Map();
@@ -80,7 +81,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   // A session can send and receive at once. Leave room on both sides of the
   // relay for the combined label, including beyond the last vertical lane.
   const left = 28, center = 420, right = 840;
-  const firstSessionY = 178, sessionWidth = 236, sessionHeight = SESSION_ACTIVITY_TOP + 48, rowGap = sessionHeight + 20;
+  const firstSessionY = 178, sessionWidth = 236, sessionHeight = SESSION_ACTIVITY_TOP + CARD_TAB_ROW_HEIGHT + 10, rowGap = sessionHeight + 20;
   const relayHeight = 96;
   const recordsWidth = 188, recordsHeight = 88;
   const queueY = firstSessionY + relayHeight + 44, queueHeight = 68;

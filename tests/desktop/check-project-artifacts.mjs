@@ -148,6 +148,8 @@ try {
   const handout = publishArtifact(db,{...spec,key:'notes',source:pdf,title:'课堂讲义',message:'notes'});
   await page.tap('#phoneArtifactProjects button');
   await page.tap(phoneProject+' [role="tab"]');
+  await page.waitForSelector(phoneProject+' .bc-project-body', {hidden:true});
+  await page.tap('#phoneArtifactProjects button');
   await pick(phoneProject,'课堂讲义');
   const pdfFrame = await page.waitForSelector('#phoneBusinessCanvas iframe[title="课堂讲义"]');
   const pdfUrl = await pdfFrame.evaluate(el=>el.src);

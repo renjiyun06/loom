@@ -891,7 +891,8 @@ async function verifyActivityCards(errors) {
 }
 
 function businessFixture(pathname, params) {
-  if (pathname === '/api/artifacts') return {artifacts: []};
+  if (pathname === '/api/artifacts') return {artifacts: params.get('project') === 'chord' ?
+    [{id:'lesson', title:'几何课件', version:1}] : []};
   const createdAt = '2026-12-01T10:30:00.000Z';
   if (pathname === '/api/business/sources') {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
@@ -1772,7 +1773,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     async function checkSessionView(label) {
       const layout = await page.$eval(main, node => {
         const tabs = node.querySelector('.bc-session-tabs');
-        const buttons = [...tabs.querySelectorAll('button')], active = buttons.find(b => b.getAttribute('aria-pressed') === 'true');
+        const buttons = [...tabs.querySelectorAll('button')], active = buttons.find(b => b.getAttribute('aria-selected') === 'true');
         const pane = document.getElementById(active.getAttribute('aria-controls'));
         const rect = el => el.getBoundingClientRect();
         const footer = node.querySelector('.bc-session-footer');
@@ -1795,7 +1796,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     assert.equal(await page.$('#businessCanvas [data-node-id="channel"]'), null);
     await page.click(toggle);
     await checkSessionView('活动');
-    await page.click(main + ' .bc-session-tabs button:last-child');
+    await page.focus(tabs + ' [aria-selected="true"]');
+    await page.keyboard.press('ArrowRight');
     await page.waitForSelector(panel + ' .message-list [data-id="fixture-63"]', {visible: true});
     await checkSessionView('对话');
     assert.equal(new URL(page.url()).hash, '#business');
@@ -1857,7 +1859,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     assert.ok(await page.$eval(panel + ' .message-scroll', (el, top) => Math.abs(el.scrollTop - top) < 2, readingTop));
     await page.click(panel + ' .jump');
     await page.waitForSelector(panel + ' .jump', {hidden: true});
-    await page.click(tabs + ' button[aria-pressed="true"]');
+    await page.click(tabs + ' button[aria-selected="true"]');
     await page.waitForSelector(toggle + '[aria-expanded="false"] .chat-activity-current', {visible: true});
     await page.waitForSelector(tabs, {hidden: true});
     await page.click(toggle);
@@ -2021,14 +2023,48 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click('#businessFit');
   const folder = '#businessCanvas [data-node-id="project:chord"]';
   const reader = folder + ' [role="tabpanel"]';
+  const sessionToggle = '#businessCanvas [data-node-id="session:main"] .bc-activity-toggle';
+  await page.click(sessionToggle);
+  await page.click('#businessCanvas [data-node-id="session:main"] [role="tab"]:last-child');
+  await page.waitForSelector('#businessCanvas .bc-conversation-body .message-time:not([hidden])', {visible:true});
+  await page.click('#businessFit');
+  async function checkCardTheme(bodyText, heading, caption) {
+    await page.waitForSelector(reader + ' ' + bodyText);
+    const metrics = await page.$eval(folder, (project, bodyText, heading, caption) => {
+      const session = document.querySelector('#businessCanvas [data-node-id="session:main"]');
+      const size = el => parseFloat(getComputedStyle(el).fontSize) * (el.closest('foreignObject') ?? el).getScreenCTM().a;
+      const tabs = card => {
+        const strip = card.querySelector('[role="tablist"]'), rect = strip.getBoundingClientRect();
+        const active = strip.querySelector('[aria-selected="true"]'), idle = strip.querySelector('[aria-selected="false"]');
+        const style = getComputedStyle(active);
+        const left = card.querySelector('.bc-shape').getBoundingClientRect().left;
+        return [getComputedStyle(strip).gap, rect.height.toFixed(2), (rect.left-left).toFixed(2), style.paddingInlineStart,
+          style.fontFamily, size(active).toFixed(2), style.fontWeight, style.color, getComputedStyle(idle).color, style.borderBottomWidth];
+      };
+      const panel = project.querySelector('[role="tabpanel"]');
+      const titleSize = size(session.querySelector('.bc-title')), bodySize = size(session.querySelector('.bc-session-info'));
+      const captionSize = size(session.querySelector('.bc-conversation-body .message-time:not([hidden])'));
+      return {sessionTabs: tabs(session), projectTabs: tabs(project), body: size(panel.querySelector(bodyText)) - bodySize,
+        title: heading ? size(panel.querySelector(heading)) - titleSize : 0,
+        caption: caption ? size(panel.querySelector(caption)) - captionSize : 0};
+    },bodyText,heading,caption);
+    assert.deepEqual(metrics.projectTabs, metrics.sessionTabs);
+    for (const field of ['body','title','caption']) assert.ok(Math.abs(metrics[field]) < .03, JSON.stringify(metrics));
+  }
   assert.equal(await page.$('#businessCanvas [data-node-id="snapshot:chord"]'), null);
   await page.click(folder + ' .bc-shape');
+  await checkCardTheme('.artifact-list strong', null, '.artifact-list span');
   await page.click(folder + ' [role="tab"]:nth-child(2)');
   assert.match(await page.$eval(reader, el => el.textContent), /练习样稿.pdf/);
-  await page.click(folder + ' [role="tab"]:nth-child(3)');
+  await checkCardTheme('.bc-material-list li');
+  await page.keyboard.press('ArrowRight');
   await page.waitForSelector(reader + ' strong', {visible: true});
   assert.equal(await page.$eval(reader + ' strong', el => el.textContent), '平面几何');
   assert.match(await page.$eval(reader + ' .bc-snapshot-meta', el => el.textContent), /覆盖 3 条归属对话.*序号 1–3/);
+  await checkCardTheme('strong', 'h3', '.bc-snapshot-meta');
+  await page.click('#businessZoomIn');
+  await checkCardTheme('strong', 'h3', '.bc-snapshot-meta');
+  await page.click('#businessZoomOut');
   assert.ok(await page.$eval(reader, el => { el.scrollTop = 80; return el.scrollTop > 0; }));
   await page.focus(reader);
   await page.keyboard.press('Escape');
@@ -2036,8 +2072,9 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.focus(folder + ' .bc-reader-toggle');
   await page.keyboard.press('Enter');
   await page.waitForSelector(reader + ' strong', {visible: true});
-  await page.click(folder + ' .bc-reader-toggle');
+  await page.click(folder + ' [role="tab"][aria-selected="true"]');
   await page.waitForSelector(reader, {hidden: true});
+  await page.$eval(sessionToggle, button => button.click());
   assert.equal(await page.$('#businessCanvas [data-node-id="snapshot:new-project"]'), null);
 
   await page.click('#businessFit');

@@ -368,12 +368,54 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     },
   });
 
+  function closeDetails(toggle) {
+    toggle.click();
+    toggle.focus({preventScroll: true});
+  }
+  function createDetailTabs(name, entries, toggle, onSelect) {
+    const tabs = element("div", "bc-session-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", name);
+    tabs.hidden = true;
+    let selected;
+    function select(index) {
+      selected = index;
+      Array.from(tabs.children).forEach((button, i) => {
+        button.setAttribute("aria-selected", String(i === index));
+        button.tabIndex = i === index ? 0 : -1;
+      });
+      entries[index][1].setAttribute("aria-labelledby", tabs.children[index].id);
+      onSelect(index);
+    }
+    entries.forEach(([label, panel], i) => {
+      const tab = element("button", "", label);
+      tab.type = "button";
+      tab.id = toggle.getAttribute("aria-controls") + "-tab-" + i;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", panel.id);
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", tab.id);
+      tab.addEventListener("click", () => {
+        if (selected === i) closeDetails(toggle);
+        else select(i);
+      });
+      tab.addEventListener("keydown", event => {
+        const count = entries.length;
+        const index = {ArrowLeft: (i + count - 1) % count, ArrowRight: (i + 1) % count, Home: 0, End: count - 1}[event.key];
+        if (index == null) return;
+        event.preventDefault();
+        if (selected !== index) select(index);
+        tabs.children[index].focus();
+      });
+      tabs.append(tab);
+    });
+    return {tabs, select};
+  }
   function bindEscape(toggle, body, controls = toggle) {
     function close(event) {
       if (event.defaultPrevented || event.key !== "Escape" || body.hidden) return;
       event.preventDefault();
-      toggle.click();
-      toggle.focus({preventScroll: true});
+      closeDetails(toggle);
     }
     for (const target of [controls, body]) target.addEventListener("keydown", close);
   }
@@ -485,7 +527,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
 
   function createActivity(id) {
-    const controls = element("div", "bc-session-controls");
+    const controls = element("div", "bc-session-controls bc-tab-row");
     const toggle = element("button", "bc-detail-toggle bc-activity-toggle");
     const body = element("div", "bc-detail-body bc-session-body");
     body.id = "business-session-" + (++nextId);
@@ -498,11 +540,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     const name = element("span", "sr-only", "展开 " + id + " 会话详情 ");
     toggle.append(name, summary.element, arrow);
 
-    const tabs = element("div", "bc-session-tabs");
-    tabs.setAttribute("role", "group");
-    tabs.setAttribute("aria-label", "会话视图");
-    tabs.hidden = true;
-    controls.append(tabs, toggle);
     const activity = element("div", "bc-activity-body chat-activity-panel");
     const chat = element("div", "bc-conversation-body");
     const footer = element("div", "bc-session-footer");
@@ -522,25 +559,12 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
         reader.show(isInteractiveChat(id));
       } else reader?.hide();
     }
-    function select(panel) {
-      selected = panel;
-      for (const button of tabs.children) button.setAttribute("aria-pressed", String(button.getAttribute("aria-controls") === panel.id));
+    const {tabs, select} = createDetailTabs("会话视图", [["活动", activity], ["对话", chat]], toggle, index => {
+      selected = index === 0 ? activity : chat;
       sync();
-    }
-    for (const [label, panel] of [["活动", activity], ["对话", chat]]) {
-      const button = element("button", "", label);
-      button.type = "button";
-      button.setAttribute("aria-controls", panel.id);
-      button.addEventListener("click", () => {
-        if (selected !== panel) select(panel);
-        else {
-          toggle.click();
-          toggle.focus({preventScroll: true});
-        }
-      });
-      tabs.append(button);
-    }
-    select(activity);
+    });
+    controls.append(tabs, toggle);
+    select(0);
     const view = {controls, toggle, body, summary, history, sync, dispose() { history.reset(); reader?.dispose(); }};
     toggle.addEventListener("click", () => {
       const open = body.hidden;
@@ -553,7 +577,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       paintActivity(id, view, false);
       onToggle("session:" + id, open);
       history.disclosure(open);
-      if (open) sync(); else select(activity);
+      if (open) sync(); else select(0);
     });
     bindEscape(toggle, body, controls);
     paintActivity(id, view, false);
@@ -652,14 +676,14 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     return queueView;
   }
 
-  function readerToggle(body, label) {
+  function readerToggle(body, label, controls) {
     const toggle = element("button", "bc-detail-toggle bc-reader-toggle");
     toggle.type = "button";
     toggle.append(LoomIcons.create("chevron-down", "queue-chevron"));
     toggle.setAttribute("aria-controls", body.id);
     toggle.setAttribute("aria-expanded", "false");
     toggle.setAttribute("aria-label", label);
-    bindEscape(toggle, body);
+    bindEscape(toggle, body, controls);
     return toggle;
   }
 
@@ -751,15 +775,12 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     const body = element("section", "bc-detail-body bc-project-body");
     body.id = "business-project-" + (++nextId);
     body.hidden = true;
-    const toggle = readerToggle(body, "展开" + node.title);
-    const tabs = element("div", "bc-session-tabs");
-    tabs.setAttribute("role", "tablist");
-    tabs.setAttribute("aria-label", "项目内容");
+    const controls = element("div", "bc-project-controls");
+    const toggle = readerToggle(body, "展开" + node.title, controls);
     const panel = element("div", "bc-project-content");
     panel.id = body.id + "-content";
     panel.tabIndex = 0;
-    panel.setAttribute("role", "tabpanel");
-    body.append(tabs, panel);
+    body.append(panel);
     const names = ["制品", "资料", "快照"];
     let selected = 0, pending;
     function cancel() { pending?.abort(); pending = null; }
@@ -808,35 +829,15 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       } catch (error) {
         if (request !== pending) return;
         if (error.status === 401) onUnauthorized();
-        else panel.textContent = names[selected] + "读取失败，点击页签可重试。";
+        else panel.textContent = names[selected] + "读取失败，请重新打开页签。";
       }
     }
-    function select(index) {
+    const {tabs, select} = createDetailTabs("项目内容", names.map(name => [name, panel]), toggle, index => {
       selected = index;
       panel.classList.toggle("bc-snapshot-body", index === 2);
-      Array.from(tabs.children).forEach((button, i) => {
-        button.setAttribute("aria-selected", String(i === index));
-        button.tabIndex = i === index ? 0 : -1;
-      });
-      panel.setAttribute("aria-labelledby", tabs.children[index].id);
       if (!body.hidden) read();
-    }
-    names.forEach((name, i) => {
-      const tab = element("button", "", name);
-      tab.type = "button";
-      tab.id = body.id + "-tab-" + i;
-      tab.setAttribute("role", "tab");
-      tab.setAttribute("aria-controls", panel.id);
-      tab.addEventListener("click", () => select(i));
-      tab.addEventListener("keydown", event => {
-        const index = {ArrowLeft: (i + 2) % 3, ArrowRight: (i + 1) % 3, Home: 0, End: 2}[event.key];
-        if (index == null) return;
-        event.preventDefault();
-        select(index);
-        tabs.children[index].focus();
-      });
-      tabs.append(tab);
     });
+    controls.append(tabs, toggle);
     select(0);
     function update(next) {
       const data = next.project, before = node.project;
@@ -850,13 +851,15 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     }
     toggle.addEventListener("click", () => {
       body.hidden = !body.hidden;
+      tabs.hidden = body.hidden;
+      controls.classList.toggle("bc-tab-row", !body.hidden);
       toggle.setAttribute("aria-expanded", String(!body.hidden));
       update(node);
       toggleDetails(node.id, !body.hidden);
       if (body.hidden) cancel();
       else read();
     });
-    return {toggle, body, update, dispose: cancel};
+    return {controls, toggle, body, update, dispose: cancel};
   }
 
   function get(kind, node, actions) {

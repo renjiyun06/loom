@@ -1,6 +1,6 @@
 import { describeHandoff } from "./business-playback.js";
 import { createDepthView } from "./business-depth.js";
-import { SESSION_ACTIVITY_TOP } from "./business-components.js";
+import { CARD_TAB_ROW_HEIGHT, SESSION_ACTIVITY_TOP } from "./business-components.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CANVAS_BUTTON = ".bc-voice-button, .bc-summary-slot button";
@@ -450,13 +450,18 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     let h = node.data.height;
     const activity = slot.kind === "activity";
     const {headerToggle} = slot;
+    const open = !slot.body.hidden;
+    const projectTabs = slot.kind === "project" && open;
+    const panelTop = summaryBottom + (projectTabs ? CARD_TAB_ROW_HEIGHT : 0);
     const left = activity || headerToggle ? 1 : 12;
-    const summaryTop = headerToggle && slot.kind !== "joke" ? 1 : activity ? SESSION_ACTIVITY_TOP : summaryBottom / 2;
+    const summaryTop = projectTabs ? summaryBottom : headerToggle && slot.kind !== "joke" ? 1 :
+      activity ? SESSION_ACTIVITY_TOP : summaryBottom / 2;
     const controlsWidth = slot.controlsWidth ?? 44;
-    slot.summary.setAttribute("x", headerToggle ? w - controlsWidth - 1 : left);
+    const headerButton = headerToggle && !projectTabs;
+    slot.summary.setAttribute("x", headerButton ? w - controlsWidth - 1 : left);
     slot.summary.setAttribute("y", summaryTop);
-    slot.summary.setAttribute("width", headerToggle ? controlsWidth : w - 2 * left);
-    slot.summary.setAttribute("height", (slot.shelf ? BROWSER_HEADER : summaryBottom) - summaryTop - 1);
+    slot.summary.setAttribute("width", headerButton ? controlsWidth : w - 2 * left);
+    slot.summary.setAttribute("height", (slot.shelf ? BROWSER_HEADER : panelTop) - summaryTop - 1);
     if (slot.shelf) {
       slot.shelf.setAttribute("width", w - 16);
       slot.shelf.setAttribute("height", summaryBottom - BROWSER_HEADER - 1);
@@ -470,7 +475,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       button.disabled = active && !owner;
       button.setAttribute("aria-expanded", String(active && owner && !voicePanel.hidden));
     }
-    const open = !slot.body.hidden;
     slot.panel.style.display = open ? "" : "none";
     if (open) {
       const unit = slot.unit;
@@ -483,8 +487,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
       slot.panel.setAttribute("height", panelHeight);
-      slot.panel.setAttribute("transform", "translate(9 " + summaryBottom + ") scale(" + unit + ")");
-      h += panelHeight * unit + 5;
+      slot.panel.setAttribute("transform", "translate(9 " + panelTop + ") scale(" + unit + ")");
+      h += panelTop - summaryBottom + panelHeight * unit + 5;
     }
     sizeNode(node, w, h);
   }

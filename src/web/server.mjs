@@ -424,9 +424,21 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   let sessionQueuesCache = {};
   const inventoryCache = {};
   const indexOverviewCache = {};
+  const indexActivityCache = {};
   const indexQuotaCache = {};
   const artifactDatabase = artifactFile(businessRoot);
   const previews = createArtifactPreview(artifactDatabase, loginSessions);
+
+  async function readIndex(mode, project = '', value = '', offset = '0') {
+    try {
+      const script = path.join(root, 'src', 'tools', 'material_index_view.py');
+      const {stdout} = await runFile('python', ['-B','-X','utf8',script,businessRoot,mode,project,value,offset],
+        {windowsHide:true, timeout:20000, maxBuffer:16 * 1024 * 1024});
+      return JSON.parse(stdout);
+    } catch {
+      throw new WebError(503, '暂时无法读取资料索引。');
+    }
+  }
 
   async function observeSync(operation, channel, response, read) {
     const started = performance.now();
@@ -700,10 +712,13 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, {ok: await bridge.zhihuRule(rule)});
     } else if (method === 'GET' && url.pathname === '/api/business/sources') {
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
-      const inventory = await readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null);
+      const [inventory, indexActivity] = await Promise.all([
+        readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null),
+        readSnapshot(indexActivityCache, () => readIndex('activity'), 4000).catch(() => null),
+      ]);
       const counts = artifactCounts(artifactDatabase);
       const projects = inventory?.projects?.map(p=>({...p, artifactCount:counts.get(p.id) ?? 0}));
-      respond(response, 200, {...readBusinessSources(businessRoot), inventory:projects ? {...inventory,projects} : inventory});
+      respond(response, 200, {...readBusinessSources(businessRoot), indexActivity, inventory:projects ? {...inventory,projects} : inventory});
     } else if (method === 'GET' && url.pathname === '/api/artifacts') {
       const id = url.searchParams.get('project');
       if (!id) throw new WebError(400,'请指定项目。');
@@ -724,16 +739,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
           !/^\d{1,8}$/.test(offset) || [project,value].some(s => s.includes('\0'))) {
         throw new WebError(400, '资料索引查询参数无效。');
       }
-      const read = async () => {
-        try {
-          const script = path.join(root, 'src', 'tools', 'material_index_view.py');
-          const {stdout} = await runFile('python', ['-B','-X','utf8',script,businessRoot,mode,project,value,offset],
-            {windowsHide:true, timeout:20000, maxBuffer:16 * 1024 * 1024});
-          return JSON.parse(stdout);
-        } catch {
-          throw new WebError(503, '暂时无法读取资料索引。');
-        }
-      };
+      const read = () => readIndex(mode, project, value, offset);
       const data = mode === 'overview' ? await readSnapshot(indexOverviewCache, read, 2000) :
         mode === 'quota' ? await readSnapshot(indexQuotaCache, read, 25000) : await read();
       if (data === null) throw new WebError(404, '找不到这个索引条目。');

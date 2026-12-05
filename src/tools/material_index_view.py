@@ -7,7 +7,17 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-import material_index as index
+def job_is_running(folder, job_id):
+    # A process can disappear without executing its exception handler. OS locks cannot.
+    lock = folder / "jobs" / job_id
+    if not (lock / "write.lock").is_file():
+        return False
+    import material_index as index
+    try:
+        with index.material_lock(lock):
+            return False
+    except index.mineru_parser.Pending:
+        return True
 
 
 def overview(db, folder):
@@ -46,17 +56,8 @@ def overview(db, folder):
             job = dict(row)
             if job["detail"]:
                 job["detail"] = re.sub(r"^(第 \d+–\d+ 页) · ", r"\1：", job["detail"])
-            if job["state"] == "running":
-                # A process can disappear without executing its exception handler. OS locks cannot.
-                lock = folder / "jobs" / job["id"]
-                try:
-                    if (lock / "write.lock").is_file():
-                        with index.material_lock(lock):
-                            pass
-                except index.mineru_parser.Pending:
-                    pass
-                else:
-                    job.update(state="interrupted", detail="收录进程已结束，未收到完成回执")
+            if job["state"] == "running" and not job_is_running(folder, job["id"]):
+                job.update(state="interrupted", detail="收录进程已结束，未收到完成回执")
             jobs.append(job)
     return {"documents": documents, "notes": notes, "jobs": jobs}
 
@@ -81,20 +82,27 @@ def entry_view(db, project, entry):
 
 def view(base, mode, project="", value="", offset=0):
     if mode == "quota":
-        return index.mineru_parser.daily_quota(base)
+        import mineru_parser
+        return mineru_parser.daily_quota(base)
     folder = base / "state/material-index"
     file = folder / "index.sqlite"
     if not file.exists():
-        return {"overview": {"documents": [], "notes": [], "jobs": []},
+        return {"activity": {"running": 0}, "overview": {"documents": [], "notes": [], "jobs": []},
                 "search": {"hits": [], "more": False}, "entry": None}[mode]
     with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=5)) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")  # All counts, coverage and citations come from one committed snapshot.
+        if mode == "activity":
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='index_jobs'").fetchone():
+                return {"running": 0}
+            candidates = db.execute("SELECT id FROM index_jobs WHERE state='running'")
+            return {"running": sum(job_is_running(folder, row["id"]) for row in candidates)}
         if mode == "overview":
             return overview(db, folder)
         if mode == "entry":
             return entry_view(db, project, value)
         if mode == "search":
+            import material_index as index
             rows = index.search(db, {"query": value, "project": project, "limit": 26},
                                 all_projects=not project, offset=offset)
             return {"hits": rows[:25], "more": len(rows) > 25}

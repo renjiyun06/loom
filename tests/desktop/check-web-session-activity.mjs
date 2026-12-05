@@ -907,7 +907,7 @@ function businessFixture(pathname, params) {
   const createdAt = '2026-12-01T10:30:00.000Z';
   if (pathname === '/api/business/sources') {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
-    return {channels: {web: channel(123456789, 9876543), mail: channel(24, 2), weixin: channel(13, 0)},
+    return {indexActivity:{running:1}, channels: {web: channel(123456789, 9876543), mail: channel(24, 2), weixin: channel(13, 0)},
       inventory: {zhihu: true, projects: [{id: 'chord', name: '几何课程', sessionIds: ['cedar'], messageCount: 3,
         artifactCount: 1, materialCount: 1, materialNames: ['练习样稿.pdf'],
         snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}},
@@ -2339,6 +2339,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   const registryCard = '#businessCanvas [data-node-id="program:session-browser"]';
   const indexCard = '#businessCanvas [data-node-id="program:material-index"]';
   const indexPanel = indexCard + ' .bc-material-index';
+  await page.waitForSelector(indexCard + '[data-state="running"]');
+  assert.equal(await page.$eval(indexCard + ' .bc-subtitle', el => el.textContent), '1 个任务正在收录');
   await page.$eval(indexCard, card => {
     const rect = card.getBoundingClientRect();
     const scale = card.getScreenCTM().a;
@@ -2727,6 +2729,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.tap(catalogToggle);
     await page.waitForSelector(panel, {hidden:true, timeout:3000});
     const indexToggle = selector + ' [data-node-id="program:material-index"] .bc-reader-toggle';
+    await page.waitForSelector(selector + ' [data-node-id="program:material-index"][data-state="running"]');
     const scale = () => page.$eval(selector + ' .bc-world', n => n.getScreenCTM().a);
     const beforeIndex = await scale();
     await page.tap(indexToggle);

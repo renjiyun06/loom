@@ -158,6 +158,7 @@ class MaterialIndexTests(unittest.TestCase):
             try:
                 ready.wait(10)
                 jobs = view()["jobs"]
+                self.assertEqual(dashboard.view(self.base, "activity"), {"running": 2})
                 self.assertEqual({(j["state"],j["session"]) for j in jobs}, {("running","cedar"),("running","main")})
                 self.assertTrue(all(j["last_page"] == 100 and "12/100" in j["detail"] for j in jobs))
                 self.assertEqual(self.run_op("ingest", material="a", file=str(file), whole=True)["status"], "pending")
@@ -166,6 +167,7 @@ class MaterialIndexTests(unittest.TestCase):
                 release.set()
             self.assertTrue(all(t.result()["status"] == "pending" for t in tasks))
         self.assertEqual([j["state"] for j in view()["jobs"]], ["pending"] * 2)
+        self.assertEqual(dashboard.view(self.base, "activity"), {"running": 0})
         with closing(index.connect(self.base / "state/material-index")) as db, db:
             db.execute("UPDATE index_jobs SET detail=? WHERE material='b'", ("第 1–100 页 · 正在解析",))
         self.assertEqual(next(j["detail"] for j in view()["jobs"] if j["material"] == "b"), "第 1–100 页：正在解析")
@@ -186,6 +188,7 @@ class MaterialIndexTests(unittest.TestCase):
         with closing(index.connect(self.base / "state/material-index")) as db, db:
             db.execute("UPDATE index_jobs SET state='running' WHERE material='b'")
         self.assertIn("interrupted", [j["state"] for j in view()["jobs"]])
+        self.assertEqual(dashboard.view(self.base, "activity"), {"running": 0})
 
     def test_book_outline_selection_and_upload_boundaries(self):
         import fitz

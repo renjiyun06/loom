@@ -565,6 +565,24 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
    value: 'the child program receives the original object and returns identical text to main'
  ] ensure: [ mainScope close. childScope ifNotNil: [ childScope close ] ]
 ] value.
+[ | history client call archived rows display |
+ history := LMNativeSessionRegistry new initializeAt: base / 'historical-activity-labels'; yourself.
+ client := (history register: 'Old-labels') at: 'clientKey'. call := UUID new asString.
+ history beginCall: (Dictionary new at: 'id' put: call; at: 'clientKey' put: client; at: 'action' put: 'ask';
+  at: 'activityDescription' put: (Dictionary new at: 'summary' put: '2 个参数 · Dictionary, Array'; yourself); yourself).
+ archived := STONJSON fromString: '{"type":"dynamicToolCall","status":"completed","execution":{"action":"读取资料","phase":"done","title":"读取资料 · 已完成","status":"completed"}}'.
+ history database: [ :db | history putActivity: archived call: call item: 'old-run' on: db ].
+ rows := history database: [ :db | history activitySummariesWhere: 'a.call_id=? ORDER BY a.seq' values: {call} on: db ].
+ display := rows detect: [ :row | (row at: 'id') endsWith: '/old-run' ].
+ verify value: ((display at: 'title') = '读取资料' and: [(display at: 'status') = 'completed'])
+  value: 'historical run title and status are projected independently'.
+ verify value: ((((history activityDetailAt: (display at: 'seq')) at: 'data') at: 'execution') at: 'title') = '读取资料'
+  value: 'expanded run uses the same label as history'.
+ verify value: (((rows detect: [ :row | (row at: 'phase') = 'callRequest' ]) at: 'text') = '2 个参数（Dictionary, Array）')
+  value: 'historical generated argument summaries follow current formatting'.
+ verify value: (LMCallQueueView displayArgumentSummary: '参考资料 · 原文') = '参考资料 · 原文'
+  value: 'other content is preserved'
+] value.
 [ | history client call scope initial revision waiting pending reply visible selected rawIds reopened eventRows eventReader |
  history := LMNativeSessionRegistry new initializeAt: base / 'business-event-history'; yourself.
  client := (history register: 'Activity-events') at: 'clientKey'.

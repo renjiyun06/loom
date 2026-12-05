@@ -406,11 +406,11 @@ registry compile: 'activitySummariesWhere: where values: args on: db
   ''''outcome'''',json_extract(a.data,''''$.outcome''''),
   ''''originSessionId'''','', self activityOriginSession, '',
   ''''executionPhase'''',json_extract(a.data,''''$.execution.phase''''),
+  ''''runAction'''',substr(json_extract(a.data,''''$.execution.action''''),1,160),
+  ''''savedCheckpoint'''',json_type(a.data,''''$.execution.checkpointId'''') IS NOT NULL,
   ''''status'''',coalesce(json_extract(a.data,''''$.execution.status''''),json_extract(a.data,''''$.status'''')),
   ''''at'''',json_extract(a.data,''''$.at''''),
-  ''''title'''',substr(coalesce(CASE WHEN json_extract(a.data,''''$.execution.phase'''')=''''subrequest''''
-   THEN json_extract(a.data,''''$.execution.action'''') END,
-   json_extract(a.data,''''$.execution.title''''),json_extract(a.data,''''$.title'''')),1,160),
+  ''''title'''',substr(coalesce(json_extract(a.data,''''$.execution.title''''),json_extract(a.data,''''$.title'''')),1,160),
   ''''tool'''',COALESCE(json_extract(a.data,''''$.tool''''),''''''''),
   ''''durationMs'''',coalesce(json_extract(a.data,''''$.execution.durationMs''''),json_extract(a.data,''''$.durationMs'''')),
   ''''success'''',CASE WHEN json_extract(a.data,''''$.execution.id'''') IS NULL THEN json_extract(a.data,''''$.success'''')
@@ -419,18 +419,23 @@ registry compile: 'activitySummariesWhere: where values: args on: db
   ''''codePreview'''',CASE WHEN json_extract(a.data,''''$.tool'''') IN (''''runtime_eval'''',''''pharo_eval'''')
    THEN substr(json_extract(a.data,''''$.arguments.code''''),1,320) END)''.
  ^ (db execute: sql, self activitySource, '' WHERE '', where values: args) collect: [ :line |
-  | item title |
+  | item title action saved |
   item := STONJSON fromString: line.
+  action := item removeKey: ''runAction''. saved := (item removeKey: ''savedCheckpoint'') = 1.
+  action ifNotNil: [ title := LMExecutionActivity titleForAction: action phase: (item at: ''executionPhase'') checkpoint: saved.
+   item at: ''title'' put: (title first: (title size min: 160)) ].
+  (item at: ''phase'') = ''callRequest'' ifTrue: [
+   item at: ''text'' put: (LMCallQueueView displayArgumentSummary: (item at: ''text'')) ].
   (item at: ''success'') ifNotNil: [ :value | item at: ''success'' put: value ~= 0 ].
-  ((item at: ''visible'') = 1 and: [ (item at: ''type'') = ''loomActivity'' and: [
-   (item at: ''executionId'') notNil ] ]) ifTrue: [
+  ((item at: ''type'') = ''loomActivity'' and: [ (item at: ''executionId'') notNil ]) ifTrue: [
     title := LMExecutionActivity eventTitleFor: (item at: ''phase'').
     title ifNotNil: [
-     item at: ''title'' put: title;
-      at: ''text'' put: (LMExecutionActivity clip: (LMExecutionActivity eventSummaryFor: item
+     item at: ''title'' put: title.
+     (item at: ''visible'') = 1 ifTrue: [
+      item at: ''text'' put: (LMExecutionActivity clip: (LMExecutionActivity eventSummaryFor: item
        session: (item at: ''sessionId'') origin: (item at: ''originSessionId''))).
-     (item at: ''phase'') = ''failed'' ifTrue: [ item at: ''status'' put: ''failed'' ].
-     (item at: ''phase'') = ''cancelled'' ifTrue: [ item at: ''status'' put: ''interrupted'' ] ] ].
+      (item at: ''phase'') = ''failed'' ifTrue: [ item at: ''status'' put: ''failed'' ].
+      (item at: ''phase'') = ''cancelled'' ifTrue: [ item at: ''status'' put: ''interrupted'' ] ] ] ].
   item ]'.
 registry compile: 'activitySummariesBefore: sequence limit: limit session: session managedOnly: managed
  | scope |
@@ -465,10 +470,15 @@ registry compile: 'activityDetailAt: sequence
   entry ifNotNil: [
    call := entry removeKey: ''callId''.
    row := entry at: ''data''.
+   row at: ''execution'' ifPresent: [ :run |
+    (run includesKey: ''action'') ifTrue: [ run at: ''title'' put: (LMExecutionActivity titleFor: run) ] ].
+   (row at: ''phase'' ifAbsent: [ nil ]) = ''callRequest'' ifTrue: [
+    row at: ''text'' ifPresent: [ :summary | row at: ''text'' put: (LMCallQueueView displayArgumentSummary: summary) ] ].
    (row at: ''phase'' ifAbsent: [ nil ]) = ''callRecovery'' ifTrue: [
     row at: ''text'' put: (self recoveryDetailFor: call summary: (row at: ''text'') on: db) ].
    ((row at: ''type'') = ''loomActivity'' and: [ (row includesKey: ''executionId'') and: [
     (LMExecutionActivity eventTitleFor: (row at: ''phase'')) notNil ] ]) ifTrue: [
+     row at: ''title'' put: (LMExecutionActivity eventTitleFor: (row at: ''phase'')).
      session := self executionSession: (row at: ''clientKey'' ifAbsent: [ nil ]) call: call on: db.
      origin := (row at: ''originClientKey'' ifAbsent: [ nil ]) ifNotNil: [ :key |
       self executionSession: key call: nil on: db ].

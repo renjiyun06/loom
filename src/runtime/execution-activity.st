@@ -54,15 +54,16 @@ activity class compile: 'actionFor: source
   ^ ''调用 '', tree receiver name asString, '' '', tree selector asString ].
  ^ ''执行 Smalltalk'''.
 activity class compile: 'titleFor: run
- | phase action |
- phase := run at: ''phase''. action := run at: ''action''.
+ ^ self titleForAction: (run at: ''action'') phase: (run at: ''phase'' ifAbsent: [ nil ]) checkpoint: (run includesKey: ''checkpointId'')'.
+activity class compile: 'titleForAction: action phase: phase checkpoint: saved
  phase = ''failed'' ifTrue: [ ^ action, ''失败'' ].
  phase = ''cancelled'' ifTrue: [ ^ action, ''（已取消）'' ].
  phase = ''unknown'' ifTrue: [ ^ action, ''（结束状态未记录）'' ].
- (phase = ''done'' and: [ action = ''保存检查点'' and: [ run includesKey: ''checkpointId'' ] ]) ifTrue: [ ^ ''检查点已保存'' ].
+ (phase = ''done'' and: [ action = ''保存检查点'' and: [ saved ] ]) ifTrue: [ ^ ''检查点已保存'' ].
  ^ action'.
 activity class compile: 'eventTitleFor: phase
  ^ phase caseOf: {
+  [ ''started'' ] -> [ ''业务执行开始'' ].
   [ ''subrequest'' ] -> [ ''子请求已发出'' ].
   [ ''answered'' ] -> [ ''子请求已答复'' ].
   [ ''done'' ] -> [ ''业务执行完成'' ].

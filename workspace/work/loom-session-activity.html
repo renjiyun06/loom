@@ -4,7 +4,7 @@
       <button type="button" data-device="desktop" aria-pressed="true">桌面</button>
       <button type="button" data-device="phone" aria-pressed="false">手机</button>
     </div>
-    <small>评审稿 · 示例数据</small>
+    <small>此评审预览使用示例数据</small>
   </div>
   <div class="lr-shell">
     <nav class="lr-nav" aria-label="主导航">
@@ -68,6 +68,9 @@
 #loom-session-review[data-view="phone"] .lr-shell{display:block;max-width:385px;margin:0 auto} #loom-session-review[data-view="phone"] .lr-nav{display:none} #loom-session-review[data-view="phone"] .lr-chatbody{min-height:395px;padding:16px} #loom-session-review[data-view="phone"] .lr-top{min-height:57px;padding:13px 16px}
 @container(max-width:660px){#loom-session-review .lr-shell{grid-template-columns:auto minmax(0,1fr)} #loom-session-review .lr-nav{padding:14px 5px} #loom-session-review .lr-nav button{padding:8px 5px;font-size:13px} #loom-session-review .lr-nav svg{display:none} #loom-session-review .lr-detail{padding:15px 12px} #loom-session-review .lr-workarea{grid-template-columns:minmax(130px,33%) minmax(0,1fr)} #loom-session-review .lr-list{padding:13px 4px} #loom-session-review .lr-event summary{gap:6px}}
 @container(max-width:510px){#loom-session-review .lr-shell{display:block} #loom-session-review .lr-nav{display:flex;flex-direction:row;align-items:center;gap:9px;border-right:0;border-bottom:1px solid var(--lr-line);padding:5px 9px} #loom-session-review .lr-brand{font-size:19px;margin:0 4px 0 0} #loom-session-review .lr-workarea{display:block} #loom-session-review .lr-list{border-right:0;border-bottom:1px solid var(--lr-line)} #loom-session-review .lr-sessions{display:flex;flex-wrap:wrap;gap:4px;padding:0 4px} #loom-session-review .lr-session{width:auto;flex:1 1 80px;margin:0;padding:6px} #loom-session-review .lr-subline{display:none} #loom-session-review .lr-top{min-height:54px;padding:9px 12px} #loom-session-review .lr-detail{padding:14px} #loom-session-review .lr-chatbody{padding:15px}}
+#loom-session-review .lr-session-heading{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 8px}
+#loom-session-review .lr-session-state{font-size:12px;color:var(--lr-dim);white-space:nowrap}
+#loom-session-review .lr-session-state[data-live="true"]{color:var(--lr-active);font-weight:600}
 @media(pointer:coarse){#loom-session-review button,#loom-session-review summary{min-height:44px} #loom-session-review textarea{font-size:16px}}
 </style>
 <script>
@@ -117,7 +120,11 @@
       for (const item of sessions) {
         const button = node("button","lr-session");
         button.type = "button"; button.dataset.session = item.id;
-        button.append(node("span","lr-sname",item.name),node("span","lr-subline",item.state+" · "+item.summary));
+        const heading = node("span","lr-session-heading");
+        const state = node("span","lr-session-state",item.state);
+        if (item.state === "运行中") state.dataset.live = "true";
+        heading.append(node("span","lr-sname",item.name),state);
+        button.append(heading,node("span","lr-subline",item.summary));
         list.append(button);
       }
     }

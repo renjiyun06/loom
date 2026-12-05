@@ -11,6 +11,14 @@ view class compile: 'argumentSummary: args
  brief := '', '' join: classes.
  args size > 3 ifTrue: [ brief := brief, '', …'' ].
  ^ args size asString, '' 个参数（'', brief, ''）'''.
+view class compile: 'displayArgumentSummary: text
+ "Older call-request rows store the renderer output instead of separate count and class fields."
+ | divider |
+ text ifNil: [ ^ nil ].
+ divider := '' 个参数 · ''.
+ (text includesSubstring: divider) ifFalse: [ ^ text ].
+ (text matchesRegex: ''[0-9]+ 个参数 · [A-Za-z][A-Za-z0-9_]*(, [A-Za-z][A-Za-z0-9_]*)*(, …)?'') ifFalse: [ ^ text ].
+ ^ (text copyReplaceAll: divider with: '' 个参数（''), ''）'''.
 view class compile: 'apply: fields keys: keys to: row
  fields isDictionary ifFalse: [ ^ self ].
  keys do: [ :key |

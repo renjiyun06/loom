@@ -210,6 +210,7 @@ web class compile: 'activityDetailFor: session sequence: sequence
   ''''type'''',json_extract(a.data,''''$.type''''),
   ''''phase'''',json_extract(a.data,''''$.phase''''),
   ''''owner'''',s.id,''''origin'''','', registry activityOriginSession, '',
+  ''''executionId'''',json_extract(a.data,''''$.executionId''''),
   ''''chatMessageId'''','', self chatRequestIdExpression, '',
   ''''text'''', CASE WHEN json_extract(a.data,''''$.type'''')=''''plan'''' OR
    (json_extract(a.data,''''$.type'''')=''''agentMessage'''' AND json_extract(a.data,''''$.phase'''')=''''commentary'''') OR
@@ -235,6 +236,10 @@ web class compile: 'activityDetailFor: session sequence: sequence
   )'', registry activitySource, '' WHERE a.seq=? AND '', (self webActivityVisibility: registry), scope first
   values: {sequence}, scope second on: db ].
  entry ifNil: [ ^ nil ].
+ (entry at: ''phase'') = ''callRequest'' ifTrue: [
+  entry at: ''text'' put: (LMCallQueueView displayArgumentSummary: (entry at: ''text'')) ].
+ ((entry at: ''type'') = ''loomActivity'' and: [ (entry at: ''executionId'') notNil ]) ifTrue: [
+  (LMExecutionActivity eventTitleFor: (entry at: ''phase'')) ifNotNil: [ :title | entry at: ''action'' put: title ] ].
  self addChatRequestTextTo: {entry} limit: 8000.
  ^ Dictionary new at: ''seq'' put: sequence; at: ''text'' put: (self publicActivityDetail: entry); yourself'.
 web class compile: 'publicActivityDetail: entry

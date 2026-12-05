@@ -1922,7 +1922,14 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
     return summary?.textContent.includes('检查会话资料') && summary.getAnimations({subtree: true})
       .some(animation => animation.effect.getTiming().iterations === 1);
   }, {}, main);
-  const mainPanel = await open(main);
+  async function openActivity(selector, keyboard = false) {
+    const panel = await open(selector, keyboard);
+    await page.waitForSelector(panel + ' .bc-conversation-body', {visible: true});
+    await page.click('[role="tab"][aria-controls="' + panel.slice(1) + '-activity"]');
+    await page.waitForSelector(panel + ' .bc-activity-body', {visible: true});
+    return panel;
+  }
+  const mainPanel = await openActivity(main);
   await assertMainRows(page, {expanded: true});
   assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   assert.deepEqual((await snapshotActivity(page, mainPanel)).messages, expectedActivity.messages, 'The canvas uses the same grouped messages and Markdown as Chat');
@@ -1942,7 +1949,7 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
         summary: size(body.querySelector('.bc-session-footer .chat-activity-current')),
         question: size(body.querySelector('[data-side="incoming"]:not([hidden])')),
         reply: size(body.querySelector('[data-side="outgoing"] strong')),
-        replyHeading: size(body.querySelector('.message-text h2')),
+        replyHeading: size(body.querySelector('.bc-activity-body .message-text h2')),
         status: size(body.querySelector('.bc-session-footer .chat-summary-meta')),
       };
     });
@@ -1963,7 +1970,7 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
   await assertWaveformBars(page, '#businessVoicePanel', 24);
   await close(main);
   await assertWaveformBars(page, '#businessVoicePanel', 24);
-  await open(main);
+  await openActivity(main);
   await assertWaveformBars(page, '#businessVoicePanel', 24);
   assert.deepEqual(await canvasInputRoutes(page), inputRoutes);
   await page.$eval('#businessVoiceControls', controls => Promise.all(controls.getAnimations().map(a => a.finished)));
@@ -1992,7 +1999,7 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
   assert.ok(Math.abs(await page.$eval(transcript, el => el.scrollTop) - scroll.top) <= 2, 'A live update preserves the reader’s position');
   await close(main);
   await page.waitForFunction(() => activityFeed.clients.size === 0);
-  const otherPanel = await open(other, true);
+  const otherPanel = await openActivity(other, true);
   await page.waitForSelector(otherPanel + ' .chat-turn[data-turn-id="other-turn"] strong', {visible: true});
   assert.equal(await page.$(otherPanel + ' .chat-turn-live'), null);
   assert.equal(await page.$eval(otherPanel + ' strong', el => el.textContent), '独立会话');
@@ -2083,9 +2090,12 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     }
     assert.equal(await page.$('#businessCanvas [data-node-id="channel"]'), null);
     await page.click(toggle);
-    await checkSessionView('活动');
+    assert.deepEqual(await page.$$eval(tabs + ' [role="tab"]', buttons => buttons.map(b => b.textContent)), ['对话', '活动']);
+    await checkSessionView('对话');
     await page.focus(tabs + ' [aria-selected="true"]');
     await page.keyboard.press('ArrowRight');
+    await checkSessionView('活动');
+    await page.keyboard.press('ArrowLeft');
     await page.waitForSelector(panel + ' .message-list [data-id="fixture-63"]', {visible: true});
     await checkSessionView('对话');
     assert.equal(new URL(page.url()).hash, '#business');
@@ -2151,9 +2161,14 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.waitForSelector(toggle + '[aria-expanded="false"] .chat-activity-current', {visible: true});
     await page.waitForSelector(tabs, {hidden: true});
     await page.click(toggle);
+    await checkSessionView('对话');
+    await page.click(tabs + ' [role="tab"]:last-child');
     await checkSessionView('活动');
-    await page.focus(tabs + ' button:last-child');
     await page.keyboard.press('Escape');
+    await page.waitForSelector(toggle + '[aria-expanded="false"]');
+    await page.click(toggle);
+    await checkSessionView('对话');
+    await page.click(toggle);
     await page.waitForSelector(toggle + '[aria-expanded="false"]');
     assert.ok(await page.$('#shell > #chat #messageList'));
     await page.click('#businessFit');
@@ -2323,7 +2338,6 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   const reader = folder + ' [role="tabpanel"]';
   const sessionToggle = '#businessCanvas [data-node-id="session:main"] .bc-activity-toggle';
   await page.click(sessionToggle);
-  await page.click('#businessCanvas [data-node-id="session:main"] [role="tab"]:last-child');
   await page.waitForSelector('#businessCanvas .bc-conversation-body .message-time:not([hidden])', {visible:true});
   await page.click('#businessFit');
   async function checkCardTheme(bodyText, heading, caption) {
@@ -2587,7 +2601,6 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   const toggle = '#businessCanvas [data-node-id="session:main"] .bc-activity-toggle';
   await page.waitForSelector(toggle, {visible: true});
   await page.click(toggle);
-  await page.click('#businessCanvas [data-node-id="session:main"] .bc-session-tabs button:last-child');
   await page.waitForSelector('#businessCanvas [data-node-id="session:main"] .bc-conversation-body .message-scroll', {visible: true});
   await page.setViewport({width: 390, height: 844, hasTouch: true, isMobile: true});
   await checkPhoneOverview('#businessPage');
@@ -3195,14 +3208,12 @@ async function run() {
     for (const id of ['main', 'cedar']) {
       await shell.waitForSelector(card(id) + ' .bc-activity-toggle', {visible:true});
       await shell.click(card(id) + ' .bc-activity-toggle');
-      await shell.click(card(id) + ' .bc-session-tabs button:last-child');
     }
     await shell.waitForSelector(card('main') + ' [data-id="desktop-user"]', {visible:true});
     await shell.waitForSelector(card('cedar') + ' [data-id="cedar-update-assistant"]', {visible:true});
     assert.equal(await shell.$(card('main') + ' [data-id="cedar-update-assistant"]'), null);
     assert.equal(await shell.$(card('cedar') + ' [data-id="desktop-user"]'), null);
     await shell.click(card('other') + ' .bc-activity-toggle');
-    await shell.click(card('other') + ' .bc-session-tabs button:last-child');
     await shell.waitForFunction(sel => document.querySelector(sel)?.textContent.includes('尚未接入'), {},
       card('other') + ' .bc-conversation-body [role="status"]');
     assert.equal(await shell.$(card('other') + ' .message'), null);

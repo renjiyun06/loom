@@ -549,10 +549,11 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     const footer = element("div", "bc-session-footer");
     activity.id = body.id + "-activity";
     chat.id = body.id + "-chat";
-    body.append(activity, chat, footer);
+    body.append(chat, activity, footer);
     const history = window.LoomSessionActivity.createTranscript({api, renderReply, onUnauthorized, body: activity,
       sessionId: id, showToolFooter: false, openSummaries: id === "main" ? (signal, cursor) => openSummaries(signal, cursor, id) : undefined});
-    let selected = activity, reader;
+    const views = [["对话", chat], ["活动", activity]];
+    let selected, reader;
     function sync() {
       const open = visible && !body.hidden;
       activity.hidden = selected !== activity;
@@ -563,8 +564,8 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
         reader.show(isInteractiveChat(id));
       } else reader?.hide();
     }
-    const {tabs, select} = createDetailTabs("会话视图", [["活动", activity], ["对话", chat]], toggle, index => {
-      selected = index === 0 ? activity : chat;
+    const {tabs, select} = createDetailTabs("会话视图", views, toggle, index => {
+      selected = views[index][1];
       sync();
     });
     controls.append(tabs, toggle);

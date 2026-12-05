@@ -1309,6 +1309,10 @@ button[aria-expanded="true"] > .activity-card-chevron {
   gap: 0;
 }
 .voice-strip-controls .recording-wave span { max-width: 6%; }
+@media (pointer: coarse) and (max-width: 40rem), (pointer: coarse) and (max-height: 32rem) {
+  .recording-wave span:not(:nth-child(4n)) { display: none; }
+  .voice-strip-controls .recording-wave span { max-width: 11%; }
+}
 #inlineVoiceNotice, #businessVoiceNotice {
   position: absolute;
   z-index: 1;

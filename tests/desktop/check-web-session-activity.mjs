@@ -1111,7 +1111,7 @@ async function assertWaveformBars(page, surface, perWave) {
 
 async function waitForWaveSignal(page, surface) {
   await page.waitForFunction(surface => [...document.querySelectorAll(surface + ' .recording-wave span')].some(bar =>
-    new DOMMatrixReadOnly(getComputedStyle(bar).transform).d * bar.offsetHeight > 3.5), {}, surface);
+    bar.checkVisibility() && new DOMMatrixReadOnly(getComputedStyle(bar).transform).d * bar.offsetHeight > 3.5), {}, surface);
 }
 
 async function visibleRecorderArtwork(page) {
@@ -1914,6 +1914,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await assertExpandedAt(canvasMic, '#businessTools');
   const toolbarStyle = await recorderStyle();
   const desktopStripWidth = await page.$eval('#recordingStrip', strip => strip.getBoundingClientRect().width);
+  await assertWaveformBars(page, '#inlineVoice', 24);
   assert.deepEqual(chatStyle, toolbarStyle, 'Chat and Business should display the same expanded recorder');
   assert.deepEqual(await waveWidths(), chatWaveWidths, 'The two waveforms should occupy the same space on desktop');
   for (const id of ['cancelRecording', 'toggleRecording', 'confirmRecording']) {
@@ -1956,6 +1957,7 @@ async function verifyWorkspaceVoice(page, origin) {
       Math.abs(label.right - strip.left) <= 1 && strip.right <= innerWidth;
   }), 'The selected session and recording controls fit together on a narrow phone');
   const phoneStyle = await recorderStyle();
+  await assertWaveformBars(page, '#inlineVoice', 6);
   assert.deepEqual(phoneStyle.frame, toolbarStyle.frame, 'Phone and desktop use the same expanded recorder frame');
   assert.equal(await page.$eval('#recordingStrip', strip => strip.getBoundingClientRect().width), desktopStripWidth,
     'The recorder keeps its desktop width when it fits on a narrow phone');
@@ -2006,9 +2008,13 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(widerMic, '.composer-actions');
   const widerWaves = await waveWidths();
+  await assertWaveformBars(page, '#inlineVoice', 6);
   assert.equal(widerWaves[0], widerWaves[1]);
   assert.ok(parseFloat(widerWaves[0]) > parseFloat(leftWave) && parseFloat(widerWaves[0]) <= parseFloat(phoneWaveWidths[0]),
     'The waveform grows into the available space on the wider phone');
+  await page.setViewport({width:844,height:390,isMobile:true,hasTouch:true});
+  await assertWaveformBars(page, '#inlineVoice', 6);
+  await waitForWaveSignal(page, '#inlineVoice');
   await page.tap(inline + ' #cancelRecording');
 }
 
@@ -2934,7 +2940,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await page.goBack();
   await page.waitForSelector('#inlineVoice #toggleRecording[aria-label="暂停录音"]', {visible:true});
-  await assertWaveformBars(page, '#inlineVoice', 24);
+  await assertWaveformBars(page, '#inlineVoice', 6);
   assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.activeArtwork, 'Chat and Business use the same recording symbols');
   await page.tap('#inlineVoice #toggleRecording');
   await page.waitForSelector('#inlineVoice #resumeIcon', {visible: true});

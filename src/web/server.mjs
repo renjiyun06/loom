@@ -423,6 +423,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   let sessionQueuesCache = {};
   const inventoryCache = {};
   const indexOverviewCache = {};
+  const indexQuotaCache = {};
   const artifactDatabase = artifactFile(businessRoot);
   const previews = createArtifactPreview(artifactDatabase, loginSessions);
 
@@ -717,7 +718,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const params = url.searchParams, mode = params.get('view') ?? 'overview';
       const project = params.get('project') ?? '', value = params.get(mode === 'entry' ? 'entry' : 'q') ?? '';
       const offset = params.get('offset') ?? '0';
-      if (!['overview','search','entry'].includes(mode) || project.length > 128 || value.length > 500 ||
+      if (!['overview','search','entry','quota'].includes(mode) || project.length > 128 || value.length > 500 ||
           (mode === 'search' && !value.trim()) || (mode === 'entry' && (!project || !value)) ||
           !/^\d{1,8}$/.test(offset) || [project,value].some(s => s.includes('\0'))) {
         throw new WebError(400, '资料索引查询参数无效。');
@@ -732,7 +733,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
           throw new WebError(503, '暂时无法读取资料索引。');
         }
       };
-      const data = mode === 'overview' ? await readSnapshot(indexOverviewCache, read, 2000) : await read();
+      const data = mode === 'overview' ? await readSnapshot(indexOverviewCache, read, 2000) :
+        mode === 'quota' ? await readSnapshot(indexQuotaCache, read, 25000) : await read();
       if (data === null) throw new WebError(404, '找不到这个索引条目。');
       respond(response, 200, data);
     } else if (url.pathname === '/api/business/session-browsers' && ['GET','POST'].includes(method)) {

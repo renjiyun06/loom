@@ -77,6 +77,8 @@ def entry_view(db, project, entry):
 
 
 def view(base, mode, project="", value="", offset=0):
+    if mode == "quota":
+        return index.mineru_parser.daily_quota(base)
     folder = base / "state/material-index"
     file = folder / "index.sqlite"
     if not file.exists():

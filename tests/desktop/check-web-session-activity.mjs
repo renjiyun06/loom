@@ -920,6 +920,7 @@ function businessFixture(pathname, params) {
       ], schedules: []}};
   }
   if (pathname === '/api/business/material-index') {
+    if (params.get('view') === 'quota') return {status:'ready', pagesLeft:0, filesLeft:4994, checkedAt:Date.now()/1000};
     if (params.get('view') === 'search') {
       return {hits:params.get('q') === '圆幂' && params.get('project') === 'chord' ?
         [{kind:'source', entry:'page15', project:'chord', title:'练习样稿.pdf', pdfPage:15, snippet:'圆幂定理'}] : [], more:false};
@@ -2345,6 +2346,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(await zoom(), 45);
   await page.click(indexCard + ' .bc-reader-toggle');
   await page.waitForFunction(sel => document.querySelector(sel)?.innerText.includes('25/100 页'), {}, indexPanel);
+  await page.waitForFunction(sel => document.querySelector(sel + ' .mi-quota')?.textContent.includes('高优先级剩余 0 页 · 文件剩余 4994 个'), {}, indexPanel);
   assert.equal(await zoom(), 45);
   assert.deepEqual(await page.$$eval(indexCard + ' [role="tab"]', tabs => tabs.map(t => t.textContent)), ['任务','文档','搜索']);
   const type = await page.$eval(indexCard, card => {

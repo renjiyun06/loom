@@ -78,6 +78,9 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
   body.setAttribute("aria-label", "资料索引");
   const notice = element("p", "mi-notice");
   notice.setAttribute("role", "status");
+  const quota = element("div", "mi-quota"), quotaTitle = element("strong", "", "MinerU 今日额度");
+  const quotaValue = element("span", "", "正在读取…"), quotaTime = element("small");
+  quota.append(quotaTitle, quotaValue, quotaTime);
   function button(label, action) {
     const b = element("button", "", label);
     b.type = "button";
@@ -94,7 +97,7 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
   });
   const detail = element("section", "mi-scroll mi-entry");
   detail.hidden = true;
-  body.append(notice, ...panels, detail);
+  body.append(quota, notice, ...panels, detail);
   let current = 1, chosen = false, snapshot, overviewKey, projectKey, libraryKey, searchRequest, entryRequest;
   let projectNames = new Map(), lastSearch, entryOpener, hits = [];
   const nameOf = id => projectNames.get(id) || id;
@@ -260,7 +263,29 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
       const key = JSON.stringify(data);
       if (key !== overviewKey) { overviewKey = key; snapshot = data; paintOverview(); }
     }});
-  function syncFeed() { if (!body.hidden && isVisible()) feed.start(); else { feed.stop(); scope.close(); } }
+  let lastQuota;
+  function showQuota(data) {
+    const ready = data?.status === "ready";
+    if (ready) lastQuota = data;
+    if (lastQuota) {
+      quotaValue.textContent = [
+        lastQuota.pagesLeft != null && "高优先级剩余 " + lastQuota.pagesLeft + " 页",
+        lastQuota.filesLeft != null && "文件剩余 " + lastQuota.filesLeft + " 个"
+      ].filter(Boolean).join(" · ");
+      const when = new Date(lastQuota.checkedAt * 1000);
+      quotaTime.textContent = (ready ? "更新于 " : "更新失败，上次记录 ") +
+        when.toLocaleString("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false});
+    } else {
+      quotaValue.textContent = "暂时无法读取"; quotaTime.textContent = "";
+    }
+  }
+  const quotaFeed = watchFeed({fetchPage:signal => api(endpoint({view:"quota"}), {signal}), interval:30000,
+    onUnauthorized, onData:showQuota, onError:() => showQuota(null)});
+  function syncFeed() {
+    if (!body.hidden && isVisible()) feed.start(); else { feed.stop(); scope.close(); }
+    if (!body.hidden && isVisible() && !document.hidden) quotaFeed.start(); else quotaFeed.stop();
+  }
+  document.addEventListener("visibilitychange", syncFeed);
   toggle.addEventListener("click", () => {
     body.hidden = !body.hidden;
     tabRow.hidden = body.hidden;
@@ -274,7 +299,8 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
     if (key === projectKey) return;
     projectKey = key; projectNames = new Map(next.materialProjects);
     if (snapshot) paintOverview(); else updateOptions();
-  }, dispose() { feed.stop(); scope.close(); searchRequest?.abort(); entryRequest?.abort(); views.delete(view); }};
+  }, dispose() { document.removeEventListener("visibilitychange", syncFeed); quotaFeed.stop(); feed.stop();
+    scope.close(); searchRequest?.abort(); entryRequest?.abort(); views.delete(view); }};
   views.add(view);
   return view;
 }

@@ -51,12 +51,12 @@ def token_for(base):
         ctypes.windll.kernel32.LocalFree(dest.data)
 
 
-def api(token, path, data=None):
+def api(token, path, data=None, *, timeout=40):
     headers = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
     body = None if data is None else json.dumps(data).encode()
     request = Request("https://mineru.net/api/v4/" + path, data=body, headers=headers)
     try:
-        with urlopen(request, timeout=40) as response:
+        with urlopen(request, timeout=timeout) as response:
             result = json.load(response)
     except HTTPError as exc:
         if exc.code == 404 and path.startswith("extract-results/"):
@@ -67,6 +67,23 @@ def api(token, path, data=None):
     if result.get("code") != 0:
         raise ValueError(f"MinerU API {result.get('code')}: {result.get('msg', '')}")
     return result["data"]
+
+
+def daily_quota(base):
+    checked = int(time.time())
+    try:
+        daily = api(token_for(base), "extract/status", timeout=8)["daily"]
+        def count(key):
+            value = daily.get(key)
+            return value if type(value) is int and value >= 0 else None
+        allowed, used = count("allow_file_num"), count("used_file_num")
+        pages, files = count("left"), None if allowed is None or used is None else max(0, allowed - used)
+        if pages is not None or files is not None:
+            return {"status": "ready", "checkedAt": checked, "pagesLeft": pages, "pagesUsed": count("used"),
+                    "filesLeft": files, "filesUsed": used, "filesAllowed": allowed}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
+    return {"status": "unavailable", "checkedAt": checked}
 
 
 def write_state(file, state):
@@ -88,6 +105,31 @@ def download(url, file):
         tmp.replace(file)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def reusable_parts(folder, page_count):
+    """Existing results and submitted batches can cover newly selected, narrower chapters."""
+    parts = []
+    for part in folder.iterdir() if folder.is_dir() else ():
+        bounds = part.name.split("-")
+        if len(bounds) != 2 or not all(bound.isascii() and bound.isdecimal() for bound in bounds):
+            continue
+        left, right = map(int, bounds)
+        if not 1 <= left <= right <= page_count:
+            continue
+        completed = (part / "result.zip").is_file()
+        if not completed:
+            job = part / "batch.json"
+            if not job.is_file():
+                continue
+            try:
+                saved = json.loads(job.read_text("utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(saved, dict) or not saved.get("id") or "upload" in saved:
+                continue
+        parts.append((not completed, right - left, left, right))
+    return [(left, right) for _, _, left, right in sorted(parts)]
 
 
 def package_for(base, pdf, first, last, folder, deadline, *, report=None):

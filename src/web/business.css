@@ -349,6 +349,9 @@
 .bc-material-index :is(.mi-meta, .mi-notice, summary) { color: var(--muted); }
 .bc-material-index .mi-notice { margin-inline: .8em; }
 .bc-material-index .mi-notice:empty { display: none; }
+.mi-quota { display: flex; align-items: baseline; flex-wrap: wrap; gap: .1em .65em; padding: .45em .8em; border-bottom: 1px solid var(--line); }
+.mi-quota strong { font-weight: var(--bc-emphasis-weight); }
+.mi-quota small { margin-inline-start: auto; color: var(--muted); font-size: var(--bc-panel-caption); }
 .bc-material-index .mi-meta { font-size: var(--bc-panel-caption); }
 .bc-material-index summary { cursor: pointer; }
 .bc-material-index form { display: grid; gap: .35em; margin: .6em 0; }

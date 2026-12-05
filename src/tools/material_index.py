@@ -16,6 +16,7 @@ from pathlib import Path
 import jieba
 
 import mineru_parser
+import material_outline
 
 
 WORD_INDEX_VERSION = 1
@@ -227,10 +228,12 @@ def ingest(db, base, folder, req):
     pdf = file.suffix.lower() == ".pdf"
     if not pdf and file.suffix.lower() not in (".md", ".markdown", ".txt"):
         raise ValueError("支持 PDF、Markdown 和 TXT 资料")
-    if not pdf and ("first" in req or "last" in req):
+    if not pdf and any(k in req for k in ("first", "last", "section", "whole")):
         raise ValueError("页段仅适用于 PDF")
     local = folder / "materials" / identifier(project, material)
     job = identifier(project, material, req.get("first"), req.get("last"))
+    if "section" in req:
+        job = identifier(project, material, "section", req["section"])
     # Acquire the material first: a duplicate caller waiting on it does no work.
     with material_lock(local), material_lock(folder / "jobs" / job):
         with db:
@@ -292,13 +295,12 @@ def ingest_locked(db, base, local, req, job, progress):
         import fitz
 
         with fitz.open(copy) as source:
-            first, last = req.get("first", 1), req.get("last", len(source))
-            if not all(type(v) is int for v in (first, last)) or not 1 <= first <= last <= len(source):
-                raise ValueError(f"页段应在原 PDF 的 1 到 {len(source)} 页以内")
+            first, last, segments = material_outline.resolve(source, digest, req)
             with db:
                 db.execute("UPDATE index_jobs SET first_page=?,last_page=?,indexed=? WHERE id=?",
                            (first, last, sum(first <= p <= last for p in existing), job))
-            ranges = list(missing_ranges(first, last, existing))
+            ranges = [(begin, end, lo, hi) for lo, hi in segments for begin, end in missing_ranges(lo, hi, existing)]
+            saved_parts = mineru_parser.reusable_parts(copy.parent / "mineru-vlm", len(source)) if ranges else []
             deadline = time.monotonic() + 60
             def package(left, right):
                 part = copy.parent / "mineru-vlm" / f"{left}-{right}"
@@ -313,20 +315,22 @@ def ingest_locked(db, base, local, req, job, progress):
                     raise
 
             while ranges:
-                begin, end = ranges.pop(0)
+                begin, end, lo, hi = ranges.pop(0)
                 # Give a boundary paragraph its neighbours without uploading outside the
                 # requested range or replacing blocks already cited by another session.
-                left, right = max(first, begin - 1), min(last, end + 1)
+                left, right = max(lo, begin - 1), min(hi, end + 1)
                 if right - left + 1 > 200:
                     cut = left + 198
-                    ranges[:0] = [(begin, cut), (cut + 1, end)]
+                    ranges[:0] = [(begin, cut, lo, hi), (cut + 1, end, lo, hi)]
                     continue
+                # A prior (possibly pre-outline) upload may already contain this whole range.
+                left, right = next(((a, b) for a, b in saved_parts if a <= begin and end <= b), (left, right))
                 try:
                     archive = package(left, right)
                 except mineru_parser.SplitRequired:
                     if begin < end:
                         mid = (begin + end) // 2
-                        ranges[:0] = [(begin, mid), (mid + 1, end)]
+                        ranges[:0] = [(begin, mid, lo, hi), (mid + 1, end, lo, hi)]
                         continue
                     left = right = begin
                     archive = package(left, right)
@@ -487,9 +491,26 @@ def search(db, req, *, all_projects=False, offset=0):
 
 def execute(base, req):
     folder = base / "state/material-index"
+    op = req["operation"]
+    if op == "quota":
+        return mineru_parser.daily_quota(base)
+    if op == "outline":
+        return material_outline.inspect(base, req)
+    if op == "ingest" and Path(req["file"]).suffix.lower() == ".pdf":
+        if "whole" in req and type(req["whole"]) is not bool:
+            raise ValueError("whole 必须为布尔值")
+        if ("first" in req) != ("last" in req):
+            raise ValueError("请同时给出原 PDF 的起止页 first 和 last")
+        modes = sum(("first" in req or "last" in req, "section" in req, req.get("whole") is True))
+        if modes > 1:
+            raise ValueError("请选择章节、起止页或整本中的一种范围")
+        if modes == 0:
+            plan = material_outline.inspect(base, req, needs_range=True)
+            if plan["pageCount"] != 1:
+                return plan
+            req = {**req, "first": 1, "last": 1, "version": req.get("version", plan["version"])}
     db = connect(folder)
     try:
-        op = req["operation"]
         if op == "ingest":
             try:
                 return ingest(db, base, folder, req)

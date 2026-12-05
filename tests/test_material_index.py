@@ -111,7 +111,7 @@ class MaterialIndexTests(unittest.TestCase):
             for _ in range(204):
                 book.new_page()
             book.save(file)
-        args = {"material": "long", "file": str(file)}
+        args = {"material": "long", "file": str(file), "whole": True}
         calls = []
 
         def package(base, book, first, last, folder, deadline, *, report):
@@ -153,14 +153,14 @@ class MaterialIndexTests(unittest.TestCase):
         def view():
             return dashboard.view(self.base, "overview")
         with patch.object(index.mineru_parser, "package_for", side_effect=hold), ThreadPoolExecutor(2) as pool:
-            tasks = [pool.submit(self.run_op, "ingest", material=name, file=str(file), session=session)
+            tasks = [pool.submit(self.run_op, "ingest", material=name, file=str(file), whole=True, session=session)
                      for name, session in [("a","cedar"), ("b","main")]]
             try:
                 ready.wait(10)
                 jobs = view()["jobs"]
                 self.assertEqual({(j["state"],j["session"]) for j in jobs}, {("running","cedar"),("running","main")})
                 self.assertTrue(all(j["last_page"] == 100 and "12/100" in j["detail"] for j in jobs))
-                self.assertEqual(self.run_op("ingest", material="a", file=str(file))["status"], "pending")
+                self.assertEqual(self.run_op("ingest", material="a", file=str(file), whole=True)["status"], "pending")
                 self.assertEqual(len(view()["jobs"]), 2)
             finally:
                 release.set()
@@ -168,8 +168,8 @@ class MaterialIndexTests(unittest.TestCase):
         self.assertEqual([j["state"] for j in view()["jobs"]], ["pending"] * 2)
         with patch.object(index.mineru_parser, "package_for", return_value=file), patch.object(
                 index.mineru_parser, "page_blocks", return_value=[[{"type":"text","text":"几何"}]] * 100):
-            self.run_op("ingest", material="a", file=str(file), session="cedar")
-            self.run_op("ingest", material="a", file=str(file), session="main")
+            self.run_op("ingest", material="a", file=str(file), whole=True, session="cedar")
+            self.run_op("ingest", material="a", file=str(file), whole=True, session="main")
         doc, = view()["documents"]
         self.assertEqual((doc["sessions"],doc["pages"],doc["units"]), (["cedar"],[[1,100]],100))
         hit = dashboard.view(self.base, "search", "", "几何")
@@ -183,6 +183,73 @@ class MaterialIndexTests(unittest.TestCase):
         with closing(index.connect(self.base / "state/material-index")) as db, db:
             db.execute("UPDATE index_jobs SET state='running' WHERE material='b'")
         self.assertIn("interrupted", [j["state"] for j in view()["jobs"]])
+
+    def test_book_outline_selection_and_upload_boundaries(self):
+        import fitz
+
+        file = self.base / "chapters.pdf"
+        with fitz.open() as book:
+            for i in range(12):
+                book.new_page().insert_text((30, 50), "Printed page " + str(i + 1))
+            book.set_toc([[1,"Part I",2], [2,"Concepts",3], [2,"Practice",6], [1,"Part II",10]])
+            book.save(file)
+        args = {"material":"book", "file":str(file)}
+        uploads = []
+        def package(base, pdf, first, last, folder, deadline, *, report):
+            uploads.append((first, last))
+            return folder / "result.zip"
+        with patch.object(index.mineru_parser, "package_for", side_effect=package), patch.object(
+                index.mineru_parser, "page_blocks", side_effect=lambda _, n: [[] for _ in range(n)]):
+            plan = self.run_op("ingest", **args)
+            self.assertEqual(plan["status"], "needs_range")
+            self.assertEqual([(s["first"],s["last"]) for s in plan["sections"]], [(2,9),(3,5),(6,9),(10,12)])
+            preview = self.run_op("outline", **args, previewPage=3)["preview"]
+            self.assertIn("Printed page 3", preview["text"])
+            self.assertTrue(Path(preview["imageFile"]).is_file())
+            with self.assertRaises(ValueError):
+                self.run_op("ingest", **args, section=plan["sections"][0]["section"], whole=True)
+            with self.assertRaises(ValueError):
+                self.run_op("ingest", **args, first=2, last=4, version="old")
+            self.assertEqual(uploads, [])
+            self.run_op("ingest", **args, section=plan["sections"][0]["section"])
+            self.assertEqual(uploads, [(2,2),(3,5),(6,9)])
+            self.assertEqual(self.run_op("ingest", **args, whole=True)["added"], 4)
+            self.assertEqual(uploads[-2:], [(1,1),(10,12)])
+
+        local = self.base / "state/material-index/materials" / index.identifier("one", "legacy")
+        _, copy = index.snapshot(file, local)
+        part = copy.parent / "mineru-vlm/1-12"
+        part.mkdir(parents=True)
+        with zipfile.ZipFile(part / "result.zip", "w") as bundle:
+            bundle.writestr("layout.json", json.dumps({"pdf_info":[{"page_idx":i} for i in range(12)]}))
+            bundle.writestr("p_content_list.json", json.dumps([
+                {"type":"text","page_idx":i,"text":str(i+1)} for i in range(12)]))
+        with patch.object(index.mineru_parser, "api", side_effect=AssertionError("duplicate cloud request")):
+            result = self.run_op("ingest", material="legacy", file=str(file), section=plan["sections"][1]["section"])
+            self.assertEqual(result["added"], 3)
+            self.assertEqual(self.run_op("read", document=result["document"], unit=3)["blocks"][0]["text"], "3")
+
+    def test_unbookmarked_pdf_needs_verified_pages_and_quota_zero_is_real(self):
+        import fitz
+
+        file = self.base / "scan.pdf"
+        with fitz.open() as book:
+            book.new_page().insert_text((30, 50), "Contents\nGeometry ...... 1")
+            book.new_page()
+            book.save(file)
+        args = {"material":"scan", "file":str(file)}
+        with patch.object(index.mineru_parser, "package_for", side_effect=AssertionError("unexpected upload")):
+            plan = self.run_op("ingest", **args)
+            self.assertEqual((plan["status"],plan["sections"],plan["contentsPages"][0]["page"]), ("needs_range",[],1))
+            with self.assertRaises(ValueError):
+                self.run_op("ingest", **args, first=2)
+        with patch.object(index.mineru_parser, "token_for", return_value="fixture"), patch.object(
+                index.mineru_parser, "api", return_value={"daily":{"left":0,"allow_file_num":9,"used_file_num":2}}) as api:
+            data = dashboard.view(self.base, "quota")
+            self.assertEqual((data["status"], data["pagesLeft"], data["filesLeft"]), ("ready", 0, 7))
+            api.assert_called_once_with("fixture", "extract/status", timeout=8)
+            api.side_effect = TimeoutError()
+            self.assertEqual(dashboard.view(self.base, "quota")["status"], "unavailable")
 
     def test_pdf_span_read_images_and_retry(self):
         import fitz

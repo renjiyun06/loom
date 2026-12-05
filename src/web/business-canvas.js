@@ -360,7 +360,7 @@ function renderNode(group, node, voiceControl, detail) {
   centerVertically(content, middle);
 }
 
-export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, details, readOnly = false, onBrowser, openArtifacts }) {
+export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, details, projectDetails = details?.get, readOnly = false, onBrowser, mountArtifact }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -377,6 +377,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   const nodeGroups = new Map(), edgeGroups = new Map();
   const labelMetrics = new Map();
   const detailSlots = new Map();
+  const previews = new Map();
+  let baseGraph;
   let detailSpaceReserved = false;
   let nodes = new Map(), edges = [], gesture = null, exampleLayer;
   const touches = new Map();
@@ -489,7 +491,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
 
   // Give expanded nodes room without writing temporary offsets into the saved layout.
   function placeDetailNodes(expanded) {
-    const items = [...nodes.values()].map(node => {
+    const items = [...nodes.values()].filter(node => !node.preview).map(node => {
       const [x, y] = positions.get(node.id) ?? [node.data.x, node.data.y];
       return {node, x, y, baseX: x, baseY: y};
     });
@@ -565,7 +567,14 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       slot.body.style.setProperty("--bc-panel-type-scale", 1 / slot.unit);
     }
     positionVoicePanel();
-    if (!open) return;
+    if (!open) { restorePhoneOverview(); return; }
+    reveal(node);
+  }
+  function restorePhoneOverview() {
+    if (readOnly && !previews.size && !detailSpaceReserved) fit();
+  }
+  function reveal(node) {
+    viewMode = "manual";
     // Keep a newly opened inline view readable even from an overview or the edge of the screen.
     if (view.scale < .7) {
       viewMode = "manual";
@@ -575,8 +584,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     const inset = 8;
     const x = width/2 + (node.x-view.x)*view.scale, y = height/2 + (node.y-view.y)*view.scale;
-    const dx = x < inset ? x-inset : Math.max(0, x + node.width*view.scale - width + inset);
-    const dy = y < inset ? y-inset : Math.max(0, y + node.height*view.scale - height + inset);
+    const dx = x < inset ? x-inset : Math.min(x-inset, Math.max(0, x + node.width*view.scale - width + inset));
+    const dy = y < inset ? y-inset : Math.min(y-inset, Math.max(0, y + node.height*view.scale - height + inset));
     if (dx || dy) {
       viewMode = "manual";
       view = {...view, x: view.x + dx/view.scale, y: view.y + dy/view.scale};
@@ -585,6 +594,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function save() {
+    if (readOnly) return;
     try {
       localStorage.setItem(LAYOUT_KEY, JSON.stringify({ nodes: [...positions].map(([id, p]) =>
         [id, ...p]), view: viewMode === "manual" ? view : null, fullView: viewMode === "fit" }));
@@ -735,7 +745,13 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       }
       const originalRoute = source.x === source.data.x && source.y === source.data.y &&
         target.x === target.data.x && target.y === target.data.y;
-      const points = edgeRoute(e, source, target, blocks, originalRoute);
+      let routed = e;
+      if (target.preview) {
+        const fork = source.x + source.width + 30, headerY = target.y + 21;
+        routed = {...e, toPort: 21 / target.height, via: target.x > fork + 30 ?
+          [[fork, source.y + source.data.height / 2], [fork, headerY]] : []};
+      }
+      const points = edgeRoute(routed, source, target, blocks, originalRoute || !!target.preview);
       routes.push(...points);
       for (let i = 1; i < points.length; i++) {
         const [ax, ay] = points[i - 1], [bx, by] = points[i];
@@ -797,7 +813,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   function move(n, x, y) {
     n.x = clamp(x, -MAX_COORD, MAX_COORD);
     n.y = clamp(y, -MAX_COORD, MAX_COORD);
-    positions.set(n.id, [n.x, n.y]);
+    if (n.preview) { n.data.x = n.x; n.data.y = n.y; }
+    else positions.set(n.id, [n.x, n.y]);
     applyPosition(n);
     positionVoicePanel();
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
@@ -837,10 +854,112 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     svg.setAttribute("viewBox", [0,0,width,height].join(" "));
     if (viewMode !== "manual") fitView(); else transform();
   }
+  function openProject(id) {
+    const slot = detailSlots.get(id);
+    if (!slot || slot.kind !== "project") return;
+    if (slot.body.hidden) slot.toggle.click();
+    else reveal(nodes.get(id));
+  }
+  function openArtifact(owner, revision) {
+    const project = nodes.get(owner);
+    if (!project || !revision.id) return;
+    const id = "preview:" + revision.id;
+    if (!previews.has(id)) {
+      const scale = Math.max(.7, view.scale);
+      const w = clamp(width * .72 / scale, 300, 760);
+      const h = clamp(height * .65 / scale, 180, 480);
+      const x = project.x + project.width + Math.max(120, Array.from(revision.title).length * 15 + 40);
+      let y = project.y;
+      for (const other of [...nodes.values()].sort((a,b) => a.y - b.y)) {
+        if (x < other.x + other.width + 20 && x + w + 20 > other.x &&
+            y < other.y + other.height + 24 && y + h + 24 > other.y) y = other.y + other.height + 24;
+      }
+      previews.set(id, {id, owner, preview: revision, kind: "document", title: revision.title, x, y, width: w, height: h});
+      update(baseGraph);
+    }
+    reveal(nodes.get(id));
+    nodeGroups.get(id).focus({preventScroll: true});
+  }
+  function closePreview(id) {
+    const owner = previews.get(id)?.owner;
+    previews.delete(id);
+    update(baseGraph);
+    const project = nodes.get(owner);
+    if (project) {
+      reveal(project);
+      detailSlots.get(owner)?.toggle.focus({preventScroll: true});
+    }
+    restorePhoneOverview();
+  }
+  function previewGroup(n) {
+    const group = element("g", {class: "bc-node bc-preview", "data-node-id": n.id,
+      role: "group", tabindex: 0, "aria-label": n.title});
+    const shape = element("rect", {class: "bc-shape", rx: 6});
+    const slot = element("foreignObject");
+    const card = document.createElement("section");
+    card.className = "bc-preview-card";
+    const header = document.createElement("header"), title = document.createElement("strong");
+    title.textContent = n.title;
+    title.title = n.title;
+    const back = document.createElement("button");
+    back.type = "button";
+    back.title = "返回项目";
+    back.setAttribute("aria-label", back.title);
+    back.append(LoomIcons.create("folder"));
+    back.addEventListener("click", () => {
+      openProject(n.owner);
+      detailSlots.get(n.owner)?.toggle.focus({preventScroll: true});
+    });
+    const close = document.createElement("button");
+    close.type = "button";
+    close.setAttribute("aria-label", "关闭" + n.title);
+    close.append(LoomIcons.create("x"));
+    close.addEventListener("click", () => closePreview(n.id));
+    header.append(title, back, close);
+    const body = document.createElement("div");
+    body.className = "bc-preview-media";
+    const handle = document.createElement("button");
+    handle.type = "button";
+    handle.className = "bc-preview-resize";
+    handle.setAttribute("aria-label", "调整" + n.title + "的大小");
+    handle.title = "拖动调整大小，也可使用方向键";
+    handle.addEventListener("keydown", e => {
+      const delta = {ArrowRight: [32,0], ArrowLeft: [-32,0], ArrowUp: [0,-32], ArrowDown: [0,32]}[e.key];
+      if (!delta) return;
+      e.preventDefault();
+      const node = nodes.get(n.id);
+      resizePreview(node, node.width + delta[0], node.height + delta[1]);
+    });
+    card.append(header, body, handle);
+    slot.append(card);
+    group.append(shape, slot);
+    n.data.dispose = mountArtifact(body, n.preview);
+    return group;
+  }
+  function sizePreviewGroup(group, node) {
+    for (const el of group.children) {
+      el.setAttribute("width", node.width);
+      el.setAttribute("height", node.height);
+    }
+  }
+  function resizePreview(node, w, h) {
+    node.width = node.data.width = clamp(w, 240, 3000);
+    node.height = node.data.height = clamp(h, 150, 2400);
+    sizePreviewGroup(nodeGroups.get(node.id), node);
+    if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
+  }
   function update(graph) {
+    baseGraph = graph;
     exampleLayer = graph?.exampleLayer;
-    const incoming = Array.isArray(graph?.nodes) ? graph.nodes : [];
+    const incoming = [...(graph?.nodes ?? [])];
     edges = (Array.isArray(graph?.edges) ? graph.edges : []).filter(e => e && e.id != null);
+    const owners = new Set(incoming.filter(n => n?.project).map(n => n.id));
+    for (const [id, item] of previews) {
+      if (!owners.has(item.owner)) { previews.delete(id); continue; }
+      incoming.push(item);
+      edges.push({id: "project-" + id, source: item.owner, target: id, label: item.title,
+        fromSide: "right", toSide: "left"});
+    }
     const next = new Map();
     for (const data of incoming) {
       if (!data || typeof data.id !== "string" || next.has(data.id) ||
@@ -858,6 +977,16 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         n.height = previous.height;
       }
       let group = nodeGroups.get(n.id);
+      if (n.preview) {
+        if (!group) {
+          group = previewGroup(n);
+          nodeGroups.set(n.id, group);
+          nodesLayer.append(group);
+        }
+        sizePreviewGroup(group, n);
+        applyPosition(n);
+        continue;
+      }
       if (group && details && (detailSlots.get(n.id)?.kind === "joke") !== (n.jokeReady !== undefined)) {
         detailSlots.get(n.id)?.dispose?.();
         detailSlots.delete(n.id);
@@ -868,16 +997,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       }
       if (!group) {
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group" });
-        if (n.artifactProjectId && openArtifacts) {
-          const open = () => openArtifacts({project:n.artifactProjectId,title:n.title},group);
-          group.setAttribute("role","button");
-          group.setAttribute("aria-haspopup","dialog");
-          group.setAttribute("tabindex","0");
-          if (readOnly) group.addEventListener("click",open);
-          group.addEventListener("keydown",event=>{
-            if (event.key==="Enter" || event.key===" ") { event.preventDefault(); open(); }
-          });
-        }
         if (onBrowser && n.id === "browser") {
           group.setAttribute("role","button");
           group.setAttribute("tabindex","0");
@@ -891,10 +1010,11 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         }
         if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
-        const kind = n.jokeReady !== undefined ? "joke" : n.snapshotProjectId ? "snapshot" : n.sessionId ? "activity" :
+        const kind = n.jokeReady !== undefined ? "joke" : n.project ? "project" : n.sessionId ? "activity" :
           n.id === "zhihu" ? "zhihu" : n.id === "browser" ? "browser" : n.id === "call-queue" ? "queue" : null;
-        if (details && kind) {
-          const view = details.get(kind, n);
+        const getDetail = n.project ? projectDetails : details?.get;
+        if (getDetail && kind) {
+          const view = getDetail(kind, n, {openArtifact, toggleDetails});
           const {toggle, body} = view;
           const summary = element("foreignObject", {class: "bc-summary-slot"});
           const panel = element("foreignObject", {class: "bc-panel-slot", width: 0, height: 0});
@@ -907,7 +1027,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
             shelf.append(view.library);
             group.append(shelf);
           }
-          detailSlots.set(n.id, {...view, kind, summary, panel, shelf, headerToggle: ["snapshot", "joke", "zhihu", "browser"].includes(kind), unit: 1});
+          detailSlots.set(n.id, {...view, kind, summary, panel, shelf, headerToggle: ["project", "joke", "zhihu", "browser"].includes(kind), unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
         nodeGroups.set(n.id, group);
@@ -931,6 +1051,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     for (const [id, group] of nodeGroups) {
       if (!next.has(id)) {
+        if (nodes.get(id)?.preview) nodes.get(id).data.dispose?.();
         const slot = detailSlots.get(id);
         slot?.dispose?.();
         if (slot?.kind === "queue") for (const child of slot.body.children) queueObserver.unobserve(child);
@@ -946,7 +1067,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (signature !== previousSignature) {
       previousSignature = signature;
       drawEdges();
-      if (readOnly || (viewMode !== "manual" && geometry !== previousGeometry)) fitView();
+      if (viewMode !== "manual" && geometry !== previousGeometry) fitView();
       previousGeometry = geometry;
     }
     resize();
@@ -987,7 +1108,12 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     transform();
   }
   function press(e) {
-    if ((e.button !== 0 && e.button !== 1) || e.target.closest?.(".bc-detail-body, .bc-browser-library")) return;
+    const targetNode = e.target.closest?.(".bc-node");
+    const touched = nodes.get(targetNode?.dataset.nodeId);
+    const resizeHandle = e.target.closest?.(".bc-preview-resize");
+    if (readOnly && !touched?.project && !touched?.preview && !detailSpaceReserved && !previews.size) return;
+    if ((e.button !== 0 && e.button !== 1) ||
+        e.target.closest?.(".bc-detail-body, .bc-browser-library, .bc-preview-media, .bc-preview-card header button")) return;
     if (buttonPress?.active && e.pointerId !== buttonPress.id) {
       buttonPress.cancelled = true;
       return;
@@ -1014,9 +1140,9 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       return;
     }
     const id = e.button === 0 ? e.target.closest?.(".bc-node")?.dataset.nodeId : null;
-    const n = nodes.get(id);
+    const n = readOnly && !touched?.preview && !touched?.project ? null : nodes.get(id);
     const origin = n && (positions.get(n.id) ?? [n.data.x, n.data.y]);
-    gesture = { pointer: e.pointerId, id: n?.id, x, y, startX: origin?.[0] ?? view.x,
+    gesture = { pointer: e.pointerId, id: n?.id, x, y, resize: !!resizeHandle, w: n?.width, h: n?.height, startX: origin?.[0] ?? view.x,
       startY: origin?.[1] ?? view.y, dragged: false };
     if (n) nodeGroups.get(id).focus({ preventScroll: true });
     e.preventDefault();
@@ -1040,13 +1166,15 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (!g.dragged && Math.hypot(dx,dy) < 4) return;
     if (!g.dragged) {
       g.dragged = true;
+      svg.classList.add("bc-gesture");
       viewMode = "manual";
       if (g.id != null) nodeGroups.get(g.id)?.classList.add("is-dragging");
       else svg.classList.add("is-panning");
     }
     if (g.id != null) {
       const n = nodes.get(g.id);
-      if (n) move(n, g.startX + dx/view.scale, g.startY + dy/view.scale);
+      if (n && g.resize) resizePreview(n, g.w + dx/view.scale, g.h + dy/view.scale);
+      else if (n) move(n, g.startX + dx/view.scale, g.startY + dy/view.scale);
     } else {
       view = { ...view, x: g.startX - dx/view.scale, y: g.startY - dy/view.scale };
       transform();
@@ -1082,19 +1210,17 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     gesture = null;
     if (svg.hasPointerCapture(e.pointerId)) svg.releasePointerCapture(e.pointerId);
     nodeGroups.get(g.id)?.classList.remove("is-dragging");
-    svg.classList.remove("is-panning");
+    svg.classList.remove("is-panning", "bc-gesture");
     if (g.dragged) {
       if (routeFrame) drawEdges();
       save();
-    } else if (e.type === "pointerup" && nodes.get(g.id)?.artifactProjectId) {
-      const node = nodes.get(g.id);
-      openArtifacts?.({project:node.artifactProjectId,title:node.title},nodeGroups.get(g.id));
     } else if (e.type === "pointerup" && detailSlots.get(g.id)?.headerToggle) {
       detailSlots.get(g.id).toggle.click();
     }
   }
   function wheel(e) {
-    if (!e.deltaY || gesture || pinch || e.target.closest?.(".bc-detail-body, .bc-browser-library")) return;
+    if ((readOnly && !detailSpaceReserved && !previews.size) || !e.deltaY || gesture || pinch ||
+        e.target.closest?.(".bc-detail-body, .bc-browser-library, .bc-preview-media")) return;
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
     zoomBy(Math.exp(clamp(-e.deltaY * unit * 0.0015, -1.3, 1.3)), localPoint(e));
@@ -1104,11 +1230,12 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         e.target.closest?.("button, .bc-detail-body")) return;
     const n = nodes.get(e.target.closest?.(".bc-node")?.dataset.nodeId);
     if (!n) return;
-    if (["browser","zhihu"].includes(detailSlots.get(n.id)?.kind) && (e.key === "Enter" || e.key === " ")) {
+    if (["browser","zhihu","project"].includes(detailSlots.get(n.id)?.kind) && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
       detailSlots.get(n.id).toggle.click();
       return;
     }
+    if (readOnly && !n.preview) return;
     const dir = { ArrowLeft: [-1,0], ArrowRight: [1,0], ArrowUp: [0,-1], ArrowDown: [0,1] }[e.key];
     if (!dir) return;
     e.preventDefault();
@@ -1135,7 +1262,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       centerView(view.x + dir[0] * width / view.scale / 4, view.y + dir[1] * height / view.scale / 4);
     }, listener);
   }
-  if (!readOnly) {
+  if (!readOnly || projectDetails) {
     svg.addEventListener("click", e => {
       const button = e.target.closest?.(CANVAS_BUTTON);
       if (button && e.detail && (buttonPress?.cancelled || (button.matches(".bc-voice-button") && e.detail > 1))) {
@@ -1161,6 +1288,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   });
   function reset() {
     finishFlight(false);
+    for (const slot of detailSlots.values()) if (slot.kind === "project" && !slot.body.hidden) slot.toggle.click();
+    if (previews.size) { previews.clear(); update(baseGraph); }
     positions.clear();
     for (const n of nodes.values()) {
       n.x = n.data.x;
@@ -1176,6 +1305,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     depth?.destroy();
     finishFlight(false);
     for (const slot of detailSlots.values()) slot.dispose?.();
+    for (const item of previews.values()) item.dispose?.();
     events.abort();
     observer.disconnect();
     queueObserver.disconnect();
@@ -1183,5 +1313,5 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, destroy, leaveDepth: () => depth?.leave(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
+  return { update, fit, zoomBy, reset, resize, destroy, openProject, leaveDepth: () => depth?.leave(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
 }

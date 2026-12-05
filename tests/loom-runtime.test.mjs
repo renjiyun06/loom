@@ -48,15 +48,15 @@ test('the live canvas follows registrations and updates in the business program 
 test('project cards use the supplied project objects and publish only file names and snapshot coverage', async () => {
   const result = await evaluate(`| projectClass project |
     projectClass := LMProject newAnonymousSubclass.
-    projectClass compile: 'materials ^ { LMProjectMaterial fromRecord: (Dictionary new
-      at: ''id'' put: ''fixture''; at: ''name'' put: ''课件.pdf''; at: ''file'' put: ''private-file''; yourself) }'.
+    projectClass compile: 'materials ^ (1 to: 4) collect: [ :i | LMProjectMaterial fromRecord: (Dictionary new
+      at: ''id'' put: i asString; at: ''name'' put: ''课件'', i asString, ''.pdf''; at: ''file'' put: ''private-file''; yourself) ]'.
     projectClass compile: 'snapshot ^ Dictionary new at: ''turnCount'' put: 2; at: ''text'' put: ''private-text''; yourself'.
     project := projectClass id: '${randomUUID()}' name: '课程' rootDirectory: ExperimentRoot guide: nil sessionIds: #().
     LMWebConversation canvasProject: project`, 'canvas-project');
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.value.name, '课程');
-  assert.equal(result.value.materialCount, 1);
-  assert.deepEqual(result.value.materialNames, ['课件.pdf']);
+  assert.equal(result.value.materialCount, 4);
+  assert.deepEqual(result.value.materialNames, ['课件1.pdf','课件2.pdf','课件3.pdf','课件4.pdf']);
   assert.deepEqual(result.value.snapshot, {turnCount: 2});
   assert.doesNotMatch(JSON.stringify(result.value), /private-file|private-text/);
 });

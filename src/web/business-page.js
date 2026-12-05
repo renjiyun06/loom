@@ -48,7 +48,7 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, fetchApi, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, onReaderHost, openArtifacts}) {
+export function createBusinessPage({api, fetchApi, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, onReaderHost}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
@@ -76,7 +76,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     svg: byId("businessCanvas"),
     minimap: byId("businessMinimap"),
     details,
-    openArtifacts,
+    mountArtifact,
     onVoiceInput: voicePanel && onVoiceInput,
     isInteractiveChat,
     voicePanel,
@@ -106,7 +106,23 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     phoneBrowser.setVisible(true);
     phoneBrowser.setOpen(true);
   }
-  const phoneCanvas = createBusinessCanvas({svg: byId("phoneBusinessCanvas"), readOnly: true, onBrowser: openPhoneBrowser, openArtifacts});
+  const phoneCanvas = createBusinessCanvas({svg: byId("phoneBusinessCanvas"), readOnly: true, onBrowser: openPhoneBrowser,
+    projectDetails: details.get, mountArtifact});
+  function mountArtifact(body, revision) {
+    const request = new AbortController();
+    body.textContent = "正在打开制品…";
+    const failed = () => {
+      if (!request.signal.aborted) body.textContent = "制品加载失败，请重新打开。";
+    };
+    Promise.all([api("artifacts/open?id=" + encodeURIComponent(revision.id), {signal: request.signal}),
+      import("./artifact-viewer.js")]).then(([item, {createArtifactMedia}]) => {
+      if (!request.signal.aborted) body.replaceChildren(createArtifactMedia(item, failed));
+    }).catch(error => {
+      if (!request.signal.aborted && error.status === 401) onUnauthorized();
+      else failed();
+    });
+    return () => { request.abort(); body.replaceChildren(); };
+  }
   let canvas = desktopCanvas;
   let playback = createBusinessPlayback({canvas});
 
@@ -185,15 +201,15 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
       if (key !== sourcesKey) {
         sources = value; sourcesKey = key;
         const nav = byId("phoneArtifactProjects");
-        const projects = value.inventory?.projects?.filter(p=>p.artifactCount != null) ?? [];
+        const projects = value.inventory?.projects ?? [];
         const projectKey = JSON.stringify(projects.map(p=>[p.id,p.name]));
         if (nav && nav.dataset.projects !== projectKey) {
           nav.dataset.projects = projectKey;
           nav.replaceChildren(...projects.map(p=>{
             const button = document.createElement("button");
             button.type = "button"; button.className = "quiet";
-            button.textContent = p.name+"的制品";
-            button.addEventListener("click",()=>openArtifacts({project:p.id,title:p.name+"的制品"},button));
+            button.textContent = p.name;
+            button.addEventListener("click",()=>phoneCanvas.openProject("project:" + p.id));
             return button;
           }));
           nav.hidden = !projects.length;
@@ -731,47 +747,102 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       dispose() { submitting?.abort(); feed.stop(); jokeView = undefined; }};
   }
 
-  function createSnapshot(node) {
-    const body = element("section", "bc-detail-body bc-snapshot-body");
-    body.id = "business-snapshot-" + (++nextId);
-    body.tabIndex = 0;
+  function createProject(node, {toggleDetails, openArtifact}) {
+    const body = element("section", "bc-detail-body bc-project-body");
+    body.id = "business-project-" + (++nextId);
     body.hidden = true;
     const toggle = readerToggle(body, "展开" + node.title);
-    const meta = element("p", "bc-snapshot-meta");
-    const content = element("div", "message-text");
-    const status = element("p", "bc-snapshot-status");
-    status.setAttribute("role", "status");
-    body.append(meta, status, content);
-    let pending;
-    function cancel() { pending?.abort(); pending = undefined; }
+    const tabs = element("div", "bc-session-tabs");
+    tabs.setAttribute("role", "tablist");
+    tabs.setAttribute("aria-label", "项目内容");
+    const panel = element("div", "bc-project-content");
+    panel.id = body.id + "-content";
+    panel.tabIndex = 0;
+    panel.setAttribute("role", "tabpanel");
+    body.append(tabs, panel);
+    const names = ["制品", "资料", "快照"];
+    let selected = 0, pending;
+    function cancel() { pending?.abort(); pending = null; }
     async function read() {
       cancel();
-      const request = new AbortController();
-      pending = request;
-      status.textContent = "正在读取快照…";
-      meta.textContent = "";
-      content.replaceChildren();
+      const project = node.project;
+      panel.scrollTop = 0;
+      panel.replaceChildren();
+      if (selected === 1) {
+        const list = element("ul", "bc-material-list");
+        for (const name of project.materialNames ?? []) list.append(element("li", "", name));
+        if (list.childElementCount) panel.append(list);
+        else panel.textContent = project.materialCount == null ? "暂时无法读取资料。" : "这个项目还没有资料。";
+        return;
+      }
+      const request = pending = new AbortController();
+      panel.textContent = "正在读取" + names[selected] + "…";
       try {
-        const {snapshot} = await api("business/project-snapshot?project=" + encodeURIComponent(node.snapshotProjectId), {signal: request.signal});
-        if (request !== pending) return;
-        if (!snapshot) { status.textContent = "尚未生成项目快照。"; return; }
-        renderReply(content, snapshot.text);
-        const when = snapshot.generatedAt && new Date(snapshot.generatedAt).toLocaleString("zh-CN", {hour12: false});
-        const count = snapshot.turnCount == null ? "" : "覆盖 " + snapshot.turnCount + " 条归属对话";
-        const range = snapshot.firstSequence != null && snapshot.lastSequence != null ?
-          "序号 " + snapshot.firstSequence + "–" + snapshot.lastSequence : "";
-        meta.textContent = [when, count, range].filter(Boolean).join(" · ");
-        status.textContent = "";
+        const query = "?project=" + encodeURIComponent(project.id);
+        if (selected === 0) {
+          const {artifacts} = await api("artifacts" + query, {signal: request.signal});
+          if (request !== pending) return;
+          const list = element("ul", "artifact-list");
+          for (const revision of artifacts) {
+            const row = element("li"), button = element("button");
+            button.type = "button";
+            button.append(element("strong", "", revision.title), element("span", "", "第 " + revision.version + " 版"));
+            button.addEventListener("click", () => openArtifact(node.id, revision));
+            row.append(button);
+            list.append(row);
+          }
+          if (list.childElementCount) panel.replaceChildren(list);
+          else panel.textContent = "这个项目还没有已交付的制品。";
+        } else {
+          const {snapshot} = await api("business/project-snapshot" + query, {signal: request.signal});
+          if (request !== pending) return;
+          if (!snapshot) { panel.textContent = "尚未生成项目快照。"; return; }
+          const when = snapshot.generatedAt && new Date(snapshot.generatedAt).toLocaleString("zh-CN", {hour12: false});
+          const count = snapshot.turnCount == null ? "" : "覆盖 " + snapshot.turnCount + " 条归属对话";
+          const range = snapshot.firstSequence != null && snapshot.lastSequence != null ?
+            "序号 " + snapshot.firstSequence + "–" + snapshot.lastSequence : "";
+          const content = element("div", "message-text");
+          panel.replaceChildren(element("p", "bc-snapshot-meta", [when, count, range].filter(Boolean).join(" · ")), content);
+          renderReply(content, snapshot.text);
+        }
       } catch (error) {
         if (request !== pending) return;
         if (error.status === 401) onUnauthorized();
-        else status.textContent = "快照读取失败，请收起后重新展开。";
-      } finally {
-        if (request === pending) pending = undefined;
+        else panel.textContent = names[selected] + "读取失败，点击页签可重试。";
       }
     }
+    function select(index) {
+      selected = index;
+      panel.classList.toggle("bc-snapshot-body", index === 2);
+      Array.from(tabs.children).forEach((button, i) => {
+        button.setAttribute("aria-selected", String(i === index));
+        button.tabIndex = i === index ? 0 : -1;
+      });
+      panel.setAttribute("aria-labelledby", tabs.children[index].id);
+      if (!body.hidden) read();
+    }
+    names.forEach((name, i) => {
+      const tab = element("button", "", name);
+      tab.type = "button";
+      tab.id = body.id + "-tab-" + i;
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-controls", panel.id);
+      tab.addEventListener("click", () => select(i));
+      tab.addEventListener("keydown", event => {
+        const index = {ArrowLeft: (i + 2) % 3, ArrowRight: (i + 1) % 3, Home: 0, End: 2}[event.key];
+        if (index == null) return;
+        event.preventDefault();
+        select(index);
+        tabs.children[index].focus();
+      });
+      tabs.append(tab);
+    });
+    select(0);
     function update(next) {
-      const changed = node.snapshotAt !== next.snapshotAt;
+      const data = next.project, before = node.project;
+      const changed = selected === 0 ? before.artifactCount !== data.artifactCount :
+        selected === 1 ? JSON.stringify(before.materialNames) !== JSON.stringify(data.materialNames) || before.materialCount !== data.materialCount :
+        before.snapshot?.generatedAt !== data.snapshot?.generatedAt;
       node = next;
       body.setAttribute("aria-label", node.title);
       toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + node.title);
@@ -781,14 +852,14 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       body.hidden = !body.hidden;
       toggle.setAttribute("aria-expanded", String(!body.hidden));
       update(node);
-      onToggle(node.id, !body.hidden);
+      toggleDetails(node.id, !body.hidden);
       if (body.hidden) cancel();
-      else { body.scrollTop = 0; read(); }
+      else read();
     });
     return {toggle, body, update, dispose: cancel};
   }
 
-  function get(kind, node) {
+  function get(kind, node, actions) {
     if (kind === "browser") {
       browserView ??= createBrowserCard({api,fetchApi,onUnauthorized,onToggle:open => onToggle("browser",open)});
       browserView.setVisible(visible);
@@ -796,7 +867,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     }
     if (kind === "zhihu") return readerView = createReaderView();
     if (kind === "joke") return jokeView = createJoke(node);
-    if (kind === "snapshot") return createSnapshot(node);
+    if (kind === "project") return createProject(node, actions);
     if (kind === "queue") return queueView || createQueue();
     const id = node.sessionId;
     if (!activities.has(id)) activities.set(id, createActivity(id));

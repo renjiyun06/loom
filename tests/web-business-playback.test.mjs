@@ -64,19 +64,15 @@ test('only registered projects and their own materials and snapshots appear on t
     {id: 'c', name: '计划', sessionIds: [], messageCount: 0, materialCount: 0, materialNames: [], snapshot: null},
   ]});
   const nodes = new Map(projectNodes(graph).map(node => [node.id, node]));
-  assert.deepEqual([...nodes.keys()].sort(), ['material:a', 'material:b', 'project', 'project:a',
-    'project:b', 'project:c', 'snapshot:a']);
+  assert.deepEqual([...nodes.keys()].sort(), ['project', 'project:a', 'project:b', 'project:c']);
   assert.equal(nodes.get('project:a').subtitle, '2 份资料');
   assert.equal(nodes.get('project:b').subtitle, '1 份资料');
   assert.equal(nodes.get('project:c').subtitle, '0 份资料');
-  for (const [id, name] of [['a', '课程'], ['b', '研讨']]) {
-    const material = nodes.get('material:' + id);
-    assert.ok([material.title, material.subtitle].some(label => label?.includes(name)));
-  }
-  for (const [target, owner] of [['material:a', 'project:a'], ['material:b', 'project:b'], ['snapshot:a', 'project:a']]) {
-    const parents = graph.edges.filter(edge => edge.target === target).map(edge => edge.source);
-    assert.deepEqual(parents, [owner], target + ' must belong to its registered project');
-  }
+  assert.deepEqual(nodes.get('project:a').project.materialNames, ['A.pdf', 'B.pdf']);
+  assert.deepEqual(nodes.get('project:a').project.snapshot, snapshot);
+  assert.deepEqual(nodes.get('project:b').project.materialNames, ['C.pdf']);
+  assert.equal(nodes.get('project:b').project.snapshot, null);
+  assert.ok(!graph.edges.some(e => /^project-(material|snapshot|artifacts):/.test(e.id)));
 });
 
 test('one shared call queue represents every session including an empty registry', () => {

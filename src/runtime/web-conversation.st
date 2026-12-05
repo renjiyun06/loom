@@ -24,7 +24,7 @@ web class compile: 'canvasProject: project
  ^ Dictionary new at: ''id'' put: project id; at: ''name'' put: project name; at: ''sessionIds'' put: project sessionIds;
   at: ''messageCount'' put: messageCount; at: ''materialCount'' put: (materials ifNotNil: #size);
   at: ''materialNames'' put: (materials ifNil: [ #() ] ifNotNil: [
-   (materials first: (materials size min: 3)) collect: [ :each | each name truncateTo: 180 ] ]);
+   materials collect: [ :each | each name ] ]);
   at: ''snapshot'' put: (snapshot ifNotNil: [ | summary |
    summary := Dictionary new.
    #(''generatedAt'' ''turnCount'' ''firstSequence'' ''lastSequence'') do: [ :key |

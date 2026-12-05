@@ -891,6 +891,7 @@ async function verifyActivityCards(errors) {
 }
 
 function businessFixture(pathname, params) {
+  if (pathname === '/api/artifacts') return {artifacts: []};
   const createdAt = '2026-12-01T10:30:00.000Z';
   if (pathname === '/api/business/sources') {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
@@ -998,7 +999,7 @@ async function assertDefaultEdgeLabels(page, selector = '#businessCanvas') {
     }
     return {ids: labels.map(label => label.id), issues};
   });
-  for (const branch of ['artifacts', 'material', 'snapshot']) assert.ok(result.ids.includes('project-' + branch + ':chord'));
+  assert.ok(result.ids.includes('session:main:out'));
   assert.deepEqual(result.issues, [], 'Restored edge labels should be clear of nodes, other labels and unrelated lines');
 }
 
@@ -1870,7 +1871,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
         metricGap: metric ? (metric.top - sub.bottom) / scale : null};
     }));
     assert.deepEqual([...new Set(rows.map(row => row.kind))].sort(),
-      ['channel', 'component', 'document', 'project', 'records', 'session']);
+      ['channel', 'component', 'project', 'records', 'session']);
     for (const row of rows) {
       const detail = JSON.stringify(row);
       // Allow half a diagram unit for font hinting as the camera zoom changes.
@@ -1885,7 +1886,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.waitForFunction((selector, ids) => {
       const rendered = new Set([...document.querySelectorAll(selector)].map(node => node.dataset.nodeId));
       return ids.every(id => rendered.has(id));
-    }, {}, nodes, ['delegation', 'project', 'snapshot:chord', 'material:chord', 'session:main', 'session:cedar', 'session:other',
+    }, {}, nodes, ['delegation', 'project', 'project:new-project', 'session:main', 'session:cedar', 'session:other',
       'call-queue',
       'channel:mail', 'channel:weixin', 'project:chord', 'program:voice', 'program:joke']);
     assert.equal(await page.$eval('[data-node-id="program:joke"] .bc-title', el => el.textContent), 'LoomJoke 讲个笑话');
@@ -1937,7 +1938,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(await page.$eval('[data-node-id="channel:weixin"] .bc-side-metric:not(.needs-attention)', el => el.textContent), '0 条待回复');
   assert.equal(await page.$('[data-node-id="project"] .bc-side-metric'), null);
   assert.equal(await page.$('[data-node-id="project:chord"] .bc-tag-text'), null);
-  assert.match(await page.$eval('[data-node-id="material:chord"]', el => el.textContent), /几何课程/);
+  assert.equal(await page.$('[data-node-id="material:chord"]'), null);
   assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-subtitle', el => el.textContent), '1 份资料');
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
   assert.deepEqual(await page.$$eval('#businessPage .business-tools button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
@@ -1990,12 +1991,12 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click(jokeCard + ' .bc-reader-toggle');
   await page.click('#businessFit');
   const folder = '#businessCanvas [data-node-id="project:chord"]';
-  const card = '#businessCanvas [data-node-id="snapshot:chord"]';
-  const reader = card + ' .bc-snapshot-body';
-  assert.equal(await page.$(folder + ' .bc-reader-toggle'), null);
+  const reader = folder + ' [role="tabpanel"]';
+  assert.equal(await page.$('#businessCanvas [data-node-id="snapshot:chord"]'), null);
   await page.click(folder + ' .bc-shape');
-  assert.equal(await page.$eval(reader, el => el.hidden), true);
-  await page.click(card + ' .bc-shape');
+  await page.click(folder + ' [role="tab"]:nth-child(2)');
+  assert.match(await page.$eval(reader, el => el.textContent), /练习样稿.pdf/);
+  await page.click(folder + ' [role="tab"]:nth-child(3)');
   await page.waitForSelector(reader + ' strong', {visible: true});
   assert.equal(await page.$eval(reader + ' strong', el => el.textContent), '平面几何');
   assert.match(await page.$eval(reader + ' .bc-snapshot-meta', el => el.textContent), /覆盖 3 条归属对话.*序号 1–3/);
@@ -2003,10 +2004,10 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.focus(reader);
   await page.keyboard.press('Escape');
   await page.waitForSelector(reader, {hidden: true});
-  await page.focus(card + ' .bc-reader-toggle');
+  await page.focus(folder + ' .bc-reader-toggle');
   await page.keyboard.press('Enter');
   await page.waitForSelector(reader + ' strong', {visible: true});
-  await page.click(card + ' .bc-reader-toggle');
+  await page.click(folder + ' .bc-reader-toggle');
   await page.waitForSelector(reader, {hidden: true});
   assert.equal(await page.$('#businessCanvas [data-node-id="snapshot:new-project"]'), null);
 
@@ -2134,10 +2135,10 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
         return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 ||
           rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1;
       });
-      return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.parentElement.querySelectorAll(
-        'button, a, [tabindex], [aria-expanded], foreignObject, .business-tools')].map(el => el.dataset.nodeId)};
+      return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.querySelectorAll(
+        '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: ['browser', 'artifacts:chord']});
+    assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project']});
     await assertDefaultEdgeLabels(page, selector);
     await page.tap(selector + ' [data-node-id="browser"]');
     await page.waitForSelector('.phone-browser-dialog[open] .bc-browser-bar', {visible:true});
@@ -2179,8 +2180,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.tap('#phoneActivityToggle');
   await page.evaluate(() => { location.hash = 'business'; });
   await checkPhoneOverview('#businessPage');
-  assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility())
-    .map(b => [b.parentElement.id, b.textContent])), [['phoneArtifactProjects', '几何课程的制品']]);
+  assert.deepEqual(await page.$$eval('#phoneArtifactProjects button', buttons => buttons.filter(b => b.checkVisibility())
+    .map(b => b.textContent)), ['几何课程', '新项目']);
   // A live desktop disclosure stays on the desktop when crossing the phone breakpoint.
   await page.setViewport({width: 1280, height: 760, hasTouch: false, isMobile: false});
   const toggle = '#businessCanvas [data-node-id="session:main"] .bc-activity-toggle';

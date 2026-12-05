@@ -6,6 +6,19 @@ const back = document.getElementById('artifactBack');
 let pending, catalogue, fetchApi, returnTo;
 const kindNames = {web:'网页',pdf:'PDF',image:'图片',audio:'音频',video:'视频',text:'文本'};
 
+export function createArtifactMedia(item, onError) {
+  const media = document.createElement(({image:'img',audio:'audio',video:'video'})[item.kind] || 'iframe');
+  if (media.localName === 'iframe') {
+    if (item.kind !== 'pdf') media.setAttribute('sandbox','allow-scripts');
+    media.title = item.title;
+    media.referrerPolicy = 'no-referrer';
+  } else if (item.kind === 'image') media.alt = item.title;
+  else { media.controls = true; media.preload = 'metadata'; }
+  media.addEventListener('error', onError);
+  media.src = item.url;
+  return media;
+}
+
 function status(message) {
   const p = document.createElement('p');
   p.className = 'artifact-status';
@@ -53,15 +66,7 @@ async function load(target) {
     if (pending !== request) return;
     title.textContent = item.title;
     subtitle.textContent = [kindNames[item.kind],item.project,item.session,'第 '+item.version+' 版'].join(' · ');
-    const media = document.createElement(({image:'img',audio:'audio',video:'video'})[item.kind] || 'iframe');
-    if (media.localName==='iframe') {
-      if (item.kind!=='pdf') media.setAttribute('sandbox','allow-scripts');
-      media.title = item.title;
-      media.referrerPolicy = 'no-referrer';
-    } else if (item.kind==='image') media.alt = item.title;
-    else { media.controls = true; media.preload = 'metadata'; }
-    media.addEventListener('error',()=>{ if (pending===request) status('制品加载失败，请重新打开。'); });
-    media.src = item.url;
+    const media = createArtifactMedia(item,()=>{ if (pending===request) status('制品加载失败，请重新打开。'); });
     body.replaceChildren(media);
   } catch (error) {
     if (pending===request) status(error.message || '暂时无法打开制品。');

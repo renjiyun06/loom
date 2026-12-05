@@ -218,7 +218,6 @@ if (publicSession) {
 }
 const activityClient = {
   api,
-  openArtifacts: openArtifactViewer,
   renderReply: (target, value) => renderAnswer(target, value, false),
   openOverview: signal => fetchApi("overview/events", {signal, headers: {Accept: "text/event-stream"}}),
   openSummaries: (signal, cursor, owner = chatId) => fetchApi("chat-activity/events" + (owner === "main" ? "" : "?session=" + encodeURIComponent(owner)), {signal,

@@ -87,14 +87,6 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   const peers = Math.max(0, registered.length - 1);
   const projectY = Math.max(firstSessionY + Math.max(0, peers - 1) * rowGap + sessionHeight + 78, queueY + queueHeight + 24);
   const date = value => value ? new Date(value).toLocaleString("zh-CN", {hour12:false}) : "";
-  function coverage(snapshot) {
-    const parts = [];
-    if (snapshot.turnCount != null) parts.push(snapshot.turnCount + " 条归属对话");
-    if (snapshot.firstSequence != null && snapshot.lastSequence != null) {
-      parts.push("序号 " + snapshot.firstSequence + "–" + snapshot.lastSequence);
-    }
-    return parts.join("，");
-  }
   const inputs = [
     ["mail", "channel:mail", "邮件", "待办", left, "统计已接入的来件和等待后续处理的邮件。"],
     ["weixin", "channel:weixin", "微信", "待回复", 270, "统计收到的微信消息和仍在办理或发送回复的消息。"],
@@ -207,15 +199,15 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     [[relay.x + relay.width * .85, 150], [record.x + record.width / 2, 150]]);
   edge("conversation-project", conversation, project, "消息可归入", "right", "left");
   const instancesX = right + 270;
-  const documentsX = right + 320;
   const sessionNodes = new Map(nodes.filter(n => n.kind === "session").map(n => [n.sessionId, n]));
   let projectRowY = projectY;
   for (const entry of projects ?? []) {
-    const {id, name, materialCount, materialNames = [], snapshot} = entry;
+    const {id, name, materialCount} = entry;
     const summary = materialCount == null ? "资料待读取" : materialCount + " 份资料";
     const info = [name, summary];
     if (entry.messageCount != null) info.push(entry.messageCount + " 条归属消息");
     const instance = node("project:" + id, "project", name, summary, right, projectRowY, 215, 76, info.join("\n"));
+    instance.project = entry;
     const branchX = project.x + project.width + 54;
     edge("project-item:" + id, project, instance, "", "right", "left", .5, .5,
       [[branchX, project.y + project.height / 2], [branchX, projectRowY + instance.height / 2]]);
@@ -224,31 +216,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
         instance, sessionNodes.get(sessionId), "关联会话", "top", "right");
     }
 
-    let childY = projectRowY;
-    if (entry.artifactCount != null) {
-      const artifacts = node("artifacts:"+id,"document",name+"的制品",entry.artifactCount+" 件制品",
-        documentsX,childY,215,76,"打开这个项目已交付的制品。");
-      artifacts.artifactProjectId = id;
-      connectItem("project-artifacts:"+id,instance,artifacts,"交付");
-      childY += 100;
-    }
-    if (materialCount > 0) {
-      const material = node("material:" + id, "document", name + "的资料", summary,
-        documentsX, childY, 215, 76, [name + "收录 " + summary, ...materialNames].join("\n"));
-      connectItem("project-material:" + id, instance, material, "收录");
-      childY += 100;
-    }
-    if (snapshot) {
-      const generatedAt = date(snapshot.generatedAt);
-      const detail = [name, generatedAt, coverage(snapshot)].filter(Boolean).join("，");
-      const saved = node("snapshot:" + id, "document", name + "的快照", generatedAt,
-        documentsX, childY, 215, 76, detail);
-      saved.snapshotProjectId = id;
-      saved.snapshotAt = snapshot.generatedAt;
-      connectItem("project-snapshot:" + id, instance, saved, "最新快照");
-      childY += 100;
-    }
-    projectRowY = Math.max(projectRowY + 100, childY);
+    projectRowY += 100;
   }
 
   if (inventory) {

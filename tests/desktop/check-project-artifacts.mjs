@@ -18,9 +18,12 @@ const server = http.createServer();
 let browser;
 try {
   fs.mkdirSync(path.join(source,'assets'),{recursive:true});
-  fs.writeFileSync(path.join(source,'index.html'),'<button id="counter">0</button><output></output><script type="module" src="./assets/app.js"></script>');
+  fs.writeFileSync(path.join(source,'index.html'),
+    '<link rel="stylesheet" href="./assets/style.css"><button id="counter">0</button><output></output><canvas width="8" height="8"></canvas><script type="module" src="./assets/app.js"></script>');
+  fs.writeFileSync(path.join(source,'assets','style.css'),'@keyframes pulse{to{opacity:.6}}canvas{animation:pulse 2s infinite alternate}');
   fs.writeFileSync(path.join(source,'assets','app.js'),
     'const button=document.querySelector("button");button.onclick=()=>button.textContent=Number(button.textContent)+1;'+
+    'document.querySelector("canvas").getContext("2d").fillRect(0,0,8,8);'+
     'document.querySelector("output").textContent=await (await fetch("./assets/label.txt")).text()');
   const spec = {key:'lesson',project:'demo',title:'几何课件',source,session:'main',message:'first'};
   fs.writeFileSync(path.join(source,'assets','label.txt'),'第一版');
@@ -33,6 +36,7 @@ try {
   assert.equal(second.version,2);
   assert.deepEqual(projectArtifacts(db,'demo').map(r=>r.id),[second.id]);
   assert.deepEqual(projectArtifacts(db,'other'),[]);
+  const exercise = publishArtifact(db,{...spec,key:'exercise',title:'随堂练习',message:'exercise'});
   const messages = ['first','second'].map((id,i)=>({id:id+'-assistant',role:'assistant',sequence:i+1,text:'已交付'}));
   assert.equal(withReplyArtifacts(db,'cedar',{messages}).messages[0].artifacts,undefined);
   fs.rmSync(path.join(source,'assets','label.txt'));
@@ -66,8 +70,8 @@ try {
   const page = await browser.newPage();
   await page.setViewport({width:1280,height:800});
   await page.setCookie({name:'__Host-loom-web',value:token,url:origin,secure:true,path:'/'});
-  async function checkFrame(label) {
-    const frame = await (await page.waitForSelector('#artifactBody iframe')).contentFrame();
+  async function checkFrame(label, selector = '#artifactBody iframe') {
+    const frame = await (await page.waitForSelector(selector)).contentFrame();
     await frame.waitForFunction(text=>document.querySelector('output')?.textContent === text,{},label);
     assert.equal(await frame.evaluate(()=>window.origin),'null');
     await frame.click('#counter');
@@ -80,31 +84,72 @@ try {
   const preview = await checkFrame('第一版');
   await page.click('#artifactClose');
   await page.click('#navBusiness');
-  const project = '[data-node-id="artifacts:demo"]';
+  const project = '#businessCanvas [data-node-id="project:demo"]';
+  const previewNode = id => '[data-node-id="preview:' + id + '"]';
+  const graph = '#businessCanvas ';
+  const previewCard = graph + previewNode(second.id);
   await page.waitForSelector(project,{visible:true});
-  await page.click(project);
-  await page.waitForSelector('#artifactBody li button');
-  await page.click('#artifactBody li button');
-  await checkFrame('第二版');
-  await page.click('#artifactBack');
-  await page.waitForSelector('#artifactBody li button');
-  await page.click('#artifactClose');
+  await page.click(project + ' .bc-reader-toggle');
+  async function pick(root, title) {
+    await page.waitForFunction((sel,title) => [...document.querySelectorAll(sel+' .artifact-list button')]
+      .some(b => b.querySelector('strong').textContent === title), {}, root, title);
+    const buttons = await page.$$(root+' .artifact-list button');
+    for (const b of buttons) if (await b.$eval('strong',el=>el.textContent) === title) { await b.click(); return; }
+  }
+  await pick(project,'几何课件');
+  await checkFrame('第二版',previewCard+' iframe');
+  assert.equal(await page.$eval('#artifactViewer',el=>el.open),false);
+  await page.click(previewCard+' button[aria-label="返回项目"]');
+  await pick(project,'随堂练习');
+  const exerciseCard = graph + previewNode(exercise.id);
+  await checkFrame('第二版',exerciseCard+' iframe');
+  assert.equal(await page.$$eval(graph+'.bc-preview',els=>els.length),2);
+  assert.deepEqual(await page.$$eval(graph+'[data-edge-id^="project-preview:"] .bc-edge-label',els=>els.map(e=>e.textContent).sort()),
+    ['几何课件','随堂练习'].sort());
+  const drag = async (selector,dx,dy) => {
+    const box = await (await page.$(selector)).boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await page.mouse.down();
+    await page.mouse.move(box.x+box.width/2+dx,box.y+box.height/2+dy,{steps:5});
+    await page.mouse.up();
+  };
+  await page.click('#businessFit');
+  const geometry = () => page.$eval(exerciseCard,el=>[el.getAttribute('transform'),el.querySelector('.bc-shape').getBBox().width]);
+  const before = await geometry();
+  await drag(exerciseCard+' header strong',-35,-28);
+  assert.notEqual((await geometry())[0],before[0]);
+  await drag(exerciseCard+' .bc-preview-resize',30,22);
+  assert.ok((await geometry())[1] > before[1]+5);
+  const liveFrame = await (await page.$(exerciseCard+' iframe')).contentFrame();
+  assert.equal(await liveFrame.$eval('#counter',el=>el.textContent),'1');
+  assert.deepEqual(await liveFrame.$eval('canvas',el=>[el.getContext('2d').getImageData(1,1,1,1).data[3],
+    getComputedStyle(el).animationName]),[255,'pulse']);
+  await page.click(exerciseCard+' button[aria-label="关闭随堂练习"]');
+  assert.equal(await page.$(exerciseCard),null);
+  await pick(project,'几何课件');
+  assert.equal(await page.$$eval(graph+'.bc-preview',els=>els.length),1);
+  const originalFrame = await (await page.$(previewCard+' iframe')).contentFrame();
+  assert.equal(await originalFrame.$eval('#counter',el=>el.textContent),'1');
+  await page.click('#businessReset');
+  assert.equal(await page.$(graph+'.bc-preview'),null);
+  assert.equal(await page.$(graph+'[data-edge-id^="project-preview:"]'),null);
+  assert.equal(await page.$eval(project+' .bc-reader-toggle',el=>el.getAttribute('aria-expanded')),'false');
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
   await page.goto(origin+'/#business');
   await page.waitForSelector('#phoneArtifactProjects button',{visible:true});
   await page.tap('#phoneArtifactProjects button');
-  await page.waitForSelector('#artifactBody li button');
-  await page.tap('#artifactBody li button');
-  await checkFrame('第二版');
-  assert.ok(await page.$eval('#artifactViewer',el=>el.getBoundingClientRect().width >= innerWidth-1));
-  await page.tap('#artifactClose');
+  const phoneProject = '#phoneBusinessCanvas [data-node-id="project:demo"]';
+  const phonePreview = '#phoneBusinessCanvas ' + previewNode(second.id);
+  await pick(phoneProject,'几何课件');
+  await checkFrame('第二版',phonePreview+' iframe');
+  await page.tap(phonePreview+' button[aria-label="关闭几何课件"]');
   const pdf = path.join(fixture,'讲义.pdf');
   await page.pdf({path:pdf});
   const handout = publishArtifact(db,{...spec,key:'notes',source:pdf,title:'课堂讲义',message:'notes'});
   await page.tap('#phoneArtifactProjects button');
-  await page.waitForFunction(()=>[...document.querySelectorAll('#artifactBody li button')].some(el=>el.textContent.includes('课堂讲义')));
-  await page.tap('#artifactBody li:first-child button');
-  const pdfFrame = await page.waitForSelector('#artifactBody iframe[title="课堂讲义"]');
+  await page.tap(phoneProject+' [role="tab"]');
+  await pick(phoneProject,'课堂讲义');
+  const pdfFrame = await page.waitForSelector('#phoneBusinessCanvas iframe[title="课堂讲义"]');
   const pdfUrl = await pdfFrame.evaluate(el=>el.src);
   const pdfResponse = await fetch(pdfUrl);
   assert.equal(pdfResponse.headers.get('content-type'),'application/pdf');

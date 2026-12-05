@@ -17,6 +17,8 @@ import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
 import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from './session-requests-reader.mjs';
 import {readBusinessSources} from './business-sources.mjs';
+import {readReplyCompletions} from './reply-completions.mjs';
+import {createReplyPush, validPushSubscription} from './reply-push.mjs';
 import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
@@ -28,6 +30,7 @@ const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.j
   .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
 
 const assets = new Map([
+  ['/reply-worker.js', ['reply-worker.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
@@ -395,7 +398,7 @@ async function readSnapshot(cache, read, maxAge = 700) {
   return cache.value;
 }
 
-export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic,
+export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic, replyPush,
   overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, businessRoot = root, mermaid, browserWorkspace}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
@@ -590,7 +593,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
       '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index',
-      '/api/artifacts', '/api/artifacts/open'].includes(url.pathname) &&
+      '/api/artifacts', '/api/artifacts/open', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -635,6 +638,23 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && url.pathname === '/api/chat-entries') {
       respond(response, 200, {sessions: chatEntryIds});
+    } else if (replyPush && method === 'GET' && url.pathname === '/api/reply-push/key') {
+      respond(response, 200, {key:(await replyPush.keys()).publicKey});
+    } else if (replyPush && method === 'POST' && url.pathname === '/api/reply-push') {
+      const data = await jsonBody(request, 8192, '通知订阅');
+      if (data?.remove && typeof data.endpoint === 'string') replyPush.remove(data.endpoint, session.token);
+      else if (validPushSubscription(data)) replyPush.subscribe({endpoint:data.endpoint, keys:data.keys}, session.token, requestOrigin);
+      else throw new WebError(400, '浏览器通知订阅无效。');
+      respond(response, 200, {ok:true});
+    } else if (method === 'GET' && url.pathname === '/api/reply-completions') {
+      const cursors = {};
+      for (const [id, value] of url.searchParams) {
+        if (!chatEntryIds.includes(id) || !/^\d{1,16}$/.test(value) || !Number.isSafeInteger(Number(value))) {
+          throw new WebError(400, '会话通知游标无效。');
+        }
+        cursors[id] = Number(value);
+      }
+      respond(response, 200, readReplyCompletions(businessRoot, chatEntryIds, cursors));
     } else if (method === 'GET' && url.pathname === '/api/sessions') {
       let sessions;
       try { sessions = readSessionIds(overviewDatabase); }
@@ -938,11 +958,13 @@ export async function start(config) {
   const browserDirectory = path.join(root, 'state', 'web', 'browser');
   const browserWorkspace = createBrowserWorkspace(browserDirectory);
   const loginSessions = new LoginSessions(sessionDatabase);
+  const replyPush = createReplyPush(loginSessions.db, root, chatEntryIds, config.publicOrigin || origin);
   let server, agent;
   try {
     server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
-      createHandler({...config, origin, loginSessions, mermaid, browserWorkspace, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
+      createHandler({...config, origin, loginSessions, replyPush, mermaid, browserWorkspace, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
     server.once('close', () => {
+      replyPush.close();
       agent?.close();
       bridge.close();
       loginSessions.close();
@@ -951,6 +973,7 @@ export async function start(config) {
     });
     await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
     agent = await startBrowserAgent(browserDirectory, browserWorkspace);
+    replyPush.start();
     return server;
   } catch (error) {
     if (server?.listening) server.close();

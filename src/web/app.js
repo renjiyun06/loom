@@ -104,6 +104,14 @@ async function refreshChatEntries() {
     updateChatLabels();
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
+    const url = new URL(location.href);
+    const target = url.searchParams.get("replyChat"), replyId = url.searchParams.get("replyId");
+    if (registeredChats.includes(target) && replyId) {
+      url.searchParams.delete("replyChat");
+      url.searchParams.delete("replyId");
+      history.replaceState(history.state, "", url);
+      openReplyChat(target, replyId);
+    }
   } catch (error) {
     if (chatEntriesRequest === request && error.status === 401) leaveChat(signInExpired);
   } finally {
@@ -243,8 +251,8 @@ let publicToken;
 let notificationsEnabled = false;
 let notificationPermissionPending = false;
 let notificationProblem = "";
-let latestReplyId;
-let activeReplyNotification;
+let replyFeed, replyTarget, replyRegistration;
+const replyNotifications = new Set();
 let diagramQueue = Promise.resolve();
 let diagramPreviewUrl;
 let diagramZoom = 1;
@@ -754,13 +762,80 @@ function renderNotificationSetting() {
   const note = permission === "unsupported" ? "当前浏览器不支持桌面通知。"
     : permission === "denied" ? "请在浏览器的站点设置中允许通知。"
       : notificationPermissionPending ? "等待浏览器授权…"
-        : notificationProblem || "网页处于后台时提醒新回复。";
+        : notificationProblem || "所有聊天会话有新回复时提醒。启用后台推送后，关闭 Loom 标签页也能收到。";
   setText($("notificationNote"), note);
 }
 
-function closeReplyNotification() {
-  activeReplyNotification?.close();
-  activeReplyNotification = undefined;
+function stopReplyNotifications() {
+  replyFeed?.abort();
+  replyFeed = undefined;
+  for (const item of replyNotifications) item.close();
+  replyNotifications.clear();
+}
+
+async function configureReplyPush(signal) {
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    await navigator.serviceWorker.register("/reply-worker.js");
+    const registration = await navigator.serviceWorker.ready;
+    if (signal.aborted) return;
+    replyRegistration = registration;
+    const {key} = await api("reply-push/key", {signal});
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      const bytes = Uint8Array.from(atob(key.replace(/-/g,"+").replace(/_/g,"/")), c => c.charCodeAt(0));
+      if (signal.aborted) return;
+      subscription = await registration.pushManager.subscribe({userVisibleOnly:true, applicationServerKey:bytes});
+    }
+    if (signal.aborted) return;
+    await api("reply-push", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(subscription), signal});
+    notificationProblem = "";
+  } catch {
+    if (signal.aborted) return;
+    notificationProblem = "后台推送暂不可用。保留一个 Loom 标签页即可接收所有会话的通知。";
+  }
+  if (settingsDialog.open) renderNotificationSetting();
+}
+
+async function unsubscribeReplyPush() {
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const subscription = await registration?.pushManager?.getSubscription();
+    if (!subscription) return;
+    const data = {remove:true, endpoint:subscription.endpoint};
+    await Promise.allSettled([subscription.unsubscribe(),
+      api("reply-push", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)})]);
+  } catch { /* Revoked endpoints also expire at the push service. */ }
+}
+
+function syncReplyNotifications() {
+  if (!authenticated || !notificationsEnabled || notificationPermission() !== "granted") {
+    stopReplyNotifications();
+    return;
+  }
+  if (replyFeed) return;
+  const controller = new AbortController();
+  replyFeed = controller;
+  configureReplyPush(controller.signal);
+  let cursors = {}, timer;
+  controller.signal.addEventListener("abort", () => clearTimeout(timer), {once:true});
+  async function read() {
+    let delay = 2500;
+    try {
+      const query = new URLSearchParams(cursors);
+      const data = await api("reply-completions?" + query, {signal:controller.signal});
+      if (controller.signal.aborted) return;
+      for (const reply of data.replies) showReplyNotification(reply);
+      cursors = data.cursors;
+      if (data.more) delay = 0;
+    } catch (error) {
+      if (!controller.signal.aborted && error.status === 401) leaveChat(signInExpired);
+      delay = 5000;
+    }
+    if (!controller.signal.aborted) timer = setTimeout(read, delay);
+  }
+  read();
 }
 
 function saveNotificationPreference(enabled) {
@@ -769,7 +844,8 @@ function saveNotificationPreference(enabled) {
     if (enabled) window.localStorage.setItem(notificationPreferenceKey, "on");
     else window.localStorage.removeItem(notificationPreferenceKey);
   } catch {}
-  if (!enabled) closeReplyNotification();
+  syncReplyNotifications();
+  if (!enabled) unsubscribeReplyPush();
 }
 
 async function toggleReplyNotifications() {
@@ -795,39 +871,59 @@ async function toggleReplyNotifications() {
   }
 }
 
-function observeReplyCompletion(replyId) {
-  if (replyId !== null && typeof replyId !== "string") return;
-  const previous = latestReplyId;
-  latestReplyId = replyId;
-  if (previous === undefined || !replyId || replyId === previous ||
-      !notificationsEnabled || notificationPermission() !== "granted" ||
-      (!document.hidden && document.hasFocus())) return;
+function showReplyNotification({chat, id, ok}) {
+  if (replyRegistration?.active) {
+    replyRegistration.active.postMessage({type:"reply", reply:{chat, id, ok}});
+    return;
+  }
   try {
-    closeReplyNotification();
-    const notification = new Notification("Loom 有新回复", {
+    const notification = new Notification("Loom " + chatLabel(chat) + (ok ? "有新回复" : "任务未完成"), {
       body: "点击返回对话。",
       icon: "/icons/icon-192.png",
-      tag: `loom-reply-${replyId}`,
+      tag: `loom-reply-${chat}-${id}`,
     });
-    activeReplyNotification = notification;
+    replyNotifications.add(notification);
     notification.onclick = () => {
       notification.close();
       if (!authenticated) return;
-      window.focus();
-      if (workspacePage !== "chat") {
-        location.hash = "chat";
-        syncWorkspacePage();
-      }
-      messageNodes.get(`${replyId}-assistant`)?.row.scrollIntoView({ block: "nearest" });
+      visitReply(chat, id);
     };
-    notification.onclose = () => {
-      if (activeReplyNotification === notification) activeReplyNotification = undefined;
-    };
+    notification.onclose = () => replyNotifications.delete(notification);
     notificationProblem = "";
   } catch {
     notificationProblem = "当前浏览器未能显示桌面通知。";
   }
   if (settingsDialog.open) renderNotificationSetting();
+}
+
+function visitReply(chat, id) {
+  if (!authenticated || typeof chat !== "string" || typeof id !== "string") return;
+  window.focus();
+  if (chat !== chatId && (pendingSend() || recording || toolbarAction)) {
+    const url = new URL(location.href);
+    url.hash = "chat";
+    url.searchParams.set("replyChat", chat);
+    url.searchParams.set("replyId", id);
+    window.open(url, "_blank", "noopener");
+  } else openReplyChat(chat, id);
+}
+
+navigator.serviceWorker?.addEventListener("message", event => {
+  if (event.data?.type === "open-reply") visitReply(event.data.chat, event.data.id);
+});
+
+function openReplyChat(chat, id) {
+  if (chatBeforePanel) $("businessSessionChat").querySelector("header button").click();
+  location.hash = "chat";
+  bindChat(chat);
+  syncWorkspacePage();
+  replyTarget = id + "-assistant";
+  revealReply();
+}
+
+function revealReply() {
+  const row = messageNodes.get(replyTarget)?.row;
+  if (row) { row.scrollIntoView({block:"nearest"}); replyTarget = undefined; }
 }
 
 function updateToolbarControls() {
@@ -929,7 +1025,7 @@ notificationToggle.addEventListener("click", toggleReplyNotifications);
 window.addEventListener("storage", (event) => {
   if (event.key !== notificationPreferenceKey) return;
   notificationsEnabled = event.newValue === "on";
-  if (!notificationsEnabled) closeReplyNotification();
+  syncReplyNotifications();
   if (settingsDialog.open) renderNotificationSetting();
 });
 newConversationButton.addEventListener("click", () => changeConversation("new"));
@@ -975,8 +1071,7 @@ function resetMessageHistory() {
   historyFailed = false;
   latestSequence = undefined;
   olderQueueRefreshBefore = Infinity;
-  latestReplyId = undefined;
-  closeReplyNotification();
+  replyTarget = undefined;
   busy = false;
   activeMessageId = undefined;
   suspendedMessageId = undefined;
@@ -1021,6 +1116,7 @@ function resetChatView(switching = false) {
 }
 
 function leaveChat(message = "") {
+  stopReplyNotifications();
   if ($("artifactViewer")?.open) $("artifactViewer").close();
   setPublicToken();
   chatEntriesRequest?.abort();
@@ -1101,6 +1197,7 @@ async function refreshState() {
     if (opening) {
       showEntryStatus("");
       syncWorkspacePage();
+      syncReplyNotifications();
     } else if (activeMessageId !== previousActiveId || suspendedMessageId !== previousSuspendedId || wasBusy !== busy) {
       callQueue?.refresh();
     }
@@ -1119,11 +1216,11 @@ async function refreshState() {
       const previous = messageNodes.get(`${previousSuspendedId}-user`);
       if (previous?.row.classList.contains("waiting-to-resume")) updateMessageState(previous, false, false);
     }
-    observeReplyCompletion(state.latestReplyId);
     latestSequence = state.messages.at(-1)?.sequence;
     updateHistoryButton();
     if (following) scrollToLatest();
     else updateFollowing();
+    revealReply();
     stateFailures = 0;
     stateRetryNotice = "";
     updateComposer();

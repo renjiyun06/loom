@@ -35,6 +35,7 @@ const settingsFields = $("settingsFields");
 const settingsModel = $("settingsModel");
 const settingsEffort = $("settingsEffort");
 const settingsFast = $("settingsFast");
+const conversationMode = $("conversationMode");
 const saveSettingsButton = $("saveSettings");
 const notificationToggle = $("notificationToggle");
 const imagePreview = $("imagePreview");
@@ -249,6 +250,7 @@ let toolbarAction;
 let toolbarNoticeTimer;
 let settingsOptions;
 let settingsRead;
+let modeRead, modeSave;
 let publicToken;
 let notificationsEnabled = false;
 let notificationPermissionPending = false;
@@ -935,10 +937,58 @@ function updateToolbarControls() {
   if (!settingsDialog.open) return;
   const saving = toolbarAction === "settings";
   settingsFields.disabled = !authenticated || !settingsOptions?.threadId || Boolean(toolbarAction);
-  $("closeSettings").disabled = saving;
-  saveSettingsButton.disabled = settingsFields.disabled || !settingsModel.value || !settingsEffort.value;
+  $("closeSettings").disabled = saving || Boolean(modeSave);
+  conversationMode.disabled = !authenticated || saving || Boolean(modeRead || modeSave) || !conversationMode.options.length;
+  saveSettingsButton.disabled = settingsFields.disabled || Boolean(modeSave) || !settingsModel.value || !settingsEffort.value;
   window.LoomLoading.setText(saveSettingsButton, saving ? "正在保存…" : "保存设置", saving);
 }
+
+async function readModeSettings() {
+  modeRead?.abort();
+  const request = modeRead = new AbortController();
+  const timeout = window.setTimeout(() => request.abort(), 8000);
+  conversationMode.replaceChildren();
+  showError("conversationModeStatus", "正在读取…", true);
+  updateToolbarControls();
+  try {
+    const data = await api(chatPath("mode"), {signal:request.signal});
+    if (modeRead !== request) return;
+    fillSelect(conversationMode, data.modes.map(({id, label}) => ({value:id, label})), data.selected);
+    showError("conversationModeStatus");
+  } catch (error) {
+    if (modeRead !== request) return;
+    if (error.status === 401) leaveChat(signInExpired);
+    else showError("conversationModeStatus", "暂时无法读取对话模式。");
+  } finally {
+    window.clearTimeout(timeout);
+    if (modeRead === request) { modeRead = undefined; updateToolbarControls(); }
+  }
+}
+
+conversationMode.addEventListener("change", async () => {
+  if (conversationMode.disabled) return;
+  const request = modeSave = new AbortController();
+  const timeout = window.setTimeout(() => request.abort(), 15000);
+  showError("conversationModeStatus", "正在切换…", true);
+  updateToolbarControls();
+  try {
+    const result = await api(chatPath("mode"), {method:"POST", signal:request.signal,
+      headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:conversationMode.value})});
+    if (modeSave !== request) return;
+    conversationMode.value = result.selected;
+    showError("conversationModeStatus", "已保存，对新发的消息生效。");
+  } catch (error) {
+    if (modeSave !== request) return;
+    if (error.status === 401) leaveChat(signInExpired);
+    else {
+      await readModeSettings();
+      if (modeSave === request) showError("conversationModeStatus", "切换未确认，请核对当前模式。");
+    }
+  } finally {
+    window.clearTimeout(timeout);
+    if (modeSave === request) { modeSave = undefined; updateToolbarControls(); }
+  }
+});
 
 async function showSettings() {
   if (settingsDialog.open || !authenticated) return;
@@ -951,6 +1001,7 @@ async function showSettings() {
   showError("settingsNote", "正在读取设置…", true);
   renderNotificationSetting();
   settingsDialog.showModal();
+  readModeSettings();
   updateToolbarControls();
   const request = new AbortController();
   settingsRead = request;
@@ -1033,10 +1084,13 @@ window.addEventListener("storage", (event) => {
 newConversationButton.addEventListener("click", () => changeConversation("new"));
 $("closeSettings").addEventListener("click", () => settingsDialog.close());
 settingsDialog.addEventListener("cancel", (event) => {
-  if (toolbarAction === "settings") event.preventDefault();
+  if (toolbarAction === "settings" || modeSave) event.preventDefault();
 });
 settingsDialog.addEventListener("close", () => {
   if (settingsDialog.open) return;
+  modeRead?.abort();
+  modeSave?.abort();
+  modeRead = modeSave = undefined;
   settingsRead?.abort();
   settingsRead = undefined;
   settingsOptions = undefined;

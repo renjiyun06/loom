@@ -3047,6 +3047,7 @@ async function run() {
   let queueReads = 0;
   const sessionListReads = [];
   const scopedActivityReads = [];
+  const chatModes = {main:'default', cedar:'default'};
   let requestsFixture = createSessionRequestsFixture();
   const signedOutRequestReads = [];
   const readerRules = [{id: 'ai', name: 'AI 实证', enabled: 1}, {id: 'math', name: '数学推导', enabled: 1}];
@@ -3091,6 +3092,12 @@ async function run() {
     }
     if (pathname === '/api/chat-entries') return request.respond({contentType: 'application/json',
       body: JSON.stringify({sessions: ['main', 'cedar']})});
+    if (pathname === '/api/mode' || pathname === '/api/chat/cedar/mode') {
+      const owner = pathname.includes('/cedar/') ? 'cedar' : 'main';
+      if (request.method() === 'POST') chatModes[owner] = JSON.parse(request.postData()).mode;
+      return request.respond({contentType:'application/json', body:JSON.stringify({selected:chatModes[owner],
+        modes:[{id:'default', label:'默认模式'}, {id:'humor', label:'搞笑模式'}]})});
+    }
     if (pathname.startsWith('/api/chat/cedar/')) {
       const route = pathname.slice('/api/chat/cedar/'.length);
       if (route === 'messages') sentMessage = request.postData() ?? await request.fetchPostData();
@@ -3456,6 +3463,21 @@ async function run() {
       assert.ok(Object.values(placement).every(Boolean), JSON.stringify(placement));
     };
     await verifyPickerPosition();
+    const checkMode = async (current, change) => {
+      await shell.click('#openSettings');
+      await shell.waitForSelector('#conversationMode:enabled');
+      assert.equal(await shell.$eval('#conversationMode', field => field.value), current);
+      if (change) {
+        await shell.select('#conversationMode', change);
+        await shell.waitForFunction(() => document.querySelector('#conversationModeStatus').textContent.includes('已保存'));
+      }
+      await shell.click('#closeSettings');
+    };
+    await checkMode('default', 'humor');
+    await chooseChat('cedar');
+    await checkMode('default');
+    await chooseChat('main');
+    await checkMode('humor', 'default');
     assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', opts => opts.map(o => o.dataset.id)), ['main', 'cedar']);
     await shell.focus('#chatSession');
     await shell.keyboard.press('ArrowDown');
@@ -3515,6 +3537,7 @@ async function run() {
     await shell.setViewport({width: 390, height: 844});
     await shell.waitForSelector('#phoneChatHeader .composer-session-actions', {visible:true});
     await shell.waitForSelector('#composer #chatIdentity #chatSession', {visible:true});
+    await checkMode('default', 'humor');
     await verifyPickerPosition();
     await chooseChat('cedar');
     assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');

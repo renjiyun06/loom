@@ -434,6 +434,16 @@ SOFTWARE.</metadata>
         </fieldset>
         <div class="notification-setting">
           <div>
+            <label for="conversationMode">对话模式</label>
+            <p class="settings-note" id="conversationModeStatus" role="status"></p>
+          </div>
+          <span class="settings-select">
+            <select id="conversationMode" aria-describedby="conversationModeStatus" disabled></select>
+            <svg class="ui-icon" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
+          </span>
+        </div>
+        <div class="notification-setting">
+          <div>
             <span>桌面通知</span>
             <p class="settings-note" id="notificationNote" role="status"></p>
           </div>

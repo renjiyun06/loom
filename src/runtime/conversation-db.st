@@ -58,6 +58,18 @@ store compile: 'insertMessage: message on: db
 store compile: 'nextSequenceOn: db
  "Allocate only inside the same IMMEDIATE transaction that inserts the message."
  ^ (db execute: ''SELECT coalesce(max(sequence),0)+1 FROM messages'') first asInteger'.
+store compile: 'modeIdOn: db
+ "Older conversation databases have the default mode until the first selection."
+ (db execute: ''SELECT 1 FROM sqlite_master WHERE type=''''table'''' AND name=''''conversation_mode'''''') ifEmpty: [ ^ ''default'' ].
+ ^ (db execute: ''SELECT mode FROM conversation_mode WHERE id=1'') ifEmpty: [ ''default'' ] ifNotEmpty: #first'.
+store compile: 'modeId ^ self database: [ :db | self modeIdOn: db ]'.
+store compile: 'selectMode: identifier
+ | mode |
+ mode := LMConversationMode withId: identifier.
+ self database: [ :db | db transaction: [
+  db execute: ''CREATE TABLE IF NOT EXISTS conversation_mode (id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL)''.
+  db execute: ''INSERT INTO conversation_mode VALUES (1,?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode'' values: {mode id} ] ].
+ ^ mode id'.
 store compile: 'publishAssistant: text id: id projectIds: ids
  "One independent timeline entry. The initial project attribution is part of the idempotent publication,
  while message_projects remains the editable current attribution."
@@ -309,7 +321,8 @@ committed := false.
    previous ifNil: [
     sequence := self nextSequenceOn: db.
     message := Dictionary new at: ''id'' put: id; at: ''sequence'' put: sequence;
-     at: ''text'' put: text; at: ''createdAt'' put: (request at: ''createdAt''); yourself.
+     at: ''text'' put: text; at: ''createdAt'' put: (request at: ''createdAt'');
+     at: ''mode'' put: (self modeIdOn: db); yourself.
     (request at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ message at: ''priority'' put: true ].
     request at: ''priorityParentId'' ifPresent: [ :parentId | message at: ''priorityParentId'' put: parentId ].
     audioId ifNotNil: [ message at: ''audioId'' put: audioId ].

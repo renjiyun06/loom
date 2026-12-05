@@ -722,10 +722,10 @@ async function run() {
   if (namedChatOnly) {
     await waitForApplication('web-conversation', 'ready');
     await waitForApplication('voice', 'ready');
-    assert.deepEqual(await gt("LMChatEntries ids", 'registered-chats'), ['main', 'cedar']);
+    assert.deepEqual(await gt("LMChatEntries ids", 'registered-chats'), read(path.join(fixture, 'config/chat-entries.json')));
     await gt("LoomCodex paused: true", 'hold-main');
     const mainId = await gt("LMWebConversation submitText: 'Main text' files: #()", 'main-queue-message');
-    const cedarId = await gt("LMChatEntries in: 'cedar' do: [LMWebConversation submitText: 'Cedar text' files: #()]", 'cedar-queue-message');
+    const cedarId = await gt("LMChatEntries in: 'cedar' do: [LMWebConversation selectMode: 'humor'. LMWebConversation submitText: 'Cedar text' files: #()]", 'cedar-queue-message');
     const reply = (chat, id) => {
       const dir = chat === 'main' ? 'conversation' : 'chat-sessions/cedar';
       const db = new DatabaseSync(path.join(fixture, 'state', dir, 'conversation.sqlite'), {readOnly: true});
@@ -1627,7 +1627,7 @@ async function run() {
       const queue = await callQueue();
       return queue.waiting.length === 3 && queue;
     });
-    assert.deepEqual(admitted.waiting.map(item => item.selector), ['replyTo:usingContext:', 'fixtureQueueProbe:', 'ask:']);
+    assert.deepEqual(admitted.waiting.map(item => item.selector), ['replyTo:usingContext:mode:', 'fixtureQueueProbe:', 'ask:']);
     assert.ok(!JSON.stringify(admitted.waiting[1]).includes('private-queue-argument'));
     const mailDone = [];
     for (const subject of ['Travel dates', 'Invoice July']) {

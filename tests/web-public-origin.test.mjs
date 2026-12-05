@@ -158,6 +158,32 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('chat mode changes apply to the named chat and reject unknown choices', async () => {
+    const modes = [{id:'default',label:'默认模式'},{id:'humor',label:'搞笑模式'}];
+    const selections = new Map();
+    function modeBridge(id) {
+      return {
+        modeSettings: () => ({modes,selected:selections.get(id) ?? 'default'}),
+        selectMode: choice => {
+          if (!modes.some(mode => mode.id === choice)) return null;
+          selections.set(id,choice);
+          return {selected:choice};
+        },
+      };
+    }
+    Object.assign(bridge,modeBridge('main'));
+    bridge.forChat = modeBridge;
+    const cedar = '/api/chat/cedar/mode';
+    const change = mode => request(publicOrigin,cedar,{method:'POST',
+      headers:{Authorization,Origin:publicOrigin,'Content-Type':'application/json'}, body:JSON.stringify({mode})});
+    try {
+      assert.equal((await request(publicOrigin,cedar)).status,401);
+      assert.deepEqual(JSON.parse((await change('humor')).body),{selected:'humor'});
+      assert.equal((await change('unknown')).status,400);
+      assert.deepEqual(JSON.parse((await request(publicOrigin,cedar,{headers:{Authorization}})).body),{modes,selected:'humor'});
+      assert.deepEqual(JSON.parse((await request(publicOrigin,'/api/mode',{headers:{Authorization}})).body),{modes,selected:'default'});
+    } finally { delete bridge.forChat; }
+  });
   await t.test('registered material descriptions open by project and material, with live files and scoped relative links', async () => {
     const dir = await fs.mkdtemp(path.join(fixture,'description-'));
     const entry = path.join(dir,'说明.md'), notes = path.join(dir,'主题.txt');

@@ -129,7 +129,8 @@ web class compile: 'chatRequestIdExpression
  ^ ''CASE WHEN s.id=''''main'''' AND a.item_id=''''web-call-request''''
   AND json_extract(c.request_json,''''$.activityDescription.source'''')=''''主对话''''
   AND json_extract(c.request_json,''''$.activityDescription.selector'''') IN
-   (''''replyTo:usingContext:'''',''''correctAndReplyTo:usingContext:publishCorrection:'''')
+   (''''replyTo:usingContext:mode:'''',''''correctAndReplyTo:usingContext:publishCorrection:mode:'''',
+    ''''replyTo:usingContext:'''',''''correctAndReplyTo:usingContext:publishCorrection:'''')
   THEN json_extract(c.request_json,''''$.activityDescription.messageId'''') END'''.
 web class compile: 'addChatRequestTextTo: items limit: limit
  "Take the public user text from the same source as the web conversation. Read the conversation store after releasing the registry."
@@ -279,6 +280,14 @@ web class compile: 'publicActivityDetail: entry
  ^ String lf join: lines'.
 web class compile: 'settings
  ^ self codexHost settingsForClient: self conversation chatClient clientKey'.
+web class compile: 'modeSettings
+ ^ Dictionary new at: ''selected'' put: self store modeId;
+  at: ''modes'' put: (LMConversationMode all collect: [ :mode |
+   Dictionary new at: ''id'' put: mode id; at: ''label'' put: mode label; yourself ]);
+  yourself'.
+web class compile: 'selectMode: identifier
+ (LMConversationMode all anySatisfy: [ :mode | mode id = identifier ]) ifFalse: [ ^ nil ].
+ ^ Dictionary new at: ''selected'' put: (self store selectMode: identifier); yourself'.
 web class compile: 'toolbarStatus
  | options current model usage contextPercent weekly |
  options := self settings.

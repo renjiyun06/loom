@@ -26,7 +26,7 @@ replyContext class compile: 'chatDescriptionFor: input selector: selector
 replyContext compile: 'loomCallDescriptionFor: message
  | selector input fields subject |
  selector := message selector. input := message arguments first.
- (source = ''conversation'' and: [ #(replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: selector ])
+ (source = ''conversation'' and: [ #(replyTo:usingContext:mode: correctAndReplyTo:usingContext:publishCorrection:mode: replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: selector ])
   ifTrue: [ fields := self class chatDescriptionFor: input selector: selector.
    (conversation notNil and: [conversation chatId ~= ''main'']) ifTrue: [fields at: ''source'' put: conversation chatId, '' 对话''].
    ^ fields ].
@@ -136,6 +136,7 @@ applications class compile: 'install
  self attempt: ''session-requests'' during: [ self initializeSessionRequests ].
  modelLoaded := self attempt: ''conversation-model'' during: [
   self load: ''joke.st''.
+  self load: ''conversation-modes.st''.
   self load: ''conversation-db.st''.
   self load: ''conversation.st''.
   self load: ''upgrade-main-session.st''.

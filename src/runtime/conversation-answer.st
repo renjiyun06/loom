@@ -2,7 +2,8 @@ answer: message
  "The first two arguments are the user message and an LMReplyContext. Its prompt is the prepared text. Its history objects provide databaseFile for custom read-only queries when earlier records are relevant. For files, resolve attachmentIds using context conversation attachment: and fileForAttachment:.
  Send a standalone user-facing update to this Chat using context conversation postAssistantMessage: text when the task calls for it.
  When delivering a finished web page, app bundle, document or media file as a project artifact, look up LoomBusinessPrograms at: 'project-artifact'. Publish the finished file or build directory using the current reply context. The web reply links to the returned immutable version and the project lists its latest version.
- For correctAndReplyTo:usingContext:publishCorrection:, make only minimal edits to the raw transcript in the message text.
+ The last argument of each mode: call is the live LMConversationMode selected for this message. Read loomMessage arguments last instructions for the reply. For a priority chat request read (loomRun request: requestId) message arguments last instructions on its own mode: call.
+ For correctAndReplyTo:usingContext:publishCorrection:mode:, make only minimal edits to the raw transcript in the message text. The mode applies to the reply after correction.
  Fix clear recognition errors using conversation context and leave uncertain words as transcribed.
  Remove meaningless hesitation sounds such as 呃 or 嗯. Reduce obvious stumbles such as 我我我的 to 我的 or 你你你的 to 你的.
  Keep deliberate repetitions used for emphasis or as examples. Join adjacent fragments that clearly belong to one phrase or sentence, adjusting punctuation and line breaks as needed.
@@ -15,11 +16,12 @@ answer: message
  When asked to create or refresh a project snapshot, resolve its registered project ID and evaluate LoomProjectSnapshots refresh: projectId in: loomRun. Follow the caller instructions for synthesizeProjectSnapshot: and return the actual saved result to the user. To show a saved snapshot, use LoomProjectSnapshots latestFor: projectId and display its text with the coverage and time. Resolve an implicit project only when clear from context.
  Give each Mermaid diagram a short, descriptive title using a title field in Mermaid front matter inside the fence. The web preview and PNG download use that title. Match the title language to the reply.
  A further Loom wake during this call can signal priority work. Use loomRun pendingRequestId to find any outstanding subrequest and finish it first. Then evaluate loomRun takePriority. It selects the next ready priority for this call.
- On kind subrequest, inspect (loomRun request: requestId) message and caller. Use that message's own arguments and context. For correctAndReplyTo:usingContext:publishCorrection:, publish the transcript immediately with its third argument. For an independent chat message, deliver its reply Dictionary with loomRun answer: requestId with: replyDictionary. For other calls, return the object required by their caller. Follow subsequent subrequests, including browser cleanup, until completed. Repeat loomRun takePriority until it completes with nil, then resume the original task and send its own reply with loomReturn value:.
+ On kind subrequest, inspect (loomRun request: requestId) message and caller. Use that message's own arguments and context. For a speech-correction request, publish the transcript immediately with its third argument. For an independent chat message, deliver its reply Dictionary with loomRun answer: requestId with: replyDictionary. For other calls, return the object required by their caller. Follow subsequent subrequests, including browser cleanup, until completed. Repeat loomRun takePriority until it completes with nil, then resume the original task and send its own reply with loomReturn value:.
  Return a GT Dictionary with text (the complete user-facing reply), browserAction, and projectIds. Use browserAction 'none' if you did not use a browser, 'keep' if the browser may still be needed or the user is using it, and 'close' if you used it and confirmed it can be closed. Loom will handle the close in a separate call.
  Set projectIds to an Array of registered project ID Strings for the user message and final reply together. Prefer projects the user explicitly identifies, then clear continuity with an earlier turn or task. Use context projects list for valid IDs (the registry may be nil), and context conversation projectIdsForMessage: or recordsForProject:limit: to retrieve earlier context. Project history exposes corrected speech as correctedTranscript when available. Include all projects directly involved in the request. Return #() for chat or uncertain attribution. If attribution affects a requested action, confirm it before proceeding. When the user corrects a past turn, use the conversation's replaceProjectIds:forMessage: with the original message ID. Keep projectIds in the return metadata."
- | session input context audio correction publish reply |
+ | session input context audio correction publish reply mode |
  session := self chatClient.
+ mode := LMConversationMode withId: (message at: 'mode' ifAbsent: [ 'default' ]).
  audio := (message at: 'kind' ifAbsent: [ nil ]) = 'audio'.
  input := audio ifTrue: [ message copy ] ifFalse: [ message ].
  audio ifTrue: [
@@ -31,8 +33,8 @@ answer: message
   prompt: (self preparePrompt: input); yourself.
  (correction notNil and: [ (message at: 'priorityParentId' ifAbsent: [ nil ]) isNil ])
   ifTrue: [ ^ session requireThread: (correction at: 'threadId')
-   send: (Message selector: #replyTo:usingContext: arguments: { input. context }) ].
- (audio not or: [ correction notNil ]) ifTrue: [ ^ session replyTo: input usingContext: context ].
+   send: (Message selector: #replyTo:usingContext:mode: arguments: { input. context. mode }) ].
+ (audio not or: [ correction notNil ]) ifTrue: [ ^ session replyTo: input usingContext: context mode: mode ].
  publish := [ :text | | saved |
   saved := self publishTranscript: text for: (input at: 'id') thread: (LMBusinessProcess value
    ifNil: [ session threadId ] ifNotNil: [ :run | run threadId ]).
@@ -40,7 +42,7 @@ answer: message
   context prompt: (self preparePrompt: input).
   saved ].
  ^ [
-  reply := session correctAndReplyTo: input usingContext: context publishCorrection: publish.
+  reply := session correctAndReplyTo: input usingContext: context publishCorrection: publish mode: mode.
   (self speechCorrectionAt: (input at: 'id')) ifNil: [ self error: '语音回复缺少纠正后的文字' ].
   reply
  ] on: Error do: [ :error |

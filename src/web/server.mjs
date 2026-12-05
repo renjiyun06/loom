@@ -172,6 +172,8 @@ function chatActions(run) {
   return {
     callQueue: () => run('LMWebConversation callQueue'),
     toolbarStatus: () => run('LMWebConversation toolbarStatus'),
+    modeSettings: () => run('LMWebConversation modeSettings'),
+    selectMode: id => run(`LMWebConversation selectMode: ${smalltalkString(id)}`),
     settings: () => run('LMWebConversation settings'),
     saveSettings: values => run(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
     newConversation: () => run('LMWebConversation newConversation', 15_000),
@@ -591,7 +593,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const session = authorized(request, publicRequest, requestOrigin);
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     if (scoped && (!chatEntryIds.includes(chatId) || (!file && ![
-      'state','history','messages','messages/promote','messages/cancel','settings','toolbar','new-conversation','call-queue'
+      'state','history','messages','messages/promote','messages/cancel','settings','mode','toolbar','new-conversation','call-queue'
     ].includes(scoped[2])))) throw new WebError(404, '找不到这个对话入口。');
     const chat = scoped ? bridge.forChat(chatId) : bridge;
     url.pathname = routePath;
@@ -891,6 +893,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
       if (!response.destroyed) respond(response, 200, page);
+    } else if (method === 'GET' && url.pathname === '/api/mode') {
+      respond(response, 200, await chat.modeSettings());
+    } else if (method === 'POST' && url.pathname === '/api/mode') {
+      const choice = await jsonBody(request, 512, '对话模式');
+      if (typeof choice?.mode !== 'string' || choice.mode.length > 64) throw new WebError(400, '请选择有效的对话模式。');
+      const result = await chat.selectMode(choice.mode);
+      if (!result) throw new WebError(400, '未知对话模式。');
+      respond(response, 200, result);
     } else if (method === 'GET' && url.pathname === '/api/toolbar') {
       respond(response, 200, await chat.toolbarStatus());
     } else if (method === 'GET' && url.pathname === '/api/settings') {

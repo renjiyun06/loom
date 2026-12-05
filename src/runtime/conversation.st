@@ -158,7 +158,7 @@ conversation compile: 'prioritizeCall: call
  "A deliberate promotion can deliver already-corrected speech in the active parent thread.
  Ordinary recovery still runs with the thread that published the transcript."
  ^ client callQueue prioritize: call allowingDifferentThread:
-  (call message selector = #replyTo:usingContext: and: [
+  ((#(replyTo:usingContext:mode: replyTo:usingContext:) includes: call message selector) and: [
    (call message arguments first at: ''kind'' ifAbsent: [ nil ]) = ''audio'' ])'.
 conversation compile: 'cancelMessage: id
  ^ [
@@ -183,7 +183,7 @@ conversation compile: 'messageIdForInvocation: invocation
  message := invocation message.
  (#(recover:after: continue:after:) includes: message selector) ifTrue: [
   ^ self messageIdForInvocation: message arguments first ].
- (#(replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: message selector)
+ (#(replyTo:usingContext:mode: correctAndReplyTo:usingContext:publishCorrection:mode: replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: message selector)
   ifFalse: [ ^ nil ].
  context := message arguments second.
  ^ ((context isKindOf: LMReplyContext) and: [

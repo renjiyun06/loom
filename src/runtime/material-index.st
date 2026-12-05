@@ -22,5 +22,5 @@ index class compile: 'perform: spec forProject: projectId
 LoomBusinessPrograms register: 'material-index' name: '资料索引'
  description: '收录项目 PDF、文本与带出处的笔记，跨会话全文检索并回读原页、题图或行号。'
  receiver: #LoomMaterialIndex selector: #perform:forProject: application: 'material-index'
- instructions: '向 LoomMaterialIndex 发送 perform: spec forProject: 项目ID。spec 为字符串键字典。ingest：operation=ingest，material 取自项目 materials 的 id；PDF 可给 first、last（原 PDF 页码，含两端），默认整本。PDF 使用云端 MinerU；TXT/Markdown 在本地处理。遇到 status=pending 用相同参数继续，已保存部分会复用。search：query 为搜索词，以空格组合，limit 可选；结果的 entry 可交 read：operation=read，entry=命中 ID。read 返回资料版本、原文件和本地快照、页/行位置、内容块及图像文件。note：key、title、text、sources（数组，可为空），同一项目同 key 更新；每个来源给 entry（原文条目 ID），可给 blocks（read 显示的从 1 开始的块序号数组）。可引用不同页或不同资料。rebuild 从已保存内容重建本项目 FTS，不上传。使用示例见工作区《业务程序目录》。'.
+ instructions: '向 LoomMaterialIndex 发送 perform: spec forProject: 项目ID。spec 为字符串键字典。ingest：operation=ingest，material 取自项目 materials 的 id；PDF 可给 first、last（原 PDF 页码，含两端），默认整本。PDF 使用云端 MinerU；TXT/Markdown 在本地处理。遇到 status=pending 用相同参数继续，已保存部分会复用。search：query 用 Jieba 分词，所有查询词须在同一条目中命中，英文忽略大小写。词尾 * 表示前缀（例如三角*），limit 可选；结果的 entry 可交 read：operation=read，entry=命中 ID。read 返回资料版本、原文件和本地快照、页/行位置、内容块及图像文件。note：key、title、text、sources（数组，可为空），同一项目同 key 更新；每个来源给 entry（原文条目 ID），可给 blocks（read 显示的从 1 开始的块序号数组）。可引用不同页或不同资料。rebuild 从已保存内容重建本项目 FTS，不上传。使用示例见工作区《业务程序目录》。'.
 index

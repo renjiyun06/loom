@@ -3,7 +3,6 @@
 import hashlib
 import json
 import os
-import re
 import shutil
 import sqlite3
 import sys
@@ -14,7 +13,12 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+import jieba
+
 import mineru_parser
+
+
+WORD_INDEX_VERSION = 1
 
 
 def encoded(value):
@@ -25,17 +29,40 @@ def identifier(*parts):
     return str(uuid.uuid5(uuid.NAMESPACE_URL, encoded(parts)))
 
 
-def searchable(text):
-    # FTS5's default tokenizer treats unspaced Chinese as one word. Keep character
-    # positions so a quoted sequence also matches one- and two-character terms.
-    text = unicodedata.normalize("NFKC", text).casefold()
-    return re.sub(r"([\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af])", r" \1 ", text)
+def words(text):
+    return jieba.cut(unicodedata.normalize("NFKC", text).casefold())
+
+
+def index_entry(db, rowid, title, body):
+    db.execute(
+        "INSERT OR REPLACE INTO search(rowid,title,body) VALUES(?,?,?)",
+        (rowid, " ".join(words(title)), " ".join(words(body))),
+    )
+
+
+def rebuild_search(db, project=None):
+    sql = "SELECT rowid,title,body FROM entries"
+    params = ()
+    if project is not None:
+        sql += " WHERE project=?"
+        params = (project,)
+    for row in db.execute(sql, params):
+        index_entry(db, *row)
 
 
 def connect(folder):
     folder.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(folder / "index.sqlite", timeout=30)
     db.row_factory = sqlite3.Row
+    try:
+        initialize_index(db)
+    except BaseException:
+        db.close()
+        raise
+    return db
+
+
+def initialize_index(db):
     db.execute("PRAGMA journal_mode=WAL")
     db.executescript("""
         CREATE TABLE IF NOT EXISTS documents(
@@ -48,9 +75,15 @@ def connect(folder):
             locator TEXT NOT NULL, blocks TEXT NOT NULL, refs TEXT NOT NULL,
             UNIQUE(document,unit));
         CREATE INDEX IF NOT EXISTS entry_project ON entries(project);
-        CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title,body);
+        CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title,body,tokenize='unicode61');
     """)
-    return db
+    if db.execute("PRAGMA user_version").fetchone()[0] < WORD_INDEX_VERSION:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            # Another session may have finished the migration while we waited for the lock.
+            if db.execute("PRAGMA user_version").fetchone()[0] < WORD_INDEX_VERSION:
+                rebuild_search(db)
+                db.execute(f"PRAGMA user_version={WORD_INDEX_VERSION}")
 
 
 @contextmanager
@@ -106,8 +139,7 @@ def store_entry(
         RETURNING rowid""",
         (entry, project, document, unit, title, body, encoded(locator or {}), encoded(blocks), encoded(refs)),
     ).fetchone()[0]
-    db.execute("DELETE FROM search WHERE rowid=?", (r,))
-    db.execute("INSERT INTO search(rowid,title,body) VALUES(?,?,?)", (r, searchable(title), searchable(body)))
+    index_entry(db, r, title, body)
 
 
 def block_text(block):
@@ -330,10 +362,17 @@ def read(db, project, entry):
 
 
 def search(db, req):
-    terms = [term for term in req["query"].split() if any(ch.isalnum() for ch in term)]
-    if not terms:
+    terms = []
+    literals = []
+    for word in words(req["query"]):
+        if word == "*" and literals and not literals[-1].endswith("*"):
+            literals[-1] += "*"
+        elif any(ch.isalnum() or unicodedata.category(ch) == "Co" for ch in word):
+            terms.append(word)
+            literals.append('"' + word.replace('"', '""') + '"')
+    if not literals:
         return []
-    expr = " AND ".join('"' + searchable(term).replace('"', '""') + '"' for term in terms)
+    expr = " AND ".join(literals)
     rows = db.execute(
         """SELECT e.id,e.document,e.title,e.body,e.locator,e.refs FROM search
         JOIN entries e ON e.rowid=search.rowid LEFT JOIN heads h ON h.document=e.document
@@ -393,14 +432,7 @@ def execute(base, req):
         if op == "rebuild":
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                for row in db.execute(
-                    "SELECT rowid,title,body FROM entries WHERE project=?", (req["project"],)
-                ):
-                    db.execute("DELETE FROM search WHERE rowid=?", (row[0],))
-                    db.execute(
-                        "INSERT INTO search(rowid,title,body) VALUES(?,?,?)",
-                        (row[0], searchable(row[1]), searchable(row[2])),
-                    )
+                rebuild_search(db, req["project"])
             return {"status": "ready"}
         raise ValueError("未知的索引操作")
     finally:

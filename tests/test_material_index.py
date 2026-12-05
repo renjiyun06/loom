@@ -1,8 +1,10 @@
 import json
+import sqlite3
 import sys
 import tempfile
 import unittest
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,6 +20,57 @@ class MaterialIndexTests(unittest.TestCase):
 
     def run_op(self, op, project="one", **fields):
         return index.execute(self.base, dict(operation=op, project=project, **fields))
+
+    def test_words_prefixes_and_mixed_languages(self):
+        file = self.base / "geometry.txt"
+        file.write_text("三\n\n三角形的面积（Triangle Area）\n\nSimilar triangles", "utf-8")
+        self.run_op("ingest", material="examples", file=str(file))
+
+        def lines(query):
+            return sorted(hit["startLine"] for hit in self.run_op("search", query=query))
+
+        self.assertEqual(lines("三"), [1])
+        self.assertEqual(lines("三角"), [])
+        self.assertEqual(lines("三角*"), [3])
+        self.assertEqual(lines("三角形 ＴＲＩＡＮＧＬＥ"), [3])
+        self.assertEqual(lines("triangle"), [3])
+        self.assertEqual(lines("TRIANGLES"), [5])
+        self.assertEqual(lines("triang*"), [3, 5])
+        self.assertEqual(lines('三 OR "triangles"'), [])
+        self.assertEqual(lines("*！？"), [])
+        self.run_op("rebuild")
+        self.assertEqual(lines("面积 triangle"), [3])
+
+    def test_existing_character_index_migrates_atomically_across_projects(self):
+        projects = ("one", "two")
+        entries = [
+            self.run_op("note", project=project, key="1", title="例", text="三角形")["entry"]
+            for project in projects
+        ]
+        path = self.base / "state/material-index/index.sqlite"
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("UPDATE search SET body='三 角 形'")
+            db.execute("PRAGMA user_version=0")
+
+        write_entry = index.index_entry
+
+        def fail_on_second(db, rowid, title, body):
+            if rowid == 2:
+                raise RuntimeError("interrupted migration")
+            write_entry(db, rowid, title, body)
+
+        with patch.object(index, "index_entry", side_effect=fail_on_second), self.assertRaises(RuntimeError):
+            self.run_op("search", query="三")
+        with closing(sqlite3.connect(path)) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM search WHERE search MATCH '三'").fetchone()[0], 2)
+        for project, entry in zip(projects, entries):
+            self.assertEqual(self.run_op("search", project=project, query="三"), [])
+            (hit,) = self.run_op("search", project=project, query="三角形")
+            self.assertEqual(hit["entry"], entry)
+            self.assertEqual(self.run_op("read", project=project, entry=entry)["text"], "三角形")
+        with patch.object(index, "rebuild_search", side_effect=AssertionError("repeated migration")):
+            self.run_op("search", query="三角*")
 
     def test_source_versions_and_project_visibility(self):
         file = self.base / "memo.md"

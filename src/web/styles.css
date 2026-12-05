@@ -1309,26 +1309,60 @@ button[aria-expanded="true"] > .activity-card-chevron {
   gap: 0;
 }
 .voice-strip-controls .recording-wave span { max-width: 6%; }
+.composer-entry { display: contents; }
+.phone-recording-meter { display: none; }
 @media (pointer: coarse) and (max-width: 40rem), (pointer: coarse) and (max-height: 32rem) {
   .composer-actions { column-gap: .2rem; padding-inline: 0; }
   .composer-actions :is(#attachButton, #recordButton, #sendButton) { width: 2rem; }
   .composer-actions :is(#conversationMode, #sessionPause) { padding-inline: .2rem; }
   #sendButton { background: transparent; box-shadow: none; }
-  .tool-buttons .workspace-voice:has(#inlineVoice .recording:not([hidden])) {
-    flex: 1; max-width: 18rem;
+  .composer-entry:has(> .phone-recording-meter:not([hidden])) { display: grid; gap: .15rem; }
+  .composer-entry:has(> .phone-recording-meter:not([hidden])) > textarea:placeholder-shown:not(:focus) {
+    grid-area: 1 / 1; height: 2.75rem;
   }
-  .tool-buttons #inlineVoice:has(.recording:not([hidden])) { width: 100%; }
-  .tool-buttons #inlineVoiceControls:has(.recording:not([hidden])) { flex: 1; }
-  #recordingStrip { position: relative; justify-content: space-between; }
-  #recordingStrip > button { padding-block-start: .65rem; }
-  #recordingStrip .recording-wave {
-    position: absolute; inset-block-start: .1rem; height: .8rem; pointer-events: none;
-    width: calc(50% - .25rem); justify-content: space-around; gap: 0;
+  .composer-entry > textarea:placeholder-shown:not(:focus) + .phone-recording-meter {
+    grid-area: 1 / 1; align-self: center; pointer-events: none;
   }
-  #recordingStrip .recording-wave:first-of-type { inset-inline-start: .25rem; }
-  #recordingStrip .recording-wave:last-of-type { inset-inline-end: .25rem; }
-  #recordingStrip .recording-wave span { display: none; height: 100%; width: .16rem; background: var(--muted); }
-  #recordingStrip .recording-wave span:nth-child(3n) { display: block; }
+  .phone-recording-meter {
+    display: flex; align-items: center; gap: .6rem; min-width: 0;
+    padding: .24rem .5rem; border-radius: .5rem; background: var(--subtle);
+  }
+  .phone-recording-state {
+    display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap;
+    color: var(--muted); font-size: var(--type-caption);
+  }
+  .phone-recording-state::before {
+    content: ""; flex: none; width: .42rem; height: .42rem;
+    border-radius: 50%; background: currentColor;
+  }
+  .phone-recording-meter[data-phase="recording"] .phone-recording-state::before { background: #b44539; }
+  .phone-recording-trace {
+    container: phone-wave / inline-size;
+    display: flex; flex: 1; min-width: 0; height: 1.75rem; align-items: center;
+    background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+  }
+  .phone-recording-trace .recording-wave {
+    flex: 1; min-width: 0; height: 100%; gap: 0; justify-content: space-around;
+  }
+  .phone-recording-trace .recording-wave span {
+    width: clamp(2px, .85cqi, 3.5px); height: 100%; border-radius: 2px; background: var(--ink);
+  }
+  .phone-recording-trace .recording-wave:first-child { opacity: .65; }
+  @container phone-wave (max-width: 14rem) {
+    .recording-wave span:nth-child(3n + 1) { display: none; }
+  }
+  #inlineVoice:has(> .phone-recording-meter:not([hidden])) {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  }
+  #inlineVoice > .phone-recording-meter { grid-column: 1 / -1; grid-row: 1; }
+  #inlineVoice:has(> .phone-recording-meter:not([hidden])) #inlineVoiceControls { grid-column: 2; grid-row: 2; }
+  #recordingStrip { justify-content: space-between; }
+  .tool-buttons #inlineVoiceControls:has(.recording:not([hidden])) { width: calc(3 * var(--voice-button-width)); }
+  #recordingStrip :is(#toggleRecording, #confirmRecording) > svg:not([hidden]) {
+    box-sizing: border-box; width: 1.7rem; height: 1.7rem; padding: .37rem;
+    border-radius: 50%; background: var(--active); color: var(--ink);
+  }
+  #recordingStrip #confirmRecording > svg:not([hidden]) { color: var(--surface); background: var(--ink); }
   @container chat-composer (max-width: 24rem) {
     #inlineVoice[data-recipient] #recordingStrip > button { padding-block-end: .5rem; }
   }

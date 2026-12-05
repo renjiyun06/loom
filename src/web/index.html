@@ -262,7 +262,13 @@ SOFTWARE.</metadata>
             </div>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">
               <ul class="attachment-list draft-files" id="draftFiles" aria-label="待发送的附件" hidden></ul>
-              <textarea id="messageInput" name="text" rows="2" aria-label="输入消息"></textarea>
+              <div class="composer-entry">
+                <textarea id="messageInput" name="text" rows="2" placeholder=" " aria-label="输入消息"></textarea>
+                <div id="phoneRecordingMeter" class="phone-recording-meter" hidden>
+                  <span class="phone-recording-state"></span>
+                  <div class="phone-recording-trace" aria-hidden="true"></div>
+                </div>
+              </div>
               <p class="composer-status" id="composerStatus" role="status" hidden></p>
               <div class="composer-actions">
                 <div class="tool-buttons" role="group" aria-label="附件和语音">

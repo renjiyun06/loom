@@ -185,6 +185,9 @@
 @media (pointer: coarse) {
   .canvas-toolbar button, .canvas-toolbar #recordButton { width: 2.75rem; height: 2.75rem; }
 }
+@media (pointer: coarse) and (max-width: 40rem), (pointer: coarse) and (max-height: 32rem) {
+  .tool-buttons #inlineVoice:has(.recording:not([hidden])) { padding: 0; margin-block: 0; border: 0; background: transparent; }
+}
 .business-notice {
   position: absolute; z-index: 1; top: .8rem; left: 1rem; max-width: calc(100% - 2rem); margin: 0;
   padding: .45rem .75rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--surface); font-size: var(--type-small);

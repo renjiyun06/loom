@@ -46,8 +46,12 @@ const diagramZoomControls = $("diagramZoom");
 const diagramZoomIn = $("diagramZoomIn");
 const diagramZoomOut = $("diagramZoomOut");
 const diagramFit = $("diagramFit");
-const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
+const waveSegments = [...recordingStrip.querySelectorAll(".recording-wave")];
+const waveBars = waveSegments.flatMap((wave) =>
   Array.from({ length: 24 }, () => wave.appendChild(document.createElement("span"))));
+const phoneRecordingMeter = $("phoneRecordingMeter");
+const phoneRecordingTrace = phoneRecordingMeter.querySelector(".phone-recording-trace");
+const phoneRecordingLayout = window.matchMedia("(pointer: coarse) and (max-width: 40rem), (pointer: coarse) and (max-height: 32rem)");
 const composerStatus = $("composerStatus");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const phoneNavigation = window.matchMedia("(max-width: 52rem), (pointer: coarse) and (max-height: 32rem)");
@@ -2320,13 +2324,38 @@ function syncVoiceSurface() {
     panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
     if (interactiveBusinessPage()) businessPage?.positionVoicePanel();
   }
+  const labels = {starting:"正在打开麦克风", recording:"录音中", paused:"已暂停", finishing:"正在结束录音", draft:"待发送"};
+  const stateLabel = recording?.pending ? "正在发送" : labels[recording?.phase];
+  syncPhoneRecordingMeter(stateLabel);
   if (expanded) {
-    const labels = {starting:"正在打开麦克风", recording:"录音中", paused:"已暂停", finishing:"正在结束录音", draft:"待发送"};
-    setText($("inlineVoiceState"), recording?.pending ? "正在发送" : labels[recording?.phase]);
+    setText($("inlineVoiceState"), stateLabel);
     $("dismissVoiceNotice").hidden = Boolean(recording);
     setButtonLabel($("dismissVoiceNotice"), voiceRecipients.hidden ? "关闭语音提示" : "取消选择会话");
   }
 }
+
+function syncPhoneRecordingMeter(stateLabel) {
+  const visible = phoneRecordingLayout.matches && !recordingStrip.hidden;
+  phoneRecordingMeter.hidden = !visible;
+  if (!visible) {
+    if (waveSegments[0].parentElement === phoneRecordingTrace) {
+      toggleRecordingButton.before(waveSegments[0]);
+      confirmRecordingButton.before(waveSegments[1]);
+    }
+    return;
+  }
+  const inComposer = composer.contains(recordingStrip);
+  const host = inComposer ? messageInput.parentElement : recordingStrip.parentElement.parentElement;
+  if (phoneRecordingMeter.parentElement !== host) {
+    if (inComposer) host.append(phoneRecordingMeter);
+    else host.prepend(phoneRecordingMeter);
+  }
+  if (waveSegments[0].parentElement !== phoneRecordingTrace) phoneRecordingTrace.append(...waveSegments);
+  phoneRecordingMeter.dataset.phase = recording.pending ? "sending" : recording.phase;
+  setText(phoneRecordingMeter.firstElementChild, stateLabel);
+}
+
+phoneRecordingLayout.addEventListener("change", syncVoiceSurface);
 
 function setBusinessVoiceNotice(message) {
   const notice = $("businessVoiceNotice");
@@ -2464,9 +2493,11 @@ function clearRecording() {
 
 function drawWaveform(levels) {
   const offset = waveBars.length - levels.length;
+  const phone = phoneRecordingLayout.matches;
   for (const [index, bar] of waveBars.entries()) {
-    const height = Math.round(3 + (levels[index - offset] ?? 0) * .17);
-    bar.style.transform = `scaleY(${height / 20})`;
+    const level = levels[index - offset] ?? 0;
+    const scale = phone ? .07 + .93 * Math.sqrt(level / 100) : Math.round(3 + level * .17) / 20;
+    bar.style.transform = `scaleY(${scale})`;
   }
 }
 

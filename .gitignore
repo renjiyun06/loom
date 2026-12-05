@@ -1,4 +1,5 @@
 /runtime/
+/workspace/.tools/browser-harness/
 /downloads/
 /state/
 /ipc/

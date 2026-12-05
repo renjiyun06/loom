@@ -1,15 +1,8 @@
 param([Parameter(Mandatory)][string]$ProfileDirectory)
 $ErrorActionPreference = 'Stop'
 $profilePath = (Resolve-Path -LiteralPath $ProfileDirectory).ProviderPath
-$managed = Join-Path $env:USERPROFILE '.agent-browser\browsers'
-$browsers = @($env:AGENT_BROWSER_EXECUTABLE_PATH)
-if (Test-Path -LiteralPath $managed) {
-    $browsers += Get-ChildItem -LiteralPath $managed -Directory |
-        Where-Object { $_.Name -match '^chrome-\d+(\.\d+){3}$' } |
-        Sort-Object { [version]($_.Name.Substring(7)) } -Descending |
-        ForEach-Object { Join-Path $_.FullName 'chrome-win64\chrome.exe' }
-}
-$browsers += Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+$browsers = @($env:ProgramW6432, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) |
+    Where-Object { $_ } | ForEach-Object { Join-Path $_ 'Google\Chrome\Application\chrome.exe' }
 $chrome = $browsers | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
 if (-not $chrome) { throw 'Chrome for the Zhihu profile is unavailable.' }
 

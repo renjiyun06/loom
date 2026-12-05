@@ -252,7 +252,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     state,
     agent: (action, session, id) => serial(async () => {
       if (typeof session !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(session))
-        throw new BrowserError('请选择有效的 agent-browser 会话。');
+        throw new BrowserError('请选择有效的浏览器会话。');
       if (action === 'release') {
         agents.delete(session);
         reapIdle();

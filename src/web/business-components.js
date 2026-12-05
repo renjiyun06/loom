@@ -71,8 +71,15 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   function edge(id, source, target, label, fromSide, toSide, fromPort = .5, toPort = .5, via = [], active = false) {
     edges.push({id, source: source.id, target: target.id, label, fromSide, toSide, fromPort, toPort, via, active});
   }
+  function connectItem(id, parent, child, label) {
+    const fork = parent.x + parent.width + 30;
+    edge(id, parent, child, label, "right", "left", .5, .5,
+      [[fork, parent.y + parent.height / 2], [fork, child.y + child.height / 2]]);
+  }
 
-  const left = 28, center = 364, right = 708;
+  // A session can send and receive at once. Leave room on both sides of the
+  // relay for the combined label, including beyond the last vertical lane.
+  const left = 28, center = 420, right = 840;
   const firstSessionY = 178, sessionWidth = 236, sessionHeight = SESSION_ACTIVITY_TOP + 48, rowGap = sessionHeight + 20;
   const relayHeight = 96;
   const recordsWidth = 188, recordsHeight = 88;
@@ -188,10 +195,10 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       // Separate the two directions into different routing lanes in the gap.
       const ratio = peerIndex / Math.max(1, peers);
       const relayIn = .27 + ratio * .22, relayOut = .77 - ratio * .22;
-      const outwardX = relay.x + relay.width + 30 + ratio * 44;
-      const inwardX = relay.x + relay.width + 86 + ratio * 32;
-      const dispatchPath = peerIndex ? [[outwardX, relay.y + relay.height * relayIn], [outwardX, y + sessionHeight * .27]] : [];
-      const responsePath = peerIndex ? [[inwardX, y + sessionHeight * .77], [inwardX, relay.y + relay.height * relayOut]] : [];
+      const outwardX = queue.x + queue.width + 14 + ratio * 18;
+      const inwardX = outwardX + 26;
+      const dispatchPath = [[outwardX, relay.y + relay.height * relayIn], [outwardX, y + sessionHeight * .27]];
+      const responsePath = [[inwardX, y + sessionHeight * .77], [inwardX, relay.y + relay.height * relayOut]];
       edge(tag + ":in", relay, session, incomingLabel, "right", "left", relayIn, .27, dispatchPath, live.length > 0);
       edge(tag + ":out", session, relay, outgoing.join("、"), "left", "right", .77, relayOut, responsePath);
     }
@@ -214,7 +221,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       [[branchX, project.y + project.height / 2], [branchX, projectRowY + instance.height / 2]]);
     for (const sessionId of entry.sessionIds ?? []) {
       if (sessionNodes.has(sessionId)) edge("project-link:" + JSON.stringify([id, sessionId]),
-        instance, sessionNodes.get(sessionId), "关联会话", "top", "bottom");
+        instance, sessionNodes.get(sessionId), "关联会话", "top", "right");
     }
 
     let childY = projectRowY;
@@ -222,13 +229,13 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       const artifacts = node("artifacts:"+id,"document",name+"的制品",entry.artifactCount+" 件制品",
         documentsX,childY,215,76,"打开这个项目已交付的制品。");
       artifacts.artifactProjectId = id;
-      edge("project-artifacts:"+id,instance,artifacts,"交付","right","left");
+      connectItem("project-artifacts:"+id,instance,artifacts,"交付");
       childY += 100;
     }
     if (materialCount > 0) {
       const material = node("material:" + id, "document", name + "的资料", summary,
         documentsX, childY, 215, 76, [name + "收录 " + summary, ...materialNames].join("\n"));
-      edge("project-material:" + id, instance, material, "收录", "right", "left");
+      connectItem("project-material:" + id, instance, material, "收录");
       childY += 100;
     }
     if (snapshot) {
@@ -238,7 +245,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
         documentsX, childY, 215, 76, detail);
       saved.snapshotProjectId = id;
       saved.snapshotAt = snapshot.generatedAt;
-      edge("project-snapshot:" + id, instance, saved, "最新快照", "right", "left");
+      connectItem("project-snapshot:" + id, instance, saved, "最新快照");
       childY += 100;
     }
     projectRowY = Math.max(projectRowY + 100, childY);
@@ -254,11 +261,6 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
         tasks.map(t => t.id + "，" + (t.enabled ? "已启用" : "已停用")).join("\n") :
         Array.isArray(tasks) ? "当前没有已配置的定时任务。" : "暂时无法读取定时任务名册。");
     edge("schedule-programs", schedules, catalog, "可定时运行", "top", "bottom");
-    function connectItem(id, parent, child, label) {
-      const fork = parent.x + parent.width + 30;
-      edge(id, parent, child, label, "right", "left", .5, .5,
-        [[fork, parent.y + parent.height / 2], [fork, child.y + child.height / 2]]);
-    }
     services.forEach((p, i) => {
       const n = node("program:" + p.id, "component", p.name, state(p.phase), instancesX + 315, 18 + i*104, 228, 76, p.description);
       if (p.id === "joke" && p.action === "joke") n.jokeReady = p.phase === "ready";

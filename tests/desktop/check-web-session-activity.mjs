@@ -895,8 +895,8 @@ function businessFixture(pathname, params) {
   if (pathname === '/api/business/sources') {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
     return {channels: {web: channel(123456789, 9876543), mail: channel(24, 2), weixin: channel(13, 0)},
-      inventory: {zhihu: true, projects: [{id: 'chord', name: '几何课程', sessionIds: [], messageCount: 3,
-        materialCount: 1, materialNames: ['练习样稿.pdf'],
+      inventory: {zhihu: true, projects: [{id: 'chord', name: '几何课程', sessionIds: ['cedar'], messageCount: 3,
+        artifactCount: 1, materialCount: 1, materialNames: ['练习样稿.pdf'],
         snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}},
         {id: 'new-project', name: '新项目', sessionIds: [], messageCount: 0, materialCount: 0, snapshot: null}], programs: [
         {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', action:'joke', description:'讲个笑话。'},
@@ -966,6 +966,40 @@ async function verifyBusinessSessionStatus(page) {
 function canvasInputRoutes(page) {
   return page.$$eval('[data-edge-id^="channel"][data-edge-id$="-main"] .bc-edge-line',
     paths => paths.map(path => [path.closest('[data-edge-id]').dataset.edgeId, path.getAttribute('d')]).sort());
+}
+
+async function assertDefaultEdgeLabels(page, selector = '#businessCanvas') {
+  const result = await page.$eval(selector, svg => {
+    const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+    const boxes = [...svg.querySelectorAll('.bc-node')].map(node => {
+      const b = node.querySelector('.bc-shape').getBBox();
+      const {e, f} = node.transform.baseVal.consolidate().matrix;
+      return {id: node.dataset.nodeId, box: [e + b.x, f + b.y, e + b.x + b.width, f + b.y + b.height]};
+    });
+    const lines = [], labels = [], issues = [];
+    for (const group of svg.querySelectorAll('.bc-edge')) {
+      const id = group.dataset.edgeId;
+      const points = group.querySelector('.bc-edge-line').getAttribute('d').slice(1)
+        .split('L').map(pair => pair.trim().split(/\s+/).map(Number));
+      for (let i = 1; i < points.length; i++) {
+        const [x, y] = points[i], [px, py] = points[i - 1];
+        lines.push({id, box: [Math.min(x, px)-0.5, Math.min(y, py)-0.5, Math.max(x, px)+0.5, Math.max(y, py)+0.5]});
+      }
+      const text = group.querySelector('.bc-edge-label');
+      if (!text.textContent) continue;
+      const b = text.getBBox(), halo = parseFloat(getComputedStyle(text).strokeWidth) / 2;
+      labels.push({id, box: [b.x-halo, b.y-halo, b.x+b.width+halo, b.y+b.height+halo]});
+    }
+    for (const label of labels) {
+      if (!lines.some(line => line.id === label.id && overlaps(line.box, label.box))) issues.push(label.id + ' off its line');
+      for (const obstacle of [...boxes, ...lines, ...labels]) {
+        if (obstacle.id !== label.id && overlaps(obstacle.box, label.box)) issues.push([label.id, obstacle.id]);
+      }
+    }
+    return {ids: labels.map(label => label.id), issues};
+  });
+  for (const branch of ['artifacts', 'material', 'snapshot']) assert.ok(result.ids.includes('project-' + branch + ':chord'));
+  assert.deepEqual(result.issues, [], 'Restored edge labels should be clear of nodes, other labels and unrelated lines');
 }
 
 async function assertMainRows(page, {recording = false, expanded = false} = {}) {
@@ -1232,6 +1266,7 @@ async function verifyCanvasVoice(page) {
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
   await page.click('#navActivity');
   await page.click('#navBusiness');
+  await page.waitForSelector('#businessVoiceControls #resumeIcon', {visible: true});
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
   const pausedArtwork = await visibleRecorderArtwork(page);
   for (const deltaY of [0, 160, -160, -650, -650]) {
@@ -2071,6 +2106,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click('#businessReset');
   assertSamePosition(relativePosition(await positions(), target.id, referenceId), original,
     'Reset must restore the default node layout');
+  await assertDefaultEdgeLabels(page);
   await page.reload();
   await waitForCanvas();
   assertSamePosition(relativePosition(await positions(), target.id, referenceId), original,
@@ -2101,7 +2137,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.parentElement.querySelectorAll(
         'button, a, [tabindex], [aria-expanded], foreignObject, .business-tools')].map(el => el.dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: ['browser']});
+    assert.deepEqual(stage, {outside: [], controls: ['browser', 'artifacts:chord']});
+    await assertDefaultEdgeLabels(page, selector);
     await page.tap(selector + ' [data-node-id="browser"]');
     await page.waitForSelector('.phone-browser-dialog[open] .bc-browser-bar', {visible:true});
     await page.tap('.phone-browser-dialog > button');
@@ -2142,7 +2179,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.tap('#phoneActivityToggle');
   await page.evaluate(() => { location.hash = 'business'; });
   await checkPhoneOverview('#businessPage');
-  assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id)), []);
+  assert.deepEqual(await page.$$eval('#businessPage button', buttons => buttons.filter(b => b.checkVisibility())
+    .map(b => [b.parentElement.id, b.textContent])), [['phoneArtifactProjects', '几何课程的制品']]);
   // A live desktop disclosure stays on the desktop when crossing the phone breakpoint.
   await page.setViewport({width: 1280, height: 760, hasTouch: false, isMobile: false});
   const toggle = '#businessCanvas [data-node-id="session:main"] .bc-activity-toggle';

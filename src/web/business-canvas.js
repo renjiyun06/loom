@@ -162,24 +162,34 @@ function edgeRoute(edge, source, target, blocks, useVia) {
   return simplify([...points, b]);
 }
 
-function labelPoint(points, text, obstacles) {
-  const w = Math.max(22, [...text].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 6.4 : 12), 0) + 9);
+function labelPoint(points, ink, obstacles) {
   let best = null;
   for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i], horizontal = a[1] === b[1];
-    const length = distance(a, b);
-    for (const t of [0.5, 0.33, 0.67]) {
-      const x = a[0] + (b[0] - a[0]) * t, y = a[1] + (b[1] - a[1]) * t;
-      const box = [x-w/2, y-9, x+w/2, y+9];
-      const overlaps = obstacles.filter(o => o[0] < box[2] && o[2] > box[0] &&
-        o[1] < box[3] && o[3] > box[1]).length;
-      const score = overlaps * 10000 + (horizontal ? 0 : 40) +
-        Math.max(0, (horizontal ? w : 18) - length) * 3 - Math.min(200, length) / 8 +
-        Math.abs(t - 0.5) * 8;
-      if (!best || score < best.score) best = { x, y, box, score };
+    const a = points[i - 1], b = points[i];
+    const axis = a[1] === b[1] ? 0 : 1, cross = 1 - axis;
+    const start = Math.min(a[axis], b[axis]), end = Math.max(a[axis], b[axis]);
+    const events = [[start, 0], [end, 0]];
+    // Sweeping the label's anchor along this segment finds even a narrow free span.
+    for (const {box, weight} of obstacles) {
+      if (a[cross] + ink[cross + 2] <= box[cross] || a[cross] + ink[cross] >= box[cross + 2]) continue;
+      const lo = Math.max(start, box[axis] - ink[axis + 2]);
+      const hi = Math.min(end, box[axis + 2] - ink[axis]);
+      if (lo < hi) events.push([lo, weight], [hi, -weight]);
+    }
+    events.sort((a, b) => a[0] - b[0]);
+    let cost = 0;
+    for (let j = 0; j < events.length - 1; j++) {
+      const [lo, delta] = events[j], hi = events[j + 1][0];
+      cost += delta;
+      if (lo === hi) continue;
+      const mid = (lo + hi) / 2;
+      const overhang = Math.max(0, start - mid - ink[axis], mid + ink[axis + 2] - end);
+      const score = cost + overhang * 2 + axis * 25 - Math.min(150, hi - lo) / 8;
+      if (!best || score < best.score) best = { x: axis === 0 ? mid : a[0], y: axis === 1 ? mid : a[1], score };
     }
   }
-  return best || { x: points[0][0], y: points[0][1], box: [0,0,0,0] };
+  const {x, y} = best ?? {x: points[0][0], y: points[0][1]};
+  return {x, y, box: [x + ink[0], y + ink[1], x + ink[2], y + ink[3]]};
 }
 
 const glyphs = {
@@ -365,6 +375,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   svg.classList.add("business-canvas");
   const { positions, camera, fullView } = readOnly ? {positions: new Map(), fullView: true} : loadLayout();
   const nodeGroups = new Map(), edgeGroups = new Map();
+  const labelMetrics = new Map();
   const detailSlots = new Map();
   let detailSpaceReserved = false;
   let nodes = new Map(), edges = [], gesture = null, exampleLayer;
@@ -704,7 +715,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (routeFrame) cancelAnimationFrame(routeFrame);
     routeFrame = 0;
     const blocks = [...nodes.values()].map(n => rectangle(n, 7));
-    const labelBlocks = blocks.slice();
+    const labelBlocks = blocks.map(box => ({box, weight: 10000}));
+    const tracks = [], labels = [];
     const routes = [], miniEdges = [];
     const seen = new Set();
     for (const e of edges) {
@@ -725,20 +737,35 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         target.x === target.data.x && target.y === target.data.y;
       const points = edgeRoute(e, source, target, blocks, originalRoute);
       routes.push(...points);
+      for (let i = 1; i < points.length; i++) {
+        const [ax, ay] = points[i - 1], [bx, by] = points[i];
+        tracks.push({id: e.id, weight: 1000, box: [Math.min(ax, bx) - 2, Math.min(ay, by) - 2,
+          Math.max(ax, bx) + 2, Math.max(ay, by) + 2]});
+      }
       const d = points.map((p,i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
       if (minimap) miniEdges.push(d);
       group.classList.toggle("is-active", !!e.active);
       group.children[0].setAttribute("d", d);
       group.children[1].setAttribute("d", d);
       const label = String(e.label ?? ""), text = group.children[2];
-      text.textContent = label;
-      if (label) {
-        const place = labelPoint(points, label, labelBlocks);
-        labelBlocks.push(place.box);
-        routes.push([place.box[0], place.box[1]], [place.box[2], place.box[3]]);
-        text.setAttribute("x", place.x);
-        text.setAttribute("y", place.y);
-      }
+      if (text.textContent !== label) text.textContent = label;
+      if (label) labels.push({id: e.id, points, text, label});
+    }
+    // Measure newly seen labels together, before writing any new coordinates.
+    for (const {label, text} of labels) {
+      if (labelMetrics.has(label)) continue;
+      const b = text.getBBox();
+      const x = b.x - Number(text.getAttribute("x")), y = b.y - Number(text.getAttribute("y"));
+      if (b.width > 0) labelMetrics.set(label, [x - 3, y - 3, x + b.width + 3, y + b.height + 3]);
+    }
+    for (const {id, points, text, label} of labels) {
+      const ink = labelMetrics.get(label);
+      if (!ink) continue;
+      const place = labelPoint(points, ink, labelBlocks.concat(tracks.filter(track => track.id !== id)));
+      labelBlocks.push({box: place.box, weight: 10000});
+      routes.push([place.box[0], place.box[1]], [place.box[2], place.box[3]]);
+      text.setAttribute("x", place.x);
+      text.setAttribute("y", place.y);
     }
     for (const [id, group] of edgeGroups) {
       if (!seen.has(id)) { group.remove(); edgeGroups.delete(id); }

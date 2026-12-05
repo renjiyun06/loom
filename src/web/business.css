@@ -39,7 +39,7 @@
 .bc-standing-chat > header { display:flex; align-items:center; justify-content:space-between; padding:.35rem .6rem .35rem 1rem; border-bottom:1px solid var(--line); }
 .bc-standing-chat > header h2 { margin:0; font-size:var(--type-subheading); }
 .bc-standing-chat > header button { width:2rem; }
-.bc-standing-chat .chat-picker { display:none; }
+.bc-standing-chat #chatPicker { display:none; }
 .bc-standing-chat .draft-files { max-height:6rem; overflow-y:auto; }
 #businessDepth[aria-pressed="true"] { background: var(--active); }
 .desktop-business-stage[data-depth] #businessMinimap,

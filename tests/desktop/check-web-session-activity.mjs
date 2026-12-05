@@ -1771,6 +1771,16 @@ async function verifyWorkspaceVoice(page, origin) {
       order:[...strip.children].map(child => child.id || child.className)};
   });
   const waveWidths = () => page.$$eval('#recordingStrip .recording-wave', waves => waves.map(wave => getComputedStyle(wave).width));
+  const assertComposerRow = async () => {
+    const actions = await page.evaluate(() => ['#attachButton', '#cancelRecording', '#toggleRecording', '#confirmRecording',
+      '#conversationMode', '#sessionPause', '#sendButton'].map(sel => {
+      const button = document.querySelector(sel), r = button.getBoundingClientRect();
+      return {x:r.x, right:r.right, y:r.y + r.height/2, width:r.width,
+        reachable:button.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))};
+    }));
+    assert.ok(actions.every((item, i) => item.reachable && item.width > 0 && Math.abs(item.y - actions[0].y) < 2 &&
+      (!i || actions[i - 1].right <= item.x + 1)), 'Keep each composer action reachable on one row: ' + JSON.stringify(actions));
+  };
   const assertExpandedAt = async (mic, host) => {
     const row = await page.$eval(host + ' #inlineVoiceControls', async controls => {
       await Promise.all(controls.getAnimations().map(animation => animation.finished));
@@ -1795,6 +1805,7 @@ async function verifyWorkspaceVoice(page, origin) {
         Math.abs(frame.left + frame.inset - cancel.left) <= 1 &&
         Math.abs(attachment.top + attachment.height / 2 - mic.top - mic.height / 2) <= 1,
         'The microphone and expanded strip start immediately after the attachment: ' + JSON.stringify({attachment, mic, row}));
+      await assertComposerRow();
       return;
     }
     assert.ok(cancel.left < mic.left, 'Floating toolbars expand to the left.');
@@ -1954,6 +1965,12 @@ async function verifyWorkspaceVoice(page, origin) {
     const r = panel.getBoundingClientRect();
     return r.left >= 0 && r.right <= innerWidth && r.bottom < visualViewport.height && r.top > visualViewport.height / 2;
   }));
+  await page.evaluate(() => { location.hash = 'chat'; });
+  await page.waitForSelector('.composer-actions #inlineVoice #toggleRecording:enabled', {visible:true});
+  assert.equal(await page.$eval('#voiceDestination', el => el.innerText), 'cedar');
+  await assertComposerRow();
+  await page.evaluate(() => { location.hash = 'zhihu'; });
+  await page.waitForSelector('#workspaceVoiceDock #inlineVoice #cancelRecording', {visible:true});
   await page.tap(inline + ' #cancelRecording');
   await page.waitForSelector('#workspaceVoiceDock #recordButton', {visible:true});
   await page.evaluate(() => { location.hash = 'chat'; });
@@ -1961,6 +1978,20 @@ async function verifyWorkspaceVoice(page, origin) {
   const phoneChatMic = await micRect();
   await checkPhoneReveal('left');
   await page.waitForSelector(active, {visible:true});
+  await assertExpandedAt(phoneChatMic, '.composer-actions');
+  await page.tap('#conversationMode');
+  const humor = '#modeOptions [data-id="humor"]';
+  await page.waitForSelector(humor, {visible:true});
+  assert.ok(await page.$eval(humor, option => {
+    const r = option.getBoundingClientRect(), trigger = document.querySelector('#conversationMode').getBoundingClientRect();
+    return r.bottom <= trigger.top && r.left >= 0 && r.right <= innerWidth &&
+      option.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+  }), 'Mode options can be tapped above the open recorder');
+  await page.tap(humor);
+  await page.waitForFunction(() => {
+    const trigger = document.querySelector('#conversationMode');
+    return trigger.value === 'humor' && !trigger.disabled && trigger.getAttribute('aria-expanded') === 'false';
+  });
   await assertExpandedAt(phoneChatMic, '.composer-actions');
   assert.deepEqual(await recorderStyle(), phoneStyle, 'The compact Chat recorder should match the touch toolbar');
   const [leftWave, rightWave] = await waveWidths();
@@ -1974,7 +2005,10 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.tap('#recordButton');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(widerMic, '.composer-actions');
-  assert.deepEqual(await waveWidths(), phoneWaveWidths, 'With enough room the touch composer matches the workspace recorder');
+  const widerWaves = await waveWidths();
+  assert.equal(widerWaves[0], widerWaves[1]);
+  assert.ok(parseFloat(widerWaves[0]) > parseFloat(leftWave) && parseFloat(widerWaves[0]) <= parseFloat(phoneWaveWidths[0]),
+    'The waveform grows into the available space on the wider phone');
   await page.tap(inline + ' #cancelRecording');
 }
 
@@ -3467,18 +3501,22 @@ async function run() {
       assert.ok(Object.values(placement).every(Boolean), JSON.stringify(placement));
     };
     await verifyPickerPosition();
+    const chooseMode = async id => {
+      await shell.click('#conversationMode');
+      await shell.click('#modeOptions [data-id="' + id + '"]');
+    };
     const checkMode = async (current, change) => {
       await shell.waitForSelector('#composer #conversationMode:enabled', {visible:true});
       assert.equal(await shell.$('#settingsDialog #conversationMode'), null);
       assert.ok(await shell.$eval('#conversationMode', field => {
         const mode = field.getBoundingClientRect(), pause = document.querySelector('#sessionPause').getBoundingClientRect();
         const send = document.querySelector('#sendButton').getBoundingClientRect();
-        return pause.right <= mode.left && mode.right <= send.left && Math.abs((mode.top + mode.bottom - pause.top - pause.bottom) / 2) < 2 &&
+        return mode.right <= pause.left && pause.right <= send.left && Math.abs((mode.top + mode.bottom - pause.top - pause.bottom) / 2) < 2 &&
           field.contains(document.elementFromPoint(mode.x + mode.width / 2, mode.y + mode.height / 2));
       }), 'The current mode is visible and reachable beside pause');
       assert.equal(await shell.$eval('#conversationMode', field => field.value), current);
       if (change) {
-        await shell.select('#conversationMode', change);
+        await chooseMode(change);
         await shell.waitForFunction(id => {
           const field = document.querySelector('#conversationMode');
           return !field.disabled && field.value === id;
@@ -3486,9 +3524,16 @@ async function run() {
       }
     };
     await checkMode('default');
+    await shell.focus('#conversationMode');
+    await shell.keyboard.press('ArrowDown');
+    await shell.waitForFunction(() => document.activeElement.matches('#modeOptions [data-id="default"][aria-selected="true"]'));
+    await shell.keyboard.press('End');
+    await shell.waitForFunction(() => document.activeElement.matches('#modeOptions [data-id="humor"]'));
+    await shell.keyboard.press('Escape');
+    assert.ok(await shell.$eval('#conversationMode', button => document.activeElement === button && button.getAttribute('aria-expanded') === 'false'));
     modeWriteGate = Promise.withResolvers();
     await shell.type('#messageInput', '草稿');
-    await shell.select('#conversationMode', 'humor');
+    await chooseMode('humor');
     assert.ok(await shell.$eval('#sendButton', button => button.disabled));
     await chooseChat('cedar');
     await checkMode('default');

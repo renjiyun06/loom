@@ -470,8 +470,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
 }
 .activity-card-header .session-pause svg { width: .95rem; height: .95rem; }
 .session-control-error { margin: .25rem .85rem; }
-#sessionPause { margin-inline-start: auto; min-height: 2.75rem; }
-#sessionPause + .send { margin-inline-start: .15rem; }
+#sessionPause { min-height: 2.75rem; }
 .activity-card-heading {
   display: flex;
   flex: 1;
@@ -1032,28 +1031,29 @@ button[aria-expanded="true"] > .activity-card-chevron {
 :root[data-visual-viewport] .composer textarea {
   max-height: clamp(2.75rem, calc(var(--visible-height) * .24), 10rem);
 }
-.composer-actions, .tool-buttons { display: flex; align-items: center; gap: .2rem; }
-.composer-actions { flex-wrap: wrap; justify-content: flex-end; padding: 0 .15rem .15rem; }
+.composer-actions {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center; gap: .2rem; padding: 0 .15rem .15rem;
+}
 .composer-status { margin: 0; color: var(--muted); font-size: var(--type-caption); }
-.composer-mode {
-  flex: none; display: block; padding-inline: .35rem .1rem; color: var(--ink);
-  font-family: inherit; font-size: var(--type-caption); cursor: pointer;
-}
-.composer-mode:disabled { cursor: default; }
-.composer-mode:hover:enabled, .composer-mode:focus-visible { background-color: var(--active); }
 #composer { container: chat-composer / inline-size; }
-@container chat-composer (max-width: 26rem) {
-  .composer-actions:has(#inlineVoice .recording:not([hidden])) {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
-    grid-template-areas: "status pause mode" "tools tools send";
-  }
-  .composer-actions > .tool-buttons { grid-area: tools; justify-self: start; }
-  .composer-actions > .composer-status { grid-area: status; }
-  .composer-actions > .session-pause { grid-area: pause; }
-  .composer-actions > .composer-mode { grid-area: mode; }
-  .composer-actions > .send { grid-area: send; }
+.tool-buttons { display: flex; align-items: center; min-width: 0; }
+.tool-buttons > #attachButton { flex: none; }
+#conversationMode { min-height: 2.75rem; white-space: nowrap; }
+#modeOptions { inset-inline: auto 0; }
+@container chat-composer (max-width: 21rem) {
+  .composer-actions { column-gap: 0; }
+  .composer-actions :is(#attachButton, #sendButton) { width: 2rem; }
+  .composer-actions :is(#conversationMode, #sessionPause) { padding-inline: .2rem; }
+  .composer-actions:has(.recording:not([hidden])) .mode-suffix { display: none; }
 }
-.tool-buttons { flex: none; gap: 0; }
+@container chat-composer (max-width: 24rem) {
+  .tool-buttons #inlineVoice:has(.recording:not([hidden])) #voiceDestination {
+    position: absolute; inset-inline: .25rem; bottom: 1px; z-index: 1;
+    max-width: none; padding: 0; border: 0; text-align: center;
+    font-size: .625rem; line-height: 1; pointer-events: none;
+  }
+}
 .composer-icon, .send { width: 2.5rem; min-height: 2.75rem; padding: 0; color: var(--accent); }
 .composer-icon svg, .send svg {
   width: 1rem;
@@ -1259,9 +1259,10 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 .workspace-voice { position: relative; flex: none; display: flex; align-items: center; }
 .composer-actions .workspace-voice {
-  /* Reserve room for the attachment, session and send controls on the same row. */
-  --voice-strip-width: clamp(9rem, calc(100vw - 11rem), 12rem);
+  flex: 0 1 auto; min-width: 0;
 }
+.tool-buttons :is(#inlineVoice, #inlineVoiceControls) { min-width: 0; }
+.tool-buttons #inlineVoiceControls > .recording { flex-basis: 100%; }
 #inlineVoice { display: flex; align-items: center; }
 #voiceRecipientList {
   display: flex; align-items: center; max-width: min(18rem, 56vw);
@@ -1592,7 +1593,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 
 @media (max-width: 22rem) {
-  .composer-actions:has(.recording:not([hidden])) { column-gap: 0; }
   .phone-chat-header {
     column-gap: .15rem;
     padding-inline: max(.2rem, env(safe-area-inset-left)) max(.2rem, env(safe-area-inset-right));

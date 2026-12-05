@@ -263,6 +263,7 @@ SOFTWARE.</metadata>
             <form class="composer" id="composer" method="post" aria-label="撰写消息">
               <ul class="attachment-list draft-files" id="draftFiles" aria-label="待发送的附件" hidden></ul>
               <textarea id="messageInput" name="text" rows="2" aria-label="输入消息"></textarea>
+              <p class="composer-status" id="composerStatus" role="status" hidden></p>
               <div class="composer-actions">
                 <div class="tool-buttons" role="group" aria-label="附件和语音">
                   <input type="file" id="fileInput" multiple hidden>
@@ -300,11 +301,14 @@ SOFTWARE.</metadata>
                   </div>
                   <input type="file" id="audioInput" accept="audio/*,.m4a,.webm,.ogg" hidden>
                 </div>
-                <p class="composer-status" id="composerStatus" role="status" hidden></p>
+                <div class="chat-picker mode-picker">
+                  <button type="button" id="conversationMode" aria-label="切换对话模式" aria-haspopup="listbox" aria-controls="modeOptions" aria-expanded="false" aria-describedby="conversationModeStatus" disabled>
+                    <span id="modeName">对话模式</span>
+                    <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
+                  </button>
+                  <div class="chat-options" id="modeOptions" role="listbox" aria-label="对话模式" hidden></div>
+                </div>
                 <button type="button" class="quiet session-pause" id="sessionPause" aria-label="暂停主会话" disabled>暂停</button>
-                <select class="quiet composer-mode" id="conversationMode" aria-label="对话模式" aria-describedby="conversationModeStatus" disabled>
-                  <option value="">对话模式</option>
-                </select>
                 <button class="quiet send" id="sendButton" type="submit" aria-label="发送" disabled>
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg>
                 </button>

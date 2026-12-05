@@ -36,6 +36,7 @@ const settingsModel = $("settingsModel");
 const settingsEffort = $("settingsEffort");
 const settingsFast = $("settingsFast");
 const conversationMode = $("conversationMode");
+const modeOptions = $("modeOptions");
 const saveSettingsButton = $("saveSettings");
 const notificationToggle = $("notificationToggle");
 const imagePreview = $("imagePreview");
@@ -95,14 +96,7 @@ async function refreshChatEntries() {
     if (chatEntriesRequest !== request || !Array.isArray(data?.sessions) || !data.sessions.includes("main")) return;
     registeredChats = data.sessions;
     businessPage?.refreshChatEntries();
-    chatOptions.replaceChildren(...registeredChats.map(id => {
-      const option = element("button", "", id === "main" ? "主会话" : id);
-      option.type = "button";
-      option.tabIndex = -1;
-      option.dataset.id = id;
-      option.setAttribute("role", "option");
-      return option;
-    }));
+    chatOptions.replaceChildren(...registeredChats.map(id => pickerOption(id, chatLabel(id))));
     updateChatLabels();
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
@@ -189,39 +183,50 @@ function updateChatLabels() {
   $("callQueue")?.setAttribute("aria-label", label + "调用队列");
 }
 
-function showChatOptions(open, restoreFocus = false) {
-  if (!chatOptions) return;
-  chatOptions.hidden = !open;
-  chatPicker.setAttribute("aria-expanded", String(open));
-  if (open) chatOptions.querySelector('[aria-selected="true"]')?.focus({preventScroll: true});
-  else if (restoreFocus) chatPicker.focus({preventScroll: true});
+function pickerOption(id, label) {
+  const option = element("button", "", label);
+  option.type = "button";
+  option.tabIndex = -1;
+  option.dataset.id = id;
+  option.setAttribute("role", "option");
+  return option;
 }
 
-chatPicker?.addEventListener("click", () => showChatOptions(chatOptions.hidden));
-chatPicker?.addEventListener("keydown", event => {
-  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-  event.preventDefault();
-  showChatOptions(true);
-});
-chatOptions?.addEventListener("click", event => {
-  const option = event.target.closest('[role="option"]');
-  if (!option) return;
-  showChatOptions(false, true);
-  selectChat(option.dataset.id);
-});
-chatOptions?.addEventListener("keydown", event => {
-  const options = [...chatOptions.children];
-  const index = options.indexOf(document.activeElement);
-  if (event.key === "Escape") { event.preventDefault(); showChatOptions(false, true); return; }
-  const target = {Home: 0, End: options.length - 1, ArrowDown: (index + 1) % options.length,
-    ArrowUp: (index - 1 + options.length) % options.length}[event.key];
-  if (target === undefined) return;
-  event.preventDefault();
-  options[target].focus({preventScroll: true});
-});
-for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, event => {
-  if (chatOptions && !chatOptions.hidden && !$("chatPicker").contains(event.target)) showChatOptions(false);
-});
+function bindPicker(trigger, list, choose) {
+  function show(open, restoreFocus = false) {
+    list.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+    if (open) list.querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
+    else if (restoreFocus) trigger.focus({preventScroll:true});
+  }
+  trigger.addEventListener("click", () => show(list.hidden));
+  trigger.addEventListener("keydown", event => {
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    show(true);
+  });
+  list.addEventListener("click", event => {
+    const option = event.target.closest('[role="option"]');
+    if (!option) return;
+    show(false, true);
+    choose(option.dataset.id);
+  });
+  list.addEventListener("keydown", event => {
+    if (event.key === "Escape") { event.preventDefault(); show(false, true); return; }
+    const options = [...list.children], index = options.indexOf(document.activeElement);
+    const target = {Home:0, End:options.length - 1, ArrowDown:(index + 1) % options.length,
+      ArrowUp:(index - 1 + options.length) % options.length}[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    options[target].focus({preventScroll:true});
+  });
+  for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, event => {
+    if (!list.hidden && !trigger.parentElement.contains(event.target)) show(false);
+  });
+  return show;
+}
+const showChatOptions = chatPicker && bindPicker(chatPicker, chatOptions, selectChat);
+const showModeOptions = bindPicker(conversationMode, modeOptions, selectMode);
 let authenticated = false;
 let workspacePage = "chat";
 let drawerBusinessOpen = false;
@@ -943,15 +948,31 @@ function updateToolbarControls() {
   window.LoomLoading.setText(saveSettingsButton, saving ? "正在保存…" : "保存设置", saving);
 }
 
+function displayMode(id, modes) {
+  if (modes) modeOptions.replaceChildren(...modes.map(mode => pickerOption(mode.id, mode.label)));
+  let label = "对话模式";
+  for (const option of modeOptions.children) {
+    const selected = option.dataset.id === id;
+    option.setAttribute("aria-selected", String(selected));
+    if (selected) label = option.textContent;
+  }
+  conversationMode.value = id;
+  conversationMode.setAttribute("aria-label", id ? "切换对话模式，当前为" + label : "切换对话模式");
+  const name = $("modeName");
+  if (label.length > 2 && label.endsWith("模式")) name.replaceChildren(label.slice(0, -2), element("span", "mode-suffix", "模式"));
+  else name.textContent = label;
+}
+
 async function readModeSettings(notice = "") {
   if (!authenticated || modeRead || chatDrafts.get(chatId)?.modeSave || Date.now() < nextModeRead) return;
   const request = modeRead = new AbortController();
   const timeout = window.setTimeout(() => request.abort(), 8000);
+  showModeOptions(false);
   updateToolbarControls();
   try {
     const data = await api(chatPath("mode"), {signal:request.signal});
     if (modeRead !== request) return;
-    fillSelect(conversationMode, data.modes.map(({id, label}) => ({value:id, label})), data.selected);
+    displayMode(data.selected, data.modes);
     nextModeRead = Infinity;
     showError("conversationModeStatus", notice);
   } catch (error) {
@@ -959,7 +980,7 @@ async function readModeSettings(notice = "") {
     if (error.status === 401) leaveChat(signInExpired);
     else {
       nextModeRead = Date.now() + 10000;
-      fillSelect(conversationMode, [{value:"", label:"对话模式"}], "");
+      displayMode("", []);
       showError("conversationModeStatus", "暂时无法读取对话模式，稍后会重试。");
     }
   } finally {
@@ -968,18 +989,19 @@ async function readModeSettings(notice = "") {
   }
 }
 
-conversationMode.addEventListener("change", async () => {
-  if (conversationMode.disabled) return;
+async function selectMode(id) {
+  if (conversationMode.disabled || conversationMode.value === id) return;
   const draft = chatDraft();
   const request = draft.modeSave = new AbortController();
   const timeout = window.setTimeout(() => request.abort(), 15000);
   let notice = "";
+  displayMode(id);
   showError("conversationModeStatus");
   updateComposer();
   try {
     const result = await api(chatPath("mode"), {method:"POST", signal:request.signal,
-      headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:conversationMode.value})});
-    if (draft === chatDrafts.get(chatId)) conversationMode.value = result.selected;
+      headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:id})});
+    if (draft === chatDrafts.get(chatId)) displayMode(result.selected);
   } catch (error) {
     if (draft !== chatDrafts.get(chatId)) return;
     if (error.status === 401) leaveChat(signInExpired);
@@ -993,7 +1015,7 @@ conversationMode.addEventListener("change", async () => {
     if (draft === chatDrafts.get(chatId)) readModeSettings(notice);
     if (authenticated) updateComposer();
   }
-});
+}
 
 async function showSettings() {
   if (settingsDialog.open || !authenticated) return;
@@ -1149,7 +1171,8 @@ function resetChatView(switching = false) {
   modeRead?.abort();
   modeRead = undefined;
   nextModeRead = 0;
-  fillSelect(conversationMode, [{value:"", label:"对话模式"}], "");
+  showModeOptions(false);
+  displayMode("", []);
   showError("conversationModeStatus");
   resetMessageHistory();
   stopToolbarRead();

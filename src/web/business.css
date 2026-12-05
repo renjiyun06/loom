@@ -171,7 +171,7 @@
   display: flex;
   align-items: center;
 }
-.canvas-toolbar {
+.canvas-toolbar, .tool-buttons #inlineVoice:has(.recording:not([hidden])) {
   padding: .1rem;
   border: 1px solid var(--line);
   border-radius: .5rem;
@@ -184,20 +184,19 @@
   width: 1.75rem; height: 1.75rem; min-height: 0; padding: 0; border: 0;
   border-radius: .25rem; background: transparent; color: var(--ink);
 }
-.canvas-toolbar svg, .canvas-toolbar #recordButton svg, .bc-voice-button svg { width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.canvas-toolbar svg, .canvas-toolbar #recordButton svg, .bc-voice-button svg, .voice-strip-controls .composer-icon svg { width: .9rem; height: .9rem; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 #businessZoomValue { min-width: 2.6rem; text-align: center; font-variant-numeric: tabular-nums; font-size: .75rem; }
 .business-tools #businessFit { border-inline-start: 1px solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
-.canvas-toolbar, .canvas-toolbar .workspace-voice { --voice-button-width: 1.75rem; --voice-button-height: 1.75rem; }
 #businessTools .workspace-voice { box-shadow: inset 1px 0 var(--line); }
 .workspace-voice-dock { z-index: 5; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
-  :is(.workspace-voice-dock, .business-voice-panel):has(.recording:not([hidden])) {
+  :is(.workspace-voice-dock, .business-voice-panel, .tool-buttons #inlineVoice):has(.recording:not([hidden])) {
     background: transparent;
     border-color: transparent;
   }
+  .tool-buttons #inlineVoice:has(.recording:not([hidden])) { margin-block: calc(-.1rem - 1px); }
 }
 @media (pointer: coarse) {
-  .canvas-toolbar, .canvas-toolbar .workspace-voice { --voice-button-width: 2.75rem; --voice-button-height: 2.75rem; }
   .canvas-toolbar button, .canvas-toolbar #recordButton { width: 2.75rem; height: 2.75rem; }
 }
 .business-notice {
@@ -239,10 +238,10 @@
 .bc-keyboard-button svg { width:1rem; height:1rem; }
 .bc-voice-button[aria-expanded="true"] { visibility: hidden; }
 .bc-voice-button:disabled { opacity: .45; }
-.bc-voice-button:focus-visible, .business-voice-panel .composer-icon:focus-visible {
+.bc-voice-button:focus-visible, .voice-strip-controls .composer-icon:focus-visible {
   position: relative; outline: none;
 }
-.bc-voice-button:focus-visible::after, .business-voice-panel .composer-icon:focus-visible::after {
+.bc-voice-button:focus-visible::after, .voice-strip-controls .composer-icon:focus-visible::after {
   content: ""; position: absolute; bottom: 1px; width: 12px; left: calc(50% - 6px);
   border-bottom: 2px solid currentColor; pointer-events: none;
 }

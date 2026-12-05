@@ -1192,7 +1192,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 #recordButton, .recording .composer-icon { color: #737373; }
 #recordButton { width: 2.125rem; min-height: 2.25rem; }
 .recording .composer-icon { width: 1.75rem; min-height: 2rem; border-radius: 4px; }
-#composer .recording .composer-icon svg { width: .875rem; height: .875rem; }
+.tool-buttons > .recording .composer-icon svg { width: .875rem; height: .875rem; }
 @media (pointer: coarse) {
   .voice-controls button { min-width: 40px; min-height: 40px; }
   #recordButton { width: 2.5rem; min-height: 2.75rem; }
@@ -1210,8 +1210,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 
 .workspace-voice, .business-voice-panel {
-  --voice-button-width: 2.125rem;
-  --voice-button-height: 2.25rem;
+  --voice-button-width: 1.75rem;
+  --voice-button-height: 1.75rem;
   --voice-strip-width: clamp(9rem, 47vw, 12rem);
 }
 .workspace-voice { position: relative; flex: none; display: flex; align-items: center; }
@@ -1237,6 +1237,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   height: var(--voice-button-height);
   min-height: 0;
 }
+.voice-strip-controls .recording .composer-icon { border: 0; }
 .voice-strip-controls .recording-wave {
   flex: 1;
   min-width: 0;
@@ -1260,10 +1261,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   overflow-wrap: anywhere;
 }
 @media (pointer: coarse) {
-  .workspace-voice { --voice-button-width: 2.5rem; --voice-button-height: 2.75rem; }
-}
-@media (max-width: 22rem) {
-  .composer-actions .workspace-voice { --voice-strip-width: 8.5rem; }
+  .workspace-voice, .business-voice-panel { --voice-button-width: 2.75rem; --voice-button-height: 2.75rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .voice-strip-controls {
@@ -1528,6 +1526,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 
 @media (max-width: 22rem) {
+  .workspace-voice { --voice-strip-width: 9rem; }
+  .composer-actions:has(.recording:not([hidden])) { column-gap: 0; }
   .phone-chat-header {
     column-gap: .15rem;
     padding-inline: max(.2rem, env(safe-area-inset-left)) max(.2rem, env(safe-area-inset-right));

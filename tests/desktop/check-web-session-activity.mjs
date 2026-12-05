@@ -1666,6 +1666,21 @@ async function verifyWorkspaceVoice(page, origin) {
     assert.ok(states[2].left && states[2].right);
   }
   const micRect = () => page.$eval('#recordButton', mic => mic.getBoundingClientRect().toJSON());
+  const recorderStyle = () => page.$eval('#recordingStrip', strip => {
+    const frame = getComputedStyle(strip.closest('.tool-buttons #inlineVoice, .canvas-toolbar'));
+    const waves = [...strip.querySelectorAll('.recording-wave')].map(wave => {
+      const bar = getComputedStyle(wave.firstElementChild);
+      return [wave.childElementCount, getComputedStyle(wave).justifyContent, bar.backgroundColor, bar.height, bar.borderRadius];
+    });
+    const buttons = [...strip.querySelectorAll('button')].map(button => {
+      const style = getComputedStyle(button), icon = getComputedStyle(button.querySelector('svg:not([hidden])'));
+      return [button.offsetWidth, button.offsetHeight, style.border, style.borderRadius, style.backgroundColor,
+        icon.width, icon.height, icon.stroke, icon.strokeWidth];
+    });
+    return {frame:[frame.backgroundColor, frame.border, frame.borderRadius, frame.padding], waves, buttons,
+      order:[...strip.children].map(child => child.id || child.className)};
+  });
+  const waveWidths = () => page.$$eval('#recordingStrip .recording-wave', waves => waves.map(wave => getComputedStyle(wave).width));
   const assertExpandedAt = async (mic, host) => {
     const row = await page.$eval(host + ' #inlineVoiceControls', async controls => {
       await Promise.all(controls.getAnimations().map(animation => animation.finished));
@@ -1682,7 +1697,12 @@ async function verifyWorkspaceVoice(page, origin) {
       'Controls stay on the microphone row: ' + JSON.stringify({mic, row}));
     if (host === '.composer-actions') {
       const attachment = await page.$eval('#attachButton', el => el.getBoundingClientRect().toJSON());
-      assert.ok(Math.abs(attachment.right - mic.left) <= 1 && Math.abs(attachment.right - cancel.left) <= 1 &&
+      const frame = await page.$eval('#inlineVoice', el => {
+        const style = getComputedStyle(el);
+        return {left:el.getBoundingClientRect().left, inset:parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)};
+      });
+      assert.ok(Math.abs(attachment.right - mic.left) <= 1 && Math.abs(attachment.right - frame.left) <= 1 &&
+        Math.abs(frame.left + frame.inset - cancel.left) <= 1 &&
         Math.abs(attachment.top + attachment.height / 2 - mic.top - mic.height / 2) <= 1,
         'The microphone and expanded strip start immediately after the attachment: ' + JSON.stringify({attachment, mic, row}));
       return;
@@ -1749,6 +1769,8 @@ async function verifyWorkspaceVoice(page, origin) {
   await openVoice();
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(chatMic, '.composer-actions');
+  const chatStyle = await recorderStyle();
+  const chatWaveWidths = await waveWidths();
   assert.equal(await page.$eval('#inlineVoiceControls', controls => getComputedStyle(controls).animationName), 'none');
   await page.click(inline + ' #cancelRecording');
   assert.deepEqual(await page.$eval('#messageInput', input => [input.value, document.activeElement.id]), [draftText,'recordButton']);
@@ -1767,21 +1789,12 @@ async function verifyWorkspaceVoice(page, origin) {
     await assertNoMouseFeedback(page, '#businessTools #' + id);
   }
   const canvasMic = await micRect();
-  const recorderStyle = () => page.$eval('#recordingStrip', strip => {
-    const style = node => getComputedStyle(node);
-    const frame = style(strip.closest('.canvas-toolbar'));
-    const wave = style(strip.querySelector('.recording-wave span'));
-    const buttons = [...strip.querySelectorAll('button')].map(button => {
-      const icon = style(button.querySelector('svg:not([hidden])'));
-      return [button.offsetWidth, button.offsetHeight, icon.width, icon.height, icon.stroke, icon.strokeWidth];
-    });
-    return [frame.backgroundColor, frame.border, frame.borderRadius, wave.backgroundColor, buttons,
-      [...strip.children].map(child => child.id || child.className)];
-  });
   await openVoice();
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(canvasMic, '#businessTools');
   const toolbarStyle = await recorderStyle();
+  assert.deepEqual(chatStyle, toolbarStyle, 'Chat and Business should display the same expanded recorder');
+  assert.deepEqual(await waveWidths(), chatWaveWidths, 'The two waveforms should occupy the same space on desktop');
   for (const id of ['cancelRecording', 'toggleRecording', 'confirmRecording']) {
     await assertNoMouseFeedback(page, inline + ' #' + id);
   }
@@ -1795,7 +1808,7 @@ async function verifyWorkspaceVoice(page, origin) {
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), captures);
   await page.click(inline + ' #cancelRecording');
 
-  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+  await page.setViewport({width:320,height:700,isMobile:true,hasTouch:true});
   await installProbe();
   await page.evaluate(() => { location.hash = 'zhihu'; workspaceVoiceProbe.deny = true; });
   await page.waitForSelector('#phoneReaderPage', {visible:true});
@@ -1808,19 +1821,22 @@ async function verifyWorkspaceVoice(page, origin) {
   await checkPhoneReveal('right');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneMic, '#workspaceVoiceDock');
+  const phoneStyle = await recorderStyle();
+  const phoneWaveWidths = await waveWidths();
   assert.ok(await page.$eval(inline, panel => {
     const r = panel.getBoundingClientRect();
     return r.left >= 0 && r.right <= innerWidth && r.bottom < visualViewport.height && r.top > visualViewport.height / 2;
   }));
   await page.tap(inline + ' #cancelRecording');
   await page.waitForSelector('#workspaceVoiceDock #recordButton', {visible:true});
-  await page.setViewport({width:320,height:700,isMobile:true,hasTouch:true});
   await page.evaluate(() => { location.hash = 'chat'; });
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
   const phoneChatMic = await micRect();
   await checkPhoneReveal('left');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneChatMic, '.composer-actions');
+  assert.deepEqual(await recorderStyle(), phoneStyle, 'The compact Chat recorder should match the touch toolbar');
+  assert.deepEqual(await waveWidths(), phoneWaveWidths, 'A narrow phone should allocate the same width to the two waveforms');
   await page.tap(inline + ' #cancelRecording');
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
 }

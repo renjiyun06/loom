@@ -102,7 +102,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
   }
   const notice = element('span', 'bc-browser-notice');
   notice.setAttribute('role', 'status');
-  const retry = button('重新连接网页', '重连', () => connect(current()?.id, true));
   const sound = button('播放声音', '播放声音', () =>
     video
       .play()
@@ -111,11 +110,11 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
       })
       .catch(report)
   );
-  const foot = element('div', 'bc-browser-foot');
-  foot.append(notice, sound, retry);
-  retry.hidden = sound.hidden = true;
-  view.append(video, pad, foot);
-  body.append(rail, bar, view);
+  sound.className = 'bc-browser-sound';
+  sound.hidden = true;
+  bar.append(sound);
+  view.append(video, pad);
+  body.append(rail, bar, notice, view);
   let data = {tabs: [], active: null},
     version = 0,
     signature,
@@ -138,7 +137,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
       return;
     }
     notice.textContent = error.message || '浏览器连接失败。';
-    retry.hidden = false;
   }
   function showState(next) {
     data = next;
@@ -184,13 +182,15 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     forward.disabled = !next.canGoForward;
     reload.disabled = !tab?.url;
     if ((!body.hidden || openedMedia) && connectedId !== tab?.id) connect(tab?.id);
-    if (!tab && !body.hidden) notice.textContent = '在地址栏输入网址即可浏览。';
   }
   async function refresh() {
     const generation = version;
     try {
       const next = await api(base + 'state');
-      if (!disposed && generation === version) showState(next);
+      if (!disposed && generation === version) {
+        showState(next);
+        if (needsOpen && !next.active && !body.hidden) openWindow();
+      }
     } catch (error) {
       report(error);
     }
@@ -205,6 +205,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
       });
       if (disposed || generation !== version) return;
       version++;
+      notice.textContent = '';
       showState(next);
       return next;
     } catch (error) {
@@ -215,6 +216,12 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     const tab = current();
     if (tab) change({action, id: tab.id});
   }
+  let opening, needsOpen = false;
+  function openWindow() {
+    opening ??= change({action:'open'}).then(next => {
+      if (next?.active) needsOpen = false;
+    }).finally(() => { opening = null; });
+  }
   function setOpen(open) {
     body.hidden = !open;
     if (!open) expandRail(false);
@@ -222,10 +229,8 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     toggle.setAttribute('aria-label', open ? '收起浏览器' : '展开浏览器');
     toggle.title = toggle.getAttribute('aria-label');
     onToggle(open);
-    if (open) {
-      showState(data);
-      refresh();
-    }
+    needsOpen = open;
+    if (open) openWindow();
   }
   async function openTab(id, address) {
     const next = await change(id ? {action: 'select', id} : {action: 'new', url: address});
@@ -238,6 +243,8 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     event.preventDefault();
     const address = url.value.trim();
     if (!address) return;
+    if (opening) await opening;
+    if (disposed) return;
     url.blur();
     if (!current()) await openTab(null, address);
     else await change({action: 'navigate', url: address, id: current().id});
@@ -254,7 +261,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     video.load();
     if (mediaURL) URL.revokeObjectURL(mediaURL);
     mediaURL = undefined;
-    sound.hidden = retry.hidden = true;
+    sound.hidden = true;
   }
   async function connect(id, force = false) {
     if (disposed || (!force && connectedId === id)) return;
@@ -286,7 +293,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
       });
     }
     try {
-      notice.textContent = '正在打开网页…';
       if (typeof RTCPeerConnection === 'function') {
         try {
           await playBrowserPeer({id, video, fetchApi, signal,
@@ -294,7 +300,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
               if (signal.aborted) return;
               inputChannel = channel;
               notice.textContent = '';
-              retry.hidden = true;
             },
             onAutoplayBlocked() { sound.hidden = false; }
           });
@@ -302,7 +307,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
           if (signal.aborted) return;
           inputChannel = undefined;
           if (error.status === 401 || error.status === 403) throw error;
-          notice.textContent = '正在连接网页…';
         }
       }
       if (!window.MediaSource?.isTypeSupported(mime))
@@ -335,7 +339,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
         if (!started) {
           started = true;
           notice.textContent = '';
-          retry.hidden = true;
           video.play().catch(() => {
             if (!signal.aborted) sound.hidden = false;
           });
@@ -349,7 +352,8 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     } catch (error) {
       if (signal.aborted || disposed) return;
       report(error);
-      if (error.status !== 401 && openedMedia && window.MediaSource?.isTypeSupported(mime))
+      if (error.status !== 401 && error.status !== 403 && openedMedia &&
+          (typeof RTCPeerConnection === 'function' || window.MediaSource?.isTypeSupported(mime)))
         reconnect = setTimeout(() => connect(id, true), 4000);
     }
   }

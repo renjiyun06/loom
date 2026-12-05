@@ -66,10 +66,16 @@ const sessions = new LoginSessions(':memory:');
 let handler;
 let httpInputs = 0;
 const fallback = process.argv.includes('--fallback');
+let interruptOpen = fallback;
 const testAgent = process.argv.includes('--agent'), session = 'loom-browser-test-' + process.pid;
 let control, agent;
 const site = http.createServer((req, res) => {
   if (req.url === '/api/business/browser/input') httpInputs++;
+  if (interruptOpen && req.url === '/api/business/browser/action' && req.headers.cookie) {
+    interruptOpen = false;
+    req.resume();
+    return res.writeHead(503, {'Content-Type':'application/json'}).end(JSON.stringify({error:'Temporary launch failure'}));
+  }
   if (fallback && req.url === '/api/business/browser/peer' && req.headers.cookie) return res.writeHead(503).end();
   handler(req, res);
 });
@@ -99,6 +105,7 @@ try {
     await agent(`goto_url("chrome://version/")
 command_line = js("document.getElementById('command_line').textContent")
 assert "--remote-debugging-port=${debuggingPort}" in command_line and "--enable-automation" not in command_line
+assert "--headless" not in command_line
 goto_url("http://fixture.test/static")
 assert js("navigator.webdriver") is True
 assert js("document.querySelector('button').textContent") == "Change color"`);
@@ -136,6 +143,7 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   });
   const address = '.bc-browser-bar input',
     movie = '.bc-browser-screen video';
+  if (fallback) await page.waitForSelector('.bc-browser-tab.is-active', {timeout:35000});
   if (!testAgent) {
     await page.type(address, 'http://fixture.test/static');
     await page.keyboard.press('Enter');
@@ -167,7 +175,8 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   assert.match(await page.$eval('.bc-browser-tab.is-active', background), /^rgb\((\d+), \1, \1\)$/);
   await page.hover(address);
   await page.waitForFunction((sel, width) => document.querySelector(sel).clientWidth === width, {}, rail, railWidth);
-  assert.equal(await page.$eval('.bc-browser-foot', el => getComputedStyle(el).display), 'none');
+  assert.equal(await page.$('.bc-browser-foot, [aria-label="重新连接网页"]'), null);
+  assert.equal(await page.$eval('.bc-browser-notice', el => el.checkVisibility()), false);
   // The fixture has three stripes per two CSS pixels; upscaling a blurred capture cannot recreate them.
   const detail = await page.$eval(movie, v => {
     const canvas = document.createElement('canvas');
@@ -323,6 +332,7 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   await page.waitForFunction(
     () => document.querySelectorAll('.bc-browser-tab').length === 1
   );
+  await expectTab('Clicked', '0,0,255');
   const before = workspace.state();
   assert.equal(before.tabs[0].title, 'Clicked');
   assert.match(before.tabs[0].favicon, /^data:image\/png;base64,/);
@@ -341,7 +351,7 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
     await reopened.close();
   }
   console.log(
-    'Background Chrome, authenticated audio/video, mouse and keyboard, collapsed playback, navigation and vertical tabs passed.'
+    'Visible Business Chrome, authenticated audio/video, mouse and keyboard, collapsed playback, navigation and vertical tabs passed.'
   );
 } finally {
   control?.close();

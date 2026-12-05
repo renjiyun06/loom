@@ -367,7 +367,7 @@
 .bc-browser-body {
   --rail-width:44px;
   display:grid; position:relative; isolation:isolate; container-type:inline-size; overflow:hidden;
-  grid-template:44px minmax(0,1fr) / var(--rail-width) minmax(0,1fr);
+  grid-template:44px auto minmax(0,1fr) / var(--rail-width) minmax(0,1fr);
   border:1px solid var(--line); border-radius:.45rem; background:var(--surface);
   color:var(--ink); font-size:14px; line-height:1.35;
 }
@@ -409,19 +409,16 @@
 .bc-browser-address .ui-icon { width:14px; height:14px; }
 .bc-browser-address input { flex:1; min-width:0; width:100%; padding:2px 5px; border:none; background:transparent; color:var(--ink); font:inherit; }
 .bc-browser-address input:focus-visible { outline:none; }
-.bc-browser-screen { grid-area:2/2/3/3; position:relative; container-type:size; min-width:0; min-height:0; overflow:hidden; background:var(--subtle); }
+.bc-browser-screen { grid-area:3/2/4/3; position:relative; container-type:size; min-width:0; min-height:0; overflow:hidden; background:var(--subtle); }
 .bc-browser-screen > :is(video, textarea) {
   position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); aspect-ratio:16/9;
   width:min(100cqw, calc(100cqh * 16 / 9)); height:auto; padding:0; border:0; margin:0;
 }
 .bc-browser-screen > video { background:var(--surface); }
 .bc-browser-screen > textarea { opacity:0; resize:none; cursor:default; touch-action:none; overflow:hidden; }
-.bc-browser-foot {
-  position:absolute; inset:auto 8px 8px; width:fit-content; max-width:calc(100% - 16px); display:flex; align-items:center; gap:6px;
-  border:1px solid var(--line); border-radius:6px; padding:4px 8px; background:var(--surface); color:var(--ink); font-size:13px;
-}
-.bc-browser-foot:has(.bc-browser-notice:empty):not(:has(button:not([hidden]))) { display:none; }
-.bc-browser-foot button { text-decoration:underline; }
+.bc-browser-notice { grid-area:2/2/3/3; padding:3px 8px; color:var(--muted); font-size:13px; }
+.bc-browser-notice:empty { display:none; }
+.bc-browser-bar .bc-browser-sound { width:auto; white-space:nowrap; }
 .phone-browser-dialog .bc-browser-body { --rail-width:42px; }
 .phone-browser-dialog .bc-browser-bar { padding-inline:3px; }
 .bc-queue-summary {

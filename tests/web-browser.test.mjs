@@ -29,6 +29,36 @@ test('the local control socket requires its file credential and rejects browser-
   assert.equal(calls, 1);
 });
 
+test('opening Business shows one desktop tab and releasing the agent leaves the window open', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-visible-window-'));
+  t.mock.timers.enable({apis:['setTimeout']});
+  let launches = 0, closes = 0, front = 0;
+  const workspace = createBrowserWorkspace(dir, (_profile, onLost) => {
+    launches++;
+    return {tab: () => ({on() {}, bringToFront() { front++; }, async close() {}}),
+      agentTarget: () => ({}), close() { closes++; onLost(); }};
+  });
+  try {
+    const {active} = await workspace.change({action:'open'});
+    assert.equal((await workspace.change({action:'open'})).active, active);
+    await workspace.agent('attach', 'test', active);
+    await workspace.agent('release', 'test');
+    t.mock.timers.tick(121000);
+    await workspace.change({action:'select', id:active});
+    assert.equal(workspace.state().tabs.length, 1);
+    assert.equal(launches, 1);
+    assert.equal(front, 3);
+    assert.equal(closes, 0);
+    await workspace.change({action:'close', id:active});
+    assert.equal(closes, 1);
+  } finally {
+    t.mock.timers.reset();
+    await workspace.close();
+    await fs.unlink(path.join(dir, 'workspace.sqlite'));
+    await fs.rmdir(dir);
+  }
+});
+
 test('saved browser tabs, order and selection survive reopening without launching Chrome', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-tab-state-'));
   t.after(() => fs.rm(dir, {recursive: true, force: true}));

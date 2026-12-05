@@ -34,9 +34,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     engine,
     tail = Promise.resolve(),
     stopped = false;
-  let idleTimer, refreshing;
-  const viewers = new Set();
-  const agents = new Set();
+  let refreshing;
   const pages = new Map(),
     clients = new Map(), history = new Map();
   function store() {
@@ -65,19 +63,6 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     const result = tail.then(operation);
     tail = result.catch(() => {});
     return result;
-  }
-  function reapIdle() {
-    clearTimeout(idleTimer);
-    if (!viewers.size && !agents.size && !stopped && engine) {
-      idleTimer = setTimeout(
-        () =>
-          serial(async () => {
-            if (!viewers.size && !agents.size && engine) await engine.close();
-          }).catch(() => {}),
-        120000
-      );
-      idleTimer.unref();
-    }
   }
   function transaction(fn) {
     db.exec('BEGIN IMMEDIATE');
@@ -112,12 +97,10 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     if (!engine)
       engine = await openCapture(path.join(directory, 'chrome-profile'), () => {
         engine = undefined;
-        agents.clear();
         pages.clear();
         clients.clear();
         history.clear();
       });
-    reapIdle();
     return engine;
   }
   function clientFor(id, page) {
@@ -178,12 +161,20 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
   async function change(data) {
     store();
     if (!data || typeof data !== 'object') throw new BrowserError('浏览器操作无效。');
+    if (data.action === 'open') {
+      const page = await live(state().active ?? add(''));
+      await page.bringToFront();
+      return state();
+    }
     if (data.action === 'new') {
       add(data.url ? webUrl(data.url) : '');
       return state();
     }
     const tab = row(data.id);
-    if (data.action === 'select') select(tab.id);
+    if (data.action === 'select') {
+      select(tab.id);
+      await pages.get(tab.id)?.bringToFront();
+    }
     else if (data.action === 'close') {
       const list = state(),
         index = list.tabs.findIndex((item) => item.id === tab.id);
@@ -264,45 +255,27 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     agent: (action, session, id) => serial(async () => {
       if (typeof session !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(session))
         throw new BrowserError('请选择有效的浏览器会话。');
-      if (action === 'release') {
-        agents.delete(session);
-        reapIdle();
-        return {released: true};
-      }
+      // Releasing the agent leaves the desktop window available for manual use.
+      if (action === 'release') return {released: true};
       if (action !== 'attach') throw new BrowserError('未知的后台浏览器操作。');
       const tabId = id ?? state().active ?? add('');
       const page = await live(tabId);
       const target = await engine.agentTarget(page);
-      agents.add(session);
-      clearTimeout(idleTimer);
       return {tabId, ...target};
     }),
     change: (data) => serial(() => change(data)),
     input,
     async stream(id, response, offer) {
       if (response.destroyed) return;
-      viewers.add(response);
-      clearTimeout(idleTimer);
-      const release = () => {
-        viewers.delete(response);
-        reapIdle();
-      };
-      response.once('close', release);
-      try {
-        await serial(async () => {
-          if (response.destroyed) return;
-          await live(id);
-          if (!response.destroyed) await engine.stream(id, response, offer, offer ? input : undefined);
-        });
-      } catch (error) {
-        release();
-        throw error;
-      }
+      await serial(async () => {
+        if (response.destroyed) return;
+        await live(id);
+        if (!response.destroyed) await engine.stream(id, response, offer, offer ? input : undefined);
+      });
     },
     async close() {
       await tail;
       stopped = true;
-      clearTimeout(idleTimer);
       if (engine) await engine.close();
       db?.close();
       db = undefined;

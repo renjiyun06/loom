@@ -179,7 +179,7 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
     browser = await require('puppeteer-core').launch({
       executablePath: chromiumPath(),
       userDataDir: profile,
-      headless: true,
+      headless: false,
       pipe: true,
       defaultViewport: viewport,
       ignoreDefaultArgs: ['--mute-audio', '--enable-automation'],

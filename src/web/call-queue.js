@@ -161,9 +161,12 @@ function bindSessionControl({button, session, iconOnly = false, api, reload, rep
     const id = currentSession();
     const label = id === "main" ? "主会话" : id + " 会话";
     const action = paused ? "继续" : "暂停";
-    if (button.textContent !== action) {
-      button.textContent = action;
-      if (iconOnly) button.prepend(LoomIcons.create(paused ? "play" : "pause"));
+    if (button.textContent !== action || (iconOnly && !button.firstElementChild)) {
+      if (iconOnly) {
+        const caption = document.createElement("span");
+        caption.textContent = action;
+        button.replaceChildren(LoomIcons.create(paused ? "play" : "pause"), caption);
+      } else button.textContent = action;
     }
     button.setAttribute("aria-label", action + label);
     button.dataset.paused = String(paused === true);

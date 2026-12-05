@@ -387,7 +387,7 @@ const callQueue = $("callQueue") && window.LoomCallQueue?.create({
   api: (path, options) => api(chatPath(path), options), element, setText, onUnauthorized: () => leaveChat(signInExpired),
 });
 const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionControl({
-  button: $("sessionPause"), session: () => chatId, api, onUnauthorized: activityClient.onUnauthorized,
+  button: $("sessionPause"), session: () => chatId, iconOnly: true, api, onUnauthorized: activityClient.onUnauthorized,
   reportError: message => showError("composerError", message),
   reload() { stopToolbarRead(); refreshToolbar(true); callQueue?.reload(); },
 });

@@ -2006,6 +2006,17 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
   const phoneChatMic = await micRect();
   await assertPhoneComposerGroups();
+  for (const [action, icon] of [['暂停', 'pause'], ['继续', 'play']]) {
+    await page.waitForFunction((action, icon) => {
+      const button = document.querySelector('#sessionPause');
+      const svg = button.querySelector('svg');
+      return !button.disabled && button.getAttribute('aria-label') === action + '主会话' &&
+        !button.querySelector('span')?.checkVisibility() && svg?.checkVisibility() &&
+        svg.firstElementChild.getAttribute('href') === '#lucide-' + icon && svg.getBBox().width > 0;
+    }, {}, action, icon);
+    await page.tap('#sessionPause');
+  }
+  await page.waitForSelector('#sessionPause[aria-label="暂停主会话"]:enabled');
   await checkPhoneReveal('left');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneChatMic, '.composer-actions');

@@ -471,6 +471,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
 .activity-card-header .session-pause svg { width: .95rem; height: .95rem; }
 .session-control-error { margin: .25rem .85rem; }
 #sessionPause { min-height: 2.75rem; }
+#sessionPause > svg { display: none; }
 .activity-card-heading {
   display: flex;
   flex: 1;
@@ -1313,7 +1314,9 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .phone-recording-meter { display: none; }
 @media (pointer: coarse) and (max-width: 40rem), (pointer: coarse) and (max-height: 32rem) {
   .composer-actions { column-gap: .2rem; padding-inline: 0; }
-  .composer-actions :is(#attachButton, #recordButton, #sendButton) { width: 2rem; }
+  .composer-actions :is(#attachButton, #recordButton, #sessionPause, #sendButton) { width: 2rem; }
+  #sessionPause > svg { display: block; width: 1rem; height: 1rem; }
+  #sessionPause > span { display: none; }
   .composer-actions :is(#conversationMode, #sessionPause) { padding-inline: .2rem; }
   #sendButton { background: transparent; box-shadow: none; }
   .composer-entry:has(> .phone-recording-meter:not([hidden])) { display: grid; gap: .15rem; }

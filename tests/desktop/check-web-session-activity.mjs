@@ -1824,7 +1824,12 @@ async function verifyWorkspaceVoice(page, origin) {
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
   const dockMic = await micRect();
   await openVoice();
-  await page.waitForSelector('#voiceRecipients[open]', {visible:true});
+  await page.waitForSelector('#workspaceVoiceDock #voiceRecipientList', {visible:true});
+  assert.equal(await page.$('dialog[open]'), null);
+  assert.ok(await page.$eval('#voiceRecipientList', (list, mic) => {
+    const rect = list.getBoundingClientRect();
+    return Math.abs(rect.y + rect.height / 2 - mic.y - mic.height / 2) <= 1;
+  }, dockMic), 'Recipients expand on the microphone row');
   assert.deepEqual(await page.$$eval('#voiceRecipientList [data-id]', options => options.map(o=>o.dataset.id)), ['main','cedar']);
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
@@ -1836,7 +1841,11 @@ async function verifyWorkspaceVoice(page, origin) {
   for (const [route, host] of [['#navChat', '.composer-actions'], ['#navActivity', '#workspaceVoiceDock'], ['#navBusiness', '#businessTools']]) {
     await page.click(route);
     await page.waitForSelector(host + ' ' + active, {visible:true});
-    assert.equal(await page.$eval('#voiceDestination', el => el.innerText), '发送到 cedar');
+    assert.ok(await page.$eval('#voiceDestination', el => {
+      const session = el.getBoundingClientRect(), controls = document.getElementById('inlineVoiceControls').getBoundingClientRect();
+      return el.innerText === 'cedar' && session.width > 0 && session.left >= 0 &&
+        Math.abs(session.right - controls.left) <= 1 && Math.abs(session.top + session.height/2 - controls.top - controls.height/2) <= 1;
+    }), 'Selected session stays immediately to the left of the recorder');
   }
   await page.click(active);
   await page.waitForSelector(inline + ' #toggleRecording[aria-label="继续录音"]', {visible:true});
@@ -1921,6 +1930,11 @@ async function verifyWorkspaceVoice(page, origin) {
   await checkPhoneReveal('right');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneMic, '#workspaceVoiceDock');
+  assert.ok(await page.$eval('#voiceDestination', name => {
+    const label = name.getBoundingClientRect(), strip = name.nextElementSibling.getBoundingClientRect();
+    return name.innerText === 'cedar' && label.left >= 0 && label.width >= name.scrollWidth &&
+      Math.abs(label.right - strip.left) <= 1 && strip.right <= innerWidth;
+  }), 'The selected session and recording controls fit together on a narrow phone');
   const phoneStyle = await recorderStyle();
   const phoneWaveWidths = await waveWidths();
   assert.ok(await page.$eval(inline, panel => {

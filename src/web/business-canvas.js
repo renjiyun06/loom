@@ -6,6 +6,8 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 const CANVAS_BUTTON = ".bc-voice-button, .bc-keyboard-button, .bc-summary-slot button";
 const LAYOUT_KEY = "loom.business-canvas.layout.v1";
 const MAX_COORD = 100000;
+// A port extends 15 units from its card and routes clear neighbouring cards by 7.
+const CARD_CLEARANCE = 24;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const validCoord = value => Number.isFinite(value) && Math.abs(value) <= MAX_COORD;
 let canvasCount = 0;
@@ -82,12 +84,15 @@ function crosses(a, b, box) {
 function simplify(points) {
   const out = [];
   for (const p of points) {
-    let b = out.at(-1);
-    if (b && p[0] === b[0] && p[1] === b[1]) continue;
-    const a = out.at(-2);
-    if (a && ((p[0] === b[0] && b[0] === a[0] && (b[1]-a[1])*(p[1]-b[1]) >= 0) ||
-              (p[1] === b[1] && b[1] === a[1] && (b[0]-a[0])*(p[0]-b[0]) >= 0))) out.pop();
-    out.push(p);
+    // A detour can approach a waypoint from its far side. Remove the retraced
+    // part as well as straight-through points, including a complete out-and-back.
+    while (out.length >= 2) {
+      const a = out.at(-2), b = out.at(-1);
+      if (!(p[0] === b[0] && b[0] === a[0]) && !(p[1] === b[1] && b[1] === a[1])) break;
+      out.pop();
+    }
+    const last = out.at(-1);
+    if (!last || p[0] !== last[0] || p[1] !== last[1]) out.push(p);
   }
   return out;
 }
@@ -140,7 +145,35 @@ function routeSegment(a, b, blocks) {
   return [a, [b[0], a[1]], b];
 }
 
-function edgeRoute(edge, source, target, blocks, useVia) {
+// Children on the right share a trunk in the gap between their live perimeters.
+// Prefer the authored spacing, then the nearest clear lane along an obstacle.
+function branchLanes(edges, nodes, blocks) {
+  const groups = new Map(), lanes = new Map();
+  for (const e of edges) {
+    const parent = nodes.get(e.source), child = nodes.get(e.target);
+    if (!e.branchOffset || !parent || !child || child.x < parent.x + parent.width + 30) continue;
+    if (!groups.has(parent)) groups.set(parent, []);
+    groups.get(parent).push({edge: e, port: stub(portPoint(child, "left", e.toPort), "left", child)});
+  }
+  for (const [parent, children] of groups) {
+    const start = stub(portPoint(parent, "right", .5), "right", parent);
+    const endX = Math.min(...children.map(child => child.port[0]));
+    const preferred = clamp(parent.x + parent.width + children[0].edge.branchOffset, start[0], endX);
+    const ys = [start[1], ...children.map(child => child.port[1])];
+    const top = Math.min(...ys), bottom = Math.max(...ys);
+    const xs = sortNumbers([preferred, start[0], endX, ...blocks.flatMap(b => [b[0], b[2]])])
+      .filter(x => x >= start[0] && x <= endX).sort((a, b) => Math.abs(a - preferred) - Math.abs(b - preferred));
+    const lane = xs.find(x => !blocks.some(box =>
+      crosses(start, [x, start[1]], box) || crosses([x, top], [x, bottom], box)));
+    if (lane == null) continue;
+    for (const {edge, port} of children) {
+      if (!blocks.some(box => crosses([lane, port[1]], port, box))) lanes.set(edge, lane);
+    }
+  }
+  return lanes;
+}
+
+function edgeRoute(edge, source, target, blocks, useVia, lane) {
   const dx = target.x + target.width / 2 - source.x - source.width / 2;
   const dy = target.y + target.height / 2 - source.y - source.height / 2;
   const defaultSide = Math.abs(dx) >= Math.abs(dy) ? (dx >= 0 ? "right" : "left")
@@ -149,7 +182,9 @@ function edgeRoute(edge, source, target, blocks, useVia) {
   const to = sideName(edge.toSide) || (source.id === target.id ? "top" : opposite(defaultSide));
   const a = portPoint(source, from, edge.fromPort), b = portPoint(target, to, edge.toPort);
   const waypoints = [stub(a, from, source)];
-  if (useVia && Array.isArray(edge.via)) {
+  if (lane != null) {
+    waypoints.push([lane, a[1]], [lane, b[1]]);
+  } else if (useVia && Array.isArray(edge.via)) {
     const supplied = edge.via.filter(p => Array.isArray(p) && p.length === 2 && p.every(validCoord));
     if (!supplied.some(([x,y]) => blocks.some(([l,t,r,b]) => x > l && x < r && y > t && y < b)))
       waypoints.push(...supplied);
@@ -169,26 +204,53 @@ function labelPoint(points, ink, obstacles) {
     const start = Math.min(a[axis], b[axis]), end = Math.max(a[axis], b[axis]);
     const events = [[start, 0], [end, 0]];
     // Sweeping the label's anchor along this segment finds even a narrow free span.
-    for (const {box, weight} of obstacles) {
+    for (const box of obstacles) {
       if (a[cross] + ink[cross + 2] <= box[cross] || a[cross] + ink[cross] >= box[cross + 2]) continue;
       const lo = Math.max(start, box[axis] - ink[axis + 2]);
       const hi = Math.min(end, box[axis + 2] - ink[axis]);
-      if (lo < hi) events.push([lo, weight], [hi, -weight]);
+      if (lo < hi) events.push([lo, 1], [hi, -1]);
     }
     events.sort((a, b) => a[0] - b[0]);
     let cost = 0;
     for (let j = 0; j < events.length - 1; j++) {
       const [lo, delta] = events[j], hi = events[j + 1][0];
       cost += delta;
-      if (lo === hi) continue;
+      if (lo === hi || cost) continue;
       const mid = (lo + hi) / 2;
       const overhang = Math.max(0, start - mid - ink[axis], mid + ink[axis + 2] - end);
-      const score = cost + overhang * 2 + axis * 25 - Math.min(150, hi - lo) / 8;
+      const score = overhang * 2 + axis * 25 - Math.min(150, hi - lo) / 8;
       if (!best || score < best.score) best = { x: axis === 0 ? mid : a[0], y: axis === 1 ? mid : a[1], score };
     }
   }
-  const {x, y} = best ?? {x: points[0][0], y: points[0][1]};
-  return {x, y, box: [x + ink[0], y + ink[1], x + ink[2], y + ink[3]]};
+  // A short or shared trunk can have no free space on the line. Sweep away
+  // from its segments to the nearest free label box and keep a leader to it.
+  if (!best) {
+    for (let i = 1; i < Math.max(2, points.length); i++) {
+      const a = points[i - 1], b = points[i] ?? a;
+      const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const axis = a[0] === b[0] ? 0 : 1, cross = 1 - axis;
+      const aligned = obstacles.filter(box => mid[cross] + ink[cross+2] > box[cross] &&
+        mid[cross] + ink[cross] < box[cross+2]);
+      for (const sign of [-1, 1]) {
+        const spans = aligned.map(box => {
+          const lo = box[axis] - ink[axis+2] - mid[axis], hi = box[axis+2] - ink[axis] - mid[axis];
+          return sign > 0 ? [lo, hi] : [-hi, -lo];
+        }).sort((a, b) => a[0] - b[0]);
+        let offset = 0;
+        for (const [lo, hi] of spans) {
+          if (lo > offset) break;
+          if (hi >= offset) offset = hi + 1;
+        }
+        const end = [...mid];
+        end[axis] += sign * offset;
+        const crossings = obstacles.filter(box => crosses(mid, end, box)).length;
+        const score = offset + crossings * 24;
+        if (!best || score < best.score) best = {x: end[0], y: end[1], anchor: mid, score};
+      }
+    }
+  }
+  const {x, y, anchor} = best ?? {x: points[0][0], y: points[0][1]};
+  return {x, y, anchor, box: [x + ink[0], y + ink[1], x + ink[2], y + ink[3]]};
 }
 
 const glyphs = {
@@ -373,17 +435,19 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   marker.append(element("path", { class: "bc-arrow", d: "M0 0L10 5L0 10L2 5Z", fill: "currentColor" }));
   defs.append(marker);
   const world = element("g", { class: "bc-world" });
+  const leadersLayer = element("g", { class: "bc-label-leaders", "pointer-events": "none" });
   const edgesLayer = element("g", { class: "bc-edges" });
   const nodesLayer = element("g", { class: "bc-nodes" });
-  world.append(edgesLayer, nodesLayer);
+  world.append(leadersLayer, edgesLayer, nodesLayer);
   svg.replaceChildren(defs, world);
   svg.classList.add("business-canvas");
   const { positions, camera, fullView } = readOnly ? {positions: new Map(), fullView: true} : loadLayout();
   const nodeGroups = new Map(), edgeGroups = new Map();
-  const labelMetrics = new Map();
+  const leaders = new Map();
   const detailSlots = new Map();
   const previews = new Map();
   let baseGraph;
+  let lastMoved;
   let detailSpaceReserved = false;
   let nodes = new Map(), edges = [], gesture = null, exampleLayer;
   const touches = new Map();
@@ -526,45 +590,51 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   // Give expanded nodes room without writing temporary offsets into the saved layout.
-  function placeDetailNodes(expanded) {
-    const items = [...nodes.values()].filter(node => !node.preview).map(node => {
+  function placeDetailNodes(expanded, includePreviews = true) {
+    const priority = new Map([...positions.keys()].map((id, i) => [id, i + 1]));
+    const items = [...nodes.values()].filter(node => includePreviews || !node.preview).map(node => {
       const [x, y] = positions.get(node.id) ?? [node.data.x, node.data.y];
-      return {node, x, y, baseX: x, baseY: y};
+      let rank = priority.get(node.id) || 0;
+      if (node.preview) rank = positions.size + 1;
+      if (node.id === lastMoved) rank = positions.size + 2;
+      return {node, x, y, baseX: x, baseY: y, rank};
     });
     const placed = [];
-    if (expanded) {
-      items.sort((a, b) => a.y - b.y);
+    if (expanded || positions.size || previews.size) {
+      // Anchor explicitly placed cards first, in most-recently-moved order.
+      // Keep the inferred displacements out of the user's saved coordinates.
+      items.sort((a, b) => b.rank - a.rank || a.y - b.y);
       for (let start = 0; start < items.length;) {
         let end = start + 1;
         // Neighbours in one row can have different top edges. Place them left to right
         // when their original vertical spans overlap so a wider detail keeps its anchor.
         let bandBottom = items[start].baseY + items[start].node.data.height;
-        while (end < items.length && items[end].baseY < bandBottom) {
+        while (end < items.length && items[end].rank === items[start].rank && items[end].baseY < bandBottom) {
           bandBottom = Math.min(bandBottom, items[end].baseY + items[end].node.data.height);
           end++;
         }
         const band = items.slice(start, end).sort((a, b) => a.x - b.x);
         for (const item of band) {
           const n = item.node;
-          const enlarged = n.width !== n.data.width || n.height !== n.data.height;
+          const changed = item.rank > 0 || n.width !== n.data.width || n.height !== n.data.height;
           let moved;
           do {
             moved = false;
             for (const p of placed) {
-              if (!enlarged && !p.affected && item.x === item.baseX && item.y === item.baseY) continue;
+              if (!changed && !p.affected && item.x === item.baseX && item.y === item.baseY) continue;
               const sameRow = item.baseX > p.baseX && item.baseY < p.baseY + p.node.data.height &&
                 p.baseY < item.baseY + n.data.height;
               // Preserve routing lanes and their labels as well as the shapes themselves.
-              const gapX = sameRow ? clamp(item.baseX - p.baseX - p.node.data.width, 16, 150) : 0;
-              const gapY = sameRow ? 0 : clamp(item.baseY - p.baseY - p.node.data.height, 16, 70);
-              if (item.x + n.width <= p.x || item.x >= p.x + p.node.width + gapX ||
-                  item.y + n.height <= p.y || item.y >= p.y + p.node.height + gapY) continue;
+              const gapX = sameRow ? clamp(item.baseX - p.baseX - p.node.data.width, CARD_CLEARANCE, 150) : CARD_CLEARANCE;
+              const gapY = sameRow ? CARD_CLEARANCE : clamp(item.baseY - p.baseY - p.node.data.height, CARD_CLEARANCE, 70);
+              if (item.x + n.width + CARD_CLEARANCE <= p.x || item.x >= p.x + p.node.width + gapX ||
+                  item.y + n.height + CARD_CLEARANCE <= p.y || item.y >= p.y + p.node.height + gapY) continue;
               if (sameRow) item.x = p.x + p.node.width + gapX;
               else item.y = p.y + p.node.height + gapY;
               moved = true;
             }
           } while (moved);
-          item.affected = enlarged || item.x !== item.baseX || item.y !== item.baseY;
+          item.affected = changed || item.x !== item.baseX || item.y !== item.baseY;
           placed.push(item);
         }
         start = end;
@@ -589,7 +659,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       expanded ||= !slot.body.hidden;
     }
     // Restore displaced nodes when the last detail closes before positioning the recorder.
-    if (expanded || detailSpaceReserved) placeDetailNodes(expanded);
+    if (expanded || detailSpaceReserved || positions.size || previews.size) placeDetailNodes(expanded);
     detailSpaceReserved = expanded;
     positionRecorder();
   }
@@ -639,6 +709,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (lastZoom !== view.scale) {
       lastZoom = view.scale;
       onZoomChange?.(view.scale);
+      if (nodes.size && !routeFrame) routeFrame = requestAnimationFrame(drawEdges);
     }
     positionVoicePanel();
     updateMinimapView();
@@ -690,6 +761,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     clearTimeout(f.timer);
     f.group?.classList.remove("is-playing");
     f.overlay?.remove();
+    if (f.group && !routeFrame) routeFrame = requestAnimationFrame(drawEdges);
     f.resolve(completed && !!f.group);
   }
   function positionFlight() {
@@ -730,12 +802,13 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         f.label.setAttribute("x", n.width / 2);
         f.label.setAttribute("y", -13);
         f.overlay.append(f.label);
+        drawEdges();
         holdFlight();
         return;
       }
       f.dot = element("circle", { class: "bc-handoff-dot", r: 4.9 });
       f.overlay.append(f.label, f.dot);
-      positionFlight();
+      drawEdges();
       if (reducedMotion.matches) { holdFlight(); return; }
       const started = performance.now();
       const duration = clamp(f.length * 4.1, 880, 1900);
@@ -758,8 +831,14 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (routeFrame) cancelAnimationFrame(routeFrame);
     routeFrame = 0;
     const blocks = [...nodes.values()].map(n => rectangle(n, 7));
-    const labelBlocks = blocks.map(box => ({box, weight: 10000}));
+    const lanes = branchLanes(edges, nodes, blocks);
+    const labelBlocks = blocks.slice();
+    if (flight?.action?.node && flight.label?.isConnected) {
+      const n = nodes.get(flight.action.node), b = flight.label.getBBox();
+      if (n) labelBlocks.push([n.x+b.x-3, n.y+b.y-3, n.x+b.x+b.width+3, n.y+b.y+b.height+3]);
+    }
     const tracks = [], labels = [];
+    const trackPad = Math.max(2, .5 / view.scale + 1); // Edge strokes keep their screen width when zoomed out.
     const routes = [], miniEdges = [];
     const seen = new Set();
     for (const e of edges) {
@@ -784,12 +863,14 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         routed = {...e, toPort: 21 / target.height, via: target.x > fork + 30 ?
           [[fork, source.y + source.data.height / 2], [fork, headerY]] : []};
       }
-      const points = edgeRoute(routed, source, target, blocks, originalRoute || !!target.preview);
+      const points = edgeRoute(routed, source, target, blocks, originalRoute || !!target.preview, lanes.get(e));
       routes.push(...points);
+      const [tipX, tipY] = points.at(-1);
+      labelBlocks.push([tipX-9, tipY-9, tipX+9, tipY+9]);
       for (let i = 1; i < points.length; i++) {
         const [ax, ay] = points[i - 1], [bx, by] = points[i];
-        tracks.push({id: e.id, weight: 1000, box: [Math.min(ax, bx) - 2, Math.min(ay, by) - 2,
-          Math.max(ax, bx) + 2, Math.max(ay, by) + 2]});
+        tracks.push({id: e.id, box: [Math.min(ax, bx) - trackPad, Math.min(ay, by) - trackPad,
+          Math.max(ax, bx) + trackPad, Math.max(ay, by) + trackPad]});
       }
       const d = points.map((p,i) => (i ? "L" : "M") + p[0] + " " + p[1]).join(" ");
       if (minimap) miniEdges.push(d);
@@ -798,23 +879,40 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       group.children[1].setAttribute("d", d);
       const label = String(e.label ?? ""), text = group.children[2];
       if (text.textContent !== label) text.textContent = label;
-      if (label) labels.push({id: e.id, points, text, label});
+      const displayed = flight?.group === group && flight.line ? flight.label : text;
+      if (displayed.textContent) labels.push({id: e.id, points, text, displayed});
     }
-    // Measure newly seen labels together, before writing any new coordinates.
-    for (const {label, text} of labels) {
-      if (labelMetrics.has(label)) continue;
-      const b = text.getBBox();
-      const x = b.x - Number(text.getAttribute("x")), y = b.y - Number(text.getAttribute("y"));
-      if (b.width > 0) labelMetrics.set(label, [x - 3, y - 3, x + b.width + 3, y + b.height + 3]);
+    // Measure together before writing positions, including text substituted during playback.
+    for (const item of labels) {
+      const el = item.displayed, b = el.getBBox();
+      const x = b.x - Number(el.getAttribute("x")), y = b.y - Number(el.getAttribute("y"));
+      if (b.width > 0) item.ink = [x - 3, y - 3, x + b.width + 3, y + b.height + 3];
     }
-    for (const {id, points, text, label} of labels) {
-      const ink = labelMetrics.get(label);
+    const usedLeaders = new Set();
+    for (const {id, points, text, ink} of labels) {
       if (!ink) continue;
-      const place = labelPoint(points, ink, labelBlocks.concat(tracks.filter(track => track.id !== id)));
-      labelBlocks.push({box: place.box, weight: 10000});
+      const place = labelPoint(points, ink, labelBlocks.concat(tracks.filter(track => track.id !== id).map(track => track.box)));
+      labelBlocks.push(place.box);
+      if (place.anchor) {
+        let line = leaders.get(id);
+        if (!line) {
+          line = element("line", {"data-label-for": id});
+          leadersLayer.append(line);
+          leaders.set(id, line);
+        }
+        const [ax, ay] = place.anchor;
+        const bx = clamp(ax, place.box[0], place.box[2]), by = clamp(ay, place.box[1], place.box[3]);
+        line.setAttribute("x1", ax); line.setAttribute("y1", ay);
+        line.setAttribute("x2", bx); line.setAttribute("y2", by);
+        labelBlocks.push([Math.min(ax,bx)-1, Math.min(ay,by)-1, Math.max(ax,bx)+1, Math.max(ay,by)+1]);
+        usedLeaders.add(id);
+      }
       routes.push([place.box[0], place.box[1]], [place.box[2], place.box[3]]);
       text.setAttribute("x", place.x);
       text.setAttribute("y", place.y);
+    }
+    for (const [id, line] of leaders) {
+      if (!usedLeaders.has(id)) { line.remove(); leaders.delete(id); }
     }
     for (const [id, group] of edgeGroups) {
       if (!seen.has(id)) { group.remove(); edgeGroups.delete(id); }
@@ -844,10 +942,14 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
   }
   function move(n, x, y) {
+    lastMoved = n.id;
     n.x = clamp(x, -MAX_COORD, MAX_COORD);
     n.y = clamp(y, -MAX_COORD, MAX_COORD);
     if (n.preview) { n.data.x = n.x; n.data.y = n.y; }
-    else positions.set(n.id, [n.x, n.y]);
+    else {
+      positions.delete(n.id);
+      positions.set(n.id, [n.x, n.y]);
+    }
     applyPosition(n);
     positionVoicePanel();
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
@@ -885,6 +987,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (width === rect.width && height === rect.height) return;
     width = rect.width; height = rect.height;
     svg.setAttribute("viewBox", [0,0,width,height].join(" "));
+    if (nodes.size) drawEdges();
     if (viewMode !== "manual") fitView(); else transform();
   }
   function openProject(id) {
@@ -924,6 +1027,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   function closePreview(id) {
     const owner = previews.get(id)?.owner;
     previews.delete(id);
+    if (lastMoved === id) lastMoved = null;
     viewMode = "manual";
     update(baseGraph);
     const project = nodes.get(owner);
@@ -985,9 +1089,11 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
   }
   function resizePreview(node, w, h) {
+    lastMoved = node.id;
     node.width = node.data.width = clamp(w, 240, 3000);
     node.height = node.data.height = clamp(h, 150, 2400);
     sizePreviewGroup(nodeGroups.get(node.id), node);
+    positionVoicePanel();
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
   }
   function update(graph) {
@@ -1103,7 +1209,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     nodes = next;
     const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.data.width,n.data.height]));
     const signature = JSON.stringify([geometry, exampleLayer, edges.map(e =>
-      [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,!!e.active])]);
+      [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,e.branchOffset,!!e.active])]);
     if (signature !== previousSignature) {
       previousSignature = signature;
       drawEdges();
@@ -1182,9 +1288,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     const id = e.button === 0 ? e.target.closest?.(".bc-node")?.dataset.nodeId : null;
     const n = readOnly && !touched?.preview && !touched?.project && !touched?.sessionBrowserRegistry ? null : nodes.get(id);
-    const origin = n && (positions.get(n.id) ?? [n.data.x, n.data.y]);
-    gesture = { pointer: e.pointerId, id: n?.id, x, y, resize: !!resizeHandle, w: n?.width, h: n?.height, startX: origin?.[0] ?? view.x,
-      startY: origin?.[1] ?? view.y, dragged: false };
+    gesture = { pointer: e.pointerId, id: n?.id, x, y, resize: !!resizeHandle, w: n?.width, h: n?.height, startX: n?.x ?? view.x,
+      startY: n?.y ?? view.y, dragged: false };
     if (n) nodeGroups.get(id).focus({ preventScroll: true });
     e.preventDefault();
   }
@@ -1282,8 +1387,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     e.preventDefault();
     viewMode = "manual";
     const step = e.shiftKey ? 40 : 8;
-    const [x, y] = positions.get(n.id) ?? [n.data.x, n.data.y];
-    move(n, x + dir[0]*step, y + dir[1]*step);
+    move(n, n.x + dir[0]*step, n.y + dir[1]*step);
     save();
   }
   const events = new AbortController();
@@ -1338,8 +1442,9 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (entries.some(entry => entry.target.closest(".bc-detail-body")?.hidden === false)) positionVoicePanel();
   });
   function reset() {
+    lastMoved = null;
     positions.clear();
-    placeDetailNodes(detailSpaceReserved);
+    placeDetailNodes(detailSpaceReserved, false);
     const occupied = [...nodes.values()].filter(node => !node.preview);
     for (const item of previews.values()) {
       const node = nodes.get(item.id), project = nodes.get(item.owner);

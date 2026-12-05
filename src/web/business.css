@@ -96,6 +96,7 @@
 .bc-edge-line, .bc-shape, .bc-seam { vector-effect: non-scaling-stroke; }
 .bc-edge.is-active .bc-edge-line, .bc-edge.is-playing .bc-edge-line { stroke: #478661; }
 .bc-edge-hit { fill: none; stroke: transparent; stroke-width: 12; }
+.bc-label-leaders line { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 3; }
 .bc-edge-label, .bc-handoff-label {
   font: 500 var(--type-body)/1 var(--font-ui);
   fill: var(--muted);

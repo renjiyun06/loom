@@ -70,12 +70,12 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     return item;
   };
   function edge(id, source, target, label, fromSide, toSide, fromPort = .5, toPort = .5, via = [], active = false) {
-    edges.push({id, source: source.id, target: target.id, label, fromSide, toSide, fromPort, toPort, via, active});
+    const link = {id, source: source.id, target: target.id, label, fromSide, toSide, fromPort, toPort, via, active};
+    edges.push(link);
+    return link;
   }
-  function connectItem(id, parent, child, label) {
-    const fork = parent.x + parent.width + 30;
-    edge(id, parent, child, label, "right", "left", .5, .5,
-      [[fork, parent.y + parent.height / 2], [fork, child.y + child.height / 2]]);
+  function connectItem(id, parent, child, label, branchOffset = 30) {
+    edge(id, parent, child, label, "right", "left").branchOffset = branchOffset;
   }
 
   // A session can send and receive at once. Leave room on both sides of the
@@ -209,9 +209,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     if (entry.messageCount != null) info.push(entry.messageCount + " 条归属消息");
     const instance = node("project:" + id, "project", name, summary, right, projectRowY, 215, 76, info.join("\n"));
     instance.project = entry;
-    const branchX = project.x + project.width + 54;
-    edge("project-item:" + id, project, instance, "", "right", "left", .5, .5,
-      [[branchX, project.y + project.height / 2], [branchX, projectRowY + instance.height / 2]]);
+    connectItem("project-item:" + id, project, instance, "", 54);
     for (const sessionId of entry.sessionIds ?? []) {
       if (sessionNodes.has(sessionId)) edge("project-link:" + JSON.stringify([id, sessionId]),
         instance, sessionNodes.get(sessionId), "关联会话", "top", "right");

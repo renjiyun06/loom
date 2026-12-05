@@ -915,6 +915,8 @@ function businessFixture(pathname, params) {
         {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', action:'joke', description:'讲个笑话。'},
         {id:'voice', name:'录音转录', phase:'ready', description:'处理录音。'},
         {id:'session-browser', name:'会话浏览器', phase:'ready', description:'登记并启动会话浏览器。'},
+        ...['material-index', 'github-trending', 'project-artifact', 'project-snapshot', 'post-message', 'session-requests']
+          .map(id => ({id, name:id, phase:'ready'})),
       ], schedules: []}};
   }
   if (pathname === '/api/business/project-snapshot') {
@@ -982,7 +984,8 @@ function canvasInputRoutes(page) {
     paths => paths.map(path => [path.closest('[data-edge-id]').dataset.edgeId, path.getAttribute('d')]).sort());
 }
 
-async function assertDefaultEdgeLabels(page, selector = '#businessCanvas') {
+async function assertCanvasGeometry(page, selector = '#businessCanvas') {
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const result = await page.$eval(selector, svg => {
     const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
     const boxes = [...svg.querySelectorAll('.bc-node')].map(node => {
@@ -991,12 +994,26 @@ async function assertDefaultEdgeLabels(page, selector = '#businessCanvas') {
       return {id: node.dataset.nodeId, box: [e + b.x, f + b.y, e + b.x + b.width, f + b.y + b.height]};
     });
     const lines = [], labels = [], issues = [];
+    for (let i = 0; i < boxes.length; i++) {
+      for (const other of boxes.slice(i+1)) {
+        if (overlaps(boxes[i].box, other.box)) issues.push(['cards overlap', boxes[i].id, other.id]);
+      }
+    }
     for (const group of svg.querySelectorAll('.bc-edge')) {
       const id = group.dataset.edgeId;
       const points = group.querySelector('.bc-edge-line').getAttribute('d').slice(1)
         .split('L').map(pair => pair.trim().split(/\s+/).map(Number));
       for (let i = 1; i < points.length; i++) {
         const [x, y] = points[i], [px, py] = points[i - 1];
+        if (x !== px && y !== py) issues.push([id, 'diagonal']);
+        if (i > 1) {
+          const [ax, ay] = points[i-2];
+          if ((x-px)*(px-ax) + (y-py)*(py-ay) < 0) issues.push([id, 'doubles back', points[i-1]]);
+        }
+        for (const {id: card, box} of boxes) {
+          if ([points[0], points.at(-1)].some(([x,y]) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3])) continue;
+          if (overlaps([Math.min(x,px),Math.min(y,py),Math.max(x,px),Math.max(y,py)], box)) issues.push([id, 'crosses', card]);
+        }
         lines.push({id, box: [Math.min(x, px)-0.5, Math.min(y, py)-0.5, Math.max(x, px)+0.5, Math.max(y, py)+0.5]});
       }
       const text = group.querySelector('.bc-edge-label');
@@ -1005,7 +1022,18 @@ async function assertDefaultEdgeLabels(page, selector = '#businessCanvas') {
       labels.push({id, box: [b.x-halo, b.y-halo, b.x+b.width+halo, b.y+b.height+halo]});
     }
     for (const label of labels) {
-      if (!lines.some(line => line.id === label.id && overlaps(line.box, label.box))) issues.push(label.id + ' off its line');
+      const ownLines = lines.filter(line => line.id === label.id);
+      if (!ownLines.some(line => overlaps(line.box, label.box))) {
+        const leader = [...svg.querySelectorAll('.bc-label-leaders line')].find(el => el.dataset.labelFor === label.id);
+        if (!leader) { issues.push(label.id + ' has no leader'); continue; }
+        const x = leader.x1.baseVal.value, y = leader.y1.baseVal.value;
+        if (!ownLines.some(({box}) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3])) {
+          issues.push(label.id + ' has a detached leader');
+        }
+        const endX = leader.x2.baseVal.value, endY = leader.y2.baseVal.value;
+        const [l,t,r,b] = label.box;
+        if (endX < l-2 || endX > r+2 || endY < t-2 || endY > b+2) issues.push(label.id + ' leader misses text');
+      }
       for (const obstacle of [...boxes, ...lines, ...labels]) {
         if (obstacle.id !== label.id && overlaps(obstacle.box, label.box)) issues.push([label.id, obstacle.id]);
       }
@@ -1013,7 +1041,7 @@ async function assertDefaultEdgeLabels(page, selector = '#businessCanvas') {
     return {ids: labels.map(label => label.id), issues};
   });
   assert.ok(result.ids.includes('session:main:out'));
-  assert.deepEqual(result.issues, [], 'Restored edge labels should be clear of nodes, other labels and unrelated lines');
+  assert.deepEqual(result.issues, [], 'Cards, routed arrows and edge labels must remain clear');
 }
 
 async function assertMainRows(page, {recording = false, expanded = false} = {}) {
@@ -2510,7 +2538,37 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click('#businessReset');
   assertSamePosition(relativePosition(await positions(), target.id, referenceId), original,
     'Reset must restore the default node layout');
-  await assertDefaultEdgeLabels(page);
+  await assertCanvasGeometry(page);
+  const cedar = '#businessCanvas [data-node-id="session:cedar"]';
+  const main = '#businessCanvas [data-node-id="session:main"]';
+  await page.$eval(cedar + ' .bc-activity-toggle', button => button.click());
+  await assertCanvasGeometry(page);
+  await page.$eval(main + ' .bc-activity-toggle', button => button.click());
+  await assertCanvasGeometry(page);
+  // Drag a sibling that expansion already displaced; it must follow the pointer
+  // from its rendered position rather than jumping back to its saved origin.
+  await page.click('#businessFit');
+  const sibling = '#businessCanvas [data-node-id="session:other"] .bc-title';
+  const titleBox = () => page.$eval(sibling, el => el.getBoundingClientRect().toJSON());
+  const start = await titleBox();
+  const x = start.x + start.width/2, y = start.y + start.height/2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y - 26, {steps: 5});
+  await assertCanvasGeometry(page);
+  const end = await titleBox();
+  assert.ok(Math.abs(end.x-start.x-40) < 2 && Math.abs(end.y-start.y+26) < 2,
+    'A displaced card stays under the pointer during drag');
+  await page.mouse.up();
+  await page.$eval(cedar, node => node.focus());
+  await page.keyboard.down('Shift');
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.up('Shift');
+  await assertCanvasGeometry(page);
+  await page.$eval(cedar + ' .bc-activity-toggle', button => button.click());
+  await page.$eval(main + ' .bc-activity-toggle', button => button.click());
+  await assertCanvasGeometry(page);
+  await page.click('#businessReset');
   await page.reload();
   await waitForCanvas();
   assertSamePosition(relativePosition(await positions(), target.id, referenceId), original,
@@ -2542,7 +2600,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
         '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
     assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project', 'program:session-browser']});
-    await assertDefaultEdgeLabels(page, selector);
+    await assertCanvasGeometry(page, selector);
     const registryToggle = selector + ' [data-node-id="program:session-browser"] .bc-reader-toggle';
     await page.tap(registryToggle);
     await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' .bc-session-browsers')].some(

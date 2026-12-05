@@ -1771,6 +1771,17 @@ async function verifyWorkspaceVoice(page, origin) {
       order:[...strip.children].map(child => child.id || child.className)};
   });
   const waveWidths = () => page.$$eval('#recordingStrip .recording-wave', waves => waves.map(wave => getComputedStyle(wave).width));
+  const assertPhoneWaveTrack = () => page.$eval('#recordingStrip', strip => {
+    const frame = strip.getBoundingClientRect();
+    const waves = [...strip.querySelectorAll('.recording-wave')].map(el => el.getBoundingClientRect());
+    const visibleBars = [...strip.querySelectorAll('.recording-wave span')].filter(el => el.checkVisibility());
+    const bars = visibleBars.map(el => el.getBoundingClientRect());
+    const buttons = [...strip.querySelectorAll('button')].map(el => el.getBoundingClientRect());
+    const icons = [...strip.querySelectorAll('button svg:not([hidden])')].map(el => el.getBoundingClientRect());
+    return bars.length === 12 && bars.at(-1).right - bars[0].left >= frame.width * .85 &&
+      Math.abs(waves[0].right - waves[1].left) < 1 && Math.max(...icons.map(r => r.bottom)) <= waves[0].top &&
+      buttons.every(r => r.width >= 44 && r.height >= 44 && r.left >= frame.left - 1 && r.right <= frame.right + 1);
+  }).then(ok => assert.ok(ok, 'A continuous waveform should span the recorder below three full touch targets'));
   const assertComposerRow = async () => {
     const actions = await page.evaluate(() => ['#attachButton', '#cancelRecording', '#toggleRecording', '#confirmRecording',
       '#conversationMode', '#sessionPause', '#sendButton'].map(sel => {
@@ -1962,7 +1973,7 @@ async function verifyWorkspaceVoice(page, origin) {
   assert.equal(await page.$eval('#recordingStrip', strip => strip.getBoundingClientRect().width), desktopStripWidth,
     'The recorder keeps its desktop width when it fits on a narrow phone');
   assert.ok(phoneStyle.buttons.every(([width, height]) => width >= 44 && height >= 44), 'Recording controls remain touch-sized');
-  const phoneWaveWidths = await waveWidths();
+  await assertPhoneWaveTrack();
   assert.ok(await page.$eval(inline, panel => {
     const r = panel.getBoundingClientRect();
     return r.left >= 0 && r.right <= innerWidth && r.bottom < visualViewport.height && r.top > visualViewport.height / 2;
@@ -1978,6 +1989,14 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.evaluate(() => { location.hash = 'chat'; });
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
   const phoneChatMic = await micRect();
+  assert.ok(await page.$eval('.composer-actions', row => {
+    const button = row.querySelector('#sendButton'), send = getComputedStyle(button);
+    const mode = row.querySelector('#conversationMode').getBoundingClientRect();
+    const mic = row.querySelector('#recordButton').getBoundingClientRect();
+    const gap = .2 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+    return send.backgroundColor === 'rgba(0, 0, 0, 0)' && send.boxShadow === 'none' &&
+      Math.abs(mode.left - mic.right - gap) < 1;
+  }), 'The phone composer groups its controls with a compact gap and an unfilled Send icon');
   await checkPhoneReveal('left');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneChatMic, '.composer-actions');
@@ -1997,6 +2016,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await assertExpandedAt(phoneChatMic, '.composer-actions');
   assert.deepEqual(await recorderStyle(), phoneStyle, 'The compact Chat recorder should match the touch toolbar');
   const [leftWave, rightWave] = await waveWidths();
+  await assertPhoneWaveTrack();
   assert.equal(leftWave, rightWave, 'The two waves share the remaining composer space evenly');
   assert.ok(parseFloat(leftWave) > 0);
   await page.tap(inline + ' #cancelRecording');
@@ -2008,9 +2028,10 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(widerMic, '.composer-actions');
   const widerWaves = await waveWidths();
+  await assertPhoneWaveTrack();
   await assertWaveformBars(page, '#inlineVoice', 6);
   assert.equal(widerWaves[0], widerWaves[1]);
-  assert.ok(parseFloat(widerWaves[0]) > parseFloat(leftWave) && parseFloat(widerWaves[0]) <= parseFloat(phoneWaveWidths[0]),
+  assert.ok(parseFloat(widerWaves[0]) > parseFloat(leftWave),
     'The waveform grows into the available space on the wider phone');
   await page.setViewport({width:844,height:390,isMobile:true,hasTouch:true});
   await assertWaveformBars(page, '#inlineVoice', 6);

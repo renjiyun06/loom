@@ -21,6 +21,7 @@ const recordButton = $("recordButton");
 const recordingStrip = $("recordingStrip");
 const workspaceVoice = $("workspaceVoice");
 const inlineVoice = $("inlineVoice");
+const voiceRecipients = $("voiceRecipients");
 const businessToolbarVoice = $("businessToolbarVoice");
 const businessToolbarRecord = $("businessToolbarRecord");
 const chatVoiceHost = $("audioInput").parentElement;
@@ -118,6 +119,7 @@ async function refreshChatEntries() {
     if (chatEntriesRequest === request) {
       chatEntriesRequest = undefined;
       if (nextChatEntriesRead !== Infinity) nextChatEntriesRead = Date.now() + 10000;
+      if (voiceRecipients?.open) renderVoiceRecipients();
     }
   }
 }
@@ -1116,6 +1118,7 @@ function resetChatView(switching = false) {
 }
 
 function leaveChat(message = "") {
+  if (voiceRecipients?.open) voiceRecipients.close();
   stopReplyNotifications();
   if ($("artifactViewer")?.open) $("artifactViewer").close();
   setPublicToken();
@@ -2093,6 +2096,7 @@ function closeInlineVoice() {
   if (inlineVoice.hidden) return;
   const restore = inlineVoice.contains(document.activeElement) || document.activeElement === document.body;
   inlineVoice.hidden = true;
+  delete inlineVoice.dataset.recipient;
   inlineVoice.removeAttribute("data-opening");
   showError("inlineVoiceNotice");
   syncVoiceSurface();
@@ -2100,17 +2104,66 @@ function closeInlineVoice() {
   if (restore && button.getClientRects().length) button.focus({preventScroll:true});
 }
 
+function renderVoiceRecipients() {
+  const list = $("voiceRecipientList");
+  if (nextChatEntriesRead === Infinity) {
+    list.replaceChildren(...registeredChats.map(id => {
+      const option = element("button", "quiet", chatLabel(id));
+      option.type = "button";
+      option.dataset.id = id;
+      return option;
+    }));
+  } else if (chatEntriesRequest) {
+    list.replaceChildren(element("p", "", "正在读取会话…"));
+  } else {
+    const retry = element("button", "quiet", "重新读取会话");
+    retry.type = "button";
+    list.replaceChildren(retry);
+  }
+}
+
+$("closeVoiceRecipients")?.addEventListener("click", () => voiceRecipients.close());
+voiceRecipients?.addEventListener("close", syncVoiceSurface);
+$("voiceRecipientList")?.addEventListener("click", event => {
+  const option = event.target.closest("button");
+  if (!option || !authenticated || recording) return;
+  if (!option.dataset.id) {
+    nextChatEntriesRead = 0;
+    refreshChatEntries();
+    renderVoiceRecipients();
+    return;
+  }
+  voiceRecipients.close();
+  const button = interactiveBusinessPage() && voiceInComposer() ? businessToolbarRecord : recordButton;
+  showInlineRecorder(button, "workspace", option.dataset.id);
+});
+
 function openInlineVoice(event) {
   const button = event.currentTarget;
-  if (button.disabled) return;
+  if (button.disabled || !authenticated) return;
+  const inChat = button === recordButton && voiceInComposer();
+  if (!recording && !inChat) {
+    refreshChatEntries();
+    renderVoiceRecipients();
+    voiceRecipients.showModal();
+    button.setAttribute("aria-expanded", "true");
+    $("voiceRecipientList").querySelector("button")?.focus({preventScroll:true});
+    return;
+  }
+  showInlineRecorder(button, inChat ? "chat" : "workspace", recording?.chatId ?? chatId);
+}
+
+function showInlineRecorder(button, source, targetChat) {
   if (button.parentElement !== inlineVoice.parentElement) button.parentElement.append(inlineVoice);
+  if ((recording?.source ?? source) === "workspace") inlineVoice.dataset.recipient = targetChat;
+  else delete inlineVoice.dataset.recipient;
   if (inlineVoice.hidden) {
     inlineVoice.hidden = false;
     inlineVoice.setAttribute("data-opening", "");
     showError("inlineVoiceNotice");
   }
   syncVoiceSurface();
-  if (!recording) startRecording(button === recordButton && voiceInComposer() ? "chat" : "workspace");
+  if (!recording) startRecording(source, targetChat);
   const control = !toggleRecordingButton.disabled ? toggleRecordingButton :
     recording?.file && !confirmRecordingButton.disabled ? confirmRecordingButton : inlineVoice;
   control.focus({preventScroll:true});
@@ -2121,12 +2174,13 @@ function syncVoiceSurface() {
   const board = interactiveBusinessPage();
   const inComposer = voiceInComposer();
   const standing = board && inComposer;
-  const toolbarChat = inComposer ? chatId : "main";
+  const workspaceChat = recording?.source === "workspace" ? recording.chatId : "main";
+  const toolbarChat = inComposer ? chatId : workspaceChat;
   const otherDraft = Boolean(recording && recording.chatId !== toolbarChat);
   const dock = $("workspaceVoiceDock");
   const buttonHost = inComposer ? chatVoiceHost : board ? $("businessTools") : dock;
   if (businessToolbarVoice) {
-    // Keep an open main-session recorder on the canvas toolbar when its shared button moves into a card.
+    // Keep an open workspace recorder on the canvas toolbar when its shared button moves into a card.
     if (standing && workspaceVoice.parentElement === $("businessTools") && !inlineVoice.hidden) businessToolbarVoice.append(inlineVoice);
     if (!standing && inlineVoice.parentElement === businessToolbarVoice) workspaceVoice.append(inlineVoice);
     businessToolbarVoice.hidden = !standing;
@@ -2138,19 +2192,26 @@ function syncVoiceSurface() {
   }
   dock.hidden = !authenticated || buttonHost !== dock;
   const trigger = inlineRecordButton();
-  const inlineChat = trigger === businessToolbarRecord ? "main" : toolbarChat;
+  const inlineChat = inlineVoice.dataset.recipient ?? (trigger === businessToolbarRecord ? workspaceChat : toolbarChat);
   if (recording && recording.chatId !== inlineChat) inlineVoice.hidden = true;
   const expanded = !inlineVoice.hidden;
   inlineVoice.setAttribute("aria-label", chatLabel(inlineChat) + "语音输入");
-  function updateTrigger(button, id) {
+  const destination = $("voiceDestination");
+  destination.hidden = !expanded || !inlineVoice.dataset.recipient;
+  if (!destination.hidden) setText(destination, "发送到 " + chatLabel(inlineChat));
+  function updateTrigger(button, id, global) {
     const label = chatLabel(id);
     button.disabled = Boolean(recording && recording.chatId !== id);
-    setButtonLabel(button, recording && !button.disabled ? "查看" + label + "录音" : canRecord ? "开始" + label + "录音" : "选择语音文件");
+    if (global && !recording) button.setAttribute("aria-haspopup", "dialog");
+    else button.removeAttribute("aria-haspopup");
+    button.setAttribute("aria-controls", global && !recording ? "voiceRecipients" : "inlineVoice");
+    setButtonLabel(button, recording && !button.disabled ? "查看" + label + "录音" : global && !recording ?
+      "选择语音接收会话" : canRecord ? "开始" + label + "录音" : "选择语音文件");
     button.hidden = expanded && button === trigger;
-    button.setAttribute("aria-expanded", String(button.hidden));
+    button.setAttribute("aria-expanded", String(button.hidden || (global && voiceRecipients.open)));
   }
-  updateTrigger(recordButton, toolbarChat);
-  if (businessToolbarRecord) updateTrigger(businessToolbarRecord, "main");
+  updateTrigger(recordButton, toolbarChat, !inComposer);
+  if (businessToolbarRecord) updateTrigger(businessToolbarRecord, workspaceChat, true);
   const onCanvas = panel && !expanded && authenticated && board;
   recordingStrip.hidden = !recording || (otherDraft && !expanded && !onCanvas);
   const host = expanded ? $("inlineVoiceControls") : onCanvas ? $("businessVoiceControls") : chatVoiceHost;
@@ -2358,7 +2419,7 @@ function finishRecording(draft, chunks, type) {
   }
 }
 
-async function startRecording(source, targetChat = source === "chat" ? chatId : "main") {
+async function startRecording(source, targetChat) {
   if (!authenticated || recording) return;
   if (!canRecord) {
     showVoiceError(window.isSecureContext

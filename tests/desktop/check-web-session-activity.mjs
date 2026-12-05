@@ -1441,7 +1441,10 @@ async function verifyCanvasKeyboard(page) {
     [panel + ' #recordButton', panel, '/api/chat/cedar/messages'],
   ]) {
     await page.click(trigger);
-    if (host !== panel) await page.waitForSelector(panel, {hidden:true});
+    if (host !== panel) {
+      await page.waitForSelector(panel, {hidden:true});
+      await page.click('#voiceRecipientList [data-id="main"]');
+    }
     const toggle = host + ' #toggleRecording';
     await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible:true});
     const hit = await page.$eval(toggle, async button => {
@@ -1724,9 +1727,11 @@ async function verifyWorkspaceVoice(page, origin) {
   const inline = '#inlineVoice';
   const active = inline + ' #toggleRecording[aria-label="暂停录音"]:enabled';
   const openVoice = () => page.click('#recordButton');
+  const chooseRecipient = id => page.click('#voiceRecipientList [data-id="' + id + '"]');
   async function checkPhoneReveal(anchor) {
-    const states = await page.evaluate(() => {
+    const states = await page.evaluate(side => {
       document.querySelector('#recordButton').click();
+      if (side === 'right') document.querySelector('#voiceRecipientList [data-id="cedar"]').click();
       const strip = document.querySelector('#inlineVoiceControls');
       const [animation] = strip.getAnimations();
       const duration = animation.effect.getTiming().duration;
@@ -1740,7 +1745,7 @@ async function verifyWorkspaceVoice(page, origin) {
       const frames = [0, duration/2, duration].map(sample);
       animation.finish();
       return frames;
-    });
+    }, anchor);
     assert.ok(states.every(s => s.width === states[0].width), 'Revealing the recorder must not resize the toolbar');
     assert.deepEqual([states[0].left, states[0].right], [anchor === 'left', anchor === 'right']);
     assert.ok(states[2].left && states[2].right);
@@ -1803,7 +1808,7 @@ async function verifyWorkspaceVoice(page, origin) {
     };
     const fetch = window.fetch.bind(window);
     window.fetch = (resource, options) => {
-      if (new URL(resource, location.href).pathname === '/api/messages' && options?.body instanceof FormData) {
+      if (new URL(resource, location.href).pathname === '/api/chat/cedar/messages' && options?.body instanceof FormData) {
         probe.uploads.push(options.body.get('audio'));
         if (probe.uploads.length === 1) return Promise.resolve(new Response(JSON.stringify({error:'请重试发送'}), {status:503}));
       }
@@ -1819,12 +1824,19 @@ async function verifyWorkspaceVoice(page, origin) {
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
   const dockMic = await micRect();
   await openVoice();
+  await page.waitForSelector('#voiceRecipients[open]', {visible:true});
+  assert.deepEqual(await page.$$eval('#voiceRecipientList [data-id]', options => options.map(o=>o.dataset.id)), ['main','cedar']);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
+  await openVoice();
+  await chooseRecipient('cedar');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(dockMic, '#workspaceVoiceDock');
   assert.equal(await page.$eval('#inlineVoiceControls', controls => getComputedStyle(controls).animationName), 'voice-reveal');
   for (const [route, host] of [['#navChat', '.composer-actions'], ['#navActivity', '#workspaceVoiceDock'], ['#navBusiness', '#businessTools']]) {
     await page.click(route);
     await page.waitForSelector(host + ' ' + active, {visible:true});
+    assert.equal(await page.$eval('#voiceDestination', el => el.innerText), '发送到 cedar');
   }
   await page.click(active);
   await page.waitForSelector(inline + ' #toggleRecording[aria-label="继续录音"]', {visible:true});
@@ -1870,6 +1882,7 @@ async function verifyWorkspaceVoice(page, origin) {
   }
   const canvasMic = await micRect();
   await openVoice();
+  await chooseRecipient('main');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(canvasMic, '#businessTools');
   const toolbarStyle = await recorderStyle();
@@ -1893,6 +1906,13 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.evaluate(() => { location.hash = 'zhihu'; workspaceVoiceProbe.deny = true; });
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await openVoice();
+  const phoneRecipient = '#voiceRecipientList [data-id="cedar"]';
+  assert.ok(await page.$eval(phoneRecipient, option => {
+    const r = option.getBoundingClientRect();
+    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+      document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === option;
+  }));
+  await page.tap(phoneRecipient);
   await page.waitForFunction(() => document.querySelector('#inlineVoiceNotice').checkVisibility() &&
     document.querySelector('#inlineVoiceNotice').textContent.includes('允许访问麦克风'));
   await page.tap('#dismissVoiceNotice');
@@ -3406,8 +3426,9 @@ async function run() {
     await shell.click('#navBusiness');
     const toolbarMic = '#businessTools #recordButton';
     await shell.waitForSelector(toolbarMic, {visible: true});
-    assert.equal(await shell.$eval(toolbarMic, el => el.getAttribute('aria-label')), '开始主会话录音');
+    assert.equal(await shell.$eval(toolbarMic, el => el.getAttribute('aria-label')), '选择语音接收会话');
     await shell.click(toolbarMic);
+    await shell.click('#voiceRecipientList [data-id="main"]');
     await waitForWaveSignal(shell, '#inlineVoice');
     const mainAudio = shell.waitForRequest(req => new URL(req.url()).pathname === '/api/messages' &&
       req.method() === 'POST' && req.headers()['content-type']?.startsWith('multipart/form-data'));
@@ -3477,7 +3498,7 @@ async function run() {
     firstState.resolve();
     await verifyWorkspaceVoice(shell, origin);
     assert.deepEqual(errors, []);
-    console.log('Site-wide main voice button, navigation, capture, retry and focus recovery passed.');
+    console.log('Workspace voice recipient selection, navigation, capture, retry and focus recovery passed.');
     return;
   }
   if (businessOnly) {

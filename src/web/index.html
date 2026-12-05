@@ -274,6 +274,7 @@ SOFTWARE.</metadata>
                     </button>
                     <div id="inlineVoice" role="group" aria-label="主会话语音输入" tabindex="-1" hidden>
                       <span class="sr-only" id="inlineVoiceState" role="status"></span>
+                      <span id="voiceDestination" hidden></span>
                       <div class="voice-strip-controls" id="inlineVoiceControls"></div>
                       <button class="quiet composer-icon" id="dismissVoiceNotice" type="button" aria-label="关闭语音提示" hidden>
                         <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg>
@@ -408,6 +409,15 @@ SOFTWARE.</metadata>
       </main>
       <div class="canvas-toolbar business-tools workspace-voice-dock" id="workspaceVoiceDock" hidden></div>
     </div>
+    <dialog class="settings-dialog voice-recipients" id="voiceRecipients" aria-labelledby="voiceRecipientsTitle" closedby="any">
+      <div class="settings-heading">
+        <h2 id="voiceRecipientsTitle">选择接收会话</h2>
+        <button class="quiet toolbar-icon" id="closeVoiceRecipients" type="button" aria-label="取消选择会话">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg>
+        </button>
+      </div>
+      <div id="voiceRecipientList"></div>
+    </dialog>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
       <form id="settingsForm" method="post">
         <div class="settings-heading">

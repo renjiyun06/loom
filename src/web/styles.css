@@ -1240,6 +1240,21 @@ button[aria-expanded="true"] > .activity-card-chevron {
   --voice-strip-width: clamp(9rem, 47vw, 12rem);
 }
 .workspace-voice { position: relative; flex: none; display: flex; align-items: center; }
+.voice-recipients {
+  inset: auto max(.5rem, env(safe-area-inset-right)) max(3.5rem, calc(env(safe-area-inset-bottom) + 3.5rem)) auto;
+  margin: 0; width: min(15rem, calc(100vw - 1rem)); max-height: min(24rem, 65dvh); padding: .65rem;
+}
+.voice-recipients .settings-heading { padding-inline-start: .45rem; }
+#voiceRecipientList { display: grid; gap: .15rem; margin-top: .35rem; }
+#voiceRecipientList button { padding: .5rem; text-align: start; min-height: 2.5rem; overflow-wrap: anywhere; }
+#voiceRecipientList button:is(:hover, :focus-visible) { background: var(--active); }
+#voiceDestination {
+  position: absolute; inset-inline-end: 0; bottom: calc(100% + .35rem); width: max-content;
+  max-width: min(16rem, 75vw); overflow-wrap: anywhere; padding: .15rem .45rem;
+  border: 1px solid var(--line); border-radius: .3rem; color: var(--ink); background: var(--surface); font-size: var(--type-caption);
+}
+.tool-buttons #voiceDestination { inset-inline: 0 auto; }
+#inlineVoice:has(#inlineVoiceNotice:not([hidden])) #voiceDestination { display: none; }
 .voice-strip-controls:has(> .recording:not([hidden])) {
   display: flex;
   justify-content: flex-end;
@@ -1287,6 +1302,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 @media (pointer: coarse) {
   .workspace-voice, .business-voice-panel { --voice-button-width: 2.75rem; --voice-button-height: 2.75rem; }
+  #voiceRecipientList button { min-height: 2.75rem; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .voice-strip-controls {

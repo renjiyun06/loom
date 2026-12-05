@@ -1292,9 +1292,28 @@ async function verifyCanvasVoice(page) {
   await assertNeutralChrome(page, '#businessVoicePanel :is(.recording-wave span, .composer-icon svg)');
   await assertCanvasVoiceIconSizes(page);
   const activeArtwork = await visibleRecorderArtwork(page);
+  const stage = await page.$eval('#businessCanvas', el => el.getBoundingClientRect().toJSON());
+  const panLeft = point.x < stage.left + stage.width / 2;
+  const endX = panLeft ? stage.left + 8 : stage.right - 8, endY = stage.bottom - 8;
+  await page.mouse.move(panLeft ? stage.right - 8 : stage.left + 8, stage.top + stage.height / 2);
+  await page.mouse.down({button:'middle'});
+  await page.mouse.move(endX, endY, {steps:12});
+  await page.mouse.up({button:'middle'});
+  await page.waitForSelector(panel + '[data-docked]', {visible:true});
+  const floatingBox = () => page.$eval(panel, el => el.getBoundingClientRect().toJSON());
+  const floating = await floatingBox();
+  assert.ok(floating.left >= stage.left && floating.right <= stage.right && floating.top >= stage.top &&
+    floating.bottom <= stage.bottom && Math.abs(endY - floating.bottom) <= 16 &&
+    endX >= floating.left - 16 && endX <= floating.right + 16, 'Dock the recorder beside the pointer inside the canvas');
+  assert.ok(!(await page.$eval(panel, el => el.innerText)).includes('主会话录音'));
+  assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'recording');
+  await page.hover(confirm);
+  assert.deepEqual(await floatingBox(), floating, 'The controls stay still while the pointer approaches');
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
+  await page.click('#businessReset');
+  await page.waitForSelector(panel + ':not([data-docked])', {visible:true});
   await page.click('#navActivity');
   await page.click('#navBusiness');
   await page.waitForSelector('#businessVoiceControls #resumeIcon', {visible: true});
@@ -1366,11 +1385,18 @@ async function verifyCanvasVoice(page) {
   assert.equal(await page.$eval(panel, el => el.getAttribute('aria-label')), 'cedar录音');
   assert.equal(await page.$eval(cedarMic, el => el.getAttribute('aria-expanded')), 'true');
   await waitForWaveSignal(page, '#businessVoicePanel');
+  await page.mouse.move(stage.right - 10, stage.top + 8);
+  await page.mouse.wheel({deltaY:1800});
+  await page.waitForSelector(panel + '[data-docked] #confirmRecording:enabled', {visible:true});
+  assert.ok(!(await page.$eval(panel, el => el.innerText)).includes('cedar录音'));
   await page.click(confirm);
   await page.waitForFunction(() => window.canvasVoiceProbe.uploads.length === 1 &&
     !document.querySelector('#confirmRecording').disabled &&
     document.querySelector('#businessVoiceNotice').checkVisibility() &&
     document.querySelector('#businessVoiceNotice').textContent.includes('测试用录音发送失败'));
+  const notice = await page.$eval('#businessVoiceNotice', el => el.getBoundingClientRect().toJSON());
+  assert.ok(notice.right <= stage.right && notice.left >= stage.left && notice.top >= stage.top &&
+    notice.bottom <= stage.bottom, 'A failed upload can be read and retried at the canvas edge');
   const posted = page.waitForRequest(request => new URL(request.url()).pathname === '/api/chat/cedar/messages' &&
     request.method() === 'POST' && request.headers()['content-type']?.startsWith('multipart/form-data'));
   await page.click(confirm);
@@ -1393,6 +1419,7 @@ async function verifyCanvasVoice(page) {
   assert.equal(sent.draft, '聊天文字草稿');
   assert.match(sent.draftFiles, /chat-draft.txt/);
   assert.equal(new URL(page.url()).hash, '#business');
+  await page.click('#businessReset');
   return {activeArtwork, pausedArtwork};
 }
 

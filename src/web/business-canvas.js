@@ -390,6 +390,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   const touches = new Map();
   let buttonPress = null;
   let pinch = null;
+  let lastPointer, recorderAnchor;
   let viewMode = camera ? "manual" : fullView ? "fit" : "initial";
   let view = camera || { x: 0, y: 0, scale: 1 };
   let width = 0, height = 0, lastZoom = null, graphBounds = null;
@@ -420,9 +421,12 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function positionRecorder() {
-    if (!voicePanel || voicePanel.hidden || !width || !height) return;
+    if (!voicePanel || voicePanel.hidden || !width || !height) {
+      recorderAnchor = null;
+      return;
+    }
 
-    const stage = svg.getBoundingClientRect();
+    const stage = voicePanel.parentElement.getBoundingClientRect();
     const id = "session:" + (voicePanel.dataset.session ?? "main");
     const mic = nodes.get(id)?.voice?.getBoundingClientRect();
     const title = nodeGroups.get(id)?.querySelector(".bc-title")?.getBoundingClientRect();
@@ -438,15 +442,37 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       centerY - half >= stage.top && centerY + half <= stage.bottom;
     voicePanel.toggleAttribute("data-docked", !inline);
     if (inline) {
+      recorderAnchor = null;
       voicePanel.style.right = (stage.right - centerX) + "px";
       voicePanel.style.top = (centerY - stage.top) + "px";
       voicePanel.style.setProperty("--voice-scale", scale);
       voicePanel.style.setProperty("--voice-available", (space / scale + buttonSize / 2) + "px");
     } else {
-      // Keep the active controls reachable when the microphone is small or off screen.
       voicePanel.style.removeProperty("right");
       voicePanel.style.removeProperty("top");
       voicePanel.style.removeProperty("--voice-available");
+      // Follow an ongoing drag, then hold still so the pointer can reach the buttons.
+      if (!voicePanel.hasAttribute("data-recording")) recorderAnchor = null;
+      else if (!recorderAnchor || gesture?.dragged) recorderAnchor = lastPointer;
+      if (recorderAnchor) {
+        const w = voicePanel.offsetWidth, h = voicePanel.offsetHeight, margin = 6, gap = 12;
+        const x = recorderAnchor.x - stage.left, y = recorderAnchor.y - stage.top;
+        const left = clamp(x - w + buttonSize / 2, margin, Math.max(margin, stage.width - w - margin));
+        const top = y + gap + h <= stage.height - margin ? y + gap : y - gap - h;
+        const bottom = clamp(stage.height - top - h, margin, Math.max(margin, stage.height - h - margin));
+        voicePanel.style.setProperty("--voice-left", left + "px");
+        voicePanel.style.setProperty("--voice-bottom", bottom + "px");
+      } else {
+        voicePanel.style.removeProperty("--voice-left");
+        voicePanel.style.removeProperty("--voice-bottom");
+      }
+      const notice = voicePanel.querySelector("#businessVoiceNotice");
+      if (!notice.hidden) {
+        const box = voicePanel.getBoundingClientRect();
+        const offset = Math.min(0, stage.right - 6 - box.left - notice.offsetWidth);
+        notice.style.setProperty("--notice-left", offset + "px");
+        notice.toggleAttribute("data-below", box.top - stage.top < notice.offsetHeight + 8);
+      }
     }
   }
 
@@ -1258,6 +1284,16 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   const events = new AbortController();
   const listener = { signal: events.signal };
+  if (voicePanel) {
+    const stage = voicePanel.parentElement;
+    const rememberPointer = event => {
+      lastPointer = event.pointerType === "touch" ? null : {x: event.clientX, y: event.clientY};
+    };
+    for (const type of ["pointerdown", "pointermove", "wheel"]) {
+      stage.addEventListener(type, rememberPointer, {...listener, capture: true, passive: true});
+    }
+    stage.addEventListener("pointerleave", () => { lastPointer = null; }, listener);
+  }
   if (minimap) {
     minimap.addEventListener("click", event => {
       const matrix = minimap.getScreenCTM();

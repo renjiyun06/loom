@@ -203,9 +203,9 @@
 }
 .business-voice-panel[data-docked] {
   right: auto;
-  left: 6px;
+  left: var(--voice-left, 6px);
   top: auto;
-  bottom: calc(var(--voice-button-height) + 1rem);
+  bottom: var(--voice-bottom, calc(var(--voice-button-height) + 1rem));
   transform: none;
 }
 .business-voice-panel:not(:has(.recording:not([hidden]))) {
@@ -214,10 +214,9 @@
   visibility: hidden;
 }
 #businessVoiceNotice { visibility: visible; }
-.business-voice-panel[data-docked] #businessVoiceNotice { inset-inline: 0 auto; }
+.business-voice-panel[data-docked] #businessVoiceNotice { inset-inline: var(--notice-left, 0px) auto; }
+.business-voice-panel[data-docked] #businessVoiceNotice[data-below],
 .business-voice-panel:not([data-docked]) #businessVoiceNotice { top: calc(100% + .3rem); bottom: auto; }
-.business-voice-caption { display: none; }
-.business-voice-panel[data-docked] .business-voice-caption { display: block; margin-inline: .3rem; font-size: .75rem; color: var(--muted); }
 @media (forced-colors: active) {
   .voice-strip-controls .recording-wave span { background: CanvasText; }
   .business-stage { --bc-glyph-color: CanvasText; }

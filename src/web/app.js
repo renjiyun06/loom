@@ -1991,9 +1991,7 @@ function syncVoiceSurface() {
   if (panel) {
     if (recording) panel.dataset.session = recording.chatId;
     panel.toggleAttribute("data-recording", Boolean(recording));
-    const label = chatLabel(panel.dataset.session ?? "main") + "录音";
-    setButtonLabel(panel, label);
-    setText(panel.querySelector(".business-voice-caption"), label);
+    setButtonLabel(panel, chatLabel(panel.dataset.session ?? "main") + "录音");
     panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
     if (interactiveBusinessPage()) businessPage?.positionVoicePanel();
   }

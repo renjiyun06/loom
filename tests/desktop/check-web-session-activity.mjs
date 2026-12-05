@@ -1095,10 +1095,10 @@ async function assertCanvasVoiceIconSizes(page) {
 
 async function verifyDepthView(page) {
   const state = () => page.evaluate(() => {
-    const canvas=document.querySelector('#businessCanvas'), lower=document.querySelector('.bc-lower-surface');
+    const canvas=document.querySelector('#businessCanvas');
     const upper=canvas.closest('.bc-upper-surface');
     return {flat:canvas.querySelector('.bc-world').getAttribute('transform'),
-      projected:upper ? upper.style.transform+' '+upper.parentElement.style.transform : '', lower:lower?.style.transform,
+      projected:upper ? upper.style.transform+' '+upper.parentElement.style.transform : '',
       saved:localStorage.getItem('loom.business-canvas.layout.v1')};
   });
   async function measureProjection() {
@@ -1142,10 +1142,10 @@ async function verifyDepthView(page) {
   }));
   const flatButton = {label:'多层视图', pressed:'false', title:'多层视图', icon:'#lucide-layers', drawn:true};
   assert.deepEqual(await readButton(), flatButton);
-  assert.equal(await page.$eval('#businessDepthOptions', el => el.checkVisibility()), false);
   assert.equal(await page.$('#businessCanvas .bc-layer-divider'),null);
   await page.click('#businessDepth');
   await page.waitForFunction(()=>document.querySelector('.bc-depth-decor')?.style.opacity === '1');
+  assert.equal(await page.$('#businessDepthOptions, .bc-orbit-help'),null);
   const start=await state();
   assert.deepEqual(await readButton(), {...flatButton, pressed:'true', title:'返回平面'});
   assert.ok(start.projected.includes('perspective(') && start.projected.includes('matrix3d('));
@@ -1160,6 +1160,8 @@ async function verifyDepthView(page) {
   assert.equal(await page.$$eval('.bc-depth-link', links=>links.filter(l=>l.offsetWidth>10 && getComputedStyle(l).display!=='none').length),1);
   const box=await page.$eval('#businessOrbit',el=>el.getBoundingClientRect().toJSON());
   const x=box.x+box.width*.54, y=box.y+box.height*.4;
+  await page.mouse.click(x,y);
+  assert.equal((await readButton()).pressed, 'true', 'A background click only dismisses a session panel');
   const angles=projection=>[...projection.sheets.map(sheet=>sheet.angle),projection.stackAngle];
   const delta=(a,b)=>(a-b+540)%360-180;
   await page.mouse.move(x,y);
@@ -1174,21 +1176,18 @@ async function verifyDepthView(page) {
   await page.keyboard.press('ArrowRight');
   const rotated=await state(); assert.notEqual(rotated.projected,start.projected);
   assert.ok(angles(await measureProjection()).every((a,i)=>delta(a,angles(home)[i])>1), 'Right arrow should follow a right drag');
-  await page.focus('#businessDepthGap'); await page.keyboard.press('End');
-  const spaced=await state(); assert.notEqual(spaced.lower,rotated.lower);
-  assert.ok((await measureProjection()).error<1,'Both endpoints stay attached after rotating and changing the gap');
+  assert.ok((await measureProjection()).error<1,'Both endpoints stay attached after rotating');
   await page.mouse.wheel({deltaY:-170}); await page.waitForFunction(previous=>{
     const el=document.querySelector('.bc-upper-surface');
     return el.style.transform+' '+el.parentElement.style.transform!==previous;
-  },{},spaced.projected);
+  },{},rotated.projected);
   assert.ok((await measureProjection()).error<1,'Zoom preserves projected link endpoints');
-  await page.click('#businessDepthHome'); assert.equal((await state()).projected,start.projected);
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
   const after=await state(); assert.equal(after.projected,'');
   assert.deepEqual(await readButton(), flatButton);
   await page.click(depthButton);
-  await page.waitForSelector('#businessDepthOptions', {visible:true});
+  await page.waitForSelector('#businessOrbit', {visible:true});
   await page.click(depthButton);
   await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
   assert.deepEqual(await readButton(), flatButton);
@@ -1233,6 +1232,8 @@ async function verifyCanvasKeyboard(page) {
       separateTargets: keyBox.right <= micBox.left + .1 && keyboard.offsetWidth === 44 && mic.offsetWidth === 44};
   });
   assert.ok(spacing.separateTargets && Math.abs(spacing.centers - 36) < .5, JSON.stringify(spacing));
+  const flatPosition = () => page.$eval(button('main'), el => el.getBoundingClientRect().toJSON());
+  const beforeOpen = await flatPosition();
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
   await page.evaluate(() => {
     const el = document.getElementById('businessSessionChat');
@@ -1299,7 +1300,19 @@ async function verifyCanvasKeyboard(page) {
   await page.focus(field);
   await page.keyboard.press('End');
   await page.type(field, 'Business keyboard draft');
-  await closeSession('main');
+  const corner = await page.$eval('#businessOrbit', el => {
+    const box = el.getBoundingClientRect();
+    return {x:box.left + 20, y:box.top + 20};
+  });
+  await page.mouse.move(corner.x, corner.y);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + 32, corner.y, {steps:4});
+  await page.mouse.move(corner.x, corner.y, {steps:4});
+  await page.mouse.up();
+  assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert), 'Dragging the background can rotate the open panel');
+  await page.mouse.click(corner.x, corner.y);
+  await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, button('main'));
+  assert.deepEqual(await flatPosition(), beforeOpen, 'Clicking outside returns to the same flat card position');
   await openSession('cedar');
   await checkAnchor('cedar');
   const settingsRead = page.waitForRequest(req => new URL(req.url()).pathname === '/api/chat/cedar/settings');
@@ -1371,11 +1384,12 @@ async function verifyCanvasKeyboard(page) {
   await pasteFile('voice-note.txt', 'Cedar voice attachment');
   await page.type(field, '保留语音旁的文字草稿');
   for (const [trigger, host, endpoint] of [
-    ['#businessToolbarRecord', '#businessTools', '/api/messages'],
+    ['#businessToolbarRecord', '#businessPage', '/api/messages'],
     [panel + ' #recordButton', panel, '/api/chat/cedar/messages'],
   ]) {
     await page.click(trigger);
-    const toggle = host + ' #inlineVoice #toggleRecording';
+    if (host !== panel) await page.waitForSelector(panel, {hidden:true});
+    const toggle = host + ' #toggleRecording';
     await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible:true});
     const hit = await page.$eval(toggle, async button => {
       await Promise.all(button.closest('.voice-strip-controls').getAnimations().map(animation => animation.finished));
@@ -1385,13 +1399,17 @@ async function verifyCanvasKeyboard(page) {
     assert.equal(hit, 'toggleRecording', 'The pause control must be reachable after the recorder opens');
     await page.click(toggle);
     await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled', {visible:true});
-    assert.ok(await page.$eval(host === panel ? '#businessToolbarRecord' : panel + ' #recordButton', el => el.disabled));
+    assert.ok(await page.$eval(host === panel ? '#businessToolbarRecord' : '#businessCanvas .bc-voice-button[data-session="cedar"]', el => el.disabled));
     const posted = page.waitForRequest(req => new URL(req.url()).pathname === endpoint && req.method() === 'POST');
-    await page.click(host + ' #inlineVoice #confirmRecording');
+    await page.click(host + ' #confirmRecording');
     const body = await (await posted).fetchPostData();
     assert.match(body, /name="audio"; filename=/);
     assert.equal(body.includes('filename="voice-note.txt"'), host === panel);
-    await page.waitForSelector(trigger + ':enabled', {visible:true});
+    if (host === panel) await page.waitForSelector(trigger + ':enabled', {visible:true});
+    else {
+      await page.waitForSelector('#recordingStrip', {hidden:true});
+      await openSession('cedar');
+    }
     assert.equal(await page.$eval(field, el => el.value), '保留语音旁的文字草稿');
   }
   assert.deepEqual(await draftNames(), []);

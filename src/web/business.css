@@ -42,17 +42,7 @@
 .bc-standing-chat > header button { width:2rem; }
 .bc-standing-chat .chat-picker { display:none; }
 .bc-standing-chat .draft-files { max-height:6rem; overflow-y:auto; }
-.bc-view-tools, .bc-orbit-help {
-  position: absolute; z-index: 1; color: var(--ink); border: 1px solid var(--line);
-  background: var(--surface); border-radius: .45rem; font-size: .8rem;
-}
-.bc-view-tools { right: .55rem; top: .55rem; display: flex; align-items: center; padding: .12rem; }
-.bc-view-tools button { background: transparent; color: inherit; border: 0; padding: .35rem .65rem; border-radius: .3rem; }
 #businessDepth[aria-pressed="true"] { background: var(--active); }
-#businessDepthOptions, #businessDepthOptions label { display: flex; align-items: center; gap: .4rem; }
-#businessDepthOptions { padding-inline-start: .65rem; }
-#businessDepthGap { width: 5rem; accent-color: var(--ink); }
-.bc-orbit-help { inset-inline-start: .6rem; bottom: .6rem; padding: .3rem .55rem; pointer-events: none; }
 .desktop-business-stage[data-depth] #businessMinimap,
 .desktop-business-stage[data-depth] #businessTools > :not(#businessDepth, .workspace-voice) { display: none; }
 .bc-depth-decor, .bc-depth-anchors { pointer-events: none; }

@@ -6,8 +6,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
   const stage = svg.closest(".desktop-business-stage"), find = s => stage?.querySelector(s);
   const toggle = find("#businessDepth"), input = find("#businessOrbit");
   if (!toggle || !input) return null;
-  const drawing = svg.parentElement, options = find("#businessDepthOptions"), gap = find("#businessDepthGap");
-  const hint = find(".bc-orbit-help"), home = find("#businessDepthHome");
+  const drawing = svg.parentElement;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const listeners = new AbortController(), listen = (el, name, fn, extra) =>
     el.addEventListener(name, fn, {signal:listeners.signal, ...extra});
@@ -22,7 +21,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
     const node = chatNodeId && state.nodes.get(chatNodeId);
     if (chatNodeId && !node?.keyboard) { setMode(false, true); return; }
     const panel = sessionChat?.element;
-    const anchor = space?.draw(state,camera,Number(gap.value)/100,progress,
+    const anchor = space?.draw(state,camera,1,progress,
       node ? {node, height:panel.offsetHeight} : null);
     if (anchor) {
       panel.style.left = anchor.x + "px";
@@ -91,7 +90,6 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
     active=next; const target=next?1:0, start=progress, begin=performance.now();
     toggle.setAttribute("aria-pressed",String(next));
     toggle.title=next?"返回平面":"多层视图";
-    options.hidden=hint.hidden=!next;
     if (next) { stage.dataset.depth="true"; drawing.inert=true; input.hidden=false; input.focus({preventScroll:true}); onMode(); }
     if (chatNodeId) sessionChat.element.inert = !next;
     const duration=instant||reduced.matches?0:(chatNodeId?460:340)*Math.abs(target-start);
@@ -119,10 +117,26 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
     setMode(false);
     if (!fromChat) toggle.focus({preventScroll:true});
   }
-  if (sessionChat) listen(sessionChat.close,"click",back);
+  if (sessionChat) {
+    listen(sessionChat.close,"click",back);
+    let outsidePress;
+    const outside = event => !event.composedPath().some(node => node === sessionChat.element || node.localName === "dialog");
+    listen(document,"pointerdown",event=>{
+      outsidePress = active && chatNodeId && event.isPrimary && event.button === 0 && outside(event)
+        ? {id:event.pointerId, x:event.clientX, y:event.clientY} : null;
+    },{capture:true});
+    listen(document,"pointermove",event=>{
+      if (outsidePress?.id === event.pointerId &&
+          Math.hypot(event.clientX-outsidePress.x, event.clientY-outsidePress.y) > 5) outsidePress = null;
+    },{capture:true});
+    listen(document,"pointercancel",()=>{ outsidePress = null; },{capture:true});
+    listen(document,"click",event=>{
+      const press = outsidePress;
+      outsidePress = null;
+      if (press && active && chatNodeId && event.detail > 0 && outside(event)) back();
+    });
+  }
   listen(toggle,"click",()=>active?back():open());
-  listen(home,"click",()=>{camera=initial(); gap.value="100"; render();});
-  listen(gap,"input",render);
   listen(input,"pointerdown",e=>{
     if(!active || drag || (e.button!==0 && e.button!==1)) return;
     input.focus({preventScroll:true}); input.setPointerCapture(e.pointerId);

@@ -7,6 +7,7 @@ import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {promisify} from 'node:util';
 import {paths, root} from '../tools/paths.mjs';
+import {sessionBrowser} from '../tools/session-browser.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
 import {createOverviewStream, readSessionIds} from './overview-stream.mjs';
@@ -570,7 +571,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
-      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs',
+      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers',
       '/api/artifacts', '/api/artifacts/open'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -708,6 +709,27 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const preview = previews.open(url.searchParams.get('id'),session,requestOrigin);
       if (!preview) throw new WebError(404,'找不到这个制品版本。');
       respond(response,200,preview);
+    } else if (url.pathname === '/api/business/session-browsers' && ['GET','POST'].includes(method)) {
+      const ids = readSessionIds(overviewDatabase);
+      const stateDirectory = path.join(businessRoot, 'state');
+      if (method === 'GET') {
+        const rows = await sessionBrowser('status', undefined, stateDirectory);
+        const registry = new Map(rows.map(row => [row.session, row]));
+        const sessions = [...new Set([...ids, ...registry.keys()])].map(id => ({
+          session:id, launchable:ids.includes(id), ...(registry.get(id) ?? {profile:null, port:null, running:false})
+        }));
+        respond(response, 200, {sessions});
+      } else {
+        const body = await jsonBody(request, 1024, '会话浏览器');
+        if (!ids.includes(body?.session)) throw new WebError(400, '请选择已登记的 Loom 会话。');
+        let row;
+        try { row = await sessionBrowser('open', body.session, stateDirectory); }
+        catch (error) {
+          console.error('Session browser launch:', error.message);
+          throw new WebError(503, '会话浏览器启动失败，请核对原窗口和端口后重试。');
+        }
+        respond(response, 200, {session:row.session, profile:row.profile, port:row.port, running:true});
+      }
     } else if (url.pathname === '/api/business/joke-runs' && (method === 'GET' || method === 'POST')) {
       if (url.searchParams.size) throw new WebError(400, '笑话运行记录不接受查询参数。');
       if (method === 'GET') {

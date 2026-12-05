@@ -86,8 +86,9 @@ async function selectPort(db, session, previous) {
 }
 
 export async function sessionBrowser(action, session, directory = stateDirectory) {
-  if (!['open', 'existing', 'list'].includes(action)) throw Error('未知的会话浏览器操作。');
-  if (action !== 'list') checkBrowserSession(session);
+  const listing = action === 'list' || action === 'status';
+  if (!listing && !['open', 'existing'].includes(action)) throw Error('未知的会话浏览器操作。');
+  if (!listing) checkBrowserSession(session);
   const db = new DatabaseSync(path.join(directory, 'session-browsers.sqlite'));
   try {
     // Yield while another caller is launching, including callers in this process.
@@ -102,10 +103,12 @@ export async function sessionBrowser(action, session, directory = stateDirectory
     db.exec('CREATE TABLE IF NOT EXISTS browsers (' +
       'session TEXT PRIMARY KEY COLLATE NOCASE, profile TEXT UNIQUE NOT NULL, port INTEGER UNIQUE NOT NULL ' +
       'CHECK(port BETWEEN 29222 AND 30222), endpoint TEXT NOT NULL)');
-    if (action === 'list') {
-      const rows = db.prepare('SELECT session, profile, port FROM browsers ORDER BY session').all();
+    if (listing) {
+      const rows = db.prepare('SELECT ' + sessionColumns + ' FROM browsers ORDER BY session').all();
       db.exec('COMMIT');
-      return rows;
+      if (action === 'list') return rows.map(({session, profile, port}) => ({session, profile, port}));
+      return Promise.all(rows.map(async ({session, profile, port, endpoint}) =>
+        ({session, profile, port, running:(await endpointAt(port)) === endpoint})));
     }
     const previous = db.prepare('SELECT ' + sessionColumns + ' FROM browsers WHERE session=?').get(session);
     const parent = path.join(directory, 'browser-profiles'), profile = path.join(parent, session);

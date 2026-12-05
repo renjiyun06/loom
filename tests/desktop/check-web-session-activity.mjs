@@ -903,6 +903,7 @@ function businessFixture(pathname, params) {
         {id: 'new-project', name: '新项目', sessionIds: [], messageCount: 0, materialCount: 0, snapshot: null}], programs: [
         {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', action:'joke', description:'讲个笑话。'},
         {id:'voice', name:'录音转录', phase:'ready', description:'处理录音。'},
+        {id:'session-browser', name:'会话浏览器', phase:'ready', description:'登记并启动会话浏览器。'},
       ], schedules: []}};
   }
   if (pathname === '/api/business/project-snapshot') {
@@ -2267,6 +2268,15 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
 
   await page.click('#businessFit');
   const jokeCard = '#businessCanvas [data-node-id="program:joke"]';
+  const registryCard = '#businessCanvas [data-node-id="program:session-browser"]';
+  await page.click(registryCard + ' .bc-reader-toggle');
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('端口 29901'), {}, registryCard);
+  assert.ok(await page.$eval(registryCard, card => card.textContent.includes('profiles/main')));
+  await page.click(registryCard + ' button[data-session="cedar"]');
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('端口 29902'), {}, registryCard);
+  assert.equal(await page.$(registryCard + ' button[data-session="cedar"]'), null);
+  await page.click(registryCard + ' .bc-reader-toggle');
+  await page.click('#businessFit');
   const jokePlay = jokeCard + ' .bc-joke-play';
   const jokeHistory = jokeCard + ' .bc-joke-body';
   assert.equal(await page.$$eval('#businessCanvas .bc-joke-play', buttons => buttons.length), 1);
@@ -2505,8 +2515,13 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.querySelectorAll(
         '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project']});
+    assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project', 'program:session-browser']});
     await assertDefaultEdgeLabels(page, selector);
+    const registryToggle = selector + ' [data-node-id="program:session-browser"] .bc-reader-toggle';
+    await page.tap(registryToggle);
+    await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' .bc-session-browsers')].some(
+      el => !el.hidden && el.textContent.includes('端口 29901')), {}, selector);
+    await page.tap(registryToggle);
     await page.tap(selector + ' [data-node-id="browser"]');
     await page.waitForSelector('.phone-browser-dialog[open] .bc-browser-bar', {visible:true});
     const rail = '.phone-browser-dialog[open] .bc-browser-rail';
@@ -2705,6 +2720,10 @@ async function run() {
     item(82, {title: 'runtime_eval', status: 'running', durationMs: 750}));
   let signedIn = true;
   const jokeRuns = [];
+  const sessionBrowsers = [
+    {session:'main', profile:'profiles/main', port:29901, running:true, launchable:true},
+    {session:'cedar', profile:null, port:null, running:false, launchable:true}
+  ];
   let contextResets = 0;
   let sentMessage;
   const a = {id: 'a', title: '回复语音消息', source: '主对话', selector: 'replyTo:usingContext:', summary: '整理会议记录'};
@@ -2852,6 +2871,14 @@ async function run() {
       } else return request.respond({status: 404});
       return request.respond({contentType:'application/json',
         body:JSON.stringify({...readerState(), items:rows.slice(0, 20), more:rows.length > 20})});
+    }
+    if (pathname === '/api/business/session-browsers') {
+      if (request.method() === 'POST') {
+        assert.deepEqual(JSON.parse(request.postData()), {session:'cedar'});
+        Object.assign(sessionBrowsers[1], {profile:'profiles/cedar', port:29902, running:true});
+        return request.respond({contentType:'application/json', body:JSON.stringify(sessionBrowsers[1])});
+      }
+      return request.respond({contentType:'application/json', body:JSON.stringify({sessions:sessionBrowsers})});
     }
     if (pathname === '/api/business/joke-runs') {
       if (request.method() === 'POST') {

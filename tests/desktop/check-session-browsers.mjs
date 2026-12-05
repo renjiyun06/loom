@@ -8,10 +8,14 @@ import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
 import {sessionBrowser} from '../../src/tools/session-browser.mjs';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
+import {createHandler} from '../../src/web/server.mjs';
+import {LoginSessions} from '../../src/web/login-sessions.mjs';
 
 const require = createRequire(new URL('../../runtime/mermaid/package.json', import.meta.url));
 const puppeteer = require('puppeteer-core');
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-session-browser-'));
+const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-session-browser-'));
+const directory = path.join(folder, 'state');
+await fs.mkdir(directory);
 const launched = new Set();
 const blocker = http.createServer((_request, response) => response.writeHead(404).end());
 async function open(session) {
@@ -25,6 +29,40 @@ async function closeBrowser(endpoint) {
   await browser.close();
   await exited;
   launched.delete(endpoint);
+}
+async function checkBusinessLaunch() {
+  const overviewDatabase = path.join(folder, 'sessions.sqlite');
+  const db = new DatabaseSync(overviewDatabase);
+  db.exec("CREATE TABLE loom_sessions(id TEXT PRIMARY KEY); INSERT INTO loom_sessions VALUES ('alpha'), ('beta')");
+  db.close();
+  const loginSessions = new LoginSessions(':memory:');
+  let handler;
+  const web = http.createServer((req, res) => handler(req, res));
+  await new Promise(resolve => web.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + web.address().port;
+  handler = createHandler({origin, username:'test', passwordSalt:'00'.repeat(16), passwordHash:'00'.repeat(32),
+    loginSessions, overviewDatabase, businessRoot:folder}, {});
+  const url = origin + '/api/business/session-browsers';
+  const headers = {cookie:'__Host-loom-web=' + loginSessions.issue(origin), origin, 'content-type':'application/json'};
+  const launch = session => fetch(url, {method:'POST', headers, body:JSON.stringify({session})});
+  try {
+    assert.equal((await fetch(url)).status, 401);
+    assert.equal((await launch('unknown')).status, 400);
+    const response = await launch('beta');
+    assert.equal(response.status, 200);
+    const publicRow = await response.json(), live = await sessionBrowser('existing', 'beta', directory);
+    launched.add(live.endpoint);
+    assert.deepEqual(publicRow, {session:'beta', port:live.port, profile:live.profile, running:true});
+    const status = await fetch(url, {headers});
+    assert.equal(status.status, 200);
+    const rows = (await status.json()).sessions;
+    assert.deepEqual(rows.find(row => row.session === 'beta'), {...publicRow, launchable:true});
+    return live;
+  } finally {
+    web.closeAllConnections();
+    await new Promise(resolve => web.close(resolve));
+    loginSessions.close();
+  }
 }
 try {
   await assert.rejects(sessionBrowser('existing', 'unused', directory));
@@ -44,7 +82,7 @@ try {
 
   await closeBrowser(b.endpoint);
   await delay(700);
-  const restarted = await open('beta');
+  const restarted = await checkBusinessLaunch();
   assert.equal(restarted.port, b.port);
   assert.notEqual(restarted.endpoint, b.endpoint);
 
@@ -52,6 +90,7 @@ try {
   await delay(700);
   await new Promise((resolve, reject) => blocker.once('error', reject).listen(a.port, '127.0.0.1', resolve));
   await assert.rejects(sessionBrowser('existing', 'alpha', directory), /没有可连接/);
+  assert.equal((await sessionBrowser('status', undefined, directory)).find(row => row.session === 'alpha').running, false);
   const moved = await open('alpha');
   assert.notEqual(moved.port, a.port);
   assert.notEqual(moved.port, b.port);
@@ -73,7 +112,7 @@ try {
     await new Promise(resolve => blocker.close(resolve));
   }
   await Promise.all([...launched].map(closeBrowser));
-  const resolved = await fs.realpath(directory);
+  const resolved = await fs.realpath(folder);
   assert.equal(path.dirname(resolved), await fs.realpath(os.tmpdir()));
   assert.ok(path.basename(resolved).startsWith('loom-session-browser-'));
   await fs.rm(resolved, {recursive:true, force:true, maxRetries:8, retryDelay:250});

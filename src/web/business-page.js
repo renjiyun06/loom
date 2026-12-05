@@ -109,7 +109,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     phoneBrowser.setOpen(true);
   }
   const phoneCanvas = createBusinessCanvas({svg: byId("phoneBusinessCanvas"), readOnly: true, onBrowser: openPhoneBrowser,
-    projectDetails: details.get, mountArtifact});
+    sharedDetails: details.get, mountArtifact});
   function mountArtifact(body, revision) {
     const request = new AbortController();
     body.textContent = "正在打开制品…";
@@ -299,6 +299,8 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
 
 function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {
   const activities = new Map();
+  const sessionBrowserViews = new Set();
+  let phoneCanvasVisible = false;
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueKey, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
@@ -689,6 +691,88 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     return toggle;
   }
 
+  function createSessionBrowsers(node, {toggleDetails, readOnly}) {
+    const body = element("section", "bc-detail-body bc-session-browsers");
+    body.id = "session-browsers-" + (readOnly ? "phone" : "desktop");
+    body.hidden = true;
+    body.setAttribute("aria-label", "会话浏览器登记");
+    const toggle = readerToggle(body, "展开会话浏览器");
+    const list = element("div"), notice = element("p");
+    notice.setAttribute("role", "status");
+    body.append(notice, list);
+    let rows = [], signature, request, message = "", readError = "", loaded = false;
+
+    function paint() {
+      setText(notice, readError || message || (!loaded ? "正在读取登记…" : !rows.length ? "暂无会话。" : ""));
+      const key = JSON.stringify([rows, request?.session]);
+      if (key === signature) return;
+      signature = key;
+      const focused = list.contains(document.activeElement) && document.activeElement.dataset.session;
+      list.replaceChildren(...rows.map(row => {
+        const item = element("article");
+        const status = row.port == null ? "端口待分配" : (row.running ? "运行中" : "未连接") + " · 端口 " + row.port;
+        item.append(element("strong", "", row.session), element("span", "bc-browser-registration", status));
+        if (row.profile) item.append(element("code", "", row.profile));
+        if (row.launchable && !row.running) {
+          const button = element("button", "quiet", request?.session === row.session ? "启动中…" : "启动");
+          button.type = "button";
+          button.dataset.session = row.session;
+          button.setAttribute("aria-label", "启动 " + row.session + " 的浏览器");
+          button.disabled = !!request;
+          item.append(button);
+        }
+        return item;
+      }));
+      if (focused) [...list.querySelectorAll("button")].find(button => button.dataset.session === focused)?.focus({preventScroll:true});
+    }
+    const feed = watchFeed({fetchPage: signal => api("business/session-browsers", {signal}), onUnauthorized,
+      interval:5000, failureMessage:"暂时无法读取会话浏览器登记。",
+      onData(data) { rows = data.sessions; loaded = true; readError = ""; paint(); },
+      onError(error) { readError = error; paint(); }
+    });
+    function syncFeed() {
+      if (!body.hidden && !request && (readOnly ? phoneCanvasVisible : visible)) feed.start();
+      else feed.stop();
+    }
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + "会话浏览器");
+      toggleDetails(node.id, !body.hidden);
+      if (!body.hidden && !request) message = "";
+      paint();
+      syncFeed();
+    });
+    list.addEventListener("click", async event => {
+      const button = event.target.closest("button");
+      if (!button || button.disabled || request) return;
+      const session = button.dataset.session;
+      const controller = new AbortController();
+      request = {session, controller};
+      message = "正在启动 " + session + "…";
+      syncFeed();
+      paint();
+      try {
+        const opened = await api("business/session-browsers", {method:"POST", signal:controller.signal,
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify({session})});
+        if (controller.signal.aborted) return;
+        rows = rows.map(row => row.session === session ? {...row, ...opened} : row);
+        message = session + " 的浏览器已在 Loom 主机上启动。";
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error.status === 401) onUnauthorized();
+        else message = error.fromLoom ? error.message : "启动结果未确认，请核对会话状态后重试。";
+      } finally {
+        if (!controller.signal.aborted) { request = null; paint(); syncFeed(); }
+      }
+    });
+    const view = {toggle, body, syncFeed, dispose() {
+      request?.controller.abort(); feed.stop(); sessionBrowserViews.delete(view);
+    }};
+    sessionBrowserViews.add(view);
+    return view;
+  }
+
   function createJoke(node) {
     const body = element("section", "bc-detail-body bc-joke-body");
     body.id = "business-joke-runs";
@@ -868,6 +952,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
 
   function get(kind, node, actions) {
+    if (kind === "sessionBrowsers") return createSessionBrowsers(node, actions);
     if (kind === "browser") {
       browserView ??= createBrowserCard({api,fetchApi,onUnauthorized,onToggle:open => onToggle("browser",open)});
       browserView.setVisible(visible);
@@ -904,6 +989,8 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
   function show(phone) {
     visible = !phone;
+    phoneCanvasVisible = phone;
+    for (const view of sessionBrowserViews) view.syncFeed();
     browserView?.setVisible(visible);
     syncReader();
     jokeView?.syncFeed();
@@ -912,6 +999,8 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
   function hide() {
     visible = false;
+    phoneCanvasVisible = false;
+    for (const view of sessionBrowserViews) view.syncFeed();
     browserView?.setVisible(false);
     syncReader();
     jokeView?.syncFeed();

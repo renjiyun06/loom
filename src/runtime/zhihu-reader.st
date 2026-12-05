@@ -186,7 +186,7 @@ reader compile: 'runRound: token
     runtime = LoomRuntimeSessionId ifFalse:[source := nil. runtime := LoomRuntimeSessionId].
     [phase := ''正在读取''. self stepRound:token] on:Error do:[:err |
      (runtime = LoomRuntimeSessionId and:[self currentRound=token]) ifTrue:[
-      phase := ''稍后重试 · '', (err messageText truncateTo:180).
+      phase := ''稍后重试：'', (err messageText truncateTo:180).
       [self closeSource] on:Error do:[:ignored | nil]. self waitSeconds:30 round:token]].
     remaining := remaining-1.
     (remaining=0 and:[self currentRound=token]) ifTrue:[

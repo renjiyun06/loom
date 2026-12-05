@@ -57,8 +57,8 @@ activity class compile: 'titleFor: run
  | phase action |
  phase := run at: ''phase''. action := run at: ''action''.
  phase = ''failed'' ifTrue: [ ^ action, ''失败'' ].
- phase = ''cancelled'' ifTrue: [ ^ action, '' · 已取消'' ].
- phase = ''unknown'' ifTrue: [ ^ action, '' · 结束状态未记录'' ].
+ phase = ''cancelled'' ifTrue: [ ^ action, ''（已取消）'' ].
+ phase = ''unknown'' ifTrue: [ ^ action, ''（结束状态未记录）'' ].
  (phase = ''done'' and: [ action = ''保存检查点'' and: [ run includesKey: ''checkpointId'' ] ]) ifTrue: [ ^ ''检查点已保存'' ].
  ^ action'.
 activity class compile: 'eventTitleFor: phase

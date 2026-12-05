@@ -2346,7 +2346,10 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(await zoom(), 45);
   await page.click(indexCard + ' .bc-reader-toggle');
   await page.waitForFunction(sel => document.querySelector(sel)?.innerText.includes('25/100 页'), {}, indexPanel);
-  await page.waitForFunction(sel => document.querySelector(sel + ' .mi-quota')?.textContent.includes('高优先级剩余 0 页 · 文件剩余 4994 个'), {}, indexPanel);
+  await page.waitForSelector(indexPanel + ' .mi-quota dl:not([hidden])');
+  assert.deepEqual(await page.$$eval(indexPanel + ' .mi-quota dl > div', fields =>
+    fields.map(field => [field.querySelector('dt').textContent, field.querySelector('dd').textContent])),
+  [['高优先级页数', '0 页'], ['可提交文件', '4994 个']]);
   assert.equal(await zoom(), 45);
   assert.deepEqual(await page.$$eval(indexCard + ' [role="tab"]', tabs => tabs.map(t => t.textContent)), ['任务','文档','搜索']);
   const type = await page.$eval(indexCard, card => {
@@ -2355,7 +2358,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   });
   assert.ok(Math.abs(type[0] - type[1]) < .02, 'Index text and shared tabs follow the same canvas scale');
   await page.click(indexCard + ' [role="tab"]:nth-child(2)');
-  assert.match(await page.$eval(indexPanel, el => el.innerText), /原 PDF 第 15–16 页[\s\S]+收录会话 · cedar/);
+  assert.match(await page.$eval(indexPanel, el => el.innerText), /原 PDF 第 15–16 页[\s\S]+收录会话：cedar/);
   await page.keyboard.press('ArrowRight');
   assert.equal(await page.$eval(indexCard + ' [role="tab"][aria-selected="true"]', el => el.textContent), '搜索');
   const scope = indexPanel + ' [aria-haspopup="listbox"]';
@@ -2706,6 +2709,15 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.tap(indexToggle);
     assert.equal(await scale(), beforeIndex);
     await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('1 个任务正在收录'), {}, selector + ' .bc-material-index');
+    const quota = selector + ' .mi-quota';
+    await page.waitForSelector(quota + ' dl:not([hidden])', {visible:true});
+    assert.ok(await page.$eval(quota, el => {
+      const width = el.getBoundingClientRect();
+      return [...el.querySelectorAll('dt, dd, small')].every(field => {
+        const bounds = field.getBoundingClientRect();
+        return bounds.width > 0 && bounds.left >= width.left - 1 && bounds.right <= width.right + 1;
+      });
+    }), 'Quota labels, balances and update time fit inside the phone card');
     const searchTab = selector + ' [data-node-id="program:material-index"] [role="tab"]:nth-child(3)';
     if (await page.$eval(searchTab, tab => tab.getAttribute('aria-selected') !== 'true')) await page.tap(searchTab);
     assert.ok(await page.$eval(selector + ' .bc-material-index form', el => el.checkVisibility() && el.scrollWidth <= el.clientWidth + 1));
@@ -2857,6 +2869,7 @@ async function run() {
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
     ['/material-index-card.js', ['material-index-card.js', 'application/javascript']],
+    ['/metadata-row.js', ['metadata-row.js', 'application/javascript']],
     ['/browser-card.js', ['browser-card.js', 'application/javascript']],
     ['/browser-peer.js', ['browser-peer.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
@@ -3163,7 +3176,7 @@ async function run() {
     await selected('ai');
     await waitCount(0);
     assert.equal(shell.url(), locationBefore);
-    assert.equal(await shell.title(), '业务组件 · Loom');
+    assert.equal(await shell.title(), 'Loom 业务组件');
     assert.equal(await shell.$('#businessZhihu form, #businessZhihu details'), null);
     await runLabel('开启筛选');
     await shell.click('#zhRun');
@@ -3263,7 +3276,7 @@ async function run() {
     await shell.tap(nav + ' [href="#zhihu"]');
     await shell.waitForSelector(feed + ' .zh-story a', {visible:true});
     assert.equal(new URL(shell.url()).hash, '#zhihu');
-    assert.equal(await shell.title(), '知乎推荐 · Loom');
+    assert.equal(await shell.title(), 'Loom 知乎推荐');
     assert.ok(await shell.$eval(feed, e => e.scrollWidth <= e.clientWidth && e.clientHeight > innerHeight * .8));
     await selected('ai');
     await runLabel('继续筛选');

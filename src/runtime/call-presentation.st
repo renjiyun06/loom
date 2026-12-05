@@ -10,7 +10,7 @@ view class compile: 'argumentSummary: args
   name := arg class name asString. name first: (name size min: 48) ].
  brief := '', '' join: classes.
  args size > 3 ifTrue: [ brief := brief, '', …'' ].
- ^ args size asString, '' 个参数 · '', brief'.
+ ^ args size asString, '' 个参数（'', brief, ''）'''.
 view class compile: 'apply: fields keys: keys to: row
  fields isDictionary ifFalse: [ ^ self ].
  keys do: [ :key |

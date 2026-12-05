@@ -57,7 +57,8 @@ export function createZhihuReader(api, expired) {
     matches.className = "zh-matches";
     for (const match of item.matches) {
       const li = document.createElement("li");
-      li.append(element("strong", match.name), " · " + match.reason);
+      li.append(element("strong", match.name));
+      if (match.reason) li.append(element("p", match.reason));
       matches.append(li);
     }
     article.append(heading, element("p", item.summary), matches);

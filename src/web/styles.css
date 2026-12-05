@@ -1173,6 +1173,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: .65rem;
 }
 .artifact-viewer[open] { display: flex; }
+.metadata-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .12em 1em; }
+.metadata-row > span { min-width: 0; overflow-wrap: anywhere; }
 .artifact-viewer::backdrop { background: rgb(0 0 0 / .35); }
 .artifact-viewer header { display: flex; align-items: center; gap: .7rem; padding: .55rem .85rem; border-bottom: 1px solid var(--line); }
 .artifact-viewer header div { flex: 1; min-width: 0; }

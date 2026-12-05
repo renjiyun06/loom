@@ -74,10 +74,10 @@ cls compile: 'activityText
     stream nextPutAll: (entry at: ''tool'' ifAbsent: [
      type = ''commandExecution'' ifTrue: [ ''执行命令'' ] ifFalse: [
       type = ''fileChange'' ifTrue: [ ''修改文件'' ] ifFalse: [ ''搜索'' ] ] ]);
-     nextPutAll: '' · ''; nextPutAll: (self statusLabel: entry).
+     nextPutAll: ''（''; nextPutAll: (self statusLabel: entry).
     entry at: ''durationMs'' ifPresent: [ :duration |
-     duration ifNotNil: [ stream nextPutAll: '' · ''; print: duration; nextPutAll: '' ms'' ] ].
-    stream cr.
+     duration ifNotNil: [ stream nextPutAll: ''，耗时 ''; print: duration; nextPutAll: '' ms'' ] ].
+    stream nextPutAll: ''）''; cr.
     #(''arguments'' ''command'') do: [ :key | entry at: key ifPresent: [ :value |
      value ifNotNil: [ stream nextPutAll: ''参数：''; cr;
       nextPutAll: (self clip: (self displayValue: value) limit: 650); cr ] ] ].

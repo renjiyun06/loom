@@ -1,3 +1,5 @@
+import {metadataRow} from "./metadata-row.js";
+
 function projectPicker(element, id, onChange) {
   const picker = element("div", "chat-picker mi-scope");
   const trigger = element("button"), label = element("span", "", "全部项目");
@@ -78,9 +80,18 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
   body.setAttribute("aria-label", "资料索引");
   const notice = element("p", "mi-notice");
   notice.setAttribute("role", "status");
-  const quota = element("div", "mi-quota"), quotaTitle = element("strong", "", "MinerU 今日额度");
-  const quotaValue = element("span", "", "正在读取…"), quotaTime = element("small");
-  quota.append(quotaTitle, quotaValue, quotaTime);
+  const quota = element("section", "mi-quota"), quotaTitle = element("strong", "", "MinerU 今日剩余额度");
+  const quotaTime = element("small"), quotaStatus = element("span", "mi-meta", "正在读取…");
+  const balances = element("dl");
+  function balance(label) {
+    const field = element("div"), value = element("dd");
+    field.append(element("dt", "", label), value);
+    balances.append(field);
+    return value;
+  }
+  const pagesLeft = balance("高优先级页数"), filesLeft = balance("可提交文件");
+  balances.hidden = true;
+  quota.append(quotaTitle, quotaTime, balances, quotaStatus);
   function button(label, action) {
     const b = element("button", "", label);
     b.type = "button";
@@ -126,9 +137,10 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
   });
   select(current);
   chosen = false;
-  function article(parent, title, meta) {
+  function meta(...fields) { return metadataRow(element("p", "mi-meta"), ...fields); }
+  function article(parent, title, ...fields) {
     const row = element("article");
-    row.append(element("strong", "", title), element("p", "mi-meta", meta));
+    row.append(element("strong", "", title), meta(...fields));
     parent.append(row);
     return row;
   }
@@ -142,12 +154,12 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
       if (!rows.length) continue;
       panels[0].append(element("h3", "", title === "运行中" ? rows.length + " 个任务正在收录" : title));
       for (const job of rows) {
-        const row = article(panels[0], job.name, nameOf(job.project) + " · 会话 " + sessions(job.session && [job.session]));
+        const row = article(panels[0], job.name, nameOf(job.project), "会话 " + sessions(job.session && [job.session]));
         const range = job.first_page && job.last_page ?
-          "原 PDF 第 " + job.first_page + "–" + job.last_page + " 页，已入库 " + job.indexed + "/" +
-          (job.last_page - job.first_page + 1) + " 页" : "";
-        const detail = job.state === "pending" ? "上次进度：" + job.detail : job.detail;
-        row.append(element("p", "", [phaseNames[job.state], range, detail].filter(Boolean).join(" · ")));
+          "原 PDF 第 " + job.first_page + "–" + job.last_page + " 页" : "";
+        const count = range && "已入库 " + job.indexed + "/" + (job.last_page - job.first_page + 1) + " 页";
+        row.append(metadataRow(element("p"), phaseNames[job.state], range, count));
+        if (job.detail) row.append(element("p", "", (job.state === "pending" ? "上次进度：" : "") + job.detail));
         if (range && job.state === "running") {
           const bar = element("progress");
           bar.max = job.last_page - job.first_page + 1; bar.value = job.indexed;
@@ -166,18 +178,18 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
     for (const project of [...projects].sort()) {
       const docs = documents.filter(d => d.project === project), entries = notes.filter(n => n.project === project);
       const group = element("section");
-      group.append(element("h3", "", nameOf(project)), element("p", "mi-meta", docs.length + " 份文档 · " + entries.length + " 条笔记"));
+      group.append(element("h3", "", nameOf(project)), meta(docs.length + " 份文档", entries.length + " 条笔记"));
       for (const doc of docs) {
         const spans = doc.pages.map(([a,b]) => a === b ? a : a + "–" + b).join("、");
-        const row = article(group, doc.name, spans ? "原 PDF 第 " + spans + " 页 · 已收录 " + doc.units + " 页" : "已收录 " + doc.units + " 段");
-        row.append(element("p", "", "收录会话 · " + sessions(doc.sessions)));
+        const row = article(group, doc.name, spans && "原 PDF 第 " + spans + " 页", "已收录 " + doc.units + (spans ? " 页" : " 段"));
+        row.append(element("p", "", "收录会话：" + sessions(doc.sessions)));
         const source = element("details");
-        source.append(element("summary", "", "来源资料"), element("p", "mi-meta", doc.name + " · " + doc.material));
+        source.append(element("summary", "", "来源资料"), meta(doc.name, "资料编号 " + doc.material));
         row.append(source);
       }
       for (const note of entries) {
-        const row = article(group, note.title, "笔记 · 会话 " + sessions(note.sessions));
-        if (note.sources.length) row.append(element("p", "", "引用 · " + note.sources.map(s => s.name).join("、")));
+        const row = article(group, note.title, "笔记", "会话 " + sessions(note.sessions));
+        if (note.sources.length) row.append(element("p", "", "引用资料：" + note.sources.map(s => s.name).join("、")));
         row.append(button("查看笔记", () => openEntry(project, note.id)));
       }
       panels[1].append(group);
@@ -225,7 +237,7 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
       for (const hit of data.hits) {
         const row = element("article");
         row.append(button(hit.title, () => openEntry(hit.project, hit.entry)),
-          element("p", "mi-meta", [nameOf(hit.project), hit.kind === "note" ? "笔记" : lines(hit)].join(" · ")),
+          meta(nameOf(hit.project), hit.kind === "note" ? "笔记" : lines(hit)),
           element("p", "", hit.snippet));
         results.append(row);
       }
@@ -249,9 +261,9 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
     try {
       const row = await api(endpoint({view:"entry", project, entry}), {signal:controller.signal});
       if (controller.signal.aborted) return;
-      content.replaceChildren(element("h3", "", row.title), element("p", "mi-meta", [nameOf(project), lines(row)].filter(Boolean).join(" · ")),
+      content.replaceChildren(element("h3", "", row.title), meta(nameOf(project), lines(row)),
         element("p", "mi-text", row.text));
-      for (const ref of row.sources) content.append(button(ref.title + " · " + lines(ref), () => openEntry(project, ref.entry)));
+      for (const ref of row.sources) content.append(metadataRow(button("", () => openEntry(project, ref.entry)), ref.title, lines(ref)));
     } catch (e) {
       if (!controller.signal.aborted) { content.textContent = "暂时无法读取条目。"; if (e.status === 401) onUnauthorized(); }
     }
@@ -267,16 +279,16 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
   function showQuota(data) {
     const ready = data?.status === "ready";
     if (ready) lastQuota = data;
+    balances.hidden = !lastQuota;
+    quotaStatus.hidden = Boolean(lastQuota);
     if (lastQuota) {
-      quotaValue.textContent = [
-        lastQuota.pagesLeft != null && "高优先级剩余 " + lastQuota.pagesLeft + " 页",
-        lastQuota.filesLeft != null && "文件剩余 " + lastQuota.filesLeft + " 个"
-      ].filter(Boolean).join(" · ");
+      pagesLeft.textContent = lastQuota.pagesLeft == null ? "未提供" : lastQuota.pagesLeft + " 页";
+      filesLeft.textContent = lastQuota.filesLeft == null ? "未提供" : lastQuota.filesLeft + " 个";
       const when = new Date(lastQuota.checkedAt * 1000);
       quotaTime.textContent = (ready ? "更新于 " : "更新失败，上次记录 ") +
         when.toLocaleString("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false});
     } else {
-      quotaValue.textContent = "暂时无法读取"; quotaTime.textContent = "";
+      quotaStatus.textContent = "暂时无法读取"; quotaTime.textContent = "";
     }
   }
   const quotaFeed = watchFeed({fetchPage:signal => api(endpoint({view:"quota"}), {signal}), interval:30000,

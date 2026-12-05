@@ -19,7 +19,7 @@ from weixin_transport import BASE, TransportError, open_database, report_status,
 class PairingWindow:
     def __init__(self):
         self.window = tk.Tk()
-        self.window.title("织境 · 绑定微信")
+        self.window.title("织境绑定微信")
         self.window.geometry("510x520")
         self.window.attributes("-topmost", True)
         self.window.after(6000, lambda: self.window.attributes("-topmost", False))

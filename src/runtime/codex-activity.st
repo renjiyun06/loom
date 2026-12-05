@@ -202,7 +202,7 @@ registry compile: 'putRecoveryActivity: row title: title status: status call: ca
  count := row at: ''recoveryCount'' ifAbsent: [ 0 ].
  message := row at: ''lastError'' ifAbsent: [ '''' ].
  count > 0 ifTrue: [
-  message := ''恢复 '', count asString, '' 次'', (message ifEmpty: [ '''' ] ifNotEmpty: [ '' · '', message ]) ].
+  message := ''恢复 '', count asString, '' 次'', (message ifEmpty: [ '''' ] ifNotEmpty: [ String lf, message ]) ].
  row at: ''phase'' put: ''callRecovery''; at: ''title'' put: title;
   at: ''status'' put: status; at: ''text'' put: message.
  self putActivity: row call: call item: ''summary'' on: db'.
@@ -492,7 +492,7 @@ registry compile: 'recoveryDetailFor: call summary: summary on: db
       ifFalse: [ (receipt at: ''ok'') ifTrue: [ ''completed'' ] ifFalse: [ ''failed'' ] ] ]).
     (receipt at: ''threadId'' ifAbsent: [ nil ]) ifNotNil: [ :thread |
      out nextPut: Character lf; nextPutAll: ''Codex 会话 ''; nextPutAll: thread ].
-    receipt at: ''error'' ifPresent: [ :reason | out nextPutAll: '' · ''; nextPutAll: reason ] ]
+    receipt at: ''error'' ifPresent: [ :reason | out nextPut: Character lf; nextPutAll: ''错误：''; nextPutAll: reason ] ]
   ] separatedBy: [ out nextPut: Character lf; nextPut: Character lf ] ]'.
 registry compile: 'activityAnswerFor: call
  ^ self database: [ :db |

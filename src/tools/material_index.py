@@ -305,7 +305,7 @@ def ingest_locked(db, base, local, req, job, progress):
             def package(left, right):
                 part = copy.parent / "mineru-vlm" / f"{left}-{right}"
                 def report(message):
-                    progress(f"第 {left}–{right} 页 · {message}")
+                    progress(f"第 {left}–{right} 页：{message}")
                 report("准备解析")
                 try:
                     return mineru_parser.package_for(base, source, left, right, part, deadline, report=report)
@@ -334,7 +334,7 @@ def ingest_locked(db, base, local, req, job, progress):
                         continue
                     left = right = begin
                     archive = package(left, right)
-                progress(f"第 {begin}–{end} 页 · 正在写入索引")
+                progress(f"第 {begin}–{end} 页：正在写入索引")
                 pages = mineru_parser.page_blocks(archive, right - left + 1)
                 with db:
                     activate()

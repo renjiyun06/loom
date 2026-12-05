@@ -3,6 +3,7 @@ import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 import {createBrowserCard} from "./browser-card.js";
 import {createMaterialIndexCard} from "./material-index-card.js";
+import {metadataRow} from "./metadata-row.js";
 
 function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500, failureMessage}) {
   let running = false, pending, timer;
@@ -351,7 +352,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     const state = row?.state;
     const latest = !overviewNotice && state === "running" && row.latestActivity;
     const fallback = overviewNotice ? "活动连接中断" : stateNames.get(state) || "状态未知";
-    view.toggle.title = view.body.hidden ? id + " 活动记录 · " + (latest?.title || fallback) : "收起会话详情";
+    view.toggle.title = view.body.hidden ? id + " 活动记录：" + (latest?.title || fallback) : "收起会话详情";
     view.summary.update(latest || null, fallback,
       roll && view.body.hidden, false);
   }
@@ -624,8 +625,9 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     const current = queues.filter(queue => queue.current).length;
     const waiting = queues.reduce((count, queue) => count + queue.waiting.length, 0);
     const count = new Set([...registered, ...Object.keys(queueData || {})]).size + " 个会话";
-    const status = queueNotice || (waiting || current ? "当前 " + current + " 项 · 等待 " + waiting + " 项" : "暂无调用");
-    return {label: waiting || current ? status : queueNotice || count + " · " + status, title: count + " · " + status};
+    const status = queueNotice || (waiting || current ? current + " 项进行中，" + waiting + " 项等待" : "暂无调用");
+    const title = count + "，" + status;
+    return {label: waiting || current ? status : queueNotice || title, title};
   }
 
   function updateQueue() {
@@ -756,8 +758,9 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       const focused = list.contains(document.activeElement) && document.activeElement.dataset.session;
       list.replaceChildren(...rows.map(row => {
         const item = element("article");
-        const status = row.port == null ? "端口待分配" : (row.running ? "运行中" : "未连接") + " · 端口 " + row.port;
-        item.append(element("strong", "", row.session), element("span", "bc-browser-registration", status));
+        const status = row.port == null ? "端口待分配" : row.running ? "运行中" : "未连接";
+        item.append(element("strong", "", row.session), metadataRow(element("span", "bc-browser-registration"),
+          status, row.port == null ? "" : "端口 " + row.port));
         if (row.profile) item.append(element("code", "", row.profile));
         if (row.launchable && !row.running) {
           const button = element("button", "quiet", request?.session === row.session ? "启动中…" : "启动");
@@ -850,7 +853,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
         const entry = element("article");
         const time = new Date(row.startedAt).toLocaleString("zh-CN", {hour12: false});
         const label = {running: "运行中", completed: "已完成", failed: "失败"}[row.status];
-        entry.append(element("p", "bc-joke-meta", time + " · " + label));
+        entry.append(metadataRow(element("p", "bc-joke-meta"), label, time));
         if (row.text || row.error) entry.append(element("p", "bc-joke-text", row.text || row.error));
         return entry;
       }));
@@ -953,7 +956,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
           const range = snapshot.firstSequence != null && snapshot.lastSequence != null ?
             "序号 " + snapshot.firstSequence + "–" + snapshot.lastSequence : "";
           const content = element("div", "message-text");
-          panel.replaceChildren(element("p", "bc-snapshot-meta", [when, count, range].filter(Boolean).join(" · ")), content);
+          panel.replaceChildren(metadataRow(element("p", "bc-snapshot-meta"), when, count, range), content);
           renderReply(content, snapshot.text);
         }
       } catch (error) {

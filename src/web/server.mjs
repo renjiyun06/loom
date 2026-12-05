@@ -37,6 +37,7 @@ const assets = new Map([
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
   ['/material-index-card.js', ['material-index-card.js', 'text/javascript; charset=utf-8']],
+  ['/metadata-row.js', ['metadata-row.js', 'text/javascript; charset=utf-8']],
   ['/business-canvas.js', ['business-canvas.js', 'text/javascript; charset=utf-8']],
   ['/business-depth.js', ['business-depth.js', 'text/javascript; charset=utf-8']],
   ['/business-scene.js', ['business-scene.js', 'text/javascript; charset=utf-8']],

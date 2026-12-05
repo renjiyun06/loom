@@ -574,7 +574,7 @@ function syncWorkspacePage() {
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = phoneReader ? "知乎推荐 · Loom" : business ? "业务组件 · Loom" : activity ? "会话活动 · Loom" : "Loom " + chatLabel();
+  document.title = phoneReader ? "Loom 知乎推荐" : business ? "Loom 业务组件" : activity ? "Loom 会话活动" : "Loom " + chatLabel();
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";
@@ -1341,7 +1341,7 @@ function diagramTitle(source, previousBlock, nextLine) {
   const participant = [...code.matchAll(/^[ \t]*(?:participant|actor)[ \t]+\S+[ \t]+as[ \t]+([^\n]+)/gim)].at(-1)?.[1];
   const nodeLabel = /\[\s*"?([^\]"\r\n]{2,48})"?\s*\]/.exec(code)?.[1];
   const context = (heading || subject || caption || linkLabel || participant || nodeLabel || "").trim();
-  return context ? (context.endsWith(kind) ? context : `${context} · ${kind}`) : kind;
+  return context ? (context.endsWith(kind) ? context : `${context}（${kind}）`) : kind;
 }
 
 function diagramFileName(title) {
@@ -1778,7 +1778,7 @@ function updateMessage(node, data) {
       const button = element("button","artifact-card");
       button.type = "button";
       button.setAttribute("aria-haspopup","dialog");
-      button.append(element("strong","",item.title),element("span","","制品 · 第 "+item.version+" 版"));
+      button.append(element("strong","",item.title),element("span","","制品第 "+item.version+" 版"));
       button.addEventListener("click",()=>openArtifactViewer(item,button));
       return button;
     }));

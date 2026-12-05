@@ -1,6 +1,7 @@
 """Read-only views of the shared material index for the authenticated business canvas."""
 
 import json
+import re
 import sqlite3
 import sys
 from contextlib import closing
@@ -43,6 +44,8 @@ def overview(db, folder):
                 UNION ALL SELECT * FROM (SELECT * FROM index_jobs WHERE state NOT IN ('running','pending')
                 ORDER BY updated DESC LIMIT 20) ORDER BY updated DESC"""):
             job = dict(row)
+            if job["detail"]:
+                job["detail"] = re.sub(r"^(第 \d+–\d+ 页) · ", r"\1：", job["detail"])
             if job["state"] == "running":
                 # A process can disappear without executing its exception handler. OS locks cannot.
                 lock = folder / "jobs" / job["id"]

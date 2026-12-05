@@ -166,6 +166,9 @@ class MaterialIndexTests(unittest.TestCase):
                 release.set()
             self.assertTrue(all(t.result()["status"] == "pending" for t in tasks))
         self.assertEqual([j["state"] for j in view()["jobs"]], ["pending"] * 2)
+        with closing(index.connect(self.base / "state/material-index")) as db, db:
+            db.execute("UPDATE index_jobs SET detail=? WHERE material='b'", ("第 1–100 页 · 正在解析",))
+        self.assertEqual(next(j["detail"] for j in view()["jobs"] if j["material"] == "b"), "第 1–100 页：正在解析")
         with patch.object(index.mineru_parser, "package_for", return_value=file), patch.object(
                 index.mineru_parser, "page_blocks", return_value=[[{"type":"text","text":"几何"}]] * 100):
             self.run_op("ingest", material="a", file=str(file), whole=True, session="cedar")

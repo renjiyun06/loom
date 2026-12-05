@@ -1,3 +1,5 @@
+import {metadataRow} from "./metadata-row.js";
+
 const dialog = document.getElementById('artifactViewer');
 const title = document.getElementById('artifactTitle');
 const subtitle = document.getElementById('artifactMeta');
@@ -38,7 +40,7 @@ function renderList() {
     const name = document.createElement('strong'), meta = document.createElement('span');
     button.type = 'button';
     name.textContent = revision.title;
-    meta.textContent = '第 '+revision.version+' 版 · '+revision.session+' · '+new Date(revision.createdAt).toLocaleDateString();
+    metadataRow(meta, '第 '+revision.version+' 版', '会话 '+revision.session, new Date(revision.createdAt).toLocaleDateString());
     button.append(name,meta);
     button.addEventListener('click',()=>load({id:revision.id,title:revision.title}));
     item.append(button);
@@ -65,7 +67,7 @@ async function load(target) {
     const item = await fetchApi('artifacts/open?id='+encodeURIComponent(target.id),{signal:request.signal});
     if (pending !== request) return;
     title.textContent = item.title;
-    subtitle.textContent = [kindNames[item.kind],item.project,item.session,'第 '+item.version+' 版'].join(' · ');
+    metadataRow(subtitle, kindNames[item.kind], '第 '+item.version+' 版', '项目 '+item.project, '会话 '+item.session);
     const media = createArtifactMedia(item,()=>{ if (pending===request) status('制品加载失败，请重新打开。'); });
     body.replaceChildren(media);
   } catch (error) {

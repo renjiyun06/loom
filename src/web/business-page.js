@@ -837,7 +837,11 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       panel.classList.toggle("bc-snapshot-body", index === 2);
       if (!body.hidden) read();
     });
-    controls.append(tabs, toggle);
+    const tabRow = element("div", "bc-tab-row");
+    tabRow.hidden = true;
+    tabs.hidden = false;
+    tabRow.append(tabs);
+    controls.append(toggle, tabRow);
     select(0);
     function update(next) {
       const data = next.project, before = node.project;
@@ -851,8 +855,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     }
     toggle.addEventListener("click", () => {
       body.hidden = !body.hidden;
-      tabs.hidden = body.hidden;
-      controls.classList.toggle("bc-tab-row", !body.hidden);
+      tabRow.hidden = body.hidden;
       toggle.setAttribute("aria-expanded", String(!body.hidden));
       update(node);
       toggleDetails(node.id, !body.hidden);

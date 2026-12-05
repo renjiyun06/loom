@@ -357,6 +357,12 @@ function renderNode(group, node, voiceControl, detail) {
     } else fitText(sub, available);
   }
   // Center the measured rows between the visible rim and the usable bottom of the shape.
+  if (detail?.kind === "project") {
+    const glyph = element("g");
+    glyph.append(icon);
+    drawing.append(glyph);
+    centerVertically(glyph, middle);
+  }
   centerVertically(content, middle);
 }
 
@@ -445,19 +451,20 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function layoutDetail(node, slot) {
-    const summaryBottom = outline(node.data)[3] ?? node.data.height;
+    const [, , headerTop = 0, summaryBottom = node.data.height] = outline(node.data);
     const w = detailWidth(node, slot);
     let h = node.data.height;
     const activity = slot.kind === "activity";
     const {headerToggle} = slot;
     const open = !slot.body.hidden;
-    const projectTabs = slot.kind === "project" && open;
-    const panelTop = summaryBottom + (projectTabs ? CARD_TAB_ROW_HEIGHT : 0);
+    const project = slot.kind === "project";
+    const panelTop = summaryBottom + (project && open ? CARD_TAB_ROW_HEIGHT : 0);
     const left = activity || headerToggle ? 1 : 12;
-    const summaryTop = projectTabs ? summaryBottom : headerToggle && slot.kind !== "joke" ? 1 :
+    const summaryTop = project ? headerTop : headerToggle && slot.kind !== "joke" ? 1 :
       activity ? SESSION_ACTIVITY_TOP : summaryBottom / 2;
     const controlsWidth = slot.controlsWidth ?? 44;
-    const headerButton = headerToggle && !projectTabs;
+    const headerButton = headerToggle && !project;
+    if (project) slot.controls.style.gridTemplateRows = (summaryBottom - headerTop) + "px 1fr";
     slot.summary.setAttribute("x", headerButton ? w - controlsWidth - 1 : left);
     slot.summary.setAttribute("y", summaryTop);
     slot.summary.setAttribute("width", headerButton ? controlsWidth : w - 2 * left);
@@ -580,8 +587,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   function reveal(node) {
     viewMode = "manual";
     // Keep a newly opened inline view readable even from an overview or the edge of the screen.
-    if (view.scale < .7) {
-      viewMode = "manual";
+    if (!node.project && view.scale < .7) {
       view = {x: node.x - (node.x - view.x) * view.scale / .7,
         y: node.y - (node.y - view.y) * view.scale / .7, scale: .7};
       transform();

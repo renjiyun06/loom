@@ -287,7 +287,8 @@
   border: 0; border-radius: 0; background: transparent; color: var(--muted); font: inherit; padding: 0 .15em;
 }
 .bc-session-tabs [aria-selected="true"] { color: var(--ink); font-weight: var(--bc-emphasis-weight); }
-.bc-project-controls { height: 100%; }
+.bc-project-controls { display: grid; height: 100%; }
+.bc-project-controls > .bc-reader-toggle { justify-self: end; width: 44px; }
 .bc-project-content {
   height: 100%; overflow: auto; overscroll-behavior: contain; padding: .5em .65em; line-height: 1.55; overflow-wrap: anywhere;
 }

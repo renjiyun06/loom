@@ -2052,7 +2052,24 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     for (const field of ['body','title','caption']) assert.ok(Math.abs(metrics[field]) < .03, JSON.stringify(metrics));
   }
   assert.equal(await page.$('#businessCanvas [data-node-id="snapshot:chord"]'), null);
+  await page.click('#businessZoomOut');
+  const projectScale = () => page.$eval('#businessCanvas .bc-world', world => world.getScreenCTM().a);
+  const overviewScale = await projectScale();
+  assert.ok(overviewScale < .7);
+  async function checkProjectHeader() {
+    const offset = await page.$eval(folder, card => {
+      const center = selector => {
+        const box = card.querySelector(selector).getBoundingClientRect();
+        return box.top + box.height / 2;
+      };
+      return center('.bc-glyph') - center('.queue-chevron');
+    });
+    assert.ok(Math.abs(offset) < .1, 'Project folder and disclosure centers differ by ' + offset + 'px');
+  }
+  await checkProjectHeader();
   await page.click(folder + ' .bc-shape');
+  assert.equal(await projectScale(), overviewScale);
+  await checkProjectHeader();
   await checkCardTheme('.artifact-list strong', null, '.artifact-list span');
   await page.click(folder + ' [role="tab"]:nth-child(2)');
   assert.match(await page.$eval(reader, el => el.textContent), /练习样稿.pdf/);
@@ -2072,6 +2089,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.focus(folder + ' .bc-reader-toggle');
   await page.keyboard.press('Enter');
   await page.waitForSelector(reader + ' strong', {visible: true});
+  assert.equal(await projectScale(), overviewScale);
+  await checkProjectHeader();
   await page.click(folder + ' [role="tab"][aria-selected="true"]');
   await page.waitForSelector(reader, {hidden: true});
   await page.$eval(sessionToggle, button => button.click());

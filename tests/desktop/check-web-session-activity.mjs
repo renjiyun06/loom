@@ -2336,19 +2336,45 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   const registryCard = '#businessCanvas [data-node-id="program:session-browser"]';
   const indexCard = '#businessCanvas [data-node-id="program:material-index"]';
   const indexPanel = indexCard + ' .bc-material-index';
+  await page.$eval(indexCard, card => {
+    const rect = card.getBoundingClientRect();
+    const scale = card.getScreenCTM().a;
+    card.dispatchEvent(new WheelEvent('wheel', {bubbles:true, cancelable:true,
+      clientX:rect.x + rect.width / 2, clientY:rect.y + rect.height / 2, deltaY:Math.log(scale / .45) / .0015}));
+  });
+  assert.equal(await zoom(), 45);
   await page.click(indexCard + ' .bc-reader-toggle');
   await page.waitForFunction(sel => document.querySelector(sel)?.innerText.includes('25/100 页'), {}, indexPanel);
-  await page.click(indexPanel + ' nav button:nth-child(2)');
+  assert.equal(await zoom(), 45);
+  assert.deepEqual(await page.$$eval(indexCard + ' [role="tab"]', tabs => tabs.map(t => t.textContent)), ['任务','文档','搜索']);
+  const type = await page.$eval(indexCard, card => {
+    const size = el => parseFloat(getComputedStyle(el).fontSize) * el.closest('foreignObject').getScreenCTM().a;
+    return [size(card.querySelector('[role="tab"]')), size(card.querySelector('article strong'))];
+  });
+  assert.ok(Math.abs(type[0] - type[1]) < .02, 'Index text and shared tabs follow the same canvas scale');
+  await page.click(indexCard + ' [role="tab"]:nth-child(2)');
   assert.match(await page.$eval(indexPanel, el => el.innerText), /原 PDF 第 15–16 页[\s\S]+收录会话 · cedar/);
-  await page.click(indexPanel + ' nav button:nth-child(3)');
-  await page.select(indexPanel + ' select', 'chord');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.$eval(indexCard + ' [role="tab"][aria-selected="true"]', el => el.textContent), '搜索');
+  const scope = indexPanel + ' [aria-haspopup="listbox"]';
+  await page.click(scope);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval(scope, b => b.getAttribute('aria-expanded')), 'false');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.$eval(scope, el => el.textContent), '几何课程');
   await page.type(indexPanel + ' input', '圆幂');
   await page.keyboard.press('Enter');
   await page.waitForSelector(indexPanel + ' article button', {visible:true});
   await page.click(indexPanel + ' .mi-scroll:not([hidden]) article button');
   await page.waitForFunction(sel => document.querySelector(sel).innerText.includes('圆幂的原文'), {}, indexPanel);
   await page.click(indexPanel + ' .mi-entry > button');
+  await page.click(scope);
+  await page.click(indexPanel + ' [role="option"][data-id="new-project"]');
+  await page.waitForFunction(sel => document.querySelector(sel)?.innerText.includes('未找到匹配'), {}, indexPanel);
   await page.click(indexCard + ' .bc-reader-toggle');
+  assert.equal(await zoom(), 45);
   await page.click('#businessFit');
   const catalog = '#businessCanvas [data-node-id="programs"]';
   const catalogPanel = catalog + ' .bc-program-catalog';
@@ -2673,11 +2699,16 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.tap(catalogToggle);
     await page.waitForSelector(panel, {hidden:true, timeout:3000});
     const indexToggle = selector + ' [data-node-id="program:material-index"] .bc-reader-toggle';
+    const scale = () => page.$eval(selector + ' .bc-world', n => n.getScreenCTM().a);
+    const beforeIndex = await scale();
     await page.tap(indexToggle);
-    await page.waitForFunction(sel => document.querySelector(sel).innerText.includes('1 运行中'), {}, selector + ' .bc-material-index');
-    await page.tap(selector + ' .bc-material-index nav button:nth-child(3)');
+    assert.equal(await scale(), beforeIndex);
+    await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('1 个任务正在收录'), {}, selector + ' .bc-material-index');
+    const searchTab = selector + ' [data-node-id="program:material-index"] [role="tab"]:nth-child(3)';
+    if (await page.$eval(searchTab, tab => tab.getAttribute('aria-selected') !== 'true')) await page.tap(searchTab);
     assert.ok(await page.$eval(selector + ' .bc-material-index form', el => el.checkVisibility() && el.scrollWidth <= el.clientWidth + 1));
     await page.tap(indexToggle);
+    assert.equal(await scale(), beforeIndex);
     const registryToggle = selector + ' [data-node-id="program:session-browser"] .bc-reader-toggle';
     await page.tap(registryToggle);
     await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' .bc-session-browsers')].some(

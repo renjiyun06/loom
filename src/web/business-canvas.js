@@ -553,14 +553,14 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const activity = slot.kind === "activity";
     const {headerToggle} = slot;
     const open = !slot.body.hidden;
-    const project = slot.kind === "project";
-    const panelTop = summaryBottom + (project && open ? CARD_TAB_ROW_HEIGHT : 0);
+    const headerTabs = !!slot.tabRow;
+    const panelTop = summaryBottom + (headerTabs && open ? CARD_TAB_ROW_HEIGHT : 0);
     const left = activity || headerToggle ? 1 : 12;
-    const summaryTop = project ? headerTop : headerToggle && slot.kind !== "joke" ? 1 :
+    const summaryTop = headerTabs ? headerTop : headerToggle && slot.kind !== "joke" ? 1 :
       activity ? SESSION_ACTIVITY_TOP : summaryBottom / 2;
     const controlsWidth = slot.controlsWidth ?? 44;
-    const headerButton = headerToggle && !project;
-    if (project) slot.controls.style.gridTemplateRows = (summaryBottom - headerTop) + "px 1fr";
+    const headerButton = headerToggle && !headerTabs;
+    if (headerTabs) slot.controls.style.gridTemplateRows = (summaryBottom - headerTop) + "px 1fr";
     slot.summary.setAttribute("x", headerButton ? w - controlsWidth - 1 : left);
     slot.summary.setAttribute("y", summaryTop);
     slot.summary.setAttribute("width", headerButton ? controlsWidth : w - 2 * left);
@@ -682,18 +682,13 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     positionVoicePanel();
     if (!open) { restorePhoneOverview(); return; }
-    reveal(node, node.project ? view.scale : .7);
+    reveal(node);
   }
   function restorePhoneOverview() {
     if (readOnly && !previews.size && !detailSpaceReserved) fit();
   }
-  function reveal(node, minimumScale = view.scale) {
+  function reveal(node) {
     viewMode = "manual";
-    if (view.scale < minimumScale) {
-      view = {x: node.x - (node.x - view.x) * view.scale / minimumScale,
-        y: node.y - (node.y - view.y) * view.scale / minimumScale, scale: minimumScale};
-      transform();
-    }
     const inset = 8;
     const x = width/2 + (node.x-view.x)*view.scale, y = height/2 + (node.y-view.y)*view.scale;
     const dx = x < inset ? x-inset : Math.min(x-inset, Math.max(0, x + node.width*view.scale - width + inset));

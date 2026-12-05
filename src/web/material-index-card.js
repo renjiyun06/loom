@@ -1,12 +1,82 @@
-export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, element, readerToggle,
+function projectPicker(element, id, onChange) {
+  const picker = element("div", "chat-picker mi-scope");
+  const trigger = element("button"), label = element("span", "", "全部项目");
+  const list = element("div", "chat-options");
+  list.id = id; list.hidden = true; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", "搜索项目");
+  trigger.type = "button";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-controls", id);
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.append(label, LoomIcons.create("chevron-down"));
+  picker.append(trigger, list);
+  let value = "", signature;
+  function outside(event) { if (!picker.contains(event.target)) close(); }
+  function close(focus = false) {
+    list.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    if (focus) trigger.focus({preventScroll:true});
+  }
+  function open() {
+    list.hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", outside, true);
+    list.querySelector('[aria-selected="true"]')?.focus();
+  }
+  function sync() {
+    for (const option of list.children) {
+      const selected = option.dataset.id === value;
+      option.setAttribute("aria-selected", String(selected));
+      if (selected) label.textContent = option.textContent;
+    }
+    trigger.setAttribute("aria-label", "搜索项目，当前为" + label.textContent);
+  }
+  trigger.addEventListener("click", () => list.hidden ? open() : close());
+  trigger.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); open(); }
+  });
+  picker.addEventListener("focusout", e => { if (!picker.contains(e.relatedTarget)) close(); });
+  list.addEventListener("click", e => {
+    const option = e.target.closest('[role="option"]');
+    if (!option) return;
+    const changed = value !== option.dataset.id;
+    value = option.dataset.id;
+    sync(); close(true);
+    if (changed) onChange();
+  });
+  list.addEventListener("keydown", e => {
+    if (e.key === "Escape") { e.preventDefault(); close(true); return; }
+    const options = Array.from(list.children), i = options.indexOf(e.target), n = options.length;
+    const next = {Home:0, End:n-1, ArrowDown:(i+1)%n, ArrowUp:(i+n-1)%n}[e.key];
+    if (next !== undefined) { e.preventDefault(); options[next].focus(); }
+  });
+  function update(projects) {
+    const key = JSON.stringify([...projects]);
+    if (key === signature) return;
+    signature = key;
+    const focused = !list.hidden;
+    const reset = value !== "" && !projects.has(value);
+    if (reset) value = "";
+    list.replaceChildren(...[["", "全部项目"], ...projects].map(([id, name]) => {
+      const option = element("button", "", name);
+      option.type = "button"; option.tabIndex = -1; option.dataset.id = id;
+      option.setAttribute("role", "option"); option.append(LoomIcons.create("check"));
+      return option;
+    }));
+    sync();
+    if (focused) open();
+    if (reset) onChange();
+  }
+  return {element:picker, get value() { return value; }, close, update};
+}
+
+export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, element, headerTabs,
   watchFeed, isVisible, onUnauthorized, views}) {
   const body = element("section", "bc-detail-body bc-material-index");
   body.hidden = true;
   body.id = "material-index-" + (readOnly ? "phone" : "desktop");
   body.setAttribute("aria-label", "资料索引");
-  const toggle = readerToggle(body, "展开资料索引");
-  const nav = element("nav"), notice = element("p", "mi-notice");
-  nav.setAttribute("aria-label", "资料索引视图");
+  const notice = element("p", "mi-notice");
   notice.setAttribute("role", "status");
   function button(label, action) {
     const b = element("button", "", label);
@@ -15,37 +85,44 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
     return b;
   }
   const names = ["任务", "文档", "搜索"];
-  const tabs = names.map((name, i) => button(name, () => select(i)));
-  nav.append(...tabs);
-  const panels = names.map(name => {
+  const panels = names.map((name, i) => {
     const p = element("section", "mi-scroll");
+    p.id = body.id + "-panel-" + i;
     p.tabIndex = 0;
     p.setAttribute("aria-label", name);
     return p;
   });
   const detail = element("section", "mi-scroll mi-entry");
   detail.hidden = true;
-  body.append(nav, notice, ...panels, detail);
+  body.append(notice, ...panels, detail);
   let current = 1, chosen = false, snapshot, overviewKey, projectKey, libraryKey, searchRequest, entryRequest;
-  let projectNames = new Map(), lastSearch, hits = [];
+  let projectNames = new Map(), lastSearch, entryOpener, hits = [];
   const nameOf = id => projectNames.get(id) || id;
+  const scope = projectPicker(element, body.id + "-projects", () => {
+    if (query.value.trim()) search(false);
+    else clearSearch();
+  });
   const sessions = values => values?.length ? values.join("、") : "未记录";
   const phaseNames = {running:"运行中", pending:"待接续", done:"已完成", failed:"失败", interrupted:"已中断"};
   const lines = row => row.pdfPage ? "原 PDF 第 " + row.pdfPage + " 页" : row.startLine ?
     "第 " + row.startLine + (row.endLine > row.startLine ? "–" + row.endLine : "") + " 行" : "";
-  function closeEntry() {
+  function closeEntry(restoreFocus = false) {
     entryRequest?.abort();
     entryRequest = null;
     detail.hidden = true;
     panels[current].hidden = false;
+    if (restoreFocus && entryOpener?.isConnected) entryOpener.focus({preventScroll:true});
+    entryOpener = null;
   }
-  function select(i, user = true) {
+  const {controls, toggle, tabRow, select} = headerTabs(body, "展开资料索引", "资料索引视图", names.map((n,i) => [n, panels[i]]), i => {
     closeEntry();
-    chosen ||= user;
+    scope.close();
+    chosen = true;
     current = i;
-    panels.forEach((p, j) => { p.hidden = j !== i; tabs[j].setAttribute("aria-pressed", String(i === j)); });
-  }
-  select(current, false);
+    panels.forEach((p, j) => { p.hidden = j !== i; });
+  });
+  select(current);
+  chosen = false;
   function article(parent, title, meta) {
     const row = element("article");
     row.append(element("strong", "", title), element("p", "mi-meta", meta));
@@ -56,13 +133,11 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
     if (!snapshot) return;
     const {jobs, documents, notes} = snapshot;
     const live = jobs.filter(j => j.state === "running"), pending = jobs.filter(j => j.state === "pending");
-    tabs[0].textContent = "任务 · " + live.length + " 运行中";
-    tabs[1].textContent = "文档 · " + documents.length;
     panels[0].replaceChildren();
     for (const [title, rows] of [["运行中",live], ["待接续",pending],
       ["最近收录",jobs.filter(j => j.state !== "running" && j.state !== "pending")]]) {
       if (!rows.length) continue;
-      panels[0].append(element("h3", "", title + " · " + rows.length));
+      panels[0].append(element("h3", "", title === "运行中" ? rows.length + " 个任务正在收录" : title));
       for (const job of rows) {
         const row = article(panels[0], job.name, nameOf(job.project) + " · 会话 " + sessions(job.session && [job.session]));
         const range = job.first_page && job.last_page ?
@@ -79,7 +154,7 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
       }
     }
     if (!live.length && !pending.length) panels[0].prepend(element("p", "", "当前没有正在收录或待接续的任务。"));
-    if (!chosen) { select(live.length || pending.length ? 0 : 1, false); chosen = true; }
+    if (!chosen) select(live.length || pending.length ? 0 : 1);
     const key = JSON.stringify([projectKey, documents, notes]);
     if (key === libraryKey) return;
     libraryKey = key;
@@ -107,22 +182,27 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
     if (!projects.size) panels[1].append(element("p", "", "还没有已入库的文档或笔记。"));
     updateOptions();
   }
-  const form = element("form"), scope = element("select"), query = element("input"), submit = element("button", "", "搜索");
+  const form = element("form"), field = element("div", "mi-query"), query = element("input"), submit = element("button", "", "搜索");
+  form.setAttribute("role", "search");
   query.type = "search"; query.placeholder = "搜索文档和笔记"; query.maxLength = 500; query.required = true;
-  query.setAttribute("aria-label", "搜索词"); scope.setAttribute("aria-label", "搜索项目");
-  submit.type = "submit"; form.append(scope, query, submit);
-  const status = element("p", "mi-meta"), results = element("div");
+  query.setAttribute("aria-label", "搜索词"); query.enterKeyHint = "search";
+  submit.type = "submit"; field.append(LoomIcons.create("search"), query, submit);
+  form.append(field, scope.element);
+  const status = element("p", "mi-meta"), results = element("div", "mi-results");
   status.setAttribute("role", "status");
   const more = button("更多结果", () => search(true));
   more.hidden = true;
   panels[2].append(form, status, results, more);
   form.addEventListener("submit", event => { event.preventDefault(); search(false); });
+  query.addEventListener("input", () => { if (!query.value.trim()) clearSearch(); });
+  function clearSearch() {
+    searchRequest?.abort();
+    results.replaceChildren(); hits = []; more.hidden = true; status.textContent = "";
+  }
   function updateOptions() {
-    const previous = scope.value;
     const ids = new Set([...projectNames.keys(), ...(snapshot?.documents ?? []).map(d=>d.project),
       ...(snapshot?.notes ?? []).map(n=>n.project)]);
-    scope.replaceChildren(new Option("全部项目", ""), ...[...ids].map(id => new Option(nameOf(id), id)));
-    if (ids.has(previous)) scope.value = previous;
+    scope.update(new Map([...ids].map(id => [id, nameOf(id)])));
   }
   function endpoint(params) { return "business/material-index?" + new URLSearchParams(params); }
   async function search(append) {
@@ -159,8 +239,9 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
     entryRequest?.abort();
     const controller = new AbortController();
     entryRequest = controller;
+    if (detail.hidden) entryOpener = document.activeElement;
     panels[current].hidden = true; detail.hidden = false;
-    const back = button("返回" + names[current], closeEntry), content = element("div", "", "正在读取…");
+    const back = button("返回" + names[current], () => closeEntry(true)), content = element("div", "", "正在读取…");
     detail.replaceChildren(back, content); detail.scrollTop = 0; back.focus({preventScroll:true});
     try {
       const row = await api(endpoint({view:"entry", project, entry}), {signal:controller.signal});
@@ -179,20 +260,21 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
       const key = JSON.stringify(data);
       if (key !== overviewKey) { overviewKey = key; snapshot = data; paintOverview(); }
     }});
-  function syncFeed() { if (!body.hidden && isVisible()) feed.start(); else feed.stop(); }
+  function syncFeed() { if (!body.hidden && isVisible()) feed.start(); else { feed.stop(); scope.close(); } }
   toggle.addEventListener("click", () => {
     body.hidden = !body.hidden;
+    tabRow.hidden = body.hidden;
     toggle.setAttribute("aria-expanded", String(!body.hidden));
     toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + "资料索引");
     if (!body.hidden && !snapshot) notice.textContent = "正在读取资料索引…";
     toggleDetails(node.id, !body.hidden); syncFeed();
   });
-  const view = {toggle, body, syncFeed, update(next) {
+  const view = {controls, toggle, tabRow, body, syncFeed, update(next) {
     const key = JSON.stringify(next.materialProjects);
     if (key === projectKey) return;
     projectKey = key; projectNames = new Map(next.materialProjects);
     if (snapshot) paintOverview(); else updateOptions();
-  }, dispose() { feed.stop(); searchRequest?.abort(); entryRequest?.abort(); views.delete(view); }};
+  }, dispose() { feed.stop(); scope.close(); searchRequest?.abort(); entryRequest?.abort(); views.delete(view); }};
   views.add(view);
   return view;
 }

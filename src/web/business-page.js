@@ -425,6 +425,18 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     for (const target of [controls, body]) target.addEventListener("keydown", close);
   }
 
+  function headerTabs(body, label, name, entries, onSelect) {
+    const controls = element("div", "bc-tab-controls");
+    const toggle = readerToggle(body, label, controls);
+    const {tabs, select} = createDetailTabs(name, entries, toggle, onSelect);
+    const tabRow = element("div", "bc-tab-row");
+    tabs.hidden = false;
+    tabRow.hidden = true;
+    tabRow.append(tabs);
+    controls.append(toggle, tabRow);
+    return {controls, toggle, tabRow, select};
+  }
+
   function createConversation(id, body) {
     const scroll = element("div", "message-scroll");
     scroll.tabIndex = 0;
@@ -895,8 +907,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     const body = element("section", "bc-detail-body bc-project-body");
     body.id = "business-project-" + (++nextId);
     body.hidden = true;
-    const controls = element("div", "bc-project-controls");
-    const toggle = readerToggle(body, "展开" + node.title, controls);
     const panel = element("div", "bc-project-content");
     panel.id = body.id + "-content";
     panel.tabIndex = 0;
@@ -952,16 +962,11 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
         else panel.textContent = names[selected] + "读取失败，请重新打开页签。";
       }
     }
-    const {tabs, select} = createDetailTabs("项目内容", names.map(name => [name, panel]), toggle, index => {
+    const {controls, toggle, tabRow, select} = headerTabs(body, "展开" + node.title, "项目内容", names.map(name => [name, panel]), index => {
       selected = index;
       panel.classList.toggle("bc-snapshot-body", index === 2);
       if (!body.hidden) read();
     });
-    const tabRow = element("div", "bc-tab-row");
-    tabRow.hidden = true;
-    tabs.hidden = false;
-    tabRow.append(tabs);
-    controls.append(toggle, tabRow);
     select(0);
     function update(next) {
       const data = next.project, before = node.project;
@@ -982,11 +987,11 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       if (body.hidden) cancel();
       else read();
     });
-    return {controls, toggle, body, update, dispose: cancel};
+    return {controls, toggle, tabRow, body, update, dispose: cancel};
   }
 
   function get(kind, node, actions) {
-    if (kind === "materialIndex") return createMaterialIndexCard(node, actions, {api, element, readerToggle,
+    if (kind === "materialIndex") return createMaterialIndexCard(node, actions, {api, element, headerTabs,
       watchFeed, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});
     if (kind === "programCatalog") return createProgramCatalog(node, actions);
     if (kind === "sessionBrowsers") return createSessionBrowsers(node, actions);

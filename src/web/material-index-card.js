@@ -80,7 +80,13 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
   body.setAttribute("aria-label", "资料索引");
   const notice = element("p", "mi-notice");
   notice.setAttribute("role", "status");
-  const quota = element("details", "mi-quota"), quotaHeading = element("summary");
+  function disclosureSummary(...content) {
+    const summary = element("summary", "mi-disclosure"), label = element("span");
+    label.append(...content);
+    summary.append(LoomIcons.create("chevron-right"), label);
+    return summary;
+  }
+  const quota = element("details", "mi-quota");
   quota.open = true;
   const quotaTitle = element("strong", "", "MinerU 今日剩余额度");
   const quotaTime = element("small"), quotaStatus = element("span", "mi-meta", "正在读取…");
@@ -106,8 +112,7 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
   }
   const pagesLeft = balance("高优先级页数", "页"), filesLeft = balance("可提交文件", "个");
   balances.hidden = true;
-  quotaHeading.append(quotaTitle, quotaTime);
-  quota.append(quotaHeading, balances, quotaStatus);
+  quota.append(disclosureSummary(quotaTitle, quotaTime), balances, quotaStatus);
   function button(label, action) {
     const b = element("button", "", label);
     b.type = "button";
@@ -209,7 +214,7 @@ export function createMaterialIndexCard(node, {readOnly, toggleDetails}, {api, e
           element("span", "mi-count", "已收录 " + doc.units + (spans ? " 页" : " 段"))));
         if (spans) row.append(element("p", "mi-meta", "原 PDF 第 " + spans + " 页"));
         const source = element("details");
-        source.append(element("summary", "", "来源资料"), factList(["文件名", doc.name], ["资料编号", doc.material], ["收录会话", sessions(doc.sessions)]));
+        source.append(disclosureSummary("来源资料"), factList(["文件名", doc.name], ["资料编号", doc.material], ["收录会话", sessions(doc.sessions)]));
         row.append(source);
         group.append(row);
       }

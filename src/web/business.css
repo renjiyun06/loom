@@ -381,13 +381,16 @@
 .mi-progress .mi-count { font-size: inherit; }
 .mi-error { padding-inline-start: .6em; border-inline-start: .2em solid var(--ink); }
 .bc-material-index article details { margin-top: .25em; }
-.bc-material-index article details[open] { padding-inline-start: .6em; border-inline-start: 1px solid var(--line); }
+.bc-material-index article details > .fact-list { padding-inline-start: .6em; border-inline-start: 1px solid var(--line); }
 .bc-material-index .mi-link, .bc-material-index .mi-reference > :first-child { text-decoration: underline; text-underline-offset: .18em; }
 .bc-material-index .mi-link { padding: 0; font-weight: var(--bc-emphasis-weight); }
 .bc-material-index .mi-reference { width: 100%; padding-block: .45em; border-bottom: 1px solid var(--line); }
 .mi-citations { margin: 0; padding-inline-start: 1.4em; }
 .bc-material-index .mi-meta { font-size: var(--bc-panel-caption); }
-.bc-material-index summary { cursor: pointer; }
+.mi-disclosure { display: grid; grid-template-columns: 1em minmax(0,1fr); align-items: baseline; gap: .35em; list-style: none; cursor: pointer; }
+.mi-disclosure::-webkit-details-marker { display: none; }
+.mi-disclosure > .ui-icon { align-self: start; margin-top: .275em; }
+details[open] > .mi-disclosure > .ui-icon { transform: rotate(90deg); }
 .bc-material-index form { display: grid; gap: .35em; margin: .6em 0; }
 .mi-query { display: flex; align-items: center; gap: .45em; padding: .25em .3em .25em .6em; border: 1px solid var(--line); border-radius: .45em; background: var(--surface); }
 .mi-query:focus-within { border-color: var(--focus-line); }

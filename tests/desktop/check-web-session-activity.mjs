@@ -2355,9 +2355,16 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   [['高优先级页数', '0 页', 0, 1000], ['可提交文件', '4,994 个', 4994, 5000]]);
   const progress = indexPanel + ' .mi-progress progress';
   assert.deepEqual(await page.$eval(progress, el => [el.value, el.max]), [25, 100]);
-  await page.$eval(indexPanel + ' .mi-quota summary', node => node.click());
+  const quotaSummary = indexPanel + ' .mi-quota summary';
+  const disclosureStyle = summary => [getComputedStyle(summary).listStyleType,
+    summary.querySelector('svg use').getAttribute('href'), getComputedStyle(summary.querySelector('svg')).transform];
+  assert.deepEqual(await page.$eval(quotaSummary, disclosureStyle), ['none','#lucide-chevron-right','matrix(0, 1, -1, 0, 0, 0)']);
+  await page.focus(quotaSummary);
+  await page.keyboard.press('Enter');
   assert.equal(await page.$eval(indexPanel + ' .mi-quota dl', el => el.checkVisibility()), false);
-  await page.$eval(indexPanel + ' .mi-quota summary', node => node.click());
+  assert.deepEqual(await page.$eval(quotaSummary, disclosureStyle), ['none','#lucide-chevron-right','none']);
+  await page.keyboard.press('Space');
+  assert.ok(await page.$eval(indexPanel + ' .mi-quota dl', el => el.checkVisibility()));
   assert.equal(await zoom(), 45);
   assert.deepEqual(await page.$$eval(indexCard + ' [role="tab"]', tabs => tabs.map(t => t.textContent)), ['任务','文档','搜索']);
   const type = await page.$eval(indexCard, card => {
@@ -2369,7 +2376,9 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   const library = indexPanel + ' .mi-scroll:not([hidden])';
   assert.match(await page.$eval(library, el => el.innerText), /原 PDF 第 15–16 页/);
   const source = library + ' article details';
+  assert.deepEqual(await page.$eval(source + ' summary', disclosureStyle), ['none','#lucide-chevron-right','none']);
   await page.click(source + ' summary');
+  assert.deepEqual(await page.$eval(source + ' summary', disclosureStyle), ['none','#lucide-chevron-right','matrix(0, 1, -1, 0, 0, 0)']);
   assert.deepEqual(await page.$$eval(source + ' .fact-list dd', nodes => nodes.map(el => el.textContent)),
     ['练习样稿.pdf','mat1','cedar']);
   await page.focus(indexCard + ' [role="tab"]:nth-child(2)');

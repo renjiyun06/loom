@@ -2,7 +2,7 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const angle = n => ((n+180)%360+360)%360-180;
 const mix = (a,b,t) => a + (b-a)*t;
 
-export function createDepthView(svg, world, scene, onMode) {
+export function createDepthView(svg, world, scene, onMode, mainChat) {
   const stage = svg.closest(".desktop-business-stage"), find = s => stage?.querySelector(s);
   const toggle = find("#businessDepth"), input = find("#businessOrbit");
   if (!toggle || !input) return null;
@@ -13,16 +13,41 @@ export function createDepthView(svg, world, scene, onMode) {
     el.addEventListener(name, fn, {signal:listeners.signal, ...extra});
   const initial = () => ({roll:0, tilt:48, zoom:1, panX:0, panY:0});
   let camera=initial(), active=false, progress=0, frame=0, drag;
-  let space, loading, disposed=false;
+  let space, loading, disposed=false, chatOpen=false, chatTrigger, savedCamera;
 
   function render() {
     const state=scene();
     toggle.disabled=(!state.bounds && !active) || !!loading;
     if (!progress) { space?.flat(); return; }
-    space?.draw(state,camera,Number(gap.value)/100,progress);
+    const node = chatOpen && state.nodes.get("session:main");
+    if (chatOpen && !node) { setMode(false, true); return; }
+    const panel = mainChat?.element;
+    const anchor = space?.draw(state,camera,Number(gap.value)/100,progress,
+      node ? {node, height:panel.offsetHeight} : null);
+    if (anchor) {
+      panel.style.left = anchor.x + "px";
+      panel.style.top = anchor.y + "px";
+      panel.style.transform = `translate(-50%, -100%) perspective(1000px) rotateX(${(1-progress)*76}deg) scale(${mix(.18,1,progress)}, ${progress})`;
+      panel.style.visibility = "";
+    }
   }
-  async function open() {
-    if (space) { setMode(true); return; }
+  function enter(withChat) {
+    if (withChat) {
+      if (!scene().nodes.has("session:main")) return;
+      chatOpen = true;
+      chatTrigger = find("#businessKeyboardButton");
+      chatTrigger?.setAttribute("aria-expanded","true");
+      savedCamera = camera;
+      camera = initial();
+      mainChat.element.style.visibility = "hidden";
+      mainChat.element.hidden = false;
+      mainChat.element.inert = false;
+      mainChat.show();
+    }
+    setMode(true);
+  }
+  async function open(withChat=false) {
+    if (space) { enter(withChat); return; }
     if (loading) return;
     const pending=import("./business-scene.js");
     loading=pending; render();
@@ -30,7 +55,7 @@ export function createDepthView(svg, world, scene, onMode) {
       const {createBusinessScene}=await pending;
       if (disposed || loading!==pending || !scene().bounds) return;
       space=createBusinessScene(svg,world);
-      setMode(true);
+      enter(withChat);
     } catch (error) {
       if (disposed || loading!==pending) return;
       console.error("Business scene failed to open",error);
@@ -43,6 +68,13 @@ export function createDepthView(svg, world, scene, onMode) {
   }
   let resetAfterDock=false;
   function cleanup() {
+    if (chatOpen) {
+      mainChat.element.hidden = true;
+      mainChat.hide();
+      chatOpen = false;
+      chatTrigger?.setAttribute("aria-expanded","false");
+      camera = savedCamera;
+    }
     if (resetAfterDock) {camera=initial(); resetAfterDock=false;}
     drawing.inert=false; delete stage.dataset.depth; input.hidden=true;
     onMode();
@@ -60,21 +92,33 @@ export function createDepthView(svg, world, scene, onMode) {
     toggle.title=next?"返回平面":"多层视图";
     options.hidden=hint.hidden=!next;
     if (next) { stage.dataset.depth="true"; drawing.inert=true; input.hidden=false; input.focus({preventScroll:true}); onMode(); }
-    const duration=instant||reduced.matches?0:340*Math.abs(target-start);
+    if (chatOpen) mainChat.element.inert = !next;
+    const duration=instant||reduced.matches?0:(chatOpen?460:340)*Math.abs(target-start);
     function step(now) {
       const t=duration?clamp((now-begin)/duration,0,1):1;
       progress=mix(start,target,t*t*(3-2*t)); render();
+      if (active !== next) return;
       if(t<1) frame=requestAnimationFrame(step);
-      else {frame=0;if(!active) cleanup();}
+      else {
+        frame=0;
+        if (!active) {
+          const restore = !instant && chatOpen && (document.activeElement === input || document.activeElement === document.body);
+          cleanup();
+          if (restore) chatTrigger?.focus({preventScroll:true});
+        } else if (chatOpen && document.activeElement === input) mainChat.input.focus({preventScroll:true});
+      }
     }
     step(begin);
   }
   function back() {
+    const fromChat = chatOpen;
     const faceOn=camera.tilt<=3;
-    resetAfterDock=faceOn;
+    resetAfterDock=!chatOpen && faceOn;
+    if (chatOpen) input.focus({preventScroll:true});
     setMode(false);
-    toggle.focus({preventScroll:true});
+    if (!fromChat) toggle.focus({preventScroll:true});
   }
+  if (mainChat) listen(mainChat.close,"click",back);
   listen(toggle,"click",()=>active?back():open());
   listen(home,"click",()=>{camera=initial(); gap.value="100"; render();});
   listen(gap,"input",render);
@@ -106,7 +150,7 @@ export function createDepthView(svg, world, scene, onMode) {
     zoom(Math.exp(clamp(-dy*.0015,-1,1)),e.clientX-rect.left-rect.width/2,e.clientY-rect.top-rect.height/2);
   },{passive:false});
   listen(stage,"keydown",e=>{
-    if(!active)return;
+    if(!active || e.isComposing || e.keyCode === 229 || e.defaultPrevented)return;
     if(e.key==="Escape"){e.preventDefault();back();return;}
     if(e.target!==input)return;
     const dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
@@ -119,7 +163,7 @@ export function createDepthView(svg, world, scene, onMode) {
     else return;
     e.preventDefault();
   });
-  return {get active(){return active;}, render,
+  return {get active(){return active;}, render, openChat:()=>open(true),
     leave(){loading=null; if(active||frame)setMode(false,true); else render();},
     destroy(){disposed=true; loading=null; cancelAnimationFrame(frame); listeners.abort(); finishDrag();
       space?.destroy(); cleanup();}};

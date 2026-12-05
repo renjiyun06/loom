@@ -1213,6 +1213,55 @@ async function verifyDepthView(page) {
   await page.click('#businessFit');
 }
 
+async function verifyCanvasKeyboard(page) {
+  const panel = '#businessMainChat', field = panel + ' textarea';
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
+  await page.evaluate(() => {
+    const el = document.getElementById('businessMainChat');
+    window.chatRise = new Promise(resolve => {
+      const heights = [];
+      function sample() {
+        if (!el.hidden) heights.push(el.getBoundingClientRect().height);
+        if (document.activeElement === el.querySelector('textarea')) resolve(heights);
+        else requestAnimationFrame(sample);
+      }
+      document.getElementById('businessKeyboardButton').addEventListener('click', () => requestAnimationFrame(sample), {once:true});
+    });
+  });
+  await page.click('#businessKeyboardButton');
+  await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, field);
+  const heights = await page.evaluate(() => window.chatRise);
+  assert.ok(heights.some(height => height > 0 && height < heights.at(-1) * .8), 'The panel should unfold from its base on the card');
+  await page.waitForSelector(panel + ' .message-list .message');
+  assert.equal(new URL(page.url()).hash, '#business');
+  const geometry = await page.$eval(panel, el => {
+    const card = document.querySelector('#businessCanvas [data-node-id="session:main"]');
+    const marker = document.createElementNS('http://www.w3.org/2000/svg','circle');
+    marker.setAttribute('cx', card.querySelector('.bc-shape').getBBox().width / 2);
+    marker.setAttribute('cy', '2');
+    marker.setAttribute('r', '.01');
+    card.append(marker);
+    const anchor = marker.getBoundingClientRect(), box = el.getBoundingClientRect();
+    marker.remove();
+    return {error:Math.hypot(anchor.x - box.x - box.width / 2, anchor.y - box.bottom),
+      visible:box.top >= 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight};
+  });
+  assert.ok(geometry.visible && geometry.error < 2, JSON.stringify(geometry));
+  await page.type(field, 'Business keyboard draft');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.id === 'businessKeyboardButton');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, field);
+  assert.equal(await page.$eval(field, el => el.value), 'Business keyboard draft');
+  const posted = page.waitForRequest(req => new URL(req.url()).pathname === '/api/messages' && req.method() === 'POST');
+  await page.keyboard.press('Enter');
+  assert.match((await posted).postData(), /Business keyboard draft/);
+  await page.waitForFunction(sel => !document.querySelector(sel).value, {}, field);
+  await page.waitForSelector(panel + ' [data-id="keyboard-reply"]', {visible:true});
+  await page.click(panel + ' header button');
+  await page.waitForFunction(() => !document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
+}
+
 async function verifyCanvasVoice(page) {
   const mic = '#businessRecordButton';
   const panel = '#businessVoicePanel';
@@ -2011,6 +2060,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), '主会话');
   assert.equal(await page.$eval('[data-node-id="session:cedar"] .bc-title', el => el.textContent), 'cedar');
   await verifyDepthView(page);
+  await verifyCanvasKeyboard(page);
   const canvasRecorder = await verifyCanvasVoice(page);
   await verifyBusinessSessionStatus(page);
   await verifyCanvasSessionDetails(page, chatSnapshot);
@@ -2631,6 +2681,9 @@ async function run() {
     }
     if (pathname === '/api/messages' && request.method() === 'POST') {
       sentMessage = request.postData();
+      if (canvasConversation && sentMessage?.includes('Business keyboard draft')) {
+        canvasConversation.messages.push({id:'keyboard-reply', sequence:66, role:'assistant', text:'已收到画布发来的消息。'});
+      }
       return request.respond({contentType: 'application/json', body: '{}'});
     }
     if (pathname === '/api/new-conversation' && request.method() === 'POST') {

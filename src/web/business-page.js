@@ -33,6 +33,7 @@ function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500,
   }
   return {
     start() { if (!running) { running = true; read(); } },
+    refresh() { if (running) { clearTimeout(timer); read(); } },
     stop() {
       running = false;
       clearTimeout(timer);
@@ -76,6 +77,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     svg: byId("businessCanvas"),
     minimap: byId("businessMinimap"),
     details,
+    mainChat: details.mainChat,
     mountArtifact,
     onVoiceInput: voicePanel && onVoiceInput,
     isInteractiveChat,
@@ -506,6 +508,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       for (const audio of body.querySelectorAll("audio")) audio.pause();
     }
     return {
+      refresh() { bottom(); feed.refresh(); },
       show(registered) {
         if (registered) {
           if (!loaded && !registeredChat) status("正在读取对话…");
@@ -525,6 +528,54 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       dispose() { stop(); messages.dispose(); },
     };
   }
+
+  const panel = document.getElementById("businessMainChat");
+  const form = panel.querySelector("form"), input = form.querySelector("textarea");
+  const send = form.querySelector("button"), error = form.querySelector('[role="alert"]');
+  let mainReader, submission;
+  function syncSend() {
+    send.disabled = !!submission || !input.value.trim();
+    input.readOnly = !!submission;
+  }
+  input.addEventListener("input", syncSend);
+  input.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 ||
+        event.shiftKey || event.altKey || event.metaKey) return;
+    event.preventDefault();
+    if (event.ctrlKey) {
+      if (!input.readOnly) input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
+    } else if (!send.disabled) form.requestSubmit(send);
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text || submission) return;
+    const request = submission = new AbortController();
+    syncSend();
+    error.hidden = true;
+    const body = new FormData();
+    body.set("text", text);
+    try {
+      await api("messages", {method:"POST", body, signal:request.signal, failure:"消息发送失败，请重试。"});
+      if (request !== submission) return;
+      input.value = "";
+      mainReader?.refresh();
+    } catch (failure) {
+      if (request !== submission) return;
+      if (failure.status === 401) onUnauthorized();
+      else { error.textContent = failure.message; error.hidden = false; }
+    } finally {
+      if (request === submission) { submission = null; syncSend(); }
+    }
+  });
+  const mainChat = {
+    element: panel, input, close: panel.querySelector("header button"),
+    show() {
+      mainReader ??= createConversation("main", panel.querySelector(".bc-conversation-body"));
+      mainReader.show(true);
+    },
+    hide() { mainReader?.hide(); }
+  };
 
   function createActivity(id) {
     const controls = element("div", "bc-session-controls bc-tab-row");
@@ -918,6 +969,14 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
   function reset() {
     hide();
+    submission?.abort();
+    submission = null;
+    input.value = "";
+    error.hidden = true;
+    syncSend();
+    mainReader?.dispose();
+    mainReader = undefined;
+    panel.querySelector(".bc-conversation-body").replaceChildren();
     browserView?.dispose();
     browserView = undefined;
     queueView = undefined;
@@ -926,6 +985,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader,
+  return {get, mainChat, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader,
     releaseBrowserMedia() { browserView?.releaseMedia(); }};
 }

@@ -107,7 +107,7 @@ export function createBusinessScene(svg, world) {
     orbit.removeAttribute("transform"); decor.style.display = anchors.style.display = "none";
   }
   flat();
-  function draw({bounds,nodes,exampleLayer,view,width:w,height:h}, controls, spacing, progress) {
+  function draw({bounds,nodes,exampleLayer,view,width:w,height:h}, controls, spacing, progress, chat) {
     if (!bounds || !w || !h) { flat(); return; }
     host.hidden = false;
     const l=bounds.left-32, r=bounds.right+32, t=bounds.top-32, b=bounds.bottom+32;
@@ -118,15 +118,19 @@ export function createBusinessScene(svg, world) {
     if (size.width!==w || size.height!==h) renderer.setSize(w,h);
     const focal = h/(2*Math.tan(rad(20)));
     camera.aspect=w/h; camera.zoom=mix(1,controls.zoom,progress);
-    camera.position.z=mix(focal,fitDistance(w,h,gx*unit/2,gy*unit/2,halfGap*unit,focal),progress);
-    camera.setViewOffset(w,h,-controls.panX*progress,-controls.panY*progress,w,h);
+    camera.position.z=mix(focal,chat ? focal : fitDistance(w,h,gx*unit/2,gy*unit/2,halfGap*unit,focal),progress);
+    const verticalOffset = chat ? chat.height / 2 - 8 : 0;
+    camera.setViewOffset(w,h,-controls.panX*progress,-(controls.panY + verticalOffset)*progress,w,h);
     rig.rotation.set(-rad(controls.tilt*progress),0,-rad(homeYaw*progress));
     // Turn the tilted stack around the screen normal, keeping all layers together.
     rig.rotateOnWorldAxis(screenNormal,rad(controls.roll*progress));
-    rig.scale.setScalar(mix(view.scale,unit,progress));
-    graph.position.set(-mix(view.x,mx,progress),mix(view.y,my,progress),0);
+    const anchorX = chat ? chat.node.x + chat.node.width / 2 : mx;
+    const anchorY = chat ? chat.node.y + 2 : my;
+    const scale = chat ? Math.min(1, w / (chat.node.width * 2.8)) : unit;
+    rig.scale.setScalar(mix(view.scale,scale,progress));
     top.position.z=halfGap*spacing*progress;
     bottom.position.z=-top.position.z;
+    graph.position.set(-mix(view.x,anchorX,progress),mix(view.y,anchorY,progress),chat ? -top.position.z : 0);
 
     // Keep the actual business SVG (including expanded cards) on its scene
     // plane. The outer group adapts its current flat camera to the world units.
@@ -162,6 +166,11 @@ export function createBusinessScene(svg, world) {
     }
     renderer.render(scene,camera);
     if (!mounted) { moveCanvas(upperGraphic.element,svg); mounted=true; }
+    if (chat) {
+      // Project the actual card attachment point into the interactive HTML layer.
+      const point = top.localToWorld(new Vector3(anchorX,-anchorY,0)).project(camera);
+      return {x:(point.x + 1) * w / 2, y:(1 - point.y) * h / 2};
+    }
   }
   return { draw, flat, destroy() {
     flat(); decor.remove(); anchors.remove();

@@ -894,6 +894,16 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (slot.body.hidden) slot.toggle.click();
     else reveal(nodes.get(id));
   }
+  function placePreview(item, project, occupied) {
+    item.x = project.x + project.width + Math.max(120, Array.from(item.title).length * 15 + 40);
+    item.y = project.y;
+    for (const other of [...occupied].sort((a,b) => a.y - b.y)) {
+      if (item.x < other.x + other.width + 20 && item.x + item.width + 20 > other.x &&
+          item.y < other.y + other.height + 24 && item.y + item.height + 24 > other.y) {
+        item.y = other.y + other.height + 24;
+      }
+    }
+  }
   function openArtifact(owner, revision) {
     const project = nodes.get(owner);
     if (!project || !revision.id) return;
@@ -902,13 +912,9 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       const scale = Math.max(.7, view.scale);
       const w = clamp(width * .72 / scale, 300, 760);
       const h = clamp(height * .65 / scale, 180, 480);
-      const x = project.x + project.width + Math.max(120, Array.from(revision.title).length * 15 + 40);
-      let y = project.y;
-      for (const other of [...nodes.values()].sort((a,b) => a.y - b.y)) {
-        if (x < other.x + other.width + 20 && x + w + 20 > other.x &&
-            y < other.y + other.height + 24 && y + h + 24 > other.y) y = other.y + other.height + 24;
-      }
-      previews.set(id, {id, owner, preview: revision, kind: "document", title: revision.title, x, y, width: w, height: h});
+      const item = {id, owner, preview: revision, kind: "document", title: revision.title, width: w, height: h};
+      placePreview(item, project, nodes.values());
+      previews.set(id, item);
       // Adding a preview changes graph bounds. Keep the scale even after Fit was selected.
       viewMode = "manual";
       update(baseGraph);
@@ -1334,18 +1340,21 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (entries.some(entry => entry.target.closest(".bc-detail-body")?.hidden === false)) positionVoicePanel();
   });
   function reset() {
-    finishFlight(false);
-    for (const slot of detailSlots.values()) if (slot.kind === "project" && !slot.body.hidden) slot.toggle.click();
-    if (previews.size) { previews.clear(); update(baseGraph); }
     positions.clear();
-    for (const n of nodes.values()) {
-      n.x = n.data.x;
-      n.y = n.data.y;
-      applyPosition(n);
+    placeDetailNodes(detailSpaceReserved);
+    const occupied = [...nodes.values()].filter(node => !node.preview);
+    for (const item of previews.values()) {
+      const node = nodes.get(item.id), project = nodes.get(item.owner);
+      if (!node || !project) continue;
+      placePreview(item, project, occupied);
+      node.x = item.x;
+      node.y = item.y;
+      applyPosition(node);
+      occupied.push(node);
     }
+    viewMode = "manual";
     drawEdges();
-    viewMode = "initial";
-    fitView();
+    positionRecorder();
     save();
   }
   function destroy() {

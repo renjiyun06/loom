@@ -1209,8 +1209,8 @@ async function verifyDepthView(page) {
   assert.equal(await page.$eval(activity,el=>el.getAttribute('aria-expanded')),'true');
   await page.click(activity);
   await page.waitForSelector(activity+'[aria-expanded="false"]');
-  // Opening details zooms the regular canvas. Restore the fixture's home view.
-  await page.click('#businessReset');
+  // Opening details zooms the regular canvas. Fit the fixture in view again.
+  await page.click('#businessFit');
 }
 
 async function verifyCanvasVoice(page) {
@@ -1312,7 +1312,7 @@ async function verifyCanvasVoice(page) {
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled');
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'paused');
-  await page.click('#businessReset');
+  await page.click('#businessFit');
   await page.waitForSelector(panel + ':not([data-docked])', {visible:true});
   await page.click('#navActivity');
   await page.click('#navBusiness');
@@ -1334,7 +1334,7 @@ async function verifyCanvasVoice(page) {
   await page.click('#businessZoomIn');
   assert.equal(await page.$eval('#businessZoomValue', el => el.textContent), '400%');
   await assertCanvasVoiceIconSizes(page);
-  await page.click('#businessReset');
+  await page.click('#businessFit');
   for (let i = 0; i < 12; i++) await page.click('#businessZoomOut');
   assert.equal(await page.$eval('#businessZoomValue', el => el.textContent), '10%');
   await page.waitForSelector(panel + '[data-docked] #toggleRecording:enabled', {visible: true});
@@ -1343,7 +1343,7 @@ async function verifyCanvasVoice(page) {
     const rect = el.getBoundingClientRect();
     return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   }), 'The paused recorder stays reachable at overview zoom');
-  await page.click('#businessReset');
+  await page.click('#businessFit');
   await page.waitForSelector(panel + ':not([data-docked]) #toggleRecording:enabled', {visible: true});
   await page.click(toggle);
   await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled');
@@ -1419,7 +1419,7 @@ async function verifyCanvasVoice(page) {
   assert.equal(sent.draft, '聊天文字草稿');
   assert.match(sent.draftFiles, /chat-draft.txt/);
   assert.equal(new URL(page.url()).hash, '#business');
-  await page.click('#businessReset');
+  await page.click('#businessFit');
   return {activeArtwork, pausedArtwork};
 }
 
@@ -1895,7 +1895,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.keyboard.press('Escape');
     await page.waitForSelector(toggle + '[aria-expanded="false"]');
     assert.ok(await page.$('#shell > #chat #messageList'));
-    await page.click('#businessReset');
+    await page.click('#businessFit');
   }
   const positions = () => page.$$eval(nodes, elements => elements.map(element => {
     const {x, y, width, height} = element.getBoundingClientRect();
@@ -2110,6 +2110,12 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await checkCardTheme('strong', 'h3', '.bc-snapshot-meta');
   await page.click('#businessZoomOut');
   assert.ok(await page.$eval(reader, el => { el.scrollTop = 80; return el.scrollTop > 0; }));
+  const readingTop = await page.$eval(reader, el => el.scrollTop);
+  await page.click('#businessReset');
+  assert.equal(await page.$eval(reader, el => el.scrollTop), readingTop);
+  assert.equal(await page.$eval(folder + ' [role="tab"][aria-selected="true"]', el => el.textContent), '快照');
+  assert.equal(await page.$eval(sessionToggle, el => el.getAttribute('aria-expanded')), 'true');
+  assert.equal(await page.$eval('#businessCanvas [data-node-id="session:main"] [role="tab"][aria-selected="true"]', el => el.textContent), '对话');
   await page.focus(reader);
   await page.keyboard.press('Escape');
   await page.waitForSelector(reader, {hidden: true});

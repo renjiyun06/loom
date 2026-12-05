@@ -145,6 +145,19 @@ try {
   assert.equal(await liveFrame.$eval('#counter',el=>el.textContent),'1');
   assert.deepEqual(await liveFrame.$eval('canvas',el=>[el.getContext('2d').getImageData(1,1,1,1).data[3],
     getComputedStyle(el).animationName]),[255,'pulse']);
+  await page.click(project + ' [role="tab"]:nth-child(2)');
+  const resizedWidth = (await geometry())[1];
+  const camera = () => page.$eval(graph + '.bc-world', el => el.getAttribute('transform'));
+  const originalCamera = await camera();
+  await page.click('#businessReset');
+  assert.equal(await page.$eval(project+' .bc-reader-toggle',el=>el.getAttribute('aria-expanded')),'true');
+  assert.equal(await page.$eval(project+' [role="tab"][aria-selected="true"]',el=>el.textContent),'资料');
+  assert.equal(await page.$$eval(graph+'.bc-preview',els=>els.length),2);
+  assert.equal(await page.$$eval(graph+'[data-edge-id^="project-preview:"]',els=>els.length),2);
+  assert.deepEqual(await geometry(),[before[0],resizedWidth], 'Restore preview placement and retain its chosen size');
+  assert.equal(await liveFrame.$eval('#counter',el=>el.textContent),'1');
+  assert.equal(await camera(),originalCamera);
+  await page.click(project + ' [role="tab"]:first-child');
   await page.click('#businessFit');
   const returnScale = await canvasScale('#businessCanvas');
   await page.click(exerciseCard+' button[aria-label="关闭随堂练习"]');
@@ -155,10 +168,6 @@ try {
   assert.equal(await page.$$eval(graph+'.bc-preview',els=>els.length),1);
   const originalFrame = await (await page.$(previewCard+' iframe')).contentFrame();
   assert.equal(await originalFrame.$eval('#counter',el=>el.textContent),'1');
-  await page.click('#businessReset');
-  assert.equal(await page.$(graph+'.bc-preview'),null);
-  assert.equal(await page.$(graph+'[data-edge-id^="project-preview:"]'),null);
-  assert.equal(await page.$eval(project+' .bc-reader-toggle',el=>el.getAttribute('aria-expanded')),'false');
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
   await page.goto(origin+'/#business');
   await page.waitForSelector('#phoneArtifactProjects button',{visible:true});

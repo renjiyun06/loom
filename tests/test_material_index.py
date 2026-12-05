@@ -4,12 +4,15 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+from threading import Barrier, Event
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src/tools"))
 import material_index as index
+import material_index_view as dashboard
 
 
 class MaterialIndexTests(unittest.TestCase):
@@ -111,7 +114,7 @@ class MaterialIndexTests(unittest.TestCase):
         args = {"material": "long", "file": str(file)}
         calls = []
 
-        def package(base, book, first, last, folder, deadline):
+        def package(base, book, first, last, folder, deadline, *, report):
             calls.append((first, last))
             if len(calls) == 2:
                 raise index.mineru_parser.Pending("resume")
@@ -132,6 +135,55 @@ class MaterialIndexTests(unittest.TestCase):
             row = self.run_op("read", document=result["document"], unit=unit)
             self.assertEqual(row["blocks"][0]["text"], origin)
 
+    def test_dashboard_counts_actual_workers_and_preserves_sources_across_retries(self):
+        import fitz
+
+        file = self.base / "book.pdf"
+        with fitz.open() as book:
+            for _ in range(100):
+                book.new_page()
+            book.save(file)
+        ready, release = Barrier(3), Event()
+        def hold(*args, report):
+            report("正在解析 12/100 页")
+            ready.wait(10)
+            release.wait(10)
+            raise index.mineru_parser.Pending("batch")
+
+        def view():
+            return dashboard.view(self.base, "overview")
+        with patch.object(index.mineru_parser, "package_for", side_effect=hold), ThreadPoolExecutor(2) as pool:
+            tasks = [pool.submit(self.run_op, "ingest", material=name, file=str(file), session=session)
+                     for name, session in [("a","cedar"), ("b","main")]]
+            try:
+                ready.wait(10)
+                jobs = view()["jobs"]
+                self.assertEqual({(j["state"],j["session"]) for j in jobs}, {("running","cedar"),("running","main")})
+                self.assertTrue(all(j["last_page"] == 100 and "12/100" in j["detail"] for j in jobs))
+                self.assertEqual(self.run_op("ingest", material="a", file=str(file))["status"], "pending")
+                self.assertEqual(len(view()["jobs"]), 2)
+            finally:
+                release.set()
+            self.assertTrue(all(t.result()["status"] == "pending" for t in tasks))
+        self.assertEqual([j["state"] for j in view()["jobs"]], ["pending"] * 2)
+        with patch.object(index.mineru_parser, "package_for", return_value=file), patch.object(
+                index.mineru_parser, "page_blocks", return_value=[[{"type":"text","text":"几何"}]] * 100):
+            self.run_op("ingest", material="a", file=str(file), session="cedar")
+            self.run_op("ingest", material="a", file=str(file), session="main")
+        doc, = view()["documents"]
+        self.assertEqual((doc["sessions"],doc["pages"],doc["units"]), (["cedar"],[[1,100]],100))
+        hit = dashboard.view(self.base, "search", "", "几何")
+        self.assertEqual((len(hit["hits"]), hit["more"]), (25, True))
+        entry = hit["hits"][0]["entry"]
+        note = self.run_op("note", key="n", title="几何笔记", text="说明", session="main", sources=[{"entry":entry}])
+        self.assertEqual(view()["notes"][0]["sources"], [{"name":"book.pdf","material":"a"}])
+        self.assertEqual(view()["notes"][0]["sessions"], ["main"])
+        self.assertEqual(dashboard.view(self.base, "entry", "one", note["entry"])["sources"][0]["entry"], entry)
+        self.assertEqual(dashboard.view(self.base, "search", "two", "几何")["hits"], [])
+        with closing(index.connect(self.base / "state/material-index")) as db, db:
+            db.execute("UPDATE index_jobs SET state='running' WHERE material='b'")
+        self.assertIn("interrupted", [j["state"] for j in view()["jobs"]])
+
     def test_pdf_span_read_images_and_retry(self):
         import fitz
 
@@ -142,7 +194,7 @@ class MaterialIndexTests(unittest.TestCase):
             book.save(file)
         args = {"material": "book", "file": str(file), "first": 2, "last": 3}
 
-        def result(base, book, first, last, folder, deadline):
+        def result(base, book, first, last, folder, deadline, *, report):
             self.assertEqual((first, last), (2, 3))
             folder.mkdir(parents=True)
             out = folder / "result.zip"

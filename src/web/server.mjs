@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {execFile} from 'node:child_process';
 import {createReadStream} from 'node:fs';
 import fs from 'node:fs/promises';
 import https from 'node:https';
@@ -35,6 +36,7 @@ const assets = new Map([
   ['/business-page.js', ['business-page.js', 'text/javascript; charset=utf-8']],
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
+  ['/material-index-card.js', ['material-index-card.js', 'text/javascript; charset=utf-8']],
   ['/business-canvas.js', ['business-canvas.js', 'text/javascript; charset=utf-8']],
   ['/business-depth.js', ['business-depth.js', 'text/javascript; charset=utf-8']],
   ['/business-scene.js', ['business-scene.js', 'text/javascript; charset=utf-8']],
@@ -64,6 +66,7 @@ const maxUpload = 128 * 1024 * 1024;
 const cookieName = '__Host-loom-web';
 const sessionToken = /^[A-Za-z0-9_-]{43}$/;
 const scrypt = promisify(crypto.scrypt);
+const runFile = promisify(execFile);
 const nameDigest = name => crypto.createHash('sha256').update(name).digest();
 const assetWindow = 15 * 60 * 1000;
 const assetRoute = /^\/api\/(attachment|audio)\/([A-Za-z0-9_-]{1,96})$/;
@@ -419,6 +422,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   }
   let sessionQueuesCache = {};
   const inventoryCache = {};
+  const indexOverviewCache = {};
   const artifactDatabase = artifactFile(businessRoot);
   const previews = createArtifactPreview(artifactDatabase, loginSessions);
 
@@ -571,7 +575,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
-      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers',
+      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index',
       '/api/artifacts', '/api/artifacts/open'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -709,6 +713,28 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const preview = previews.open(url.searchParams.get('id'),session,requestOrigin);
       if (!preview) throw new WebError(404,'找不到这个制品版本。');
       respond(response,200,preview);
+    } else if (method === 'GET' && url.pathname === '/api/business/material-index') {
+      const params = url.searchParams, mode = params.get('view') ?? 'overview';
+      const project = params.get('project') ?? '', value = params.get(mode === 'entry' ? 'entry' : 'q') ?? '';
+      const offset = params.get('offset') ?? '0';
+      if (!['overview','search','entry'].includes(mode) || project.length > 128 || value.length > 500 ||
+          (mode === 'search' && !value.trim()) || (mode === 'entry' && (!project || !value)) ||
+          !/^\d{1,8}$/.test(offset) || [project,value].some(s => s.includes('\0'))) {
+        throw new WebError(400, '资料索引查询参数无效。');
+      }
+      const read = async () => {
+        try {
+          const script = path.join(root, 'src', 'tools', 'material_index_view.py');
+          const {stdout} = await runFile('python', ['-B','-X','utf8',script,businessRoot,mode,project,value,offset],
+            {windowsHide:true, timeout:20000, maxBuffer:16 * 1024 * 1024});
+          return JSON.parse(stdout);
+        } catch {
+          throw new WebError(503, '暂时无法读取资料索引。');
+        }
+      };
+      const data = mode === 'overview' ? await readSnapshot(indexOverviewCache, read, 2000) : await read();
+      if (data === null) throw new WebError(404, '找不到这个索引条目。');
+      respond(response, 200, data);
     } else if (url.pathname === '/api/business/session-browsers' && ['GET','POST'].includes(method)) {
       const ids = readSessionIds(overviewDatabase);
       const stateDirectory = path.join(businessRoot, 'state');

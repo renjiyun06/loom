@@ -919,6 +919,16 @@ function businessFixture(pathname, params) {
           .map(id => ({id, name:id, phase:'ready'})),
       ], schedules: []}};
   }
+  if (pathname === '/api/business/material-index') {
+    if (params.get('view') === 'search') {
+      return {hits:params.get('q') === '圆幂' && params.get('project') === 'chord' ?
+        [{kind:'source', entry:'page15', project:'chord', title:'练习样稿.pdf', pdfPage:15, snippet:'圆幂定理'}] : [], more:false};
+    }
+    if (params.get('view') === 'entry') return {title:'练习样稿.pdf', pdfPage:15, text:'圆幂的原文', sources:[]};
+    return {documents:[{id:'doc', project:'chord', material:'mat1', name:'练习样稿.pdf', units:2, pages:[[15,16]], sessions:['cedar']}],
+      notes:[], jobs:[{project:'chord', name:'长文档.pdf', session:'main', first_page:1, last_page:100, indexed:25,
+        state:'running', detail:'正在解析'}]};
+  }
   if (pathname === '/api/business/project-snapshot') {
     return {snapshot: params.get('project') === 'chord' ? {generatedAt: createdAt, firstSequence: 1,
       lastSequence: 3, turnCount: 3, text: '# 教学目标\n\n准备**平面几何**讲义。\n\n' + '备课记录。\n\n'.repeat(55)} : null};
@@ -2324,6 +2334,22 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click('#businessFit');
   const jokeCard = '#businessCanvas [data-node-id="program:joke"]';
   const registryCard = '#businessCanvas [data-node-id="program:session-browser"]';
+  const indexCard = '#businessCanvas [data-node-id="program:material-index"]';
+  const indexPanel = indexCard + ' .bc-material-index';
+  await page.click(indexCard + ' .bc-reader-toggle');
+  await page.waitForFunction(sel => document.querySelector(sel)?.innerText.includes('25/100 页'), {}, indexPanel);
+  await page.click(indexPanel + ' nav button:nth-child(2)');
+  assert.match(await page.$eval(indexPanel, el => el.innerText), /原 PDF 第 15–16 页[\s\S]+收录会话 · cedar/);
+  await page.click(indexPanel + ' nav button:nth-child(3)');
+  await page.select(indexPanel + ' select', 'chord');
+  await page.type(indexPanel + ' input', '圆幂');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(indexPanel + ' article button', {visible:true});
+  await page.click(indexPanel + ' .mi-scroll:not([hidden]) article button');
+  await page.waitForFunction(sel => document.querySelector(sel).innerText.includes('圆幂的原文'), {}, indexPanel);
+  await page.click(indexPanel + ' .mi-entry > button');
+  await page.click(indexCard + ' .bc-reader-toggle');
+  await page.click('#businessFit');
   const catalog = '#businessCanvas [data-node-id="programs"]';
   const catalogPanel = catalog + ' .bc-program-catalog';
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="program:"]', rows =>
@@ -2622,7 +2648,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.querySelectorAll(
         '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project', 'programs', 'program:session-browser']});
+    assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project', 'programs', 'program:session-browser', 'program:material-index']});
     await assertCanvasGeometry(page, selector);
     const catalogToggle = selector + ' [data-node-id="programs"] .bc-reader-toggle';
     const panel = selector + ' .bc-program-catalog';
@@ -2646,6 +2672,12 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.waitForSelector(panel + '[data-swiped="yes"]', {timeout:5000});
     await page.tap(catalogToggle);
     await page.waitForSelector(panel, {hidden:true, timeout:3000});
+    const indexToggle = selector + ' [data-node-id="program:material-index"] .bc-reader-toggle';
+    await page.tap(indexToggle);
+    await page.waitForFunction(sel => document.querySelector(sel).innerText.includes('1 运行中'), {}, selector + ' .bc-material-index');
+    await page.tap(selector + ' .bc-material-index nav button:nth-child(3)');
+    assert.ok(await page.$eval(selector + ' .bc-material-index form', el => el.checkVisibility() && el.scrollWidth <= el.clientWidth + 1));
+    await page.tap(indexToggle);
     const registryToggle = selector + ' [data-node-id="program:session-browser"] .bc-reader-toggle';
     await page.tap(registryToggle);
     await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' .bc-session-browsers')].some(
@@ -2791,6 +2823,7 @@ async function run() {
     ['/zhihu-reader.js', ['zhihu-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
+    ['/material-index-card.js', ['material-index-card.js', 'application/javascript']],
     ['/browser-card.js', ['browser-card.js', 'application/javascript']],
     ['/browser-peer.js', ['browser-peer.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],

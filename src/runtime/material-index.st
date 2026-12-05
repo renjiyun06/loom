@@ -7,6 +7,9 @@ index class compile: 'perform: spec forProject: projectId
  project := LoomProjects projectAt: projectId.
  project ifNil: [ self error: ''找不到已登记的项目'' ].
  request := spec copy at: ''project'' put: project id; yourself.
+ request removeKey: ''session'' ifAbsent: [].
+ LMBusinessProcess value ifNotNil: [ :run |
+   request at: ''session'' put: (LoomNativeCodexHost registry sessionIdFor: run client) ].
  (request at: ''operation'') = ''ingest'' ifTrue: [
    material := project materials detect: [ :item | item id = (request at: ''material'') ]
      ifNone: [ self error: ''找不到本项目的资料 ID'' ].

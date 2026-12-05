@@ -90,7 +90,7 @@ def download(url, file):
         tmp.unlink(missing_ok=True)
 
 
-def package_for(base, pdf, first, last, folder, deadline):
+def package_for(base, pdf, first, last, folder, deadline, *, report=None):
     import fitz
 
     folder.mkdir(parents=True, exist_ok=True)
@@ -125,6 +125,8 @@ def package_for(base, pdf, first, last, folder, deadline):
         state = {"id": data["batch_id"], "upload": data["file_urls"][0]}
         write_state(job, state)
     if "upload" in state:
+        if report:
+            report("正在上传")
         url = state["upload"]
         if urlsplit(url).scheme != "https":
             raise ValueError("无效的 MinerU 上传地址")
@@ -151,6 +153,12 @@ def package_for(base, pdf, first, last, folder, deadline):
             job.unlink(missing_ok=True)
             raise
         row = info[0] if info else {}
+        if report:
+            progress = row.get("extract_progress") or {}
+            done, total = progress.get("extracted_pages"), progress.get("total_pages")
+            phase = {"running":"正在解析", "pending":"等待解析", "converting":"正在转换",
+                     "done":"正在下载结果"}.get(row.get("state"), "等待解析服务")
+            report(f"{phase} {done}/{total} 页" if type(done) is int and type(total) is int else phase)
         if row.get("state") == "done":
             download(row["full_zip_url"], package)
             upload.unlink(missing_ok=True)

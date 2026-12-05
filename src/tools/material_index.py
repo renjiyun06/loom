@@ -63,7 +63,18 @@ def connect(folder):
 
 
 def initialize_index(db):
-    db.execute("PRAGMA journal_mode=WAL")
+    # On a fresh store, SQLite can reject simultaneous journal-mode upgrades
+    # immediately even with a busy timeout. Once WAL is set, opening is read-only here.
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                db.execute("PRAGMA journal_mode=WAL").fetchone()
+            break
+        except sqlite3.OperationalError as error:
+            if (error.sqlite_errorcode & 255) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) or time.monotonic() >= deadline:
+                raise
+            time.sleep(.05)
     db.executescript("""
         CREATE TABLE IF NOT EXISTS documents(
             id TEXT PRIMARY KEY, project TEXT NOT NULL, material TEXT NOT NULL,
@@ -76,6 +87,12 @@ def initialize_index(db):
             UNIQUE(document,unit));
         CREATE INDEX IF NOT EXISTS entry_project ON entries(project);
         CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title,body,tokenize='unicode61');
+        CREATE TABLE IF NOT EXISTS index_origins(
+            item TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY(item,session));
+        CREATE TABLE IF NOT EXISTS index_jobs(
+            id TEXT PRIMARY KEY, project TEXT NOT NULL, material TEXT NOT NULL, name TEXT NOT NULL,
+            session TEXT, state TEXT NOT NULL, detail TEXT NOT NULL, first_page INTEGER,
+            last_page INTEGER, indexed INTEGER NOT NULL DEFAULT 0, updated REAL NOT NULL);
     """)
     if db.execute("PRAGMA user_version").fetchone()[0] < WORD_INDEX_VERSION:
         with db:
@@ -174,6 +191,11 @@ def remember_document(db, project, material, doc, digest, file, copy):
     )
 
 
+def record_origin(db, item, session):
+    if session:
+        db.execute("INSERT OR IGNORE INTO index_origins VALUES(?,?)", (item, session))
+
+
 def text_units(file):
     data = file.read_bytes()
     charset = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
@@ -208,97 +230,145 @@ def ingest(db, base, folder, req):
     if not pdf and ("first" in req or "last" in req):
         raise ValueError("页段仅适用于 PDF")
     local = folder / "materials" / identifier(project, material)
-    with material_lock(local):
-        digest, copy = snapshot(file, local)
-        doc = identifier(project, material, digest)
+    job = identifier(project, material, req.get("first"), req.get("last"))
+    # Acquire the material first: a duplicate caller waiting on it does no work.
+    with material_lock(local), material_lock(folder / "jobs" / job):
+        with db:
+            db.execute("""INSERT OR REPLACE INTO index_jobs
+                (id,project,material,name,session,state,detail,first_page,last_page,updated)
+                VALUES(?,?,?,?,?,'running','正在保存资料快照',?,?,?)""",
+                (job, project, material, file.name, req.get("session"), req.get("first"), req.get("last"), time.time()))
+        def progress(detail, state="running"):
+            with db:
+                db.execute("UPDATE index_jobs SET state=?,detail=?,updated=? WHERE id=? AND (state<>? OR detail<>?)",
+                           (state, detail, time.time(), job, state, detail))
+        try:
+            result = ingest_locked(db, base, local, req, job, progress)
+        except mineru_parser.Pending:
+            # Preserve the last parser report while no local worker is polling the batch.
+            with db:
+                db.execute("UPDATE index_jobs SET state='pending',updated=? WHERE id=?", (time.time(), job))
+            raise
+        except Exception as error:
+            progress(str(error)[:250], "failed")
+            raise
+        progress("收录完成", "done")
+        return result
 
-        def activate():
-            remember_document(db, project, material, doc, digest, file, copy)
 
-        existing = {r[0] for r in db.execute("SELECT unit FROM entries WHERE document=?", (doc,))}
-        if not pdf:
-            if not existing:
+def ingest_locked(db, base, local, req, job, progress):
+    project, material = req["project"], req["material"]
+    file = Path(req["file"])
+    pdf = file.suffix.lower() == ".pdf"
+    digest, copy = snapshot(file, local)
+    doc = identifier(project, material, digest)
+
+    def activate():
+        remember_document(db, project, material, doc, digest, file, copy)
+
+    existing = {r[0] for r in db.execute("SELECT unit FROM entries WHERE document=?", (doc,))}
+    if not pdf:
+        if not existing:
+            progress("正在收录文本段落")
+            with db:
+                activate()
+                record_origin(db, doc, req.get("session"))
+                for n, (start, end, text) in enumerate(text_units(copy), 1):
+                    store_entry(
+                        db,
+                        project,
+                        identifier(doc, n),
+                        file.name,
+                        text,
+                        document=doc,
+                        unit=n,
+                        locator={"startLine": start, "endLine": end},
+                        blocks=[{"type": "text", "block": 1, "text": text}],
+                    )
+        else:
+            with db:
+                activate()
+    else:
+        import fitz
+
+        with fitz.open(copy) as source:
+            first, last = req.get("first", 1), req.get("last", len(source))
+            if not all(type(v) is int for v in (first, last)) or not 1 <= first <= last <= len(source):
+                raise ValueError(f"页段应在原 PDF 的 1 到 {len(source)} 页以内")
+            with db:
+                db.execute("UPDATE index_jobs SET first_page=?,last_page=?,indexed=? WHERE id=?",
+                           (first, last, sum(first <= p <= last for p in existing), job))
+            ranges = list(missing_ranges(first, last, existing))
+            deadline = time.monotonic() + 60
+            def package(left, right):
+                part = copy.parent / "mineru-vlm" / f"{left}-{right}"
+                def report(message):
+                    progress(f"第 {left}–{right} 页 · {message}")
+                report("准备解析")
+                try:
+                    return mineru_parser.package_for(base, source, left, right, part, deadline, report=report)
+                except mineru_parser.Pending:
+                    with db:
+                        record_origin(db, doc, req.get("session"))
+                    raise
+
+            while ranges:
+                begin, end = ranges.pop(0)
+                # Give a boundary paragraph its neighbours without uploading outside the
+                # requested range or replacing blocks already cited by another session.
+                left, right = max(first, begin - 1), min(last, end + 1)
+                if right - left + 1 > 200:
+                    cut = left + 198
+                    ranges[:0] = [(begin, cut), (cut + 1, end)]
+                    continue
+                try:
+                    archive = package(left, right)
+                except mineru_parser.SplitRequired:
+                    if begin < end:
+                        mid = (begin + end) // 2
+                        ranges[:0] = [(begin, mid), (mid + 1, end)]
+                        continue
+                    left = right = begin
+                    archive = package(left, right)
+                progress(f"第 {begin}–{end} 页 · 正在写入索引")
+                pages = mineru_parser.page_blocks(archive, right - left + 1)
                 with db:
                     activate()
-                    for n, (start, end, text) in enumerate(text_units(copy), 1):
+                    record_origin(db, doc, req.get("session"))
+                    for page in range(begin, end + 1):
+                        blocks = pages[page - left]
+                        body = "\n".join(filter(None, (block_text(b) for b in blocks)))
+                        locator = {"pdfPage": page, "archive": str(archive)}
+                        printed = next(
+                            (b.get("text") for b in blocks if b["type"] == "page_number"), None
+                        )
+                        if printed:
+                            locator["printedPage"] = printed
                         store_entry(
                             db,
                             project,
-                            identifier(doc, n),
+                            identifier(doc, page),
                             file.name,
-                            text,
+                            body,
                             document=doc,
-                            unit=n,
-                            locator={"startLine": start, "endLine": end},
-                            blocks=[{"type": "text", "block": 1, "text": text}],
+                            unit=page,
+                            locator=locator,
+                            blocks=blocks,
                         )
-            else:
-                with db:
-                    activate()
-        else:
-            import fitz
-
-            with fitz.open(copy) as source:
-                first, last = req.get("first", 1), req.get("last", len(source))
-                if not all(type(v) is int for v in (first, last)) or not 1 <= first <= last <= len(source):
-                    raise ValueError(f"页段应在原 PDF 的 1 到 {len(source)} 页以内")
-                ranges = list(missing_ranges(first, last, existing))
-                deadline = time.monotonic() + 60
-                while ranges:
-                    begin, end = ranges.pop(0)
-                    # Give a boundary paragraph its neighbours without uploading outside the
-                    # requested range or replacing blocks already cited by another session.
-                    left, right = max(first, begin - 1), min(last, end + 1)
-                    if right - left + 1 > 200:
-                        cut = left + 198
-                        ranges[:0] = [(begin, cut), (cut + 1, end)]
-                        continue
-                    part = copy.parent / "mineru-vlm" / f"{left}-{right}"
-                    try:
-                        archive = mineru_parser.package_for(base, source, left, right, part, deadline)
-                    except mineru_parser.SplitRequired:
-                        if begin < end:
-                            mid = (begin + end) // 2
-                            ranges[:0] = [(begin, mid), (mid + 1, end)]
-                            continue
-                        left = right = begin
-                        part = copy.parent / "mineru-vlm" / f"{left}-{right}"
-                        archive = mineru_parser.package_for(base, source, left, right, part, deadline)
-                    pages = mineru_parser.page_blocks(archive, right - left + 1)
-                    with db:
-                        activate()
-                        for page in range(begin, end + 1):
-                            blocks = pages[page - left]
-                            body = "\n".join(filter(None, (block_text(b) for b in blocks)))
-                            locator = {"pdfPage": page, "archive": str(archive)}
-                            printed = next(
-                                (b.get("text") for b in blocks if b["type"] == "page_number"), None
-                            )
-                            if printed:
-                                locator["printedPage"] = printed
-                            store_entry(
-                                db,
-                                project,
-                                identifier(doc, page),
-                                file.name,
-                                body,
-                                document=doc,
-                                unit=page,
-                                locator=locator,
-                                blocks=blocks,
-                            )
-                    if ranges and time.monotonic() >= deadline:
-                        raise mineru_parser.Pending("已保存完成的页段")
-                with db:
-                    activate()
-        count = db.execute("SELECT count(*) FROM entries WHERE document=?", (doc,)).fetchone()[0]
-        return {
-            "status": "ready",
-            "document": doc,
-            "material": material,
-            "indexedUnits": count,
-            "added": count - len(existing),
-        }
+                    db.execute("UPDATE index_jobs SET indexed=indexed+?,updated=? WHERE id=?",
+                               (end - begin + 1, time.time(), job))
+                if ranges and time.monotonic() >= deadline:
+                    raise mineru_parser.Pending("已保存完成的页段")
+            with db:
+                activate()
+    count = db.execute("SELECT count(*) FROM entries WHERE document=?", (doc,)).fetchone()[0]
+    return {
+        "status": "ready",
+        "document": doc,
+        "material": material,
+        "indexedUnits": count,
+        "added": count - len(existing),
+    }
 
 
 def source_entry(db, project, ref):
@@ -344,6 +414,7 @@ def save_note(db, req):
         passages = [block_text(b) for source in sources for b in source["blocks"]]
         body = "\n".join(filter(None, [note, *passages]))
         store_entry(db, project, entry, title, body, locator={"note": note}, refs=refs)
+        record_origin(db, entry, req.get("session"))
     return {"entry": entry, "title": title, "sources": len(refs)}
 
 
@@ -361,7 +432,7 @@ def read(db, project, entry):
     }
 
 
-def search(db, req):
+def search(db, req, *, all_projects=False, offset=0):
     terms = []
     literals = []
     for word in words(req["query"]):
@@ -374,11 +445,12 @@ def search(db, req):
         return []
     expr = " AND ".join(literals)
     rows = db.execute(
-        """SELECT e.id,e.document,e.title,e.body,e.locator,e.refs FROM search
+        """SELECT e.id,e.project,e.document,e.title,e.body,e.locator,e.refs FROM search
         JOIN entries e ON e.rowid=search.rowid LEFT JOIN heads h ON h.document=e.document
-        WHERE search MATCH ? AND e.project=? AND (e.document IS NULL OR h.document IS NOT NULL)
-        ORDER BY bm25(search,3,1), e.id LIMIT ?""",
-        (expr, req["project"], max(1, min(100, int(req.get("limit", 20))))),
+        WHERE search MATCH ? AND (? IS NULL OR e.project=?) AND (e.document IS NULL OR h.document IS NOT NULL)
+        ORDER BY bm25(search,3,1), e.id LIMIT ? OFFSET ?""",
+        (expr, None if all_projects else req["project"], None if all_projects else req["project"],
+         max(1, min(100, int(req.get("limit", 20)))), offset),
     )
     hits = []
     for row in rows:
@@ -388,6 +460,7 @@ def search(db, req):
         locator = json.loads(row["locator"]) if row["document"] else {}
         hit = {
             "entry": row["id"],
+            "project": row["project"],
             "title": row["title"],
             "kind": "source" if row["document"] else "note",
             "snippet": body[start : start + 220],
@@ -398,7 +471,7 @@ def search(db, req):
             for ref in json.loads(row["refs"]):
                 source = db.execute(
                     "SELECT title,locator FROM entries WHERE project=? AND id=?",
-                    (req["project"], ref["entry"]),
+                    (row["project"], ref["entry"]),
                 ).fetchone()
                 position = json.loads(source["locator"])
                 hit["sources"].append(

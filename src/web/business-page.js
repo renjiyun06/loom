@@ -2,6 +2,7 @@ import {businessComponents, stateNames} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 import {createBrowserCard} from "./browser-card.js";
+import {createMaterialIndexCard} from "./material-index-card.js";
 
 function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500, failureMessage}) {
   let running = false, pending, timer;
@@ -299,7 +300,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
 
 function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {
   const activities = new Map();
-  const sessionBrowserViews = new Set();
+  const sharedFeedViews = new Set();
   let phoneCanvasVisible = false;
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueKey, queueNotice = "正在读取队列…";
@@ -800,9 +801,9 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       }
     });
     const view = {toggle, body, syncFeed, dispose() {
-      request?.controller.abort(); feed.stop(); sessionBrowserViews.delete(view);
+      request?.controller.abort(); feed.stop(); sharedFeedViews.delete(view);
     }};
-    sessionBrowserViews.add(view);
+    sharedFeedViews.add(view);
     return view;
   }
 
@@ -985,6 +986,8 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
 
   function get(kind, node, actions) {
+    if (kind === "materialIndex") return createMaterialIndexCard(node, actions, {api, element, readerToggle,
+      watchFeed, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});
     if (kind === "programCatalog") return createProgramCatalog(node, actions);
     if (kind === "sessionBrowsers") return createSessionBrowsers(node, actions);
     if (kind === "browser") {
@@ -1024,7 +1027,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   function show(phone) {
     visible = !phone;
     phoneCanvasVisible = phone;
-    for (const view of sessionBrowserViews) view.syncFeed();
+    for (const view of sharedFeedViews) view.syncFeed();
     browserView?.setVisible(visible);
     syncReader();
     jokeView?.syncFeed();
@@ -1034,7 +1037,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   function hide() {
     visible = false;
     phoneCanvasVisible = false;
-    for (const view of sessionBrowserViews) view.syncFeed();
+    for (const view of sharedFeedViews) view.syncFeed();
     browserView?.setVisible(false);
     syncReader();
     jokeView?.syncFeed();

@@ -236,6 +236,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       const n = node("program:" + p.id, "component", p.name, p.status, instancesX + 315, 18 + i*104, 228, 76, p.description);
       if (p.id === "joke" && p.action === "joke") n.jokeReady = p.phase === "ready";
       if (p.id === "session-browser") n.sessionBrowserRegistry = true;
+      if (p.id === "material-index") n.materialProjects = (projects ?? []).map(project => [project.id, project.name]);
       connectItem("program-item:" + p.id, catalog, n, "");
     });
     (tasks || []).forEach((task, i) => {

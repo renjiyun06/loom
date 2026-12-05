@@ -429,6 +429,7 @@ function renderNode(group, node, voiceControl, detail) {
 
 function sharedDetailKind(node) {
   if (node?.id === "programs") return "programCatalog";
+  if (node?.materialProjects) return "materialIndex";
   if (node?.sessionBrowserRegistry) return "sessionBrowsers";
   if (node?.project) return "project";
 }
@@ -484,7 +485,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
 
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    const preferred = slot.kind === "browser" ? Math.min(1024, width * .84) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
+    const preferred = slot.kind === "browser" ? Math.min(1024, width * .84) : slot.kind === "materialIndex" ? Math.min(600, width * .92) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
       slot.headerToggle ? Math.min(380, width * .425) : 356;
     return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
@@ -585,6 +586,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
       const panelHeight = slot.kind === "browser" ? Math.min(height * .65, ((w - 16) / unit - 44) * 9 / 16 + 44) :
+        slot.kind === "materialIndex" ? Math.min(440, Math.max(150, height * .62)) :
         slot.kind === "zhihu" ? Math.min(430, Math.max(140, height * .54)) :
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));

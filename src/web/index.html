@@ -377,17 +377,17 @@ SOFTWARE.</metadata>
           <p class="business-notice" id="businessNotice" role="status" hidden></p>
           <div class="business-drawing"><svg class="business-canvas" id="businessCanvas" role="group" tabindex="0" aria-label="业务组件关系画布"></svg></div>
           <div id="businessOrbit" tabindex="0" role="group" aria-label="多层视图，上方是业务层，下方是示例层。方向键旋转，按住 Shift 平移，加减键缩放，Esc 返回平面" hidden></div>
-          <section id="businessMainChat" class="bc-standing-chat" aria-labelledby="businessMainChatTitle" hidden>
+          <section id="businessSessionChat" class="bc-standing-chat" aria-labelledby="businessSessionChatTitle" hidden>
             <header>
-              <h2 id="businessMainChatTitle">主会话</h2>
-              <button class="quiet" type="button" aria-label="收起主会话"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
+              <h2 id="businessSessionChatTitle"></h2>
+              <button class="quiet" type="button" aria-label="收起对话"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
             </header>
             <div class="bc-conversation-body"></div>
-            <form class="composer" aria-label="向主会话发送消息">
-              <textarea rows="2" aria-label="输入主会话消息" placeholder="输入消息"></textarea>
+            <form class="composer" aria-label="撰写消息">
+              <textarea rows="2" aria-label="输入消息" placeholder="输入消息"></textarea>
               <div class="composer-actions">
                 <p class="error" role="alert" hidden></p>
-                <button class="quiet send" type="submit" aria-label="发送到主会话" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg></button>
+                <button class="quiet send" type="submit" aria-label="发送消息" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg></button>
               </div>
             </form>
           </section>

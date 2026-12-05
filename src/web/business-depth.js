@@ -2,7 +2,7 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const angle = n => ((n+180)%360+360)%360-180;
 const mix = (a,b,t) => a + (b-a)*t;
 
-export function createDepthView(svg, world, scene, onMode, mainChat) {
+export function createDepthView(svg, world, scene, onMode, sessionChat) {
   const stage = svg.closest(".desktop-business-stage"), find = s => stage?.querySelector(s);
   const toggle = find("#businessDepth"), input = find("#businessOrbit");
   if (!toggle || !input) return null;
@@ -13,15 +13,15 @@ export function createDepthView(svg, world, scene, onMode, mainChat) {
     el.addEventListener(name, fn, {signal:listeners.signal, ...extra});
   const initial = () => ({roll:0, tilt:48, zoom:1, panX:0, panY:0});
   let camera=initial(), active=false, progress=0, frame=0, drag;
-  let space, loading, disposed=false, chatOpen=false, chatTrigger, savedCamera;
+  let space, loading, disposed=false, chatNodeId, chatTrigger, savedCamera;
 
   function render() {
     const state=scene();
     toggle.disabled=(!state.bounds && !active) || !!loading;
     if (!progress) { space?.flat(); return; }
-    const node = chatOpen && state.nodes.get("session:main");
-    if (chatOpen && !node) { setMode(false, true); return; }
-    const panel = mainChat?.element;
+    const node = chatNodeId && state.nodes.get(chatNodeId);
+    if (chatNodeId && !node?.keyboard) { setMode(false, true); return; }
+    const panel = sessionChat?.element;
     const anchor = space?.draw(state,camera,Number(gap.value)/100,progress,
       node ? {node, height:panel.offsetHeight} : null);
     if (anchor) {
@@ -31,23 +31,24 @@ export function createDepthView(svg, world, scene, onMode, mainChat) {
       panel.style.visibility = "";
     }
   }
-  function enter(withChat) {
-    if (withChat) {
-      if (!scene().nodes.has("session:main")) return;
-      chatOpen = true;
-      chatTrigger = find("#businessKeyboardButton");
-      chatTrigger?.setAttribute("aria-expanded","true");
+  function enter(nodeId) {
+    if (nodeId) {
+      const node = scene().nodes.get(nodeId);
+      if (!node?.keyboard) return;
+      chatNodeId = nodeId;
+      chatTrigger = node.keyboard.firstElementChild;
+      chatTrigger.setAttribute("aria-expanded","true");
       savedCamera = camera;
       camera = initial();
-      mainChat.element.style.visibility = "hidden";
-      mainChat.element.hidden = false;
-      mainChat.element.inert = false;
-      mainChat.show();
+      sessionChat.element.style.visibility = "hidden";
+      sessionChat.element.hidden = false;
+      sessionChat.element.inert = false;
+      sessionChat.show(node);
     }
     setMode(true);
   }
-  async function open(withChat=false) {
-    if (space) { enter(withChat); return; }
+  async function open(nodeId) {
+    if (space) { enter(nodeId); return; }
     if (loading) return;
     const pending=import("./business-scene.js");
     loading=pending; render();
@@ -55,7 +56,7 @@ export function createDepthView(svg, world, scene, onMode, mainChat) {
       const {createBusinessScene}=await pending;
       if (disposed || loading!==pending || !scene().bounds) return;
       space=createBusinessScene(svg,world);
-      enter(withChat);
+      enter(nodeId);
     } catch (error) {
       if (disposed || loading!==pending) return;
       console.error("Business scene failed to open",error);
@@ -68,10 +69,10 @@ export function createDepthView(svg, world, scene, onMode, mainChat) {
   }
   let resetAfterDock=false;
   function cleanup() {
-    if (chatOpen) {
-      mainChat.element.hidden = true;
-      mainChat.hide();
-      chatOpen = false;
+    if (chatNodeId) {
+      sessionChat.element.hidden = true;
+      sessionChat.hide();
+      chatNodeId = undefined;
       chatTrigger?.setAttribute("aria-expanded","false");
       camera = savedCamera;
     }
@@ -92,8 +93,8 @@ export function createDepthView(svg, world, scene, onMode, mainChat) {
     toggle.title=next?"返回平面":"多层视图";
     options.hidden=hint.hidden=!next;
     if (next) { stage.dataset.depth="true"; drawing.inert=true; input.hidden=false; input.focus({preventScroll:true}); onMode(); }
-    if (chatOpen) mainChat.element.inert = !next;
-    const duration=instant||reduced.matches?0:(chatOpen?460:340)*Math.abs(target-start);
+    if (chatNodeId) sessionChat.element.inert = !next;
+    const duration=instant||reduced.matches?0:(chatNodeId?460:340)*Math.abs(target-start);
     function step(now) {
       const t=duration?clamp((now-begin)/duration,0,1):1;
       progress=mix(start,target,t*t*(3-2*t)); render();
@@ -102,23 +103,23 @@ export function createDepthView(svg, world, scene, onMode, mainChat) {
       else {
         frame=0;
         if (!active) {
-          const restore = !instant && chatOpen && (document.activeElement === input || document.activeElement === document.body);
+          const restore = !instant && chatNodeId && (document.activeElement === input || document.activeElement === document.body);
           cleanup();
           if (restore) chatTrigger?.focus({preventScroll:true});
-        } else if (chatOpen && document.activeElement === input) mainChat.input.focus({preventScroll:true});
+        } else if (chatNodeId && document.activeElement === input) sessionChat.input.focus({preventScroll:true});
       }
     }
     step(begin);
   }
   function back() {
-    const fromChat = chatOpen;
+    const fromChat = !!chatNodeId;
     const faceOn=camera.tilt<=3;
-    resetAfterDock=!chatOpen && faceOn;
-    if (chatOpen) input.focus({preventScroll:true});
+    resetAfterDock=!fromChat && faceOn;
+    if (fromChat) input.focus({preventScroll:true});
     setMode(false);
     if (!fromChat) toggle.focus({preventScroll:true});
   }
-  if (mainChat) listen(mainChat.close,"click",back);
+  if (sessionChat) listen(sessionChat.close,"click",back);
   listen(toggle,"click",()=>active?back():open());
   listen(home,"click",()=>{camera=initial(); gap.value="100"; render();});
   listen(gap,"input",render);
@@ -163,7 +164,7 @@ export function createDepthView(svg, world, scene, onMode, mainChat) {
     else return;
     e.preventDefault();
   });
-  return {get active(){return active;}, render, openChat:()=>open(true),
+  return {get active(){return active;}, render, openChat:id=>open("session:" + id),
     leave(){loading=null; if(active||frame)setMode(false,true); else render();},
     destroy(){disposed=true; loading=null; cancelAnimationFrame(frame); listeners.abort(); finishDrag();
       space?.destroy(); cleanup();}};

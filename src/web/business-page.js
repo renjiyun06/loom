@@ -77,7 +77,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     svg: byId("businessCanvas"),
     minimap: byId("businessMinimap"),
     details,
-    mainChat: details.mainChat,
+    sessionChat: details.sessionChat,
     mountArtifact,
     onVoiceInput: voicePanel && onVoiceInput,
     isInteractiveChat,
@@ -508,6 +508,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       for (const audio of body.querySelectorAll("audio")) audio.pause();
     }
     return {
+      sendText: messages.sendText,
       refresh() { bottom(); feed.refresh(); },
       show(registered) {
         if (registered) {
@@ -529,52 +530,73 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     };
   }
 
-  const panel = document.getElementById("businessMainChat");
+  const panel = document.getElementById("businessSessionChat");
+  const transcript = panel.querySelector(".bc-conversation-body");
   const form = panel.querySelector("form"), input = form.querySelector("textarea");
   const send = form.querySelector("button"), error = form.querySelector('[role="alert"]');
-  let mainReader, submission;
-  function syncSend() {
-    send.disabled = !!submission || !input.value.trim();
-    input.readOnly = !!submission;
+  const editors = new Map();
+  let editor, reader;
+  function syncEditor() {
+    input.value = editor?.draft ?? "";
+    send.disabled = !!editor?.pending || !input.value.trim();
+    input.readOnly = !!editor?.pending;
+    error.textContent = editor?.error ?? "";
+    error.hidden = !error.textContent;
   }
-  input.addEventListener("input", syncSend);
+  input.addEventListener("input", () => {
+    if (!editor) return;
+    editor.draft = input.value;
+    send.disabled = !!editor.pending || !input.value.trim();
+  });
   input.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 ||
         event.shiftKey || event.altKey || event.metaKey) return;
     event.preventDefault();
     if (event.ctrlKey) {
-      if (!input.readOnly) input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
+      if (!input.readOnly) {
+        input.setRangeText("\n", input.selectionStart, input.selectionEnd, "end");
+        input.dispatchEvent(new Event("input", {bubbles:true}));
+      }
     } else if (!send.disabled) form.requestSubmit(send);
   });
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const text = input.value.trim();
-    if (!text || submission) return;
-    const request = submission = new AbortController();
-    syncSend();
-    error.hidden = true;
-    const body = new FormData();
-    body.set("text", text);
+    const owner = editor;
+    if (!text || !owner || owner.pending || !isInteractiveChat(owner.id)) return;
+    const request = owner.pending = new AbortController();
+    owner.error = "";
+    syncEditor();
     try {
-      await api("messages", {method:"POST", body, signal:request.signal, failure:"消息发送失败，请重试。"});
-      if (request !== submission) return;
-      input.value = "";
-      mainReader?.refresh();
+      await reader.sendText(text, request.signal);
+      if (request.signal.aborted) return;
+      owner.draft = "";
+      if (editor === owner) reader.refresh();
     } catch (failure) {
-      if (request !== submission) return;
+      if (request.signal.aborted) return;
       if (failure.status === 401) onUnauthorized();
-      else { error.textContent = failure.message; error.hidden = false; }
+      else owner.error = failure.message;
     } finally {
-      if (request === submission) { submission = null; syncSend(); }
+      owner.pending = null;
+      if (editor === owner) syncEditor();
     }
   });
-  const mainChat = {
+  const sessionChat = {
     element: panel, input, close: panel.querySelector("header button"),
-    show() {
-      mainReader ??= createConversation("main", panel.querySelector(".bc-conversation-body"));
-      mainReader.show(true);
+    show({sessionId, title}) {
+      if (editor?.id !== sessionId) {
+        reader?.dispose();
+        transcript.replaceChildren();
+        if (!editors.has(sessionId)) editors.set(sessionId, {id:sessionId, draft:""});
+        editor = editors.get(sessionId);
+        reader = createConversation(sessionId, transcript);
+      }
+      panel.querySelector("h2").textContent = title;
+      form.setAttribute("aria-label", "向" + title + "发送消息");
+      syncEditor();
+      reader.show(true);
     },
-    hide() { mainReader?.hide(); }
+    hide() { reader?.hide(); }
   };
 
   function createActivity(id) {
@@ -969,14 +991,13 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
   function reset() {
     hide();
-    submission?.abort();
-    submission = null;
-    input.value = "";
-    error.hidden = true;
-    syncSend();
-    mainReader?.dispose();
-    mainReader = undefined;
-    panel.querySelector(".bc-conversation-body").replaceChildren();
+    for (const owner of editors.values()) owner.pending?.abort();
+    editors.clear();
+    editor = undefined;
+    syncEditor();
+    reader?.dispose();
+    reader = undefined;
+    transcript.replaceChildren();
     browserView?.dispose();
     browserView = undefined;
     queueView = undefined;
@@ -985,6 +1006,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, mainChat, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader,
+  return {get, sessionChat, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader,
     releaseBrowserMedia() { browserView?.releaseMedia(); }};
 }

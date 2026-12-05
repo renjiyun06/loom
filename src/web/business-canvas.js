@@ -251,7 +251,7 @@ function createSessionControl(node, keyboard, activate) {
   button.dataset.session = node.sessionId;
   button.className = keyboard ? "bc-keyboard-button" : "bc-voice-button";
   button.setAttribute("aria-label", node.title + (keyboard ? "键盘输入" : "语音输入"));
-  button.setAttribute("aria-controls", keyboard ? "businessMainChat" : "businessVoicePanel");
+  button.setAttribute("aria-controls", keyboard ? "businessSessionChat" : "businessVoicePanel");
   button.setAttribute("aria-expanded", "false");
   button.append(LoomIcons.create(keyboard ? "keyboard" : "mic"));
   button.addEventListener("click", () => activate(button.dataset.session));
@@ -365,7 +365,7 @@ function renderNode(group, node, voiceControl, detail) {
   centerVertically(content, middle);
 }
 
-export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, mainChat, details, projectDetails = details?.get, readOnly = false, onBrowser, mountArtifact }) {
+export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, sessionChat, details, projectDetails = details?.get, readOnly = false, onBrowser, mountArtifact }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -397,7 +397,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   let previousSignature = "", previousGeometry = "", routeFrame = 0;
   let flight = null;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  const depth = minimap && createDepthView(svg, world, () => ({nodes, exampleLayer, bounds: graphBounds, view, width, height}), positionRecorder, mainChat);
+  const depth = minimap && createDepthView(svg, world, () => ({nodes, exampleLayer, bounds: graphBounds, view, width, height}), positionRecorder, sessionChat);
   const viewport = depth ? svg.parentElement : svg;
 
   // Extend the actual speech bubble so that the canvas routes links to its new perimeter.
@@ -1014,8 +1014,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       if (onVoiceInput && n.sessionId && isInteractiveChat(n.sessionId)) {
         n.voice = previous?.voice ?? createSessionControl(n, false, onVoiceInput);
       } else previous?.voice?.remove();
-      if (depth && mainChat && n.sessionId === "main" && isInteractiveChat("main")) {
-        n.keyboard = previous?.keyboard ?? createSessionControl(n, true, () => depth.openChat());
+      if (depth && sessionChat && n.sessionId && isInteractiveChat(n.sessionId)) {
+        n.keyboard = previous?.keyboard ?? createSessionControl(n, true, depth.openChat);
       } else previous?.keyboard?.remove();
       if (previous && previous.data.width === data.width && previous.data.height === data.height) {
         n.width = previous.width;
@@ -1112,6 +1112,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     resize();
     positionVoicePanel();
+    if (depth?.active) depth.render();
   }
 
   function localPoint(event) {

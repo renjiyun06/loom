@@ -1864,6 +1864,11 @@ function createCardMessages(id, list) {
   let refreshBefore = Infinity;
   return {
     read: (path, signal) => readMessagePage(path, signal, id),
+    sendText(text, signal) {
+      const body = new FormData();
+      body.set("text", text);
+      return api(chatPath("messages", id), {method:"POST", body, signal, failure:"消息发送失败，请重试。"});
+    },
     prepend: messages => prependMessagePage(messages, card),
     render(batches, older, state) {
       card.activeMessageId = state.activeMessageId;

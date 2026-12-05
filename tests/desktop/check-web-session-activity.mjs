@@ -1214,10 +1214,13 @@ async function verifyDepthView(page) {
 }
 
 async function verifyCanvasKeyboard(page) {
-  const panel = '#businessMainChat', field = panel + ' textarea';
+  const panel = '#businessSessionChat', field = panel + ' textarea';
+  const button = id => '#businessCanvas .bc-keyboard-button[data-session="' + id + '"]';
+  assert.deepEqual(await page.$$eval('#businessCanvas .bc-keyboard-button', buttons =>
+    buttons.map(el => el.dataset.session).sort()), ['cedar', 'main']);
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
   await page.evaluate(() => {
-    const el = document.getElementById('businessMainChat');
+    const el = document.getElementById('businessSessionChat');
     window.chatRise = new Promise(resolve => {
       const heights = [];
       function sample() {
@@ -1234,30 +1237,74 @@ async function verifyCanvasKeyboard(page) {
   assert.ok(heights.some(height => height > 0 && height < heights.at(-1) * .8), 'The panel should unfold from its base on the card');
   await page.waitForSelector(panel + ' .message-list .message');
   assert.equal(new URL(page.url()).hash, '#business');
-  const geometry = await page.$eval(panel, el => {
-    const card = document.querySelector('#businessCanvas [data-node-id="session:main"]');
-    const marker = document.createElementNS('http://www.w3.org/2000/svg','circle');
-    marker.setAttribute('cx', card.querySelector('.bc-shape').getBBox().width / 2);
-    marker.setAttribute('cy', '2');
-    marker.setAttribute('r', '.01');
-    card.append(marker);
-    const anchor = marker.getBoundingClientRect(), box = el.getBoundingClientRect();
-    marker.remove();
-    return {error:Math.hypot(anchor.x - box.x - box.width / 2, anchor.y - box.bottom),
-      visible:box.top >= 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight};
-  });
-  assert.ok(geometry.visible && geometry.error < 2, JSON.stringify(geometry));
+  async function checkAnchor(id) {
+    const geometry = await page.$eval(panel, (el, id) => {
+      const card = document.querySelector('#businessCanvas [data-node-id="session:' + id + '"]');
+      const marker = document.createElementNS('http://www.w3.org/2000/svg','circle');
+      marker.setAttribute('cx', card.querySelector('.bc-shape').getBBox().width / 2);
+      marker.setAttribute('cy', '2');
+      marker.setAttribute('r', '.01');
+      card.append(marker);
+      const anchor = marker.getBoundingClientRect(), box = el.getBoundingClientRect();
+      marker.remove();
+      return {error:Math.hypot(anchor.x - box.x - box.width / 2, anchor.y - box.bottom),
+        visible:box.top >= 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight};
+    }, id);
+    assert.ok(geometry.visible && geometry.error < 2, JSON.stringify(geometry));
+  }
+  const waitForInput = () => page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, field);
+  async function openSession(id) {
+    await page.click(button(id));
+    await waitForInput();
+    assert.equal(await page.$eval(panel + ' h2', el => el.textContent), id === 'main' ? '主会话' : id);
+  }
+  async function closeSession(id) {
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, button(id));
+  }
+  await checkAnchor('main');
   await page.type(field, 'Business keyboard draft');
-  await page.keyboard.press('Escape');
-  await page.waitForFunction(() => document.activeElement?.id === 'businessKeyboardButton');
+  await closeSession('main');
+  await openSession('cedar');
+  await checkAnchor('cedar');
+  await page.waitForSelector(panel + ' [data-id="cedar-update-assistant"]');
+  assert.equal(await page.$eval(field, el => el.value), '');
+  await page.type(field, 'Cedar keyboard draft');
+  // Deliver a late send error while another session owns the visible editor.
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = (resource, options) => {
+      if (new URL(resource, location.href).pathname === '/api/chat/cedar/messages' && options?.body?.get('text') === 'Cedar keyboard draft') {
+        window.fetch = fetch;
+        return new Promise(resolve => {
+          window.rejectCedarSend = () => resolve(new Response(JSON.stringify({error:'测试发送失败'}), {status:503}));
+        });
+      }
+      return fetch(resource, options);
+    };
+  });
   await page.keyboard.press('Enter');
-  await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, field);
+  await page.waitForFunction(() => typeof window.rejectCedarSend === 'function');
+  await closeSession('cedar');
+  await openSession('main');
+  await page.evaluate(() => window.rejectCedarSend());
+  assert.equal(await page.$(panel + ' [data-id="cedar-update-assistant"]'), null);
+  assert.equal(await page.$eval(panel + ' form [role=alert]', el => el.hidden), true);
   assert.equal(await page.$eval(field, el => el.value), 'Business keyboard draft');
   const posted = page.waitForRequest(req => new URL(req.url()).pathname === '/api/messages' && req.method() === 'POST');
   await page.keyboard.press('Enter');
   assert.match((await posted).postData(), /Business keyboard draft/);
   await page.waitForFunction(sel => !document.querySelector(sel).value, {}, field);
   await page.waitForSelector(panel + ' [data-id="keyboard-reply"]', {visible:true});
+  await closeSession('main');
+  await openSession('cedar');
+  assert.equal(await page.$eval(field, el => el.value), 'Cedar keyboard draft');
+  assert.match(await page.$eval(panel + ' form [role=alert]', el => el.textContent), /测试发送失败/);
+  assert.equal(await page.$(panel + ' [data-id="keyboard-reply"]'), null);
+  const cedarPost = page.waitForRequest(req => new URL(req.url()).pathname === '/api/chat/cedar/messages' && req.method() === 'POST');
+  await page.keyboard.press('Enter');
+  assert.match((await cedarPost).postData(), /Cedar keyboard draft/);
+  await page.waitForSelector(panel + ' [data-id="cedar-keyboard-reply"]', {visible:true});
   await page.click(panel + ' header button');
   await page.waitForFunction(() => !document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
 }
@@ -2570,6 +2617,8 @@ async function run() {
         'call-queue': {current: {id: 'cedar-check', title: 'Cedar 队列检查'}, waiting: []},
         messages: {id: 'cedar-submission'},
       };
+      if (route === 'state' && sentMessage?.includes('Cedar keyboard draft'))
+        endpoints.state.messages.push({id:'cedar-keyboard-reply', sequence:2, role:'assistant', text:'Cedar 已收到'});
       return request.respond({status: route in endpoints ? 200 : 404, contentType: 'application/json', body: JSON.stringify(endpoints[route] ?? {})});
     }
     if (pathname === '/api/session-pause') {

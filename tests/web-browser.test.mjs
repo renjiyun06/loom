@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
 import {createBrowserWorkspace} from '../src/web/browser-workspace.mjs';
 import {requestBrowserAgent, startBrowserAgent} from '../src/web/browser-agent.mjs';
 import {openBrowserNetwork, publicAddress} from '../src/web/browser-network.mjs';
@@ -47,6 +48,25 @@ test('saved browser tabs, order and selection survive reopening without launchin
   const after = await workspace.change({action: 'close', id: one});
   assert.equal(after.active, two);
   await workspace.close();
+});
+
+test('tabs saved before favicon support keep their identity, title and selection', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-tab-upgrade-'));
+  const db = new DatabaseSync(path.join(dir, 'workspace.sqlite'));
+  db.exec(`CREATE TABLE tabs(id TEXT PRIMARY KEY,url TEXT NOT NULL,title TEXT NOT NULL);
+    CREATE TABLE selection(singleton INTEGER PRIMARY KEY,id TEXT);
+    INSERT INTO tabs VALUES('saved','https://example.org/','Saved page');
+    INSERT INTO selection VALUES(1,'saved');`);
+  db.close();
+  const workspace = createBrowserWorkspace(dir, () => assert.fail('Reading saved tabs must not launch Chrome'));
+  t.after(async () => {
+    await workspace.close();
+    await fs.rm(dir, {recursive:true, force:true});
+  });
+  const state = await workspace.refreshState();
+  assert.equal(state.active, 'saved');
+  assert.deepEqual({...state.tabs[0]}, {id:'saved',url:'https://example.org/',title:'Saved page',favicon:''});
+  assert.equal((await workspace.change({action:'new'})).tabs.length, 2);
 });
 
 test('browser network excludes host services, private IPs and mapped addresses', async (t) => {

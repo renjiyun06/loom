@@ -384,7 +384,8 @@
   content:""; position:absolute; inset-inline-start:0; height:16px; width:3px; border-radius:4px; background:#376d98; pointer-events:none;
 }
 .bc-browser-tab > button:first-child { justify-content:flex-start; gap:9px; flex:1; overflow:hidden; height:34px; }
-.bc-tab-mark { flex:0 0 17px; line-height:19px; text-align:center; border-radius:4px; color:#3b5369; background:#e1e8ef; font-size:12px; font-weight:650; }
+.bc-tab-mark { flex:0 0 17px; height:17px; display:grid; place-items:center; color:var(--muted); }
+.bc-tab-mark img { width:17px; height:17px; object-fit:contain; }
 .bc-tab-caption { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:13px; text-align:start; }
 .bc-browser-rail:not(.is-expanded) :is(.bc-tab-caption, .bc-browser-tab > button + button) { display:none; }
 .bc-browser-tab > button + button { flex:none; width:25px; height:25px; margin-right:3px; padding:4px; color:var(--muted); }

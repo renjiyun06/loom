@@ -36,15 +36,20 @@ document.getElementById('echo').style.background=e.target.value.length%2?'white'
 history.pushState({},'', '/typed?q='+encodeURIComponent(e.target.value))}</script>`;
 const proxy = http.createServer((req, res) => {
   if (new URL(req.url).hostname !== 'fixture.test') return res.writeHead(403).end();
-  if (new URL(req.url).pathname === '/clip.webm') return res.writeHead(200, {'Content-Type':'video/webm','Content-Length':clip.length}).end(clip);
+  const pathname = new URL(req.url).pathname;
+  if (pathname === '/clip.webm') return res.writeHead(200, {'Content-Type':'video/webm','Content-Length':clip.length}).end(clip);
+  const colors = {'/icons/red.svg':'red', '/icons/green.svg':'lime', '/favicon.ico':'blue'};
+  if (colors[pathname]) return res.writeHead(200, {'Content-Type':'image/svg+xml'}).end(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="' + colors[pathname] + '"/></svg>');
   const staticPage = `<!doctype html><meta charset="utf-8"><title>Static fixture</title>
+    <link rel="icon" href="icons/red.svg">
     <body style="background:rgb(7,170,64)"><p style="font:12px sans-serif">网页小字 · 中文输入 · Text 0123456789</p>
     <svg style="position:absolute;left:128px;top:128px" width="128" height="32" viewBox="0 0 96 24">
       <defs><pattern id="lines" width="1" height="32" patternUnits="userSpaceOnUse">
         <rect width="1" height="32" fill="white"/><rect width=".5" height="32" fill="black"/>
       </pattern></defs><rect width="128" height="32" fill="url(#lines)"/>
-    </svg><button onclick="document.body.style.background='rgb(17,27,213)'">Change color</button></body>`;
-  res.writeHead(200, {'Content-Type': 'text/html;charset=utf-8'}).end(new URL(req.url).pathname === '/static' ? staticPage : fixture);
+    </svg><button onclick="document.body.style.background='rgb(17,27,213)';document.title='更新后的标题';document.querySelector('link').href='/icons/green.svg'">Change color</button></body>`;
+  res.writeHead(200, {'Content-Type': 'text/html;charset=utf-8'}).end(pathname === '/static' ? staticPage : fixture);
 });
 proxy.on('connect', (req, s) => {
   s.on('error', () => s.destroy());
@@ -133,6 +138,15 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   assert.equal(await page.$eval(movie, v => v.srcObject instanceof MediaStream), !fallback,
     'Check the actual media transport, including the automatic fallback.');
   const rail = '.bc-browser-rail';
+  const expectTab = (title, rgb) => page.waitForFunction((title, rgb) => {
+    const pick = document.querySelector('.bc-browser-tab.is-active > button');
+    const icon = pick?.querySelector('img');
+    if (pick?.title !== title || pick.querySelector('.bc-tab-caption').textContent !== title || !icon?.naturalWidth) return false;
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(icon, 0, 0, 1, 1);
+    return [...ctx.getImageData(0, 0, 1, 1).data].slice(0,3).join(',') === rgb;
+  }, {timeout:20000}, title, rgb);
+  await expectTab('Static fixture', '255,0,0');
   const frame = await page.$eval(movie, el => el.getBoundingClientRect().x);
   const railWidth = await page.$eval(rail, el => el.clientWidth);
   await page.hover(rail);
@@ -159,6 +173,7 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   assert.ok(detail.stripeContrast >= 160, 'Fine strokes should remain distinguishable in the received video.');
   if (testAgent) {
     await agent(`js("document.querySelector('button').click()")`);
+    await expectTab('更新后的标题', '0,255,0');
     await page.waitForFunction(sel => {
       const video = document.querySelector(sel), ctx = document.createElement('canvas').getContext('2d');
       ctx.drawImage(video, video.videoWidth/2, video.videoHeight/2, 1, 1, 0, 0, 1, 1);
@@ -170,6 +185,7 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   await page.click(address, {clickCount:3});
   await page.keyboard.type('http://fixture.test/start');
   await page.keyboard.press('Enter');
+  await expectTab('Media fixture', '0,0,255');
   const sample = () =>
     page.$eval(movie, (v) => {
       const c = document.createElement('canvas');
@@ -295,6 +311,8 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
     () => document.querySelectorAll('.bc-browser-tab').length === 1
   );
   const before = workspace.state();
+  assert.equal(before.tabs[0].title, 'Clicked');
+  assert.match(before.tabs[0].favicon, /^data:image\/png;base64,/);
   await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout:35000}, movie);
   sessions.revoke(login, origin);
   await page.waitForFunction(() => window.browserAuthLost && !document.querySelector('.bc-browser-screen video').srcObject,

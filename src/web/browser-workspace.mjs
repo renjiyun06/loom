@@ -34,7 +34,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     engine,
     tail = Promise.resolve(),
     stopped = false;
-  let idleTimer;
+  let idleTimer, refreshing;
   const viewers = new Set();
   const agents = new Set();
   const pages = new Map(),
@@ -45,9 +45,11 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
       mkdirSync(directory, {recursive: true});
       db = new DatabaseSync(path.join(directory, 'workspace.sqlite'));
       db.exec(`PRAGMA journal_mode=WAL;
-        CREATE TABLE IF NOT EXISTS tabs(id TEXT PRIMARY KEY,url TEXT NOT NULL,title TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS tabs(id TEXT PRIMARY KEY,url TEXT NOT NULL,title TEXT NOT NULL,favicon TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS selection(singleton INTEGER PRIMARY KEY CHECK(singleton=1),id TEXT);
         INSERT OR IGNORE INTO selection VALUES(1,NULL);`);
+      if (!db.prepare('PRAGMA table_info(tabs)').all().some(column => column.name === 'favicon'))
+        db.exec("ALTER TABLE tabs ADD COLUMN favicon TEXT NOT NULL DEFAULT ''");
     }
     return db;
   }
@@ -55,7 +57,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     const db = store();
     const active = db.prepare('SELECT id FROM selection').get().id;
     return {
-      tabs: db.prepare('SELECT id,url,title FROM tabs ORDER BY rowid').all(),
+      tabs: db.prepare('SELECT id,url,title,favicon FROM tabs ORDER BY rowid').all(),
       active, canGoBack:history.get(active)?.back ?? false, canGoForward:history.get(active)?.forward ?? false
     };
   }
@@ -101,7 +103,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
       throw new BrowserError('请先关闭一个标签页，最多可打开 24 个。');
     const id = randomUUID();
     transaction(() => {
-      db.prepare('INSERT INTO tabs VALUES(?,?,?)').run(id, url, pageTitle('', url));
+      db.prepare('INSERT INTO tabs(id,url,title) VALUES(?,?,?)').run(id, url, pageTitle('', url));
       select(id);
     });
     return id;
@@ -122,16 +124,20 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     if (!clients.has(id)) clients.set(id, page.createCDPSession());
     return clients.get(id);
   }
-  async function remember(id, page) {
+  async function remember(id, page, refreshIcon = false) {
     const address = page.url();
     const url = address === 'about:blank' ? '' : address;
     if (url && !/^https?:\/\//i.test(url)) return;
-    const [title, nav] = await Promise.all([
+    const [title, nav, icon] = await Promise.all([
       page.title().catch(() => ''),
-      clientFor(id, page).then(client => client.send('Page.getNavigationHistory')).catch(() => null)
+      refreshIcon ? null : clientFor(id, page).then(client => client.send('Page.getNavigationHistory')).catch(() => null),
+      refreshIcon && url ? engine.favicon(url).catch(() => null) : null
     ]);
     if (db && pages.get(id) === page && page.url() === address) {
-      db.prepare('UPDATE tabs SET url=?,title=? WHERE id=?').run(url, pageTitle(title, url), id);
+      db.prepare(`UPDATE tabs SET url=$url, title=$title,
+        favicon=COALESCE($icon, CASE WHEN url=$url THEN favicon ELSE '' END)
+        WHERE id=$id AND (url<>$url OR title<>$title OR ($icon IS NOT NULL AND favicon<>$icon))`)
+        .run({id, url, title:pageTitle(title, url), icon});
       if (nav) history.set(id, {back:nav.currentIndex > 0, forward:nav.currentIndex < nav.entries.length - 1});
     }
   }
@@ -248,6 +254,13 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
   }
   return {
     state,
+    async refreshState() {
+      // Share the live metadata read when multiple Business viewers poll together.
+      refreshing ??= Promise.all([...pages].map(([id, page]) => remember(id, page, true)))
+        .finally(() => { refreshing = undefined; });
+      await refreshing;
+      return state();
+    },
     agent: (action, session, id) => serial(async () => {
       if (typeof session !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/.test(session))
         throw new BrowserError('请选择有效的浏览器会话。');

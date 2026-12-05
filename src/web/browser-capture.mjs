@@ -210,6 +210,10 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
     const previous = await browser.pages(),
       host = await browser.newPage();
     await Promise.all(previous.map((page) => page.close()));
+    // Chrome's history origin can read the favicon selected and decoded by Chrome itself.
+    const icons = await browser.newPage();
+    await icons.setJavaScriptEnabled(false);
+    await icons.goto('chrome://history/');
     await host.setRequestInterception(true);
     host.on('request', (request) => {
       const action =
@@ -247,6 +251,18 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
     });
     await host.evaluate(setupCapture, captureSize);
     return {
+      favicon(url) {
+        return icons.evaluate(async address => {
+          const image = new Image();
+          // Chrome can replace the icon while the document URL stays the same.
+          image.src = 'chrome://favicon2/?size=32&scaleFactor=1x&pageUrl=' + encodeURIComponent(address) + '&t=' + Date.now();
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = canvas.height = 32;
+          canvas.getContext('2d').drawImage(image, 0, 0, 32, 32);
+          return canvas.toDataURL('image/png');
+        }, url);
+      },
       async agentTarget(page) {
         const session = await page.createCDPSession();
         try {

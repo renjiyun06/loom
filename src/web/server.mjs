@@ -581,7 +581,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!browserWorkspace) throw new WebError(503, '浏览器组件尚未就绪。');
       const action = url.pathname.slice('/api/business/browser/'.length);
       try {
-        if (method === 'GET' && action === 'state') respond(response, 200, browserWorkspace.state());
+        if (method === 'GET' && action === 'state') respond(response, 200, await browserWorkspace.refreshState());
         else if (method === 'POST' && action === 'action') respond(response, 200, await browserWorkspace.change(await jsonBody(request, 16000, '浏览器')));
         else if (method === 'POST' && action === 'input') {
           await browserWorkspace.input(await jsonBody(request, 96000, '浏览器输入'));

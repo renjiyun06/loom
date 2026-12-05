@@ -152,13 +152,22 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
           row = element('div', 'bc-browser-tab');
           row.dataset.id = tab.id;
           const pick = button('', '', () => openTab(tab.id));
-          pick.append(element('span', 'bc-tab-mark'), element('span', 'bc-tab-caption'));
+          const mark = element('span', 'bc-tab-mark');
+          mark.append(LoomIcons.create('globe'));
+          pick.append(mark, element('span', 'bc-tab-caption'));
           row.append(pick, iconButton('关闭标签页', 'x', () => change({action:'close', id:tab.id})));
         }
         const [pick, close] = row.children;
         const title = tab.title || '新标签页';
-        const host = tab.url ? new URL(tab.url).hostname.replace(/^www\./, '') : '';
-        pick.firstChild.textContent = host ? host[0].toUpperCase() : '·';
+        const mark = pick.firstElementChild;
+        if (tab.favicon && mark.firstElementChild.getAttribute('src') !== tab.favicon) {
+          const image = document.createElement('img');
+          image.alt = '';
+          image.src = tab.favicon;
+          mark.replaceChildren(image);
+        } else if (!tab.favicon && mark.firstElementChild.tagName === 'IMG') {
+          mark.replaceChildren(LoomIcons.create('globe'));
+        }
         pick.lastChild.textContent = pick.title = title;
         pick.setAttribute('aria-label', title);
         pick.setAttribute('aria-pressed', String(tab.id === next.active));

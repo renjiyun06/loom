@@ -71,10 +71,21 @@ try {
   await page.setViewport({width:1280,height:800});
   await page.setCookie({name:'__Host-loom-web',value:token,url:origin,secure:true,path:'/'});
   async function checkFrame(label, selector = '#artifactBody iframe') {
-    const frame = await (await page.waitForSelector(selector)).contentFrame();
+    const iframe = await page.waitForSelector(selector);
+    const frame = await iframe.contentFrame();
     await frame.waitForFunction(text=>document.querySelector('output')?.textContent === text,{},label);
     assert.equal(await frame.evaluate(()=>window.origin),'null');
-    await frame.click('#counter');
+    // Map the frame's local CSS pixels through the SVG canvas zoom for a real pointer click.
+    const button = await frame.$eval('#counter', el => {
+      const r = el.getBoundingClientRect();
+      return {x:r.x + r.width/2, y:r.y + r.height/2};
+    });
+    const point = await iframe.evaluate((el, button) => {
+      const box = el.getBoundingClientRect();
+      return {x:box.x + (el.clientLeft + button.x) * box.width/el.offsetWidth,
+        y:box.y + (el.clientTop + button.y) * box.height/el.offsetHeight};
+    }, button);
+    await page.mouse.click(point.x,point.y);
     assert.equal(await frame.$eval('#counter',el=>el.textContent),'1');
     return frame.url();
   }
@@ -96,13 +107,23 @@ try {
     const buttons = await page.$$(root+' .artifact-list button');
     for (const b of buttons) if (await b.$eval('strong',el=>el.textContent) === title) { await b.click(); return; }
   }
+  const canvasScale = canvas => page.$eval(canvas+' .bc-world',world=>world.getScreenCTM().a);
+  await page.click('#businessFit');
+  for (let i=0; i<3; i++) await page.click('#businessZoomOut');
+  const manualScale = await canvasScale('#businessCanvas');
+  assert.ok(manualScale < .7);
   await pick(project,'几何课件');
   await checkFrame('第二版',previewCard+' iframe');
+  assert.equal(await canvasScale('#businessCanvas'),manualScale,'Opening a preview preserves manual zoom');
   assert.equal(await page.$eval('#artifactViewer',el=>el.open),false);
   await page.click(previewCard+' button[aria-label="返回项目"]');
+  assert.equal(await canvasScale('#businessCanvas'),manualScale);
+  await page.click('#businessFit');
+  const fittedScale = await canvasScale('#businessCanvas');
   await pick(project,'随堂练习');
   const exerciseCard = graph + previewNode(exercise.id);
   await checkFrame('第二版',exerciseCard+' iframe');
+  assert.equal(await canvasScale('#businessCanvas'),fittedScale,'Adding a preview preserves the fitted scale');
   assert.equal(await page.$$eval(graph+'.bc-preview',els=>els.length),2);
   assert.deepEqual(await page.$$eval(graph+'[data-edge-id^="project-preview:"] .bc-edge-label',els=>els.map(e=>e.textContent).sort()),
     ['几何课件','随堂练习'].sort());
@@ -124,9 +145,13 @@ try {
   assert.equal(await liveFrame.$eval('#counter',el=>el.textContent),'1');
   assert.deepEqual(await liveFrame.$eval('canvas',el=>[el.getContext('2d').getImageData(1,1,1,1).data[3],
     getComputedStyle(el).animationName]),[255,'pulse']);
+  await page.click('#businessFit');
+  const returnScale = await canvasScale('#businessCanvas');
   await page.click(exerciseCard+' button[aria-label="关闭随堂练习"]');
   assert.equal(await page.$(exerciseCard),null);
+  assert.equal(await canvasScale('#businessCanvas'),returnScale,'Closing a preview preserves zoom');
   await pick(project,'几何课件');
+  assert.equal(await canvasScale('#businessCanvas'),returnScale,'Reopening an existing preview preserves zoom');
   assert.equal(await page.$$eval(graph+'.bc-preview',els=>els.length),1);
   const originalFrame = await (await page.$(previewCard+' iframe')).contentFrame();
   assert.equal(await originalFrame.$eval('#counter',el=>el.textContent),'1');
@@ -140,8 +165,10 @@ try {
   await page.tap('#phoneArtifactProjects button');
   const phoneProject = '#phoneBusinessCanvas [data-node-id="project:demo"]';
   const phonePreview = '#phoneBusinessCanvas ' + previewNode(second.id);
+  const phoneScale = await canvasScale('#phoneBusinessCanvas');
   await pick(phoneProject,'几何课件');
   await checkFrame('第二版',phonePreview+' iframe');
+  assert.equal(await canvasScale('#phoneBusinessCanvas'),phoneScale,'Opening a preview preserves phone zoom');
   await page.tap(phonePreview+' button[aria-label="关闭几何课件"]');
   const pdf = path.join(fixture,'讲义.pdf');
   await page.pdf({path:pdf});

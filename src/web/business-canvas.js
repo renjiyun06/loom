@@ -579,17 +579,16 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     positionVoicePanel();
     if (!open) { restorePhoneOverview(); return; }
-    reveal(node);
+    reveal(node, node.project ? view.scale : .7);
   }
   function restorePhoneOverview() {
     if (readOnly && !previews.size && !detailSpaceReserved) fit();
   }
-  function reveal(node) {
+  function reveal(node, minimumScale = view.scale) {
     viewMode = "manual";
-    // Keep a newly opened inline view readable even from an overview or the edge of the screen.
-    if (!node.project && view.scale < .7) {
-      view = {x: node.x - (node.x - view.x) * view.scale / .7,
-        y: node.y - (node.y - view.y) * view.scale / .7, scale: .7};
+    if (view.scale < minimumScale) {
+      view = {x: node.x - (node.x - view.x) * view.scale / minimumScale,
+        y: node.y - (node.y - view.y) * view.scale / minimumScale, scale: minimumScale};
       transform();
     }
     const inset = 8;
@@ -597,7 +596,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const dx = x < inset ? x-inset : Math.min(x-inset, Math.max(0, x + node.width*view.scale - width + inset));
     const dy = y < inset ? y-inset : Math.min(y-inset, Math.max(0, y + node.height*view.scale - height + inset));
     if (dx || dy) {
-      viewMode = "manual";
       view = {...view, x: view.x + dx/view.scale, y: view.y + dy/view.scale};
       transform();
     }
@@ -885,6 +883,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
             y < other.y + other.height + 24 && y + h + 24 > other.y) y = other.y + other.height + 24;
       }
       previews.set(id, {id, owner, preview: revision, kind: "document", title: revision.title, x, y, width: w, height: h});
+      // Adding a preview changes graph bounds. Keep the scale even after Fit was selected.
+      viewMode = "manual";
       update(baseGraph);
     }
     reveal(nodes.get(id));
@@ -893,6 +893,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   function closePreview(id) {
     const owner = previews.get(id)?.owner;
     previews.delete(id);
+    viewMode = "manual";
     update(baseGraph);
     const project = nodes.get(owner);
     if (project) {

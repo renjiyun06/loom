@@ -168,7 +168,7 @@ function setupCapture(size) {
   };
 }
 
-export async function openBrowserCapture(profile, onLost, openNetwork = openBrowserNetwork) {
+export async function openBrowserCapture(profile, onLost, openNetwork = openBrowserNetwork, debuggingPort = 1922) {
   const network = await openNetwork();
   const marker = 'Loom-' + randomUUID();
   const origin = 'https://' + randomUUID() + '.invalid';
@@ -182,13 +182,13 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
       headless: true,
       pipe: true,
       defaultViewport: viewport,
-      ignoreDefaultArgs: ['--mute-audio'],
+      ignoreDefaultArgs: ['--mute-audio', '--enable-automation'],
       timeout: 20000,
       protocolTimeout: 20000,
       args: [
         // Keep Loom's lifetime pipe, and allow the local agent to attach separately.
         '--remote-debugging-pipe',
-        '--remote-debugging-port=0',
+        '--remote-debugging-port=' + debuggingPort,
         '--remote-debugging-address=127.0.0.1',
         `--window-size=${viewport.width},${viewport.height + 128}`,
         '--auto-select-tab-capture-source-by-title=' + marker,
@@ -223,6 +223,19 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
       action.catch(() => {});
     });
     await host.goto(origin);
+    // A fixed port may belong to another process. Only share the endpoint that
+    // lists the private capture page created by this launch.
+    const debugHost = '127.0.0.1:' + debuggingPort;
+    const readDebugInfo = async route => {
+      const response = await fetch('http://' + debugHost + route, {redirect: 'error', signal: AbortSignal.timeout(3000)});
+      if (!response.ok) throw Error('无法读取后台 Chrome 调试端口 ' + debuggingPort + '。');
+      return response.json();
+    };
+    const [version, targets] = await Promise.all([readDebugInfo('/json/version'), readDebugInfo('/json/list')]);
+    const endpoint = new URL(version.webSocketDebuggerUrl);
+    if (endpoint.origin !== 'ws://' + debugHost || !/^\/devtools\/browser\/[\da-f-]+$/i.test(endpoint.pathname) ||
+        !targets.some(target => target.type === 'page' && target.url === origin + '/'))
+      throw Error('本机调试端口 ' + debuggingPort + ' 未连接到本次启动的 Business 浏览器。');
     const cdp = await host.createCDPSession();
     for (const name of ['display-capture', 'microphone', 'camera', 'geolocation', 'notifications', 'clipboard-read']) {
       await cdp.send('Browser.setPermission', {permission: {name}, setting: 'denied'}).catch((error) => {
@@ -267,10 +280,7 @@ export async function openBrowserCapture(profile, onLost, openNetwork = openBrow
         const session = await page.createCDPSession();
         try {
           const {targetInfo} = await session.send('Target.getTargetInfo');
-          const [port, route] = (await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/);
-          if (!/^\d{1,5}$/.test(port) || !/^\/devtools\/browser\/[\da-f-]+$/i.test(route))
-            throw Error('无法读取后台 Chrome 连接信息。');
-          return {endpoint: 'ws://127.0.0.1:' + port + route, targetId: targetInfo.targetId};
+          return {endpoint: endpoint.href, targetId: targetInfo.targetId};
         } finally {
           await session.detach();
         }

@@ -56,8 +56,11 @@ proxy.on('connect', (req, s) => {
   s.end('HTTP/1.1 403 Forbidden\r\n\r\n');
 });
 const proxyUrl = await listen(proxy);
+const portProbe = http.createServer();
+const debuggingPort = Number(new URL(await listen(portProbe)).port);
+await close(portProbe);
 const workspace = createBrowserWorkspace(directory, (profile, lost) =>
-  openBrowserCapture(profile, lost, async () => ({url: proxyUrl, close() {}}))
+  openBrowserCapture(profile, lost, async () => ({url: proxyUrl, close() {}}), debuggingPort)
 );
 const sessions = new LoginSessions(':memory:');
 let handler;
@@ -93,8 +96,11 @@ try {
   if (testAgent) {
     control = await startBrowserAgent(directory, workspace);
     agent = code => runLoomBrowser(session, code, {businessDirectory:directory, harnessState:path.join(directory, 'harness')});
-    await agent(`assert any(arg.startswith("--headless") for arg in cdp("Browser.getBrowserCommandLine")["arguments"])
+    await agent(`goto_url("chrome://version/")
+command_line = js("document.getElementById('command_line').textContent")
+assert "--remote-debugging-port=${debuggingPort}" in command_line and "--enable-automation" not in command_line
 goto_url("http://fixture.test/static")
+assert js("navigator.webdriver") is True
 assert js("document.querySelector('button').textContent") == "Change color"`);
     assert.equal(workspace.state().tabs[0].url, 'http://fixture.test/static');
   }

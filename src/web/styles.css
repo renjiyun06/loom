@@ -1173,11 +1173,20 @@ button[aria-expanded="true"] > .activity-card-chevron {
   color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: .65rem;
 }
 .artifact-viewer[open] { display: flex; }
-.metadata-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: .12em 1em; }
-.metadata-row > span { min-width: 0; overflow-wrap: anywhere; }
+.fact-list { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr); gap: .15em .9em; margin: .4em 0 0; }
+.fact-list dt { color: var(--muted); }
+.fact-list dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
+.state-label { display: inline-block; padding: .08em .5em; border: 1px solid var(--line); border-radius: .3em; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.state-label:is([data-state="running"],[data-state="failed"]) { border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.state-label[data-state="running"] { color: var(--surface); background: var(--ink); }
+.state-label:is([data-state="pending"],[data-state="interrupted"]) { border-style: dashed; }
 .artifact-viewer::backdrop { background: rgb(0 0 0 / .35); }
 .artifact-viewer header { display: flex; align-items: center; gap: .7rem; padding: .55rem .85rem; border-bottom: 1px solid var(--line); }
-.artifact-viewer header div { flex: 1; min-width: 0; }
+.artifact-viewer header > div { flex: 1; min-width: 0; }
+#artifactMeta .fact-list { display: grid; grid-template-columns: max-content minmax(0,auto) max-content minmax(0,1fr); font-size: var(--type-small); }
+.artifact-viewer .artifact-list button { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .2em .75em; }
+.artifact-origin { grid-column: 1 / -1; }
+.artifact-version { justify-self: end; font-variant-numeric: tabular-nums; }
 .artifact-viewer h2 { margin: 0; font-size: var(--type-subheading); overflow-wrap: anywhere; }
 .artifact-viewer small, .artifact-card span, .artifact-list span { color: var(--muted); font-size: var(--type-small); }
 .artifact-body { flex: 1; min-height: 0; display: grid; overflow: auto; }

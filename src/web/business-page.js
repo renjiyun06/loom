@@ -3,7 +3,7 @@ import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 import {createBrowserCard} from "./browser-card.js";
 import {createMaterialIndexCard} from "./material-index-card.js";
-import {metadataRow} from "./metadata-row.js";
+import {factList, stateLabel} from "./metadata-row.js";
 
 function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500, failureMessage}) {
   let running = false, pending, timer;
@@ -627,7 +627,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     const count = new Set([...registered, ...Object.keys(queueData || {})]).size + " 个会话";
     const status = queueNotice || (waiting || current ? current + " 项进行中，" + waiting + " 项等待" : "暂无调用");
     const title = count + "，" + status;
-    return {label: waiting || current ? status : queueNotice || title, title};
+    return {label: waiting || current ? status : queueNotice || title, title, count, current, waiting};
   }
 
   function updateQueue() {
@@ -660,8 +660,11 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     }
     empty.hidden = ids.length !== 0;
     if (!ids.length) setText(empty, queueNotice || "暂无已登记会话");
-    const {label, title} = queueSummary();
-    setText(summary, label);
+    const {label, title, count, current, waiting} = queueSummary();
+    setText(summary, body.hidden ? label : queueNotice || count);
+    queueView.counts.hidden = Boolean(queueNotice) || !queueData || !ids.length;
+    setText(queueView.activeCount, String(current));
+    setText(queueView.waitingCount, String(waiting));
     queueView.toggle.title = title;
   }
 
@@ -681,9 +684,12 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     toggle.append(element("span", "sr-only", "调用队列 "), summary, arrow);
     const content = element("div", "bc-queue-groups");
     const empty = element("div", "queue-empty bc-queue-no-sessions", "正在读取队列…");
-    content.append(empty);
+    const counts = factList(["进行中", 0], ["等待中", 0]);
+    counts.classList.add("bc-queue-counts");
+    const [activeCount, waitingCount] = counts.querySelectorAll("dd");
+    content.append(counts, empty);
     body.append(content);
-    queueView = {toggle, body, summary, empty, groups: new Map()};
+    queueView = {toggle, body, summary, empty, counts, activeCount, waitingCount, groups: new Map()};
     toggle.addEventListener("click", () => {
       body.hidden = !body.hidden;
       toggle.setAttribute("aria-expanded", String(!body.hidden));
@@ -759,9 +765,9 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       list.replaceChildren(...rows.map(row => {
         const item = element("article");
         const status = row.port == null ? "端口待分配" : row.running ? "运行中" : "未连接";
-        item.append(element("strong", "", row.session), metadataRow(element("span", "bc-browser-registration"),
-          status, row.port == null ? "" : "端口 " + row.port));
-        if (row.profile) item.append(element("code", "", row.profile));
+        const head = element("div", "bc-browser-registration");
+        head.append(element("strong", "", row.session), stateLabel(status, row.running ? "running" : "idle"));
+        item.append(head, factList(["端口", row.port], ["配置目录", row.profile]));
         if (row.launchable && !row.running) {
           const button = element("button", "quiet", request?.session === row.session ? "启动中…" : "启动");
           button.type = "button";
@@ -853,7 +859,10 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
         const entry = element("article");
         const time = new Date(row.startedAt).toLocaleString("zh-CN", {hour12: false});
         const label = {running: "运行中", completed: "已完成", failed: "失败"}[row.status];
-        entry.append(metadataRow(element("p", "bc-joke-meta"), label, time));
+        const header = element("div", "bc-joke-meta"), stamp = element("time", "", time);
+        stamp.dateTime = row.startedAt;
+        header.append(stateLabel(label, row.status), stamp);
+        entry.append(header);
         if (row.text || row.error) entry.append(element("p", "bc-joke-text", row.text || row.error));
         return entry;
       }));
@@ -952,11 +961,13 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
           if (request !== pending) return;
           if (!snapshot) { panel.textContent = "尚未生成项目快照。"; return; }
           const when = snapshot.generatedAt && new Date(snapshot.generatedAt).toLocaleString("zh-CN", {hour12: false});
-          const count = snapshot.turnCount == null ? "" : "覆盖 " + snapshot.turnCount + " 条归属对话";
+          const count = snapshot.turnCount == null ? "" : snapshot.turnCount + " 条归属对话";
           const range = snapshot.firstSequence != null && snapshot.lastSequence != null ?
-            "序号 " + snapshot.firstSequence + "–" + snapshot.lastSequence : "";
+            snapshot.firstSequence + "–" + snapshot.lastSequence : "";
           const content = element("div", "message-text");
-          panel.replaceChildren(metadataRow(element("p", "bc-snapshot-meta"), when, count, range), content);
+          const provenance = factList(["覆盖对话", count], ["对话序号", range], ["生成时间", when]);
+          provenance.classList.add("bc-snapshot-meta");
+          panel.replaceChildren(provenance, content);
           renderReply(content, snapshot.text);
         }
       } catch (error) {

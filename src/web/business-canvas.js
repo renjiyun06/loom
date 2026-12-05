@@ -554,13 +554,18 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const {headerToggle} = slot;
     const open = !slot.body.hidden;
     const headerTabs = !!slot.tabRow;
-    const panelTop = summaryBottom + (headerTabs && open ? CARD_TAB_ROW_HEIGHT : 0);
+    const phoneIndex = readOnly && slot.kind === "materialIndex";
+    const tabScale = phoneIndex && open ? slot.unit : 1;
+    const panelTop = summaryBottom + (headerTabs && open ? CARD_TAB_ROW_HEIGHT * tabScale : 0);
     const left = activity || headerToggle ? 1 : 12;
     const summaryTop = headerTabs ? headerTop : headerToggle && slot.kind !== "joke" ? 1 :
       activity ? SESSION_ACTIVITY_TOP : summaryBottom / 2;
     const controlsWidth = slot.controlsWidth ?? 44;
     const headerButton = headerToggle && !headerTabs;
-    if (headerTabs) slot.controls.style.gridTemplateRows = (summaryBottom - headerTop) + "px 1fr";
+    if (headerTabs) {
+      slot.controls.style.gridTemplateRows = (summaryBottom - headerTop) + "px 1fr";
+      if (phoneIndex) slot.tabRow.style.zoom = tabScale;
+    }
     slot.summary.setAttribute("x", headerButton ? w - controlsWidth - 1 : left);
     slot.summary.setAttribute("y", summaryTop);
     slot.summary.setAttribute("width", headerButton ? controlsWidth : w - 2 * left);
@@ -676,9 +681,9 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const node = nodes.get(id), slot = detailSlots.get(id);
     if (!node || !slot) return;
     if (open) {
-      slot.unit = 1 / Math.max(.7, view.scale);
-      // The panel keeps screen-sized controls. Let its text follow the surrounding graph.
-      slot.body.style.setProperty("--bc-panel-type-scale", 1 / slot.unit);
+      const phoneIndex = readOnly && slot.kind === "materialIndex";
+      slot.unit = 1 / (phoneIndex ? view.scale : Math.max(.7, view.scale));
+      slot.body.style.setProperty("--bc-panel-type-scale", phoneIndex ? 1 : 1 / slot.unit);
     }
     positionVoicePanel();
     if (!open) { restorePhoneOverview(); return; }

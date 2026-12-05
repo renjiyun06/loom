@@ -1,4 +1,4 @@
-import {metadataRow} from "./metadata-row.js";
+import {factList} from "./metadata-row.js";
 
 const dialog = document.getElementById('artifactViewer');
 const title = document.getElementById('artifactTitle');
@@ -37,11 +37,14 @@ function renderList() {
   for (const revision of catalogue.artifacts) {
     const item = document.createElement('li');
     const button = document.createElement('button');
-    const name = document.createElement('strong'), meta = document.createElement('span');
+    const name = document.createElement('strong'), version = document.createElement('span'), meta = document.createElement('span');
     button.type = 'button';
     name.textContent = revision.title;
-    metadataRow(meta, '第 '+revision.version+' 版', '会话 '+revision.session, new Date(revision.createdAt).toLocaleDateString());
-    button.append(name,meta);
+    version.className = 'artifact-version';
+    version.textContent = '第 '+revision.version+' 版';
+    meta.className = 'artifact-origin';
+    meta.textContent = revision.session+' 于 '+new Date(revision.createdAt).toLocaleDateString()+' 交付';
+    button.append(name,version,meta);
     button.addEventListener('click',()=>load({id:revision.id,title:revision.title}));
     item.append(button);
     items.append(item);
@@ -67,7 +70,8 @@ async function load(target) {
     const item = await fetchApi('artifacts/open?id='+encodeURIComponent(target.id),{signal:request.signal});
     if (pending !== request) return;
     title.textContent = item.title;
-    metadataRow(subtitle, kindNames[item.kind], '第 '+item.version+' 版', '项目 '+item.project, '会话 '+item.session);
+    subtitle.replaceChildren(factList(['类型',kindNames[item.kind]], ['版本','第 '+item.version+' 版'],
+      ['项目',item.project], ['交付会话',item.session]));
     const media = createArtifactMedia(item,()=>{ if (pending===request) status('制品加载失败，请重新打开。'); });
     body.replaceChildren(media);
   } catch (error) {

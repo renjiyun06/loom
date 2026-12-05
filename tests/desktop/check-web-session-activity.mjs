@@ -920,7 +920,8 @@ function businessFixture(pathname, params) {
       ], schedules: []}};
   }
   if (pathname === '/api/business/material-index') {
-    if (params.get('view') === 'quota') return {status:'ready', pagesLeft:0, filesLeft:4994, checkedAt:Date.now()/1000};
+    if (params.get('view') === 'quota') return {status:'ready', pagesLeft:0, pagesUsed:1000,
+      filesLeft:4994, filesAllowed:5000, checkedAt:Date.now()/1000};
     if (params.get('view') === 'search') {
       return {hits:params.get('q') === '圆幂' && params.get('project') === 'chord' ?
         [{kind:'source', entry:'page15', project:'chord', title:'练习样稿.pdf', pdfPage:15, snippet:'圆幂定理'}] : [], more:false};
@@ -2048,6 +2049,7 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
   await page.waitForSelector(groups + '[data-session="main"] .queue-row-title', {visible: true});
   const ids = await page.$$eval(groups, elements => elements.map(el => el.dataset.session));
   assert.equal(ids[0], 'main');
+  assert.deepEqual(await page.$$eval(queuePanel + ' .bc-queue-counts dd', nodes => nodes.map(el => el.textContent)), ['2', '1']);
   assert.deepEqual([...ids].sort(), sessions, 'The shared queue lists every registered session exactly once');
   assert.equal(await page.$(queuePanel + ' .activity-transcript'), null);
   for (const [id, titles, states] of [
@@ -2348,8 +2350,14 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.waitForFunction(sel => document.querySelector(sel)?.innerText.includes('25/100 页'), {}, indexPanel);
   await page.waitForSelector(indexPanel + ' .mi-quota dl:not([hidden])');
   assert.deepEqual(await page.$$eval(indexPanel + ' .mi-quota dl > div', fields =>
-    fields.map(field => [field.querySelector('dt').textContent, field.querySelector('dd').textContent])),
-  [['高优先级页数', '0 页'], ['可提交文件', '4994 个']]);
+    fields.map(field => [field.querySelector('dt').textContent, field.querySelector('.mi-reading').textContent,
+      field.querySelector('meter').value, field.querySelector('meter').max])),
+  [['高优先级页数', '0 页', 0, 1000], ['可提交文件', '4,994 个', 4994, 5000]]);
+  const progress = indexPanel + ' .mi-progress progress';
+  assert.deepEqual(await page.$eval(progress, el => [el.value, el.max]), [25, 100]);
+  await page.$eval(indexPanel + ' .mi-quota summary', node => node.click());
+  assert.equal(await page.$eval(indexPanel + ' .mi-quota dl', el => el.checkVisibility()), false);
+  await page.$eval(indexPanel + ' .mi-quota summary', node => node.click());
   assert.equal(await zoom(), 45);
   assert.deepEqual(await page.$$eval(indexCard + ' [role="tab"]', tabs => tabs.map(t => t.textContent)), ['任务','文档','搜索']);
   const type = await page.$eval(indexCard, card => {
@@ -2358,7 +2366,13 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   });
   assert.ok(Math.abs(type[0] - type[1]) < .02, 'Index text and shared tabs follow the same canvas scale');
   await page.click(indexCard + ' [role="tab"]:nth-child(2)');
-  assert.match(await page.$eval(indexPanel, el => el.innerText), /原 PDF 第 15–16 页[\s\S]+收录会话：cedar/);
+  const library = indexPanel + ' .mi-scroll:not([hidden])';
+  assert.match(await page.$eval(library, el => el.innerText), /原 PDF 第 15–16 页/);
+  const source = library + ' article details';
+  await page.click(source + ' summary');
+  assert.deepEqual(await page.$$eval(source + ' .fact-list dd', nodes => nodes.map(el => el.textContent)),
+    ['练习样稿.pdf','mat1','cedar']);
+  await page.focus(indexCard + ' [role="tab"]:nth-child(2)');
   await page.keyboard.press('ArrowRight');
   assert.equal(await page.$eval(indexCard + ' [role="tab"][aria-selected="true"]', el => el.textContent), '搜索');
   const scope = indexPanel + ' [aria-haspopup="listbox"]';
@@ -2405,10 +2419,10 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.waitForSelector(catalogPanel, {hidden:true});
   await page.click('#businessFit');
   await page.click(registryCard + ' .bc-reader-toggle');
-  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('端口 29901'), {}, registryCard);
+  await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' dd')].some(el => el.textContent === '29901'), {}, registryCard);
   assert.ok(await page.$eval(registryCard, card => card.textContent.includes('profiles/main')));
   await page.click(registryCard + ' button[data-session="cedar"]');
-  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('端口 29902'), {}, registryCard);
+  await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' dd')].some(el => el.textContent === '29902'), {}, registryCard);
   assert.equal(await page.$(registryCard + ' button[data-session="cedar"]'), null);
   await page.click(registryCard + ' .bc-reader-toggle');
   await page.click('#businessFit');
@@ -2497,7 +2511,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.keyboard.press('ArrowRight');
   await page.waitForSelector(reader + ' strong', {visible: true});
   assert.equal(await page.$eval(reader + ' strong', el => el.textContent), '平面几何');
-  assert.match(await page.$eval(reader + ' .bc-snapshot-meta', el => el.textContent), /覆盖 3 条归属对话.*序号 1–3/);
+  assert.deepEqual(await page.$$eval(reader + ' .bc-snapshot-meta dd', nodes => nodes.slice(0,2).map(el => el.textContent)), ['3 条归属对话','1–3']);
   await checkCardTheme('strong', 'h2', '.bc-snapshot-meta');
   await page.click('#businessZoomIn');
   await checkCardTheme('strong', 'h2', '.bc-snapshot-meta');
@@ -2708,12 +2722,14 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     const beforeIndex = await scale();
     await page.tap(indexToggle);
     assert.equal(await scale(), beforeIndex);
+    assert.ok(await page.$eval(indexToggle, el => el.getBoundingClientRect().height >= 32));
     await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('1 个任务正在收录'), {}, selector + ' .bc-material-index');
     const quota = selector + ' .mi-quota';
     await page.waitForSelector(quota + ' dl:not([hidden])', {visible:true});
     assert.ok(await page.$eval(quota, el => {
       const width = el.getBoundingClientRect();
-      return [...el.querySelectorAll('dt, dd, small')].every(field => {
+      const typeSize = parseFloat(getComputedStyle(el.querySelector('dt')).fontSize) * el.closest('foreignObject').getScreenCTM().a;
+      return width.width > 250 && typeSize >= 11 && [...el.querySelectorAll('dt, dd, small')].every(field => {
         const bounds = field.getBoundingClientRect();
         return bounds.width > 0 && bounds.left >= width.left - 1 && bounds.right <= width.right + 1;
       });
@@ -2726,7 +2742,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     const registryToggle = selector + ' [data-node-id="program:session-browser"] .bc-reader-toggle';
     await page.tap(registryToggle);
     await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' .bc-session-browsers')].some(
-      el => !el.hidden && el.textContent.includes('端口 29901')), {}, selector);
+      el => !el.hidden && [...el.querySelectorAll('dd')].some(value => value.textContent === '29901')), {}, selector);
     await page.tap(registryToggle);
     await page.tap(selector + ' [data-node-id="browser"]');
     await page.waitForSelector('.phone-browser-dialog[open] .bc-browser-bar', {visible:true});

@@ -1778,10 +1778,24 @@ async function verifyWorkspaceVoice(page, origin) {
     const bars = visibleBars.map(el => el.getBoundingClientRect());
     const buttons = [...strip.querySelectorAll('button')].map(el => el.getBoundingClientRect());
     const icons = [...strip.querySelectorAll('button svg:not([hidden])')].map(el => el.getBoundingClientRect());
-    return bars.length === 12 && bars.at(-1).right - bars[0].left >= frame.width * .85 &&
-      Math.abs(waves[0].right - waves[1].left) < 1 && Math.max(...icons.map(r => r.bottom)) <= waves[0].top &&
+    return bars.length === 16 && bars.at(-1).right - bars[0].left >= frame.width * .85 &&
+      Math.abs(waves[0].right - waves[1].left) < 1 && waves.every(w => w.bottom <= Math.min(...icons.map(r => r.top))) &&
       buttons.every(r => r.width >= 44 && r.height >= 44 && r.left >= frame.left - 1 && r.right <= frame.right + 1);
-  }).then(ok => assert.ok(ok, 'A continuous waveform should span the recorder below three full touch targets'));
+  }).then(ok => assert.ok(ok, 'A continuous waveform should span the recorder above all three recording icons'));
+  const assertPhoneComposerGroups = async () => {
+    assert.ok(await page.$eval('.composer-actions', row => {
+      const rect = selector => row.querySelector(selector).getBoundingClientRect();
+      const mode = rect('#conversationMode'), pause = rect('#sessionPause'), send = rect('#sendButton');
+      const attach = rect('#attachButton');
+      const mic = rect(row.querySelector('#recordButton').hidden ? '#inlineVoice' : '#recordButton');
+      const edge = row.getBoundingClientRect(), gap = .2 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const style = getComputedStyle(row.querySelector('#sendButton'));
+      return Math.abs(attach.left - edge.left) < 1 && Math.abs(mic.left - attach.right) < 1 &&
+        mic.right <= mode.left && Math.abs(pause.left - mode.right - gap) < 1 &&
+        Math.abs(send.left - pause.right - gap) < 1 && Math.abs(send.right - edge.right) < 1 &&
+        style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.boxShadow === 'none';
+    }), 'Voice stays on the left and mode, session pause and send form a compact group on the right');
+  };
   const assertComposerRow = async () => {
     const actions = await page.evaluate(() => ['#attachButton', '#cancelRecording', '#toggleRecording', '#confirmRecording',
       '#conversationMode', '#sessionPause', '#sendButton'].map(sel => {
@@ -1968,7 +1982,7 @@ async function verifyWorkspaceVoice(page, origin) {
       Math.abs(label.right - strip.left) <= 1 && strip.right <= innerWidth;
   }), 'The selected session and recording controls fit together on a narrow phone');
   const phoneStyle = await recorderStyle();
-  await assertWaveformBars(page, '#inlineVoice', 6);
+  await assertWaveformBars(page, '#inlineVoice', 8);
   assert.deepEqual(phoneStyle.frame, toolbarStyle.frame, 'Phone and desktop use the same expanded recorder frame');
   assert.equal(await page.$eval('#recordingStrip', strip => strip.getBoundingClientRect().width), desktopStripWidth,
     'The recorder keeps its desktop width when it fits on a narrow phone');
@@ -1989,17 +2003,11 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.evaluate(() => { location.hash = 'chat'; });
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
   const phoneChatMic = await micRect();
-  assert.ok(await page.$eval('.composer-actions', row => {
-    const button = row.querySelector('#sendButton'), send = getComputedStyle(button);
-    const mode = row.querySelector('#conversationMode').getBoundingClientRect();
-    const mic = row.querySelector('#recordButton').getBoundingClientRect();
-    const gap = .2 * parseFloat(getComputedStyle(document.documentElement).fontSize);
-    return send.backgroundColor === 'rgba(0, 0, 0, 0)' && send.boxShadow === 'none' &&
-      Math.abs(mode.left - mic.right - gap) < 1;
-  }), 'The phone composer groups its controls with a compact gap and an unfilled Send icon');
+  await assertPhoneComposerGroups();
   await checkPhoneReveal('left');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneChatMic, '.composer-actions');
+  await assertPhoneComposerGroups();
   await page.tap('#conversationMode');
   const humor = '#modeOptions [data-id="humor"]';
   await page.waitForSelector(humor, {visible:true});
@@ -2024,17 +2032,21 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
   await page.waitForFunction(() => parseFloat(document.documentElement.style.getPropertyValue('--visible-height')) === 844);
   const widerMic = await micRect();
+  await assertPhoneComposerGroups();
   await page.tap('#recordButton');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(widerMic, '.composer-actions');
+  await assertPhoneComposerGroups();
   const widerWaves = await waveWidths();
   await assertPhoneWaveTrack();
-  await assertWaveformBars(page, '#inlineVoice', 6);
+  await assertWaveformBars(page, '#inlineVoice', 8);
   assert.equal(widerWaves[0], widerWaves[1]);
   assert.ok(parseFloat(widerWaves[0]) > parseFloat(leftWave),
     'The waveform grows into the available space on the wider phone');
   await page.setViewport({width:844,height:390,isMobile:true,hasTouch:true});
-  await assertWaveformBars(page, '#inlineVoice', 6);
+  await assertWaveformBars(page, '#inlineVoice', 8);
+  await assertPhoneComposerGroups();
+  await assertPhoneWaveTrack();
   await waitForWaveSignal(page, '#inlineVoice');
   await page.tap(inline + ' #cancelRecording');
 }
@@ -2961,7 +2973,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await page.goBack();
   await page.waitForSelector('#inlineVoice #toggleRecording[aria-label="暂停录音"]', {visible:true});
-  await assertWaveformBars(page, '#inlineVoice', 6);
+  await assertWaveformBars(page, '#inlineVoice', 8);
   assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.activeArtwork, 'Chat and Business use the same recording symbols');
   await page.tap('#inlineVoice #toggleRecording');
   await page.waitForSelector('#inlineVoice #resumeIcon', {visible: true});

@@ -1049,7 +1049,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 @container chat-composer (max-width: 24rem) {
   .tool-buttons #inlineVoice:has(.recording:not([hidden])) #voiceDestination {
-    position: absolute; inset-inline: .25rem; inset-block: var(--voice-caption-inset, auto 1px); z-index: 1;
+    position: absolute; inset-inline: .25rem; inset-block-end: 1px; z-index: 1;
     max-width: none; padding: 0; border: 0; text-align: center;
     font-size: .625rem; line-height: 1; pointer-events: none;
   }
@@ -1243,7 +1243,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   #composer .tool-buttons > .recording { height: 44px; }
 }
 .recording-wave { display: flex; align-items: center; gap: 2px; height: 22px; }
-#composer .tool-buttons > .recording .recording-wave span:nth-child(odd) { display: none; }
+.tool-buttons > .recording .recording-wave span:nth-child(odd) { display: none; }
 .recording-wave span {
   width: 2px;
   height: 20px;
@@ -1310,32 +1310,27 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 .voice-strip-controls .recording-wave span { max-width: 6%; }
 @media (pointer: coarse) and (max-width: 40rem), (pointer: coarse) and (max-height: 32rem) {
-  .composer-actions {
-    grid-template-columns: minmax(0, max-content) auto auto minmax(2rem, 1fr);
-    column-gap: .2rem; padding-inline: 0;
-  }
-  .composer-actions:has(.recording:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+  .composer-actions { column-gap: .2rem; padding-inline: 0; }
   .composer-actions :is(#attachButton, #recordButton, #sendButton) { width: 2rem; }
   .composer-actions :is(#conversationMode, #sessionPause) { padding-inline: .2rem; }
   #sendButton { background: transparent; box-shadow: none; }
   .tool-buttons .workspace-voice:has(#inlineVoice .recording:not([hidden])) {
-    flex: 1; max-width: 18rem; --voice-caption-inset: 1px auto;
+    flex: 1; max-width: 18rem;
   }
   .tool-buttons #inlineVoice:has(.recording:not([hidden])) { width: 100%; }
   .tool-buttons #inlineVoiceControls:has(.recording:not([hidden])) { flex: 1; }
   #recordingStrip { position: relative; justify-content: space-between; }
-  #recordingStrip > button { padding-block-end: .65rem; }
+  #recordingStrip > button { padding-block-start: .65rem; }
   #recordingStrip .recording-wave {
-    position: absolute; inset-block-end: .1rem; height: .8rem; pointer-events: none;
+    position: absolute; inset-block-start: .1rem; height: .8rem; pointer-events: none;
     width: calc(50% - .25rem); justify-content: space-around; gap: 0;
   }
   #recordingStrip .recording-wave:first-of-type { inset-inline-start: .25rem; }
   #recordingStrip .recording-wave:last-of-type { inset-inline-end: .25rem; }
-  #recordingStrip .recording-wave span { height: 100%; width: .16rem; }
-  .recording-wave span { background: var(--muted); }
-  .recording-wave span:not(:nth-child(4n)) { display: none; }
+  #recordingStrip .recording-wave span { display: none; height: 100%; width: .16rem; background: var(--muted); }
+  #recordingStrip .recording-wave span:nth-child(3n) { display: block; }
   @container chat-composer (max-width: 24rem) {
-    #inlineVoice[data-recipient] #recordingStrip > button { padding-block-start: .5rem; }
+    #inlineVoice[data-recipient] #recordingStrip > button { padding-block-end: .5rem; }
   }
   @container chat-composer (max-width: 21rem) {
     .composer-actions:has(.recording:not([hidden])) :is(#conversationMode, #sessionPause) { padding-inline: .125rem; }

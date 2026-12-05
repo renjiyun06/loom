@@ -2,57 +2,22 @@ import {spawn} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {requestBrowserAgent} from '../web/browser-agent.mjs';
-import {chromiumPath} from './chromium.mjs';
+import {checkBrowserSession, sessionBrowser} from './session-browser.mjs';
 import {root} from './paths.mjs';
 
 const binary = path.join(root, 'workspace/.tools/browser-harness/Scripts/browser-harness.exe');
 const state = path.join(root, 'state');
 
-async function liveEndpoint(profile) {
-  try {
-    const [port, route] = (await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\r?\n/);
-    if (!/^\d{1,5}$/.test(port) || !/^\/devtools\/browser\/[a-f\d-]+$/i.test(route)) return;
-    const origin = '127.0.0.1:' + port;
-    const response = await fetch('http://' + origin + '/json/version', {redirect:'error', signal:AbortSignal.timeout(750)});
-    const endpoint = 'ws://' + origin + route;
-    if (response.ok && (await response.json()).webSocketDebuggerUrl === endpoint) return endpoint;
-  } catch { /* A closed Chrome leaves its port file in the profile. */ }
-}
-
-async function sessionEndpoint(session, existingOnly) {
-  const directory = path.join(state, 'browser-profiles');
-  const profile = path.join(directory, session);
-  if (!existingOnly) await fs.mkdir(profile, {recursive:true});
-  if (!(await fs.readdir(directory)).includes(session)) throw Error('未找到与会话标识大小写完全一致的用户目录。');
-  const existing = await liveEndpoint(profile);
-  if (existing) return existing;
-  if (existingOnly) throw Error('该会话当前没有可连接的浏览器。');
-  const chrome = spawn(chromiumPath(), ['--user-data-dir=' + profile, '--remote-debugging-port=0',
-    '--no-first-run', '--no-default-browser-check'], {detached:true, stdio:'ignore'});
-  let launchError;
-  chrome.once('error', error => { launchError = error; });
-  chrome.unref();
-  for (let attempt = 0; attempt < 80; attempt++) {
-    if (launchError) throw launchError;
-    const endpoint = await liveEndpoint(profile);
-    if (endpoint) return endpoint;
-    await delay(150);
-  }
-  throw Error('指定会话的 Chrome 未开放本机连接，请检查该用户目录的浏览器。');
-}
-
 export async function runLoomBrowser(session, code, {businessDirectory, tabId, existingOnly, harnessState = path.join(state, 'browser-harness')} = {}) {
-  if (typeof session !== 'string' || !/^[a-z\d][a-z\d._-]{0,95}$/i.test(session) || session.endsWith('.') ||
-      /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(session)) throw Error('无效的 Loom 浏览器会话标识。');
+  checkBrowserSession(session);
   if (!code.trim()) throw Error('请从标准输入传入 Browser Harness 的 Python 操作。');
   await fs.access(binary);
   const lease = randomUUID();
   const target = businessDirectory && await requestBrowserAgent(businessDirectory, 'attach', lease, tabId);
   try {
-    const endpoint = target ? target.endpoint : await sessionEndpoint(session, existingOnly);
+    const endpoint = target ? target.endpoint : (await sessionBrowser(existingOnly ? 'existing' : 'open', session)).endpoint;
     if (!/^ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[a-f\d-]+$/i.test(endpoint) || (target && !target.targetId))
       throw Error('浏览器连接未指向指定的本机实例或标签页。');
     // A restarted Chrome can reuse a port. Bind the daemon to that exact browser lifetime.

@@ -131,6 +131,7 @@ applications class compile: 'install
  self attempt: ''desktop-tray-support'' during: [ self load: ''desktop-tray.st'' ].
  self attempt: ''projects'' during: [ self load: ''project-registry.st'' ].
  self attempt: ''business-programs'' during: [ self load: ''business-program-registry.st'' ].
+ self attempt: ''session-browsers'' during: [ self load: ''session-browsers.st'' ].
  self attempt: ''session-conversations'' during: [ self load: ''session-conversations.st'' ].
  self attempt: ''session-requests'' during: [ self initializeSessionRequests ].
  modelLoaded := self attempt: ''conversation-model'' during: [

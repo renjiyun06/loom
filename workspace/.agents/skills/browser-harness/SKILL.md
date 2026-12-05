@@ -5,7 +5,7 @@ description: "在 Loom 中用官方 Browser Harness 操作当前命名会话的 
 
 # Browser Harness
 
-先用 `runtime_eval` 读取 `loomSessionId`。把该标识传给 Loom 的本机入口，每次操作从标准输入传入 Harness 的 Python 代码。入口使用工作区安装的 CLI，负责打开或接续原会话目录，命令退出后保留浏览器。
+先用 `runtime_eval` 读取 `loomSessionId`。把该标识传给 Loom 的本机入口，每次操作从标准输入传入 Harness 的 Python 代码。Loom 的会话浏览器程序负责分配端口、登记用户目录和启动 Chrome，Harness 通过登记的地址附加到该实例。命令退出后保留浏览器。需要查看分配结果时使用 `LoomSessionBrowsers list`。
 
 ```powershell
 $OutputEncoding = [Text.UTF8Encoding]::new($false)

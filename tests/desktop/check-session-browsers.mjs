@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import {setTimeout as delay} from 'node:timers/promises';
+import {sessionBrowser} from '../../src/tools/session-browser.mjs';
+import {chromiumPath} from '../../src/tools/chromium.mjs';
+
+const require = createRequire(new URL('../../runtime/mermaid/package.json', import.meta.url));
+const puppeteer = require('puppeteer-core');
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-session-browser-'));
+const launched = new Set();
+const blocker = http.createServer((_request, response) => response.writeHead(404).end());
+async function open(session) {
+  const row = await sessionBrowser('open', session, directory);
+  launched.add(row.endpoint);
+  return row;
+}
+async function closeBrowser(endpoint) {
+  const browser = await puppeteer.connect({browserWSEndpoint:endpoint});
+  const exited = new Promise(resolve => browser.once('disconnected', resolve));
+  await browser.close();
+  await exited;
+  launched.delete(endpoint);
+}
+try {
+  await assert.rejects(sessionBrowser('existing', 'unused', directory));
+  const [a, secondA, b] = await Promise.all([open('alpha'), open('alpha'), open('beta')]);
+  assert.equal(a.endpoint, secondA.endpoint);
+  assert.notEqual(a.port, b.port);
+  assert.notEqual(a.profile, b.profile);
+  for (const row of [a, b]) assert.ok(row.port >= 29222 && row.port <= 30222);
+  assert.equal((await sessionBrowser('list', undefined, directory)).length, 2);
+  await assert.rejects(open('ALPHA'), /不匹配/);
+
+  // Recover a running browser even if the launcher died before recording it.
+  const db = new DatabaseSync(path.join(directory, 'session-browsers.sqlite'));
+  db.prepare('DELETE FROM browsers WHERE session=?').run('alpha');
+  db.close();
+  assert.equal((await sessionBrowser('existing', 'alpha', directory)).endpoint, a.endpoint);
+
+  await closeBrowser(b.endpoint);
+  await delay(700);
+  const restarted = await open('beta');
+  assert.equal(restarted.port, b.port);
+  assert.notEqual(restarted.endpoint, b.endpoint);
+
+  await closeBrowser(a.endpoint);
+  await delay(700);
+  await new Promise((resolve, reject) => blocker.once('error', reject).listen(a.port, '127.0.0.1', resolve));
+  await assert.rejects(sessionBrowser('existing', 'alpha', directory), /没有可连接/);
+  const moved = await open('alpha');
+  assert.notEqual(moved.port, a.port);
+  assert.notEqual(moved.port, b.port);
+  assert.equal(moved.profile, a.profile);
+  assert.equal((await sessionBrowser('existing', 'alpha', directory)).endpoint, moved.endpoint);
+  const oldBrowser = await puppeteer.launch({executablePath:chromiumPath(), headless:true,
+    userDataDir:path.join(directory, 'browser-profiles', 'legacy'), args:['--remote-debugging-port=0']});
+  try {
+    const legacy = await sessionBrowser('existing', 'legacy', directory);
+    assert.equal(legacy.endpoint, oldBrowser.wsEndpoint());
+    await assert.rejects(open('legacy'), /旧 Chrome/);
+  } finally {
+    await oldBrowser.close();
+  }
+  console.log('Session isolation, concurrent launches, recovery, stable ports and occupied-port reassignment passed.');
+} finally {
+  if (blocker.listening) {
+    blocker.closeAllConnections();
+    await new Promise(resolve => blocker.close(resolve));
+  }
+  await Promise.all([...launched].map(closeBrowser));
+  const resolved = await fs.realpath(directory);
+  assert.equal(path.dirname(resolved), await fs.realpath(os.tmpdir()));
+  assert.ok(path.basename(resolved).startsWith('loom-session-browser-'));
+  await fs.rm(resolved, {recursive:true, force:true, maxRetries:8, retryDelay:250});
+}

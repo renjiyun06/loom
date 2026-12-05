@@ -1,0 +1,415 @@
+"""Local project material index. The GT entry point resolves material IDs to files."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import time
+import unicodedata
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+import mineru_parser
+
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def identifier(*parts):
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, encoded(parts)))
+
+
+def searchable(text):
+    # FTS5's default tokenizer treats unspaced Chinese as one word. Keep character
+    # positions so a quoted sequence also matches one- and two-character terms.
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return re.sub(r"([\u3400-\u9fff\uf900-\ufaff\U00020000-\U000323af])", r" \1 ", text)
+
+
+def connect(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(folder / "index.sqlite", timeout=30)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA journal_mode=WAL")
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS documents(
+            id TEXT PRIMARY KEY, project TEXT NOT NULL, material TEXT NOT NULL,
+            digest TEXT NOT NULL, file TEXT NOT NULL, snapshot TEXT NOT NULL, name TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS heads(project TEXT, material TEXT, document TEXT,
+            PRIMARY KEY(project,material));
+        CREATE TABLE IF NOT EXISTS entries(id TEXT NOT NULL UNIQUE, project TEXT NOT NULL,
+            document TEXT, unit INTEGER, title TEXT NOT NULL, body TEXT NOT NULL,
+            locator TEXT NOT NULL, blocks TEXT NOT NULL, refs TEXT NOT NULL,
+            UNIQUE(document,unit));
+        CREATE INDEX IF NOT EXISTS entry_project ON entries(project);
+        CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title,body);
+    """)
+    return db
+
+
+@contextmanager
+def material_lock(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "write.lock").open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                raise mineru_parser.Pending("同一份资料正在收录") from None
+        else:
+            import fcntl
+
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise mineru_parser.Pending("同一份资料正在收录") from None
+        yield
+
+
+def snapshot(file, folder):
+    with file.open("rb") as src:
+        digest = hashlib.file_digest(src, "sha256").hexdigest()
+        dest = folder / digest / file.name
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            src.seek(0)
+            with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as tmp:
+                temporary = Path(tmp.name)
+            try:
+                with temporary.open("wb") as out:
+                    shutil.copyfileobj(src, out)
+                with temporary.open("rb") as saved:
+                    if hashlib.file_digest(saved, "sha256").hexdigest() != digest:
+                        raise ValueError("资料在读取过程中发生变化，请重新收录")
+                temporary.replace(dest)
+            finally:
+                temporary.unlink(missing_ok=True)
+    return digest, dest
+
+
+def store_entry(
+    db, project, entry, title, body, *, document=None, unit=None, locator=None, blocks=(), refs=()
+):
+    r = db.execute(
+        """INSERT INTO entries(id,project,document,unit,title,body,locator,blocks,refs)
+        VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,
+        body=excluded.body, locator=excluded.locator, blocks=excluded.blocks, refs=excluded.refs
+        RETURNING rowid""",
+        (entry, project, document, unit, title, body, encoded(locator or {}), encoded(blocks), encoded(refs)),
+    ).fetchone()[0]
+    db.execute("DELETE FROM search WHERE rowid=?", (r,))
+    db.execute("INSERT INTO search(rowid,title,body) VALUES(?,?,?)", (r, searchable(title), searchable(body)))
+
+
+def block_text(block):
+    parts = []
+    for key in (
+        "text",
+        "image_caption",
+        "table_caption",
+        "table_body",
+        "list_items",
+        "image_footnote",
+        "table_footnote",
+        "code_caption",
+        "code_body",
+    ):
+        value = block.get(key, "")
+        if isinstance(value, list):
+            parts.extend(s for s in value if isinstance(s, str))
+        elif isinstance(value, str) and value:
+            parts.append(value)
+    return "\n".join(parts)
+
+
+def remember_document(db, project, material, doc, digest, file, copy):
+    db.execute(
+        "INSERT OR IGNORE INTO documents VALUES(?,?,?,?,?,?,?)",
+        (doc, project, material, digest, str(file), str(copy), file.name),
+    )
+    db.execute(
+        "INSERT INTO heads VALUES(?,?,?) ON CONFLICT(project,material) DO UPDATE SET document=excluded.document",
+        (project, material, doc),
+    )
+
+
+def text_units(file):
+    data = file.read_bytes()
+    charset = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    text = data.decode(charset)
+    lines = text.splitlines()
+    start = 0
+    for i in range(len(lines) + 1):
+        if i == len(lines) or not lines[i].strip():
+            if start < i:
+                yield start + 1, i, "\n".join(lines[start:i])
+            start = i + 1
+
+
+def missing_ranges(first, last, saved):
+    i = first
+    while i <= last:
+        if i in saved:
+            i += 1
+            continue
+        start = i
+        while i <= last and i not in saved:
+            i += 1
+        yield start, i - 1
+
+
+def ingest(db, base, folder, req):
+    project, material = req["project"], req["material"]
+    file = Path(req["file"])
+    pdf = file.suffix.lower() == ".pdf"
+    if not pdf and file.suffix.lower() not in (".md", ".markdown", ".txt"):
+        raise ValueError("支持 PDF、Markdown 和 TXT 资料")
+    if not pdf and ("first" in req or "last" in req):
+        raise ValueError("页段仅适用于 PDF")
+    local = folder / "materials" / identifier(project, material)
+    with material_lock(local):
+        digest, copy = snapshot(file, local)
+        doc = identifier(project, material, digest)
+
+        def activate():
+            remember_document(db, project, material, doc, digest, file, copy)
+
+        existing = {r[0] for r in db.execute("SELECT unit FROM entries WHERE document=?", (doc,))}
+        if not pdf:
+            if not existing:
+                with db:
+                    activate()
+                    for n, (start, end, text) in enumerate(text_units(copy), 1):
+                        store_entry(
+                            db,
+                            project,
+                            identifier(doc, n),
+                            file.name,
+                            text,
+                            document=doc,
+                            unit=n,
+                            locator={"startLine": start, "endLine": end},
+                            blocks=[{"type": "text", "block": 1, "text": text}],
+                        )
+            else:
+                with db:
+                    activate()
+        else:
+            import fitz
+
+            with fitz.open(copy) as source:
+                first, last = req.get("first", 1), req.get("last", len(source))
+                if not all(type(v) is int for v in (first, last)) or not 1 <= first <= last <= len(source):
+                    raise ValueError(f"页段应在原 PDF 的 1 到 {len(source)} 页以内")
+                ranges = list(missing_ranges(first, last, existing))
+                deadline = time.monotonic() + 60
+                while ranges:
+                    begin, end = ranges.pop(0)
+                    # Give a boundary paragraph its neighbours without uploading outside the
+                    # requested range or replacing blocks already cited by another session.
+                    left, right = max(first, begin - 1), min(last, end + 1)
+                    if right - left + 1 > 200:
+                        cut = left + 198
+                        ranges[:0] = [(begin, cut), (cut + 1, end)]
+                        continue
+                    part = copy.parent / "mineru-vlm" / f"{left}-{right}"
+                    try:
+                        archive = mineru_parser.package_for(base, source, left, right, part, deadline)
+                    except mineru_parser.SplitRequired:
+                        if begin < end:
+                            mid = (begin + end) // 2
+                            ranges[:0] = [(begin, mid), (mid + 1, end)]
+                            continue
+                        left = right = begin
+                        part = copy.parent / "mineru-vlm" / f"{left}-{right}"
+                        archive = mineru_parser.package_for(base, source, left, right, part, deadline)
+                    pages = mineru_parser.page_blocks(archive, right - left + 1)
+                    with db:
+                        activate()
+                        for page in range(begin, end + 1):
+                            blocks = pages[page - left]
+                            body = "\n".join(filter(None, (block_text(b) for b in blocks)))
+                            locator = {"pdfPage": page, "archive": str(archive)}
+                            printed = next(
+                                (b.get("text") for b in blocks if b["type"] == "page_number"), None
+                            )
+                            if printed:
+                                locator["printedPage"] = printed
+                            store_entry(
+                                db,
+                                project,
+                                identifier(doc, page),
+                                file.name,
+                                body,
+                                document=doc,
+                                unit=page,
+                                locator=locator,
+                                blocks=blocks,
+                            )
+                    if ranges and time.monotonic() >= deadline:
+                        raise mineru_parser.Pending("已保存完成的页段")
+                with db:
+                    activate()
+        count = db.execute("SELECT count(*) FROM entries WHERE document=?", (doc,)).fetchone()[0]
+        return {
+            "status": "ready",
+            "document": doc,
+            "material": material,
+            "indexedUnits": count,
+            "added": count - len(existing),
+        }
+
+
+def source_entry(db, project, ref):
+    row = db.execute(
+        """SELECT e.*, d.material, d.digest, d.file, d.snapshot
+        FROM entries e JOIN documents d ON d.id=e.document WHERE e.project=? AND e.id=?""",
+        (project, ref["entry"]),
+    ).fetchone()
+    if row is None:
+        raise ValueError("找不到本项目的原文条目")
+    blocks = json.loads(row["blocks"])
+    if "blocks" in ref:
+        ids = ref["blocks"]
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or any(type(i) is not int or not 1 <= i <= len(blocks) for i in ids)
+        ):
+            raise ValueError("引用了不存在的内容块")
+        blocks = [blocks[i - 1] for i in sorted(set(ids))]
+    return {
+        "entry": row["id"],
+        "material": row["material"],
+        "title": row["title"],
+        "version": row["digest"],
+        "file": row["file"],
+        "snapshot": row["snapshot"],
+        **json.loads(row["locator"]),
+        "blocks": blocks,
+    }
+
+
+def save_note(db, req):
+    project = req["project"]
+    key, title = req["key"].strip(), req["title"].strip()
+    note = req.get("text", "").strip()
+    refs = req.get("sources", [])
+    if not key or not title or not (note or refs):
+        raise ValueError("请输入笔记 key、标题及正文或出处")
+    entry = identifier(project, "note", key)
+    with db:
+        sources = [source_entry(db, project, ref) for ref in refs]
+        passages = [block_text(b) for source in sources for b in source["blocks"]]
+        body = "\n".join(filter(None, [note, *passages]))
+        store_entry(db, project, entry, title, body, locator={"note": note}, refs=refs)
+    return {"entry": entry, "title": title, "sources": len(refs)}
+
+
+def read(db, project, entry):
+    row = db.execute("SELECT * FROM entries WHERE project=? AND id=?", (project, entry)).fetchone()
+    if row is None:
+        raise ValueError("找不到本项目的索引条目")
+    if row["document"]:
+        return source_entry(db, project, {"entry": entry})
+    return {
+        "entry": entry,
+        "title": row["title"],
+        "text": json.loads(row["locator"])["note"],
+        "sources": [source_entry(db, project, ref) for ref in json.loads(row["refs"])],
+    }
+
+
+def search(db, req):
+    terms = [term for term in req["query"].split() if any(ch.isalnum() for ch in term)]
+    if not terms:
+        return []
+    expr = " AND ".join('"' + searchable(term).replace('"', '""') + '"' for term in terms)
+    rows = db.execute(
+        """SELECT e.id,e.document,e.title,e.body,e.locator,e.refs FROM search
+        JOIN entries e ON e.rowid=search.rowid LEFT JOIN heads h ON h.document=e.document
+        WHERE search MATCH ? AND e.project=? AND (e.document IS NULL OR h.document IS NOT NULL)
+        ORDER BY bm25(search,3,1), e.id LIMIT ?""",
+        (expr, req["project"], max(1, min(100, int(req.get("limit", 20))))),
+    )
+    hits = []
+    for row in rows:
+        body = row["body"]
+        offsets = [body.casefold().find(t.casefold()) for t in terms]
+        start = max(0, min((i for i in offsets if i >= 0), default=0) - 35)
+        locator = json.loads(row["locator"]) if row["document"] else {}
+        hit = {
+            "entry": row["id"],
+            "title": row["title"],
+            "kind": "source" if row["document"] else "note",
+            "snippet": body[start : start + 220],
+            **{k: v for k, v in locator.items() if k != "archive"},
+        }
+        if not row["document"]:
+            hit["sources"] = []
+            for ref in json.loads(row["refs"]):
+                source = db.execute(
+                    "SELECT title,locator FROM entries WHERE project=? AND id=?",
+                    (req["project"], ref["entry"]),
+                ).fetchone()
+                position = json.loads(source["locator"])
+                hit["sources"].append(
+                    {
+                        "entry": ref["entry"],
+                        "title": source["title"],
+                        **{k: v for k, v in position.items() if k != "archive"},
+                    }
+                )
+        hits.append(hit)
+    return hits
+
+
+def execute(base, req):
+    folder = base / "state/material-index"
+    db = connect(folder)
+    try:
+        op = req["operation"]
+        if op == "ingest":
+            try:
+                return ingest(db, base, folder, req)
+            except mineru_parser.Pending as error:
+                return {"status": "pending", "detail": str(error)}
+        if op == "note":
+            return save_note(db, req)
+        if op == "search":
+            return search(db, req)
+        if op == "read":
+            entry = req["entry"] if "entry" in req else identifier(req["document"], req["unit"])
+            return read(db, req["project"], entry)
+        if op == "rebuild":
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                for row in db.execute(
+                    "SELECT rowid,title,body FROM entries WHERE project=?", (req["project"],)
+                ):
+                    db.execute("DELETE FROM search WHERE rowid=?", (row[0],))
+                    db.execute(
+                        "INSERT INTO search(rowid,title,body) VALUES(?,?,?)",
+                        (row[0], searchable(row[1]), searchable(row[2])),
+                    )
+            return {"status": "ready"}
+        raise ValueError("未知的索引操作")
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(execute(Path(__file__).resolve().parents[2], json.load(sys.stdin))))
+    except (ValueError, TypeError, KeyError, OSError, sqlite3.Error, ImportError, RuntimeError) as error:
+        print(str(error), file=sys.stderr)
+        sys.exit(1)

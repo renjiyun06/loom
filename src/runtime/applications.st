@@ -156,6 +156,7 @@ applications class compile: 'install
  self attempt: ''zhihu-recommendations'' during: [ self installZhihuRecommendations ].
  self attempt: ''project-snapshot'' during: [ self load: ''project-snapshot.st'' ].
  self attempt: ''project-context'' during: [ self load: ''project-context.st'' ].
+ self attempt: ''material-index'' during: [ self load: ''material-index.st'' ].
  self attempt: ''project-artifacts'' during: [ self load: ''project-artifacts.st'' ].
  ^ self statuses copy'.
 applications class compile: 'initializeSessionRequests

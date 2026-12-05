@@ -1764,26 +1764,24 @@ async function verifyWorkspaceVoice(page, origin) {
     });
     const buttons = [...strip.querySelectorAll('button')].map(button => {
       const style = getComputedStyle(button), icon = getComputedStyle(button.querySelector('svg:not([hidden])'));
-      return [button.offsetWidth, button.offsetHeight, style.border, style.borderRadius, style.backgroundColor,
+      return [button.offsetWidth, button.offsetHeight, style.borderStyle, style.borderWidth, style.borderRadius, style.backgroundColor,
         icon.width, icon.height, icon.stroke, icon.strokeWidth];
     });
     return {frame:[frame.backgroundColor, frame.border, frame.borderRadius, frame.padding], waves, buttons,
       order:[...strip.children].map(child => child.id || child.className)};
   });
-  const waveWidths = (host = '#recordingStrip') => page.$$eval(host + ' .recording-wave', waves => waves.map(wave => getComputedStyle(wave).width));
-  const assertPhoneWaveTrack = () => page.$eval('#phoneRecordingMeter', meter => {
-    const strip = document.getElementById('recordingStrip');
-    const trace = meter.querySelector('.phone-recording-trace').getBoundingClientRect();
-    const waves = [...meter.querySelectorAll('.recording-wave')].map(el => el.getBoundingClientRect());
-    const visibleBars = [...meter.querySelectorAll('.recording-wave span')].filter(el => el.checkVisibility());
-    const bars = visibleBars.map(el => el.getBoundingClientRect());
-    const buttons = [...strip.querySelectorAll('button')].map(el => el.getBoundingClientRect());
-    const containerWidth = meter.parentElement.getBoundingClientRect().width;
-    return meter.checkVisibility() && meter.getBoundingClientRect().width >= containerWidth * .9 &&
-      [32,48].includes(bars.length) && bars.at(-1).right - bars[0].left >= trace.width * .9 &&
-      Math.abs(waves[0].right - waves[1].left) < 1 && trace.height >= 24 &&
-      buttons.every(r => trace.bottom <= r.top + 1 && r.width >= 44 && r.height >= 44);
-  }).then(ok => assert.ok(ok, 'The phone waveform should fill a dedicated row above full-sized recording controls'));
+  const waveWidths = () => page.$$eval('#recordingStrip .recording-wave', waves => waves.map(wave => wave.getBoundingClientRect().width));
+  const assertInlineWaves = async () => {
+    await assertWaveformBars(page, '#recordingStrip', 24);
+    assert.ok(await page.$eval('#recordingStrip', strip => {
+      const rects = [...strip.children].map(child => child.getBoundingClientRect());
+      const [cancel, leftWave, pause, rightWave, send] = rects;
+      return rects.length === 5 && leftWave.width >= 20 && Math.abs(leftWave.width - rightWave.width) < 1 &&
+        [leftWave, rightWave].every(wave => Math.abs(wave.top + wave.height / 2 - pause.top - pause.height / 2) < 1) &&
+        cancel.right <= leftWave.left + 1 && leftWave.right <= pause.left + 1 &&
+        pause.right <= rightWave.left + 1 && rightWave.right <= send.left + 1;
+    }), 'Both waveforms occupy visible space between the three buttons on the same row');
+  };
   const assertPhoneComposerGroups = async () => {
     assert.ok(await page.$eval('.composer-actions', row => {
       const rect = selector => row.querySelector(selector).getBoundingClientRect();
@@ -1984,12 +1982,13 @@ async function verifyWorkspaceVoice(page, origin) {
       Math.abs(label.right - strip.left) <= 1 && strip.right <= innerWidth;
   }), 'The selected session and recording controls fit together on a narrow phone');
   const phoneStyle = await recorderStyle();
-  await assertWaveformBars(page, '#phoneRecordingMeter', 16);
+  assert.deepEqual(phoneStyle.order, toolbarStyle.order);
+  assert.deepEqual(phoneStyle.waves, toolbarStyle.waves);
   assert.deepEqual(phoneStyle.frame, toolbarStyle.frame, 'Phone and desktop use the same expanded recorder frame');
   assert.equal(await page.$eval('#recordingStrip', strip => strip.getBoundingClientRect().width), desktopStripWidth,
     'The recorder keeps its desktop width when it fits on a narrow phone');
   assert.ok(phoneStyle.buttons.every(([width, height]) => width >= 44 && height >= 44), 'Recording controls remain touch-sized');
-  await assertPhoneWaveTrack();
+  await assertInlineWaves();
   assert.ok(await page.$eval(inline, panel => {
     const r = panel.getBoundingClientRect();
     return r.left >= 0 && r.right <= innerWidth && r.bottom < visualViewport.height && r.top > visualViewport.height / 2;
@@ -2035,19 +2034,16 @@ async function verifyWorkspaceVoice(page, origin) {
     return trigger.value === 'humor' && !trigger.disabled && trigger.getAttribute('aria-expanded') === 'false';
   });
   await assertExpandedAt(phoneChatMic, '.composer-actions');
-  assert.deepEqual((await recorderStyle()).buttons, phoneStyle.buttons, 'Chat and floating controls use the same touch targets');
-  const [leftWave, rightWave] = await waveWidths('#phoneRecordingMeter');
-  await assertPhoneWaveTrack();
-  assert.ok(await page.$eval('#phoneRecordingMeter', meter => {
-    const box = meter.getBoundingClientRect();
-    return document.elementFromPoint(box.x + box.width/2, box.y + box.height/2)?.id === 'messageInput';
-  }), 'The empty recording surface remains available for typing');
+  const phoneChatStyle = await recorderStyle();
+  assert.deepEqual(phoneChatStyle.frame, chatStyle.frame);
+  assert.deepEqual(phoneChatStyle.order, chatStyle.order);
+  assert.deepEqual(phoneChatStyle.waves, chatStyle.waves);
+  assert.deepEqual(phoneChatStyle.buttons.map(button => button.slice(2)), chatStyle.buttons.map(button => button.slice(2)));
+  assert.ok(phoneChatStyle.buttons.every(([width, height]) => width >= 24 && height >= 44));
+  const [leftWave] = await waveWidths();
+  await assertInlineWaves();
   await page.tap('#messageInput');
   await page.type('#messageInput', '录音时的草稿');
-  assert.ok(await page.$eval('#phoneRecordingMeter', meter =>
-    meter.getBoundingClientRect().top >= document.getElementById('messageInput').getBoundingClientRect().bottom));
-  assert.equal(leftWave, rightWave, 'The two waves share the remaining composer space evenly');
-  assert.ok(parseFloat(leftWave) > 0);
   await page.tap(inline + ' #cancelRecording');
   assert.equal(await page.$eval('#messageInput', input => input.value), '录音时的草稿');
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
@@ -2059,33 +2055,29 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(widerMic, '.composer-actions');
   await assertPhoneComposerGroups();
-  const widerWaves = await waveWidths('#phoneRecordingMeter');
-  await assertPhoneWaveTrack();
-  await assertWaveformBars(page, '#phoneRecordingMeter', 24);
-  assert.equal(widerWaves[0], widerWaves[1]);
-  assert.ok(parseFloat(widerWaves[0]) > parseFloat(leftWave),
+  const widerWaves = await waveWidths();
+  await assertInlineWaves();
+  assert.ok(widerWaves[0] > leftWave,
     'The waveform grows into the available space on the wider phone');
   await page.setViewport({width:844,height:390,isMobile:true,hasTouch:true});
-  await assertWaveformBars(page, '#phoneRecordingMeter', 24);
   await assertPhoneComposerGroups();
-  await assertPhoneWaveTrack();
-  await waitForWaveSignal(page, '#phoneRecordingMeter');
+  await assertInlineWaves();
+  await waitForWaveSignal(page, '#recordingStrip');
   await page.tap(inline + ' #toggleRecording');
-  await page.waitForFunction(() => document.querySelector('#phoneRecordingMeter .phone-recording-state').textContent === '已暂停');
-  const levels = () => page.$$eval('#phoneRecordingMeter .recording-wave span', bars => bars.map(bar => bar.style.transform));
+  await page.waitForFunction(() => document.querySelector('#inlineVoiceState').textContent === '已暂停');
+  const levels = () => page.$$eval('#recordingStrip .recording-wave span', bars => bars.map(bar => bar.style.transform));
   const pausedLevels = await levels();
   await new Promise(resolve => setTimeout(resolve, 150));
   assert.deepEqual(await levels(), pausedLevels);
   await page.setViewport({width:1100,height:800,isMobile:true,hasTouch:true});
-  await page.waitForSelector('#phoneRecordingMeter', {hidden:true});
   await assertWaveformBars(page, '#recordingStrip', 24);
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
-  await page.waitForSelector('#phoneRecordingMeter[data-phase="paused"]', {visible:true});
+  await assertInlineWaves();
   assert.deepEqual(await levels(), pausedLevels);
   await page.tap(inline + ' #toggleRecording');
-  await page.waitForFunction(() => document.querySelector('#phoneRecordingMeter .phone-recording-state').textContent === '录音中');
+  await page.waitForFunction(() => document.querySelector('#inlineVoiceState').textContent === '录音中');
   await page.tap(inline + ' #cancelRecording');
-  await page.waitForSelector('#phoneRecordingMeter', {hidden:true});
+  await page.waitForSelector('#recordingStrip', {hidden:true});
 }
 
 async function verifyCanvasSessionDetails(page, expectedActivity) {
@@ -3010,7 +3002,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await page.goBack();
   await page.waitForSelector('#inlineVoice #toggleRecording[aria-label="暂停录音"]', {visible:true});
-  await assertWaveformBars(page, '#phoneRecordingMeter', 24);
+  await assertWaveformBars(page, '#recordingStrip', 24);
   assert.deepEqual(await visibleRecorderArtwork(page), canvasRecorder.activeArtwork, 'Chat and Business use the same recording symbols');
   await page.tap('#inlineVoice #toggleRecording');
   await page.waitForSelector('#inlineVoice #resumeIcon', {visible: true});

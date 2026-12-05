@@ -21,6 +21,8 @@ const recordButton = $("recordButton");
 const recordingStrip = $("recordingStrip");
 const workspaceVoice = $("workspaceVoice");
 const inlineVoice = $("inlineVoice");
+const businessToolbarVoice = $("businessToolbarVoice");
+const businessToolbarRecord = $("businessToolbarRecord");
 const chatVoiceHost = $("audioInput").parentElement;
 const cancelRecordingButton = $("cancelRecording");
 const toggleRecordingButton = $("toggleRecording");
@@ -159,6 +161,7 @@ function businessSessionChat() {
       $("chat").append(messageScroll, chatBottom);
       readingSurface = authenticated && workspacePage === "chat" ? "chat" : null;
       if (authenticated && previous) bindChat(previous);
+      syncVoiceSurface();
     },
   };
 }
@@ -1975,9 +1978,18 @@ function setSendingIcon(button, pending) {
 }
 
 function currentRecordButton() {
+  if (!inlineVoice.hidden) return inlineRecordButton();
   if (!interactiveBusinessPage()) return recordButton;
   const id = $("businessVoicePanel").dataset.session ?? "main";
   return $("businessCanvas").querySelector(`.bc-voice-button[data-session="${CSS.escape(id)}"]`) ?? recordButton;
+}
+
+function voiceInComposer() {
+  return workspacePage === "chat" || (interactiveBusinessPage() && chatBeforePanel !== undefined);
+}
+
+function inlineRecordButton() {
+  return inlineVoice.parentElement === businessToolbarVoice ? businessToolbarRecord : recordButton;
 }
 
 function closeInlineVoice() {
@@ -1987,18 +1999,21 @@ function closeInlineVoice() {
   inlineVoice.removeAttribute("data-opening");
   showError("inlineVoiceNotice");
   syncVoiceSurface();
-  if (restore && recordButton.getClientRects().length) recordButton.focus({preventScroll:true});
+  const button = inlineRecordButton();
+  if (restore && button.getClientRects().length) button.focus({preventScroll:true});
 }
 
-function openInlineVoice() {
-  if (recordButton.disabled) return;
+function openInlineVoice(event) {
+  const button = event.currentTarget;
+  if (button.disabled) return;
+  if (button.parentElement !== inlineVoice.parentElement) button.parentElement.append(inlineVoice);
   if (inlineVoice.hidden) {
     inlineVoice.hidden = false;
     inlineVoice.setAttribute("data-opening", "");
     showError("inlineVoiceNotice");
   }
   syncVoiceSurface();
-  if (!recording) startRecording(workspacePage === "chat" ? "chat" : "workspace");
+  if (!recording) startRecording(button === recordButton && voiceInComposer() ? "chat" : "workspace");
   const control = !toggleRecordingButton.disabled ? toggleRecordingButton :
     recording?.file && !confirmRecordingButton.disabled ? confirmRecordingButton : inlineVoice;
   control.focus({preventScroll:true});
@@ -2007,26 +2022,40 @@ function openInlineVoice() {
 function syncVoiceSurface() {
   const panel = $("businessVoicePanel");
   const board = interactiveBusinessPage();
-  const toolbarChat = workspacePage === "chat" ? chatId : "main";
+  const inComposer = voiceInComposer();
+  const standing = board && inComposer;
+  const toolbarChat = inComposer ? chatId : "main";
   const otherDraft = Boolean(recording && recording.chatId !== toolbarChat);
-  if (otherDraft) inlineVoice.hidden = true;
-  const expanded = !inlineVoice.hidden;
   const dock = $("workspaceVoiceDock");
-  const buttonHost = workspacePage === "chat" ? chatVoiceHost : board ? $("businessTools") : dock;
+  const buttonHost = inComposer ? chatVoiceHost : board ? $("businessTools") : dock;
+  if (businessToolbarVoice) {
+    // Keep an open main-session recorder on the canvas toolbar when its shared button moves into a card.
+    if (standing && workspaceVoice.parentElement === $("businessTools") && !inlineVoice.hidden) businessToolbarVoice.append(inlineVoice);
+    if (!standing && inlineVoice.parentElement === businessToolbarVoice) workspaceVoice.append(inlineVoice);
+    businessToolbarVoice.hidden = !standing;
+  }
   if (workspaceVoice.parentElement !== buttonHost) {
     inlineVoice.removeAttribute("data-opening");
     if (buttonHost === chatVoiceHost) $("attachButton").after(workspaceVoice);
     else buttonHost.append(workspaceVoice);
   }
   dock.hidden = !authenticated || buttonHost !== dock;
-  const voiceLabel = chatLabel(toolbarChat);
-  inlineVoice.setAttribute("aria-label", voiceLabel + "语音输入");
-  recordButton.disabled = otherDraft;
-  setButtonLabel(recordButton, recording && !otherDraft ? "查看" + voiceLabel + "录音" : canRecord ? "开始" + voiceLabel + "录音" : "选择语音文件");
-  recordButton.hidden = expanded;
-  recordButton.setAttribute("aria-expanded", String(expanded));
+  const trigger = inlineRecordButton();
+  const inlineChat = trigger === businessToolbarRecord ? "main" : toolbarChat;
+  if (recording && recording.chatId !== inlineChat) inlineVoice.hidden = true;
+  const expanded = !inlineVoice.hidden;
+  inlineVoice.setAttribute("aria-label", chatLabel(inlineChat) + "语音输入");
+  function updateTrigger(button, id) {
+    const label = chatLabel(id);
+    button.disabled = Boolean(recording && recording.chatId !== id);
+    setButtonLabel(button, recording && !button.disabled ? "查看" + label + "录音" : canRecord ? "开始" + label + "录音" : "选择语音文件");
+    button.hidden = expanded && button === trigger;
+    button.setAttribute("aria-expanded", String(button.hidden));
+  }
+  updateTrigger(recordButton, toolbarChat);
+  if (businessToolbarRecord) updateTrigger(businessToolbarRecord, "main");
   const onCanvas = panel && !expanded && authenticated && board;
-  recordingStrip.hidden = !recording || (otherDraft && !onCanvas);
+  recordingStrip.hidden = !recording || (otherDraft && !expanded && !onCanvas);
   const host = expanded ? $("inlineVoiceControls") : onCanvas ? $("businessVoiceControls") : chatVoiceHost;
   if (recordingStrip.parentElement !== host) {
     if (host === chatVoiceHost) $("audioInput").before(recordingStrip);
@@ -2317,7 +2346,7 @@ function toggleRecording() {
 function confirmRecording() {
   if (confirmRecordingButton.disabled) return;
   const draft = recording;
-  draft.withAttachments = draft.source === "chat" && workspacePage === "chat" && draft.chatId === chatId;
+  draft.withAttachments = draft.source === "chat" && voiceInComposer() && draft.chatId === chatId;
   draft.restoreFocus = document.activeElement === confirmRecordingButton;
   if (draft.file) {
     submitMessage(draft.file);
@@ -2452,6 +2481,7 @@ $("audioInput").addEventListener("change", (event) => {
   if (!confirmRecordingButton.disabled && document.activeElement === document.body) confirmRecordingButton.focus({ preventScroll: true });
 });
 recordButton.addEventListener("click", openInlineVoice);
+businessToolbarRecord?.addEventListener("click", openInlineVoice);
 $("dismissVoiceNotice").addEventListener("click", closeInlineVoice);
 toggleRecordingButton.addEventListener("click", toggleRecording);
 confirmRecordingButton.addEventListener("click", confirmRecording);

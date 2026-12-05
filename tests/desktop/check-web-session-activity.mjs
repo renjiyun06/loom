@@ -1275,7 +1275,11 @@ async function verifyCanvasKeyboard(page) {
   assert.equal(await page.$(panel + ' #chatActivityRail'), null);
   assert.equal(await page.$eval(field, el => el.value), '聊天文字草稿');
   assert.deepEqual(await draftNames(), ['chat-draft.txt']);
-  assert.equal(await page.$(panel + ' form use[href="#lucide-mic"]'), null);
+  assert.ok(await page.$eval(panel + ' #recordButton', mic => {
+    const attach = document.querySelector('#attachButton').getBoundingClientRect(), rect = mic.getBoundingClientRect();
+    return mic.checkVisibility() && document.querySelector('#attachButton').nextElementSibling.contains(mic) &&
+      Math.abs(attach.right - rect.left) <= 1 && Math.abs(attach.top + attach.height/2 - rect.top - rect.height/2) <= 1;
+  }), 'The standing composer uses the Chat microphone immediately after the attachment button');
   await page.click(panel + ' [aria-label="移除附件 chat-draft.txt"]');
   const chooser = page.waitForFileChooser();
   await page.click(panel + ' [data-attach]');
@@ -1355,6 +1359,33 @@ async function verifyCanvasKeyboard(page) {
   await page.click(panel + ' button[type=submit]');
   assert.match(await (await fileOnly).fetchPostData(), /name="files"; filename="only.txt"/);
   await page.waitForFunction(sel => document.querySelector(sel + ' .draft-files').hidden, {}, panel);
+  await pasteFile('voice-note.txt', 'Cedar voice attachment');
+  await page.type(field, '保留语音旁的文字草稿');
+  for (const [trigger, host, endpoint] of [
+    ['#businessToolbarRecord', '#businessTools', '/api/messages'],
+    [panel + ' #recordButton', panel, '/api/chat/cedar/messages'],
+  ]) {
+    await page.click(trigger);
+    const toggle = host + ' #inlineVoice #toggleRecording';
+    await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible:true});
+    const hit = await page.$eval(toggle, async button => {
+      await Promise.all(button.closest('.voice-strip-controls').getAnimations().map(animation => animation.finished));
+      const box = button.getBoundingClientRect();
+      return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('button')?.id;
+    });
+    assert.equal(hit, 'toggleRecording', 'The pause control must be reachable after the recorder opens');
+    await page.click(toggle);
+    await page.waitForSelector(toggle + '[aria-label="继续录音"]:enabled', {visible:true});
+    assert.ok(await page.$eval(host === panel ? '#businessToolbarRecord' : panel + ' #recordButton', el => el.disabled));
+    const posted = page.waitForRequest(req => new URL(req.url()).pathname === endpoint && req.method() === 'POST');
+    await page.click(host + ' #inlineVoice #confirmRecording');
+    const body = await (await posted).fetchPostData();
+    assert.match(body, /name="audio"; filename=/);
+    assert.equal(body.includes('filename="voice-note.txt"'), host === panel);
+    await page.waitForSelector(trigger + ':enabled', {visible:true});
+    assert.equal(await page.$eval(field, el => el.value), '保留语音旁的文字草稿');
+  }
+  assert.deepEqual(await draftNames(), []);
   await page.click(panel + ' header button');
   await page.waitForFunction(() => !document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
   assert.ok(await page.$eval('#chat', el => window.originalChatControls.every(node => el.contains(node))));

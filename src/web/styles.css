@@ -1237,9 +1237,13 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .workspace-voice, .business-voice-panel {
   --voice-button-width: 1.75rem;
   --voice-button-height: 1.75rem;
-  --voice-strip-width: clamp(9rem, 47vw, 12rem);
+  --voice-strip-width: min(12rem, 60vw);
 }
 .workspace-voice { position: relative; flex: none; display: flex; align-items: center; }
+.composer-actions .workspace-voice {
+  /* Reserve room for the attachment, session and send controls on the same row. */
+  --voice-strip-width: clamp(9rem, calc(100vw - 11rem), 12rem);
+}
 #inlineVoice { display: flex; align-items: center; }
 #voiceRecipientList {
   display: flex; align-items: center; max-width: min(18rem, 56vw);
@@ -1570,7 +1574,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 
 @media (max-width: 22rem) {
-  .workspace-voice { --voice-strip-width: 9rem; }
   .composer-actions:has(.recording:not([hidden])) { column-gap: 0; }
   .phone-chat-header {
     column-gap: .15rem;

@@ -180,10 +180,6 @@
 #businessTools .workspace-voice { box-shadow: inset 1px 0 var(--line); }
 .workspace-voice-dock { z-index: 5; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
-  :is(.workspace-voice-dock, .business-voice-panel, .tool-buttons #inlineVoice):has(.recording:not([hidden])) {
-    background: transparent;
-    border-color: transparent;
-  }
   .tool-buttons #inlineVoice:has(.recording:not([hidden])) { margin-block: calc(-.1rem - 1px); }
 }
 @media (pointer: coarse) {

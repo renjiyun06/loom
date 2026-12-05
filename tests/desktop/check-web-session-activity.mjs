@@ -1751,6 +1751,8 @@ async function verifyWorkspaceVoice(page, origin) {
     assert.ok(states[2].left && states[2].right);
   }
   const micRect = () => page.$eval('#recordButton', mic => mic.getBoundingClientRect().toJSON());
+  const recipientRow = () => page.$$eval('#voiceRecipientList button', options =>
+    options.map(option => [option.textContent, getComputedStyle(option).fontSize, option.offsetTop - options[0].offsetTop]));
   const recorderStyle = () => page.$eval('#recordingStrip', strip => {
     const frame = getComputedStyle(strip.closest('.tool-buttons #inlineVoice, .canvas-toolbar'));
     const waves = [...strip.querySelectorAll('.recording-wave')].map(wave => {
@@ -1831,6 +1833,7 @@ async function verifyWorkspaceVoice(page, origin) {
     return Math.abs(rect.y + rect.height / 2 - mic.y - mic.height / 2) <= 1;
   }, dockMic), 'Recipients expand on the microphone row');
   assert.deepEqual(await page.$$eval('#voiceRecipientList [data-id]', options => options.map(o=>[o.dataset.id,o.textContent])), [['main','main'],['cedar','cedar']]);
+  const desktopRecipients = await recipientRow();
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
   await openVoice();
@@ -1896,6 +1899,7 @@ async function verifyWorkspaceVoice(page, origin) {
   assert.equal(await page.$eval('#voiceDestination', el=>el.innerText), 'main');
   await assertExpandedAt(canvasMic, '#businessTools');
   const toolbarStyle = await recorderStyle();
+  const desktopStripWidth = await page.$eval('#recordingStrip', strip => strip.getBoundingClientRect().width);
   assert.deepEqual(chatStyle, toolbarStyle, 'Chat and Business should display the same expanded recorder');
   assert.deepEqual(await waveWidths(), chatWaveWidths, 'The two waveforms should occupy the same space on desktop');
   for (const id of ['cancelRecording', 'toggleRecording', 'confirmRecording']) {
@@ -1917,6 +1921,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await openVoice();
   const phoneRecipient = '#voiceRecipientList [data-id="cedar"]';
+  assert.deepEqual(await recipientRow(), desktopRecipients, 'Phone and desktop show the same session names on one row');
   assert.ok(await page.$eval(phoneRecipient, option => {
     const r = option.getBoundingClientRect();
     return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
@@ -1937,6 +1942,10 @@ async function verifyWorkspaceVoice(page, origin) {
       Math.abs(label.right - strip.left) <= 1 && strip.right <= innerWidth;
   }), 'The selected session and recording controls fit together on a narrow phone');
   const phoneStyle = await recorderStyle();
+  assert.deepEqual(phoneStyle.frame, toolbarStyle.frame, 'Phone and desktop use the same expanded recorder frame');
+  assert.equal(await page.$eval('#recordingStrip', strip => strip.getBoundingClientRect().width), desktopStripWidth,
+    'The recorder keeps its desktop width when it fits on a narrow phone');
+  assert.ok(phoneStyle.buttons.every(([width, height]) => width >= 44 && height >= 44), 'Recording controls remain touch-sized');
   const phoneWaveWidths = await waveWidths();
   assert.ok(await page.$eval(inline, panel => {
     const r = panel.getBoundingClientRect();
@@ -1951,9 +1960,18 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneChatMic, '.composer-actions');
   assert.deepEqual(await recorderStyle(), phoneStyle, 'The compact Chat recorder should match the touch toolbar');
-  assert.deepEqual(await waveWidths(), phoneWaveWidths, 'A narrow phone should allocate the same width to the two waveforms');
+  const [leftWave, rightWave] = await waveWidths();
+  assert.equal(leftWave, rightWave, 'The two waves share the remaining composer space evenly');
+  assert.ok(parseFloat(leftWave) > 0);
   await page.tap(inline + ' #cancelRecording');
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
+  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+  const widerMic = await micRect();
+  await page.tap('#recordButton');
+  await page.waitForSelector(active, {visible:true});
+  await assertExpandedAt(widerMic, '.composer-actions');
+  assert.deepEqual(await waveWidths(), phoneWaveWidths, 'With enough room the touch composer matches the workspace recorder');
+  await page.tap(inline + ' #cancelRecording');
 }
 
 async function verifyCanvasSessionDetails(page, expectedActivity) {

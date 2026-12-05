@@ -56,7 +56,8 @@ export function createDepthView(svg, world, scene, onMode) {
     if (next && !scene().bounds) return;
     cancelAnimationFrame(frame); frame=0; finishDrag();
     active=next; const target=next?1:0, start=progress, begin=performance.now();
-    toggle.setAttribute("aria-pressed",String(next)); toggle.textContent=next?"返回平面":"多层视图";
+    toggle.setAttribute("aria-pressed",String(next));
+    toggle.title=next?"返回平面":"多层视图";
     options.hidden=hint.hidden=!next;
     if (next) { stage.dataset.depth="true"; drawing.inert=true; input.hidden=false; input.focus({preventScroll:true}); onMode(); }
     const duration=instant||reduced.matches?0:340*Math.abs(target-start);

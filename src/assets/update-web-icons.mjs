@@ -8,7 +8,7 @@ const names = [
   'activity', 'arrow-down', 'brain', 'check', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up',
   'circle', 'circle-alert', 'circle-question-mark', 'clock', 'code-xml', 'component', 'database',
   'ellipsis-vertical', 'eye', 'eye-off', 'file', 'file-pen-line', 'file-text', 'folder', 'image', 'inbox',
-  'list-checks', 'mail', 'message-square', 'message-square-reply', 'message-square-text', 'mic', 'minus',
+  'layers', 'list-checks', 'mail', 'message-square', 'message-square-reply', 'message-square-text', 'mic', 'minus',
   'network', 'paperclip', 'pause', 'play', 'plus', 'rotate-ccw', 'scan', 'search', 'send', 'settings',
   'shrink', 'terminal', 'wrench', 'x',
 ];

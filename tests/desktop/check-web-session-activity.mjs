@@ -1131,11 +1131,19 @@ async function verifyDepthView(page) {
     });
   }
   const before=await state();
-  assert.equal(await page.$eval('#businessDepth', el=>el.textContent),'多层视图');
+  const depthButton = '#businessTools > #businessDepth';
+  const readButton = () => page.$eval(depthButton, el => ({
+    label: el.getAttribute('aria-label'), pressed: el.getAttribute('aria-pressed'), title: el.title,
+    icon: el.querySelector('use')?.getAttribute('href'), drawn: el.querySelector('use')?.getBBox().width > 0 && el.checkVisibility(),
+  }));
+  const flatButton = {label:'多层视图', pressed:'false', title:'多层视图', icon:'#lucide-layers', drawn:true};
+  assert.deepEqual(await readButton(), flatButton);
+  assert.equal(await page.$eval('#businessDepthOptions', el => el.checkVisibility()), false);
   assert.equal(await page.$('#businessCanvas .bc-layer-divider'),null);
   await page.click('#businessDepth');
   await page.waitForFunction(()=>document.querySelector('.bc-depth-decor')?.style.opacity === '1');
   const start=await state();
+  assert.deepEqual(await readButton(), {...flatButton, pressed:'true', title:'返回平面'});
   assert.ok(start.projected.includes('perspective(') && start.projected.includes('matrix3d('));
   assert.ok(await page.$eval('.bc-upper-surface #businessCanvas', canvas =>
     canvas.querySelectorAll('.bc-node').length > 0 && canvas.querySelector('.bc-sheet-title').textContent === '业务层'));
@@ -1162,6 +1170,12 @@ async function verifyDepthView(page) {
   await page.keyboard.press('Escape');
   await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
   const after=await state(); assert.equal(after.projected,'');
+  assert.deepEqual(await readButton(), flatButton);
+  await page.click(depthButton);
+  await page.waitForSelector('#businessDepthOptions', {visible:true});
+  await page.click(depthButton);
+  await page.waitForFunction(()=>!document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
+  assert.deepEqual(await readButton(), flatButton);
   assert.equal(after.flat,before.flat); assert.equal(after.saved,before.saved);
   const mainSelector='#businessCanvas [data-node-id="session:main"]';
   const activity=mainSelector+' .bc-activity-toggle';
@@ -1497,11 +1511,11 @@ async function verifyWorkspaceVoice(page, origin) {
   assert.ok(await page.$eval('#businessTools', tools => {
     const buttons = [...tools.querySelectorAll('button')].filter(b => b.checkVisibility());
     const rect = tools.getBoundingClientRect(), stage = tools.parentElement.getBoundingClientRect();
-    return buttons.length === 5 && buttons.at(-1).id === 'recordButton' &&
+    return buttons.length === 6 && buttons.at(-1).id === 'recordButton' &&
       buttons.every(b => b.offsetWidth <= 30 && b.offsetHeight <= 30) &&
       stage.right - rect.right < 12 && stage.bottom - rect.bottom < 12;
   }));
-  for (const id of ['businessZoomOut', 'businessZoomIn', 'businessFit', 'businessReset', 'recordButton']) {
+  for (const id of ['businessZoomOut', 'businessZoomIn', 'businessFit', 'businessReset', 'businessDepth', 'recordButton']) {
     await assertNoMouseFeedback(page, '#businessTools #' + id);
   }
   const canvasMic = await micRect();
@@ -1942,7 +1956,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-subtitle', el => el.textContent), '1 份资料');
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
   assert.deepEqual(await page.$$eval('#businessPage .business-tools button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
-    ['businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut', 'recordButton']);
+    ['businessDepth', 'businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut', 'recordButton']);
   const toolbar = await page.$eval('#businessReset', button => {
     const tools = button.closest('.business-tools').getBoundingClientRect();
     const stage = button.closest('.business-stage').getBoundingClientRect();

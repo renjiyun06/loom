@@ -88,6 +88,7 @@ SOFTWARE.</metadata>
         <g id="lucide-folder"><path d="M 20 20 C 21.1046 20 22 19.1046 22 18 V 8 C 22 6.8954 21.1046 6 20 6 H 12.1 C 11.4203 6.0067 10.7838 5.6677 10.41 5.1 L 9.6 3.9 C 9.2301 3.3383 8.6026 3.0001 7.93 3 H 4 C 2.8954 3 2 3.8954 2 5 V 18 C 2 19.1046 2.8954 20 4 20 Z" /></g>
         <g id="lucide-image"><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /><circle cx="9" cy="9" r="2" /><path d="M 21 15 L 17.914 11.914 C 17.133 11.1332 15.867 11.1332 15.086 11.914 L 6 21" /></g>
         <g id="lucide-inbox"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12" /><path d="M 5.45 5.11 L 2 12 V 18 C 2 19.1046 2.8954 20 4 20 H 20 C 21.1046 20 22 19.1046 22 18 V 12 L 18.55 5.11 C 18.2123 4.4303 17.5189 4.0004 16.76 4 H 7.24 C 6.4811 4.0004 5.7877 4.4303 5.45 5.11 Z" /></g>
+        <g id="lucide-layers"><path d="M 12.83 2.18 C 12.3028 1.9395 11.6972 1.9395 11.17 2.18 L 2.6 6.08 C 2.2374 6.2399 2.0035 6.5987 2.0035 6.995 C 2.0035 7.3913 2.2374 7.7501 2.6 7.91 L 11.18 11.82 C 11.7072 12.0605 12.3128 12.0605 12.84 11.82 L 21.42 7.92 C 21.7826 7.7601 22.0165 7.4013 22.0165 7.005 C 22.0165 6.6087 21.7826 6.2499 21.42 6.09 Z" /><path d="M 2 12 C 1.999 12.3906 2.2255 12.746 2.58 12.91 L 11.18 16.82 C 11.7044 17.0574 12.3056 17.0574 12.83 16.82 L 21.41 12.92 C 21.7717 12.7574 22.0031 12.3965 22 12" /><path d="M 2 17 C 1.999 17.3906 2.2255 17.746 2.58 17.91 L 11.18 21.82 C 11.7044 22.0574 12.3056 22.0574 12.83 21.82 L 21.41 17.92 C 21.7717 17.7574 22.0031 17.3965 22 17" /></g>
         <g id="lucide-list-checks"><path d="M 13 5 H 21" /><path d="M 13 12 H 21" /><path d="M 13 19 H 21" /><path d="M 3 17 L 5 19 L 9 15" /><path d="M 3 7 L 5 9 L 9 5" /></g>
         <g id="lucide-mail"><path d="M 22 7 L 13.009 12.727 C 12.3879 13.0877 11.6211 13.0877 11 12.727 L 2 7" /><rect x="2" y="4" width="20" height="16" rx="2" /></g>
         <g id="lucide-message-square"><path d="M 22 17 C 22 18.1046 21.1046 19 20 19 H 6.828 C 6.2976 19.0001 5.789 19.2109 5.414 19.586 L 3.212 21.788 C 3.0089 21.991 2.7036 22.0517 2.4383 21.9419 C 2.173 21.832 2 21.5731 2 21.286 V 5 C 2 3.8954 2.8954 3 4 3 H 20 C 21.1046 3 22 3.8954 22 5 Z" /></g>
@@ -370,12 +371,9 @@ SOFTWARE.</metadata>
           <p class="business-notice" id="businessNotice" role="status" hidden></p>
           <div class="business-drawing"><svg class="business-canvas" id="businessCanvas" role="group" tabindex="0" aria-label="业务组件关系画布"></svg></div>
           <div id="businessOrbit" tabindex="0" role="group" aria-label="多层视图，上方是业务层，下方是示例层。方向键旋转，按住 Shift 平移，加减键缩放，Esc 返回平面" hidden></div>
-          <div class="bc-view-tools" role="group" aria-label="画布视角">
-            <button type="button" id="businessDepth" aria-pressed="false" aria-controls="businessOrbit" disabled>多层视图</button>
-            <div id="businessDepthOptions" hidden>
-              <label>层距 <input id="businessDepthGap" type="range" min="55" max="145" value="100"></label>
-              <button type="button" id="businessDepthHome">视角复位</button>
-            </div>
+          <div class="bc-view-tools" id="businessDepthOptions" role="group" aria-label="画布视角" hidden>
+            <label>层距 <input id="businessDepthGap" type="range" min="55" max="145" value="100"></label>
+            <button type="button" id="businessDepthHome">视角复位</button>
           </div>
           <div class="bc-orbit-help" hidden>拖动旋转 · 转到正面松手返回平面 · Shift 拖动平移 · 滚轮缩放</div>
           <svg id="businessMinimap" class="business-minimap" role="group" tabindex="0" aria-label="画布小地图" aria-describedby="businessMinimapHelp" aria-controls="businessCanvas" hidden>
@@ -395,6 +393,7 @@ SOFTWARE.</metadata>
             <button type="button" id="businessZoomIn" aria-label="放大画布"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-plus"></use></svg></button>
             <button type="button" id="businessFit" aria-label="适应画布"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-scan"></use></svg></button>
             <button type="button" id="businessReset" aria-label="还原布局"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-rotate-ccw"></use></svg></button>
+            <button type="button" id="businessDepth" aria-label="多层视图" title="多层视图" aria-pressed="false" aria-controls="businessOrbit" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-layers"></use></svg></button>
           </div>
         </div>
       </main>

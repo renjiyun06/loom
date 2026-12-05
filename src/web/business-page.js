@@ -49,7 +49,7 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, fetchApi, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, onReaderHost}) {
+export function createBusinessPage({api, fetchApi, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, bindDraftAttachments, onReaderHost}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
@@ -66,7 +66,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     }
   }
 
-  const details = createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, isInteractiveChat, createCardMessages, onReaderHost,
+  const details = createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, isInteractiveChat, createCardMessages, bindDraftAttachments, onReaderHost,
     onToggle(id, open) {
       if (id === "browser" && open) phoneBrowser?.releaseMedia();
       desktopCanvas.toggleDetails(id, open);
@@ -297,7 +297,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
   return {show, hide, reset, openReader, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
-function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {
+function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, bindDraftAttachments, onQueueChange, onReaderHost}) {
   const activities = new Map();
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueKey, queueNotice = "正在读取队列…";
@@ -508,7 +508,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       for (const audio of body.querySelectorAll("audio")) audio.pause();
     }
     return {
-      sendText: messages.sendText,
+      sendMessage: messages.sendMessage,
       refresh() { bottom(); feed.refresh(); },
       show(registered) {
         if (registered) {
@@ -533,20 +533,34 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   const panel = document.getElementById("businessSessionChat");
   const transcript = panel.querySelector(".bc-conversation-body");
   const form = panel.querySelector("form"), input = form.querySelector("textarea");
-  const send = form.querySelector("button"), error = form.querySelector('[role="alert"]');
+  const send = form.querySelector('[type="submit"]'), error = form.querySelector('[role="alert"]');
   const editors = new Map();
   let editor, reader;
+  const renderAttachments = bindDraftAttachments(form, {
+    getOwner: () => editor,
+    getFiles: () => editor?.files ?? [],
+    setFiles(files) { editor.files = files; syncEditor(); },
+    reportError(message) {
+      editor.error = message;
+      error.textContent = message;
+      error.hidden = !message;
+    }
+  });
+  function updateSendButton() {
+    send.disabled = !editor || !!editor.pending || !(input.value.trim() || editor.files.length);
+  }
   function syncEditor() {
     input.value = editor?.draft ?? "";
-    send.disabled = !!editor?.pending || !input.value.trim();
+    updateSendButton();
     input.readOnly = !!editor?.pending;
+    renderAttachments(!editor || !!editor.pending);
     error.textContent = editor?.error ?? "";
     error.hidden = !error.textContent;
   }
   input.addEventListener("input", () => {
     if (!editor) return;
     editor.draft = input.value;
-    send.disabled = !!editor.pending || !input.value.trim();
+    updateSendButton();
   });
   input.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.isComposing || event.keyCode === 229 ||
@@ -563,14 +577,15 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     event.preventDefault();
     const text = input.value.trim();
     const owner = editor;
-    if (!text || !owner || owner.pending || !isInteractiveChat(owner.id)) return;
+    if (!owner || owner.pending || (!text && !owner.files.length) || !isInteractiveChat(owner.id)) return;
     const request = owner.pending = new AbortController();
     owner.error = "";
     syncEditor();
     try {
-      await reader.sendText(text, request.signal);
+      await reader.sendMessage(text, owner.files, request.signal);
       if (request.signal.aborted) return;
       owner.draft = "";
+      owner.files = [];
       if (editor === owner) reader.refresh();
     } catch (failure) {
       if (request.signal.aborted) return;
@@ -587,7 +602,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       if (editor?.id !== sessionId) {
         reader?.dispose();
         transcript.replaceChildren();
-        if (!editors.has(sessionId)) editors.set(sessionId, {id:sessionId, draft:""});
+        if (!editors.has(sessionId)) editors.set(sessionId, {id:sessionId, draft:"", files:[]});
         editor = editors.get(sessionId);
         reader = createConversation(sessionId, transcript);
       }

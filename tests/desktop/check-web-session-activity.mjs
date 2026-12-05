@@ -1215,6 +1215,12 @@ async function verifyDepthView(page) {
 
 async function verifyCanvasKeyboard(page) {
   const panel = '#businessSessionChat', field = panel + ' textarea';
+  const draftNames = () => page.$$eval(panel + ' .draft-files .attachment-name', nodes => nodes.map(el => el.textContent));
+  const pasteFile = (name, content) => page.$eval(field, (el, name, content) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([content], name, {type:'text/plain'}));
+    el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData}));
+  }, name, content);
   const button = id => '#businessCanvas .bc-keyboard-button[data-session="' + id + '"]';
   assert.deepEqual(await page.$$eval('#businessCanvas .bc-keyboard-button', buttons =>
     buttons.map(el => el.dataset.session).sort()), ['cedar', 'main']);
@@ -1263,12 +1269,21 @@ async function verifyCanvasKeyboard(page) {
     await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, button(id));
   }
   await checkAnchor('main');
+  assert.equal(await page.$(panel + ' form use[href="#lucide-mic"]'), null);
+  const chooser = page.waitForFileChooser();
+  await page.click(panel + ' [data-attach]');
+  await (await chooser).accept(['icon-192.png', 'apple-touch-icon.png'].map(name => path.join(root,'src/web/icons',name)));
+  await page.waitForSelector(panel + ' [aria-label="移除附件 apple-touch-icon.png"]');
+  await page.click(panel + ' [aria-label="移除附件 apple-touch-icon.png"]');
+  assert.deepEqual(await draftNames(), ['icon-192.png']);
   await page.type(field, 'Business keyboard draft');
   await closeSession('main');
   await openSession('cedar');
   await checkAnchor('cedar');
   await page.waitForSelector(panel + ' [data-id="cedar-update-assistant"]');
   assert.equal(await page.$eval(field, el => el.value), '');
+  assert.deepEqual(await draftNames(), []);
+  await pasteFile('cedar.txt', 'draft for cedar');
   await page.type(field, 'Cedar keyboard draft');
   // Deliver a late send error while another session owns the visible editor.
   await page.evaluate(() => {
@@ -1276,6 +1291,7 @@ async function verifyCanvasKeyboard(page) {
     window.fetch = (resource, options) => {
       if (new URL(resource, location.href).pathname === '/api/chat/cedar/messages' && options?.body?.get('text') === 'Cedar keyboard draft') {
         window.fetch = fetch;
+        window.failedUploadNames = options.body.getAll('files').map(f => f.name);
         return new Promise(resolve => {
           window.rejectCedarSend = () => resolve(new Response(JSON.stringify({error:'测试发送失败'}), {status:503}));
         });
@@ -1285,26 +1301,41 @@ async function verifyCanvasKeyboard(page) {
   });
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => typeof window.rejectCedarSend === 'function');
+  assert.deepEqual(await page.evaluate(() => window.failedUploadNames), ['cedar.txt']);
+  assert.equal(await page.$eval(panel + ' [data-attach]', el => el.disabled), true);
   await closeSession('cedar');
   await openSession('main');
   await page.evaluate(() => window.rejectCedarSend());
   assert.equal(await page.$(panel + ' [data-id="cedar-update-assistant"]'), null);
   assert.equal(await page.$eval(panel + ' form [role=alert]', el => el.hidden), true);
   assert.equal(await page.$eval(field, el => el.value), 'Business keyboard draft');
+  assert.deepEqual(await draftNames(), ['icon-192.png']);
   const posted = page.waitForRequest(req => new URL(req.url()).pathname === '/api/messages' && req.method() === 'POST');
   await page.keyboard.press('Enter');
-  assert.match((await posted).postData(), /Business keyboard draft/);
+  const mainBody = await (await posted).fetchPostData();
+  assert.match(mainBody, /Business keyboard draft/);
+  assert.match(mainBody, /name="files"; filename="icon-192.png"/);
   await page.waitForFunction(sel => !document.querySelector(sel).value, {}, field);
   await page.waitForSelector(panel + ' [data-id="keyboard-reply"]', {visible:true});
+  assert.deepEqual(await draftNames(), []);
   await closeSession('main');
   await openSession('cedar');
   assert.equal(await page.$eval(field, el => el.value), 'Cedar keyboard draft');
+  assert.deepEqual(await draftNames(), ['cedar.txt']);
   assert.match(await page.$eval(panel + ' form [role=alert]', el => el.textContent), /测试发送失败/);
   assert.equal(await page.$(panel + ' [data-id="keyboard-reply"]'), null);
   const cedarPost = page.waitForRequest(req => new URL(req.url()).pathname === '/api/chat/cedar/messages' && req.method() === 'POST');
   await page.keyboard.press('Enter');
-  assert.match((await cedarPost).postData(), /Cedar keyboard draft/);
+  const cedarBody = await (await cedarPost).fetchPostData();
+  assert.match(cedarBody, /Cedar keyboard draft/);
+  assert.match(cedarBody, /name="files"; filename="cedar.txt"/);
   await page.waitForSelector(panel + ' [data-id="cedar-keyboard-reply"]', {visible:true});
+  assert.deepEqual(await draftNames(), []);
+  await pasteFile('only.txt', 'attachment without a caption');
+  const fileOnly = page.waitForRequest(req => new URL(req.url()).pathname === '/api/chat/cedar/messages' && req.method() === 'POST');
+  await page.click(panel + ' button[type=submit]');
+  assert.match(await (await fileOnly).fetchPostData(), /name="files"; filename="only.txt"/);
+  await page.waitForFunction(sel => document.querySelector(sel + ' .draft-files').hidden, {}, panel);
   await page.click(panel + ' header button');
   await page.waitForFunction(() => !document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
 }
@@ -2609,7 +2640,7 @@ async function run() {
       body: JSON.stringify({sessions: ['main', 'cedar']})});
     if (pathname.startsWith('/api/chat/cedar/')) {
       const route = pathname.slice('/api/chat/cedar/'.length);
-      if (route === 'messages') sentMessage = request.postData();
+      if (route === 'messages') sentMessage = request.postData() ?? await request.fetchPostData();
       const endpoints = {
         state: {messages: [{id: 'cedar-update-assistant', sequence: 1, role: 'assistant', text: 'Cedar 独立进展'}],
           nextBefore: null, latestReplyId: 'cedar-update', busy: false},
@@ -2729,7 +2760,7 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify({ok: true})});
     }
     if (pathname === '/api/messages' && request.method() === 'POST') {
-      sentMessage = request.postData();
+      sentMessage = request.postData() ?? await request.fetchPostData();
       if (canvasConversation && sentMessage?.includes('Business keyboard draft')) {
         canvasConversation.messages.push({id:'keyboard-reply', sequence:66, role:'assistant', text:'已收到画布发来的消息。'});
       }
@@ -3021,6 +3052,7 @@ async function run() {
     assert.equal(await shell.$eval('#messageInput', el => el.value), '主会话草稿');
     assert.equal(await shell.$('#chat [data-id="cedar-update-assistant"]'), null);
     await shell.setViewport({width: 390, height: 844});
+    await shell.waitForSelector('#phoneChatHeader .composer-session-actions', {visible:true});
     await shell.waitForSelector('#composer #chatIdentity #chatSession', {visible:true});
     await verifyPickerPosition();
     await chooseChat('cedar');

@@ -285,7 +285,7 @@ function syncBusinessPage(visible) {
     businessPage = createBusinessPage({...activityClient, fetchApi, onReaderHost(host) {
       canvasReaderHost = host;
       syncZhihuReader();
-    }, createCardMessages, isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
+    }, createCardMessages, bindDraftAttachments, isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
       if (recording && recording.chatId !== id) return;
       $("businessVoicePanel").dataset.session = id;
       closeInlineVoice();
@@ -1864,11 +1864,7 @@ function createCardMessages(id, list) {
   let refreshBefore = Infinity;
   return {
     read: (path, signal) => readMessagePage(path, signal, id),
-    sendText(text, signal) {
-      const body = new FormData();
-      body.set("text", text);
-      return api(chatPath("messages", id), {method:"POST", body, signal, failure:"消息发送失败，请重试。"});
-    },
+    sendMessage: (text, attachments, signal) => postChatMessage(id, text, attachments, {signal}),
     prepend: messages => prependMessagePage(messages, card),
     render(batches, older, state) {
       card.activeMessageId = state.activeMessageId;
@@ -2060,25 +2056,58 @@ function resizeComposer() {
 }
 
 function renderDraftFiles() {
-  const area = $("draftFiles");
-  area.hidden = files.length === 0;
-  area.replaceChildren(...files.map((file) => attachmentChip(file, () => {
-    files = files.filter((item) => item !== file);
-    renderDraftFiles();
-    $("attachButton").focus();
-  })));
+  renderChatAttachments();
   updateComposer();
 }
 
-function addDraftFiles(selection) {
-  if (fileInput.disabled || !selection.length) return;
-  if ([...files, ...selection].reduce((total, file) => total + file.size, 0) >= uploadLimit) {
-    showError("composerError", "单条消息的附件总大小须小于 128 MB。");
-    return;
+function bindDraftAttachments(form, {getOwner, getFiles, setFiles, reportError}) {
+  const picker = form.querySelector('input[type="file"][multiple]');
+  const attach = form.querySelector("[data-attach]");
+  const list = form.querySelector(".draft-files");
+  let pickerOwner;
+  function add(selection) {
+    if (picker.disabled || !getOwner() || !selection.length) return;
+    const next = [...getFiles(), ...selection];
+    if (next.reduce((total, file) => total + file.size, 0) >= uploadLimit) {
+      reportError("单条消息的附件总大小须小于 128 MB。");
+      return;
+    }
+    reportError("");
+    setFiles(next);
   }
-  files.push(...selection);
-  showError("composerError");
-  renderDraftFiles();
+  attach.addEventListener("click", () => {
+    pickerOwner = getOwner();
+    picker.click();
+  });
+  picker.addEventListener("cancel", () => { pickerOwner = undefined; });
+  picker.addEventListener("change", () => {
+    const selection = [...picker.files];
+    picker.value = "";
+    if (pickerOwner === undefined || pickerOwner === getOwner()) add(selection);
+    pickerOwner = undefined;
+  });
+  form.addEventListener("paste", event => {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const selection = clipboard.files.length ? [...clipboard.files] : Array.from(clipboard.items ?? [])
+      .filter(item => item.kind === "file").map(item => item.getAsFile()).filter(Boolean);
+    if (!selection.length) return;
+    event.preventDefault();
+    add(selection);
+  });
+  return function render(locked = false) {
+    const selected = getFiles();
+    picker.disabled = attach.disabled = locked;
+    list.hidden = !selected.length;
+    list.replaceChildren(...selected.map((file, index) => {
+      const chip = attachmentChip(file, () => {
+        setFiles(selected.filter((_, i) => i !== index));
+        attach.focus({preventScroll:true});
+      });
+      chip.querySelector("button").disabled = locked;
+      return chip;
+    }));
+  };
 }
 
 function releaseStream(stream) {
@@ -2262,6 +2291,14 @@ function confirmRecording() {
   }
 }
 
+function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
+  const body = new FormData();
+  body.set("text", text);
+  if (audio) body.set("audio", audio);
+  for (const file of attachments) body.append("files", file);
+  return api(chatPath("messages", destination), {method:"POST", body, signal, failure:"消息发送失败，请重试。"});
+}
+
 async function submitMessage(audio) {
   if (!canSendMessage()) return;
   const includeFiles = !audio || recording?.withAttachments;
@@ -2273,16 +2310,12 @@ async function submitMessage(audio) {
     return;
   }
   const generation = session;
-  const form = new FormData();
-  form.append("text", audio ? "" : messageInput.value.trim());
-  if (audio) form.append("audio", audio);
-  for (const file of attachments) form.append("files", file);
   sending = audio ? "voice" : "message";
   updateComposer();
   reportError();
   try {
     const destination = audio ? recording.chatId : chatId;
-    await api(chatPath("messages", destination), { method: "POST", body: form, failure: "消息发送失败，请重试。" });
+    await postChatMessage(destination, audio ? "" : messageInput.value.trim(), attachments, {audio});
     if (generation !== session) return;
     if (!audio) messageInput.value = "";
     if (includeFiles) {
@@ -2339,24 +2372,11 @@ messageInput.addEventListener("input", () => {
   updateComposer();
 });
 
-$("attachButton").addEventListener("click", () => {
-  fileInput.click();
-});
-fileInput.addEventListener("change", () => {
-  const selection = [...fileInput.files];
-  fileInput.value = "";
-  addDraftFiles(selection);
-});
-composer.addEventListener("paste", (event) => {
-  const clipboard = event.clipboardData;
-  if (!clipboard) return;
-  const selection = clipboard.files.length ? [...clipboard.files] : Array.from(clipboard.items ?? [])
-    .filter((item) => item.kind === "file")
-    .map((item) => item.getAsFile())
-    .filter(Boolean);
-  if (!selection.length) return;
-  event.preventDefault();
-  addDraftFiles(selection);
+const renderChatAttachments = bindDraftAttachments(composer, {
+  getOwner: () => chatId,
+  getFiles: () => files,
+  setFiles(next) { files = next; renderDraftFiles(); },
+  reportError: message => showError("composerError", message)
 });
 $("audioInput").addEventListener("change", (event) => {
   const [file] = event.target.files;

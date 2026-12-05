@@ -43,6 +43,8 @@
 .bc-standing-chat > header button { width:2rem; }
 .bc-standing-chat .history { padding:.8rem 1rem; }
 .bc-standing-chat .composer { margin:.4rem .65rem .65rem; }
+.bc-standing-chat .draft-files { max-height:6rem; overflow-y:auto; }
+.bc-standing-chat [data-attach] { margin-inline-end:auto; }
 .bc-standing-chat .composer-actions .error { flex:1; margin:0; }
 .bc-view-tools, .bc-orbit-help {
   position: absolute; z-index: 1; color: var(--ink); border: 1px solid var(--line);

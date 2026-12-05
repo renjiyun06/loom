@@ -11,7 +11,7 @@ export function createDepthView(svg, world, scene, onMode) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const listeners = new AbortController(), listen = (el, name, fn, extra) =>
     el.addEventListener(name, fn, {signal:listeners.signal, ...extra});
-  const initial = () => ({yaw:-10, tilt:48, zoom:1, panX:0, panY:0});
+  const initial = () => ({roll:0, tilt:48, zoom:1, panX:0, panY:0});
   let camera=initial(), active=false, progress=0, frame=0, drag;
   let space, loading, disposed=false;
 
@@ -88,7 +88,7 @@ export function createDepthView(svg, world, scene, onMode) {
     if(!drag || e.pointerId!==drag.id) return;
     const dx=e.clientX-drag.x, dy=e.clientY-drag.y;
     if(drag.pan) {camera.panX=drag.panX+dx;camera.panY=drag.panY+dy;}
-    else {camera.yaw=angle(drag.yaw+dx*.24);camera.tilt=clamp(drag.tilt-dy*.22,0,170);}
+    else {camera.roll=angle(drag.roll+dx*.24);camera.tilt=clamp(drag.tilt-dy*.22,0,170);}
     render();
   });
   for (const name of ["pointerup","pointercancel","lostpointercapture"])
@@ -112,7 +112,7 @@ export function createDepthView(svg, world, scene, onMode) {
     const dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
     if(dir){
       if(e.shiftKey){camera.panX+=dir[0]*32;camera.panY+=dir[1]*32;}
-      else {camera.yaw=angle(camera.yaw+dir[0]*6);camera.tilt=clamp(camera.tilt-dir[1]*6,0,170);
+      else {camera.roll=angle(camera.roll+dir[0]*6);camera.tilt=clamp(camera.tilt-dir[1]*6,0,170);
         if(dir[1]>0 && camera.tilt<=3) {back();e.preventDefault();return;}}
       render();
     } else if (["+", "=", "-"].includes(e.key)) zoom(e.key==="-"?1/1.2:1.2);

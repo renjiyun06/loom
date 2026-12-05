@@ -1118,16 +1118,19 @@ async function verifyDepthView(page) {
         const box=probe.getBoundingClientRect(); probe.remove();
         return [box.x, box.y];
       }
-      const widths=['.bc-sheet-upper','.bc-sheet-lower'].map(sel=>{
+      // Negate screen Y so positive angles mean counterclockwise to the viewer.
+      const direction=(a,b)=>Math.atan2(a[1]-b[1],b[0]-a[0])*180/Math.PI;
+      const sheets=['.bc-sheet-upper','.bc-sheet-lower'].map(sel=>{
         const sheet=document.querySelector(sel);
         const p=Array.from(sheet.points,({x,y})=>point(sheet.parentElement,x,y));
-        return {back:distance(p[0],p[1]), front:distance(p[3],p[2])};
+        return {back:distance(p[0],p[1]), front:distance(p[3],p[2]), angle:direction(p[3],p[2]), corner:p[0]};
       });
       const pin=document.querySelector('.bc-depth-pin'), node=document.querySelector('.bc-example-node');
       const line=document.querySelector('.bc-depth-link');
       const top=point(pin.parentElement,pin.cx.baseVal.value,pin.cy.baseVal.value);
       const bottom=point(node,node.getBBox().width/2,0);
-      return {widths, error: Math.max(distance(top,edgePoint(line,'0','50%')),distance(bottom,edgePoint(line,'100%','50%')))};
+      return {sheets, stackAngle:direction(sheets[0].corner,sheets[1].corner),
+        error: Math.max(distance(top,edgePoint(line,'0','50%')),distance(bottom,edgePoint(line,'100%','50%')))};
     });
   }
   const before=await state();
@@ -1150,14 +1153,26 @@ async function verifyDepthView(page) {
   assert.deepEqual(await page.$$eval('.bc-lower-surface svg text', labels => labels.map(el=>el.textContent)), ['示例层','示例节点']);
   assert.equal(await page.$('.bc-scene [data-execution-id], .bc-scene .bc-depth-card'), null);
   const home = await measureProjection();
-  for (const sheet of home.widths) assert.ok(sheet.front > sheet.back * 1.10, JSON.stringify(home));
-  assert.ok(home.widths[0].front > home.widths[1].front, 'The closer of two identical sheets appears larger');
+  for (const sheet of home.sheets) assert.ok(sheet.front > sheet.back * 1.10, JSON.stringify(home));
+  assert.ok(home.sheets[0].front > home.sheets[1].front, 'The closer of two identical sheets appears larger');
   assert.ok(home.error<1, JSON.stringify(home));
   assert.equal(await page.$$eval('.bc-depth-link', links=>links.filter(l=>l.offsetWidth>10 && getComputedStyle(l).display!=='none').length),1);
   const box=await page.$eval('#businessOrbit',el=>el.getBoundingClientRect().toJSON());
-  await page.mouse.move(box.x+box.width*.54,box.y+box.height*.4);
-  await page.mouse.down(); await page.mouse.move(box.x+box.width*.62,box.y+box.height*.45,{steps:5}); await page.mouse.up();
+  const x=box.x+box.width*.54, y=box.y+box.height*.4;
+  const angles=projection=>[...projection.sheets.map(sheet=>sheet.angle),projection.stackAngle];
+  const delta=(a,b)=>(a-b+540)%360-180;
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x+80,y,{steps:5});
+  const turns=angles(await measureProjection()).map((a,i)=>delta(a,angles(home)[i]));
+  assert.ok(turns.every(a=>a>1 && Math.abs(a-turns[0])<.1), 'Dragging right should turn the whole scene counterclockwise: '+turns);
+  await page.mouse.move(x,y,{steps:5});
+  await page.mouse.up();
+  assert.ok(angles(await measureProjection()).every((a,i)=>Math.abs(delta(a,angles(home)[i]))<.1),
+    'Dragging back to the left should reverse the turn');
+  await page.keyboard.press('ArrowRight');
   const rotated=await state(); assert.notEqual(rotated.projected,start.projected);
+  assert.ok(angles(await measureProjection()).every((a,i)=>delta(a,angles(home)[i])>1), 'Right arrow should follow a right drag');
   await page.focus('#businessDepthGap'); await page.keyboard.press('End');
   const spaced=await state(); assert.notEqual(spaced.lower,rotated.lower);
   assert.ok((await measureProjection()).error<1,'Both endpoints stay attached after rotating and changing the gap');

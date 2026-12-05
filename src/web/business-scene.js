@@ -1,6 +1,7 @@
 import { Scene, Group, Object3D, PerspectiveCamera, Vector3, Matrix4, CSS3DRenderer, CSS3DObject } from "./vendor/three-scene.r180.js";
 
 const homeYaw = -10, homeTilt = 48;
+const screenNormal = new Vector3(0,0,1);
 const rad = degrees => degrees * Math.PI / 180;
 const mix = (a,b,t) => a + (b-a)*t;
 const sampleWidth = 150, sampleHeight = 48;
@@ -119,7 +120,9 @@ export function createBusinessScene(svg, world) {
     camera.aspect=w/h; camera.zoom=mix(1,controls.zoom,progress);
     camera.position.z=mix(focal,fitDistance(w,h,gx*unit/2,gy*unit/2,halfGap*unit,focal),progress);
     camera.setViewOffset(w,h,-controls.panX*progress,-controls.panY*progress,w,h);
-    rig.rotation.set(-rad(controls.tilt*progress),0,-rad(controls.yaw*progress));
+    rig.rotation.set(-rad(controls.tilt*progress),0,-rad(homeYaw*progress));
+    // Turn the tilted stack around the screen normal, keeping all layers together.
+    rig.rotateOnWorldAxis(screenNormal,rad(controls.roll*progress));
     rig.scale.setScalar(mix(view.scale,unit,progress));
     graph.position.set(-mix(view.x,mx,progress),mix(view.y,my,progress),0);
     top.position.z=halfGap*spacing*progress;

@@ -294,6 +294,12 @@
 }
 .bc-project-content .artifact-list, .bc-material-list { margin: 0; padding: 0; list-style: none; }
 .bc-project-content .artifact-list button, .bc-material-list li { padding: .55em .15em; border-bottom: 1px solid var(--line); }
+.bc-material-list li:has(button) { padding: 0; }
+.bc-material-list button { display: flex; align-items: center; justify-content: space-between; gap: .75em; width: 100%; padding: .55em .15em; text-align: start; border: 0; font: inherit; background: transparent; }
+.bc-material-list small { flex: none; color: var(--muted); font-size: var(--bc-panel-caption); }
+.bc-description > h3 { margin: .5em 0; font-size: 1em; }
+.bc-description > button, .bc-description > a { font: inherit; color: var(--ink); }
+.bc-description-frame { display: block; width: 100%; min-height: 12em; height: calc(100% - 6em); margin-top: .5em; border: 1px solid var(--line); background: var(--surface); }
 .bc-project-content .artifact-list strong { font-weight: var(--bc-emphasis-weight); }
 .bc-project-content .artifact-list span { font-size: var(--bc-panel-caption); }
 .bc-preview-card { display: grid; grid-template-rows: 42px minmax(0, 1fr) 18px; height: 100%; overflow: hidden; }

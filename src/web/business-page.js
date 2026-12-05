@@ -924,8 +924,43 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     panel.tabIndex = 0;
     body.append(panel);
     const names = ["制品", "资料", "快照"];
-    let selected = 0, pending;
+    let selected = 0, pending, selectedMaterial;
     function cancel() { pending?.abort(); pending = null; }
+    async function showDescription(material) {
+      const back = element("button", "quiet", "返回资料列表");
+      back.type = "button";
+      back.addEventListener("click", () => {
+        selectedMaterial = null;
+        read();
+        [...panel.querySelectorAll("[data-material]")].find(button => button.dataset.material === material.id)?.focus();
+      });
+      const heading = element("h3", "", material.name + "的资料说明");
+      const status = element("p", "", "正在读取资料说明…");
+      status.setAttribute("role", "status");
+      panel.replaceChildren(back, heading, status);
+      back.focus({preventScroll:true});
+      const request = pending = new AbortController();
+      try {
+        const params = new URLSearchParams({project:node.project.id, material:material.id});
+        const {entry} = await api("business/material-description?" + params, {signal:request.signal});
+        if (pending !== request) return;
+        if (!entry) { status.textContent = "这份资料尚未登记资料说明。"; return; }
+        const download = element("a", "", "下载原文件");
+        download.href = entry.url + "?download=1";
+        download.download = entry.name;
+        status.replaceWith(download);
+        if (entry.previewable) {
+          const frame = element("iframe", "bc-description-frame");
+          frame.title = heading.textContent;
+          frame.src = entry.url;
+          panel.append(frame);
+        } else panel.append(element("p", "", "请下载后用对应应用打开。"));
+      } catch (error) {
+        if (pending !== request) return;
+        if (error.status === 401) onUnauthorized();
+        else status.textContent = error.fromLoom ? error.message : "资料说明读取失败，请重新打开。";
+      }
+    }
     async function read() {
       cancel();
       const project = node.project;
@@ -933,7 +968,24 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       panel.replaceChildren();
       if (selected === 1) {
         const list = element("ul", "bc-material-list");
-        for (const name of project.materialNames ?? []) list.append(element("li", "", name));
+        const materials = project.materials ?? (project.materialNames ?? []).map(name => ({name}));
+        const current = materials.find(material => selectedMaterial && material.id === selectedMaterial);
+        panel.classList.toggle("bc-description", Boolean(current));
+        if (current) return showDescription(current);
+        selectedMaterial = null;
+        for (const material of materials) {
+          const row = element("li");
+          if (material.id) {
+            const button = element("button", "quiet");
+            button.type = "button";
+            button.dataset.material = material.id;
+            button.setAttribute("aria-label", "查看" + material.name + "的资料说明");
+            button.append(element("span", "", material.name), element("small", "", "资料说明"));
+            button.addEventListener("click", () => { selectedMaterial = material.id; read(); });
+            row.append(button);
+          } else row.textContent = material.name;
+          list.append(row);
+        }
         if (list.childElementCount) panel.append(list);
         else panel.textContent = project.materialCount == null ? "暂时无法读取资料。" : "这个项目还没有资料。";
         return;
@@ -978,6 +1030,8 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     }
     const {controls, toggle, tabRow, select} = headerTabs(body, "展开" + node.title, "项目内容", names.map(name => [name, panel]), index => {
       selected = index;
+      selectedMaterial = null;
+      panel.classList.remove("bc-description");
       panel.classList.toggle("bc-snapshot-body", index === 2);
       if (!body.hidden) read();
     });
@@ -985,7 +1039,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     function update(next) {
       const data = next.project, before = node.project;
       const changed = selected === 0 ? before.artifactCount !== data.artifactCount :
-        selected === 1 ? JSON.stringify(before.materialNames) !== JSON.stringify(data.materialNames) || before.materialCount !== data.materialCount :
+        selected === 1 ? JSON.stringify(before.materials ?? before.materialNames) !== JSON.stringify(data.materials ?? data.materialNames) || before.materialCount !== data.materialCount :
         before.snapshot?.generatedAt !== data.snapshot?.generatedAt;
       node = next;
       body.setAttribute("aria-label", node.title);

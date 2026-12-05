@@ -158,6 +158,35 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('registered material descriptions open by project and material, with live files and scoped relative links', async () => {
+    const dir = await fs.mkdtemp(path.join(fixture,'description-'));
+    const entry = path.join(dir,'说明.md'), notes = path.join(dir,'主题.txt');
+    const endpoint = '/api/business/material-description?project=chord&material=book';
+    let reference = null;
+    bridge.materialDescription = (project,id) => project === 'chord' && id === 'book' ? {description:reference} : null;
+    const open = () => request(publicOrigin,endpoint,{headers:{Authorization}});
+    try {
+      await fs.writeFile(entry,'# 资料说明\n\n[主题](主题.txt)');
+      await fs.writeFile(notes,'原页与适用条件');
+      assert.equal((await request(publicOrigin,endpoint)).status,401);
+      assert.deepEqual(JSON.parse((await open()).body),{entry:null});
+      reference = {file:entry};
+      const single = JSON.parse((await open()).body).entry;
+      assert.equal(single.name,'说明.md');
+      assert.match((await request(publicOrigin,single.url)).body,/<h1>资料说明<\/h1>/);
+      const linked = url => new URL(encodeURIComponent('主题.txt'),publicOrigin+url).pathname;
+      assert.equal((await request(publicOrigin,linked(single.url))).status,404);
+      reference.directory = dir;
+      const bundle = JSON.parse((await open()).body).entry;
+      assert.equal((await request(publicOrigin,linked(bundle.url))).body,'原页与适用条件');
+      await fs.writeFile(entry,'# 修订后的说明');
+      assert.match((await request(publicOrigin,bundle.url)).body,/修订后的说明/);
+      assert.match((await request(publicOrigin,bundle.url+'?download=1')).headers['content-disposition'],/attachment/);
+      assert.equal((await request(lan,bundle.url)).status,403);
+    } finally {
+      await fs.unlink(entry); await fs.unlink(notes); await fs.rmdir(dir);
+    }
+  });
   await t.test('Cedar media uses its conversation directory and signs the complete scoped path', async () => {
     const directory = path.join(root, 'state', 'chat-sessions', 'cedar');
     await fs.mkdir(directory, {recursive: true});

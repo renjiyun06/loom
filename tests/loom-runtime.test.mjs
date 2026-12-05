@@ -45,7 +45,7 @@ test('the live canvas follows registrations and updates in the business program 
   assert.deepEqual(removed, [true, true]);
 });
 
-test('project cards use the supplied project objects and publish only file names and snapshot coverage', async () => {
+test('project cards publish material IDs, names and snapshot coverage without exposing local paths', async () => {
   const result = await evaluate(`| projectClass project |
     projectClass := LMProject newAnonymousSubclass.
     projectClass compile: 'materials ^ (1 to: 4) collect: [ :i | LMProjectMaterial fromRecord: (Dictionary new
@@ -57,6 +57,7 @@ test('project cards use the supplied project objects and publish only file names
   assert.equal(result.value.name, '课程');
   assert.equal(result.value.materialCount, 4);
   assert.deepEqual(result.value.materialNames, ['课件1.pdf','课件2.pdf','课件3.pdf','课件4.pdf']);
+  assert.deepEqual(result.value.materials, result.value.materialNames.map((name, i) => ({id:String(i+1),name})));
   assert.deepEqual(result.value.snapshot, {turnCount: 2});
   assert.doesNotMatch(JSON.stringify(result.value), /private-file|private-text/);
 });

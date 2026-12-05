@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 & npm.cmd --prefix $PSScriptRoot ci --ignore-scripts --no-audit --no-fund
-if ($LASTEXITCODE -ne 0) { throw 'Web Push dependency installation failed.' }
+if ($LASTEXITCODE -ne 0) { throw 'Loom Web dependency installation failed.' }
 $loomRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $configPath = Join-Path $loomRoot 'config/web.local.json'
 $statePath = Join-Path $loomRoot 'state/web'

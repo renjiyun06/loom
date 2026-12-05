@@ -909,7 +909,7 @@ function businessFixture(pathname, params) {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
     return {indexActivity:{running:1}, channels: {web: channel(123456789, 9876543), mail: channel(24, 2), weixin: channel(13, 0)},
       inventory: {zhihu: true, projects: [{id: 'chord', name: '几何课程', sessionIds: ['cedar'], messageCount: 3,
-        artifactCount: 1, materialCount: 1, materialNames: ['练习样稿.pdf'],
+        artifactCount: 1, materialCount: 1, materialNames: ['练习样稿.pdf'], materials:[{id:'exercise',name:'练习样稿.pdf'}],
         snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}},
         {id: 'new-project', name: '新项目', sessionIds: [], messageCount: 0, materialCount: 0, snapshot: null}], programs: [
         {id:'joke', name:'LoomJoke 讲个笑话', phase:'ready', action:'joke', description:'讲个笑话。'},
@@ -930,6 +930,9 @@ function businessFixture(pathname, params) {
     return {documents:[{id:'doc', project:'chord', material:'mat1', name:'练习样稿.pdf', units:2, pages:[[15,16]], sessions:['cedar']}],
       notes:[], jobs:[{project:'chord', name:'长文档.pdf', session:'main', first_page:1, last_page:100, indexed:25,
         state:'running', detail:'正在解析'}]};
+  }
+  if (pathname === '/api/business/material-description' && params.get('material') === 'exercise' && params.get('project') === 'chord') {
+    return {entry:{name:'README.md',previewable:true,url:'/description-fixture'}};
   }
   if (pathname === '/api/business/project-snapshot') {
     return {snapshot: params.get('project') === 'chord' ? {generatedAt: createdAt, firstSequence: 1,
@@ -1966,6 +1969,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.tap(inline + ' #cancelRecording');
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+  await page.waitForFunction(() => parseFloat(document.documentElement.style.getPropertyValue('--visible-height')) === 844);
   const widerMic = await micRect();
   await page.tap('#recordButton');
   await page.waitForSelector(active, {visible:true});
@@ -2572,6 +2576,15 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click(folder + ' [role="tab"]:nth-child(2)');
   assert.match(await page.$eval(reader, el => el.textContent), /练习样稿.pdf/);
   await checkCardTheme('.bc-material-list li');
+  const materialButton = reader + ' [data-material="exercise"]';
+  await page.click(materialButton);
+  await page.waitForSelector(reader + ' iframe[title="练习样稿.pdf的资料说明"]', {visible:true});
+  const descriptionFrame = await (await page.$(reader + ' iframe')).contentFrame();
+  await descriptionFrame.waitForSelector('h1');
+  assert.equal(await descriptionFrame.$eval('h1', title => title.textContent), '已核对的原页');
+  await page.click(reader + ' button');
+  assert.ok(await page.$eval(materialButton, button => button === document.activeElement));
+  await page.focus(folder + ' [role="tab"]:nth-child(2)');
   await page.keyboard.press('ArrowRight');
   await page.waitForSelector(reader + ' strong', {visible: true});
   assert.equal(await page.$eval(reader + ' strong', el => el.textContent), '平面几何');
@@ -2857,6 +2870,16 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await checkPhoneOverview('#businessPage');
   assert.deepEqual(await page.$$eval('#phoneArtifactProjects button', buttons => buttons.filter(b => b.checkVisibility())
     .map(b => b.textContent)), ['几何课程', '新项目']);
+  await page.tap('#phoneArtifactProjects button');
+  const phoneProject = '#phoneBusinessCanvas [data-node-id="project:chord"]';
+  await page.tap(phoneProject + ' [role="tab"]:nth-child(2)');
+  await page.tap(phoneProject + ' [data-material="exercise"]');
+  const phoneDescription = await page.waitForSelector(phoneProject + ' .bc-description-frame', {visible:true});
+  assert.ok((await phoneDescription.boundingBox()).width > 250);
+  const phoneFrame = await phoneDescription.contentFrame();
+  await phoneFrame.waitForSelector('h1');
+  await page.tap(phoneProject + ' .bc-description > button');
+  await page.tap(phoneProject + ' .bc-reader-toggle');
   // A live desktop disclosure stays on the desktop when crossing the phone breakpoint.
   await page.setViewport({width: 1280, height: 760, hasTouch: false, isMobile: false});
   const toggle = '#businessCanvas [data-node-id="session:main"] .bc-activity-toggle';
@@ -3046,6 +3069,7 @@ async function run() {
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
     if (!signedIn && pathname.startsWith('/api/session-requests')) signedOutRequestReads.push(pathname);
+    if (pathname === '/description-fixture') return request.respond({contentType:'text/html; charset=utf-8',body:'<h1>已核对的原页</h1>'});
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
     const asset = assets.get(pathname);
     if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});

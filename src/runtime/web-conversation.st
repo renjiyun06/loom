@@ -25,12 +25,20 @@ web class compile: 'canvasProject: project
   at: ''messageCount'' put: messageCount; at: ''materialCount'' put: (materials ifNotNil: #size);
   at: ''materialNames'' put: (materials ifNil: [ #() ] ifNotNil: [
    materials collect: [ :each | each name ] ]);
+  at: ''materials'' put: (materials ifNil: [ #() ] ifNotNil: [
+   materials collect: [ :each | Dictionary new at: ''id'' put: each id; at: ''name'' put: each name; yourself ] ]);
   at: ''snapshot'' put: (snapshot ifNotNil: [ | summary |
    summary := Dictionary new.
    #(''generatedAt'' ''turnCount'' ''firstSequence'' ''lastSequence'') do: [ :key |
     snapshot at: key ifPresent: [ :value | summary at: key put: value ] ].
    summary ]);
   yourself'.
+web class compile: 'descriptionForMaterial: materialId inProject: projectId
+ | project material |
+ project := LoomProjects projectAt: projectId.
+ project ifNil: [ ^ nil ].
+ material := project materials detect: [ :each | each id = materialId ] ifNone: [ ^ nil ].
+ ^ Dictionary new at: ''description'' put: material description; yourself'.
 web class compile: 'snapshotForProject: id
  "Only return the body for a registered project when its reader is opened."
  | project |

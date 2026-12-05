@@ -25,6 +25,7 @@ import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
 import {startBrowserAgent} from './browser-agent.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {createArtifactPreview} from './artifact-content.mjs';
+import {createDescriptionPreview} from './material-description.mjs';
 
 const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.json'), 'utf8')
   .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
@@ -158,6 +159,7 @@ const liveActions = {
   zhihuRule: rule => gt(`LoomZhihuReader saveRule: ${smalltalkJson(rule)}`),
   businessInventory: () => gt('LMWebConversation businessInventory'),
   projectSnapshot: id => gt(`LMWebConversation snapshotForProject: ${smalltalkString(id)}`),
+  materialDescription: (project, material) => gt(`LMWebConversation descriptionForMaterial: ${smalltalkString(material)} inProject: ${smalltalkString(project)}`),
   jokeRuns: () => gt('LoomCanvasJokeRuns recent'),
   startJoke: id => gt(`LMWebConversation startCanvasJoke: ${smalltalkString(id)}`),
   sessionCallQueues: () => gt('LMWebConversation sessionCallQueues'),
@@ -431,6 +433,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const indexQuotaCache = {};
   const artifactDatabase = artifactFile(businessRoot);
   const previews = createArtifactPreview(artifactDatabase, loginSessions);
+  const descriptions = createDescriptionPreview(loginSessions);
 
   async function readIndex(mode, project = '', value = '', offset = '0') {
     try {
@@ -531,6 +534,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const url = new URL(request.url, requestOrigin);
     if (url.origin !== requestOrigin) throw new WebError(421, '请从已配置的 Loom 网页地址打开。');
     const method = request.method;
+    if (url.pathname.startsWith('/material-description/') && ['GET','HEAD'].includes(method)) {
+      await descriptions.serve(request,response,url);
+      return;
+    }
     if (url.pathname.startsWith('/artifact-content/') && ['GET','HEAD'].includes(method)) {
       await previews.serve(request,response,url);
       return;
@@ -593,7 +600,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
       '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index',
-      '/api/artifacts', '/api/artifacts/open', '/api/reply-completions'].includes(url.pathname) &&
+      '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -631,6 +638,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else if (method === 'POST' && url.pathname === '/api/logout') {
       loginSessions.revoke(session.token, requestOrigin);
       previews.revoke(session.token);
+      descriptions.revoke(session.token);
       overview.revoke(session.token, requestOrigin);
       chatActivity.revoke(session.token, requestOrigin);
       assetSessions.delete(session.assetId);
@@ -750,6 +758,17 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const preview = previews.open(url.searchParams.get('id'),session,requestOrigin);
       if (!preview) throw new WebError(404,'找不到这个制品版本。');
       respond(response,200,preview);
+    } else if (method === 'GET' && url.pathname === '/api/business/material-description') {
+      const project = url.searchParams.get('project'), material = url.searchParams.get('material');
+      if (!project || !material || project.length > 128 || material.length > 128) throw new WebError(400,'请指定项目和资料。');
+      const result = await bridge.materialDescription(project,material);
+      if (!result) throw new WebError(404,'找不到这份项目资料。');
+      let entry = null;
+      if (result.description) {
+        try { entry = await descriptions.open(result.description,[project,material],session,requestOrigin); }
+        catch { throw new WebError(404,'已登记的资料说明文件不可用。'); }
+      }
+      respond(response,200,{entry});
     } else if (method === 'GET' && url.pathname === '/api/business/material-index') {
       const params = url.searchParams, mode = params.get('view') ?? 'overview';
       const project = params.get('project') ?? '', value = params.get(mode === 'entry' ? 'entry' : 'q') ?? '';

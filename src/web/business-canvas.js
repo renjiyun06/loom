@@ -483,9 +483,12 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (!routeFrame) routeFrame = requestAnimationFrame(drawEdges);
   }
 
+  function phoneReader(slot) {
+    return readOnly && (slot.kind === "materialIndex" || slot.kind === "project");
+  }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    const preferred = slot.kind === "browser" ? Math.min(1024, width * .84) : slot.kind === "materialIndex" ? Math.min(600, width * .92) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
+    const preferred = slot.kind === "browser" ? Math.min(1024, width * .84) : slot.kind === "materialIndex" || phoneReader(slot) ? Math.min(600, width * .92) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
       slot.headerToggle ? Math.min(380, width * .425) : 356;
     return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
@@ -554,8 +557,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const {headerToggle} = slot;
     const open = !slot.body.hidden;
     const headerTabs = !!slot.tabRow;
-    const phoneIndex = readOnly && slot.kind === "materialIndex";
-    const tabScale = phoneIndex && open ? slot.unit : 1;
+    const tabScale = phoneReader(slot) && open ? slot.unit : 1;
     const panelTop = summaryBottom + (headerTabs && open ? CARD_TAB_ROW_HEIGHT * tabScale : 0);
     const left = activity || headerToggle ? 1 : 12;
     const summaryTop = headerTabs ? headerTop : headerToggle && slot.kind !== "joke" ? 1 :
@@ -564,7 +566,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const headerButton = headerToggle && !headerTabs;
     if (headerTabs) {
       slot.controls.style.gridTemplateRows = (summaryBottom - headerTop) + "px 1fr";
-      if (phoneIndex) slot.tabRow.style.zoom = tabScale;
+      if (phoneReader(slot)) slot.tabRow.style.zoom = tabScale;
     }
     slot.summary.setAttribute("x", headerButton ? w - controlsWidth - 1 : left);
     slot.summary.setAttribute("y", summaryTop);
@@ -591,7 +593,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
       const panelHeight = slot.kind === "browser" ? Math.min(height * .65, ((w - 16) / unit - 44) * 9 / 16 + 44) :
-        slot.kind === "materialIndex" ? Math.min(440, Math.max(150, height * .62)) :
+        slot.kind === "materialIndex" || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
         slot.kind === "zhihu" ? Math.min(430, Math.max(140, height * .54)) :
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
@@ -681,9 +683,9 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const node = nodes.get(id), slot = detailSlots.get(id);
     if (!node || !slot) return;
     if (open) {
-      const phoneIndex = readOnly && slot.kind === "materialIndex";
-      slot.unit = 1 / (phoneIndex ? view.scale : Math.max(.7, view.scale));
-      slot.body.style.setProperty("--bc-panel-type-scale", phoneIndex ? 1 : 1 / slot.unit);
+      const fullSize = phoneReader(slot);
+      slot.unit = 1 / (fullSize ? view.scale : Math.max(.7, view.scale));
+      slot.body.style.setProperty("--bc-panel-type-scale", fullSize ? 1 : 1 / slot.unit);
     }
     positionVoicePanel();
     if (!open) { restorePhoneOverview(); return; }

@@ -1,6 +1,6 @@
 "Project attribution regression in a disposable conversation database."
 | base store reopened legacy audio text pending attachment source secondSource timestamp check
-  submit reply counted rows linked materialStore materialA materialB entries materials stableIds |
+  submit reply counted rows linked materialStore materialA materialB entries materials stableIds projectClass project |
 base := LoomIPC / 'temp' / ('project-links-test-' , UUID new asString).
 base ensureCreateDirectory.
 store := LMConversationStore new directory: base; yourself.
@@ -130,4 +130,17 @@ check value: ([
  value: 'material registration rejects a missing file'.
 check value: (materialStore materialsForProject: 'beta') isEmpty
  value: 'a failed material batch leaves no partial registrations'.
+check value: (materialStore descriptionFor: materials first id) isNil value: 'legacy materials have no description'.
+projectClass := LMProject newAnonymousSubclass.
+projectClass compile: 'materialStore ^ LoomProjectMaterials new directory: ', materialStore databaseFile parent fullName storeString, ' asFileReference; yourself'.
+project := projectClass id: 'alpha' name: '测试' rootDirectory: base guide: nil sessionIds: #().
+project registerDescription: materialA fullName forMaterial: materials first id.
+check value: ((materialStore descriptionFor: materials first id) includesKey: 'directory') not value: 'a single entry grants just the file'.
+project registerDescription: materialB basename forMaterial: materials first id inDirectory: materialB parent fullName.
+check value: ((materialStore descriptionFor: materials first id) at: 'directory') = materialB parent fullName value: 'a directory registration includes its scope'.
+check value: ([project registerDescription: materialB fullName forMaterial: materials first id inDirectory: materialA parent fullName. false]
+ on: Error do: [:error | true]) value: 'reject entries outside the selected directory'.
+check value: (((LoomProjectMaterials new directory: materialStore databaseFile parent; yourself)
+ descriptionFor: materials first id) at: 'file') = materialB fullName value: 'description replacement survives reopening the store'.
+check value: (materialStore descriptionFor: materials last id) isNil value: 'descriptions belong to one material ID'.
 'GT project links contract passed'

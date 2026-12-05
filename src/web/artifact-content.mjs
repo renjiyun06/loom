@@ -5,27 +5,43 @@ import {artifactBytes, artifactKind, artifactType, findRevision, readArtifacts, 
 
 // A frame needs its own read capability: module imports and media range requests cannot
 // attach the application's bearer token. Each grant covers one immutable revision.
-export function createArtifactPreview(database, loginSessions) {
+export function createPreviewGrants(loginSessions) {
   const grants = new Map();
   const secret = crypto.randomBytes(32);
+  function issue(id, session, origin, value) {
+    for (const [key,grant] of grants) if (grant.expires <= Date.now()) grants.delete(key);
+    const ticket = crypto.createHmac('sha256',secret).update(JSON.stringify([origin,session.token,id])).digest('base64url');
+    grants.set(ticket,{value,origin,token:session.token,expires:session.expires});
+    return ticket;
+  }
+  function read(ticket, origin) {
+    const grant = grants.get(ticket);
+    if (grant && grant.origin === origin && grant.expires > Date.now() && loginSessions.expiry(grant.token,origin)) return grant.value;
+  }
+  function revoke(token) {
+    for (const [key,grant] of grants) if (grant.token === token) grants.delete(key);
+  }
+  return {issue,read,revoke};
+}
+
+export function createArtifactPreview(database, loginSessions) {
+  const grants = createPreviewGrants(loginSessions);
   function open(id, session, origin) {
     const row = findRevision(database,id);
     if (!row) return null;
-    for (const [key,grant] of grants) if (grant.expires <= Date.now()) grants.delete(key);
-    const ticket = crypto.createHmac('sha256',secret).update(JSON.stringify([origin,session.token,id])).digest('base64url');
-    grants.set(ticket,{id,origin,token:session.token,expires:session.expires});
+    const ticket = grants.issue(id,session,origin,id);
     return {...row,kind:artifactKind(row.entry),url:'/artifact-content/'+ticket+'/'+row.entry.split('/').map(encodeURIComponent).join('/')};
   }
   async function serve(request,response,url) {
     const [, ,ticket,...parts] = url.pathname.split('/');
-    const grant = grants.get(ticket);
-    if (!grant || grant.origin !== url.origin || grant.expires <= Date.now() || !loginSessions.expiry(grant.token,grant.origin)) {
+    const id = grants.read(ticket,url.origin);
+    if (!id) {
       response.writeHead(403).end(); return;
     }
     let name;
     try { name = parts.map(decodeURIComponent).join('/'); } catch { response.writeHead(400).end(); return; }
     if (!safeEntry(name)) { response.writeHead(404).end(); return; }
-    const file = readArtifacts(database,null,db=>db.prepare('SELECT size FROM files WHERE revision=? AND name=?').get(grant.id,name));
+    const file = readArtifacts(database,null,db=>db.prepare('SELECT size FROM files WHERE revision=? AND name=?').get(id,name));
     if (!file) { response.writeHead(404).end(); return; }
     const scope = url.origin+'/artifact-content/'+ticket+'/';
     const mime = artifactType(name);
@@ -54,10 +70,7 @@ export function createArtifactPreview(database, loginSessions) {
     }
     response.writeHead(range?206:200,{'Content-Length':end-start+1});
     if (request.method==='HEAD' || !file.size) { response.end(); return; }
-    await pipeline(Readable.from(artifactBytes(database,grant.id,name,start,end)),response);
+    await pipeline(Readable.from(artifactBytes(database,id,name,start,end)),response);
   }
-  function revoke(token) {
-    for (const [key,grant] of grants) if (grant.token === token) grants.delete(key);
-  }
-  return {open,serve,revoke};
+  return {open,serve,revoke:grants.revoke};
 }

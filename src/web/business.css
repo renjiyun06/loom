@@ -34,18 +34,14 @@
 .bc-standing-chat {
   position:absolute; z-index:1; transform-origin:center bottom;
   width:min(42rem, calc(100% - 3rem)); height:min(34rem, 68%);
-  display:grid; grid-template-rows:auto minmax(0,1fr) auto; overflow:hidden;
-  border:1px solid var(--focus-line); border-radius:.5rem; background:var(--surface); color:var(--ink);
-  --bc-panel-text:.875rem; --bc-panel-title:1rem; --bc-panel-caption:.75rem;
+  display:grid; grid-template:auto minmax(0,1fr) auto / minmax(0,1fr); overflow:hidden;
+  border:1px solid var(--focus-line); border-radius:.5rem; background:var(--background); color:var(--ink);
 }
 .bc-standing-chat > header { display:flex; align-items:center; justify-content:space-between; padding:.35rem .6rem .35rem 1rem; border-bottom:1px solid var(--line); }
-.bc-standing-chat h2 { margin:0; font-size:1rem; }
+.bc-standing-chat > header h2 { margin:0; font-size:1rem; }
 .bc-standing-chat > header button { width:2rem; }
-.bc-standing-chat .history { padding:.8rem 1rem; }
-.bc-standing-chat .composer { margin:.4rem .65rem .65rem; }
+.bc-standing-chat .chat-picker { display:none; }
 .bc-standing-chat .draft-files { max-height:6rem; overflow-y:auto; }
-.bc-standing-chat [data-attach] { margin-inline-end:auto; }
-.bc-standing-chat .composer-actions .error { flex:1; margin:0; }
 .bc-view-tools, .bc-orbit-help {
   position: absolute; z-index: 1; color: var(--ink); border: 1px solid var(--line);
   background: var(--surface); border-radius: .45rem; font-size: .8rem;

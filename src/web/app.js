@@ -2,6 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const messageScroll = $("messageScroll");
+const chatBottom = document.querySelector(".chat-bottom");
 const messageList = $("messageList");
 const historyButton = $("loadHistory");
 const loginForm = $("loginForm");
@@ -71,6 +72,7 @@ const chatOptions = $("chatOptions");
 let registeredChats = ["main"];
 const chatDrafts = new Map();
 let chatId = "main";
+let chatBeforePanel;
 let chatEntriesRequest, nextChatEntriesRead = 0;
 let session = 0;
 
@@ -111,21 +113,54 @@ async function refreshChatEntries() {
 }
 
 function selectChat(id) {
-  if (!authenticated || id === chatId || !registeredChats.includes(id)) return;
-  if (sending || recording || toolbarAction) return;
-  chatDrafts.set(chatId, {text: messageInput.value, files});
+  if (!authenticated || !registeredChats.includes(id) || pendingSend() || recording || toolbarAction) return;
+  bindChat(id);
+  syncWorkspacePage();
+}
+
+function chatDraft(id = chatId) {
+  if (!chatDrafts.has(id)) chatDrafts.set(id, {text: "", files: [], error: ""});
+  return chatDrafts.get(id);
+}
+
+function bindChat(id) {
+  if (id === chatId) return;
+  Object.assign(chatDraft(), {text: messageInput.value, files, error: $("composerError").textContent});
   chatId = id;
   resetChatView(true);
-  const draft = chatDrafts.get(id);
-  messageInput.value = draft?.text ?? "";
-  files = draft?.files ?? [];
+  const draft = chatDraft();
+  toolbarAction = draft.toolbarAction;
+  messageInput.value = draft.text;
+  files = draft.files;
+  showError("composerError", draft.error);
   chatActivity?.setSession?.(id);
   updateChatLabels();
   renderDraftFiles();
   resizeComposer();
-  syncWorkspacePage();
   updateComposer();
   refreshState();
+}
+
+function businessSessionChat() {
+  const panel = $("businessSessionChat");
+  return {
+    element: panel, input: messageInput, close: panel.querySelector("header button"),
+    show({sessionId, title}) {
+      chatBeforePanel = chatId;
+      $("businessSessionChatTitle").textContent = title;
+      panel.append(messageScroll, chatBottom);
+      bindChat(sessionId);
+      syncWorkspacePage();
+      resizeComposer();
+    },
+    hide() {
+      const previous = chatBeforePanel;
+      chatBeforePanel = undefined;
+      $("chat").append(messageScroll, chatBottom);
+      readingSurface = authenticated && workspacePage === "chat" ? "chat" : null;
+      if (authenticated && previous) bindChat(previous);
+    },
+  };
 }
 
 function updateChatLabels() {
@@ -184,7 +219,6 @@ let activeMessageId;
 let suspendedMessageId;
 let stateFailures = 0;
 let stateRetryNotice = "";
-let sending = false;
 let poll;
 let pollTimer;
 let following = true;
@@ -285,7 +319,7 @@ function syncBusinessPage(visible) {
     businessPage = createBusinessPage({...activityClient, fetchApi, onReaderHost(host) {
       canvasReaderHost = host;
       syncZhihuReader();
-    }, createCardMessages, bindDraftAttachments, isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
+    }, createCardMessages, sessionChat: businessSessionChat(), isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
       if (recording && recording.chatId !== id) return;
       $("businessVoicePanel").dataset.session = id;
       closeInlineVoice();
@@ -502,7 +536,8 @@ function syncWorkspacePage() {
   const chat = page === "chat";
   const changed = workspacePage !== page;
   if (changed) zhihuReader?.hide();
-  const nextReader = authenticated && chat ? "chat" : null;
+  const nextReader = authenticated && chat ? "chat" :
+    business && chatBeforePanel && !phoneNavigation.matches ? "business" : null;
   const readerChanged = nextReader !== readingSurface;
   if (readerChanged && readingSurface) {
     chatReadingPosition = following ? null : rememberChatPosition();
@@ -845,20 +880,20 @@ async function showSettings() {
 async function changeConversation(action, values) {
   const editing = action === "settings";
   if (editing ? saveSettingsButton.disabled : newConversationButton.disabled) return;
-  const generation = session;
+  const draft = chatDraft();
   const options = { method: "POST" };
   if (editing) {
     options.headers = { "Content-Type": "application/json" };
     options.body = JSON.stringify(values);
   }
-  toolbarAction = action;
+  draft.toolbarAction = toolbarAction = action;
   stopToolbarRead();
   showToolbarNotice(editing ? "" : "正在重置模型上下文…", 0, !editing);
   showError("settingsError");
   updateComposer();
   try {
     const result = await api(chatPath(editing ? "settings" : "new-conversation"), options);
-    if (generation !== session) return;
+    if (chatDrafts.get(chatId) !== draft) return;
     if (editing) {
       if (result?.current) {
         const model = result.models?.find((model) => model.id === result.current.model);
@@ -872,12 +907,13 @@ async function changeConversation(action, values) {
     }
     renderToolbar();
   } catch (error) {
-    if (generation !== session) return;
+    if (chatDrafts.get(chatId) !== draft) return;
     if (error.status === 401) leaveChat(signInExpired);
     else if (editing) showError("settingsError", error.message);
     else showToolbarNotice(error.message, 5000);
   } finally {
-    if (generation === session) {
+    draft.toolbarAction = undefined;
+    if (chatDrafts.get(chatId) === draft) {
       toolbarAction = undefined;
       updateComposer();
       refreshToolbar(true);
@@ -964,17 +1000,18 @@ function resetChatView(switching = false) {
   if (settingsDialog.open) settingsDialog.close();
   showToolbarNotice();
   closeInlineVoice();
-  clearRecording();
   chatReadingPosition = undefined;
-  if (!switching) chatActivity?.reset();
+  if (!switching) {
+    clearRecording();
+    $("audioInput").value = "";
+    delete $("audioInput").dataset.source;
+    delete $("audioInput").dataset.session;
+    chatActivity?.reset();
+  }
   callQueue?.reset();
-  sending = false;
   files = [];
   messageInput.value = "";
   fileInput.value = "";
-  $("audioInput").value = "";
-  delete $("audioInput").dataset.source;
-  delete $("audioInput").dataset.session;
   showError("composerError");
   renderToolbar();
   renderDraftFiles();
@@ -986,6 +1023,8 @@ function leaveChat(message = "") {
   chatEntriesRequest?.abort();
   chatEntriesRequest = undefined;
   nextChatEntriesRead = 0;
+  for (const draft of chatDrafts.values()) draft.pending?.abort();
+  recording?.pending?.abort();
   chatDrafts.clear();
   chatId = "main";
   if (chatPicker) { showChatOptions(false); $("chatPicker").hidden = true; registeredChats = ["main"]; }
@@ -1864,7 +1903,6 @@ function createCardMessages(id, list) {
   let refreshBefore = Infinity;
   return {
     read: (path, signal) => readMessagePage(path, signal, id),
-    sendMessage: (text, attachments, signal) => postChatMessage(id, text, attachments, {signal}),
     prepend: messages => prependMessagePage(messages, card),
     render(batches, older, state) {
       card.activeMessageId = state.activeMessageId;
@@ -1915,8 +1953,13 @@ async function refreshHistoryMedia(request) {
   }
 }
 
+function pendingSend() {
+  if (recording?.pending) return "voice";
+  if (chatDrafts.get(chatId)?.pending) return "message";
+}
+
 function canSendMessage() {
-  return authenticated && !sending && !toolbarAction && !["starting", "finishing"].includes(recording?.phase);
+  return authenticated && !pendingSend() && !toolbarAction && !["starting", "finishing"].includes(recording?.phase);
 }
 
 function setButtonLabel(button, label) {
@@ -1998,7 +2041,7 @@ function syncVoiceSurface() {
   }
   if (expanded) {
     const labels = {starting:"正在打开麦克风", recording:"录音中", paused:"已暂停", finishing:"正在结束录音", draft:"待发送"};
-    setText($("inlineVoiceState"), sending === "voice" ? "正在发送" : labels[recording?.phase]);
+    setText($("inlineVoiceState"), recording?.pending ? "正在发送" : labels[recording?.phase]);
     $("dismissVoiceNotice").hidden = Boolean(recording);
   }
 }
@@ -2018,6 +2061,7 @@ function showVoiceError(message = "") {
 }
 
 function updateComposer() {
+  const sending = pendingSend();
   if (chatPicker) chatPicker.disabled = !authenticated || Boolean(sending || recording || toolbarAction);
   const phase = recording?.phase;
   const textLocked = sending === "message";
@@ -2302,50 +2346,61 @@ function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
 async function submitMessage(audio) {
   if (!canSendMessage()) return;
   const includeFiles = !audio || recording?.withAttachments;
-  const attachments = includeFiles ? files : [];
+  const destination = audio ? recording.chatId : chatId;
+  const draft = chatDraft(destination);
+  const currentFiles = destination === chatId ? files : draft.files;
+  const attachments = includeFiles ? currentFiles : [];
   const reportError = audio ? showVoiceError : (message) => showError("composerError", message);
   if (audio && attachments.reduce((total, file) => total + file.size, audio.size) >= uploadLimit) {
     reportError("语音和附件的总大小须小于 128 MB。");
     updateComposer();
     return;
   }
-  const generation = session;
-  sending = audio ? "voice" : "message";
+  const owner = audio ? recording : draft;
+  const request = owner.pending = new AbortController();
   updateComposer();
   reportError();
   try {
-    const destination = audio ? recording.chatId : chatId;
-    await postChatMessage(destination, audio ? "" : messageInput.value.trim(), attachments, {audio});
-    if (generation !== session) return;
-    if (!audio) messageInput.value = "";
+    await postChatMessage(destination, audio ? "" : messageInput.value.trim(), attachments, {audio, signal: request.signal});
+    if (request.signal.aborted) return;
+    if (!audio) {
+      draft.text = draft.error = "";
+      if (destination === chatId) messageInput.value = "";
+    }
     if (includeFiles) {
-      files = [];
-      renderDraftFiles();
+      draft.files = [];
+      if (destination === chatId) {
+        files = draft.files;
+        renderDraftFiles();
+      }
     }
     if (audio) {
       if (recording?.file === audio) clearRecording();
       closeInlineVoice();
-    } else {
+    } else if (destination === chatId) {
       resizeComposer();
     }
-    if (workspacePage === "chat") scrollToLatest();
     if (destination === chatId) {
+      scrollToLatest();
       busy = true;
       callQueue?.refresh();
     }
   } catch (error) {
-    if (generation !== session) return;
+    if (request.signal.aborted) return;
     if (error.status === 401) {
       leaveChat(signInExpired);
     } else {
-      reportError(error.message);
+      if (!audio) draft.error = error.message;
+      if (audio || destination === chatId) reportError(error.message);
     }
   } finally {
-    if (generation === session) {
-      sending = false;
+    owner.pending = undefined;
+    if (!request.signal.aborted) {
       updateComposer();
-      stopPolling();
-      refreshState();
+      if (destination === chatId) {
+        stopPolling();
+        refreshState();
+      }
     }
   }
 }

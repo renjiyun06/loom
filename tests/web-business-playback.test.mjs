@@ -36,7 +36,10 @@ test('only a confirmed working request marks its worker, and registered instance
   const worker = current.nodes.find(node => node.id === 'session:worker');
   assert.equal(worker.state, 'running');
   assert.equal(worker.subtitle, '办理中');
-  for (const id of ['project:project-a', 'schedule:daily', 'program:example']) assert.ok(current.nodes.some(n => n.id === id));
+  for (const id of ['project:project-a', 'schedule:daily', 'programs']) assert.ok(current.nodes.some(n => n.id === id));
+  assert.deepEqual(current.nodes.find(n => n.id === 'programs').programs.map(p => [p.id, p.status]), [['example', '已就绪']]);
+  assert.ok(!current.nodes.some(n => n.id === 'program:example'));
+  assert.ok(!current.edges.some(e => e.target === 'program:example'));
   assert.ok(current.edges.some(e => e.source === 'project:project-a' && e.target === worker.id));
   request.workQueueState = 'queued';
   const idle = graph().nodes.find(n => n.id === worker.id);

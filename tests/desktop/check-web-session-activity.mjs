@@ -2250,7 +2250,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       return ids.every(id => rendered.has(id));
     }, {}, nodes, ['delegation', 'project', 'project:new-project', 'session:main', 'session:cedar', 'session:other',
       'call-queue',
-      'channel:mail', 'channel:weixin', 'project:chord', 'program:voice', 'program:joke']);
+      'channel:mail', 'channel:weixin', 'project:chord', 'programs', 'program:joke']);
     assert.equal(await page.$eval('[data-node-id="program:joke"] .bc-title', el => el.textContent), 'LoomJoke 讲个笑话');
     await checkNodeSpacing();
     const splitRows = await page.$$eval('#businessCanvas [data-node-id^="session:"]', sessions => sessions.map(node => {
@@ -2324,6 +2324,29 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click('#businessFit');
   const jokeCard = '#businessCanvas [data-node-id="program:joke"]';
   const registryCard = '#businessCanvas [data-node-id="program:session-browser"]';
+  const catalog = '#businessCanvas [data-node-id="programs"]';
+  const catalogPanel = catalog + ' .bc-program-catalog';
+  assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="program:"]', rows =>
+    rows.map(row => row.dataset.nodeId).sort()), ['program:joke', 'program:material-index', 'program:session-browser']);
+  await page.click(catalog + ' .bc-title');
+  await page.waitForSelector(catalogPanel, {visible:true});
+  assert.deepEqual(await page.$$eval(catalogPanel + ' li strong', rows => rows.map(row => row.textContent)),
+    ['LoomJoke 讲个笑话', '录音转录', '会话浏览器', 'material-index', 'github-trending',
+     'project-artifact', 'project-snapshot', 'post-message', 'session-requests']);
+  await assertCanvasGeometry(page);
+  const catalogZoom = await zoom();
+  await page.hover(catalogPanel);
+  await page.mouse.wheel({deltaY:800});
+  await page.waitForFunction(sel => {
+    const panel = document.querySelector(sel);
+    return panel.scrollTop > 0 &&
+      panel.querySelector('li:last-child').getBoundingClientRect().bottom <= panel.getBoundingClientRect().bottom + 1;
+  }, {}, catalogPanel);
+  assert.equal(await zoom(), catalogZoom);
+  await page.focus(catalogPanel);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(catalogPanel, {hidden:true});
+  await page.click('#businessFit');
   await page.click(registryCard + ' .bc-reader-toggle');
   await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('端口 29901'), {}, registryCard);
   assert.ok(await page.$eval(registryCard, card => card.textContent.includes('profiles/main')));
@@ -2599,8 +2622,30 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.querySelectorAll(
         '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project', 'program:session-browser']});
+    assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project', 'programs', 'program:session-browser']});
     await assertCanvasGeometry(page, selector);
+    const catalogToggle = selector + ' [data-node-id="programs"] .bc-reader-toggle';
+    const panel = selector + ' .bc-program-catalog';
+    await page.tap(catalogToggle);
+    await page.waitForSelector(panel, {visible:true});
+    const box = await page.$eval(panel, el => {
+      el.scrollTop = 0;
+      el.dataset.swiped = '';
+      el.addEventListener('scrollend', function end() {
+        if (el.scrollTop > 0) {
+          el.dataset.swiped = 'yes';
+          el.removeEventListener('scrollend', end);
+        }
+      });
+      return el.getBoundingClientRect().toJSON();
+    });
+    const swipeX = box.x + box.width / 2, swipeY = box.y + box.height * .8;
+    const finger = await page.touchscreen.touchStart(swipeX, swipeY);
+    for (const dy of [18, 36, 56]) await finger.move(swipeX, swipeY - dy);
+    await finger.end();
+    await page.waitForSelector(panel + '[data-swiped="yes"]', {timeout:5000});
+    await page.tap(catalogToggle);
+    await page.waitForSelector(panel, {hidden:true, timeout:3000});
     const registryToggle = selector + ' [data-node-id="program:session-browser"] .bc-reader-toggle';
     await page.tap(registryToggle);
     await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' .bc-session-browsers')].some(

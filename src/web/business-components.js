@@ -6,6 +6,9 @@ export const stateNames = new Map(Object.entries({
 export const SESSION_ACTIVITY_TOP = 73;
 export const CARD_TAB_ROW_HEIGHT = 38;
 
+const standalonePrograms = new Set(["session-browser", "joke", "material-index"]);
+const programStates = {ready:"已就绪", failed:"启动失败", disabled:"已停用", starting:"启动中", unavailable:"入口不可用"};
+
 function sessionsByName(sessions, topology) {
   const byName = new Map();
   for (const source of [topology?.sessions, Array.isArray(sessions) ? sessions : sessions?.sessions]) {
@@ -220,23 +223,24 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
 
   if (inventory) {
     const services = inventory.programs ?? [], tasks = inventory.schedules;
-    const state = phase => ({ready:"已就绪", failed:"启动失败", disabled:"已停用", starting:"启动中", unavailable:"入口不可用"})[phase] || "状态待确认";
     const catalog = node("programs", "component", "业务程序", services.length + " 项已接入", instancesX, 18, 215, 76,
-      services.map(p => p.name + "，" + state(p.phase) + "\n" + p.description).join("\n\n"));
+      "展开查看已接入的业务程序。");
+    catalog.programs = services.map(p => ({...p, status: programStates[p.phase] || "状态待确认"}));
     const schedules = node("schedules", "component", "定时任务", Array.isArray(tasks) ? tasks.filter(t => t.enabled).length +
       " 项已启用" : "名册暂不可用", instancesX, 178, 215, 76, tasks?.length ?
         tasks.map(t => t.id + "，" + (t.enabled ? "已启用" : "已停用")).join("\n") :
         Array.isArray(tasks) ? "当前没有已配置的定时任务。" : "暂时无法读取定时任务名册。");
     edge("schedule-programs", schedules, catalog, "可定时运行", "top", "bottom");
-    services.forEach((p, i) => {
-      const n = node("program:" + p.id, "component", p.name, state(p.phase), instancesX + 315, 18 + i*104, 228, 76, p.description);
+    const standalone = catalog.programs.filter(p => standalonePrograms.has(p.id));
+    standalone.forEach((p, i) => {
+      const n = node("program:" + p.id, "component", p.name, p.status, instancesX + 315, 18 + i*104, 228, 76, p.description);
       if (p.id === "joke" && p.action === "joke") n.jokeReady = p.phase === "ready";
       if (p.id === "session-browser") n.sessionBrowserRegistry = true;
       connectItem("program-item:" + p.id, catalog, n, "");
     });
     (tasks || []).forEach((task, i) => {
       const n = node("schedule:" + task.id, "component", task.id, task.enabled ? "已启用" : "已停用",
-        instancesX + 315, 158 + services.length*104 + i*104, 210, 76, "业务处理程序：" + task.handler);
+        instancesX + 315, 158 + standalone.length*104 + i*104, 210, 76, "业务处理程序：" + task.handler);
       connectItem("schedule-item:" + task.id, schedules, n, "排期");
     });
   }

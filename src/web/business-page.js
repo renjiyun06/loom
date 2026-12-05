@@ -692,6 +692,38 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     return toggle;
   }
 
+  function createProgramCatalog(node, {toggleDetails, readOnly}) {
+    const body = element("section", "bc-detail-body bc-program-catalog");
+    body.id = "program-catalog-" + (readOnly ? "phone" : "desktop");
+    body.hidden = true;
+    body.tabIndex = 0;
+    body.setAttribute("aria-label", "业务程序名册");
+    const toggle = readerToggle(body, "展开业务程序名册");
+    const list = element("ul");
+    const empty = element("p", "", "暂无已接入的业务程序。");
+    body.append(list, empty);
+    let signature;
+    function update(next) {
+      const key = JSON.stringify(next.programs);
+      if (key === signature) return;
+      signature = key;
+      list.replaceChildren(...next.programs.map(program => {
+        const row = element("li");
+        row.append(element("strong", "", program.name), element("span", "", program.status));
+        if (program.description) row.append(element("p", "", program.description));
+        return row;
+      }));
+      empty.hidden = next.programs.length > 0;
+    }
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + "业务程序名册");
+      toggleDetails(node.id, !body.hidden);
+    });
+    return {toggle, body, update};
+  }
+
   function createSessionBrowsers(node, {toggleDetails, readOnly}) {
     const body = element("section", "bc-detail-body bc-session-browsers");
     body.id = "session-browsers-" + (readOnly ? "phone" : "desktop");
@@ -953,6 +985,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
 
   function get(kind, node, actions) {
+    if (kind === "programCatalog") return createProgramCatalog(node, actions);
     if (kind === "sessionBrowsers") return createSessionBrowsers(node, actions);
     if (kind === "browser") {
       browserView ??= createBrowserCard({api,fetchApi,onUnauthorized,onToggle:open => onToggle("browser",open)});

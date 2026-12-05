@@ -427,6 +427,12 @@ function renderNode(group, node, voiceControl, detail) {
   centerVertically(content, middle);
 }
 
+function sharedDetailKind(node) {
+  if (node?.id === "programs") return "programCatalog";
+  if (node?.sessionBrowserRegistry) return "sessionBrowsers";
+  if (node?.project) return "project";
+}
+
 export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, sessionChat, details, sharedDetails = details?.get, readOnly = false, onBrowser, mountArtifact }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
@@ -1161,9 +1167,10 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         }
         if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
-        const kind = n.sessionBrowserRegistry ? "sessionBrowsers" : n.jokeReady !== undefined ? "joke" : n.project ? "project" : n.sessionId ? "activity" :
-          n.id === "zhihu" ? "zhihu" : n.id === "browser" ? "browser" : n.id === "call-queue" ? "queue" : null;
-        const getDetail = n.project || n.sessionBrowserRegistry ? sharedDetails : details?.get;
+        const sharedKind = sharedDetailKind(n);
+        const kind = sharedKind ?? (n.jokeReady !== undefined ? "joke" : n.sessionId ? "activity" :
+          n.id === "zhihu" ? "zhihu" : n.id === "browser" ? "browser" : n.id === "call-queue" ? "queue" : null);
+        const getDetail = sharedKind ? sharedDetails : details?.get;
         if (getDetail && kind) {
           const view = getDetail(kind, n, {openArtifact, toggleDetails, readOnly});
           const {toggle, body} = view;
@@ -1172,7 +1179,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
           summary.append(view.controls ?? toggle);
           panel.append(body);
           group.append(summary, panel);
-          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: ["project", "joke", "zhihu", "browser", "sessionBrowsers"].includes(kind), unit: 1});
+          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: !!sharedKind || ["joke", "zhihu", "browser"].includes(kind), unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
         nodeGroups.set(n.id, group);
@@ -1258,7 +1265,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const targetNode = e.target.closest?.(".bc-node");
     const touched = nodes.get(targetNode?.dataset.nodeId);
     const resizeHandle = e.target.closest?.(".bc-preview-resize");
-    if (readOnly && !touched?.project && !touched?.sessionBrowserRegistry && !touched?.preview && !detailSpaceReserved && !previews.size) return;
+    const movable = !readOnly || touched?.preview || sharedDetailKind(touched);
+    if (!movable && !detailSpaceReserved && !previews.size) return;
     if ((e.button !== 0 && e.button !== 1) ||
         e.target.closest?.(".bc-detail-body, .bc-preview-media, .bc-preview-card header button")) return;
     if (buttonPress?.active && e.pointerId !== buttonPress.id) {
@@ -1287,7 +1295,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       return;
     }
     const id = e.button === 0 ? e.target.closest?.(".bc-node")?.dataset.nodeId : null;
-    const n = readOnly && !touched?.preview && !touched?.project && !touched?.sessionBrowserRegistry ? null : nodes.get(id);
+    const n = movable ? nodes.get(id) : null;
     gesture = { pointer: e.pointerId, id: n?.id, x, y, resize: !!resizeHandle, w: n?.width, h: n?.height, startX: n?.x ?? view.x,
       startY: n?.y ?? view.y, dragged: false };
     if (n) nodeGroups.get(id).focus({ preventScroll: true });
@@ -1376,9 +1384,10 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         e.target.closest?.("button, .bc-detail-body")) return;
     const n = nodes.get(e.target.closest?.(".bc-node")?.dataset.nodeId);
     if (!n) return;
-    if (["browser","zhihu","project","sessionBrowsers"].includes(detailSlots.get(n.id)?.kind) && (e.key === "Enter" || e.key === " ")) {
+    const slot = detailSlots.get(n.id);
+    if (slot?.headerToggle && slot.kind !== "joke" && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
-      detailSlots.get(n.id).toggle.click();
+      slot.toggle.click();
       return;
     }
     if (readOnly && !n.preview) return;

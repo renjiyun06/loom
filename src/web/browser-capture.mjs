@@ -168,7 +168,7 @@ function setupCapture(size) {
   };
 }
 
-export async function openBrowserCapture(profile, onLost, openNetwork = openBrowserNetwork, debuggingPort = 1922) {
+export async function openBrowserCapture(profile, onLost, openNetwork = openBrowserNetwork, debuggingPort = 19222) {
   const network = await openNetwork();
   const marker = 'Loom-' + randomUUID();
   const origin = 'https://' + randomUUID() + '.invalid';

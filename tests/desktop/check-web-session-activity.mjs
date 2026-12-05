@@ -179,9 +179,20 @@ async function assertSharedIcons(page) {
   assert.deepEqual(problems, [], 'Web controls and their templates must reference the shared icon catalog');
 }
 
+async function assertChatTypography(page, container, phone = false) {
+  const sizes = await page.$eval(container, root => {
+    const size = selector => getComputedStyle(root.querySelector(selector)).fontSize;
+    const message = '[data-id="fixture-57"] .message-text';
+    return [size(message), size(message + ' h2'), size(message + ' h3'),
+      size(message + ' h4'), size('.message-time'), size('textarea')];
+  });
+  assert.deepEqual(sizes, ['14px', '17px', '16px', '14px', '12px', phone ? '16px' : '14px']);
+}
+
 async function assertComposerLayout(page, phone = false) {
   await assertSharedIcons(page);
   await assertRepositoryLink(page, phone);
+  await assertChatTypography(page, '#chat', phone);
   const controls = ['chatSession', 'toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
   const layout = await page.evaluate(ids => {
     const composer = document.getElementById('composer');
@@ -908,7 +919,7 @@ function businessFixture(pathname, params) {
   }
   if (pathname === '/api/business/project-snapshot') {
     return {snapshot: params.get('project') === 'chord' ? {generatedAt: createdAt, firstSequence: 1,
-      lastSequence: 3, turnCount: 3, text: '## 教学目标\n\n准备**平面几何**讲义。\n\n' + '备课记录。\n\n'.repeat(55)} : null};
+      lastSequence: 3, turnCount: 3, text: '# 教学目标\n\n准备**平面几何**讲义。\n\n' + '备课记录。\n\n'.repeat(55)} : null};
   }
   if (pathname === '/api/business/handoffs') {
     const id = 'fixture-card', from = 'main', to = 'cedar';
@@ -1253,7 +1264,8 @@ async function verifyCanvasKeyboard(page) {
   await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, field);
   const heights = await page.evaluate(() => window.chatRise);
   assert.ok(heights.some(height => height > 0 && height < heights.at(-1) * .8), 'The panel should unfold from its base on the card');
-  await page.waitForSelector(panel + ' .message-list .message');
+  await page.waitForSelector(panel + ' [data-id="fixture-57"] h2');
+  await assertChatTypography(page, panel);
   assert.equal(new URL(page.url()).hash, '#business');
   async function checkAnchor(id) {
     const geometry = await page.$eval(panel, (el, id) => {
@@ -1923,10 +1935,10 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
       const size = el => parseFloat(getComputedStyle(el).fontSize) * (el.closest('foreignObject') || el).getScreenCTM().a;
       const title = node.querySelector('.bc-title');
       const scale = title.getScreenCTM().a;
-      const canvasStyle = getComputedStyle(node);
-      const reference = name => parseFloat(canvasStyle.getPropertyValue(name)) * scale;
+      const caption = document.getElementById('businessZoomValue');
       return {
-        body: reference('--bc-text-size'), heading: size(title), caption: reference('--bc-caption-size'),
+        body: size(node.querySelector('.bc-session-info')), heading: size(title),
+        caption: parseFloat(getComputedStyle(caption).fontSize) * scale,
         summary: size(body.querySelector('.bc-session-footer .chat-activity-current')),
         question: size(body.querySelector('[data-side="incoming"]:not([hidden])')),
         reply: size(body.querySelector('[data-side="outgoing"] strong')),
@@ -2364,9 +2376,9 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.waitForSelector(reader + ' strong', {visible: true});
   assert.equal(await page.$eval(reader + ' strong', el => el.textContent), '平面几何');
   assert.match(await page.$eval(reader + ' .bc-snapshot-meta', el => el.textContent), /覆盖 3 条归属对话.*序号 1–3/);
-  await checkCardTheme('strong', 'h3', '.bc-snapshot-meta');
+  await checkCardTheme('strong', 'h2', '.bc-snapshot-meta');
   await page.click('#businessZoomIn');
-  await checkCardTheme('strong', 'h3', '.bc-snapshot-meta');
+  await checkCardTheme('strong', 'h2', '.bc-snapshot-meta');
   await page.click('#businessZoomOut');
   assert.ok(await page.$eval(reader, el => { el.scrollTop = 80; return el.scrollTop > 0; }));
   const readingTop = await page.$eval(reader, el => el.scrollTop);
@@ -2678,6 +2690,7 @@ async function run() {
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
   messages[60].audio = {id: 'recorded', state: 'completed', durationSeconds: 3723.2};
+  messages[57].text = ['# 标题', '## 小标题', '### 段落标题', '正文'].join('\n\n');
   messages[59].text = ['```text', '0123456789'.repeat(28), '```'].join('\n');
   messages[26].audio = {id: 'legacy', state: 'completed'};
   messages[6].audio = {id: 'playable', state: 'completed', durationSeconds: 8};

@@ -38,7 +38,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
   const viewers = new Set();
   const agents = new Set();
   const pages = new Map(),
-    clients = new Map();
+    clients = new Map(), history = new Map();
   function store() {
     if (stopped) throw new BrowserError('浏览器已关闭。', 503);
     if (!db) {
@@ -46,7 +46,6 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
       db = new DatabaseSync(path.join(directory, 'workspace.sqlite'));
       db.exec(`PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS tabs(id TEXT PRIMARY KEY,url TEXT NOT NULL,title TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS bookmarks(url TEXT PRIMARY KEY,title TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS selection(singleton INTEGER PRIMARY KEY CHECK(singleton=1),id TEXT);
         INSERT OR IGNORE INTO selection VALUES(1,NULL);`);
     }
@@ -54,10 +53,10 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
   }
   function state() {
     const db = store();
+    const active = db.prepare('SELECT id FROM selection').get().id;
     return {
       tabs: db.prepare('SELECT id,url,title FROM tabs ORDER BY rowid').all(),
-      bookmarks: db.prepare('SELECT url,title FROM bookmarks ORDER BY rowid').all(),
-      active: db.prepare('SELECT id FROM selection').get().id
+      active, canGoBack:history.get(active)?.back ?? false, canGoForward:history.get(active)?.forward ?? false
     };
   }
   function serial(operation) {
@@ -114,17 +113,27 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
         agents.clear();
         pages.clear();
         clients.clear();
+        history.clear();
       });
     reapIdle();
     return engine;
+  }
+  function clientFor(id, page) {
+    if (!clients.has(id)) clients.set(id, page.createCDPSession());
+    return clients.get(id);
   }
   async function remember(id, page) {
     const address = page.url();
     const url = address === 'about:blank' ? '' : address;
     if (url && !/^https?:\/\//i.test(url)) return;
-    const title = await page.title().catch(() => '');
-    if (db && pages.get(id) === page && page.url() === address)
+    const [title, nav] = await Promise.all([
+      page.title().catch(() => ''),
+      clientFor(id, page).then(client => client.send('Page.getNavigationHistory')).catch(() => null)
+    ]);
+    if (db && pages.get(id) === page && page.url() === address) {
       db.prepare('UPDATE tabs SET url=?,title=? WHERE id=?').run(url, pageTitle(title, url), id);
+      if (nav) history.set(id, {back:nav.currentIndex > 0, forward:nav.currentIndex < nav.entries.length - 1});
+    }
   }
   function navigation(page, url) {
     return page.goto(url, {waitUntil: 'domcontentloaded', timeout: 18000}).catch((error) => {
@@ -146,6 +155,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
       if (pages.get(id) === page) {
         pages.delete(id);
         clients.delete(id);
+        history.delete(id);
       }
     });
     page.on('popup', async (popup) => {
@@ -166,10 +176,6 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
       add(data.url ? webUrl(data.url) : '');
       return state();
     }
-    if (data.action === 'unbookmark') {
-      db.prepare('DELETE FROM bookmarks WHERE url=?').run(webUrl(data.url));
-      return state();
-    }
     const tab = row(data.id);
     if (data.action === 'select') select(tab.id);
     else if (data.action === 'close') {
@@ -182,9 +188,6 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
       const page = pages.get(tab.id);
       if (page) await page.close().catch(() => {});
       if (!state().tabs.length && engine) await engine.close();
-    } else if (data.action === 'bookmark') {
-      if (!tab.url) throw new BrowserError('请先打开网页，再收藏。');
-      db.prepare('INSERT OR REPLACE INTO bookmarks VALUES(?,?)').run(tab.url, tab.title);
     } else if (['navigate', 'back', 'forward', 'reload'].includes(data.action)) {
       const url = data.action === 'navigate' && webUrl(data.url);
       const page = await live(tab.id);
@@ -203,12 +206,7 @@ export function createBrowserWorkspace(directory, openCapture = openBrowserCaptu
     const page = pages.get(data?.id);
     if (!page || !Array.isArray(data.events) || !data.events.length || data.events.length > 64)
       throw new BrowserError('标签页尚未就绪或输入无效。');
-    let client = clients.get(data.id);
-    if (!client) {
-      client = page.createCDPSession();
-      clients.set(data.id, client);
-    }
-    const cdp = await client;
+    const cdp = await clientFor(data.id, page);
     for (const e of data.events) {
       if (!e || typeof e !== 'object') throw new BrowserError('输入无效。');
       if (['mouseMoved', 'mousePressed', 'mouseReleased', 'mouseWheel'].includes(e.type)) {

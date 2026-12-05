@@ -28,26 +28,24 @@ test('the local control socket requires its file credential and rejects browser-
   assert.equal(calls, 1);
 });
 
-test('saved browser tabs, order, bookmarks and selection survive reopening without launching Chrome', async (t) => {
+test('saved browser tabs, order and selection survive reopening without launching Chrome', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'loom-tab-state-'));
   t.after(() => fs.rm(dir, {recursive: true, force: true}));
   let workspace = createBrowserWorkspace(dir, () => assert.fail('Chrome should open only for a live page'));
-  assert.deepEqual(workspace.state(), {tabs: [], bookmarks: [], active: null});
+  assert.deepEqual(workspace.state(), {tabs: [], active: null, canGoBack:false, canGoForward:false});
   const one = (await workspace.change({action: 'new', url: 'example.org'})).active;
   const two = (await workspace.change({action: 'new', url: 'https://www.w3.org/'})).active;
   await workspace.change({action: 'select', id: one});
-  await workspace.change({action: 'bookmark', id: one});
   const state = workspace.state();
   assert.equal(state.tabs[0].id, one);
   assert.equal(state.tabs[1].id, two);
-  assert.equal(state.bookmarks[0].url, 'https://example.org/');
+  assert.equal(state.tabs[0].url, 'https://example.org/');
   await workspace.close();
   workspace = createBrowserWorkspace(dir);
   assert.deepEqual(workspace.state(), state);
   await assert.rejects(workspace.change({action: 'new', url: 'file:///C:/Windows'}), /HTTP/);
   const after = await workspace.change({action: 'close', id: one});
   assert.equal(after.active, two);
-  assert.equal(after.bookmarks.length, 1);
   await workspace.close();
 });
 

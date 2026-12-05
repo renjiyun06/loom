@@ -39,7 +39,7 @@ export async function playBrowserPeer({id, video, signal, fetchApi, onReady, onA
       method: 'POST', signal: lifetime.signal, headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({id, sdp: offer.sdp})
     });
-    if (!response.ok) throw Object.assign(Error('WebRTC 连接失败。'), {status: response.status});
+    if (!response.ok) throw Object.assign(Error('网页连接失败。'), {status: response.status});
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let header = '';

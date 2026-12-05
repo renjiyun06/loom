@@ -17,19 +17,13 @@ function button(label, text, fn) {
   el.addEventListener('click', fn);
   return el;
 }
+function iconButton(label, icon, fn) {
+  const el = button(label, '', fn);
+  el.append(LoomIcons.create(icon));
+  return el;
+}
 
 export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phone = false}) {
-  const library = element('div', 'bc-browser-library');
-  const tabs = element('div', 'bc-browser-chips'),
-    bookmarks = element('div', 'bc-browser-chips');
-  function libraryRow(label, list) {
-    const row = element('div', 'bc-browser-shelf');
-    row.append(element('span', 'bc-browser-label', label), list);
-    return row;
-  }
-  const tabsRow = libraryRow('标签页', tabs);
-  tabsRow.append(button('新建标签页', '＋', () => openTab()));
-  library.append(tabsRow, libraryRow('收藏', bookmarks));
   const body = element('section', 'bc-detail-body bc-browser-body');
   body.id = phone ? 'phoneBrowserView' : 'businessBrowserView';
   body.hidden = true;
@@ -38,7 +32,43 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
   toggle.append(LoomIcons.create('chevron-down', 'queue-chevron'));
   toggle.setAttribute('aria-expanded', 'false');
   toggle.setAttribute('aria-controls', body.id);
+  const rail = element('nav', 'bc-browser-rail');
+  rail.setAttribute('aria-label', '垂直标签页');
+  const tabs = element('div', 'bc-browser-tabs');
+  tabs.id = body.id + '-tabs';
+  const railToggle = iconButton('展开标签栏', 'panel-left', () => expandRail(railToggle.getAttribute('aria-expanded') !== 'true'));
+  railToggle.setAttribute('aria-controls', tabs.id);
+  const add = iconButton('新建标签页', 'plus', () => openTab());
+  add.className = 'bc-browser-add';
+  add.append(element('span', 'bc-tab-caption', '新建标签页'));
+  rail.append(railToggle, tabs, add);
+  function expandRail(expanded) {
+    rail.classList.toggle('is-expanded', expanded);
+    railToggle.setAttribute('aria-expanded', String(expanded));
+    railToggle.title = expanded ? '收起标签栏' : '展开标签栏';
+    railToggle.setAttribute('aria-label', railToggle.title);
+  }
+  expandRail(false);
+  let mouseInRail = false;
+  rail.addEventListener('pointerenter', e => {
+    if (e.pointerType === 'mouse') { mouseInRail = true; expandRail(true); }
+  });
+  rail.addEventListener('pointerleave', e => {
+    if (e.pointerType === 'mouse') {
+      mouseInRail = false;
+      if (!rail.querySelector(':focus-visible')) expandRail(false);
+    }
+  });
+  rail.addEventListener('focusin', e => { if (e.target !== railToggle && e.target.matches(':focus-visible')) expandRail(true); });
+  rail.addEventListener('focusout', e => {
+    if (!mouseInRail && e.relatedTarget && !rail.contains(e.relatedTarget)) expandRail(false);
+  });
+  rail.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { railToggle.focus(); expandRail(false); e.stopPropagation(); }
+  });
+  body.addEventListener('pointerdown', e => { if (!rail.contains(e.target)) expandRail(false); });
   const bar = element('form', 'bc-browser-bar');
+  bar.setAttribute('aria-label', '网页导航');
   const url = element('input');
   url.type = 'text';
   url.inputMode = 'url';
@@ -47,15 +77,12 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
   url.setAttribute('aria-label', '网址');
   url.autocomplete = 'off';
   url.spellcheck = false;
-  const back = button('后退', '←', () => navigate('back'));
-  const forward = button('前进', '→', () => navigate('forward'));
-  const reload = button('刷新网页', '↻', () => navigate('reload'));
-  const star = button('收藏此页', '☆', () => {
-    const tab = current();
-    if (tab?.url) change(saved(tab.url) ? {action: 'unbookmark', url: tab.url} : {action: 'bookmark', id: tab.id});
-  });
-  const close = button('关闭当前标签页', '×', () => current() && change({action: 'close', id: current().id}));
-  bar.append(back, forward, reload, url, star, close);
+  const back = iconButton('后退', 'arrow-left', () => navigate('back'));
+  const forward = iconButton('前进', 'arrow-right', () => navigate('forward'));
+  const reload = iconButton('刷新网页', 'rotate-cw', () => navigate('reload'));
+  const addressBox = element('label', 'bc-browser-address');
+  addressBox.append(LoomIcons.create('globe'), url);
+  bar.append(back, forward, reload, addressBox);
   const view = element('div', 'bc-browser-screen');
   const video = element('video');
   video.playsInline = true;
@@ -67,7 +94,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
   if (phone) {
     pad.inputMode = 'none';
     bar.append(
-      button('输入网页文字', '键盘', () => {
+      iconButton('输入网页文字', 'keyboard', () => {
         pad.inputMode = 'text';
         pad.focus();
       })
@@ -87,9 +114,9 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
   const foot = element('div', 'bc-browser-foot');
   foot.append(notice, sound, retry);
   retry.hidden = sound.hidden = true;
-  view.append(video, pad);
-  body.append(bar, view, foot);
-  let data = {tabs: [], bookmarks: [], active: null},
+  view.append(video, pad, foot);
+  body.append(rail, bar, view);
+  let data = {tabs: [], active: null},
     version = 0,
     signature,
     visible = false,
@@ -103,9 +130,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     openedMedia = false;
   function current() {
     return data.tabs.find((t) => t.id === data.active);
-  }
-  function saved(address) {
-    return data.bookmarks.some((b) => b.url === address);
   }
   function report(error) {
     if (disposed) return;
@@ -121,26 +145,37 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     const key = JSON.stringify(next);
     if (key !== signature) {
       signature = key;
-      tabs.replaceChildren(
-        ...next.tabs.map((tab) => {
-          const el = button(tab.title || '新标签页', tab.title || '新标签页', () => openTab(tab.id));
-          el.setAttribute('aria-pressed', String(tab.id === next.active));
-          return el;
-        })
-      );
-      bookmarks.replaceChildren(...next.bookmarks.map((b) => button(b.title, b.title, () => openTab(null, b.url))));
-      if (!tabs.childElementCount) tabs.append(element('span', 'bc-browser-empty', '暂无标签页'));
-      if (!bookmarks.childElementCount) bookmarks.append(element('span', 'bc-browser-empty', '暂无收藏'));
+      const existing = new Map([...tabs.children].map(row => [row.dataset.id, row]));
+      for (const [i, tab] of next.tabs.entries()) {
+        let row = existing.get(tab.id);
+        if (!row) {
+          row = element('div', 'bc-browser-tab');
+          row.dataset.id = tab.id;
+          const pick = button('', '', () => openTab(tab.id));
+          pick.append(element('span', 'bc-tab-mark'), element('span', 'bc-tab-caption'));
+          row.append(pick, iconButton('关闭标签页', 'x', () => change({action:'close', id:tab.id})));
+        }
+        const [pick, close] = row.children;
+        const title = tab.title || '新标签页';
+        const host = tab.url ? new URL(tab.url).hostname.replace(/^www\./, '') : '';
+        pick.firstChild.textContent = host ? host[0].toUpperCase() : '·';
+        pick.lastChild.textContent = pick.title = title;
+        pick.setAttribute('aria-label', title);
+        pick.setAttribute('aria-pressed', String(tab.id === next.active));
+        close.setAttribute('aria-label', close.title = '关闭标签页：' + title);
+        row.classList.toggle('is-active', tab.id === next.active);
+        if (tabs.children[i] !== row) tabs.insertBefore(row, tabs.children[i] || null);
+        existing.delete(tab.id);
+      }
+      for (const row of existing.values()) row.remove();
     }
     const tab = current();
     if (document.activeElement !== url) url.value = tab?.url || '';
-    star.disabled = !tab?.url;
-    star.textContent = saved(tab?.url) ? '★' : '☆';
-    star.setAttribute('aria-label', saved(tab?.url) ? '取消收藏' : '收藏此页');
-    star.title = star.getAttribute('aria-label');
-    for (const b of [close, back, forward, reload]) b.disabled = !tab;
+    back.disabled = !next.canGoBack;
+    forward.disabled = !next.canGoForward;
+    reload.disabled = !tab?.url;
     if ((!body.hidden || openedMedia) && connectedId !== tab?.id) connect(tab?.id);
-    if (!tab && !body.hidden) notice.textContent = '输入网址，或打开一个收藏的网页。';
+    if (!tab && !body.hidden) notice.textContent = '在地址栏输入网址即可浏览。';
   }
   async function refresh() {
     const generation = version;
@@ -173,6 +208,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
   }
   function setOpen(open) {
     body.hidden = !open;
+    if (!open) expandRail(false);
     toggle.setAttribute('aria-expanded', String(open));
     toggle.setAttribute('aria-label', open ? '收起浏览器' : '展开浏览器');
     toggle.title = toggle.getAttribute('aria-label');
@@ -183,7 +219,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
     }
   }
   async function openTab(id, address) {
-    if (!id && address) id = data.tabs.find((tab) => tab.url === address)?.id;
     const next = await change(id ? {action: 'select', id} : {action: 'new', url: address});
     if (next) {
       if (body.hidden) setOpen(true);
@@ -242,14 +277,14 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
       });
     }
     try {
-      notice.textContent = '正在连接 Chrome…';
+      notice.textContent = '正在打开网页…';
       if (typeof RTCPeerConnection === 'function') {
         try {
           await playBrowserPeer({id, video, fetchApi, signal,
             onReady(channel) {
               if (signal.aborted) return;
               inputChannel = channel;
-              notice.textContent = 'WebRTC 直连';
+              notice.textContent = '';
               retry.hidden = true;
             },
             onAutoplayBlocked() { sound.hidden = false; }
@@ -258,7 +293,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
           if (signal.aborted) return;
           inputChannel = undefined;
           if (error.status === 401 || error.status === 403) throw error;
-          notice.textContent = '正在连接兼容模式…';
+          notice.textContent = '正在连接网页…';
         }
       }
       if (!window.MediaSource?.isTypeSupported(mime))
@@ -290,7 +325,7 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
         video.playbackRate = lag > 1.4 ? 1.04 : 1;
         if (!started) {
           started = true;
-          notice.textContent = '兼容模式';
+          notice.textContent = '';
           retry.hidden = true;
           video.play().catch(() => {
             if (!signal.aborted) sound.hidden = false;
@@ -453,7 +488,6 @@ export function createBrowserCard({api, fetchApi, onUnauthorized, onToggle, phon
   return {
     toggle,
     body,
-    library,
     setOpen,
     setVisible,
     releaseMedia() {

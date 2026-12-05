@@ -95,7 +95,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
       close.textContent = "收起浏览器";
       close.addEventListener("click", () => phoneDialog.close());
       phoneBrowser = createBrowserCard({api, fetchApi, onUnauthorized, phone: true, onToggle() {}});
-      phoneDialog.append(close, phoneBrowser.library, phoneBrowser.body);
+      phoneDialog.append(close, phoneBrowser.body);
       document.body.append(phoneDialog);
       phoneDialog.addEventListener("close", () => {
         phoneBrowser?.setOpen(false);

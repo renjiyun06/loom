@@ -4,7 +4,6 @@ import { CARD_TAB_ROW_HEIGHT, SESSION_ACTIVITY_TOP } from "./business-components
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CANVAS_BUTTON = ".bc-voice-button, .bc-summary-slot button";
-const BROWSER_HEADER = 62;
 const LAYOUT_KEY = "loom.business-canvas.layout.v1";
 const MAX_COORD = 100000;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -290,7 +289,7 @@ function renderNode(group, node, voiceControl, detail) {
   const config = info && ["模型 " + info.model, "思考强度 " + info.effort, info.fast && "Fast", "上下文 " + info.context].filter(Boolean).join("，");
   group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric, config].filter(Boolean).join("，"));
   const [shape, seams, bodyTop = 0, shapeBottom = node.height] = outline(node);
-  const bodyBottom = detail?.library ? BROWSER_HEADER : shapeBottom - (node.height - node.data.height);
+  const bodyBottom = shapeBottom - (node.height - node.data.height);
   const middle = (bodyTop + bodyBottom) / 2;
   const drawing = group.firstElementChild;
   drawing.replaceChildren(
@@ -494,11 +493,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     slot.summary.setAttribute("x", headerButton ? w - controlsWidth - 1 : left);
     slot.summary.setAttribute("y", summaryTop);
     slot.summary.setAttribute("width", headerButton ? controlsWidth : w - 2 * left);
-    slot.summary.setAttribute("height", (slot.shelf ? BROWSER_HEADER : panelTop) - summaryTop - 1);
-    if (slot.shelf) {
-      slot.shelf.setAttribute("width", w - 16);
-      slot.shelf.setAttribute("height", summaryBottom - BROWSER_HEADER - 1);
-    }
+    slot.summary.setAttribute("height", panelTop - summaryTop - 1);
     if (node.voice) {
       node.voice.setAttribute("x", w - MIC_CENTER_INSET - VOICE_BUTTON_SIZE / 2);
       node.voice.setAttribute("y", (SESSION_HEADER_HEIGHT - VOICE_BUTTON_SIZE) / 2);
@@ -515,7 +510,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = slot.kind === "browser" ? Math.min(height * .65, (w - 16) / unit * 9 / 16 + 65) :
+      const panelHeight = slot.kind === "browser" ? Math.min(height * .65, ((w - 16) / unit - 44) * 9 / 16 + 44) :
         slot.kind === "zhihu" ? Math.min(430, Math.max(140, height * .54)) :
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
@@ -1064,13 +1059,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
           summary.append(view.controls ?? toggle);
           panel.append(body);
           group.append(summary, panel);
-          let shelf;
-          if (view.library) {
-            shelf = element("foreignObject", {x:8, y:BROWSER_HEADER});
-            shelf.append(view.library);
-            group.append(shelf);
-          }
-          detailSlots.set(n.id, {...view, kind, summary, panel, shelf, headerToggle: ["project", "joke", "zhihu", "browser"].includes(kind), unit: 1});
+          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: ["project", "joke", "zhihu", "browser"].includes(kind), unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
         nodeGroups.set(n.id, group);
@@ -1156,7 +1145,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const resizeHandle = e.target.closest?.(".bc-preview-resize");
     if (readOnly && !touched?.project && !touched?.preview && !detailSpaceReserved && !previews.size) return;
     if ((e.button !== 0 && e.button !== 1) ||
-        e.target.closest?.(".bc-detail-body, .bc-browser-library, .bc-preview-media, .bc-preview-card header button")) return;
+        e.target.closest?.(".bc-detail-body, .bc-preview-media, .bc-preview-card header button")) return;
     if (buttonPress?.active && e.pointerId !== buttonPress.id) {
       buttonPress.cancelled = true;
       return;
@@ -1263,7 +1252,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   function wheel(e) {
     if ((readOnly && !detailSpaceReserved && !previews.size) || !e.deltaY || gesture || pinch ||
-        e.target.closest?.(".bc-detail-body, .bc-browser-library, .bc-preview-media")) return;
+        e.target.closest?.(".bc-detail-body, .bc-preview-media")) return;
     e.preventDefault();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
     zoomBy(Math.exp(clamp(-e.deltaY * unit * 0.0015, -1.3, 1.3)), localPoint(e));

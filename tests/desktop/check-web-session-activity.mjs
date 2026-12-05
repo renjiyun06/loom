@@ -2260,6 +2260,12 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await assertDefaultEdgeLabels(page, selector);
     await page.tap(selector + ' [data-node-id="browser"]');
     await page.waitForSelector('.phone-browser-dialog[open] .bc-browser-bar', {visible:true});
+    const rail = '.phone-browser-dialog[open] .bc-browser-rail';
+    await page.tap(rail + ' [aria-expanded="false"]');
+    await page.waitForFunction(sel => document.querySelector(sel).getBoundingClientRect().width > 100, {}, rail);
+    await page.tap(rail + ' [aria-expanded="true"]');
+    await page.waitForFunction(sel => document.querySelector(sel).getBoundingClientRect().width < 50, {}, rail);
+    assert.ok(await page.$eval('.phone-browser-dialog .bc-browser-body', el => el.scrollWidth <= el.clientWidth));
     await page.tap('.phone-browser-dialog > button');
     await page.waitForSelector('.phone-browser-dialog', {hidden:true});
     const geometry = () => page.$eval(selector, svg => [svg.querySelector('.bc-world').getAttribute('transform'),

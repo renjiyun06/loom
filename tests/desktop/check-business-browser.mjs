@@ -88,7 +88,8 @@ try {
   if (testAgent) {
     control = await startBrowserAgent(directory, workspace);
     agent = code => runLoomBrowser(session, code, {businessDirectory:directory, harnessState:path.join(directory, 'harness')});
-    await agent(`goto_url("http://fixture.test/static")
+    await agent(`assert any(arg.startswith("--headless") for arg in cdp("Browser.getBrowserCommandLine")["arguments"])
+goto_url("http://fixture.test/static")
 assert js("document.querySelector('button').textContent") == "Change color"`);
     assert.equal(workspace.state().tabs[0].url, 'http://fixture.test/static');
   }
@@ -115,10 +116,9 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
       },
       onToggle() {}
     });
-    document.body.replaceChildren(card.toggle, card.library, card.body);
+    document.body.replaceChildren(document.querySelector('.icon-library'), card.toggle, card.body);
     document.body.style.display = 'block';
     card.body.style.height = '460px';
-    card.library.style.height = '62px';
     card.toggle.style.height = '36px';
     card.setVisible(true);
     card.setOpen(true);
@@ -132,6 +132,15 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout: 35000}, movie);
   assert.equal(await page.$eval(movie, v => v.srcObject instanceof MediaStream), !fallback,
     'Check the actual media transport, including the automatic fallback.');
+  const rail = '.bc-browser-rail';
+  const frame = await page.$eval(movie, el => el.getBoundingClientRect().x);
+  const railWidth = await page.$eval(rail, el => el.clientWidth);
+  await page.hover(rail);
+  await page.waitForFunction((sel, width) => document.querySelector(sel).clientWidth > width + 80, {}, rail, railWidth);
+  assert.equal(await page.$eval(movie, el => el.getBoundingClientRect().x), frame);
+  await page.hover(address);
+  await page.waitForFunction((sel, width) => document.querySelector(sel).clientWidth === width, {}, rail, railWidth);
+  assert.equal(await page.$eval('.bc-browser-foot', el => getComputedStyle(el).display), 'none');
   // The fixture has three stripes per two CSS pixels; upscaling a blurred capture cannot recreate them.
   const detail = await page.$eval(movie, v => {
     const canvas = document.createElement('canvas');
@@ -244,8 +253,10 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   await keyboard.send('Input.insertText', {text:'中文'});
   await page.waitForFunction(() => new URL(document.querySelector('.bc-browser-bar input').value)
     .searchParams.get('q') === 'Loom' + 'a'.repeat(14) + '中文');
-  await page.click('[aria-label="收藏此页"]');
-  await page.waitForSelector('.bc-browser-shelf:nth-child(2) button');
+  await page.click('[aria-label="后退"]');
+  await page.waitForSelector('[aria-label="前进"]:enabled');
+  await page.click('[aria-label="前进"]');
+  await page.waitForFunction(sel => document.querySelector(sel).value.includes('q=Loom'), {}, address);
   await page.click('[aria-label="收起浏览器"]');
   const collapsedAt = await page.$eval(movie, v => v.currentTime);
   await page.waitForFunction((sel, last) => {
@@ -266,14 +277,22 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
         }))
       )
   );
+  await page.click('[aria-label="展开浏览器"]');
   await page.click('[aria-label="新建标签页"]');
   await page.waitForFunction(
-    () => document.querySelectorAll('.bc-browser-chips')[0].querySelectorAll('button').length === 2
+    () => document.querySelectorAll('.bc-browser-tab').length === 2
   );
   await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout:35000}, movie);
-  await page.click('[aria-label="关闭当前标签页"]');
+  await page.hover(address);
+  await page.hover(rail);
+  await page.waitForFunction(sel => document.querySelector(sel).clientWidth >= 210, {}, rail);
+  await page.click('.bc-browser-tab:first-child > button:first-child');
+  await page.waitForFunction(sel => document.querySelector(sel).value.includes('q=Loom'), {}, address);
+  await page.click('.bc-browser-tab:nth-child(2) > button:first-child');
+  await page.waitForFunction(sel => !document.querySelector(sel).value, {}, address);
+  await page.click('.bc-browser-tab.is-active > button + button');
   await page.waitForFunction(
-    () => document.querySelectorAll('.bc-browser-chips')[0].querySelectorAll('button').length === 1
+    () => document.querySelectorAll('.bc-browser-tab').length === 1
   );
   const before = workspace.state();
   await page.waitForFunction((sel) => document.querySelector(sel).currentTime > 0.2, {timeout:35000}, movie);
@@ -284,14 +303,14 @@ assert js("document.querySelector('button').textContent") == "Change color"`);
   await workspace.close();
   const reopened = createBrowserWorkspace(directory);
   try {
-    assert.deepEqual(reopened.state(), before);
-    assert.equal(before.bookmarks.length, 1);
+    assert.deepEqual(reopened.state().tabs, before.tabs);
+    assert.equal(reopened.state().active, before.active);
     assert.equal(before.tabs.length, 1);
   } finally {
     await reopened.close();
   }
   console.log(
-    'Real Chrome, authenticated audio/video, mouse and keyboard, collapsed playback, tabs and persistent bookmarks passed.'
+    'Background Chrome, authenticated audio/video, mouse and keyboard, collapsed playback, navigation and vertical tabs passed.'
   );
 } finally {
   control?.close();

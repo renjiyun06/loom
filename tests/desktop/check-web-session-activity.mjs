@@ -1224,6 +1224,15 @@ async function verifyCanvasKeyboard(page) {
   const button = id => '#businessCanvas .bc-keyboard-button[data-session="' + id + '"]';
   assert.deepEqual(await page.$$eval('#businessCanvas .bc-keyboard-button', buttons =>
     buttons.map(el => el.dataset.session).sort()), ['cedar', 'main']);
+  const spacing = await page.$eval('#businessKeyboardButton', keyboard => {
+    const mic = document.getElementById('businessRecordButton');
+    const keyBox = keyboard.getBoundingClientRect(), micBox = mic.getBoundingClientRect();
+    const center = el => { const box = el.getBoundingClientRect(); return box.left + box.width / 2; };
+    const scale = keyboard.closest('foreignObject').getScreenCTM().a;
+    return {centers: (center(mic.querySelector('svg')) - center(keyboard.querySelector('svg'))) / scale,
+      separateTargets: keyBox.right <= micBox.left + .1 && keyboard.offsetWidth === 44 && mic.offsetWidth === 44};
+  });
+  assert.ok(spacing.separateTargets && Math.abs(spacing.centers - 36) < .5, JSON.stringify(spacing));
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
   await page.evaluate(() => {
     const el = document.getElementById('businessSessionChat');
@@ -1238,7 +1247,7 @@ async function verifyCanvasKeyboard(page) {
       document.getElementById('businessKeyboardButton').addEventListener('click', () => requestAnimationFrame(sample), {once:true});
     });
   });
-  await page.click('#businessKeyboardButton');
+  await page.click('#businessKeyboardButton svg');
   await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, field);
   const heights = await page.evaluate(() => window.chatRise);
   assert.ok(heights.some(height => height > 0 && height < heights.at(-1) * .8), 'The panel should unfold from its base on the card');

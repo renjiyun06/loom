@@ -250,7 +250,7 @@ let toolbarAction;
 let toolbarNoticeTimer;
 let settingsOptions;
 let settingsRead;
-let modeRead, modeSave;
+let modeRead, nextModeRead = 0;
 let publicToken;
 let notificationsEnabled = false;
 let notificationPermissionPending = false;
@@ -931,34 +931,37 @@ function revealReply() {
 }
 
 function updateToolbarControls() {
+  conversationMode.disabled = !authenticated || Boolean(modeRead || chatDrafts.get(chatId)?.modeSave) || !conversationMode.value;
   openSettingsButton.disabled = !authenticated || Boolean(toolbarAction);
   newConversationButton.disabled = !toolbarStatus || stateFailures > 0 || busy || !canSendMessage() || toolbarStatus.canRotate === false;
   setButtonLabel(newConversationButton, toolbarAction === "new" ? "正在重置模型上下文…" : "重置模型上下文");
   if (!settingsDialog.open) return;
   const saving = toolbarAction === "settings";
   settingsFields.disabled = !authenticated || !settingsOptions?.threadId || Boolean(toolbarAction);
-  $("closeSettings").disabled = saving || Boolean(modeSave);
-  conversationMode.disabled = !authenticated || saving || Boolean(modeRead || modeSave) || !conversationMode.options.length;
-  saveSettingsButton.disabled = settingsFields.disabled || Boolean(modeSave) || !settingsModel.value || !settingsEffort.value;
+  $("closeSettings").disabled = saving;
+  saveSettingsButton.disabled = settingsFields.disabled || !settingsModel.value || !settingsEffort.value;
   window.LoomLoading.setText(saveSettingsButton, saving ? "正在保存…" : "保存设置", saving);
 }
 
-async function readModeSettings() {
-  modeRead?.abort();
+async function readModeSettings(notice = "") {
+  if (!authenticated || modeRead || chatDrafts.get(chatId)?.modeSave || Date.now() < nextModeRead) return;
   const request = modeRead = new AbortController();
   const timeout = window.setTimeout(() => request.abort(), 8000);
-  conversationMode.replaceChildren();
-  showError("conversationModeStatus", "正在读取…", true);
   updateToolbarControls();
   try {
     const data = await api(chatPath("mode"), {signal:request.signal});
     if (modeRead !== request) return;
     fillSelect(conversationMode, data.modes.map(({id, label}) => ({value:id, label})), data.selected);
-    showError("conversationModeStatus");
+    nextModeRead = Infinity;
+    showError("conversationModeStatus", notice);
   } catch (error) {
     if (modeRead !== request) return;
     if (error.status === 401) leaveChat(signInExpired);
-    else showError("conversationModeStatus", "暂时无法读取对话模式。");
+    else {
+      nextModeRead = Date.now() + 10000;
+      fillSelect(conversationMode, [{value:"", label:"对话模式"}], "");
+      showError("conversationModeStatus", "暂时无法读取对话模式，稍后会重试。");
+    }
   } finally {
     window.clearTimeout(timeout);
     if (modeRead === request) { modeRead = undefined; updateToolbarControls(); }
@@ -967,26 +970,28 @@ async function readModeSettings() {
 
 conversationMode.addEventListener("change", async () => {
   if (conversationMode.disabled) return;
-  const request = modeSave = new AbortController();
+  const draft = chatDraft();
+  const request = draft.modeSave = new AbortController();
   const timeout = window.setTimeout(() => request.abort(), 15000);
-  showError("conversationModeStatus", "正在切换…", true);
-  updateToolbarControls();
+  let notice = "";
+  showError("conversationModeStatus");
+  updateComposer();
   try {
     const result = await api(chatPath("mode"), {method:"POST", signal:request.signal,
       headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:conversationMode.value})});
-    if (modeSave !== request) return;
-    conversationMode.value = result.selected;
-    showError("conversationModeStatus", "已保存，对新发的消息生效。");
+    if (draft === chatDrafts.get(chatId)) conversationMode.value = result.selected;
   } catch (error) {
-    if (modeSave !== request) return;
+    if (draft !== chatDrafts.get(chatId)) return;
     if (error.status === 401) leaveChat(signInExpired);
     else {
-      await readModeSettings();
-      if (modeSave === request) showError("conversationModeStatus", "切换未确认，请核对当前模式。");
+      nextModeRead = 0;
+      notice = "切换未确认，请核对当前模式。";
     }
   } finally {
     window.clearTimeout(timeout);
-    if (modeSave === request) { modeSave = undefined; updateToolbarControls(); }
+    delete draft.modeSave;
+    if (draft === chatDrafts.get(chatId)) readModeSettings(notice);
+    if (authenticated) updateComposer();
   }
 });
 
@@ -1001,7 +1006,6 @@ async function showSettings() {
   showError("settingsNote", "正在读取设置…", true);
   renderNotificationSetting();
   settingsDialog.showModal();
-  readModeSettings();
   updateToolbarControls();
   const request = new AbortController();
   settingsRead = request;
@@ -1084,13 +1088,10 @@ window.addEventListener("storage", (event) => {
 newConversationButton.addEventListener("click", () => changeConversation("new"));
 $("closeSettings").addEventListener("click", () => settingsDialog.close());
 settingsDialog.addEventListener("cancel", (event) => {
-  if (toolbarAction === "settings" || modeSave) event.preventDefault();
+  if (toolbarAction === "settings") event.preventDefault();
 });
 settingsDialog.addEventListener("close", () => {
   if (settingsDialog.open) return;
-  modeRead?.abort();
-  modeSave?.abort();
-  modeRead = modeSave = undefined;
   settingsRead?.abort();
   settingsRead = undefined;
   settingsOptions = undefined;
@@ -1145,6 +1146,11 @@ function resetMessageHistory() {
 
 function resetChatView(switching = false) {
   session += 1;
+  modeRead?.abort();
+  modeRead = undefined;
+  nextModeRead = 0;
+  fillSelect(conversationMode, [{value:"", label:"对话模式"}], "");
+  showError("conversationModeStatus");
   resetMessageHistory();
   stopToolbarRead();
   toolbarAction = undefined;
@@ -1179,7 +1185,10 @@ function leaveChat(message = "") {
   chatEntriesRequest?.abort();
   chatEntriesRequest = undefined;
   nextChatEntriesRead = 0;
-  for (const draft of chatDrafts.values()) draft.pending?.abort();
+  for (const draft of chatDrafts.values()) {
+    draft.pending?.abort();
+    draft.modeSave?.abort();
+  }
   recording?.pending?.abort();
   chatDrafts.clear();
   chatId = "main";
@@ -1282,6 +1291,7 @@ async function refreshState() {
     stateRetryNotice = "";
     updateComposer();
     refreshToolbar(wasBusy !== busy);
+    readModeSettings();
     refreshChatEntries();
     if (opening) resizeComposer();
     await Promise.all([
@@ -2115,8 +2125,8 @@ function pendingSend() {
   if (chatDrafts.get(chatId)?.pending) return "message";
 }
 
-function canSendMessage() {
-  return authenticated && !pendingSend() && !toolbarAction && !["starting", "finishing"].includes(recording?.phase);
+function canSendMessage(destination = chatId) {
+  return authenticated && !chatDrafts.get(destination)?.modeSave && !pendingSend() && !toolbarAction && !["starting", "finishing"].includes(recording?.phase);
 }
 
 function setButtonLabel(button, label) {
@@ -2324,7 +2334,7 @@ function updateComposer() {
   recordingStrip.setAttribute("aria-busy", String(voiceLocked));
   cancelRecordingButton.disabled = !recording || (voiceLocked && phase !== "starting");
   toggleRecordingButton.disabled = phase !== "recording" && !paused;
-  confirmRecordingButton.disabled = !recording || !canSend;
+  confirmRecordingButton.disabled = !recording || !canSendMessage(recording.chatId);
   setButtonLabel(confirmRecordingButton, sending === "voice" ? "发送录音中…" : "发送录音");
   setSendingIcon(confirmRecordingButton, sending === "voice");
   setButtonLabel(toggleRecordingButton, paused ? "继续录音" : "暂停录音");
@@ -2474,7 +2484,7 @@ function finishRecording(draft, chunks, type) {
   }
   draft.file = file;
   draft.phase = "draft";
-  if (confirmed && canSendMessage()) submitMessage(file);
+  if (confirmed && canSendMessage(draft.chatId)) submitMessage(file);
   else {
     showVoiceError("录音已结束，已录制的部分可以发送。");
     updateComposer();
@@ -2593,9 +2603,9 @@ function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
 }
 
 async function submitMessage(audio) {
-  if (!canSendMessage()) return;
-  const includeFiles = !audio || recording?.withAttachments;
   const destination = audio ? recording.chatId : chatId;
+  if (!canSendMessage(destination)) return;
+  const includeFiles = !audio || recording?.withAttachments;
   const draft = chatDraft(destination);
   const currentFiles = destination === chatId ? files : draft.files;
   const attachments = includeFiles ? currentFiles : [];
@@ -2724,7 +2734,10 @@ messageScroll.addEventListener("scroll", () => {
 new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageScroll);
 document.addEventListener("visibilitychange", () => {
   syncWorkspacePage();
-  if (!document.hidden && authenticated) refreshState();
+  if (!document.hidden && authenticated) {
+    nextModeRead = 0;
+    refreshState();
+  }
 });
 window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();

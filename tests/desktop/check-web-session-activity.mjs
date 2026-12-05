@@ -3048,6 +3048,7 @@ async function run() {
   const sessionListReads = [];
   const scopedActivityReads = [];
   const chatModes = {main:'default', cedar:'default'};
+  let modeWriteGate;
   let requestsFixture = createSessionRequestsFixture();
   const signedOutRequestReads = [];
   const readerRules = [{id: 'ai', name: 'AI 实证', enabled: 1}, {id: 'math', name: '数学推导', enabled: 1}];
@@ -3094,7 +3095,10 @@ async function run() {
       body: JSON.stringify({sessions: ['main', 'cedar']})});
     if (pathname === '/api/mode' || pathname === '/api/chat/cedar/mode') {
       const owner = pathname.includes('/cedar/') ? 'cedar' : 'main';
-      if (request.method() === 'POST') chatModes[owner] = JSON.parse(request.postData()).mode;
+      if (request.method() === 'POST') {
+        if (modeWriteGate) await modeWriteGate.promise;
+        chatModes[owner] = JSON.parse(request.postData()).mode;
+      }
       return request.respond({contentType:'application/json', body:JSON.stringify({selected:chatModes[owner],
         modes:[{id:'default', label:'默认模式'}, {id:'humor', label:'搞笑模式'}]})});
     }
@@ -3464,16 +3468,35 @@ async function run() {
     };
     await verifyPickerPosition();
     const checkMode = async (current, change) => {
-      await shell.click('#openSettings');
-      await shell.waitForSelector('#conversationMode:enabled');
+      await shell.waitForSelector('#composer #conversationMode:enabled', {visible:true});
+      assert.equal(await shell.$('#settingsDialog #conversationMode'), null);
+      assert.ok(await shell.$eval('#conversationMode', field => {
+        const mode = field.getBoundingClientRect(), pause = document.querySelector('#sessionPause').getBoundingClientRect();
+        const send = document.querySelector('#sendButton').getBoundingClientRect();
+        return pause.right <= mode.left && mode.right <= send.left && Math.abs((mode.top + mode.bottom - pause.top - pause.bottom) / 2) < 2 &&
+          field.contains(document.elementFromPoint(mode.x + mode.width / 2, mode.y + mode.height / 2));
+      }), 'The current mode is visible and reachable beside pause');
       assert.equal(await shell.$eval('#conversationMode', field => field.value), current);
       if (change) {
         await shell.select('#conversationMode', change);
-        await shell.waitForFunction(() => document.querySelector('#conversationModeStatus').textContent.includes('已保存'));
+        await shell.waitForFunction(id => {
+          const field = document.querySelector('#conversationMode');
+          return !field.disabled && field.value === id;
+        }, {}, change);
       }
-      await shell.click('#closeSettings');
     };
-    await checkMode('default', 'humor');
+    await checkMode('default');
+    modeWriteGate = Promise.withResolvers();
+    await shell.type('#messageInput', '草稿');
+    await shell.select('#conversationMode', 'humor');
+    assert.ok(await shell.$eval('#sendButton', button => button.disabled));
+    await chooseChat('cedar');
+    await checkMode('default');
+    modeWriteGate.resolve();
+    modeWriteGate = undefined;
+    await chooseChat('main');
+    await checkMode('humor');
+    await shell.$eval('#messageInput', input => { input.value = ''; input.dispatchEvent(new Event('input', {bubbles:true})); });
     await chooseChat('cedar');
     await checkMode('default');
     await chooseChat('main');
@@ -3539,6 +3562,9 @@ async function run() {
     await shell.waitForSelector('#composer #chatIdentity #chatSession', {visible:true});
     await checkMode('default', 'humor');
     await verifyPickerPosition();
+    await shell.setViewport({width:320, height:700});
+    await checkMode('humor');
+    await shell.setViewport({width:390, height:844});
     await chooseChat('cedar');
     assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');
     await shell.click('#phoneActivityToggle');

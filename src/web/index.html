@@ -216,6 +216,7 @@ SOFTWARE.</metadata>
             <button class="quiet jump" type="button" id="jumpButton" hidden>回到最新消息 <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-arrow-down"></use></svg></button>
             <p class="error composer-error" id="composerError" role="alert" hidden></p>
             <p class="composer-notice" id="toolbarNotice" role="status" hidden></p>
+            <p class="composer-notice" id="conversationModeStatus" role="status" hidden></p>
             <div class="phone-activity-drawer" id="phoneActivityDrawer" data-view="activity" hidden>
               <div class="phone-drawer-tabs" role="group" aria-label="选择抽屉内容">
                 <button type="button" id="phoneActivityTab" aria-pressed="true" aria-controls="phoneActivityView"><span>活动</span></button>
@@ -301,6 +302,9 @@ SOFTWARE.</metadata>
                 </div>
                 <p class="composer-status" id="composerStatus" role="status" hidden></p>
                 <button type="button" class="quiet session-pause" id="sessionPause" aria-label="暂停主会话" disabled>暂停</button>
+                <select class="quiet composer-mode" id="conversationMode" aria-label="对话模式" aria-describedby="conversationModeStatus" disabled>
+                  <option value="">对话模式</option>
+                </select>
                 <button class="quiet send" id="sendButton" type="submit" aria-label="发送" disabled>
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg>
                 </button>
@@ -432,16 +436,6 @@ SOFTWARE.</metadata>
           <label for="settingsFast">Fast 模式</label>
           <input id="settingsFast" type="checkbox" role="switch">
         </fieldset>
-        <div class="notification-setting">
-          <div>
-            <label for="conversationMode">对话模式</label>
-            <p class="settings-note" id="conversationModeStatus" role="status"></p>
-          </div>
-          <span class="settings-select">
-            <select id="conversationMode" aria-describedby="conversationModeStatus" disabled></select>
-            <svg class="ui-icon" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
-          </span>
-        </div>
         <div class="notification-setting">
           <div>
             <span>桌面通知</span>

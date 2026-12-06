@@ -108,7 +108,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     },
   };
   const freshHandler = () => createHandler({origin: lan, publicOrigin, username, passwordSalt, passwordHash, loginSessions,
-    syncDiagnostic: entry => syncDiagnostics.push(entry)}, bridge);
+    businessRoot: fixture, syncDiagnostic: entry => syncDiagnostics.push(entry)}, bridge);
   let handler = freshHandler();
   const server = http.createServer((request, response) => handler(request, response));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

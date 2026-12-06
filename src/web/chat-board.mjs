@@ -69,11 +69,13 @@ async function flush(r) {
 export async function messageReference(chat) {
   const ref = stored(chat);
   if (!ref) return null;
-  const r = records.get(chat + '/' + ref.id);
-  if (r) {
-    if ([...r.views].some((v) => v.drag)) throw new Error('请先完成正在进行的画板操作。');
-    await flush(r);
+  for (const board of records.values()) {
+    if (board.chat !== chat) continue;
+    if ([...board.views].some((view) => view.drag?.moved && view.drag.action !== 'pan'))
+      throw new Error('请先完成正在进行的画板操作。');
+    if (board.dirty || board.saving) await flush(board);
   }
+  const r = records.get(chat + '/' + ref.id);
   return {...ref, revision: r?.revision || ref.revision};
 }
 function el(name, content, cls) {
@@ -136,17 +138,21 @@ class ChatBoard extends HTMLElement {
   connectedCallback() {
     if (this.record) {
       this.record.views.add(this);
+      this.phoneLayout.addEventListener('change', this.syncLayout);
+      this.syncLayout();
       this.observer.observe(this.surface);
       refresh(this.record);
     }
   }
   disconnectedCallback() {
+    this.phoneLayout?.removeEventListener('change', this.syncLayout);
     this.observer?.disconnect();
     this.record?.views.delete(this);
     this.drag = null;
   }
-  init(r) {
+  init(r, phoneLayout) {
     this.record = r;
+    this.phoneLayout = phoneLayout;
     this.selected = stored(r.chat)?.id === r.id ? stored(r.chat).selected : null;
     this.mode = 'select';
     this.appearance = 'clean';
@@ -231,7 +237,11 @@ class ChatBoard extends HTMLElement {
     );
     this.noteForm.onsubmit = (e) => {
       e.preventDefault();
-      if (!this.noteInput.value.trim() && !r.doc?.marks.some(m=>m.id===this.labelId && m.type==='shape')) return;
+      if (
+        !this.noteInput.value.trim() &&
+        !r.doc?.marks.some((m) => m.id === this.labelId && m.type === 'shape')
+      )
+        return;
       const d = structuredClone(r.doc);
       if (this.labelId) {
         const n = [...d.geometry.nodes, ...d.marks].find((n) => n.id === this.labelId);
@@ -271,10 +281,7 @@ class ChatBoard extends HTMLElement {
       } else if (r.dirty) await flush(r).catch(() => {});
       else await refresh(r);
     });
-    this.detach = btn('取消随消息发送', () => {
-      sessionStorage.removeItem(activeKey(r.chat));
-      notify(r);
-    });
+
     const zoom = el('div', null, 'board-zoom');
     zoom.append(
       btn('−', () => this.zoom(0.8)),
@@ -284,7 +291,7 @@ class ChatBoard extends HTMLElement {
         this.draw();
       }),
     );
-    foot.append(this.statusNode, this.retry, this.detach, zoom);
+    foot.append(this.statusNode, this.retry, zoom);
     this.replaceChildren(head, this.drawer, this.surface, this.noteForm, foot);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
@@ -292,13 +299,28 @@ class ChatBoard extends HTMLElement {
     });
     this.surface.ondblclick = (e) => {
       const mark = r.doc?.marks.find((m) => m.id === e.target.closest('[data-object]')?.dataset.object);
-      if (this.mode === 'select' && mark?.type === 'shape' && !r.conflict) {
+      if (!this.phoneLayout.matches && this.mode === 'select' && mark?.type === 'shape' && !r.conflict) {
         this.editLabel(mark);
         e.preventDefault();
       }
     };
     const touches = new Map();
     let pinch = null;
+    this.syncLayout = () => {
+      const viewing = this.phoneLayout.matches;
+      this.toggleAttribute('data-view-only', viewing);
+      if (viewing) {
+        this.mode = 'select';
+        this.parents = [];
+        this.tip = '';
+        this.drag = null;
+        touches.clear();
+        pinch = null;
+        this.noteForm.hidden = this.drawer.hidden = true;
+        this.editBtn.setAttribute('aria-expanded', 'false');
+      }
+      this.update();
+    };
     const touchPair = () => {
       const [a, b] = touches.values();
       return {mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], distance: Math.max(1, pixels(a, b))};
@@ -375,15 +397,13 @@ class ChatBoard extends HTMLElement {
     if (!this.record.revision) return;
     this.selected = id ?? null;
     remember(this.record, this.selected);
-    for (const r of records.values())
-      if (r.chat === this.record.chat) for (const view of r.views) view.status();
   }
   setMode(key) {
     this.mode = key;
+    if (key !== 'select') this.selected = null;
     this.parents = [];
     this.tip = '';
     this.noteForm.hidden = true;
-    this.activate(key === 'select' ? this.selected : null);
     this.update();
   }
   commit(doc, id) {
@@ -422,16 +442,13 @@ class ChatBoard extends HTMLElement {
     this.draw();
   }
   status() {
-    const r = this.record,
-      active = stored(r.chat)?.id === r.id;
+    const r = this.record;
+    this.toggleAttribute('data-board-error', Boolean(r.error));
     this.statusNode.textContent =
-      r.error ||
-      (r.dirty
-        ? '正在保存…'
-        : this.tip || hints[this.mode] || (active ? '已关联下一条消息' : '拖动对象或平移画板'));
+      r.error || (r.dirty ? '正在保存…' : this.tip || hints[this.mode] || '拖动对象或平移画板');
     this.retry.hidden = !r.error;
     this.retry.textContent = r.conflict ? '载入最新版' : '重试';
-    this.detach.hidden = !active;
+
     this.deleteBtn.disabled = !this.selected || r.conflict;
     const object = r.doc?.geometry.nodes.find((n) => n.id === this.selected);
     const mark = r.doc?.marks.find((m) => m.id === this.selected);
@@ -579,7 +596,12 @@ class ChatBoard extends HTMLElement {
       if (mark.type === 'connector') continue;
       if (mark.type === 'shape') {
         item(
-          renderShape(mark, project, this.scale, mark.id === this.selected && this.mode === 'select'),
+          renderShape(
+            mark,
+            project,
+            this.scale,
+            !this.phoneLayout.matches && mark.id === this.selected && this.mode === 'select',
+          ),
           mark.id,
         );
       } else if (mark.type === 'text') {
@@ -603,13 +625,20 @@ class ChatBoard extends HTMLElement {
     const pt = this.location(e),
       [x, y] = this.world(pt),
       id = e.target.closest('[data-object]')?.dataset.object ?? null;
-    if (e.button === 1) {
-      e.preventDefault();
-      this.drag = {action: 'pan', start: pt, origin: [...this.center], pointer: e.pointerId, doc: r.doc};
+    if (e.button === 1 || this.phoneLayout.matches || (this.mode === 'select' && !id)) {
+      if (e.button === 1) e.preventDefault();
+      // Even a gesture starting on a node navigates the phone viewport. Only a completed tap points at it.
+      this.drag = {
+        action: 'pan',
+        id: e.button === 0 ? id : null,
+        start: pt,
+        origin: [...this.center],
+        pointer: e.pointerId,
+        doc: r.doc,
+      };
       this.surface.setPointerCapture(e.pointerId);
       return;
     }
-    this.activate(id);
     this.tip = '';
     const d = structuredClone(r.doc),
       g = new Geometry().load(d.geometry),
@@ -796,15 +825,25 @@ class ChatBoard extends HTMLElement {
       if (created) this.mode = 'select';
       this.commit(a.doc, created || a.action === 'stroke' ? a.doc.marks.at(-1).id : a.id);
       if (created) this.editLabel(a.doc.marks.at(-1));
-    } else this.update();
+    } else {
+      if (!a.moved && a.id && this.mode === 'select') this.activate(a.id);
+      this.update();
+    }
   }
 }
 customElements.define('loom-chat-board', ChatBoard);
-export function mountBoard(slot, chat, id, api, chatPath) {
+export function mountBoard(
+  slot,
+  chat,
+  id,
+  api,
+  chatPath,
+  phoneLayout = window.matchMedia('(max-width: 52rem), (pointer: coarse) and (max-height: 32rem)'),
+) {
   const key = chat + '/' + id;
   if (!records.has(key))
     records.set(key, {chat, id, api, url: chatPath('boards', chat), revision: 0, views: new Set()});
-  slot.init(records.get(key));
+  slot.init(records.get(key), phoneLayout);
 }
 function visibleRefresh() {
   if (!document.hidden) for (const r of records.values()) if (r.views.size) refresh(r);

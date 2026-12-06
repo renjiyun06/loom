@@ -24,7 +24,7 @@ import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
 import {startBrowserAgent} from './browser-agent.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
-import {boardOperation, BoardError} from '../tools/chat-boards.mjs';
+import {acknowledgeBoardChanges, boardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
 import {createArtifactPreview} from './artifact-content.mjs';
 import {createDescriptionPreview} from './material-description.mjs';
 
@@ -301,7 +301,7 @@ function fileName(name) {
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(sanitized) ? `_${sanitized}` : sanitized;
 }
 
-async function stageMessage(request, origin, bridge, resolveBoard) {
+async function stageMessage(request, origin, bridge, resolveBoards) {
   const type = request.headers['content-type'] || '';
   if (!type.startsWith('multipart/form-data;')) throw new WebError(415, '需要使用网页发送消息。');
   const bytes = await bodyOf(request, maxUpload);
@@ -313,12 +313,10 @@ async function stageMessage(request, origin, bridge, resolveBoard) {
   const recordings = form.getAll('audio');
   const priorities = form.getAll('priority');
   const refs = form.getAll('board');
-  let context = [];
+  let ref;
   if (refs.length) {
-    let ref;
     try { if (refs.length === 1 && typeof refs[0] === 'string' && refs[0].length < 1024) ref = JSON.parse(refs[0]); } catch {}
     if (!ref || !Number.isSafeInteger(ref.revision)) throw new WebError(400, '消息画板引用无效。');
-    context = [resolveBoard(ref)];
   }
   const uploads = [...files, ...recordings];
   if (typeof text !== 'string' || recordings.length > 1 ||
@@ -330,6 +328,8 @@ async function stageMessage(request, origin, bridge, resolveBoard) {
   }
   const priority = priorities.length === 1;
   if (!text.trim() && !uploads.length) throw new WebError(400, '请输入消息。');
+  const board = resolveBoards(ref);
+  const context = board ? [board] : [];
   if (!uploads.length) return bridge.submit(text, [], priority, ...context);
 
   await fs.mkdir(uploadRoot, {recursive: true});
@@ -957,7 +957,17 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       if (!response.destroyed) response.writeHead(200, {'Content-Type': 'image/png'}).end(image);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
-      const id = await stageMessage(request, requestOrigin, chat, ref => boardOperation(businessRoot,chatId,{...ref,operation:'reference'}));
+      let pending = [];
+      const id = await stageMessage(request, requestOrigin, chat, ref => {
+        const focus = ref && boardOperation(businessRoot, chatId, {...ref, operation: 'reference'});
+        pending = pendingBoardChanges(businessRoot, chatId);
+        const primary = focus ?? pending[0];
+        if (!primary) return null;
+        const alsoChanged = pending.filter(other => other.id !== primary.id || other.revision > primary.revision);
+        return alsoChanged.length ? {...primary, alsoChanged} : primary;
+      });
+      try { acknowledgeBoardChanges(businessRoot, chatId, pending); }
+      catch (error) { console.error('Could not acknowledge submitted board changes:', error.message); }
       stateCaches.delete(chatId);
       queueCaches.clear();
       sessionQueuesCache = {};

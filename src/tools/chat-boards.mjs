@@ -133,6 +133,38 @@ function changes(base, doc) {
   return {added, modified, removed: [...before.keys()]};
 }
 
+// Keep pending edits in the same transaction as their immutable revisions. A message
+// acknowledges only the revisions it actually carried, even if another tab edits during submission.
+export function pendingBoardChanges(directory, chat) {
+  const file = path.join(directory, 'state', 'chat-boards', 'boards.sqlite');
+  if (!fs.existsSync(file)) return [];
+  const db = new DatabaseSync(file, {readOnly: true});
+  try {
+    db.exec('PRAGMA busy_timeout=5000');
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pending_changes'").get())
+      return [];
+    return db
+      .prepare('SELECT id,revision FROM pending_changes WHERE chat=? ORDER BY rowid DESC')
+      .all(chat)
+      .map(({id, revision}) => ({id, revision, selected: null}));
+  } finally {
+    db.close();
+  }
+}
+
+export function acknowledgeBoardChanges(directory, chat, changes) {
+  if (!changes.length) return;
+  const db = new DatabaseSync(path.join(directory, 'state', 'chat-boards', 'boards.sqlite'));
+  try {
+    db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+    const clear = db.prepare('DELETE FROM pending_changes WHERE chat=? AND id=? AND revision<=?');
+    for (const ref of changes) clear.run(chat, ref.id, ref.revision);
+    db.exec('COMMIT');
+  } finally {
+    db.close();
+  }
+}
+
 export function boardOperation(directory, chat, req, author = 'assistant') {
   const location = path.join(directory, 'state', 'chat-boards');
   fs.mkdirSync(location, {recursive: true});
@@ -169,6 +201,12 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
         if (!create && head.revision !== req.baseRevision) fail(409, '画板已有新修改，请载入最新版后重试。');
         row = {revision: (head?.revision ?? 0) + 1, author, doc};
         db.prepare('INSERT INTO boards VALUES(?,?,?,?,?)').run(chat, id, row.revision, author, doc);
+        if (author === 'user') {
+          db.exec(
+            'CREATE TABLE IF NOT EXISTS pending_changes(chat TEXT,id TEXT,revision INTEGER,PRIMARY KEY(chat,id))',
+          );
+          db.prepare('INSERT OR REPLACE INTO pending_changes VALUES(?,?,?)').run(chat, id, row.revision);
+        }
       }
     } else if (!create) {
       check(req.operation === 'read' || req.operation === 'reference', '未知画板操作。');

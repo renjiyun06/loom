@@ -32,12 +32,19 @@ try {
     text,
   }));
   const sent = [];
+  let rejectNext = false,
+    afterAccepted;
   const bridge = {
     state: () => ({messages, busy: false}),
     history: () => ({messages}),
     toolbarStatus: () => ({}),
     callQueue: () => ({waiting: []}),
     submit: (...args) => {
+      if (rejectNext) {
+        rejectNext = false;
+        throw Object.assign(new Error('fixture unavailable'), {status: 503});
+      }
+      afterAccepted?.();
       sent.push(args);
       return 'text';
     },
@@ -287,15 +294,42 @@ try {
   for (const button of del)
     if (await button.evaluate((e) => e.textContent === '删除所选')) await button.click();
   await saved(9);
+  const selectedRef = () =>
+    page.evaluate(async () => (await import('/chat-board.mjs')).messageReference('main'));
+  const beforeNavigation = await selectedRef();
+  const previousPanel = '[data-id="board0-assistant"] loom-chat-board';
+  await page.click(previousPanel + ' .board-head button');
+  await page.click(previousPanel + ' [data-tool="midpoint"]');
+  await page.click(previousPanel + ' [data-tool="select"]');
+  const corner = await page.$eval(previousPanel + ' .board-surface', (el) => {
+    const r = el.getBoundingClientRect();
+    return [r.left + 12, r.top + 12];
+  });
+  await page.mouse.move(...corner);
+  await page.mouse.down();
+  await page.mouse.move(corner[0] + 33, corner[1] + 22);
+  await page.mouse.up();
+  await page.mouse.wheel({deltaY: -90});
+  assert.deepEqual(await selectedRef(), beforeNavigation);
   assert.deepEqual(
     readDiagram().document.marks.map((m) => m.id),
     [client.id],
   );
   assert.equal(run({operation: 'read', ...sent.at(-1).at(-1)}).document.marks.length, 3);
+  // A fresh phone has no per-tab selection; actual changes still follow the chat.
+  await page.evaluate(() => sessionStorage.removeItem('loom-board:main'));
   const cdp = await page.createCDPSession();
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.reload();
   await page.waitForSelector(panel + ' .diagram-paper', {visible: true});
+  const visibleControls = () =>
+    page.$eval(panel, (b) =>
+      [...b.querySelectorAll('button,input,select,.board-foot')]
+        .filter((e) => e.checkVisibility())
+        .map((e) => e.textContent),
+    );
+  assert.deepEqual(await visibleControls(), []);
+  assert.equal(await selectedRef(), null);
   const scale = () => page.$eval(panel, (e) => e.scale);
   const oldScale = await scale(),
     [cx, cy] = await canvasPoint(0.5, 0.55);
@@ -309,6 +343,61 @@ try {
   await touch('touchEnd', []);
   assert.ok((await scale()) > oldScale * 1.6);
   assert.equal(readDiagram().revision, 9);
+  assert.equal(await selectedRef(), null);
+  // One finger starting over an editable node should move the viewport, not the node.
+  const nodeStart = await position(node(client.id) + ' .diagram-paper');
+  const cameraBefore = await page.$eval(panel, (e) => e.center);
+  const single = (type, p) =>
+    cdp.send('Input.dispatchTouchEvent', {type, touchPoints: p ? [{x: p[0], y: p[1], id: 1}] : []});
+  await single('touchStart', nodeStart);
+  await single('touchMove', [nodeStart[0] - 20, nodeStart[1] + 18]);
+  await single('touchEnd');
+  assert.notDeepEqual(await page.$eval(panel, (e) => e.center), cameraBefore);
+  assert.deepEqual(readDiagram().document.marks[0], client);
+  assert.equal(readDiagram().revision, 9);
+  assert.equal(await selectedRef(), null);
+  assert.equal(await page.$(panel + ' .diagram-handle'), null);
+  // A second real edit on another board is pending. An extra edit arrives while the first message is submitted.
+  const userEdit = (boardId, title) => {
+    const current = run({operation: 'read', id: boardId});
+    return boardOperation(
+      fixture,
+      'main',
+      {
+        operation: 'save',
+        id: boardId,
+        baseRevision: current.revision,
+        document: {...current.document, title},
+      },
+      'user',
+    );
+  };
+  const other = userEdit(id, '第二张画板');
+  const sendPhone = (chat = 'main') => page.evaluate((chat) => postChatMessage(chat, '继续看图', []), chat);
+  await sendPhone('cedar');
+  assert.equal(sent.at(-1).length, 3);
+  rejectNext = true;
+  await assert.rejects(() => sendPhone());
+  afterAccepted = () => {
+    afterAccepted = null;
+    userEdit(architecture.id, '稍后提交的修改');
+  };
+  await sendPhone();
+  assert.deepEqual(sent.at(-1).at(-1), {
+    id,
+    revision: other.revision,
+    selected: null,
+    alsoChanged: [{id: architecture.id, revision: 9, selected: null}],
+  });
+  await page.evaluate(() =>
+    postChatMessage('main', '', [], {audio: new File(['sound'], 'voice.webm', {type: 'audio/webm'})}),
+  );
+  assert.deepEqual(sent.at(-1).at(-1), {id: architecture.id, revision: 10, selected: null});
+  await sendPhone();
+  assert.equal(sent.at(-1).length, 3);
+  console.log(
+    'Passed compact phone viewing, pan over nodes, automatic cross-device text/voice context, multiple boards and send retries.',
+  );
   console.log(
     'Passed native diagram shapes, labels, bound arrows, stable hand-drawn strokes, resizing, neutral colors, pinned semantic edits, deletion and mobile pinch zoom.',
   );

@@ -1688,7 +1688,7 @@ function renderAnswer(target, text, renderDiagrams = true, boardChat) {
           const slot = document.createElement("loom-chat-board");
           slot.textContent = "正在打开画板…";
           code.node.parentElement.replaceWith(slot);
-          boardModule().then(module => module.mountBoard(slot, boardChat, id, api, chatPath))
+          boardModule().then(module => module.mountBoard(slot, boardChat, id, api, chatPath, phoneNavigation))
             .catch(() => { slot.textContent = "画板加载失败，请刷新后重试。"; });
         }
         code = undefined;

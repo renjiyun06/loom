@@ -277,7 +277,25 @@ try {
   await checkFrame('第二版');
   await checkPhonePreviewHeader('#artifactViewer header');
   await page.tap('#artifactClose');
-  assert.ok(await page.$eval(drawerList, el=>el.contains(document.activeElement)));
+  const returnedRow = drawerList+' button:focus';
+  await page.waitForSelector(returnedRow);
+  assert.equal(await page.$eval(returnedRow,button=>button.firstElementChild.textContent),'几何课件');
+  // Touch browsers can mark a dialog's restored focus as keyboard-visible.
+  const client = await page.createCDPSession();
+  await client.send('DOM.enable');
+  await client.send('CSS.enable');
+  const {root:documentNode} = await client.send('DOM.getDocument');
+  const {nodeId} = await client.send('DOM.querySelector',{nodeId:documentNode.nodeId,selector:returnedRow});
+  await client.send('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:['focus-visible']});
+  assert.equal(await page.$eval(returnedRow,button=>getComputedStyle(button).outlineStyle),'none');
+  await client.send('CSS.forcePseudoState',{nodeId,forcedPseudoClasses:[]});
+  await client.detach();
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('Tab');
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('Tab');
+  assert.ok(await page.$eval(returnedRow,button=>button.firstElementChild.textContent==='几何课件' &&
+    getComputedStyle(button).outlineStyle!=='none'));
   await switchChat('cedar');
   await assertDrawerRows([third]);
   await pick(drawerList,'几何课件');

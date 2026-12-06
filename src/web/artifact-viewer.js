@@ -82,7 +82,14 @@ back.addEventListener('click',()=>{
   pending?.abort(); pending = null;
   if (catalogue) { renderList(); body.querySelector('button')?.focus(); }
 });
-document.getElementById('artifactClose').addEventListener('click',()=>dialog.close());
+document.getElementById('artifactClose').addEventListener('click',event=>{
+  if (event.detail > 0 && returnTo?.closest('.phone-artifacts-panel')) {
+    const row = returnTo;
+    row.classList.add('pointer-return');
+    row.addEventListener('blur',()=>row.classList.remove('pointer-return'),{once:true});
+  }
+  dialog.close();
+});
 dialog.addEventListener('close',()=>{
   if (dialog.open) return;
   pending?.abort(); pending=null; catalogue=null;

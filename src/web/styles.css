@@ -1486,14 +1486,14 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-queue-panel, .phone-activity-view, .phone-business-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
   .phone-queue-panel .queue-panel { flex: 1; }
   .phone-artifacts-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-  .phone-artifacts-panel label {
-    display: flex; align-items: center; gap: .7rem; padding: .25rem .85rem;
-    border-block-end: 1px solid var(--line); color: var(--muted); font-size: var(--type-small);
+  .phone-artifacts-panel .artifact-list { align-self: stretch; padding: 0 .6rem; overflow-y: auto; overscroll-behavior: contain; }
+  .phone-artifacts-panel .artifact-list button {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+    gap: .55rem; min-height: 2.25rem; padding: .25rem 0; font-size: var(--type-small);
   }
-  .phone-artifacts-panel select { flex: 1; min-width: 0; min-height: 2.25rem; font: inherit; color: var(--ink); }
-  .phone-artifacts-panel .artifact-list { align-self: stretch; overflow-y: auto; overscroll-behavior: contain; }
-  .phone-artifacts-panel .artifact-list button { display: grid; justify-content: stretch; gap: .25rem; overflow-wrap: anywhere; }
-  .phone-artifacts-panel .artifact-status { margin: .45rem .85rem; }
+  .phone-artifacts-panel .artifact-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: inherit; }
+  .phone-artifacts-panel time { font-size: var(--type-caption); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .phone-artifacts-panel .artifact-status { margin: .45rem .6rem; font-size: var(--type-small); }
   .phone-queue-panel .queue-resize-edge { display: none; }
   .phone-activity-pages { position: relative; flex: 1; min-height: 0; overflow: clip; }
   .phone-activity-track { position: absolute; inset: 0; }

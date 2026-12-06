@@ -103,9 +103,9 @@ try {
   await page.click(project + ' .bc-reader-toggle');
   async function pick(root, title) {
     await page.waitForFunction((sel,title) => [...document.querySelectorAll(sel+' .artifact-list button')]
-      .some(b => b.querySelector('strong').textContent === title), {}, root, title);
+      .some(b => b.firstElementChild.textContent === title), {}, root, title);
     const buttons = await page.$$(root+' .artifact-list button');
-    for (const b of buttons) if (await b.$eval('strong',el=>el.textContent) === title) { await b.click(); return; }
+    for (const b of buttons) if (await b.evaluate(el=>el.firstElementChild.textContent) === title) { await b.click(); return; }
   }
   const canvasScale = canvas => page.$eval(canvas+' .bc-world',world=>world.getScreenCTM().a);
   await page.click('#businessFit');
@@ -195,34 +195,56 @@ try {
   assert.equal(handout.version,1);
   // A later delivery by another session must not replace the version listed for main.
   fs.writeFileSync(path.join(source,'assets','label.txt'),'第三版');
-  publishArtifact(db,{...spec,session:'cedar',message:'third'});
+  const third = publishArtifact(db,{...spec,session:'cedar',message:'third'});
   await page.goto(origin+'/#chat');
   await page.waitForSelector('#phoneActivityToggle',{visible:true});
   await page.tap('#phoneActivityToggle');
   await page.waitForSelector('#phoneArtifactsTab',{visible:true});
   await page.tap('#phoneArtifactsTab');
   const drawerList = '#phoneArtifactsPanel';
+  async function assertDrawerRows(expected) {
+    await page.waitForFunction(count=>document.querySelectorAll('#phoneArtifactsPanel li').length===count,{},expected.length);
+    const rows = await page.$$eval(drawerList+' li button', buttons => buttons.map(button => {
+      const [title,date] = button.children;
+      const a = title.getBoundingClientRect(), b = date.getBoundingClientRect();
+      return {title:title.textContent, timestamp:date.dateTime, date:date.textContent, fields:button.childElementCount,
+        compact:button.offsetHeight<=36 && a.right<=b.left && Math.abs((a.top+a.bottom-b.top-b.bottom)/2)<1,
+        type:[getComputedStyle(title).fontFamily,getComputedStyle(title).fontSize,getComputedStyle(title).fontWeight]};
+    }));
+    const type = await page.$eval('#phoneActivityTab', tab => {
+      const style = getComputedStyle(tab);
+      return [style.fontFamily,style.fontSize,style.fontWeight];
+    });
+    assert.deepEqual(rows.map(row=>[row.title,row.timestamp]), expected.map(row=>[row.title,row.createdAt]));
+    const dates = await page.evaluate(times=>times.map(time=>new Date(time).toLocaleDateString('zh-CN',
+      {year:'numeric',month:'2-digit',day:'2-digit'})),expected.map(row=>row.createdAt));
+    assert.deepEqual(rows.map(row=>row.date),dates);
+    for (const row of rows) {
+      assert.equal(row.fields,2);
+      assert.ok(row.compact);
+      assert.deepEqual(row.type,type);
+    }
+  }
+  async function switchChat(id) {
+    await page.tap('#chatSession');
+    await page.tap('#chatOptions [data-id="'+id+'"]');
+  }
+  assert.equal(await page.$(drawerList+' select'),null);
+  await assertDrawerRows([handout,exercise,second]);
   await pick(drawerList,'几何课件');
   await checkFrame('第二版');
   await page.tap('#artifactClose');
-  assert.equal(await page.$eval('#artifactSession',select=>select.value),'main');
-  assert.equal(await page.$$eval(drawerList+' li',rows=>rows.length),3);
-  await page.select('#artifactSession','cedar');
+  await switchChat('cedar');
+  await assertDrawerRows([third]);
   await pick(drawerList,'几何课件');
   await checkFrame('第三版');
   await page.tap('#artifactClose');
-  assert.equal(await page.$eval('#artifactSession',select=>select.value),'cedar');
-  await page.select('#artifactSession','daily');
+  await switchChat('daily');
   await page.waitForFunction(()=>document.querySelector('#phoneArtifactsPanel [role=status]').textContent.includes('还没有交付'));
   assert.equal(await page.$$eval(drawerList+' li',rows=>rows.length),0);
-  await page.tap('#phoneActivityTab');
-  await page.tap('#phoneArtifactsTab');
-  await page.waitForFunction(()=>document.querySelector('#artifactSession').value==='main' &&
-    document.querySelectorAll('#phoneArtifactsPanel li').length===3);
-  await page.tap('#chatSession');
-  await page.tap('#chatOptions [data-id="cedar"]');
-  await page.waitForFunction(()=>document.querySelector('#artifactSession').value==='cedar' &&
-    document.querySelectorAll('#phoneArtifactsPanel li').length===1);
+  const updated = publishArtifact(db,{...spec,message:'fourth'});
+  await switchChat('main');
+  await assertDrawerRows([updated,handout,exercise]);
   const asset = new URL('./assets/label.txt',preview);
   const range = await fetch(asset,{headers:{Range:'bytes=0-2'}});
   assert.equal(range.status,206); assert.equal((await range.arrayBuffer()).byteLength,3);

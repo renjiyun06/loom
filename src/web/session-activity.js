@@ -1369,8 +1369,9 @@ globalThis.LoomSessionActivity = (() => {
   const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", artifacts:"制品"};
 
   function createPhoneArtifacts(panel, api, openArtifact, onUnauthorized) {
-    const picker = panel.querySelector("select"), list = panel.querySelector("ul"), notice = panel.querySelector("[role=status]");
-    let owner, selected, visible = false, pending, timer;
+    const list = panel.querySelector("ul"), notice = panel.querySelector("[role=status]");
+    const dateFormat = new Intl.DateTimeFormat("zh-CN", {year:"numeric", month:"2-digit", day:"2-digit"});
+    let owner, visible = false, pending, timer;
     function status(value) {
       text(notice, value);
       notice.hidden = !value;
@@ -1380,11 +1381,6 @@ globalThis.LoomSessionActivity = (() => {
       pending?.abort();
       pending = null;
     }
-    function options(ids) {
-      if (ids.length === picker.options.length && ids.every((id,i) => picker.options[i].value === id)) return;
-      picker.replaceChildren(...ids.map(id => new Option(id, id)));
-      picker.value = selected;
-    }
     function render(rows) {
       const key = JSON.stringify(rows.map(row => row.id));
       if (list.dataset.items === key) return;
@@ -1393,8 +1389,10 @@ globalThis.LoomSessionActivity = (() => {
         const li = element("li"), button = element("button");
         button.type = "button";
         button.setAttribute("aria-haspopup","dialog");
-        const format = row.entry.split(".").pop().toUpperCase();
-        button.append(element("strong", "", row.title), element("span", "", row.project + " · " + format + " · 第 " + row.version + " 版"));
+        const date = element("time", "", dateFormat.format(new Date(row.createdAt)));
+        date.dateTime = row.createdAt;
+        date.setAttribute("aria-label", "更新日期 " + date.textContent);
+        button.append(element("span", "artifact-title", row.title), date);
         button.addEventListener("click", () => openArtifact(row, button));
         li.append(button);
         return li;
@@ -1404,9 +1402,8 @@ globalThis.LoomSessionActivity = (() => {
       const request = pending = new AbortController();
       const timeout = setTimeout(() => request.abort(), 15000);
       try {
-        const data = await api("artifacts?session=" + encodeURIComponent(selected), {signal:request.signal});
+        const data = await api("artifacts?session=" + encodeURIComponent(owner), {signal:request.signal});
         if (request !== pending) return;
-        options([...new Set([owner, ...data.sessions])]);
         render(data.artifacts);
         status(data.artifacts.length ? "" : "这个会话还没有交付制品。");
       } catch (error) {
@@ -1421,20 +1418,11 @@ globalThis.LoomSessionActivity = (() => {
         }
       }
     }
-    picker.addEventListener("change", () => {
-      stop();
-      selected = picker.value;
-      render([]);
-      list.scrollTop = 0;
-      status("正在读取制品…");
-      if (visible) read();
-    });
     return {sync(chat, show) {
       if (owner === chat && visible === show) return;
       stop();
       if (owner !== chat) {
-        owner = selected = chat;
-        options(chat ? [chat] : []);
+        owner = chat;
         render([]);
         list.scrollTop = 0;
         status(chat ? "正在读取制品…" : "");

@@ -5,8 +5,38 @@ imageClass := Smalltalk class.
  Smalltalk globals at: #LoomOriginalSnapshotMethod put: (imageClass >> #snapshot:andQuit:) ].
 (Smalltalk globals includesKey: #LoomNativeActionMutex) ifFalse: [
  Smalltalk globals at: #LoomNativeActionMutex put: Mutex new ].
+"The VM directory cursor is valid only in the OS process that opened it.
+ Detach the name and stat attributes before invoking arbitrary filesystem clients."
+Smalltalk globals at: #LoomDirectoryCursorMutex ifAbsentPut: [ Mutex new ].
+Smalltalk globals at: #LoomOriginalDirectoryNodesMethod ifAbsentPut: [ DiskStore >> #directoryAt:nodesDo: ].
+Smalltalk globals at: #LoomOriginalDoSnapshotMethod ifAbsentPut: [ SnapshotOperation >> #doSnapshot ].
+DiskStore compile: 'directoryAt: aPath nodesDo: aBlock
+ | nodes result |
+ nodes := OrderedCollection new.
+ result := LoomDirectoryCursorMutex critical: [
+  LoomOriginalDirectoryNodesMethod valueWithReceiver: self arguments: {
+   aPath. [ :entry | nodes add: { entry first. entry second } ] } ].
+ result ifNil: [ ^ nil ].
+ nodes do: aBlock.
+ ^ result'.
+"SessionManager forks the process that writes the image. Lock at the actual
+ write so shutdown and startup hooks can still use the filesystem."
+SnapshotOperation compile: 'doSnapshot
+ ^ LoomDirectoryCursorMutex critical: [
+  LoomOriginalDoSnapshotMethod valueWithReceiver: self arguments: #() ]'.
+LMExecution class compile: 'checkDirectoryCursorMigration
+ "Installing a method does not replace a directory walk already on a process stack.
+  Under the lock, any frame still running the original method predates the guard."
+ (Smalltalk globals at: #LoomDirectoryCursorsMigrated ifAbsent: [ false ]) ifTrue: [ ^ self ].
+ LoomDirectoryCursorMutex critical: [
+  (Process allInstances anySatisfy: [ :process |
+   process suspendedContext ifNil: [ false ] ifNotNil: [ :top |
+    (top findContextSuchThat: [ :frame | frame method == LoomOriginalDirectoryNodesMethod ]) notNil ] ])
+   ifTrue: [ self error: ''A directory scan from before the update is still open. Retry the checkpoint after it finishes.'' ].
+  Smalltalk globals at: #LoomDirectoryCursorsMigrated put: true ]'.
 LMExecution class compile: 'nativeSnapshotDuring: block
  | previous |
+ self checkDirectoryCursorMigration.
  previous := Smalltalk globals at: #LoomInternalSnapshotProcess ifAbsent: [ nil ].
  Smalltalk globals at: #LoomInternalSnapshotProcess put: Processor activeProcess.
  ^ block ensure: [

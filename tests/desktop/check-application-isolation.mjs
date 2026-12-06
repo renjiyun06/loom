@@ -23,7 +23,8 @@ const sessionRequestsOnly = process.argv.includes('--session-requests-only');
 const assistantMessagesOnly = process.argv.includes('--assistant-messages-only');
 const namedChatOnly = process.argv.includes('--chat-entries-only');
 const settingsOnly = process.argv.includes('--model-settings-only');
-const mockCodex = settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
+const directoryCheckpointOnly = process.argv.includes('--directory-checkpoint-only');
+const mockCodex = directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -105,12 +106,12 @@ async function start(previousPid) {
   });
 }
 
-async function stoppedAfter(save) {
+async function stoppedAfter(save, timeout) {
   const stopped = await until('runtime shutdown', () => {
     const state = read(sessionFile);
     if (state?.status === 'failed') throw Error(state.error);
     return state?.status === 'stopped' && state;
-  });
+  }, timeout);
   assert.equal(stopped.saved, save);
   await until('supervisor exit', () => child.exitCode !== null || child.signalCode !== null);
   assert.equal(child.exitCode, 0);
@@ -680,6 +681,59 @@ async function verifyModelSettings() {
   await turnSettings(fresh, 'replacement-after-clearing', defaults);
 }
 
+async function verifyDirectoryCheckpoint(core) {
+  await waitForApplication('web-conversation', 'ready');
+  const directory = path.join(fixture, 'directory-check');
+  fs.mkdirSync(directory);
+  for (const name of ['a', '目录']) fs.mkdirSync(path.join(directory, name));
+  fs.writeFileSync(path.join(directory, 'b.txt'), 'b');
+  const ref = "ExperimentRoot / 'directory-check'";
+  assert.equal(await gt('LoomMailboxPollGate critical: [ false ] ifLocked: [ true ]', 'mailbox-command-inside-poll'), true);
+  assert.deepEqual(await gt(`| probe reader done waited |
+    probe := (SnapshotOperation << #LoomTestSnapshotOperation package: 'Loom-Tests') install.
+    probe compile: 'snapshotPrimitive
+      ^ (LoomDirectoryCursorMutex instVarNamed: #owner) == Processor activeProcess'.
+    done := Semaphore new.
+    LoomDirectoryCursorMutex critical: [
+      reader := [ (${ref}) children. done signal ] forkAt: Processor activePriority + 1.
+      waited := reader isWaiting ].
+    done wait.
+    { waited. ((probe save: true andQuit: false withSessionManager: SessionManager default) doSnapshot; isImageStarting) }`,
+    'native-read-and-image-write-share-lock'), [true, true]);
+  assert.deepEqual(await gt(`| dir |
+    dir := ${ref}.
+    { (dir directories collect: #basename) sorted. (dir files collect: #basename) sorted.
+      (dir / '目录') children isEmpty.
+      [ (dir / 'missing') children. false ] on: DirectoryDoesNotExist do: [ :error | true ] }`,
+    'directory-entry-semantics'), [['a', '目录'], ['b.txt'], true, true]);
+
+  await gt(`| gate seen ready dir |
+    dir := ${ref}. gate := Semaphore new. seen := OrderedCollection new. ready := Semaphore new.
+    Smalltalk globals at: #LoomTestDirectoryWalk put: { gate. seen }.
+    [ dir fileSystem store directoryAt: dir path nodesDo: [ :entry |
+      seen ifEmpty: [
+        | detached |
+        detached := entry size = 2 and: [
+          (thisContext findContextSuchThat: [ :frame | frame method == LoomOriginalDirectoryNodesMethod ]) isNil ].
+        Smalltalk globals at: #LoomTestDirectoryDetached put: detached.
+        ready signal. gate wait ].
+      seen add: entry first ] ] fork.
+    ready wait. true`, 'pause-detached-directory-callback');
+  assert.equal(await gt('LoomTestDirectoryDetached', 'check-detached-directory-callback'), true);
+  fs.writeFileSync(path.join(ipc, 'stop.json'), '{}');
+  await stoppedAfter(true, 100000);
+  const sealed = new CheckpointStorage(fixture).verify();
+  assert.equal(path.resolve(read(sessionFile).image), sealed.image);
+  fs.renameSync(path.join(directory, 'b.txt'), path.join(directory, 'new.txt'));
+  await start(core.pid);
+  await gt('LoomTestDirectoryWalk first signal. true', 'resume-detached-directory-callback');
+  await until('saved directory callback completes', async () =>
+    (await gt('LoomTestDirectoryWalk second size', 'saved-directory-progress')) === 3);
+  assert.deepEqual(await gt('LoomTestDirectoryWalk second sorted asArray', 'saved-directory-names'), ['a', 'b.txt', '目录']);
+  assert.deepEqual(await gt(`((${ref}) children collect: #basename) sorted`, 'fresh-directory-after-restore'),
+    ['a', 'new.txt', '目录']);
+}
+
 async function run() {
   fs.cpSync(path.join(root, 'src'), path.join(fixture, 'src'), {recursive: true});
   fs.mkdirSync(path.join(fixture, 'tests'));
@@ -708,9 +762,16 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (directoryCheckpointOnly) {
+    await verifyDirectoryCheckpoint(core);
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-directory-fixture');
+    await stoppedAfter(false);
+    console.log('Directory metadata, paused callback, verified checkpoint and fresh enumeration after restart passed.');
+    return;
+  }
   if (settingsOnly) {
     await waitForApplication('web-conversation', 'ready');
     await verifyModelSettings();

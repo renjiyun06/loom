@@ -75,7 +75,7 @@ id := control at: ''id''.
 receipt := LoomIPC / ''checkpoint-results'' / (id, ''.json'').
 [
  receipt exists ifFalse: [ self scheduleSnapshot: id control: control ].
- deadline := DateAndTime now + 80 seconds.
+ deadline := DateAndTime now + self checkpointTimeoutSeconds seconds.
  [ receipt exists or: [ (control includesKey: ''error'') or: [ self isCurrent not ] ] ] whileFalse: [
   DateAndTime now >= deadline ifTrue: [ self error: ''Execution checkpoint save timed out'' ].
   (Delay forMilliseconds: 35) wait ].
@@ -88,21 +88,21 @@ receipt := LoomIPC / ''checkpoint-results'' / (id, ''.json'').
   ] ifFalse: [ control at: ''error'' put: (result at: ''error'') ] ]
 ] on: Error do: [ :error | control at: ''error'' put: error messageText ].
 (control at: ''gate'') signal'.
+host compile: 'checkpointTimeoutSeconds ^ 80'.
 host compile: 'scheduleSnapshot: id control: control
  | snapshot universe |
 snapshot := [
- [ LMExecution nativeStateCritical: [
+ [ (LoomMailboxPollGate waitTimeoutSeconds: self checkpointTimeoutSeconds) ifTrue: [
+    self error: ''Mailbox did not finish its current poll before the checkpoint deadline'' ].
+   [ LMExecution nativeStateCritical: [
     | operation |
-    LoomMailboxProcess suspend.
-    [
-     operation := LMExecution nativeSnapshotDuring: [
+    operation := LMExecution nativeSnapshotDuring: [
       Smalltalk imageFile fullName = (status at: ''workingImage'')
        ifTrue: [ Smalltalk snapshot: true andQuit: false ]
        ifFalse: [ Smalltalk saveAs: (ExperimentRoot / ''state'' / ''runtime'' / ''working'' / ''main'') fullName ] ].
-    ] ensure: [ (self isCurrent and: [ LoomMailboxProcess isSuspended ]) ifTrue: [ LoomMailboxProcess resume ] ].
     (self isCurrent and: [ operation isImageStarting not ]) ifTrue: [
      LMPlatformTools writeJSON: Dictionary new to: LoomIPC / ''checkpoint-saved'' / (id, ''.json'') ]
-   ]
+   ] ] ensure: [ LoomMailboxPollGate signal ]
  ] on: Error do: [ :error | control at: ''error'' put: error messageText ] ].
 universe := gui ifTrue: [ BlParallelUniverse forHost: BlWinitHost ] ifFalse: [ nil ].
 (universe notNil and: [ universe hasUIProcess ])

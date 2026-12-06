@@ -1192,6 +1192,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: .65rem;
 }
 .artifact-viewer[open] { display: flex; }
+.artifact-viewer > header:focus { outline: none; }
 .fact-list { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr); gap: .15em .9em; margin: .4em 0 0; }
 .fact-list dt { color: var(--muted); }
 .fact-list dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }

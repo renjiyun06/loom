@@ -221,6 +221,17 @@ try {
   const replyCard = '[data-id="first-assistant"] .artifact-card';
   await page.waitForSelector(replyCard,{visible:true});
   await page.tap(replyCard);
+  await page.waitForSelector('#artifactViewer[open]');
+  assert.ok(await page.$eval('#artifactViewer header', header => header === document.activeElement &&
+    [header, header.querySelector('#artifactClose')].every(el => getComputedStyle(el).outlineStyle === 'none')),
+    'Opening the preview should not draw a focus frame around the close button or header');
+  await page.keyboard.press('Tab');
+  assert.ok(await page.$eval('#artifactClose', button => button === document.activeElement &&
+    button.matches(':focus-visible') && getComputedStyle(button).outlineStyle !== 'none'));
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#artifactViewer', {hidden:true});
+  assert.ok(await page.$eval(replyCard, el=>el===document.activeElement));
+  await page.tap(replyCard);
   await checkFrame('第一版');
   await checkPhonePreviewHeader('#artifactViewer header');
   await page.setViewport({width:844,height:390,isMobile:true,hasTouch:true});

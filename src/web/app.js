@@ -1659,7 +1659,8 @@ function renderTable(lines, start) {
   return { container, end };
 }
 
-function renderAnswer(target, text, renderDiagrams = true) {
+const boardModule = () => import("/chat-board.mjs");
+function renderAnswer(target, text, renderDiagrams = true, boardChat) {
   const fragment = document.createDocumentFragment();
   const diagrams = [];
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
@@ -1681,6 +1682,14 @@ function renderAnswer(target, text, renderDiagrams = true) {
         if (renderDiagrams && code.language === "mermaid" && code.node.textContent.trim()) {
           const nextLine = lines.slice(index + 1).find((line) => line.trim()) || "";
           diagrams.push([code.node.parentElement, diagramTitle(code.node.textContent.trim(), code.previousBlock, nextLine)]);
+        }
+        if (boardChat && code.language === "loom-board" && /^[a-f0-9]{24}$/.test(code.node.textContent.trim())) {
+          const id = code.node.textContent.trim();
+          const slot = document.createElement("loom-chat-board");
+          slot.textContent = "正在打开画板…";
+          code.node.parentElement.replaceWith(slot);
+          boardModule().then(module => module.mountBoard(slot, boardChat, id, api, chatPath))
+            .catch(() => { slot.textContent = "画板加载失败，请刷新后重试。"; });
         }
         code = undefined;
       } else {
@@ -1993,7 +2002,7 @@ function updateMessage(node, data) {
   const text = data.text || "";
   if (node.text !== text) {
     if (user) setText(node.content, text);
-    else renderAnswer(node.content, text);
+    else renderAnswer(node.content, text, true, owner);
     node.content.hidden = !text;
     node.text = text;
   }
@@ -2657,9 +2666,13 @@ function confirmRecording() {
   }
 }
 
-function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
+async function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
   const body = new FormData();
   body.set("text", text);
+  if (sessionStorage.getItem("loom-board:" + destination)) {
+    const ref = await (await boardModule()).messageReference(destination);
+    if (ref) body.set("board", JSON.stringify(ref));
+  }
   if (audio) body.set("audio", audio);
   for (const file of attachments) body.append("files", file);
   return api(chatPath("messages", destination), {method:"POST", body, signal, failure:"消息发送失败，请重试。"});

@@ -786,7 +786,9 @@ async function run() {
     assert.deepEqual(await gt("LMChatEntries ids", 'registered-chats'), read(path.join(fixture, 'config/chat-entries.json')));
     await gt("LoomCodex paused: true", 'hold-main');
     const mainId = await gt("LMWebConversation submitText: 'Main text' files: #()", 'main-queue-message');
-    const cedarId = await gt("LMChatEntries in: 'cedar' do: [LMWebConversation selectMode: 'humor'. LMWebConversation submitText: 'Cedar text' files: #()]", 'cedar-queue-message');
+    const reference = "(Dictionary new at: 'id' put: '0123456789abcdef01234567'; at: 'revision' put: 2; at: 'selected' put: 'g4'; yourself)";
+    const cedarId = await gt(`LMChatEntries in: 'cedar' do: [LMWebConversation selectMode: 'humor'.
+      LoomChatBoardInput value: ${reference} during: [LMWebConversation submitText: 'Cedar text' files: #()]]`, 'cedar-queue-message');
     const reply = (chat, id) => {
       const dir = chat === 'main' ? 'conversation' : 'chat-sessions/cedar';
       const db = new DatabaseSync(path.join(fixture, 'state', dir, 'conversation.sqlite'), {readOnly: true});
@@ -803,8 +805,10 @@ async function run() {
     const voiceId = await gt(`| job |
       job := LoomGtVoice makeJob: 'Cedar recording' original: 'original.webm'.
       job at: 'state' put: 'completed'; at: 'transcript' put: 'Cedar speech'. LoomGtVoice save: job.
-      (LMChatEntries at: 'cedar') submitAudio: (job at: 'id') text: ''`, 'cedar-transcribed-recording');
+      LoomChatBoardInput value: ${reference} during: [(LMChatEntries at: 'cedar') submitAudio: (job at: 'id') text: '']`, 'cedar-transcribed-recording');
     assert.equal((await until('Cedar voice reply', () => reply('cedar', voiceId), 90000)).text, 'Cedar speech corrected reply');
+    const refs = await gt("(LMChatEntries at: 'cedar') records collect: [:r | r at: 'board' ifAbsent: [nil]]", 'cedar-board-references');
+    assert.deepEqual(refs, Array(2).fill({id:'0123456789abcdef01234567',revision:2,selected:'g4'}));
     const outgoing = await gt("(LMChatEntries at: 'cedar') postAssistantMessage: 'Cedar update'", 'cedar-proactive-update');
     assert.deepEqual(await gt("LoomConversation records collect: [:row | row at: 'id']", 'main-records'), [mainId]);
     assert.deepEqual(await gt("(LMChatEntries at: 'cedar') records collect: [:row | row at: 'id']", 'cedar-records'), [cedarId, voiceId, outgoing]);

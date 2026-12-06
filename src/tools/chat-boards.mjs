@@ -1,0 +1,184 @@
+import {DatabaseSync} from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash} from 'node:crypto';
+import {pathToFileURL} from 'node:url';
+import {Geometry} from '../web/vendor/chord-geometry.mjs';
+import {root} from './paths.mjs';
+
+export class BoardError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+function fail(status, message) {
+  throw new BoardError(status, message);
+}
+function check(ok, message) {
+  if (!ok) fail(400, message);
+}
+const coordinate = (x) => Number.isFinite(x) && Math.abs(x) <= 1e12;
+
+function documentOf(doc) {
+  check(
+    doc && typeof doc.title === 'string' && doc.title.trim() && doc.title.length <= 160,
+    '画板标题无效。',
+  );
+  check(Array.isArray(doc.geometry?.nodes) && doc.geometry.nodes.length <= 750, '几何对象过多或无效。');
+  let geometry;
+  try {
+    geometry = new Geometry().load(doc.geometry).snapshot();
+  } catch {
+    fail(400, '几何对象的类型、坐标或依赖关系有误。');
+  }
+  check(
+    geometry.nodes.every(
+      (n) => n.label.length <= 100 && (n.type !== 'point' || (coordinate(n.x) && coordinate(n.y))),
+    ),
+    '几何坐标或标签超出范围。',
+  );
+  check(Array.isArray(doc.marks) && doc.marks.length <= 500, '批注数量超出范围。');
+  const ids = new Set();
+  const marks = doc.marks.map((mark) => {
+    check(
+      mark && typeof mark.id === 'string' && /^m[a-zA-Z0-9_-]{1,64}$/.test(mark.id) && !ids.has(mark.id),
+      '批注标识无效。',
+    );
+    ids.add(mark.id);
+    if (mark.type === 'text') {
+      check(
+        typeof mark.text === 'string' &&
+          mark.text.trim() &&
+          mark.text.length <= 1000 &&
+          coordinate(mark.x) &&
+          coordinate(mark.y),
+        '文字批注无效。',
+      );
+      return {id: mark.id, type: 'text', x: mark.x, y: mark.y, text: mark.text};
+    }
+    check(
+      mark.type === 'stroke' &&
+        Array.isArray(mark.points) &&
+        mark.points.length >= 2 &&
+        mark.points.length <= 2000 &&
+        mark.points.every((p) => Array.isArray(p) && p.length === 2 && p.every(coordinate)),
+      '笔迹坐标无效。',
+    );
+    return {id: mark.id, type: 'stroke', points: mark.points};
+  });
+  const result = {title: doc.title.trim(), geometry, marks};
+  check(Buffer.byteLength(JSON.stringify(result)) <= 800000, '画板内容超出容量。');
+  return result;
+}
+
+function preset(name, title) {
+  const g = new Geometry();
+  if (name === 'altitudes') {
+    const vertices = [
+      [-0.45, 2.45],
+      [-2, -1],
+      [2, -1],
+    ].map(([x, y]) => g.add('point', [], {x, y}));
+    const sides = vertices.map((_, i) => g.add('segment', [vertices[(i + 1) % 3], vertices[(i + 2) % 3]]));
+    const heights = vertices.map((v, i) => g.add('perpendicular', [v, sides[i]]));
+    g.add('intersection', heights.slice(0, 2), {label: 'H'});
+  } else check(!name || name === 'blank', '未知画板模板。');
+  return {
+    title: title ?? (name === 'altitudes' ? '三角形的垂心' : '共享画板'),
+    geometry: g.snapshot(),
+    marks: [],
+  };
+}
+
+const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
+function changes(base, doc) {
+  const before = new Map(objects(base).map((n) => [n.id, n]));
+  const added = [],
+    modified = [];
+  for (const n of objects(doc)) {
+    if (!before.has(n.id)) added.push(n.id);
+    else if (JSON.stringify(before.get(n.id)) !== JSON.stringify(n)) modified.push(n.id);
+    before.delete(n.id);
+  }
+  return {added, modified, removed: [...before.keys()]};
+}
+
+export function boardOperation(directory, chat, req, author = 'assistant') {
+  const location = path.join(directory, 'state', 'chat-boards');
+  fs.mkdirSync(location, {recursive: true});
+  const db = new DatabaseSync(path.join(location, 'boards.sqlite'));
+  try {
+    db.exec(
+      'PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS boards(chat TEXT,id TEXT,revision INTEGER,author TEXT,doc TEXT,PRIMARY KEY(chat,id,revision))',
+    );
+    db.exec('BEGIN IMMEDIATE');
+    const create = req.operation === 'create';
+    if (create)
+      check(
+        req.message && typeof req.key === 'string' && req.key.length > 0 && req.key.length <= 128,
+        '缺少画板键。',
+      );
+    const id = create
+      ? createHash('sha256')
+          .update(JSON.stringify([chat, req.message, req.key]))
+          .digest('hex')
+          .slice(0, 24)
+      : req.id;
+    check(typeof id === 'string' && /^[a-f0-9]{24}$/.test(id), '画板标识无效。');
+    const rowAt = db.prepare(
+      'SELECT revision,author,doc FROM boards WHERE chat=? AND id=? AND revision<=? ORDER BY revision DESC LIMIT 1',
+    );
+    const head = rowAt.get(chat, id, Number.MAX_SAFE_INTEGER);
+    let row = head;
+    if (!head && !create) fail(404, '找不到这块画板。');
+    if ((create && !head) || req.operation === 'save') {
+      const doc = JSON.stringify(
+        documentOf(create && !req.document ? preset(req.preset, req.title) : req.document),
+      );
+      if (head?.doc !== doc) {
+        if (!create && head.revision !== req.baseRevision) fail(409, '画板已有新修改，请载入最新版后重试。');
+        row = {revision: (head?.revision ?? 0) + 1, author, doc};
+        db.prepare('INSERT INTO boards VALUES(?,?,?,?,?)').run(chat, id, row.revision, author, doc);
+      }
+    } else if (!create) {
+      check(req.operation === 'read' || req.operation === 'reference', '未知画板操作。');
+      if (req.revision != null) {
+        check(Number.isSafeInteger(req.revision) && req.revision >= 1, '画板版本无效。');
+        row = rowAt.get(chat, id, req.revision);
+        if (row?.revision !== req.revision) fail(404, '找不到指定画板版本。');
+      }
+    }
+    const document = JSON.parse(row.doc);
+    const selected = objects(document).some((n) => n.id === req.selected) ? req.selected : null;
+    const reference = {id, revision: row.revision, selected};
+    const base = db
+      .prepare(
+        "SELECT doc FROM boards WHERE chat=? AND id=? AND author='assistant' AND revision<=? ORDER BY revision DESC LIMIT 1",
+      )
+      .get(chat, id, row.revision);
+    db.exec('COMMIT');
+    if (req.operation === 'reference') return reference;
+    const result = {
+      ...reference,
+      author: row.author,
+      document,
+      userChanges: changes(base ? JSON.parse(base.doc) : document, document),
+    };
+    if (author === 'assistant' && req.operation === 'read')
+      result.values = Object.fromEntries(new Geometry().load(document.geometry).evaluate());
+    return result;
+  } finally {
+    db.close();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try {
+    const req = JSON.parse(fs.readFileSync(0, 'utf8'));
+    console.log(JSON.stringify(boardOperation(root, req.chat, req)));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

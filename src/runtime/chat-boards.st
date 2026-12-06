@@ -1,0 +1,19 @@
+"Shared editable boards are scoped to a chat. Editing one does not enqueue a message."
+| boards |
+(DynamicVariable << #LoomChatBoardInput slots: #(); package: 'Loom-Application') install.
+boards := (Object << #LoomChatBoards slots: #(); package: 'Loom-Application') install.
+boards class compile: 'perform: operation spec: spec using: context
+ | request runtime node script |
+ context source = ''conversation'' ifFalse: [ self error: ''画板需要来源对话。'' ].
+ request := spec copy at: ''operation'' put: operation; at: ''chat'' put: context conversation chatId;
+  at: ''message'' put: context messageId; yourself.
+ runtime := STONJSON fromString: (ExperimentRoot / ''config'' / ''runtime.json'') contents.
+ node := ExperimentRoot resolve: ((runtime at: ''paths'') at: ''nodeExecutable'').
+ script := ExperimentRoot / ''src'' / ''tools'' / ''chat-boards.mjs''.
+ ^ STONJSON fromString: (LMPlatformTools run: node arguments: {script fullName}
+  input: (STONJSON toString: request) timeout: 30)'.
+LoomBusinessPrograms register: 'chat-board' name: '会话共享画板'
+ description: '在回复里嵌入可持续编辑的画板，在下一条文字或语音中读取用户选中及修改的对象。'
+ receiver: #LoomChatBoards selector: #perform:spec:using: application: 'chat-boards'
+ instructions: '调用 LoomChatBoards perform: 操作字符串 spec: 字典 using: 当前回复的第二个实参。create 需要 key，可用 preset=altitudes 或 blank，或直接给 document。read 接收 id 和可选 revision、selected；返回 document、selected 和 userChanges（相对最近助手版本的 added/modified/removed 对象 ID）。省略 revision 读最新版。save 使用同一 id、baseRevision 和完整 document；遇到冲突先重读并合并用户修改。document 有 title、geometry、marks。geometry={version:1,nextId:整数,nodes:[{id:g1,type:point,parents:[],x:0,y:0,label:A}]}，节点按依赖顺序排列；支持 point、segment、line、circle、midpoint、parallel、perpendicular、intersection。marks 可存 {id:m...,type:text,x,y,text} 和 {id:m...,type:stroke,points:[[x,y],...]}。回复正文用独占一行的三反引号 loom-board 围栏，下一行只放返回的 id，再下一行结束围栏；可随文或独立使用。'.
+boards

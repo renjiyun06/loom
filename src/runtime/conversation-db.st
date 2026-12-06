@@ -325,6 +325,7 @@ committed := false.
      at: ''mode'' put: (self modeIdOn: db); yourself.
     (request at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ message at: ''priority'' put: true ].
     request at: ''priorityParentId'' ifPresent: [ :parentId | message at: ''priorityParentId'' put: parentId ].
+    request at: ''board'' ifPresent: [ :ref | message at: ''board'' put: ref ].
     audioId ifNotNil: [ message at: ''audioId'' put: audioId ].
     attachments ifNotEmpty: [ message at: ''attachmentIds'' put: (attachments collect: [ :entry | entry at: ''id'' ]) asArray ].
     self insertMessage: message on: db.

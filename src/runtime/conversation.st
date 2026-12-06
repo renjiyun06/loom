@@ -127,6 +127,7 @@ conversation compile: 'submitMessage: message
  id := mutex critical: [ | request |
   request := message copy at: ''id'' put: UUID new asString;
    at: ''createdAt'' put: DateAndTime now asUTC asString; yourself.
+  LoomChatBoardInput value ifNotNil: [ :ref | request at: ''board'' put: ref ].
   (request at: ''priority'' ifAbsent: [ false ]) ifTrue: [
    request at: ''priorityParentId'' put: self currentMessageId ].
   self storage: ''submit'' options: request ].

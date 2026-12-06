@@ -137,6 +137,7 @@ applications class compile: 'install
  modelLoaded := self attempt: ''conversation-model'' during: [
   self load: ''joke.st''.
   self load: ''conversation-modes.st''.
+  self load: ''chat-boards.st''.
   self load: ''conversation-db.st''.
   self load: ''conversation.st''.
   self load: ''upgrade-main-session.st''.

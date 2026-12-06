@@ -24,6 +24,7 @@ import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
 import {startBrowserAgent} from './browser-agent.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
+import {boardOperation, BoardError} from '../tools/chat-boards.mjs';
 import {createArtifactPreview} from './artifact-content.mjs';
 import {createDescriptionPreview} from './material-description.mjs';
 
@@ -35,6 +36,8 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
+  ['/vendor/chord-geometry.mjs', ['vendor/chord-geometry.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/katex.min.js', ['node_modules/katex/dist/katex.min.js', 'text/javascript; charset=utf-8']],
   ['/artifact-viewer.js', ['artifact-viewer.js', 'text/javascript; charset=utf-8']],
   ['/zhihu-reader.js', ['zhihu-reader.js', 'text/javascript; charset=utf-8']],
@@ -169,6 +172,10 @@ const liveActions = {
   activityDetail: (session, seq) => gt(`LMWebConversation activityDetailFor: ${smalltalkString(session)} sequence: ${seq}`),
 };
 
+function withBoard(board, expression) {
+  return board ? `LoomChatBoardInput value: ${smalltalkJson(board)} during: [${expression}]` : expression;
+}
+
 function chatActions(run) {
   return {
     callQueue: () => run('LMWebConversation callQueue'),
@@ -178,8 +185,8 @@ function chatActions(run) {
     settings: () => run('LMWebConversation settings'),
     saveSettings: values => run(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
     newConversation: () => run('LMWebConversation newConversation', 15_000),
-    submit: (text, files, priority = false) => run(`LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 30_000),
-    submitAudio: (file, text, files, priority = false) => run(`LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`, 90_000),
+    submit: (text, files, priority = false, board) => run(withBoard(board, `LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`), 30_000),
+    submitAudio: (file, text, files, priority = false, board) => run(withBoard(board, `LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`), 90_000),
     prioritizeMessage: id => run(`LMWebConversation prioritizeMessage: ${smalltalkJson(id)}`),
     cancelMessage: id => run(`LMWebConversation cancelMessage: ${smalltalkJson(id)}`),
     attachment: id => run(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
@@ -292,7 +299,7 @@ function fileName(name) {
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(sanitized) ? `_${sanitized}` : sanitized;
 }
 
-async function stageMessage(request, origin, bridge) {
+async function stageMessage(request, origin, bridge, resolveBoard) {
   const type = request.headers['content-type'] || '';
   if (!type.startsWith('multipart/form-data;')) throw new WebError(415, '需要使用网页发送消息。');
   const bytes = await bodyOf(request, maxUpload);
@@ -303,6 +310,14 @@ async function stageMessage(request, origin, bridge) {
   const files = form.getAll('files');
   const recordings = form.getAll('audio');
   const priorities = form.getAll('priority');
+  const refs = form.getAll('board');
+  let context = [];
+  if (refs.length) {
+    let ref;
+    try { if (refs.length === 1 && typeof refs[0] === 'string' && refs[0].length < 1024) ref = JSON.parse(refs[0]); } catch {}
+    if (!ref || !Number.isSafeInteger(ref.revision)) throw new WebError(400, '消息画板引用无效。');
+    context = [resolveBoard(ref)];
+  }
   const uploads = [...files, ...recordings];
   if (typeof text !== 'string' || recordings.length > 1 ||
       uploads.some(file => typeof file?.arrayBuffer !== 'function' || !file.size)) {
@@ -313,7 +328,7 @@ async function stageMessage(request, origin, bridge) {
   }
   const priority = priorities.length === 1;
   if (!text.trim() && !uploads.length) throw new WebError(400, '请输入消息。');
-  if (!uploads.length) return bridge.submit(text, [], priority);
+  if (!uploads.length) return bridge.submit(text, [], priority, ...context);
 
   await fs.mkdir(uploadRoot, {recursive: true});
   const directory = await fs.mkdtemp(path.join(uploadRoot, 'message-'));
@@ -330,8 +345,8 @@ async function stageMessage(request, origin, bridge) {
       await fs.writeFile(target, Buffer.from(await file.arrayBuffer()), {flag: 'wx'});
     }
     return await (recordings.length
-      ? bridge.submitAudio(staged.at(-1), text, staged.slice(0, -1), priority)
-      : bridge.submit(text, staged, priority));
+      ? bridge.submitAudio(staged.at(-1), text, staged.slice(0, -1), priority, ...context)
+      : bridge.submit(text, staged, priority, ...context));
   } catch (error) {
     retain = error.uncertain === true;
     throw error;
@@ -594,7 +609,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const session = authorized(request, publicRequest, requestOrigin);
     if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     if (scoped && (!chatEntryIds.includes(chatId) || (!file && ![
-      'state','history','messages','messages/promote','messages/cancel','settings','mode','toolbar','new-conversation','call-queue'
+      'state','history','messages','messages/promote','messages/cancel','settings','mode','toolbar','new-conversation','call-queue','boards'
     ].includes(scoped[2])))) throw new WebError(404, '找不到这个对话入口。');
     const chat = scoped ? bridge.forChat(chatId) : bridge;
     url.pathname = routePath;
@@ -607,7 +622,17 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
-    if (url.pathname.startsWith('/api/business/browser/')) {
+    if (url.pathname === '/api/boards') {
+      if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
+        throw new WebError(403, '请求来源不匹配。');
+      if (method === 'GET') {
+        const id = url.searchParams.get('id');
+        respond(response,200,boardOperation(businessRoot,chatId,{operation:'read',id},'user'));
+      } else if (method === 'POST') {
+        const {id,baseRevision,document} = await jsonBody(request,900000,'画板');
+        respond(response,200,boardOperation(businessRoot,chatId,{operation:'save',id,baseRevision,document},'user'));
+      } else throw new WebError(405, '不支持的画板操作。');
+    } else if (url.pathname.startsWith('/api/business/browser/')) {
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
         throw new WebError(403, '请求来源不匹配。');
       if (!browserWorkspace) throw new WebError(503, '浏览器组件尚未就绪。');
@@ -930,7 +955,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       if (!response.destroyed) response.writeHead(200, {'Content-Type': 'image/png'}).end(image);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
-      const id = await stageMessage(request, requestOrigin, chat);
+      const id = await stageMessage(request, requestOrigin, chat, ref => boardOperation(businessRoot,chatId,{...ref,operation:'reference'}));
       stateCaches.delete(chatId);
       queueCaches.clear();
       sessionQueuesCache = {};
@@ -968,7 +993,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (response.destroyed) return;
       if (response.headersSent) { response.destroy(); return; }
       if (!request.complete) request.resume();
-      const body = {error: error instanceof WebError ? error.message : 'Loom 网页服务暂时无法处理。'};
+      const body = {error: error instanceof WebError || error instanceof BoardError ? error.message : 'Loom 网页服务暂时无法处理。'};
       if (error instanceof WebError && error.code === 'conversation_read_unavailable') {
         body.code = error.code;
       }

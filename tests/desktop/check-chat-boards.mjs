@@ -468,6 +468,70 @@ try {
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.reload();
   await assertHandwriting();
+  const colored = run({
+    operation: 'create',
+    key: 'colored',
+    message: 'palette',
+    document: {
+      title: '画板配色',
+      geometry: {
+        version: 1, nextId: 5,
+        nodes: [
+          {id: 'g1', type: 'point', parents: [], x: -2, y: -1, label: 'A', color: '#127744'},
+          {id: 'g2', type: 'point', parents: [], x: 2, y: -1, label: 'B'},
+          {id: 'g3', type: 'segment', parents: ['g1', 'g2'], label: '', color: '#335577'},
+          {id: 'g4', type: 'midpoint', parents: ['g1', 'g2'], label: 'M', color: '#AA3355'},
+        ],
+      },
+      marks: [
+        {id: 'mhill', type: 'stroke', points: [[-2, 0], [0, 1], [2, 0]], fill: '#99CC66', color: '#338844'},
+        {id: 'mpen', type: 'stroke', points: [[0, 0], [1, 0]], color: '#FF9900'},
+        {id: 'mt', type: 'text', x: 0, y: 1, text: '草地', color: '#224422'},
+        {id: 'ma', type: 'shape', shape: 'ellipse', x: -2, y: 2, width: 1, height: 1, label: 'A',
+          fill: '#103050', color: '#225577', appearance: 'sketch'},
+        {id: 'mb', type: 'shape', shape: 'rectangle', x: 2, y: 2, width: 1, height: 1, label: 'B', fill: '#F0FFFF'},
+        {id: 'mlink', type: 'connector', from: 'ma', to: 'mb', color: '#885522'},
+      ],
+    },
+  });
+  const badColor = structuredClone(colored.document);
+  badColor.marks[0].fill = 'url(#paint)';
+  assert.throws(() => run({operation: 'save', id: colored.id, baseRevision: 1, document: badColor}),
+    (error) => error.status === 400);
+  messages[1].text = fence.replace(id, colored.id);
+  async function assertColors() {
+    await page.waitForSelector(node('mhill') + ':is(polygon)');
+    for (const [selector, property, rgb] of [
+      [node('mhill'), 'fill', '153, 204, 102'],
+      [node('mpen'), 'stroke', '255, 153, 0'],
+      [node('mt'), 'fill', '34, 68, 34'],
+      [node('ma') + ' .diagram-paper', 'fill', '16, 48, 80'],
+      [node('ma') + ' .diagram-label', 'fill', '255, 255, 255'],
+      [node('mb') + ' .diagram-label', 'fill', '0, 0, 0'],
+      [node('ma') + ' .diagram-ink', 'stroke', '34, 85, 119'],
+      [node('mlink') + ' .diagram-ink', 'stroke', '136, 85, 34'],
+      [node('g1') + ' text', 'fill', '18, 119, 68'],
+      [node('g3') + ' line:not(.hit)', 'stroke', '51, 85, 119'],
+      [node('g4') + ' circle:not(.hit)', 'stroke', '170, 51, 85'],
+    ]) {
+      assert.equal(await page.$eval(selector, (e, prop) => getComputedStyle(e)[prop], property), 'rgb(' + rgb + ')');
+    }
+  }
+  await page.reload();
+  await assertColors();
+  await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
+  await page.reload();
+  await assertColors();
+  await page.click(panel + ' .board-head button');
+  await page.select(panel + ' [aria-label="作图工具组"]', 'geometry');
+  await tool('point');
+  await page.mouse.click(...(await canvasPoint(0.8, 0.8)));
+  await saved(2);
+  const coloredEdit = run({operation: 'read', id: colored.id});
+  assert.deepEqual(coloredEdit.document.geometry.nodes.slice(0, 4), colored.document.geometry.nodes);
+  assert.deepEqual(coloredEdit.document.marks, colored.document.marks);
+  assert.deepEqual(coloredEdit.userChanges.modified, []);
+  console.log('Passed colored marks, geometry, label contrast and color persistence through desktop edits and phone rendering.');
   console.log(
     'Passed actual handwritten Chinese and English glyphs in mixed node labels and saved annotations on desktop and phone.',
   );

@@ -20,6 +20,18 @@ function check(ok, message) {
 }
 const coordinate = (x) => Number.isFinite(x) && Math.abs(x) <= 1e12;
 
+function markColors(mark) {
+  const colors = {};
+  for (const key of ['color', 'fill']) {
+    const value = mark[key];
+    if (value === undefined) continue;
+    check(typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value), '请使用 #RRGGBB 格式的画板颜色。');
+    check(key !== 'fill' || ['shape', 'stroke'].includes(mark.type), '只有图形和封闭笔迹支持填色。');
+    colors[key] = value.toLowerCase();
+  }
+  return colors;
+}
+
 function documentOf(doc, creating) {
   check(
     doc && typeof doc.title === 'string' && doc.title.trim() && doc.title.length <= 160,
@@ -47,10 +59,11 @@ function documentOf(doc, creating) {
       '画板对象标识无效。',
     );
     ids.add(mark.id);
+    const colors = markColors(mark);
     if (mark.type === 'shape' || mark.type === 'connector') {
       const appearance = mark.appearance ?? 'clean';
       check(appearance === 'clean' || appearance === 'sketch', '未知线条样式。');
-      const base = {id: mark.id, type: mark.type, appearance};
+      const base = {id: mark.id, type: mark.type, appearance, ...colors};
       if (mark.type === 'connector') return {...base, from: mark.from, to: mark.to};
       check(['rectangle', 'ellipse', 'diamond'].includes(mark.shape), '未知图形。');
       check(
@@ -85,6 +98,7 @@ function documentOf(doc, creating) {
         x: mark.x,
         y: mark.y,
         text: mark.text,
+        ...colors,
         ...(appearance === 'sketch' ? {appearance} : {}),
       };
     }
@@ -96,7 +110,8 @@ function documentOf(doc, creating) {
         mark.points.every((p) => Array.isArray(p) && p.length === 2 && p.every(coordinate)),
       '笔迹坐标无效。',
     );
-    return {id: mark.id, type: 'stroke', points: mark.points};
+    check(!colors.fill || mark.points.length >= 3, '填色笔迹至少需要三个点。');
+    return {id: mark.id, type: 'stroke', points: mark.points, ...colors};
   });
   const shapes = new Set(marks.filter((m) => m.type === 'shape').map((m) => m.id));
   for (const mark of marks)

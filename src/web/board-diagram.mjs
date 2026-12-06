@@ -52,6 +52,14 @@ function labelNode(mark) {
     class: 'diagram-label',
   });
   const sketch = mark.appearance === 'sketch';
+  if (mark.fill) {
+    const [r, g, b] = mark.fill.slice(1).match(/../g).map((hex) => {
+      const channel = parseInt(hex, 16) / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    // Use the label with the greater contrast against this shape's fill.
+    label.style.fill = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000' : '#fff';
+  }
   label.classList.toggle('board-handwriting', sketch);
   measure.font = '14px ' + (sketch ? handwriting : 'system-ui');
   const inset = mark.shape === 'diamond' ? 0.59 : 0.85;

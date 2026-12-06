@@ -60,6 +60,12 @@ function validateParents(type, parents, kindOf) {
 function buildNode(id, type, parents, options, label) {
   if (typeof label !== "string") throw new TypeError("A label must be a string.");
   const node = { id, type, parents: [...parents], label };
+  if (options.color !== undefined) {
+    if (typeof options.color !== "string" || !/^#[0-9a-f]{6}$/i.test(options.color)) {
+      throw new TypeError("A geometry color must use #RRGGBB.");
+    }
+    node.color = options.color.toLowerCase();
+  }
   if (type === "point") {
     storePointCoordinates(node, options.x, options.y);
   }

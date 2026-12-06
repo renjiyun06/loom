@@ -545,9 +545,11 @@ class ChatBoard extends HTMLElement {
     this.surface.style.backgroundSize = spacing + 'px ' + spacing + 'px';
     this.surface.style.backgroundPosition =
       (origin[0] % spacing) - spacing / 2 + 'px ' + ((origin[1] % spacing) - spacing / 2) + 'px';
-    const item = (shape, id, point = false) => {
-      shape.dataset.object = id;
-      if (id === this.selected || this.parents.includes(id)) shape.classList.add('selected');
+    const item = (shape, object, point = false) => {
+      shape.dataset.object = object.id;
+      if (object.color) shape.style.setProperty('--board-color', object.color);
+      if (object.fill) shape.style.setProperty('--board-fill', object.fill);
+      if (object.id === this.selected || this.parents.includes(object.id)) shape.classList.add('selected');
       if (point) points.push(shape);
       else fragment.append(shape);
     };
@@ -561,7 +563,7 @@ class ChatBoard extends HTMLElement {
         const label = svg('text', {x: x + 9, y: y - 8});
         label.textContent = node.label;
         group.append(label);
-        item(group, node.id, true);
+        item(group, node, true);
       } else {
         let attrs, tag;
         if (v.kind === 'line') {
@@ -592,7 +594,7 @@ class ChatBoard extends HTMLElement {
         }
         const group = svg('g', {class: 'board-curve ' + (node.type === 'segment' ? 'edge' : 'construction')});
         group.append(svg(tag, {...attrs, class: 'hit'}), svg(tag, attrs));
-        item(group, node.id);
+        item(group, node);
       }
     }
     const project = (p) => this.screen(p);
@@ -600,7 +602,7 @@ class ChatBoard extends HTMLElement {
     for (const mark of doc.marks)
       if (mark.type === 'connector') {
         const group = renderConnector(mark, nodes.get(mark.from), nodes.get(mark.to), project, this.scale);
-        if (group) item(group, mark.id);
+        if (group) item(group, mark);
       }
     for (const mark of doc.marks) {
       if (mark.type === 'connector') continue;
@@ -612,20 +614,20 @@ class ChatBoard extends HTMLElement {
             this.scale,
             !this.phoneLayout.matches && mark.id === this.selected && this.mode === 'select',
           ),
-          mark.id,
+          mark,
         );
       } else if (mark.type === 'text') {
         const [x, y] = this.screen([mark.x, mark.y]);
         const t = svg('text', {x, y, class: 'board-annotation'});
         t.classList.toggle('board-handwriting', mark.appearance === 'sketch');
         t.textContent = mark.text;
-        item(t, mark.id);
+        item(t, mark);
       } else {
-        const p = svg('polyline', {
+        const p = svg(mark.fill ? 'polygon' : 'polyline', {
           points: mark.points.map((v) => this.screen(v).join(',')).join(' '),
           class: 'board-stroke',
         });
-        item(p, mark.id);
+        item(p, mark);
       }
     }
     this.surface.replaceChildren(fragment, ...points);

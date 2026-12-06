@@ -1471,19 +1471,44 @@ function updateFollowing() {
   $("jumpButton").hidden = following;
 }
 
+// A single-dollar formula hugs its contents. This keeps prices such as "$5 to $10" literal.
+const answerFormula = /(?<!\\)(?:\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])|(?<![\\$])(?:\$\$[\s\S]+?\$\$|\$(?![\s$])(?:\\[^\n]|[^\\$\n])+?(?<!\s)\$(?![\d$]))/;
+const answerMarkup = /`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)/;
+const answerInline = new RegExp(answerMarkup.source + "|" + answerFormula.source, "g");
+
+function appendFormula(parent, literal) {
+  const display = literal.startsWith("\\[") || literal.startsWith("$$");
+  const delimiterLength = !display && literal.startsWith("$") ? 1 : 2;
+  const node = element("span", display ? "chat-formula display-formula" : "chat-formula");
+  if (window.katex) {
+    try {
+      window.katex.render(literal.slice(delimiterLength, -delimiterLength), node, {
+        output: "mathml", displayMode: display, strict: "ignore", trust: false,
+      });
+      parent.append(node);
+      return;
+    } catch (error) {
+      if (!(error instanceof window.katex.ParseError)) throw error;
+    }
+  }
+  parent.append(literal);
+}
+
 function attachInline(parent, text) {
-  const inline = /(`[^`\n]+`|\*\*[^*\n]+\*\*|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\))/g;
   let previous = 0;
-  for (const match of text.matchAll(inline)) {
+  for (const match of text.matchAll(answerInline)) {
     const literal = match[0];
     parent.append(text.slice(previous, match.index));
     if (literal.startsWith("`")) {
       parent.append(element("code", "", literal.slice(1, -1)));
     } else if (literal.startsWith("**")) {
-      parent.append(element("strong", "", literal.slice(2, -2)));
-    } else {
+      const strong = element("strong");
+      attachInline(strong, literal.slice(2, -2));
+      parent.append(strong);
+    } else if (literal.startsWith("[")) {
       const split = literal.lastIndexOf("](");
-      const link = element("a", "", literal.slice(1, split));
+      const link = element("a");
+      attachInline(link, literal.slice(1, split));
       link.href = literal.slice(split + 2, -1);
       if (link.hostname && ["https:", "http:"].includes(link.protocol)) {
         link.target = "_blank";
@@ -1492,6 +1517,8 @@ function attachInline(parent, text) {
       } else {
         parent.append(literal);
       }
+    } else {
+      appendFormula(parent, literal);
     }
     previous = match.index + literal.length;
   }
@@ -1671,6 +1698,19 @@ function renderAnswer(target, text, renderDiagrams = true) {
       pre.append(node);
       fragment.append(pre);
       continue;
+    }
+    const opening = line.trim();
+    if (opening === "\\[" || opening === "$$") {
+      const closing = opening === "\\[" ? "\\]" : "$$";
+      let end = index + 1;
+      while (end < lines.length && lines[end].trim() !== closing && !answerFence.test(lines[end])) end++;
+      if (lines[end]?.trim() === closing) {
+        flushParagraph();
+        list = undefined;
+        appendFormula(fragment, lines.slice(index, end + 1).join("\n").trim());
+        index = end;
+        continue;
+      }
     }
     const listItem = answerListItem.exec(line);
     if (listItem) {

@@ -744,6 +744,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   background: var(--active);
 }
 .message-text { white-space: pre-wrap; }
+.chat-formula { white-space: normal; }
+.display-formula { display: block; max-width: 100%; overflow-x: auto; padding-block: .25em; margin-block: .4em; }
 .message-text > :first-child { margin-top: 0; }
 .message-text > :last-child { margin-bottom: 0; }
 .message-text :is(h2, h3, h4, h5, h6) { line-height: 1.35; margin-block: .7em .25em; }

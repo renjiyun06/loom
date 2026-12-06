@@ -3083,6 +3083,7 @@ async function run() {
     ['/business-depth.js', ['business-depth.js', 'application/javascript']],
     ['/business-scene.js', ['business-scene.js', 'application/javascript']],
     ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'application/javascript']],
+    ['/vendor/katex.min.js', ['node_modules/katex/dist/katex.min.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
@@ -3209,7 +3210,12 @@ async function run() {
       const route = pathname.slice('/api/chat/cedar/'.length);
       if (route === 'messages') sentMessage = request.postData() ?? await request.fetchPostData();
       const endpoints = {
-        state: {messages: [{id: 'cedar-update-assistant', sequence: 1, role: 'assistant', text: 'Cedar 独立进展'}],
+        state: {messages: [{id: 'cedar-update-assistant', sequence: 1, role: 'assistant', text: [
+          'Cedar 独立进展。过 \\(A、B、C\\)，可得 **\\(HQ=HR\\)**，另有 $x^2$。',
+          '\\[', '\\frac{1}{2}', '- \\sqrt{x}', '\\]',
+          '$$a=b$$', '价格 $5 到 $10。示例 `\\(raw\\)`。无效公式 \\(\\unknownCommand\\)。',
+          '```text', '\\(原图\\)', '```',
+        ].join('\n')}],
           nextBefore: null, latestReplyId: 'cedar-update', busy: false},
         toolbar: {current: {...current, model: alternateModel.id}, modelLabel: alternateModel.label, ...usage},
         settings: {current: {...current, model: alternateModel.id}, threadId: 'cedar-thread', models: [alternateModel]},
@@ -3552,6 +3558,18 @@ async function run() {
     await touch.detach();
   }
   if (chatOnly) {
+    const checkChatMath = async () => {
+      const row = await shell.waitForSelector('#chat [data-id="cedar-update-assistant"] .message-text', {visible:true});
+      const result = await row.evaluate(node => ({
+        formulas: [...node.querySelectorAll('math annotation')].map(source => source.textContent.trim()),
+        fraction: !!node.querySelector('math[display="block"] mfrac'),
+        root: !!node.querySelector('msqrt'), power: !!node.querySelector('msup'),
+        literals: [...node.querySelectorAll('code')].map(code => code.textContent.trim()),
+        ordinaryText: node.innerText.includes('价格 $5 到 $10。') && node.innerText.includes('\\(\\unknownCommand\\)'),
+      }));
+      assert.deepEqual(result, {formulas:['A、B、C','HQ=HR','x^2','\\frac{1}{2}\n- \\sqrt{x}','a=b'],
+        fraction:true, root:true, power:true, literals:['\\(raw\\)','\\(原图\\)'], ordinaryText:true});
+    };
     firstState.resolve();
     await shell.goto(origin + '#chat');
     await shell.waitForSelector('#composer #chatSession', {visible: true});
@@ -3627,6 +3645,7 @@ async function run() {
     await chooseChat('cedar');
     await shell.waitForFunction(() => document.querySelector('#messageList').textContent === 'Cedar 独立进展' ||
       document.querySelector('[data-id="cedar-update-assistant"]')?.textContent.includes('Cedar 独立进展'));
+    await checkChatMath();
     await shell.waitForFunction(() => document.querySelector('#queueCalls').textContent.includes('Cedar 队列检查') &&
       document.querySelector('#chatActivityPanel').textContent.includes('cedar 工作') &&
       document.querySelector('#toolbarModel').textContent === 'GPT-6.2-Sol');
@@ -3677,6 +3696,7 @@ async function run() {
     await checkMode('default', 'eli5');
     await verifyPickerPosition();
     await shell.setViewport({width:320, height:700});
+    await shell.waitForFunction(() => parseFloat(document.documentElement.style.getPropertyValue('--visible-height')) === visualViewport.height);
     await checkMode('eli5');
     assert.equal(await shell.$eval('#modeName', label => label.innerText), 'ELI5');
     await checkMode('eli5', 'sq');
@@ -3687,6 +3707,7 @@ async function run() {
     await shell.setViewport({width:390, height:844});
     await chooseChat('cedar');
     assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');
+    await checkChatMath();
     await shell.click('#phoneActivityToggle');
     await shell.waitForFunction(() => document.querySelector('#phoneActivitySessionName').textContent === 'cedar');
     await shell.click('#phoneQueueTab');

@@ -440,6 +440,7 @@ class ChatBoard extends HTMLElement {
     const r = this.record;
     if (r.doc) {
       this.titleNode.textContent = r.doc.title;
+      this.surface.setAttribute('aria-label', r.doc.title);
       if (!this.initialTools) {
         this.toolset.value =
           r.doc.geometry.nodes.length && !r.doc.marks.some((m) => m.type === 'shape') ? 'geometry' : 'board';

@@ -324,11 +324,15 @@ try {
   await page.waitForSelector(panel + ' .diagram-paper', {visible: true});
   const visibleControls = () =>
     page.$eval(panel, (b) =>
-      [...b.querySelectorAll('button,input,select,.board-foot')]
+      [...b.querySelectorAll('button,input,select,.board-head,.board-foot')]
         .filter((e) => e.checkVisibility())
         .map((e) => e.textContent),
     );
   assert.deepEqual(await visibleControls(), []);
+  assert.equal(
+    await page.$eval(panel + ' .board-surface', (e) => e.getAttribute('aria-label')),
+    readDiagram().document.title,
+  );
   assert.equal(await selectedRef(), null);
   const scale = () => page.$eval(panel, (e) => e.scale);
   const oldScale = await scale(),

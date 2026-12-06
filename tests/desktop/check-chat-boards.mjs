@@ -206,7 +206,7 @@ try {
   assert.equal(await page.$eval(panel + ' select', (e) => e.value), 'board');
   assert.equal(await page.$eval(panel + ' [data-tool="midpoint"]', (e) => e.hidden), true);
   const tool = async (key) => page.click(panel + ' [data-tool="' + key + '"]');
-  const style = panel + ' [aria-label="节点与箭头线条样式"]';
+  const style = panel + ' [aria-label="画板样式"]';
   async function canvasPoint(fx, fy) {
     await page.$eval(panel + ' .board-surface', (el) =>
       el.scrollIntoView({block: 'nearest', behavior: 'instant'}),
@@ -395,6 +395,78 @@ try {
   assert.deepEqual(sent.at(-1).at(-1), {id: architecture.id, revision: 10, selected: null});
   await sendPhone();
   assert.equal(sent.at(-1).length, 3);
+  const lettering = run({
+    operation: 'create',
+    key: 'lettering',
+    message: 'third',
+    document: {
+      title: '手绘文字',
+      marks: [
+        {
+          id: 'mlabel',
+          type: 'shape',
+          shape: 'rectangle',
+          x: 0,
+          y: 0,
+          width: 3.8,
+          height: 1.1,
+          label: '画板 Board',
+          appearance: 'sketch',
+        },
+        {id: 'mplain', type: 'text', x: -1.5, y: -1.1, text: '规整文字 Plain'},
+      ],
+    },
+  });
+  messages[1].text = fence.replace(id, lettering.id);
+  await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
+  await page.reload();
+  await page.waitForSelector(node('mlabel') + ' .diagram-label tspan', {visible: true});
+  await page.click(panel + ' .board-head button');
+  await tool('text');
+  await page.select(style, 'sketch');
+  await page.mouse.click(...(await canvasPoint(0.28, 0.24)));
+  await page.keyboard.sendCharacter('中英 ABC 龘');
+  await page.keyboard.press('Enter');
+  await saved(2);
+  const savedText = run({operation: 'read', id: lettering.id}).document.marks.at(-1);
+  assert.equal(savedText.appearance, 'sketch');
+  assert.equal(savedText.text, '中英 ABC 龘');
+  assert.ok(!Object.hasOwn(run({operation: 'read', id: lettering.id}).document.marks[1], 'appearance'));
+
+  await cdp.send('DOM.enable');
+  await cdp.send('CSS.enable');
+  async function printedFonts(selector) {
+    const dom = await cdp.send('DOM.getDocument');
+    const {nodeId} = await cdp.send('DOM.querySelector', {nodeId: dom.root.nodeId, selector});
+    return (await cdp.send('CSS.getPlatformFontsForNode', {nodeId})).fonts.filter((f) => f.glyphCount > 0);
+  }
+  async function assertHandwriting() {
+    for (const [selector, expected] of [
+      [node('mlabel') + ' tspan', '画板 Board'],
+      [node(savedText.id), '中英 ABC 龘'],
+    ]) {
+      await page.waitForSelector(selector, {visible: true});
+      await page.$eval(selector, (e) => {
+        e.getBoundingClientRect();
+        return document.fonts.ready.then(() => true);
+      });
+      assert.equal(await page.$eval(selector, (e) => e.textContent), expected);
+      const fonts = await printedFonts(selector);
+      assert.ok(
+        fonts.length && fonts.every((f) => f.isCustomFont && /xiaolai/i.test(f.postScriptName)),
+        JSON.stringify(fonts),
+      );
+    }
+    const plain = await printedFonts(node('mplain'));
+    assert.ok(plain.length && plain.every((f) => !f.isCustomFont));
+  }
+  await assertHandwriting();
+  await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
+  await page.reload();
+  await assertHandwriting();
+  console.log(
+    'Passed actual handwritten Chinese and English glyphs in mixed node labels and saved annotations on desktop and phone.',
+  );
   console.log(
     'Passed compact phone viewing, pan over nodes, automatic cross-device text/voice context, multiple boards and send retries.',
   );

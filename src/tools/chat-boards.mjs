@@ -77,7 +77,16 @@ function documentOf(doc, creating) {
           coordinate(mark.y),
         '文字批注无效。',
       );
-      return {id: mark.id, type: 'text', x: mark.x, y: mark.y, text: mark.text};
+      const appearance = mark.appearance ?? 'clean';
+      check(appearance === 'clean' || appearance === 'sketch', '未知文字样式。');
+      return {
+        id: mark.id,
+        type: 'text',
+        x: mark.x,
+        y: mark.y,
+        text: mark.text,
+        ...(appearance === 'sketch' ? {appearance} : {}),
+      };
     }
     check(
       mark.type === 'stroke' &&

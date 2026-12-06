@@ -1,3 +1,15 @@
+@font-face {
+  font-family: "Loom Hand Latin"; src: url("/vendor/xiaolai-3.126/latin.woff2") format("woff2");
+  font-display: swap; unicode-range: U+0-24F, U+300-36F, U+1E00-1EFF, U+2000-206F;
+}
+@font-face {
+  font-family: "Loom Hand Common"; src: url("/vendor/xiaolai-3.126/common.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Loom Hand Extended"; src: url("/vendor/xiaolai-3.126/extended.woff2") format("woff2");
+  font-display: swap;
+}
 loom-chat-board {
   display: block; width: 100%; min-width: 0; overflow: hidden; margin: .7rem 0;
   border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
@@ -44,6 +56,7 @@ loom-chat-board:fullscreen .board-surface { flex: 1; height: auto; }
 .diagram-ink { fill: none; stroke: var(--ink); stroke-width: 1.6; pointer-events: none; }
 .diagram-ink.sketch { stroke-width: 1.15; }
 .diagram-label { fill: var(--ink); font: 14px var(--font-ui); pointer-events: none; }
+loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font-weight: 400; }
 .diagram-selection, .diagram-handle { fill: none; stroke: var(--focus-line); vector-effect: non-scaling-stroke; }
 .diagram-selection { stroke-dasharray: 3 4; pointer-events: none; }
 .diagram-handle { fill: var(--surface); stroke: var(--ink); cursor: nwse-resize; }
@@ -60,6 +73,7 @@ loom-chat-board:fullscreen .board-surface { flex: 1; height: auto; }
   --active: #f6f6f6;
   --subtle: #fafafa;
   --font-ui: system-ui, -apple-system, "Microsoft YaHei", sans-serif;
+  --board-handwriting: "Loom Hand Latin", "Loom Hand Common", "Loom Hand Extended", cursive;
   --type-caption: .75rem;
   --type-small: .8125rem;
   --type-body: .875rem;

@@ -44,16 +44,16 @@ function shapePath(mark) {
   return `M ${-a} ${-b} H ${a} V ${b} H ${-a} Z`;
 }
 const measure = document.createElement('canvas').getContext('2d');
+const handwriting = getComputedStyle(document.documentElement).getPropertyValue('--board-handwriting').trim();
 function labelNode(mark) {
   const label = svg('text', {
     'text-anchor': 'middle',
     'dominant-baseline': 'central',
     class: 'diagram-label',
   });
-  const family =
-    mark.appearance === 'sketch' ? '"Segoe Print","Kaiti SC",KaiTi,STKaiti,cursive' : 'system-ui';
-  if (mark.appearance === 'sketch') label.style.fontFamily = family;
-  measure.font = '14px ' + family;
+  const sketch = mark.appearance === 'sketch';
+  label.classList.toggle('board-handwriting', sketch);
+  measure.font = '14px ' + (sketch ? handwriting : 'system-ui');
   const inset = mark.shape === 'diamond' ? 0.59 : 0.85;
   const available = mark.width * unit * inset;
   const maxRows = Math.max(1, Math.floor((mark.height * unit * inset) / 17));

@@ -38,6 +38,11 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
   ['/board-diagram.mjs', ['board-diagram.mjs', 'text/javascript; charset=utf-8']],
+  ...['latin', 'common', 'extended'].map(part => {
+    const file = 'vendor/xiaolai-3.126/' + part + '.woff2';
+    return ['/' + file, [file, 'font/woff2']];
+  }),
+  ['/vendor/xiaolai-3.126/OFL.txt', ['vendor/xiaolai-3.126/OFL.txt', 'text/plain; charset=utf-8']],
   ['/vendor/rough-4.6.6.mjs', ['vendor/rough-4.6.6.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/chord-geometry.mjs', ['vendor/chord-geometry.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/katex.min.js', ['node_modules/katex/dist/katex.min.js', 'text/javascript; charset=utf-8']],
@@ -573,6 +578,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (publicRequest && name === 'index.html') {
         content = content.toString('utf8').replace('<html ', '<html data-public-session="true" ');
       }
+      if (type === 'font/woff2') response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       response.writeHead(200, {'Content-Type': type}).end(content);
       return;
     }

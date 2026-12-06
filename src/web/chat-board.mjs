@@ -186,15 +186,22 @@ class ChatBoard extends HTMLElement {
       this.drawer.append(b);
     }
     this.lineStyle = el('select');
-    this.lineStyle.setAttribute('aria-label', '节点与箭头线条样式');
-    this.lineStyle.add(new Option('规整线条', 'clean'));
-    this.lineStyle.add(new Option('手绘线条', 'sketch'));
+    this.lineStyle.setAttribute('aria-label', '画板样式');
+    this.lineStyle.add(new Option('规整样式', 'clean'));
+    this.lineStyle.add(new Option('手绘样式', 'sketch'));
     this.lineStyle.onchange = () => {
       this.appearance = this.lineStyle.value;
+      if (!this.noteForm.hidden && !this.labelId && this.note) {
+        this.note.appearance = this.appearance;
+        this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
+        return;
+      }
       const doc = structuredClone(r.doc),
         selected = doc.marks.find((m) => m.id === this.selected);
-      if (selected && ['shape', 'connector'].includes(selected.type) && !r.conflict) {
+      if (selected && ['shape', 'connector', 'text'].includes(selected.type) && !r.conflict) {
         selected.appearance = this.appearance;
+        if (!this.noteForm.hidden && this.labelId === selected.id)
+          this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
         this.commit(doc, selected.id);
       }
     };
@@ -208,6 +215,7 @@ class ChatBoard extends HTMLElement {
       const point = r.doc?.geometry.nodes.find((n) => n.id === this.selected);
       if (!point) return;
       this.labelId = point.id;
+      this.noteInput.classList.remove('board-handwriting');
       this.noteInput.value = point.label;
       this.noteInput.maxLength = 100;
       this.noteForm.hidden = false;
@@ -387,6 +395,7 @@ class ChatBoard extends HTMLElement {
   }
   editLabel(mark) {
     this.labelId = mark.id;
+    this.noteInput.classList.toggle('board-handwriting', mark.appearance === 'sketch');
     this.noteInput.maxLength = 160;
     this.noteInput.value = mark.label;
     this.noteForm.hidden = false;
@@ -457,7 +466,7 @@ class ChatBoard extends HTMLElement {
     this.labelBtn.hidden = this.labelBtn.disabled;
     this.deleteBtn.hidden = !this.selected;
     const geometric = this.toolset.value === 'geometry';
-    this.lineStyle.hidden = geometric;
+    this.lineStyle.hidden = geometric && this.mode !== 'text' && mark?.type !== 'text';
     this.lineStyle.disabled = !r.doc || r.conflict;
     this.lineStyle.value = this.appearance;
     for (const b of this.drawer.querySelectorAll('[data-tool]')) {
@@ -607,6 +616,7 @@ class ChatBoard extends HTMLElement {
       } else if (mark.type === 'text') {
         const [x, y] = this.screen([mark.x, mark.y]);
         const t = svg('text', {x, y, class: 'board-annotation'});
+        t.classList.toggle('board-handwriting', mark.appearance === 'sketch');
         t.textContent = mark.text;
         item(t, mark.id);
       } else {
@@ -686,7 +696,13 @@ class ChatBoard extends HTMLElement {
     if (this.mode === 'text') {
       this.labelId = null;
       this.noteInput.maxLength = 1000;
-      this.note = m?.type === 'text' ? {...m} : {type: 'text', id: markId(), x, y, text: ''};
+      this.note =
+        m?.type === 'text'
+          ? {...m}
+          : {type: 'text', id: markId(), x, y, text: '', appearance: this.appearance};
+      this.appearance = this.note.appearance ?? 'clean';
+      this.lineStyle.value = this.appearance;
+      this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
       this.noteInput.value = this.note.text;
       this.noteForm.hidden = false;
       this.noteInput.focus();
@@ -739,8 +755,8 @@ class ChatBoard extends HTMLElement {
     else if (m?.type === 'text') action = 'note';
     else if (m?.type === 'shape') action = e.target.closest('[data-resize]') ? 'resize' : 'move-shape';
     else if (m?.type === 'stroke') action = 'move-stroke';
-    if (this.mode === 'select' && m?.appearance) {
-      this.appearance = m.appearance;
+    if (this.mode === 'select' && m && ['shape', 'connector', 'text'].includes(m.type)) {
+      this.appearance = m.appearance ?? 'clean';
       this.lineStyle.value = m.appearance;
     }
     if (stroke) d.marks.push({id: markId(), type: 'stroke', points: [[x, y]]});
@@ -848,5 +864,11 @@ export function mountBoard(
 function visibleRefresh() {
   if (!document.hidden) for (const r of records.values()) if (r.views.size) refresh(r);
 }
+// SVG labels wrap by measured glyph width. Lay them out again after the bundled font replaces the fallback.
+document.fonts.addEventListener('loadingdone', (event) => {
+  if (event.fontfaces.some((face) => face.family.includes('Loom Hand'))) {
+    for (const record of records.values()) for (const view of record.views) view.draw();
+  }
+});
 window.addEventListener('focus', visibleRefresh);
 setInterval(visibleRefresh, 15000);

@@ -89,10 +89,30 @@ try {
     assert.equal(await frame.$eval('#counter',el=>el.textContent),'1');
     return frame.url();
   }
+  async function checkPhonePreviewHeader(header) {
+    const actual = await page.$eval(header, bar => {
+      const visible = [...bar.children].filter(el => el.checkVisibility());
+      const close = bar.querySelector('.artifact-close'), icon = close.querySelector('svg');
+      const style = el => {
+        const css = getComputedStyle(el);
+        return [Math.round(parseFloat(css.width)), Math.round(parseFloat(css.height)), css.strokeWidth, css.strokeLinecap, css.strokeLinejoin];
+      };
+      const bounds = close.getBoundingClientRect(), edge = bar.getBoundingClientRect();
+      return {onlyClose:visible.length === 1 && visible[0] === close && !bar.innerText.trim(),
+        accessible:close.getAttribute('aria-label').startsWith('关闭'),
+        glyph:icon.querySelector('use').getAttribute('href'), artwork:style(icon), reference:style(document.querySelector('#imagePreviewClose svg')),
+        touchSized:close.offsetWidth >= 44 && close.offsetHeight >= 44, rightAligned:bounds.left > edge.left + edge.width / 2};
+    });
+    assert.ok(actual.onlyClose && actual.accessible && actual.touchSized && actual.rightAligned,JSON.stringify(actual));
+    assert.equal(actual.glyph,'#lucide-x');
+    assert.deepEqual(actual.artwork,actual.reference);
+  }
   await page.goto(origin);
   await page.waitForSelector('[data-id="first-assistant"] .artifact-card',{visible:true});
   await page.click('[data-id="first-assistant"] .artifact-card');
   const preview = await checkFrame('第一版');
+  assert.ok(await page.$eval('#artifactTitle', el => el.checkVisibility()));
+  assert.equal(await page.$eval('#artifactClose', el => el.innerText.trim()),'关闭');
   await page.click('#artifactClose');
   await page.click('#navBusiness');
   const project = '#businessCanvas [data-node-id="project:demo"]';
@@ -177,6 +197,7 @@ try {
   const phoneScale = await canvasScale('#phoneBusinessCanvas');
   await pick(phoneProject,'几何课件');
   await checkFrame('第二版',phonePreview+' iframe');
+  await checkPhonePreviewHeader(phonePreview+' header');
   assert.equal(await canvasScale('#phoneBusinessCanvas'),phoneScale,'Opening a preview preserves phone zoom');
   await page.tap(phonePreview+' button[aria-label="关闭几何课件"]');
   const pdf = path.join(fixture,'讲义.pdf');
@@ -197,6 +218,16 @@ try {
   fs.writeFileSync(path.join(source,'assets','label.txt'),'第三版');
   const third = publishArtifact(db,{...spec,session:'cedar',message:'third'});
   await page.goto(origin+'/#chat');
+  const replyCard = '[data-id="first-assistant"] .artifact-card';
+  await page.waitForSelector(replyCard,{visible:true});
+  await page.tap(replyCard);
+  await checkFrame('第一版');
+  await checkPhonePreviewHeader('#artifactViewer header');
+  await page.setViewport({width:844,height:390,isMobile:true,hasTouch:true});
+  await checkPhonePreviewHeader('#artifactViewer header');
+  await page.tap('#artifactClose');
+  assert.ok(await page.$eval(replyCard, el=>el===document.activeElement));
+  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
   await page.waitForSelector('#phoneActivityToggle',{visible:true});
   await page.tap('#phoneActivityToggle');
   await page.waitForSelector('#phoneArtifactsTab',{visible:true});
@@ -233,7 +264,9 @@ try {
   await assertDrawerRows([handout,exercise,second]);
   await pick(drawerList,'几何课件');
   await checkFrame('第二版');
+  await checkPhonePreviewHeader('#artifactViewer header');
   await page.tap('#artifactClose');
+  assert.ok(await page.$eval(drawerList, el=>el.contains(document.activeElement)));
   await switchChat('cedar');
   await assertDrawerRows([third]);
   await pick(drawerList,'几何课件');

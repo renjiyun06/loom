@@ -1068,6 +1068,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     });
     const close = document.createElement("button");
     close.type = "button";
+    close.className = "artifact-close";
     close.setAttribute("aria-label", "关闭" + n.title);
     close.append(LoomIcons.create("x"));
     close.addEventListener("click", () => closePreview(n.id));

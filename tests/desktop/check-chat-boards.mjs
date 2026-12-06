@@ -348,13 +348,12 @@ try {
   assert.ok((await scale()) > oldScale * 1.6);
   assert.equal(readDiagram().revision, 9);
   assert.equal(await selectedRef(), null);
-  // One finger starting over an editable node should move the viewport, not the node.
-  const nodeStart = await position(node(client.id) + ' .diagram-paper');
+  const panStart = await canvasPoint(0.08, 0.9);
   const cameraBefore = await page.$eval(panel, (e) => e.center);
   const single = (type, p) =>
     cdp.send('Input.dispatchTouchEvent', {type, touchPoints: p ? [{x: p[0], y: p[1], id: 1}] : []});
-  await single('touchStart', nodeStart);
-  await single('touchMove', [nodeStart[0] - 20, nodeStart[1] + 18]);
+  await single('touchStart', panStart);
+  await single('touchMove', [panStart[0] + 20, panStart[1] - 18]);
   await single('touchEnd');
   assert.notDeepEqual(await page.$eval(panel, (e) => e.center), cameraBefore);
   assert.deepEqual(readDiagram().document.marks[0], client);
@@ -519,24 +518,68 @@ try {
   }
   await page.reload();
   await assertColors();
+  const readColored = () => run({operation: 'read', id: colored.id});
+  const wirePath = () => pathOf(node('mlink') + ' .diagram-hit');
+  const shapeCenter = (id) => position(node(id) + ' .diagram-paper');
+  // Adding a second finger to a pending node move discards the preview and starts a pinch.
+  const [firstX, firstY] = await shapeCenter('ma');
+  await single('touchStart', [firstX, firstY]);
+  await single('touchMove', [firstX + 15, firstY + 10]);
+  await page.waitForFunction((s) => document.querySelector(s).drag?.moved, {}, panel);
+  const fingers = (type, gap) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: [{id: 1, x: firstX + 15, y: firstY + 10}, {id: 2, x: firstX + gap, y: firstY + 10}],
+  });
+  const scaleBeforePinch = await scale();
+  await fingers('touchStart', 70);
+  await fingers('touchMove', 90);
+  await single('touchEnd');
+  assert.ok((await scale()) > scaleBeforePinch);
+  assert.equal(readColored().revision, 1);
+  await page.reload();
+  await assertColors();
+  let expectedRevision = 1;
+  for (const id of ['ma', 'mb']) {
+    const [x, y] = await shapeCenter(id);
+    const pathBefore = await wirePath();
+    const camera = await page.$eval(panel, (e) => e.center);
+    const original = readColored().document.marks.find((m) => m.id === id);
+    await single('touchStart', [x, y]);
+    await single('touchMove', [x + 3, y + 2]);
+    await single('touchEnd');
+    assert.equal((await selectedRef()).selected, id);
+    assert.equal(readColored().revision, expectedRevision);
+    await single('touchStart', [x, y]);
+    await single('touchMove', [x + 14, y + 20]);
+    await page.waitForFunction((s) => document.querySelector(s).drag?.moved, {}, panel);
+    assert.notEqual(await wirePath(), pathBefore);
+    await single('touchEnd');
+    await saved(++expectedRevision);
+    const moved = readColored().document.marks.find((m) => m.id === id);
+    assert.ok(moved.x > original.x && moved.y < original.y);
+    assert.deepEqual({...moved, x: original.x, y: original.y}, original);
+    assert.deepEqual(await page.$eval(panel, (e) => e.center), camera);
+    assert.deepEqual(await selectedRef(), {id: colored.id, revision: expectedRevision, selected: id});
+  }
+  const phoneEdits = readColored();
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
   await assertColors();
+  assert.deepEqual(await page.$eval(panel, (e) => e.record.doc.marks), phoneEdits.document.marks);
   await page.click(panel + ' .board-head button');
   await page.select(panel + ' [aria-label="作图工具组"]', 'geometry');
   await tool('point');
   await page.mouse.click(...(await canvasPoint(0.8, 0.8)));
-  await saved(2);
-  const coloredEdit = run({operation: 'read', id: colored.id});
+  await saved(expectedRevision + 1);
+  const coloredEdit = readColored();
   assert.deepEqual(coloredEdit.document.geometry.nodes.slice(0, 4), colored.document.geometry.nodes);
-  assert.deepEqual(coloredEdit.document.marks, colored.document.marks);
-  assert.deepEqual(coloredEdit.userChanges.modified, []);
+  assert.deepEqual(coloredEdit.document.marks, phoneEdits.document.marks);
+  assert.deepEqual(coloredEdit.userChanges.modified, ['ma', 'mb']);
   console.log('Passed colored marks, geometry, label contrast and color persistence through desktop edits and phone rendering.');
   console.log(
     'Passed actual handwritten Chinese and English glyphs in mixed node labels and saved annotations on desktop and phone.',
   );
   console.log(
-    'Passed compact phone viewing, pan over nodes, automatic cross-device text/voice context, multiple boards and send retries.',
+    'Passed phone node dragging, live connector routing, blank-canvas pan, pinch cancellation and cross-device edits.',
   );
   console.log(
     'Passed native diagram shapes, labels, bound arrows, stable hand-drawn strokes, resizing, neutral colors, pinned semantic edits, deletion and mobile pinch zoom.',

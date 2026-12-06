@@ -315,9 +315,9 @@ class ChatBoard extends HTMLElement {
     const touches = new Map();
     let pinch = null;
     this.syncLayout = () => {
-      const viewing = this.phoneLayout.matches;
-      this.toggleAttribute('data-view-only', viewing);
-      if (viewing) {
+      const compact = this.phoneLayout.matches;
+      this.toggleAttribute('data-compact', compact);
+      if (compact) {
         this.mode = 'select';
         this.parents = [];
         this.tip = '';
@@ -637,10 +637,17 @@ class ChatBoard extends HTMLElement {
     if (!r.doc || this.drag || ![0, 1].includes(e.button) || !this.noteForm.hidden) return;
     const pt = this.location(e),
       [x, y] = this.world(pt),
-      id = e.target.closest('[data-object]')?.dataset.object ?? null;
-    if (e.button === 1 || this.phoneLayout.matches || (this.mode === 'select' && !id)) {
+      id = e.target.closest('[data-object]')?.dataset.object ?? null,
+      m = r.doc.marks.find((mark) => mark.id === id);
+    // Unlabelled, unconnected shapes can be parts of a drawing (for example flower petals).
+    const panOnPhone =
+      this.phoneLayout.matches &&
+      (r.conflict ||
+        m?.type !== 'shape' ||
+        (!m.label &&
+          !r.doc.marks.some((link) => link.type === 'connector' && (link.from === id || link.to === id))));
+    if (e.button === 1 || panOnPhone || (this.mode === 'select' && !id)) {
       if (e.button === 1) e.preventDefault();
-      // Even a gesture starting on a node navigates the phone viewport. Only a completed tap points at it.
       this.drag = {
         action: 'pan',
         id: e.button === 0 ? id : null,
@@ -655,8 +662,7 @@ class ChatBoard extends HTMLElement {
     this.tip = '';
     const d = structuredClone(r.doc),
       g = new Geometry().load(d.geometry),
-      n = d.geometry.nodes.find((n) => n.id === id),
-      m = d.marks.find((m) => m.id === id);
+      n = d.geometry.nodes.find((n) => n.id === id);
     if (r.conflict) {
       this.update();
       return;
@@ -781,7 +787,8 @@ class ChatBoard extends HTMLElement {
     if (!a || a.pointer !== e.pointerId) return;
     const pt = this.location(e),
       [x, y] = this.world(pt);
-    if (!a.moved && pixels(pt, a.start) < 2) return;
+    const threshold = e.pointerType === 'touch' && a.action === 'move-shape' ? 6 : 2;
+    if (!a.moved && pixels(pt, a.start) < threshold) return;
     a.moved = true;
     if (a.action === 'pan') {
       this.center = [

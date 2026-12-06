@@ -19,9 +19,9 @@ loom-chat-board {
 .board-head, .board-foot, .board-tools, .board-note, .board-zoom { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
 .board-head, .board-foot, .board-tools, .board-note { padding: .35rem .55rem; }
 .board-head strong, .board-foot [role=status] { flex: 1; min-width: 5em; }
-loom-chat-board[data-view-only] :is(.board-head, .board-tools, .board-note, .board-zoom),
-loom-chat-board[data-view-only]:not([data-board-error]) .board-foot { display: none; }
-loom-chat-board[data-view-only] .board-surface { cursor: grab; }
+loom-chat-board[data-compact] :is(.board-head, .board-tools, .board-note, .board-zoom),
+loom-chat-board[data-compact]:not([data-board-error]) .board-foot { display: none; }
+loom-chat-board[data-compact] .board-surface { cursor: grab; }
 .board-foot { color: var(--muted); font-size: var(--type-caption); border-top: 1px solid var(--line); }
 .board-head, .board-tools { border-bottom: 1px solid var(--line); }
 loom-chat-board :is(button, select) {

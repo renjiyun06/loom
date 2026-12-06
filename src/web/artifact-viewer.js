@@ -1,12 +1,6 @@
-import {factList} from "./metadata-row.js";
-
 const dialog = document.getElementById('artifactViewer');
-const title = document.getElementById('artifactTitle');
-const subtitle = document.getElementById('artifactMeta');
 const body = document.getElementById('artifactBody');
-const back = document.getElementById('artifactBack');
-let pending, catalogue, fetchApi, returnTo;
-const kindNames = {web:'网页',pdf:'PDF',image:'图片',audio:'音频',video:'视频',text:'文本'};
+let pending, fetchApi, returnTo;
 
 export function createArtifactMedia(item, onError) {
   const media = document.createElement(({image:'img',audio:'audio',video:'video'})[item.kind] || 'iframe');
@@ -28,10 +22,8 @@ function status(message) {
   p.textContent = message;
   body.replaceChildren(p);
 }
-function renderList() {
-  title.textContent = catalogue.name + '的制品';
-  subtitle.textContent = '';
-  back.hidden = true;
+function renderList(catalogue) {
+  dialog.setAttribute('aria-label', catalogue.name + '的制品');
   const items = document.createElement('ul');
   items.className = 'artifact-list';
   for (const revision of catalogue.artifacts) {
@@ -55,33 +47,24 @@ function renderList() {
 async function load(target) {
   pending?.abort();
   const request = pending = new AbortController();
-  back.hidden = !catalogue || !target.id;
-  title.textContent = target.title || '项目制品';
-  subtitle.textContent = '';
+  dialog.setAttribute('aria-label', target.title || '项目制品');
   status('正在打开…');
   try {
     if (!target.id) {
       const list = await fetchApi('artifacts?project='+encodeURIComponent(target.project),{signal:request.signal});
       if (pending !== request) return;
-      catalogue = list;
-      renderList();
+      renderList(list);
       return;
     }
     const item = await fetchApi('artifacts/open?id='+encodeURIComponent(target.id),{signal:request.signal});
     if (pending !== request) return;
-    title.textContent = item.title;
-    subtitle.replaceChildren(factList(['类型',kindNames[item.kind]], ['版本','第 '+item.version+' 版'],
-      ['项目',item.project], ['交付会话',item.session]));
+    dialog.setAttribute('aria-label', item.title);
     const media = createArtifactMedia(item,()=>{ if (pending===request) status('制品加载失败，请重新打开。'); });
     body.replaceChildren(media);
   } catch (error) {
     if (pending===request) status(error.message || '暂时无法打开制品。');
   }
 }
-back.addEventListener('click',()=>{
-  pending?.abort(); pending = null;
-  if (catalogue) { renderList(); body.querySelector('button')?.focus(); }
-});
 document.getElementById('artifactClose').addEventListener('click',event=>{
   if (event.detail > 0 && returnTo?.closest('.phone-artifacts-panel')) {
     const row = returnTo;
@@ -92,13 +75,13 @@ document.getElementById('artifactClose').addEventListener('click',event=>{
 });
 dialog.addEventListener('close',()=>{
   if (dialog.open) return;
-  pending?.abort(); pending=null; catalogue=null;
+  pending?.abort(); pending=null;
   body.replaceChildren();
   if (returnTo?.isConnected) returnTo.focus({preventScroll:true});
   returnTo=null;
 });
 export function showArtifact(api,target,trigger) {
-  fetchApi=api; catalogue=null;
+  fetchApi=api;
   returnTo=trigger || document.activeElement;
   if (!dialog.open) dialog.showModal();
   load(target);

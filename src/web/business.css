@@ -123,8 +123,7 @@
   fill: none; stroke: var(--bc-glyph-color); stroke-width: var(--bc-glyph-stroke); stroke-linecap: round; stroke-linejoin: round;
 }
 .bc-title, .bc-subtitle { font-family: inherit; text-anchor: start; pointer-events: none; }
-.bc-title, .bc-preview-card header strong { font-size: var(--type-heading); font-weight: 620; }
-.bc-title { fill: var(--ink); }
+.bc-title { font-size: var(--type-heading); font-weight: 620; fill: var(--ink); }
 .bc-subtitle { fill: var(--state-ink); font-size: var(--type-body); }
 .bc-session-info { fill: var(--muted); font-size: var(--type-body); font-variant-numeric: tabular-nums; pointer-events: none; }
 .bc-side-metric, .bc-tag-text { font-family: inherit; fill: var(--muted); pointer-events: none; }
@@ -302,15 +301,9 @@
 .bc-description-frame { display: block; width: 100%; min-height: 12em; height: calc(100% - 6em); margin-top: .5em; border: 1px solid var(--line); background: var(--surface); }
 .bc-project-content .artifact-list strong { font-weight: var(--bc-emphasis-weight); }
 .bc-project-content .artifact-list span { font-size: var(--bc-panel-caption); }
-.bc-preview-card { display: grid; grid-template-rows: 42px minmax(0, 1fr) 18px; height: 100%; overflow: hidden; }
-.bc-preview-card header { display: flex; align-items: center; gap: .5em; padding: 0 8px 0 14px; cursor: grab; }
-.bc-preview-card header strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bc-preview-card { display: grid; grid-template-rows: auto minmax(0, 1fr) 18px; height: 100%; overflow: hidden; }
+.bc-preview-card header { display: flex; align-items: center; justify-content: flex-end; padding-inline: .25rem; cursor: grab; }
 .bc-preview-card button { border: 0; background: transparent; color: var(--muted); }
-.bc-preview-card header button { width: 36px; height: 36px; padding: 7px; }
-.bc-preview-card header svg { width: 100%; height: 100%; }
-.phone-business-stage .bc-preview-card { grid-template-rows: auto minmax(0, 1fr) 18px; }
-.phone-business-stage .bc-preview-card header { justify-content: flex-end; padding-inline: .25rem; }
-.phone-business-stage .bc-preview-card header > :not(.artifact-close) { display: none; }
 .bc-preview-media { min-height: 0; margin-inline: 1px; display: grid; overflow: auto; background: var(--surface); cursor: auto; }
 .bc-preview-media :is(iframe,img,video) { display: block; width: 100%; height: 100%; min-height: 0; border: 0; object-fit: contain; }
 .bc-preview-media audio { align-self: center; width: 100%; }

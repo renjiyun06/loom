@@ -1054,25 +1054,14 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const slot = element("foreignObject");
     const card = document.createElement("section");
     card.className = "bc-preview-card";
-    const header = document.createElement("header"), title = document.createElement("strong");
-    title.textContent = n.title;
-    title.title = n.title;
-    const back = document.createElement("button");
-    back.type = "button";
-    back.title = "返回项目";
-    back.setAttribute("aria-label", back.title);
-    back.append(LoomIcons.create("folder"));
-    back.addEventListener("click", () => {
-      openProject(n.owner);
-      detailSlots.get(n.owner)?.toggle.focus({preventScroll: true});
-    });
+    const header = document.createElement("header");
     const close = document.createElement("button");
     close.type = "button";
     close.className = "artifact-close";
     close.setAttribute("aria-label", "关闭" + n.title);
     close.append(LoomIcons.create("x"));
     close.addEventListener("click", () => closePreview(n.id));
-    header.append(title, back, close);
+    header.append(close);
     const body = document.createElement("div");
     body.className = "bc-preview-media";
     const handle = document.createElement("button");

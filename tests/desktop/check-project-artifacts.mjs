@@ -89,7 +89,7 @@ try {
     assert.equal(await frame.$eval('#counter',el=>el.textContent),'1');
     return frame.url();
   }
-  async function checkPhonePreviewHeader(header) {
+  async function checkPreviewHeader(header) {
     const actual = await page.$eval(header, bar => {
       const visible = [...bar.children].filter(el => el.checkVisibility());
       const close = bar.querySelector('.artifact-close'), icon = close.querySelector('svg');
@@ -111,9 +111,10 @@ try {
   await page.waitForSelector('[data-id="first-assistant"] .artifact-card',{visible:true});
   await page.click('[data-id="first-assistant"] .artifact-card');
   const preview = await checkFrame('第一版');
-  assert.ok(await page.$eval('#artifactTitle', el => el.checkVisibility()));
-  assert.equal(await page.$eval('#artifactClose', el => el.innerText.trim()),'关闭');
+  await checkPreviewHeader('#artifactViewer header');
+  assert.equal(await page.$eval('#artifactViewer', el => el.getAttribute('aria-label')), spec.title);
   await page.click('#artifactClose');
+  assert.ok(await page.$eval('[data-id="first-assistant"] .artifact-card', el => el === document.activeElement));
   await page.click('#navBusiness');
   const project = '#businessCanvas [data-node-id="project:demo"]';
   const previewNode = id => '[data-node-id="preview:' + id + '"]';
@@ -136,8 +137,7 @@ try {
   await checkFrame('第二版',previewCard+' iframe');
   assert.equal(await canvasScale('#businessCanvas'),manualScale,'Opening a preview preserves manual zoom');
   assert.equal(await page.$eval('#artifactViewer',el=>el.open),false);
-  await page.click(previewCard+' button[aria-label="返回项目"]');
-  assert.equal(await canvasScale('#businessCanvas'),manualScale);
+  await checkPreviewHeader(previewCard+' header');
   await page.click('#businessFit');
   const fittedScale = await canvasScale('#businessCanvas');
   await pick(project,'随堂练习');
@@ -157,7 +157,7 @@ try {
   await page.click('#businessFit');
   const geometry = () => page.$eval(exerciseCard,el=>[el.getAttribute('transform'),el.querySelector('.bc-shape').getBBox().width]);
   const before = await geometry();
-  await drag(exerciseCard+' header strong',-35,-28);
+  await drag(exerciseCard+' header',-35,-28);
   assert.notEqual((await geometry())[0],before[0]);
   await drag(exerciseCard+' .bc-preview-resize',30,22);
   assert.ok((await geometry())[1] > before[1]+5);
@@ -197,7 +197,7 @@ try {
   const phoneScale = await canvasScale('#phoneBusinessCanvas');
   await pick(phoneProject,'几何课件');
   await checkFrame('第二版',phonePreview+' iframe');
-  await checkPhonePreviewHeader(phonePreview+' header');
+  await checkPreviewHeader(phonePreview+' header');
   assert.equal(await canvasScale('#phoneBusinessCanvas'),phoneScale,'Opening a preview preserves phone zoom');
   await page.tap(phonePreview+' button[aria-label="关闭几何课件"]');
   const pdf = path.join(fixture,'讲义.pdf');
@@ -233,9 +233,9 @@ try {
   assert.ok(await page.$eval(replyCard, el=>el===document.activeElement));
   await page.tap(replyCard);
   await checkFrame('第一版');
-  await checkPhonePreviewHeader('#artifactViewer header');
+  await checkPreviewHeader('#artifactViewer header');
   await page.setViewport({width:844,height:390,isMobile:true,hasTouch:true});
-  await checkPhonePreviewHeader('#artifactViewer header');
+  await checkPreviewHeader('#artifactViewer header');
   await page.tap('#artifactClose');
   assert.ok(await page.$eval(replyCard, el=>el===document.activeElement));
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
@@ -275,7 +275,7 @@ try {
   await assertDrawerRows([handout,exercise,second]);
   await pick(drawerList,'几何课件');
   await checkFrame('第二版');
-  await checkPhonePreviewHeader('#artifactViewer header');
+  await checkPreviewHeader('#artifactViewer header');
   await page.tap('#artifactClose');
   const returnedRow = drawerList+' button:focus';
   await page.waitForSelector(returnedRow);

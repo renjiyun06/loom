@@ -1,4 +1,5 @@
 import {Geometry} from './vendor/chord-geometry.mjs';
+import {svg, shapes, renderShape, renderConnector} from './board-diagram.mjs';
 
 const records = new Map();
 const activeKey = (chat) => 'loom-board:' + chat;
@@ -87,14 +88,20 @@ function btn(name, fn) {
   n.onclick = fn;
   return n;
 }
-const ns = 'http://www.w3.org/2000/svg';
-function svg(name, attrs) {
-  const n = document.createElementNS(ns, name);
-  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-  return n;
-}
+const geometryTools = new Set([
+  'point',
+  'segment',
+  'line',
+  'midpoint',
+  'circle',
+  'perpendicular',
+  'parallel',
+  'intersection',
+]);
 const tools = {
   select: '选择',
+  ...shapes,
+  connector: '箭头',
   point: '点',
   segment: '线段',
   line: '直线',
@@ -107,6 +114,8 @@ const tools = {
   stroke: '画笔',
 };
 const hints = {
+  ...Object.fromEntries(Object.keys(shapes).map((shape) => [shape, '点击放置图形，或拖出大小'])),
+  connector: '依次点起点和终点，箭头会跟随节点',
   point: '点击空白处放点',
   segment: '依次点两个点',
   line: '依次点两个点',
@@ -140,6 +149,7 @@ class ChatBoard extends HTMLElement {
     this.record = r;
     this.selected = stored(r.chat)?.id === r.id ? stored(r.chat).selected : null;
     this.mode = 'select';
+    this.appearance = 'clean';
     this.parents = [];
     this.center = [0, 0];
     this.scale = 55;
@@ -158,12 +168,37 @@ class ChatBoard extends HTMLElement {
     head.append(this.titleNode, this.editBtn, full);
     this.drawer = el('div', null, 'board-tools');
     this.drawer.hidden = true;
+    this.toolset = el('select');
+    this.toolset.setAttribute('aria-label', '作图工具组');
+    this.toolset.add(new Option('白板', 'board'));
+    this.toolset.add(new Option('几何', 'geometry'));
+    this.toolset.onchange = () => this.setMode('select');
+    this.drawer.append(this.toolset);
     for (const [key, name] of Object.entries(tools)) {
       const b = btn(name, () => this.setMode(key));
       b.dataset.tool = key;
       this.drawer.append(b);
     }
-    this.labelBtn = btn('改点名', () => {
+    this.lineStyle = el('select');
+    this.lineStyle.setAttribute('aria-label', '节点与箭头线条样式');
+    this.lineStyle.add(new Option('规整线条', 'clean'));
+    this.lineStyle.add(new Option('手绘线条', 'sketch'));
+    this.lineStyle.onchange = () => {
+      this.appearance = this.lineStyle.value;
+      const doc = structuredClone(r.doc),
+        selected = doc.marks.find((m) => m.id === this.selected);
+      if (selected && ['shape', 'connector'].includes(selected.type) && !r.conflict) {
+        selected.appearance = this.appearance;
+        this.commit(doc, selected.id);
+      }
+    };
+    this.drawer.append(this.lineStyle);
+    this.labelBtn = btn('改名称', () => {
+      const mark = r.doc?.marks.find((m) => m.id === this.selected);
+      if (mark?.type === 'shape') {
+        this.editLabel(mark);
+        return;
+      }
       const point = r.doc?.geometry.nodes.find((n) => n.id === this.selected);
       if (!point) return;
       this.labelId = point.id;
@@ -196,14 +231,14 @@ class ChatBoard extends HTMLElement {
     );
     this.noteForm.onsubmit = (e) => {
       e.preventDefault();
-      if (!this.noteInput.value.trim()) return;
+      if (!this.noteInput.value.trim() && !r.doc?.marks.some(m=>m.id===this.labelId && m.type==='shape')) return;
       const d = structuredClone(r.doc);
       if (this.labelId) {
-        const n = d.geometry.nodes.find((n) => n.id === this.labelId);
+        const n = [...d.geometry.nodes, ...d.marks].find((n) => n.id === this.labelId);
         this.labelId = null;
         this.noteForm.hidden = true;
         if (n) {
-          n.label = this.noteInput.value.trim().slice(0, 100);
+          n.label = this.noteInput.value.trim().slice(0, n.type === 'shape' ? 160 : 100);
           this.commit(d, n.id);
         }
         return;
@@ -255,11 +290,58 @@ class ChatBoard extends HTMLElement {
       if (r.doc && !this.fitted) this.fit();
       this.draw();
     });
-    this.surface.onpointerdown = (e) => this.down(e);
-    this.surface.onpointermove = (e) => this.move(e);
-    this.surface.onpointerup = (e) => this.up(e);
-    this.surface.onpointercancel = this.surface.onlostpointercapture = () => {
-      if (this.drag) {
+    this.surface.ondblclick = (e) => {
+      const mark = r.doc?.marks.find((m) => m.id === e.target.closest('[data-object]')?.dataset.object);
+      if (this.mode === 'select' && mark?.type === 'shape' && !r.conflict) {
+        this.editLabel(mark);
+        e.preventDefault();
+      }
+    };
+    const touches = new Map();
+    let pinch = null;
+    const touchPair = () => {
+      const [a, b] = touches.values();
+      return {mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], distance: Math.max(1, pixels(a, b))};
+    };
+    this.surface.onpointerdown = (e) => {
+      if (e.pointerType === 'touch' && this.mode === 'select') {
+        touches.set(e.pointerId, this.location(e));
+        if (touches.size >= 2) {
+          this.drag = null;
+          this.surface.setPointerCapture(e.pointerId);
+          const {mid, distance} = touchPair();
+          pinch = {anchor: this.world(mid), scale: this.scale, distance};
+          this.draw();
+          return;
+        }
+      }
+      this.down(e);
+    };
+    this.surface.onpointermove = (e) => {
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, this.location(e));
+      if (!pinch) {
+        this.move(e);
+        return;
+      }
+      if (touches.size < 2) return;
+      const {mid, distance} = touchPair();
+      this.scale = Math.max(1e-10, Math.min(1e8, (pinch.scale * distance) / pinch.distance));
+      const p = this.world(mid);
+      this.center = [this.center[0] + pinch.anchor[0] - p[0], this.center[1] + pinch.anchor[1] - p[1]];
+      this.draw();
+    };
+    this.surface.onpointerup = (e) => {
+      touches.delete(e.pointerId);
+      if (pinch) {
+        if (!touches.size) pinch = null;
+        return;
+      }
+      this.up(e);
+    };
+    this.surface.onpointercancel = this.surface.onlostpointercapture = (e) => {
+      touches.delete(e.pointerId);
+      if (!touches.size) pinch = null;
+      if (this.drag?.pointer === e.pointerId) {
         this.drag = null;
         this.draw();
       }
@@ -281,6 +363,14 @@ class ChatBoard extends HTMLElement {
     if (this.isConnected) this.connectedCallback();
     this.update();
   }
+  editLabel(mark) {
+    this.labelId = mark.id;
+    this.noteInput.maxLength = 160;
+    this.noteInput.value = mark.label;
+    this.noteForm.hidden = false;
+    this.noteInput.focus();
+    this.noteInput.select();
+  }
   activate(id = this.selected) {
     if (!this.record.revision) return;
     this.selected = id ?? null;
@@ -293,7 +383,7 @@ class ChatBoard extends HTMLElement {
     this.parents = [];
     this.tip = '';
     this.noteForm.hidden = true;
-    this.activate();
+    this.activate(key === 'select' ? this.selected : null);
     this.update();
   }
   commit(doc, id) {
@@ -311,13 +401,21 @@ class ChatBoard extends HTMLElement {
     const d = structuredClone(r.doc),
       g = new Geometry().load(d.geometry);
     if (g.remove(this.selected)) d.geometry = g.snapshot();
-    else d.marks = d.marks.filter((m) => m.id !== this.selected);
+    else
+      d.marks = d.marks.filter(
+        (m) => m.id !== this.selected && !(m.type === 'connector' && [m.from, m.to].includes(this.selected)),
+      );
     this.commit(d, null);
   }
   update() {
     const r = this.record;
     if (r.doc) {
       this.titleNode.textContent = r.doc.title;
+      if (!this.initialTools) {
+        this.toolset.value =
+          r.doc.geometry.nodes.length && !r.doc.marks.some((m) => m.type === 'shape') ? 'geometry' : 'board';
+        this.initialTools = true;
+      }
       if (!this.fitted) this.fit();
     }
     this.status();
@@ -330,15 +428,26 @@ class ChatBoard extends HTMLElement {
       r.error ||
       (r.dirty
         ? '正在保存…'
-        : this.tip || hints[this.mode] || (active ? '已关联下一条消息' : '拖动顶点或平移画板'));
+        : this.tip || hints[this.mode] || (active ? '已关联下一条消息' : '拖动对象或平移画板'));
     this.retry.hidden = !r.error;
     this.retry.textContent = r.conflict ? '载入最新版' : '重试';
     this.detach.hidden = !active;
     this.deleteBtn.disabled = !this.selected || r.conflict;
     const object = r.doc?.geometry.nodes.find((n) => n.id === this.selected);
-    this.labelBtn.disabled = r.conflict || !['point', 'midpoint', 'intersection'].includes(object?.type);
-    for (const b of this.drawer.querySelectorAll('[data-tool]'))
-      b.setAttribute('aria-pressed', String(b.dataset.tool === this.mode));
+    const mark = r.doc?.marks.find((m) => m.id === this.selected);
+    this.labelBtn.disabled =
+      r.conflict || !(mark?.type === 'shape' || ['point', 'midpoint', 'intersection'].includes(object?.type));
+    this.labelBtn.hidden = this.labelBtn.disabled;
+    this.deleteBtn.hidden = !this.selected;
+    const geometric = this.toolset.value === 'geometry';
+    this.lineStyle.hidden = geometric;
+    this.lineStyle.disabled = !r.doc || r.conflict;
+    this.lineStyle.value = this.appearance;
+    for (const b of this.drawer.querySelectorAll('[data-tool]')) {
+      const tool = b.dataset.tool;
+      b.hidden = geometryTools.has(tool) ? !geometric : (tool in shapes || tool === 'connector') && geometric;
+      b.setAttribute('aria-pressed', String(tool === this.mode));
+    }
   }
   fit() {
     const r = this.record,
@@ -350,7 +459,9 @@ class ChatBoard extends HTMLElement {
       if (v?.kind === 'point') pts.push([v.x, v.y]);
     for (const m of r.doc.marks)
       if (m.type === 'text') pts.push([m.x, m.y]);
-      else for (const p of m.points) pts.push(p);
+      else if (m.type === 'stroke') for (const p of m.points) pts.push(p);
+      else if (m.type === 'shape')
+        pts.push([m.x - m.width / 2, m.y - m.height / 2], [m.x + m.width / 2, m.y + m.height / 2]);
     if (!pts.length) pts.push([-2, -1], [2, 1]);
     let loX = Infinity,
       loY = Infinity,
@@ -402,6 +513,11 @@ class ChatBoard extends HTMLElement {
       points = [];
     const w = this.surface.clientWidth,
       h = this.surface.clientHeight;
+    const spacing = this.scale * 2 ** Math.ceil(Math.log2(14 / this.scale));
+    const origin = this.screen([0, 0]);
+    this.surface.style.backgroundSize = spacing + 'px ' + spacing + 'px';
+    this.surface.style.backgroundPosition =
+      (origin[0] % spacing) - spacing / 2 + 'px ' + ((origin[1] % spacing) - spacing / 2) + 'px';
     const item = (shape, id, point = false) => {
       shape.dataset.object = id;
       if (id === this.selected || this.parents.includes(id)) shape.classList.add('selected');
@@ -452,8 +568,21 @@ class ChatBoard extends HTMLElement {
         item(group, node.id);
       }
     }
+    const project = (p) => this.screen(p);
+    const nodes = new Map(doc.marks.filter((m) => m.type === 'shape').map((m) => [m.id, m]));
+    for (const mark of doc.marks)
+      if (mark.type === 'connector') {
+        const group = renderConnector(mark, nodes.get(mark.from), nodes.get(mark.to), project, this.scale);
+        if (group) item(group, mark.id);
+      }
     for (const mark of doc.marks) {
-      if (mark.type === 'text') {
+      if (mark.type === 'connector') continue;
+      if (mark.type === 'shape') {
+        item(
+          renderShape(mark, project, this.scale, mark.id === this.selected && this.mode === 'select'),
+          mark.id,
+        );
+      } else if (mark.type === 'text') {
         const [x, y] = this.screen([mark.x, mark.y]);
         const t = svg('text', {x, y, class: 'board-annotation'});
         t.textContent = mark.text;
@@ -470,10 +599,16 @@ class ChatBoard extends HTMLElement {
   }
   down(e) {
     const r = this.record;
-    if (!r.doc || this.drag || e.button !== 0 || !this.noteForm.hidden) return;
+    if (!r.doc || this.drag || ![0, 1].includes(e.button) || !this.noteForm.hidden) return;
     const pt = this.location(e),
       [x, y] = this.world(pt),
       id = e.target.closest('[data-object]')?.dataset.object ?? null;
+    if (e.button === 1) {
+      e.preventDefault();
+      this.drag = {action: 'pan', start: pt, origin: [...this.center], pointer: e.pointerId, doc: r.doc};
+      this.surface.setPointerCapture(e.pointerId);
+      return;
+    }
     this.activate(id);
     this.tip = '';
     const d = structuredClone(r.doc),
@@ -482,6 +617,35 @@ class ChatBoard extends HTMLElement {
       m = d.marks.find((m) => m.id === id);
     if (r.conflict) {
       this.update();
+      return;
+    }
+    if (this.mode === 'connector') {
+      if (m?.type !== 'shape') {
+        this.tip = '请选择要连接的节点';
+        this.update();
+        return;
+      }
+      if (!this.parents.length) {
+        this.parents = [id];
+        this.tip = '点终点节点';
+        this.update();
+        return;
+      }
+      if (this.parents[0] === id) {
+        this.tip = '请选择另一个节点';
+        this.update();
+        return;
+      }
+      const link = {
+        id: markId(),
+        type: 'connector',
+        from: this.parents[0],
+        to: id,
+        appearance: this.appearance,
+      };
+      d.marks.push(link);
+      this.parents = [];
+      this.commit(d, link.id);
       return;
     }
     if (this.mode === 'point') {
@@ -499,7 +663,7 @@ class ChatBoard extends HTMLElement {
       this.noteInput.focus();
       return;
     }
-    if (this.mode !== 'select' && this.mode !== 'stroke') {
+    if (geometryTools.has(this.mode)) {
       if (!n) {
         this.tip = hints[this.mode];
         this.status();
@@ -527,7 +691,29 @@ class ChatBoard extends HTMLElement {
       return;
     }
     const stroke = this.mode === 'stroke';
-    const action = stroke ? 'stroke' : n?.type === 'point' ? 'point' : m?.type === 'text' ? 'note' : 'pan';
+    let action = 'pan';
+    if (this.mode in shapes) {
+      action = 'create-shape';
+      d.marks.push({
+        id: markId(),
+        type: 'shape',
+        shape: this.mode,
+        x,
+        y,
+        width: 120 / this.scale,
+        height: 58 / this.scale,
+        label: '',
+        appearance: this.appearance,
+      });
+    } else if (stroke) action = 'stroke';
+    else if (n?.type === 'point') action = 'point';
+    else if (m?.type === 'text') action = 'note';
+    else if (m?.type === 'shape') action = e.target.closest('[data-resize]') ? 'resize' : 'move-shape';
+    else if (m?.type === 'stroke') action = 'move-stroke';
+    if (this.mode === 'select' && m?.appearance) {
+      this.appearance = m.appearance;
+      this.lineStyle.value = m.appearance;
+    }
     if (stroke) d.marks.push({id: markId(), type: 'stroke', points: [[x, y]]});
     this.drag = {
       action,
@@ -558,6 +744,34 @@ class ChatBoard extends HTMLElement {
       const n = a.doc.geometry.nodes.find((n) => n.id === a.id);
       n.x = x;
       n.y = y;
+    } else if (['create-shape', 'resize', 'move-shape', 'move-stroke'].includes(a.action)) {
+      const [ox, oy] = this.world(a.start),
+        dx = x - ox,
+        dy = y - oy;
+      const original = a.original.marks.find((m) => m.id === a.id);
+      if (a.action === 'create-shape') {
+        Object.assign(a.doc.marks.at(-1), {
+          x: (ox + x) / 2,
+          y: (oy + y) / 2,
+          width: Math.max(20 / this.scale, Math.abs(dx)),
+          height: Math.max(16 / this.scale, Math.abs(dy)),
+        });
+      } else {
+        const mark = a.doc.marks.find((m) => m.id === a.id);
+        if (a.action === 'resize') {
+          const left = original.x - original.width / 2,
+            top = original.y + original.height / 2;
+          mark.width = Math.max(20 / this.scale, original.width + dx);
+          mark.height = Math.max(16 / this.scale, original.height - dy);
+          mark.x = left + mark.width / 2;
+          mark.y = top - mark.height / 2;
+        } else if (a.action === 'move-stroke')
+          mark.points = original.points.map(([px, py]) => [px + dx, py + dy]);
+        else {
+          mark.x = original.x + dx;
+          mark.y = original.y + dy;
+        }
+      }
     } else if (a.action === 'note') {
       const m = a.doc.marks.find((m) => m.id === a.id);
       m.x = x;
@@ -573,12 +787,16 @@ class ChatBoard extends HTMLElement {
     if (!a || a.pointer !== e.pointerId) return;
     this.move(e);
     this.drag = null;
-    if (a.moved && a.action !== 'pan' && this.record.doc !== a.original) {
+    const changed = (a.moved || a.action === 'create-shape') && a.action !== 'pan';
+    if (changed && this.record.doc !== a.original) {
       this.tip = '画板刚刚更新，请再试一次。';
       this.update();
-    } else if (a.moved && a.action !== 'pan')
-      this.commit(a.doc, a.action === 'stroke' ? a.doc.marks.at(-1).id : a.id);
-    else this.update();
+    } else if (changed) {
+      const created = a.action === 'create-shape';
+      if (created) this.mode = 'select';
+      this.commit(a.doc, created || a.action === 'stroke' ? a.doc.marks.at(-1).id : a.id);
+      if (created) this.editLabel(a.doc.marks.at(-1));
+    } else this.update();
   }
 }
 customElements.define('loom-chat-board', ChatBoard);

@@ -85,8 +85,8 @@ try {
   const node = (id) => panel + ' [data-object="' + id + '"]';
   async function position(target) {
     await page.$eval(panel, async (e) => {
-      e.scrollIntoView({block:'nearest',behavior:'instant'});
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      e.scrollIntoView({block: 'nearest', behavior: 'instant'});
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
     return page.$eval(target, (e) => {
       const b = e.getBoundingClientRect();
@@ -181,6 +181,137 @@ try {
   await page.waitForSelector(panel + ' .board-point', {visible: true});
   assert.ok(await page.$eval(panel, (e) => e.clientWidth > 160 && e.clientWidth <= 390));
   assert.equal(await page.$eval(panel + ' strong', (e) => e.textContent), '继续作图');
+  const architecture = run({
+    operation: 'create',
+    key: 'architecture',
+    message: 'second',
+    document: {title: '服务架构', marks: []},
+  });
+  messages[1].text = fence.replace(id, architecture.id);
+  await page.setViewport({width: 1100, height: 960});
+  await page.reload();
+  await page.waitForFunction(
+    (s) => document.querySelector(s + ' strong')?.textContent === '服务架构',
+    {},
+    panel,
+  );
+  await page.click(panel + ' .board-head button');
+  assert.equal(await page.$eval(panel + ' select', (e) => e.value), 'board');
+  assert.equal(await page.$eval(panel + ' [data-tool="midpoint"]', (e) => e.hidden), true);
+  const tool = async (key) => page.click(panel + ' [data-tool="' + key + '"]');
+  const style = panel + ' [aria-label="节点与箭头线条样式"]';
+  async function canvasPoint(fx, fy) {
+    await page.$eval(panel + ' .board-surface', (el) =>
+      el.scrollIntoView({block: 'nearest', behavior: 'instant'}),
+    );
+    return page.$eval(
+      panel + ' .board-surface',
+      (el, fx, fy) => {
+        const r = el.getBoundingClientRect();
+        return [r.x + r.width * fx, r.y + r.height * fy];
+      },
+      fx,
+      fy,
+    );
+  }
+  async function place(kind, label, fx, fy) {
+    await tool(kind);
+    await page.mouse.click(...(await canvasPoint(fx, fy)));
+    await page.type(panel + ' input', label);
+    await page.keyboard.press('Enter');
+  }
+  await place('rectangle', 'Client', 0.22, 0.45);
+  await saved(3);
+  await tool('ellipse');
+  await page.select(style, 'sketch');
+  await page.mouse.click(...(await canvasPoint(0.74, 0.5)));
+  await page.type(panel + ' input', 'Service');
+  await page.keyboard.press('Enter');
+  await saved(5);
+  const readDiagram = () => run({operation: 'read', id: architecture.id});
+  let [client, service] = readDiagram().document.marks;
+  assert.equal(client.appearance, 'clean');
+  assert.equal(service.appearance, 'sketch');
+  assert.deepEqual([client.label, service.label], ['Client', 'Service']);
+  await tool('connector');
+  for (const m of [client, service])
+    await page.mouse.click(...(await position(node(m.id) + ' .diagram-paper')));
+  await saved(6);
+  const connector = readDiagram().document.marks.at(-1);
+  assert.deepEqual([connector.from, connector.to], [client.id, service.id]);
+  const wire = node(connector.id) + ' .diagram-hit',
+    sketch = node(service.id) + ' .diagram-ink.sketch';
+  const pathOf = (s) => page.$eval(s, (el) => el.getAttribute('d'));
+  const beforeWire = await pathOf(wire),
+    beforeSketch = await pathOf(sketch);
+  await tool('select');
+  const center = await position(node(service.id) + ' .diagram-paper');
+  await page.mouse.move(...center);
+  await page.mouse.down();
+  await page.mouse.move(center[0] - 22, center[1] + 32, {steps: 5});
+  await page.mouse.up();
+  await saved(7);
+  assert.notEqual(await pathOf(wire), beforeWire);
+  assert.equal(await pathOf(sketch), beforeSketch);
+  const handle = await position(node(service.id) + ' .diagram-handle');
+  await page.mouse.move(...handle);
+  await page.mouse.down();
+  await page.mouse.move(handle[0] + 28, handle[1] + 15, {steps: 5});
+  await page.mouse.up();
+  await saved(8);
+  assert.ok(readDiagram().document.marks.find((m) => m.id === service.id).width > service.width);
+  assert.equal(sent.length, 2);
+  await page.reload();
+  await page.waitForSelector(sketch);
+  await page.mouse.click(...(await position(node(service.id) + ' .diagram-paper')));
+  await page.type('#messageInput', '这个节点做什么？');
+  await page.click('#sendButton');
+  await page.waitForFunction(() => !document.querySelector('#messageInput').value);
+  assert.deepEqual(sent.at(-1).at(-1), {id: architecture.id, revision: 8, selected: service.id});
+  const pinnedShape = run({operation: 'read', ...sent.at(-1).at(-1)});
+  const invalid = structuredClone(pinnedShape.document);
+  invalid.marks = invalid.marks.filter((m) => m.id !== client.id);
+  assert.throws(
+    () => run({operation: 'save', id: architecture.id, baseRevision: 8, document: invalid}),
+    (e) => e.status === 400,
+  );
+  const palette = await page.$eval(panel, (board) =>
+    [board, board.querySelector('.board-surface'), board.querySelector('.diagram-ink')].map((e, i) => {
+      const s = getComputedStyle(e);
+      return [s.color, s.backgroundColor, s.stroke][i].match(/\d+/g)?.map(Number);
+    }),
+  );
+  for (const [red, green, blue] of palette) assert.ok(red === green && green === blue);
+  await page.click(panel + ' .board-head button');
+  const del = await page.$$(panel + ' .board-tools button');
+  for (const button of del)
+    if (await button.evaluate((e) => e.textContent === '删除所选')) await button.click();
+  await saved(9);
+  assert.deepEqual(
+    readDiagram().document.marks.map((m) => m.id),
+    [client.id],
+  );
+  assert.equal(run({operation: 'read', ...sent.at(-1).at(-1)}).document.marks.length, 3);
+  const cdp = await page.createCDPSession();
+  await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
+  await page.reload();
+  await page.waitForSelector(panel + ' .diagram-paper', {visible: true});
+  const scale = () => page.$eval(panel, (e) => e.scale);
+  const oldScale = await scale(),
+    [cx, cy] = await canvasPoint(0.5, 0.55);
+  const touch = (type, offset) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: offset.map((d, i) => ({x: cx + d, y: cy, id: i + 1})),
+    });
+  await touch('touchStart', [-24, 24]);
+  await touch('touchMove', [-48, 48]);
+  await touch('touchEnd', []);
+  assert.ok((await scale()) > oldScale * 1.6);
+  assert.equal(readDiagram().revision, 9);
+  console.log(
+    'Passed native diagram shapes, labels, bound arrows, stable hand-drawn strokes, resizing, neutral colors, pinned semantic edits, deletion and mobile pinch zoom.',
+  );
   console.log(
     'Passed inline and standalone boards, pointer drag, midpoint and segment construction, annotations, persistent edits, text and voice context, frozen references, conflicts, mobile and chat isolation.',
   );

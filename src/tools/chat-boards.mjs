@@ -20,15 +20,16 @@ function check(ok, message) {
 }
 const coordinate = (x) => Number.isFinite(x) && Math.abs(x) <= 1e12;
 
-function documentOf(doc) {
+function documentOf(doc, creating) {
   check(
     doc && typeof doc.title === 'string' && doc.title.trim() && doc.title.length <= 160,
     '画板标题无效。',
   );
-  check(Array.isArray(doc.geometry?.nodes) && doc.geometry.nodes.length <= 750, '几何对象过多或无效。');
+  const sourceGeometry = creating && doc.geometry === undefined ? new Geometry().snapshot() : doc.geometry;
+  check(Array.isArray(sourceGeometry?.nodes) && sourceGeometry.nodes.length <= 750, '几何对象过多或无效。');
   let geometry;
   try {
-    geometry = new Geometry().load(doc.geometry).snapshot();
+    geometry = new Geometry().load(sourceGeometry).snapshot();
   } catch {
     fail(400, '几何对象的类型、坐标或依赖关系有误。');
   }
@@ -38,14 +39,35 @@ function documentOf(doc) {
     ),
     '几何坐标或标签超出范围。',
   );
-  check(Array.isArray(doc.marks) && doc.marks.length <= 500, '批注数量超出范围。');
+  check(Array.isArray(doc.marks) && doc.marks.length <= 500, '画板对象数量超出范围。');
   const ids = new Set();
   const marks = doc.marks.map((mark) => {
     check(
       mark && typeof mark.id === 'string' && /^m[a-zA-Z0-9_-]{1,64}$/.test(mark.id) && !ids.has(mark.id),
-      '批注标识无效。',
+      '画板对象标识无效。',
     );
     ids.add(mark.id);
+    if (mark.type === 'shape' || mark.type === 'connector') {
+      const appearance = mark.appearance ?? 'clean';
+      check(appearance === 'clean' || appearance === 'sketch', '未知线条样式。');
+      const base = {id: mark.id, type: mark.type, appearance};
+      if (mark.type === 'connector') return {...base, from: mark.from, to: mark.to};
+      check(['rectangle', 'ellipse', 'diamond'].includes(mark.shape), '未知图形。');
+      check(
+        [mark.x, mark.y, mark.width, mark.height].every(coordinate) && mark.width > 0 && mark.height > 0,
+        '图形的位置或大小无效。',
+      );
+      check(typeof mark.label === 'string' && mark.label.length <= 160, '节点名称过长或无效。');
+      return {
+        ...base,
+        shape: mark.shape,
+        x: mark.x,
+        y: mark.y,
+        width: mark.width,
+        height: mark.height,
+        label: mark.label,
+      };
+    }
     if (mark.type === 'text') {
       check(
         typeof mark.text === 'string' &&
@@ -67,6 +89,13 @@ function documentOf(doc) {
     );
     return {id: mark.id, type: 'stroke', points: mark.points};
   });
+  const shapes = new Set(marks.filter((m) => m.type === 'shape').map((m) => m.id));
+  for (const mark of marks)
+    if (mark.type === 'connector')
+      check(
+        mark.from !== mark.to && shapes.has(mark.from) && shapes.has(mark.to),
+        '连线两端需要指向画板上不同的节点。',
+      );
   const result = {title: doc.title.trim(), geometry, marks};
   check(Buffer.byteLength(JSON.stringify(result)) <= 800000, '画板内容超出容量。');
   return result;
@@ -134,7 +163,7 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
     if (!head && !create) fail(404, '找不到这块画板。');
     if ((create && !head) || req.operation === 'save') {
       const doc = JSON.stringify(
-        documentOf(create && !req.document ? preset(req.preset, req.title) : req.document),
+        documentOf(create && !req.document ? preset(req.preset, req.title) : req.document, create),
       );
       if (head?.doc !== doc) {
         if (!create && head.revision !== req.baseRevision) fail(409, '画板已有新修改，请载入最新版后重试。');

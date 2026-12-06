@@ -1,31 +1,49 @@
-loom-chat-board {display:block; width:100%; min-width:0; margin:12px 0; overflow:hidden; border:1px solid #aebfbe; border-radius:12px; background:#f8faf7; color:#183f42; font:14px/1.4 system-ui,sans-serif; text-align:left}
-loom-chat-board [hidden]{display:none!important}
-.message-body:has(loom-chat-board){width:min(100%,48rem)}
-loom-chat-board{box-sizing:border-box;white-space:normal}
-.board-head,.board-foot,.board-tools,.board-note,.board-zoom{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.board-head,.board-foot,.board-tools,.board-note{padding:8px 10px}
-.board-head strong,.board-foot [role=status]{flex:1;min-width:5em}
-.board-foot{font-size:12px;border-top:1px solid #d2dddd}
-.board-head{border-bottom:1px solid #d2dddd}
-loom-chat-board button{font:inherit;line-height:1.2;color:#22474b;background:#fff;border:1px solid #b5c7c7;border-radius:6px;padding:5px 8px;cursor:pointer}
-loom-chat-board button[aria-pressed=true],loom-chat-board button[aria-expanded=true]{background:#235b60;color:white}
-loom-chat-board button:disabled{opacity:.45}
-.board-surface{display:block;width:100%;height:clamp(230px,34vh,430px);overflow:hidden;touch-action:none;user-select:none;background-color:#fbfcf8;background-image:radial-gradient(#cbd7cf .8px,transparent .9px);background-size:16px 16px}
-loom-chat-board:fullscreen{display:flex;flex-direction:column;margin:0;border-radius:0}
-loom-chat-board:fullscreen .board-surface{flex:1;height:auto}
-.board-curve{fill:none;stroke:#23575b;stroke-width:2.4;pointer-events:stroke}
-.board-curve.construction{stroke:#748e91;stroke-width:1.5;stroke-dasharray:6 5}
-.board-curve .hit{stroke:transparent;stroke-width:12;stroke-dasharray:none}
-.board-point{cursor:pointer;fill:#20646b;stroke:#fff;stroke-width:2}
-.board-point.free{cursor:grab}.board-point.derived{fill:#bd5434}
-.board-point .hit{fill:transparent;stroke:none}
-.board-point text,.board-annotation{font:600 15px system-ui,sans-serif;fill:#234b50;paint-order:stroke;stroke:#fbfcf8;stroke-width:3px}
-.board-annotation{font-weight:500;fill:#863d2a;cursor:grab}
-.board-stroke{fill:none;stroke:#bb633a;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round;pointer-events:stroke}
-.board-point.selected circle:not(.hit){stroke:#e9a932;stroke-width:4}
-.board-curve.selected,.board-stroke.selected{stroke:#bd7211}
-.board-annotation.selected{fill:#ac6000}
-.board-note input{flex:1;min-width:5em;color:#203b3c;background:white;padding:6px;border:1px solid #90a5a5;border-radius:4px}
+loom-chat-board {
+  display: block; width: 100%; min-width: 0; overflow: hidden; margin: .7rem 0;
+  border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
+  color: var(--ink); font: inherit; white-space: normal; text-align: start;
+}
+.message-body:has(loom-chat-board) { width: min(100%, 48rem); }
+.board-head, .board-foot, .board-tools, .board-note, .board-zoom { display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
+.board-head, .board-foot, .board-tools, .board-note { padding: .35rem .55rem; }
+.board-head strong, .board-foot [role=status] { flex: 1; min-width: 5em; }
+.board-foot { color: var(--muted); font-size: var(--type-caption); border-top: 1px solid var(--line); }
+.board-head, .board-tools { border-bottom: 1px solid var(--line); }
+loom-chat-board :is(button, select) {
+  min-height: 1.8rem; padding: .2rem .45rem; border: 1px solid transparent; border-radius: .35rem;
+  color: var(--muted); background: transparent; font: inherit; font-size: var(--type-small); cursor: pointer;
+}
+loom-chat-board :is(button:hover, button[aria-pressed=true], button[aria-expanded=true], select) { background: var(--active); color: var(--ink); }
+loom-chat-board button[aria-pressed=true] { border-color: var(--focus-line); }
+loom-chat-board button:disabled { opacity: .45; }
+.board-surface {
+  display: block; width: 100%; height: clamp(230px,34vh,430px); touch-action: none; user-select: none;
+  background-color: var(--background); background-image: radial-gradient(var(--line) .75px, transparent .9px);
+}
+loom-chat-board:fullscreen { display: flex; flex-direction: column; margin: 0; border-radius: 0; }
+loom-chat-board:fullscreen .board-surface { flex: 1; height: auto; }
+.board-curve, .board-stroke { fill: none; stroke: var(--ink); stroke-width: 2; pointer-events: stroke; }
+.board-curve.construction { stroke: var(--muted); stroke-width: 1.3; stroke-dasharray: 6 5; }
+.board-curve .hit, .diagram-hit { fill: none; stroke: transparent; stroke-width: 12; stroke-dasharray: none; pointer-events: stroke; }
+.board-point { cursor: pointer; fill: var(--ink); stroke: var(--background); stroke-width: 2; }
+.board-point.derived { fill: var(--background); stroke: var(--ink); }
+.board-point.free, .board-annotation, .diagram-shape, .board-stroke { cursor: grab; }
+.board-point .hit { fill: transparent; stroke: none; }
+.board-point text, .board-annotation { font: 600 15px var(--font-ui); fill: var(--ink); paint-order: stroke; stroke: var(--background); stroke-width: 3px; }
+.board-annotation { font-weight: 450; }
+.board-stroke, .diagram-ink { stroke-linecap: round; stroke-linejoin: round; }
+.board-point.selected circle:not(.hit) { stroke: var(--ink); fill: var(--surface); stroke-width: 3; }
+.board-curve.selected, .board-stroke.selected { stroke: var(--ink); stroke-width: 3.5; }
+.board-annotation.selected { text-decoration: underline; }
+.board-note input { flex: 1; min-width: 5em; color: var(--ink); background: var(--surface); padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .35rem; }
+.diagram-paper { fill: var(--background); }
+.diagram-ink { fill: none; stroke: var(--ink); stroke-width: 1.6; pointer-events: none; }
+.diagram-ink.sketch { stroke-width: 1.15; }
+.diagram-label { fill: var(--ink); font: 14px var(--font-ui); pointer-events: none; }
+.diagram-selection, .diagram-handle { fill: none; stroke: var(--focus-line); vector-effect: non-scaling-stroke; }
+.diagram-selection { stroke-dasharray: 3 4; pointer-events: none; }
+.diagram-handle { fill: var(--surface); stroke: var(--ink); cursor: nwse-resize; }
+.diagram-connector.selected .diagram-ink, .diagram-shape.selected .diagram-ink { stroke-width: 2.6; }
 :root {
   color-scheme: light;
   --background: #fff;

@@ -3202,7 +3202,7 @@ async function run() {
         chatModes[owner] = JSON.parse(request.postData()).mode;
       }
       return request.respond({contentType:'application/json', body:JSON.stringify({selected:chatModes[owner],
-        modes:[{id:'default', label:'默认模式'}, {id:'humor', label:'搞笑模式'}]})});
+        modes:[{id:'default', label:'默认模式'}, {id:'humor', label:'搞笑模式'}, {id:'eli5', label:'ELI5'}]})});
     }
     if (pathname.startsWith('/api/chat/cedar/')) {
       const route = pathname.slice('/api/chat/cedar/'.length);
@@ -3596,7 +3596,7 @@ async function run() {
     await shell.keyboard.press('ArrowDown');
     await shell.waitForFunction(() => document.activeElement.matches('#modeOptions [data-id="default"][aria-selected="true"]'));
     await shell.keyboard.press('End');
-    await shell.waitForFunction(() => document.activeElement.matches('#modeOptions [data-id="humor"]'));
+    await shell.waitForFunction(() => document.activeElement.matches('#modeOptions [data-id="eli5"]'));
     await shell.keyboard.press('Escape');
     assert.ok(await shell.$eval('#conversationMode', button => document.activeElement === button && button.getAttribute('aria-expanded') === 'false'));
     modeWriteGate = Promise.withResolvers();
@@ -3673,10 +3673,11 @@ async function run() {
     await shell.setViewport({width: 390, height: 844});
     await shell.waitForSelector('#phoneChatHeader .composer-session-actions', {visible:true});
     await shell.waitForSelector('#composer #chatIdentity #chatSession', {visible:true});
-    await checkMode('default', 'humor');
+    await checkMode('default', 'eli5');
     await verifyPickerPosition();
     await shell.setViewport({width:320, height:700});
-    await checkMode('humor');
+    await checkMode('eli5');
+    assert.equal(await shell.$eval('#modeName', label => label.innerText), 'ELI5');
     await shell.setViewport({width:390, height:844});
     await chooseChat('cedar');
     assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');

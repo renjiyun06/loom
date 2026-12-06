@@ -222,6 +222,7 @@ SOFTWARE.</metadata>
                 <button type="button" id="phoneActivityTab" aria-pressed="true" aria-controls="phoneActivityView"><span>活动</span></button>
                 <button type="button" id="phoneQueueTab" aria-pressed="false" aria-controls="phoneQueuePanel"><span>调用队列</span></button>
                 <button type="button" id="phoneBusinessTab" aria-pressed="false" aria-controls="phoneBusinessPanel"><span>业务组件</span></button>
+                <button type="button" id="phoneArtifactsTab" aria-pressed="false" aria-controls="phoneArtifactsPanel"><span>制品</span></button>
               </div>
               <button class="phone-activity-toggle" id="phoneActivityToggle" type="button" aria-controls="phoneActivityContent" aria-expanded="false">
                 <span class="sr-only">展开活动记录，</span>
@@ -249,6 +250,11 @@ SOFTWARE.</metadata>
                   </div>
                 </div>
                 <div class="phone-queue-panel" id="phoneQueuePanel" hidden></div>
+                <section id="phoneArtifactsPanel" class="phone-artifacts-panel" aria-label="会话制品" hidden>
+                  <label>交付会话 <select id="artifactSession"></select></label>
+                  <p class="artifact-status" role="status" hidden></p>
+                  <ul class="artifact-list" aria-label="已交付的制品"></ul>
+                </section>
                 <div class="phone-business-panel" id="phoneBusinessPanel" hidden>
                   <div class="business-stage phone-business-stage" id="phoneBusinessStage">
                     <nav class="phone-artifact-projects" id="phoneArtifactProjects" aria-label="打开项目" hidden></nav>

@@ -118,6 +118,16 @@ export function projectArtifacts(database, project) {
   return readArtifacts(database,[],db=>db.prepare('SELECT '+columns+' FROM revisions AS r WHERE project=? AND version='+
     '(SELECT MAX(version) FROM revisions WHERE project=r.project AND artifactKey=r.artifactKey) ORDER BY createdAt DESC').all(project));
 }
+export function sessionArtifacts(database, session, chatSessions) {
+  return readArtifacts(database, {sessions:chatSessions, artifacts:[]}, db => {
+    const owners = db.prepare('SELECT DISTINCT session FROM revisions ORDER BY session').all();
+    const artifacts = db.prepare(`SELECT ${columns} FROM (
+      SELECT *, row_number() OVER (PARTITION BY project, artifactKey ORDER BY version DESC) AS rank
+      FROM revisions WHERE session=?
+    ) WHERE rank=1 ORDER BY createdAt DESC, project, artifactKey`).all(session);
+    return {sessions:[...new Set([...chatSessions, ...owners.map(row => row.session)])], artifacts};
+  });
+}
 export function artifactCounts(database) {
   return readArtifacts(database,new Map(),db=>new Map(db.prepare('SELECT project, count(DISTINCT artifactKey) AS n FROM revisions GROUP BY project').all().map(r=>[r.project,r.n])));
 }

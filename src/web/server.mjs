@@ -23,7 +23,7 @@ import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
 import {startBrowserAgent} from './browser-agent.mjs';
-import {artifactFile, artifactCounts, projectArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
+import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {createArtifactPreview} from './artifact-content.mjs';
 import {createDescriptionPreview} from './material-description.mjs';
 
@@ -749,6 +749,9 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const counts = artifactCounts(artifactDatabase);
       const projects = inventory?.projects?.map(p=>({...p, artifactCount:counts.get(p.id) ?? 0}));
       respond(response, 200, {...readBusinessSources(businessRoot), indexActivity, inventory:projects ? {...inventory,projects} : inventory});
+    } else if (method === 'GET' && url.pathname === '/api/artifacts' && url.searchParams.has('session')) {
+      const owner = activitySessionId(url.searchParams.get('session'));
+      respond(response,200,sessionArtifacts(artifactDatabase,owner,chatEntryIds));
     } else if (method === 'GET' && url.pathname === '/api/artifacts') {
       const id = url.searchParams.get('project');
       if (!id) throw new WebError(400,'请指定项目。');

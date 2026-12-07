@@ -196,7 +196,9 @@ try {
   }
   await expandTools(panel);
   await checkBottomToolbar();
-  assert.ok(await page.$eval(panel + ' .board-replay-open', b => b.checkVisibility() && !!b.closest('.board-commands')));
+  assert.deepEqual(await page.$eval(panel + ' .board-commands .board-replay-open', b =>
+    [b.checkVisibility(), b.textContent.trim(), b.querySelector('use')?.getAttribute('href'), b.ariaLabel, b.title]),
+    [true, '', '#lucide-play', '回放第一版', '回放第一版']);
   await page.focus(panel + ' .board-tools-toggle');
   await page.keyboard.press('Enter');
   await checkCollapsed(panel);

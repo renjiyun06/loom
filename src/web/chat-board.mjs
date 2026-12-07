@@ -440,8 +440,7 @@ class ChatBoard extends BoardScene {
     toggle.setAttribute('aria-expanded', 'false');
     controls.setAttribute('data-collapsed', '');
     this.replayButton = iconButton('回放第一版', 'play', () => this.startReplay());
-    this.replayButton.className = 'board-replay-open';
-    this.replayButton.append('回放第一版');
+    this.replayButton.classList.add('board-replay-open');
     items.append(zoom, this.editActions, this.replayButton, head);
     commands.append(toggle, items);
     controls.append(this.drawer, commands);

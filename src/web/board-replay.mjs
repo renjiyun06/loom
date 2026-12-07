@@ -1,5 +1,7 @@
 import {BoardScene} from './board-scene.mjs';
 
+const playbackRate = 1.25;
+
 function button(label, icon, action) {
   const control = document.createElement('button');
   control.type = 'button';
@@ -124,7 +126,7 @@ class BoardReplay extends BoardScene {
         this.frame = requestAnimationFrame(tick);
         return;
       }
-      this.elapsed += Math.min(100, now - last);
+      this.elapsed += Math.min(100, now - last) * playbackRate;
       last = now;
       this.paint();
       if (this.elapsed >= this.duration) {

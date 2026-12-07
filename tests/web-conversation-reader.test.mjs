@@ -97,6 +97,27 @@ test('user messages retain their pinned board references in current state and hi
   assert.deepEqual((await reader.history(2)).messages[0].board, board);
 });
 
+test('the board index includes earlier assistant fences once, in publication order, and follows later writes', async t => {
+  const {reader, submit, reply} = await fixture(t, 1);
+  const [a, b, c, d, excluded] = [...'abcde'].map(char => char.repeat(24));
+  const fence = id => ['~~~LOOM-BOARD', id, '~~~'].join('\n');
+  submit('old', 1, {text: fence(excluded)});
+  submit('progress', 2, {role: 'assistant', replyTo: 'old', text: fence(a)});
+  reply('old', {completedAt: '2026-12-07T00:00:00Z', text: [fence(a), fence(b)].join('\n')});
+  submit('later', 3, {role: 'assistant', replyTo: 'old', createdAt: '2026-12-07T01:00:00Z', text: fence(c)});
+  submit('literal', 4, {role: 'assistant', text: ['~~~~md', fence(excluded), '~~~~', '~~~loom-board', excluded].join('\n')});
+  submit('cancelled', 5);
+  reply('cancelled', {text: fence(excluded), cancelled: true});
+  const first = [{id: a, messageId: 'progress-assistant', sequence: 1}, {id: b, messageId: 'old-assistant', sequence: 1},
+    {id: c, messageId: 'later-assistant', sequence: 1}];
+  assert.deepEqual((await reader.state()).boardIndex, first);
+  submit('notice', 6, {role: 'assistant', createdAt: '2026-12-07T02:00:00Z', text: [fence(b), fence(d)].join('\n')});
+  const published = [...first, {id: d, messageId: 'notice-assistant', sequence: 6}];
+  assert.deepEqual((await reader.state()).boardIndex, published);
+  submit('delayed', 7, {role: 'assistant', replyTo: 'old', createdAt: '2026-12-07T03:00:00Z', text: fence(excluded)});
+  assert.deepEqual((await reader.state()).boardIndex, [...published, {id: excluded, messageId: 'delayed-assistant', sequence: 1}]);
+});
+
 test('standalone assistant messages keep their author across polling, history and reopening', async t => {
   const {reader, submit, reply, setupRuntime} = await fixture(t, 2);
   submit('question', 1, {text: 'first question'});

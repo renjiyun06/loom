@@ -326,7 +326,7 @@ async function assertCompactRail(page) {
     const rail = document.getElementById('chatActivityRail');
     const activity = document.getElementById('chatActivityToggle');
     const queue = document.getElementById('queueToggle');
-    return {inside: rail.contains(queue) && rail.contains(activity), gap: queue.getBoundingClientRect().top - activity.getBoundingClientRect().bottom,
+    return {inside: rail.contains(queue) && rail.contains(activity), gap: queue.getBoundingClientRect().left - activity.getBoundingClientRect().right,
       expanded: [activity, queue].map(node => node.getAttribute('aria-expanded'))};
   });
   assert.ok(headers.inside && Math.abs(headers.gap) <= 3, 'Place both compact headers together at the top: ' + JSON.stringify(headers));
@@ -3940,7 +3940,7 @@ async function run() {
     await expectDraft('主会话草稿');
     await shell.waitForFunction(() => document.querySelector('#phoneQueuePanel #queueCalls')?.textContent.includes('整理会议记录'));
     await shell.setViewport({width:960, height:720});
-    await shell.waitForSelector('#chatActivityRail > #callQueue + #railChats', {visible:true});
+    await shell.waitForSelector('#chatActivityRail > #railMonitor:has(> #callQueue) ~ #railChats', {visible:true});
     chatEntryIds.push(...Array.from({length:18}, (_, i) => 'research-session-' + (i + 1)));
     await shell.reload();
     await shell.waitForSelector('#railChatList [data-id="research-session-18"]');
@@ -4299,19 +4299,19 @@ async function run() {
   const chatPreview = '#chatActivityToggle .chat-activity-current .chat-summary-row';
   const separator = '#chatRailSeparator';
   const panelSizes = () => shell.evaluate(() =>
-    ['chatActivityPanel', 'queuePanel'].map(id => document.getElementById(id).getBoundingClientRect().height));
+    ['chatActivityPanel', 'queuePanel'].map(id => document.getElementById(id).getBoundingClientRect().width));
   const splitValue = () => shell.$eval(separator, node => Number(node.getAttribute('aria-valuenow')));
-  async function queueTopEdge(queueSelector) {
-    const edge = await shell.$eval(queueSelector, (node, selector) => {
-      const box = node.getBoundingClientRect();
+  async function queueLeftEdge() {
+    const edge = await shell.$eval(separator, handle => {
+      const panel = document.getElementById('queuePanel').getBoundingClientRect();
       const activity = document.getElementById('chatActivityPanel').getBoundingClientRect();
-      const handle = document.querySelector(selector);
-      const positions = [.05, .5, .95].map(fraction => box.left + box.width * fraction);
-      return {positions, y: box.top, gap: box.top - activity.bottom,
-        hits: positions.map(x => handle.contains(document.elementFromPoint(x, box.top)))};
-    }, separator);
-    assert.ok(Math.abs(edge.gap) <= 1, 'The queue edge should meet the activity pane without reserving a strip: ' + edge.gap);
-    assert.deepEqual(edge.hits, [true, true, true], 'Both ends and the middle of the queue edge should accept a drag');
+      const box = handle.getBoundingClientRect();
+      const positions = [.05, .5, .95].map(fraction => box.top + box.height * fraction);
+      return {positions, x: panel.left, gap: panel.left - activity.right,
+        hits: positions.map(y => handle.contains(document.elementFromPoint(panel.left, y)))};
+    });
+    assert.ok(Math.abs(edge.gap) <= 1);
+    assert.deepEqual(edge.hits, [true, true, true], 'The entire vertical divider should accept a drag');
     return edge;
   }
   async function assertBothExpanded() {
@@ -4507,7 +4507,8 @@ async function run() {
   const initialSizes = await panelSizes();
   assert.ok(initialSizes[0] > initialSizes[1] && initialSizes[1] > 0);
   await shell.focus(separator);
-  await shell.keyboard.press('ArrowUp');
+  assert.equal(await shell.$eval(separator, node => node.ariaOrientation), 'vertical');
+  await shell.keyboard.press('ArrowLeft');
   assert.equal(await splitValue(), 55);
   const afterKey = await panelSizes();
   assert.ok(afterKey[0] < initialSizes[0] && afterKey[1] > initialSizes[1]);
@@ -4515,11 +4516,11 @@ async function run() {
   assert.equal(await splitValue(), 85);
   await shell.keyboard.press('Home');
   assert.equal(await splitValue(), 15);
-  const desktopEdge = await queueTopEdge('#queueToggle');
-  const x = desktopEdge.positions[0];
-  await shell.mouse.move(x, desktopEdge.y);
+  const desktopEdge = await queueLeftEdge();
+  const y = desktopEdge.positions[0];
+  await shell.mouse.move(desktopEdge.x, y);
   await shell.mouse.down();
-  await shell.mouse.move(x, desktopEdge.y + 130, {steps: 6});
+  await shell.mouse.move(desktopEdge.x + 130, y, {steps: 6});
   await shell.mouse.up();
   const dragged = await splitValue();
   assert.ok(dragged > 15 && dragged < 85, 'Dragging must change the ratio');
@@ -4664,17 +4665,17 @@ async function run() {
   await assertBothExpanded();
   assert.equal(await splitValue(), dragged, 'Reloading the desktop should restore the dragged split');
   assert.equal(await shell.$eval('#queuePanel', panel => panel.innerText.trim()), '');
-  assert.deepEqual(await panelSizes(), splitSizes, 'The empty queue should get the same height after reload');
+  assert.deepEqual(await panelSizes(), splitSizes, 'The empty queue should get the same width after reload');
   const reloadedDivider = await shell.$(separator);
-  const reloadedEdge = await queueTopEdge('#queueToggle');
-  const dividerX = reloadedEdge.positions[2], dividerY = reloadedEdge.y;
+  const reloadedEdge = await queueLeftEdge();
+  const dividerX = reloadedEdge.x, dividerY = reloadedEdge.positions[2];
   const dividerLine = () => reloadedDivider.evaluate(node => getComputedStyle(node, '::before').content);
   const restingLine = await dividerLine();
   await shell.mouse.move(dividerX, dividerY);
   assert.equal(await dividerLine(), restingLine);
   await shell.mouse.down();
   assert.equal(await dividerLine(), restingLine);
-  await shell.mouse.move(dividerX, dividerY + (splitSizes[0] + splitSizes[1]) * .05, {steps: 4});
+  await shell.mouse.move(dividerX + (splitSizes[0] + splitSizes[1]) * .05, dividerY, {steps: 4});
   await shell.mouse.up();
   assert.equal(await splitValue(), dragged + 5);
   assert.equal(await reloadedDivider.evaluate(node => getComputedStyle(node).outlineStyle), 'none',
@@ -4688,7 +4689,7 @@ async function run() {
     return [node.matches(':focus-visible'), style.outlineWidth, style.outlineStyle, style.outlineColor];
   });
   assert.deepEqual(dividerFocus, [true, '1px', 'solid', inputFocusColor], 'Keyboard focus should match the input border');
-  await shell.keyboard.press('ArrowUp');
+  await shell.keyboard.press('ArrowLeft');
   assert.equal(await splitValue(), dragged);
   await reloadedDivider.dispose();
   const many = Array.from({length: 20}, (_, i) => ({...b, id: 'queued-' + i, summary: '邮件主题 ' + i}));

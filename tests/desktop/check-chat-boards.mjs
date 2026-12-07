@@ -28,15 +28,18 @@ try {
   const messages = [fence, '上方\n\n' + fence + '\n\n下方'].map((text, i) => ({
     id: 'board' + i + '-assistant',
     role: 'assistant',
-    sequence: i + 1,
+    sequence: i + 2,
     text,
   }));
+  let hasEarlierPage = true;
+  const oldMessage = {id: 'old-assistant', role: 'assistant', sequence: 1, text: fence};
+  const boardIndex = [{id, sequence: 1, messageId: oldMessage.id}];
   const sent = [];
   let rejectNext = false,
     afterAccepted;
   const bridge = {
-    state: () => ({messages, busy: false}),
-    history: () => ({messages}),
+    state: () => ({messages, busy: false, boardIndex, nextBefore: hasEarlierPage ? 2 : null}),
+    history: () => ({messages: [oldMessage], nextBefore: null}),
     toolbarStatus: () => ({}),
     callQueue: () => ({waiting: []}),
     submit: (...args) => {
@@ -53,7 +56,7 @@ try {
       return 'audio';
     },
   };
-  bridge.forChat = () => bridge;
+  bridge.forChat = chat => chat === 'main' ? bridge : {...bridge, state: () => ({messages: [], busy: false})};
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port,
     token = sessions.issue(origin);
@@ -84,6 +87,42 @@ try {
   await page.goto(origin);
   const panel = '[data-id="board1-assistant"] loom-chat-board';
   await page.waitForSelector(panel + ' .board-point', {visible: true});
+  const gallery = '#railBoardList loom-chat-board[data-board-id="' + id + '"]';
+  await page.waitForSelector(gallery + ' .board-point', {visible: true});
+  assert.equal(await page.$eval('#railBoardList', list => list.children.length), 1);
+  assert.equal(await page.$('[data-id="old-assistant"]'), null);
+  const railLayout = await page.evaluate(() => {
+    const rect = id => document.getElementById(id).getBoundingClientRect();
+    return [rect('railBoards').height > rect('railMonitor').height,
+      Math.abs(rect('railBoards').width - rect('railMonitor').width) < 1,
+      rect('chatActivityToggle').right <= rect('queueToggle').left + 1];
+  });
+  assert.deepEqual(railLayout, [true, true, true]);
+  const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
+  await page.click(gallery + ' button[aria-label="放大画布"]');
+  assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);
+  const leftView = await page.$eval(panel, el => [el.scale, ...el.center]);
+  const galleryHit = await page.$(gallery + ' [data-object="g1"] circle.hit');
+  const hit = await galleryHit.boundingBox();
+  const leftPoint = () => page.$eval(panel + ' [data-object="g1"] circle.hit', node => node.getAttribute('cx'));
+  const beforePreview = await leftPoint();
+  await page.mouse.move(hit.x + hit.width / 2, hit.y + hit.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(hit.x + hit.width / 2 + 18, hit.y + hit.height / 2 + 13, {steps: 3});
+  assert.notEqual(await leftPoint(), beforePreview);
+  await page.$eval(gallery, view => view.surface.releasePointerCapture(view.drag.pointer));
+  await page.mouse.up();
+  assert.equal(await leftPoint(), beforePreview, 'Cancelling a drag clears its preview in both views');
+  assert.deepEqual(await page.$eval(panel, el => [el.scale, ...el.center]), leftView);
+  assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);
+  await page.click('#railBoardList .rail-board-card button');
+  await page.waitForFunction(() => {
+    const board = document.querySelector('[data-id="old-assistant"] loom-chat-board');
+    return board?.record?.doc && Math.abs(board.getBoundingClientRect().top -
+      document.querySelector('#messageScroll').getBoundingClientRect().top) < 45;
+  });
+  hasEarlierPage = false;
+  await page.click('#jumpButton');
   const boardButton = (label) => panel + ' button[aria-label="' + label + '"]';
   async function checkBottomToolbar() {
     const layout = await page.$eval(panel, board => {
@@ -170,6 +209,9 @@ try {
       return [b.x + b.width / 2, b.y + b.height / 2];
     }, target);
   }
+  const peerPoint = () => page.$eval(gallery + ' [data-object="g1"] circle.hit', el =>
+    [el.getAttribute('cx'), el.getAttribute('cy')]);
+  const initialPeer = await peerPoint();
   const p = await position(node('g1') + ' circle.hit');
   await page.waitForFunction(
     (p) => document.elementFromPoint(...p)?.closest('[data-object]')?.dataset.object === 'g1',
@@ -179,7 +221,11 @@ try {
   await page.mouse.move(...p);
   await page.mouse.down();
   await page.mouse.move(p[0] + 20, p[1] + 45, {steps: 6});
+  assert.notDeepEqual(await peerPoint(), initialPeer, 'The second view must change before pointerup');
+  assert.equal(run({operation: 'read', id}).revision, board.revision);
+  assert.equal(await page.$eval(gallery, el => el.record.undo.length), 0);
   await page.mouse.up();
+  assert.equal(await page.$eval(gallery, el => el.record.undo.length), 1);
   const revision = () => run({operation: 'read', id}).revision;
   async function saved(n) {
     try {
@@ -852,6 +898,33 @@ try {
   await undoKey();
   await saved(++editRevision);
   assert.deepEqual(readColored().document, baseline.document);
+  function publishBoard(entry, sequence) {
+    const messageId = 'gallery-' + sequence;
+    messages.push({id: messageId, role: 'assistant', sequence, text: fence.replace(id, entry.id)});
+    boardIndex.push({id: entry.id, sequence, messageId});
+  }
+  publishBoard(architecture, 10);
+  publishBoard(lettering, 11);
+  await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 3);
+  const galleryPosition = await page.$eval('#railBoardList', list => {
+    list.scrollTop = 80;
+    return list.scrollTop;
+  });
+  assert.ok(galleryPosition > 0);
+  const mountedView = await page.$(gallery);
+  publishBoard(colored, 12);
+  await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 4);
+  assert.deepEqual(await page.$$eval('#railBoardList > article', cards => cards.map(c => c.dataset.boardId)),
+    [id, architecture.id, lettering.id, colored.id]);
+  assert.equal(await mountedView.evaluate(el => el.isConnected), true);
+  assert.equal(await page.$eval('#railBoardList', list => list.scrollTop), galleryPosition);
+  await page.click('#railChatList [data-id="cedar"]');
+  await page.waitForSelector('#railBoards[hidden]');
+  assert.equal(await page.$eval('#railBoardList', list => list.children.length), 0);
+  await page.click('#railChatList [data-id="main"]');
+  await page.waitForSelector(gallery + ' .board-point', {visible: true});
+  assert.equal(await page.$eval('#railBoardList', list => list.children.length), 4);
+  console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');
   console.log('Passed selection deletion, dependent objects, board and text undo shortcuts, and contextual phone actions.');
   console.log('Passed multi-board selections, removable composer chips, pinned sent labels, voice, retries and mobile.');
   console.log('Passed colored marks, geometry, label contrast and color persistence through desktop edits and phone rendering.');

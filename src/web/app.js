@@ -279,7 +279,7 @@ function updateChatLabels() {
     if (row.dataset.id === chatId) row.setAttribute("aria-current", "true");
     else row.removeAttribute("aria-current");
   }
-  $("chatActivityRail")?.setAttribute("aria-label", label + "活动、调用队列与会话切换");
+  $("chatActivityRail")?.setAttribute("aria-label", label + "活动、调用队列、画板与会话切换");
   $("callQueue")?.setAttribute("aria-label", label + "调用队列");
 }
 
@@ -538,7 +538,7 @@ function bindChatRailSeparator(separator) {
   const queuePanel = $("queuePanel");
   const min = Number(separator.getAttribute("aria-valuemin"));
   const max = Number(separator.getAttribute("aria-valuemax"));
-  const preferenceKey = "loom-chat-activity-share";
+  const preferenceKey = "loom-chat-activity-width-share";
   let share = Number(separator.getAttribute("aria-valuenow"));
   let drag;
   try {
@@ -577,19 +577,19 @@ function bindChatRailSeparator(separator) {
 
   separator.addEventListener("pointerdown", event => {
     if (!event.isPrimary || event.button !== 0 || separator.hidden) return;
-    const activityHeight = activity.getBoundingClientRect().height;
-    const total = activityHeight + queuePanel.getBoundingClientRect().height;
+    const activityWidth = activity.getBoundingClientRect().width;
+    const total = activityWidth + queuePanel.getBoundingClientRect().width;
     if (!total) return;
     separator.setPointerCapture(event.pointerId);
-    drag = {id: event.pointerId, y: event.clientY, share: activityHeight / total * 100, total};
+    drag = {id: event.pointerId, x: event.clientX, share: activityWidth / total * 100, total};
   });
   separator.addEventListener("pointermove", event => {
     if (drag?.id !== event.pointerId) return;
-    setShare(drag.share + (event.clientY - drag.y) / drag.total * 100);
+    setShare(drag.share + (event.clientX - drag.x) / drag.total * 100);
   });
   separator.addEventListener("lostpointercapture", finishDrag);
   separator.addEventListener("keydown", event => {
-    const next = {ArrowUp: share - 5, ArrowDown: share + 5, Home: min, End: max}[event.key];
+    const next = {ArrowLeft: share - 5, ArrowRight: share + 5, Home: min, End: max}[event.key];
     if (typeof next !== "number") return;
     event.preventDefault();
     setShare(next);
@@ -738,9 +738,9 @@ function syncWorkspacePage() {
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   const queueElement = $("callQueue");
-  const queueHost = phoneNavigation.matches ? $("phoneQueuePanel") : chatRail;
+  const queueHost = phoneNavigation.matches ? $("phoneQueuePanel") : $("railMonitor");
   if (queueHost && queueElement && queueElement.parentElement !== queueHost) {
-    queueHost.insertBefore(queueElement, queueHost === chatRail ? railChats : null);
+    queueHost.append(queueElement);
   }
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
   if (authenticated && restoreZhihu) {
@@ -1324,6 +1324,9 @@ function resetMessageHistory() {
 
 function resetChatView(switching = false) {
   session += 1;
+  boardJump++;
+  syncRailBoards([]);
+  if (railBoardList) railBoardList.scrollTop = 0;
   modeRead?.abort();
   modeRead = undefined;
   nextModeRead = 0;
@@ -1454,6 +1457,7 @@ async function refreshState() {
     }
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
+    syncRailBoards(state.boardIndex ?? []);
     if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
     if (state.olderSuspendedMessages?.length) renderMessagePage(state.olderSuspendedMessages);
     if (state.olderLatestReplyMessages?.length) renderMessagePage(state.olderLatestReplyMessages);
@@ -1558,11 +1562,16 @@ function updateHistoryButton() {
   window.LoomLoading.setText(historyButton, label, loading);
 }
 
-async function loadOlderMessages() {
-  if (!authenticated || historyBefore == null || historyRequest) return;
+function loadOlderMessages() {
+  if (historyRequest) return historyRequest.done;
+  if (!authenticated || historyBefore == null) return;
   const request = new AbortController();
   historyRequest = request;
-  const before = historyBefore;
+  request.done = readOlderMessages(request, historyBefore);
+  return request.done;
+}
+
+async function readOlderMessages(request, before) {
   const timeout = window.setTimeout(() => request.abort(), 12000);
   historyFailed = false;
   updateHistoryButton();
@@ -1838,6 +1847,81 @@ function renderTable(lines, start) {
 
 let boardLoad;
 const boardModule = () => boardLoad ??= import("/chat-board.mjs");
+function openBoardView(slot, chat, id) {
+  boardModule().then(module => module.mountBoard(slot, chat, id, api, chatPath, phoneNavigation))
+    .catch(() => { slot.textContent = "画板加载失败，请刷新后重试。"; });
+}
+
+const railBoardList = $("railBoardList");
+const boardObserver = railBoardList && new IntersectionObserver(entries => {
+  for (const {target, isIntersecting} of entries) {
+    if (!isIntersecting || !target.isConnected || phoneNavigation.matches) continue;
+    boardObserver.unobserve(target);
+    openBoardView(target, chatId, target.dataset.boardId);
+  }
+}, {root: railBoardList, rootMargin: "160px 0px"});
+
+function syncRailBoards(index) {
+  if (!railBoardList) return;
+  const existing = new Map(Array.from(railBoardList.children, card => [card.dataset.boardId, card]));
+  let previous = null;
+  for (const {id, messageId, sequence} of index) {
+    let card = existing.get(id);
+    if (!card) {
+      card = element("article", "rail-board-card");
+      card.dataset.boardId = id;
+      const header = element("header");
+      const title = element("h3", "", "画板");
+      const jump = element("button", "quiet", "回到原消息");
+      jump.type = "button";
+      jump.addEventListener("click", () => revealBoardSource(card, jump));
+      header.append(title, jump);
+      const slot = element("loom-chat-board");
+      slot.dataset.boardId = id;
+      slot.addEventListener("loom-board-title", event => setText(title, event.detail));
+      card.append(header, slot);
+      boardObserver.observe(slot);
+    }
+    existing.delete(id);
+    card.dataset.messageId = messageId;
+    card.dataset.sequence = sequence;
+    const next = previous ? previous.nextElementSibling : railBoardList.firstElementChild;
+    if (card !== next) railBoardList.insertBefore(card, next);
+    previous = card;
+  }
+  for (const card of existing.values()) {
+    boardObserver.unobserve(card.querySelector("loom-chat-board"));
+    card.remove();
+  }
+  $("railBoards").hidden = !index.length;
+}
+
+let boardJump = 0;
+async function revealBoardSource(card, button) {
+  const jump = ++boardJump;
+  const id = card.dataset.messageId;
+  button.disabled = true;
+  setText(button, "正在定位…");
+  try {
+    while (!messageNodes.has(id) && historyBefore > Number(card.dataset.sequence)) {
+      const before = historyBefore;
+      await loadOlderMessages();
+      if (jump !== boardJump || !card.isConnected) return;
+      if (historyBefore === before) break;
+    }
+    const row = messageNodes.get(id)?.row;
+    if (row) {
+      const target = row.querySelector('loom-chat-board[data-board-id="' + card.dataset.boardId + '"]') || row;
+      messageScroll.scrollTop += messageOffset(target) - 8;
+      updateFollowing();
+      messageScroll.focus({preventScroll: true});
+    }
+    setText(button, row ? "回到原消息" : "重试定位原消息");
+  } finally {
+    button.disabled = false;
+    if (jump !== boardJump) setText(button, "回到原消息");
+  }
+}
 function renderAnswer(target, text, renderDiagrams = true, boardChat) {
   const fragment = document.createDocumentFragment();
   const diagrams = [];
@@ -1864,10 +1948,10 @@ function renderAnswer(target, text, renderDiagrams = true, boardChat) {
         if (boardChat && code.language === "loom-board" && /^[a-f0-9]{24}$/.test(code.node.textContent.trim())) {
           const id = code.node.textContent.trim();
           const slot = document.createElement("loom-chat-board");
+          slot.dataset.boardId = id;
           slot.textContent = "正在打开画板…";
           code.node.parentElement.replaceWith(slot);
-          boardModule().then(module => module.mountBoard(slot, boardChat, id, api, chatPath, phoneNavigation))
-            .catch(() => { slot.textContent = "画板加载失败，请刷新后重试。"; });
+          openBoardView(slot, boardChat, id);
         }
         code = undefined;
       } else {

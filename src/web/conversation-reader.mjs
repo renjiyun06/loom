@@ -63,16 +63,33 @@ const recordsSql = (selection) => `
   LEFT JOIN replies r ON r.id = m.id
   ORDER BY m.sequence`;
 
+// Walk closed fences just as the chat renderer does, including longer fences around literal examples.
+function* embeddedBoards(text) {
+  let marker, board, lines;
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const fence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!marker && fence) {
+      marker = fence[1];
+      board = fence[2].trim().split(/\s+/, 1)[0].toLowerCase() === 'loom-board';
+      lines = [];
+    } else if (marker && fence?.[1].startsWith(marker) && !fence[2].trim()) {
+      const id = lines.join('\n').trim();
+      if (board && /^[a-f0-9]{24}$/.test(id)) yield id;
+      marker = null;
+    } else if (marker && board) lines.push(line);
+  }
+}
+
 export function createConversationReader({directory, audioDirectory, runtimeDirectory, activeFile = 'web-conversation-state.json', pageSize = 30}) {
   const count = Number.isInteger(pageSize) ? Math.max(1, Math.min(pageSize, 200)) : 50;
   const statusPath = path.join(runtimeDirectory, 'runtime-status.json');
   const activePath = path.join(runtimeDirectory, activeFile);
   let database;
-  let queries;
+  let queries, boardVersion, boardIndex;
 
   function close() {
     database?.close();
-    database = queries = undefined;
+    database = queries = boardVersion = boardIndex = undefined;
   }
 
   function open() {
@@ -86,6 +103,25 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         latest: database.prepare(recordsSql("SELECT id, sequence, audio_id, data FROM messages WHERE json_extract(data,'$.replyTo') IS NULL ORDER BY sequence DESC LIMIT ?")),
         history: database.prepare(recordsSql("SELECT id, sequence, audio_id, data FROM messages WHERE json_extract(data,'$.replyTo') IS NULL AND sequence < ? ORDER BY sequence DESC LIMIT ?")),
         message: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE id = ?')),
+        version: database.prepare('PRAGMA data_version'),
+        // Keep the first publication as the source, even when a reply to an older question arrives later.
+        boardMessages: database.prepare(`
+          SELECT m.id, COALESCE(parent.sequence, m.sequence) AS sequence, json_extract(m.data,'$.text') AS text,
+            CASE WHEN julianday(json_extract(m.data,'$.createdAt')) > julianday(json_extract(r.data,'$.completedAt'))
+              THEN 2 ELSE 0 END AS phase, m.sequence AS withinPhase,
+            julianday(coalesce(json_extract(m.data,'$.createdAt'), json_extract(parent.data,'$.createdAt'))) AS publishedAt
+          FROM messages m LEFT JOIN messages parent ON parent.id = json_extract(m.data,'$.replyTo')
+          LEFT JOIN replies r ON r.id = parent.id
+          WHERE instr(lower(json_extract(m.data,'$.text')), 'loom-board') > 0
+            AND ((json_extract(m.data,'$.role') = 'assistant' AND json_extract(m.data,'$.replyTo') IS NULL)
+              OR (parent.id IS NOT NULL AND json_extract(parent.data,'$.role') IS NOT 'assistant'))
+          UNION ALL
+          SELECT r.id, m.sequence, json_extract(r.data,'$.text'), 1, m.sequence,
+            julianday(coalesce(json_extract(r.data,'$.completedAt'), json_extract(m.data,'$.createdAt')))
+          FROM replies r JOIN messages m ON m.id = r.id
+          WHERE json_extract(m.data,'$.role') IS NOT 'assistant' AND json_type(r.data,'$.cancelled') IS NOT 'true'
+            AND instr(lower(json_extract(r.data,'$.text')), 'loom-board') > 0
+          ORDER BY publishedAt, sequence, phase, withinPhase`),
         recentParents: database.prepare(`SELECT DISTINCT parent FROM
           (SELECT json_extract(data,'$.replyTo') AS parent FROM messages ORDER BY sequence DESC LIMIT ?)
           WHERE parent IS NOT NULL`),
@@ -97,6 +133,21 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       close();
       throw error;
     }
+  }
+
+  function conversationBoards() {
+    const version = queries.version.get().data_version;
+    if (version !== boardVersion) {
+      const first = new Map();
+      for (const row of queries.boardMessages.all()) {
+        for (const id of embeddedBoards(row.text)) {
+          if (!first.has(id)) first.set(id, {id, messageId: row.id + '-assistant', sequence: row.sequence});
+        }
+      }
+      boardIndex = [...first.values()];
+      boardVersion = version;
+    }
+    return boardIndex;
   }
 
   function snapshot(before, {currentId, suspendedId}) {
@@ -119,7 +170,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         const covered = new Set([...pageIds, activeMessageId, suspendedMessageId, latestReplyId]);
         const olderProgress = queries.recentParents.all(count).filter(({parent}) => !covered.has(parent))
           .map(({parent}) => queries.message.get(parent)).filter(Boolean);
-        result = {rows, pending, latestReplyId, olderProgress, olderActive: olderMessage(activeMessageId),
+        result = {rows, boardIndex: conversationBoards(), pending, latestReplyId, olderProgress, olderActive: olderMessage(activeMessageId),
           olderSuspended: olderMessage(suspendedMessageId), olderLatestReply: olderMessage(latestReplyId)};
       } else {
         result = {rows: queries.history.all(before, count + 1)};
@@ -239,7 +290,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       olderLatestReply ? renderRow(olderLatestReply, data, jobFor) : null,
       Promise.all(data.olderProgress.map(row => renderRow(row, data, jobFor))),
     ]);
-    return {...page, activities: [], busy, latestReplyId, activeMessageId,
+    return {...page, ...(data.boardIndex.length ? {boardIndex: data.boardIndex} : {}), activities: [], busy, latestReplyId, activeMessageId,
       ...(suspendedMessageId ? {suspendedMessageId} : {}),
       ...(olderActiveMessages ? {olderActiveMessages} : {}),
       ...(olderSuspendedMessages ? {olderSuspendedMessages} : {}),

@@ -233,7 +233,14 @@ class ChatBoard extends HTMLElement {
     this.phoneLayout?.removeEventListener('change', this.syncLayout);
     this.observer?.disconnect();
     this.record?.views.delete(this);
+    this.cancelDrag();
+  }
+  cancelDrag() {
     this.drag = null;
+    if (this.record?.preview === this) {
+      this.record.preview = null;
+      for (const view of this.record.views) view.draw();
+    }
   }
   init(r, phoneLayout) {
     this.record = r;
@@ -430,7 +437,7 @@ class ChatBoard extends HTMLElement {
         this.mode = 'select';
         this.parents = [];
         this.tip = '';
-        this.drag = null;
+        this.cancelDrag();
         touches.clear();
         pinch = null;
         this.noteForm.hidden = this.drawer.hidden = true;
@@ -446,7 +453,7 @@ class ChatBoard extends HTMLElement {
       if (e.pointerType === 'touch' && this.mode === 'select') {
         touches.set(e.pointerId, this.location(e));
         if (touches.size >= 2) {
-          this.drag = null;
+          this.cancelDrag();
           this.surface.setPointerCapture(e.pointerId);
           const {mid, distance} = touchPair();
           pinch = {anchor: this.world(mid), scale: this.scale, distance};
@@ -491,7 +498,7 @@ class ChatBoard extends HTMLElement {
       touches.delete(e.pointerId);
       if (!touches.size) pinch = null;
       if (this.drag?.pointer === e.pointerId) {
-        this.drag = null;
+        this.cancelDrag();
         this.draw();
       }
     };
@@ -637,7 +644,10 @@ class ChatBoard extends HTMLElement {
   update() {
     const r = this.record;
     if (r.doc) {
-      this.surface.setAttribute('aria-label', r.doc.title);
+      if (this.surface.getAttribute('aria-label') !== r.doc.title) {
+        this.surface.setAttribute('aria-label', r.doc.title);
+        this.dispatchEvent(new CustomEvent('loom-board-title', {detail: r.doc.title}));
+      }
       if (!this.initialTools) {
         this.toolset =
           r.doc.geometry.nodes.length && !r.doc.marks.some((m) => m.type === 'shape') ? 'geometry' : 'board';
@@ -743,7 +753,8 @@ class ChatBoard extends HTMLElement {
       this.zoomValue.textContent = percentText;
       this.zoomValue.setAttribute('aria-label', '当前缩放 ' + percentText + '，恢复到 100%');
     }
-    const doc = this.drag?.doc || this.record.doc;
+    const preview = this.record.preview?.drag;
+    const doc = preview && preview.original === this.record.doc ? preview.doc : this.record.doc;
     if (!doc) return;
     const values = new Geometry().load(doc.geometry).evaluate(),
       fragment = document.createDocumentFragment(),
@@ -900,6 +911,7 @@ class ChatBoard extends HTMLElement {
       this.surface.setPointerCapture(e.pointerId);
       return;
     }
+    if (r.preview) return;
     this.tip = '';
     const d = structuredClone(r.doc),
       g = new Geometry().load(d.geometry),
@@ -1019,8 +1031,14 @@ class ChatBoard extends HTMLElement {
       pointer: e.pointerId,
       moved: false,
     };
+    if (action !== 'pan') r.preview = this;
     this.surface.setPointerCapture(e.pointerId);
-    this.draw();
+    this.drawGesture();
+  }
+  drawGesture() {
+    if (this.record.preview === this) {
+      for (const view of this.record.views) view.draw();
+    } else this.draw();
   }
   move(e) {
     const a = this.drag;
@@ -1086,13 +1104,13 @@ class ChatBoard extends HTMLElement {
       const p = a.doc.marks.at(-1).points;
       if (p.length < 2000) p.push([x, y]);
     }
-    this.draw();
+    this.drawGesture();
   }
   up(e) {
     const a = this.drag;
     if (!a || a.pointer !== e.pointerId) return;
     this.move(e);
-    this.drag = null;
+    this.cancelDrag();
     if (a.action === 'marquee') {
       if (a.box && this.record.doc === a.doc) this.selectInBox(a.box, a.extendSelection);
       this.update();

@@ -41,6 +41,7 @@ const recordsSql = (selection) => `
     json_extract(m.data, '$.role') AS role,
     json_extract(m.data, '$.text') AS text,
     json_extract(m.data, '$.createdAt') AS createdAt,
+    json_extract(m.data, '$.board') AS board,
     json_type(m.data, '$.priority') = 'true' AS priority,
     CASE WHEN json_type(m.data, '$.corrections') = 'array'
       THEN json_extract(m.data, '$.corrections') ELSE '[]' END AS corrections,
@@ -151,6 +152,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       at: row.createdAt, attachments: JSON.parse(row.attachments),
       corrections: JSON.parse(row.corrections).filter(text => typeof text === 'string'),
     };
+    if (row.board) user.board = JSON.parse(row.board);
     if (!row.replied && row.id === activeMessageId) user.processing = true;
     if (!row.replied && row.id === suspendedMessageId) user.waitingToResume = true;
     if (!row.replied) user.cancellable = true;

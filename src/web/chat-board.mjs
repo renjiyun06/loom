@@ -3,23 +3,56 @@ import {svg, shapes, renderShape, renderConnector} from './board-diagram.mjs';
 
 const records = new Map();
 const activeKey = (chat) => 'loom-board:' + chat;
-const stored = (chat) => {
+export function draftReferences(chat) {
   try {
-    return JSON.parse(sessionStorage.getItem(activeKey(chat)));
+    const value = JSON.parse(sessionStorage.getItem(activeKey(chat)));
+    return Array.isArray(value) ? value : value?.id ? [value] : [];
   } catch {
-    return null;
+    return [];
   }
-};
-function remember(r, selected) {
-  sessionStorage.setItem(
-    activeKey(r.chat),
-    JSON.stringify({id: r.id, revision: r.revision, selected: selected || null}),
-  );
+}
+export const selectionIds = (ref) => ref?.selectedIds ?? (ref?.selected ? [ref.selected] : []);
+const multiKey = (chat) => activeKey(chat) + ':multi';
+export const multipleSelection = (chat) => sessionStorage.getItem(multiKey(chat)) === '1';
+export function setMultipleSelection(chat, on) {
+  if (on) sessionStorage.setItem(multiKey(chat), '1');
+  else sessionStorage.removeItem(multiKey(chat));
+  window.dispatchEvent(new CustomEvent('loom-board-selection', {detail: chat}));
+}
+function reference(id, revision, ids) {
+  return {id, revision, selected: ids.at(-1) ?? null, ...(ids.length > 1 ? {selectedIds: ids} : {})};
+}
+function storeReferences(chat, refs) {
+  const before = sessionStorage.getItem(activeKey(chat)), after = refs.length ? JSON.stringify(refs) : null;
+  if (before === after) return;
+  if (after) sessionStorage.setItem(activeKey(chat), after);
+  else sessionStorage.removeItem(activeKey(chat));
+  for (const board of records.values()) {
+    if (board.chat !== chat) continue;
+    const selected = refs.find((ref) => ref.id === board.id)?.selected ?? null;
+    for (const view of board.views) {
+      if (view.mode === 'select') view.selected = selected;
+      view.update();
+    }
+  }
+  window.dispatchEvent(new CustomEvent('loom-board-selection', {detail: chat}));
+}
+export function removeReference(chat, id, objectId) {
+  const refs = draftReferences(chat).flatMap((ref) => {
+    if (ref.id !== id) return [ref];
+    const ids = selectionIds(ref).filter((key) => key !== objectId);
+    return ids.length ? [reference(id, ref.revision, ids)] : [];
+  });
+  storeReferences(chat, refs);
 }
 function notify(r) {
   for (const view of r.views) view.update();
-  const ref = stored(r.chat);
-  if (ref?.id === r.id && r.revision) remember(r, ref.selected);
+  const refs = draftReferences(r.chat), index = refs.findIndex((ref) => ref.id === r.id);
+  if (index < 0 || !r.doc || !r.revision || r.dirty) return;
+  const keys = new Set([...r.doc.marks, ...r.doc.geometry.nodes].map((n) => n.id));
+  const ids = selectionIds(refs[index]).filter((id) => keys.has(id));
+  refs[index] = reference(r.id, r.revision, ids);
+  storeReferences(r.chat, refs);
 }
 async function refresh(r) {
   if (r.loading || r.dirty || r.saving || [...r.views].some((v) => v.drag)) return;
@@ -67,16 +100,14 @@ async function flush(r) {
   }
 }
 export async function messageReference(chat) {
-  const ref = stored(chat);
-  if (!ref) return null;
   for (const board of records.values()) {
     if (board.chat !== chat) continue;
     if ([...board.views].some((view) => view.drag?.moved && view.drag.action !== 'pan'))
       throw new Error('请先完成正在进行的画板操作。');
     if (board.dirty || board.saving) await flush(board);
   }
-  const r = records.get(chat + '/' + ref.id);
-  return {...ref, revision: r?.revision || ref.revision};
+  const [primary, ...others] = draftReferences(chat);
+  return primary ? {...primary, ...(others.length ? {alsoSelected: others} : {})} : null;
 }
 function el(name, content, cls) {
   const n = document.createElement(name);
@@ -134,6 +165,32 @@ const markId = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, '0')).join('');
 const pixels = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
+const pinnedLabels = new Map();
+function labelsOf(doc) {
+  const objects = [...doc.geometry.nodes, ...doc.marks];
+  const labels = new Map(objects.map((n) => [
+    n.id, n.label || n.text || ((shapes[n.shape] || tools[n.type] || '对象') + ' ' + n.id),
+  ]));
+  for (const n of doc.marks)
+    if (n.type === 'connector') labels.set(n.id, labels.get(n.from) + ' → ' + labels.get(n.to));
+  return {title: doc.title, labels};
+}
+export async function referenceLabels(chat, ref, api, chatPath, draft) {
+  const record = records.get(chat + '/' + ref.id);
+  if (record?.doc && (draft || (!record.dirty && record.revision === ref.revision))) return labelsOf(record.doc);
+  const key = chat + '/' + ref.id + '/' + ref.revision;
+  if (!pinnedLabels.has(key)) {
+    const url = chatPath('boards', chat) + '?' + new URLSearchParams({id: ref.id, revision: ref.revision});
+    const request = api(url).then((result) => labelsOf(result.document)).catch((error) => {
+      pinnedLabels.delete(key);
+      throw error;
+    });
+    if (pinnedLabels.size >= 256) pinnedLabels.delete(pinnedLabels.keys().next().value);
+    pinnedLabels.set(key, request);
+  }
+  return pinnedLabels.get(key);
+}
+
 class ChatBoard extends HTMLElement {
   connectedCallback() {
     if (this.record) {
@@ -153,7 +210,7 @@ class ChatBoard extends HTMLElement {
   init(r, phoneLayout) {
     this.record = r;
     this.phoneLayout = phoneLayout;
-    this.selected = stored(r.chat)?.id === r.id ? stored(r.chat).selected : null;
+    this.selected = draftReferences(r.chat).find((ref) => ref.id === r.id)?.selected ?? null;
     this.mode = 'select';
     this.appearance = 'clean';
     this.parents = [];
@@ -402,10 +459,17 @@ class ChatBoard extends HTMLElement {
     this.noteInput.focus();
     this.noteInput.select();
   }
-  activate(id = this.selected) {
-    if (!this.record.revision) return;
+  activate(id = this.selected, editing = false) {
+    const r = this.record;
+    if (!r.revision) return;
     this.selected = id ?? null;
-    remember(this.record, this.selected);
+    const refs = draftReferences(r.chat);
+    const previous = refs.find((ref) => ref.id === r.id);
+    const previousIds = selectionIds(previous);
+    const keepOthers = multipleSelection(r.chat) || (editing && (id === null || previousIds.includes(id)));
+    const ids = keepOthers ? previousIds.filter((key) => key !== id) : [];
+    if (id) ids.push(id);
+    storeReferences(r.chat, [reference(r.id, r.revision, ids), ...(keepOthers ? refs.filter((ref) => ref.id !== r.id) : [])]);
   }
   setMode(key) {
     this.mode = key;
@@ -420,7 +484,7 @@ class ChatBoard extends HTMLElement {
     r.doc = doc;
     r.dirty = true;
     this.tip = '';
-    this.activate(id);
+    this.activate(id, true);
     notify(r);
     flush(r).catch(() => {});
   }
@@ -545,11 +609,13 @@ class ChatBoard extends HTMLElement {
     this.surface.style.backgroundSize = spacing + 'px ' + spacing + 'px';
     this.surface.style.backgroundPosition =
       (origin[0] % spacing) - spacing / 2 + 'px ' + ((origin[1] % spacing) - spacing / 2) + 'px';
+    const selectedIds = selectionIds(draftReferences(this.record.chat).find((ref) => ref.id === this.record.id));
     const item = (shape, object, point = false) => {
       shape.dataset.object = object.id;
       if (object.color) shape.style.setProperty('--board-color', object.color);
       if (object.fill) shape.style.setProperty('--board-fill', object.fill);
-      if (object.id === this.selected || this.parents.includes(object.id)) shape.classList.add('selected');
+      if ((this.mode === 'select' && selectedIds.includes(object.id)) || object.id === this.selected || this.parents.includes(object.id))
+        shape.classList.add('selected');
       if (point) points.push(shape);
       else fragment.append(shape);
     };

@@ -241,8 +241,18 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       }
     }
     const document = JSON.parse(row.doc);
-    const selected = objects(document).some((n) => n.id === req.selected) ? req.selected : null;
+    const ids = new Set(objects(document).map((n) => n.id));
+    const selected = ids.has(req.selected) ? req.selected : null;
     const reference = {id, revision: row.revision, selected};
+    if (req.selectedIds !== undefined) {
+      check(Array.isArray(req.selectedIds) && req.selectedIds.every((key) => ids.has(key)),
+        '选中的对象与画板版本不符。');
+      const selectedIds = [...new Set(req.selectedIds)];
+      if (selectedIds.length) {
+        check(selectedIds.includes(selected), '当前对象不在所选对象中。');
+        if (selectedIds.length > 1) reference.selectedIds = selectedIds;
+      }
+    }
     const base = db
       .prepare(
         "SELECT doc FROM boards WHERE chat=? AND id=? AND author='assistant' AND revision<=? ORDER BY revision DESC LIMIT 1",

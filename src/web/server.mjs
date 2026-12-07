@@ -320,7 +320,7 @@ async function stageMessage(request, origin, bridge, resolveBoards) {
   const refs = form.getAll('board');
   let ref;
   if (refs.length) {
-    try { if (refs.length === 1 && typeof refs[0] === 'string' && refs[0].length < 1024) ref = JSON.parse(refs[0]); } catch {}
+    try { if (refs.length === 1 && typeof refs[0] === 'string' && refs[0].length < 262144) ref = JSON.parse(refs[0]); } catch {}
     if (!ref || !Number.isSafeInteger(ref.revision)) throw new WebError(400, '消息画板引用无效。');
   }
   const uploads = [...files, ...recordings];
@@ -635,7 +635,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         throw new WebError(403, '请求来源不匹配。');
       if (method === 'GET') {
         const id = url.searchParams.get('id');
-        respond(response,200,boardOperation(businessRoot,chatId,{operation:'read',id},'user'));
+        const revision = url.searchParams.has('revision') ? Number(url.searchParams.get('revision')) : undefined;
+        respond(response,200,boardOperation(businessRoot,chatId,{operation:'read',id,revision},'user'));
       } else if (method === 'POST') {
         const {id,baseRevision,document} = await jsonBody(request,900000,'画板');
         respond(response,200,boardOperation(businessRoot,chatId,{operation:'save',id,baseRevision,document},'user'));
@@ -965,12 +966,26 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     } else if (method === 'POST' && url.pathname === '/api/messages') {
       let pending = [];
       const id = await stageMessage(request, requestOrigin, chat, ref => {
-        const focus = ref && boardOperation(businessRoot, chatId, {...ref, operation: 'reference'});
+        const pin = (entry) => {
+          if (!entry || !Number.isSafeInteger(entry.revision)) throw new WebError(400, '消息画板引用无效。');
+          return boardOperation(businessRoot, chatId, {...entry, operation: 'reference'});
+        };
+        const focus = ref && pin(ref);
+        const extra = ref?.alsoSelected ?? [];
+        if (!Array.isArray(extra)) throw new WebError(400, '消息画板引用无效。');
+        const selections = new Map(focus ? [[focus.id, focus]] : []);
+        for (const entry of extra) {
+          if (selections.has(entry?.id)) throw new WebError(400, '画板引用重复。');
+          const saved = pin(entry);
+          selections.set(saved.id, saved);
+        }
         pending = pendingBoardChanges(businessRoot, chatId);
         const primary = focus ?? pending[0];
         if (!primary) return null;
-        const alsoChanged = pending.filter(other => other.id !== primary.id || other.revision > primary.revision);
-        return alsoChanged.length ? {...primary, alsoChanged} : primary;
+        selections.set(primary.id, primary);
+        const alsoChanged = pending.filter(other => !selections.has(other.id) || other.revision > selections.get(other.id).revision);
+        const alsoSelected = [...selections.values()].filter(other => other.id !== primary.id);
+        return {...primary, ...(alsoSelected.length ? {alsoSelected} : {}), ...(alsoChanged.length ? {alsoChanged} : {})};
       });
       try { acknowledgeBoardChanges(businessRoot, chatId, pending); }
       catch (error) { console.error('Could not acknowledge submitted board changes:', error.message); }

@@ -411,6 +411,7 @@ web class compile: 'messagesFromRecords: rows displayIds: ids
     at: ''attachments'' put: attachments;
     at: ''corrections'' put: (corrections isArray ifTrue: [ corrections select: #isString ] ifFalse: [ #() ]);
     yourself.
+   message at: ''board'' ifPresent: [ :ref | user at: ''board'' put: ref ].
    reply ifNil: [ user at: ''cancellable'' put: true ].
    (reply notNil and: [ reply at: ''cancelled'' ifAbsent: [ false ] ])
     ifTrue: [ user at: ''cancelled'' put: true ].

@@ -1285,6 +1285,7 @@ async function refreshState() {
     $("entry").hidden = true;
     if (opening) {
       showEntryStatus("");
+      renderDraftBoardReferences();
       syncWorkspacePage();
       syncReplyNotifications();
     } else if (activeMessageId !== previousActiveId || suspendedMessageId !== previousSuspendedId || wasBusy !== busy) {
@@ -1659,7 +1660,8 @@ function renderTable(lines, start) {
   return { container, end };
 }
 
-const boardModule = () => import("/chat-board.mjs");
+let boardLoad;
+const boardModule = () => boardLoad ??= import("/chat-board.mjs");
 function renderAnswer(target, text, renderDiagrams = true, boardChat) {
   const fragment = document.createDocumentFragment();
   const diagrams = [];
@@ -1898,6 +1900,66 @@ function attachmentChip(file, onRemove, owner = chatId) {
   return item;
 }
 
+function renderBoardReferences(list, refs, owner, board, draft = false) {
+  const signature = JSON.stringify([owner, refs]);
+  if (list.dataset.references === signature) return;
+  list.dataset.references = signature;
+  list.replaceChildren();
+  list.hidden = !refs.length;
+  for (const ref of refs) {
+    const ids = board.selectionIds(ref);
+    const labels = board.referenceLabels(owner, ref, api, chatPath, draft);
+    for (const id of ids.length ? ids : [null]) {
+      const chip = element("li", "attachment-chip board-reference");
+      const label = element("span", "attachment-label");
+      const copy = element("span", "board-reference-copy");
+      const name = element("span", "attachment-name", id || "画板");
+      const source = element("small", "attachment-name", "画板 · 第 " + ref.revision + " 版");
+      copy.append(name, source);
+      label.append(LoomIcons.create("layers"), copy);
+      chip.append(label);
+      let remove;
+      if (draft) {
+        remove = element("button", "quiet attachment-remove");
+        remove.type = "button";
+        remove.append(LoomIcons.create("x"));
+        remove.setAttribute("aria-label", "移除画板引用");
+        remove.disabled = Boolean(pendingSend()) || recording?.phase === "finishing";
+        remove.onclick = () => board.removeReference(owner, ref.id, id);
+        chip.append(remove);
+      }
+      list.append(chip);
+      labels.then(({title, labels}) => {
+        name.textContent = labels.get(id) || (id ? id : title);
+        source.textContent = id ? title : "第 " + ref.revision + " 版";
+        chip.title = [title, labels.get(id), "第 " + ref.revision + " 版"].filter(Boolean).join(" · ");
+        remove?.setAttribute("aria-label", "移除画板引用 " + chip.title);
+      }).catch(() => { chip.title = "画板 " + ref.id + " · 第 " + ref.revision + " 版"; });
+    }
+  }
+}
+
+function renderDraftBoardReferences() {
+  const owner = chatId, group = $("draftBoardContext"), list = $("draftBoardRefs"), toggle = $("multiBoardRefs");
+  if (!authenticated || (!sessionStorage.getItem("loom-board:" + owner) && !boardLoad)) {
+    group.hidden = true;
+    return;
+  }
+  boardModule().then(board => {
+    if (owner !== chatId || !authenticated) return;
+    const refs = board.draftReferences(owner), multi = board.multipleSelection(owner);
+    group.hidden = !refs.length && !multi;
+    toggle.setAttribute("aria-pressed", String(multi));
+    toggle.textContent = multi ? "完成多选" : "多选";
+    toggle.title = "可在同一张或不同画板上继续点选对象";
+    toggle.onclick = () => board.setMultipleSelection(owner, !multi);
+    renderBoardReferences(list, refs, owner, board, true);
+  });
+}
+window.addEventListener("loom-board-selection", event => {
+  if (event.detail === chatId) renderDraftBoardReferences();
+});
+
 function newMessage(card) {
   const row = element("li", "message");
   const time = element("time", "message-time");
@@ -1911,6 +1973,9 @@ function newMessage(card) {
   artifacts.hidden = true;
   const attachments = element("ul", "attachment-list message-attachments");
   attachments.setAttribute("aria-label", "附件");
+  const boardRefs = element("ul", "attachment-list message-attachments");
+  boardRefs.setAttribute("aria-label", "随消息发送的画板引用");
+  boardRefs.hidden = true;
   const corrections = element("div", "message-corrections");
   const correctionList = element("ul");
   corrections.append(element("p", "", "补充"), correctionList);
@@ -1933,11 +1998,11 @@ function newMessage(card) {
   error.setAttribute("role", "alert");
   error.hidden = true;
   state.append(status, promote, cancel, error);
-  body.append(attachments, audio, content, artifacts, corrections);
+  body.append(attachments, boardRefs, audio, content, artifacts, corrections);
   details.append(state);
   footer.append(details, time);
   row.append(body, footer);
-  const node = { card, row, footer, details, time, audio, voiceFallback, content, attachments, artifacts, corrections, correctionList, state, statusText, dots, promote, cancel, error };
+  const node = { card, row, footer, details, time, audio, voiceFallback, content, attachments, boardRefs, artifacts, corrections, correctionList, state, statusText, dots, promote, cancel, error };
   promote.addEventListener("click", () => actOnMessage(node, "promote"));
   cancel.addEventListener("click", () => actOnMessage(node, "cancel"));
   return node;
@@ -2035,6 +2100,16 @@ function updateMessage(node, data) {
     node.attachmentSignature = attachmentSignature;
   }
   const audio = data.audio;
+  const ref = user && data.board;
+  const refSignature = JSON.stringify(ref || null);
+  if (node.refSignature !== refSignature) {
+    node.refSignature = refSignature;
+    if (ref) boardModule().then(board => {
+      if (node.refSignature === refSignature)
+        renderBoardReferences(node.boardRefs, [ref, ...(ref.alsoSelected || []), ...(ref.alsoChanged || [])], owner, board);
+    });
+    else { node.boardRefs.hidden = true; delete node.boardRefs.dataset.references; node.boardRefs.replaceChildren(); }
+  }
   if (publicSession && (audio?.url || attachments.some((file) => file.url))) {
     media.add(node);
     node.refreshMediaAt = Date.now() + mediaRefreshInterval;
@@ -2418,6 +2493,7 @@ function updateComposer() {
   fileInput.disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
   for (const button of $("draftFiles").querySelectorAll("button")) button.disabled = attachmentsLocked;
+  for (const button of $("draftBoardContext").querySelectorAll("button")) button.disabled = attachmentsLocked;
   syncVoiceSurface();
   updateToolbarControls();
 }
@@ -2432,6 +2508,7 @@ function resizeComposer() {
 
 function renderDraftFiles() {
   renderChatAttachments();
+  renderDraftBoardReferences();
   updateComposer();
 }
 
@@ -2669,7 +2746,7 @@ function confirmRecording() {
 async function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
   const body = new FormData();
   body.set("text", text);
-  if (sessionStorage.getItem("loom-board:" + destination)) {
+  if (boardLoad || sessionStorage.getItem("loom-board:" + destination)) {
     const ref = await (await boardModule()).messageReference(destination);
     if (ref) body.set("board", JSON.stringify(ref));
   }

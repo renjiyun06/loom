@@ -84,6 +84,19 @@ test('direct SQLite reads preserve history order, attachment ownership and reply
   assert.deepEqual(await reader.history(1), {messages: [], nextBefore: null});
 });
 
+test('user messages retain their pinned board references in current state and history', async t => {
+  const {reader, submit, reply} = await fixture(t, 1);
+  const board = {id: 'board-a', revision: 2, selected: 'mb', selectedIds: ['ma', 'mb'],
+    alsoSelected: [{id: 'board-b', revision: 1, selected: 'g1'}]};
+  submit('first', 1, {text: '比较这些节点', board});
+  reply('first', {text: '已比较'});
+  const current = (await reader.state()).messages;
+  assert.deepEqual(current[0].board, board);
+  assert.equal(current[1].board, undefined);
+  submit('second', 2, {text: '再问一个问题'});
+  assert.deepEqual((await reader.history(2)).messages[0].board, board);
+});
+
 test('standalone assistant messages keep their author across polling, history and reopening', async t => {
   const {reader, submit, reply, setupRuntime} = await fixture(t, 2);
   submit('question', 1, {text: 'first question'});

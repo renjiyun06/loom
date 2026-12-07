@@ -3965,6 +3965,41 @@ async function run() {
     }
     await shell.focus('#railChatList button:last-child');
     assert.ok(await shell.$eval('#railChatList', group => group.scrollTop > 0));
+    const divider = '#chatWidthSeparator';
+    const chatWidths = () => shell.evaluate(() => {
+      const width = id => document.getElementById(id).getBoundingClientRect().width;
+      return [width('messageScroll'), width('chatActivityRail')];
+    });
+    const [left, right] = await chatWidths();
+    assert.ok(Math.abs(left / (left + right) - .55) < .001);
+    const handle = await shell.$eval(divider, node => {
+      const box = node.getBoundingClientRect();
+      const points = [.05, .5, .95].map(f => [box.left + 2, box.top + box.height * f]);
+      return {point: points[1], fullHeight: points.every(p => document.elementFromPoint(...p) === node)};
+    });
+    assert.ok(handle.fullHeight);
+    const [x, y] = handle.point;
+    await shell.mouse.move(x, y);
+    await shell.mouse.down();
+    await shell.mouse.move(x - (left + right) / 10, y, {steps: 6});
+    await shell.mouse.up();
+    const resized = await chatWidths();
+    assert.ok(resized[0] < left && resized[1] > right);
+    assert.equal(await shell.$eval(divider, node => node.ariaValueNow), '45');
+    assert.equal(await shell.$eval('#chatRailSeparator', node => node.ariaValueNow), '60');
+    await shell.reload();
+    await shell.waitForSelector(divider, {visible:true});
+    assert.deepEqual(await chatWidths(), resized);
+    await shell.focus(divider);
+    await shell.keyboard.press('ArrowRight');
+    assert.equal(await shell.$eval(divider, node => node.ariaValueNow), '50');
+    await shell.setViewport({width:390, height:780});
+    await shell.waitForSelector(divider, {hidden:true});
+    await shell.waitForFunction(() => document.getElementById('messageScroll').clientWidth === innerWidth);
+    await shell.setViewport({width:960, height:720});
+    await shell.waitForSelector(divider, {visible:true});
+    const [restoredLeft, restoredRight] = await chatWidths();
+    assert.ok(Math.abs(restoredLeft - restoredRight) <= 1);
     assert.deepEqual(errors, []);
     console.log('Composer switching, separate drafts and submission, activity streams and desktop/mobile queues passed.');
     return;

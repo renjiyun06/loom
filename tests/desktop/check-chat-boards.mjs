@@ -98,6 +98,14 @@ try {
       rect('chatActivityToggle').right <= rect('queueToggle').left + 1];
   });
   assert.deepEqual(railLayout, [true, true, true]);
+  await page.waitForSelector('#railChats[open] > summary', {visible: true});
+  const headerEdges = await page.evaluate(() => {
+    const edge = (selector, side) => getComputedStyle(document.querySelector(selector))
+      .getPropertyValue('border-block-' + side);
+    return [edge('#chatActivityPanel', 'start'), edge('#railBoardsTitle', 'end'), edge('#railChatsTitle', 'end')];
+  });
+  assert.match(headerEdges[0], /^1px solid /);
+  assert.deepEqual(headerEdges.slice(1), [headerEdges[0], headerEdges[0]]);
   const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
   await page.click(gallery + ' button[aria-label="放大画布"]');
   assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);

@@ -529,16 +529,20 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
   reload() { stopToolbarRead(); refreshToolbar(true); callQueue?.reload(); },
 });
 const chatRail = $("chatActivityRail");
-const chatRailSeparator = $("chatRailSeparator");
-if (chatRailSeparator) bindChatRailSeparator(chatRailSeparator);
+bindWidthSeparator($("chatWidthSeparator"), {
+  layout: $("chat"), property: "--chat-width-share", preferenceKey: "loom-chat-width-share",
+  valueText: share => `聊天区 ${share}%，右栏 ${100 - share}%`,
+});
+bindWidthSeparator($("chatRailSeparator"), {
+  layout: chatRail, property: "--activity-share", preferenceKey: "loom-chat-activity-width-share",
+  valueText: share => `活动 ${share}%，队列 ${100 - share}%`, hideWith: [chatRail, $("callQueue")],
+});
 
-function bindChatRailSeparator(separator) {
-  const activity = $("chatActivityPanel");
-  const queue = $("callQueue");
-  const queuePanel = $("queuePanel");
+function bindWidthSeparator(separator, {layout, property, preferenceKey, valueText, hideWith = []}) {
+  if (!separator) return;
+  const [left, right] = separator.getAttribute("aria-controls").split(" ").map($);
   const min = Number(separator.getAttribute("aria-valuemin"));
   const max = Number(separator.getAttribute("aria-valuemax"));
-  const preferenceKey = "loom-chat-activity-width-share";
   let share = Number(separator.getAttribute("aria-valuenow"));
   let drag;
   try {
@@ -549,9 +553,9 @@ function bindChatRailSeparator(separator) {
 
   function setShare(percent) {
     share = Math.max(min, Math.min(max, Math.round(percent)));
-    chatRail.style.setProperty("--activity-share", String(share));
+    layout.style.setProperty(property, String(share));
     separator.setAttribute("aria-valuenow", String(share));
-    separator.setAttribute("aria-valuetext", `活动 ${share}%，队列 ${100 - share}%`);
+    separator.setAttribute("aria-valuetext", valueText(share));
   }
   function saveShare() {
     try { window.localStorage.setItem(preferenceKey, String(share)); } catch {}
@@ -561,15 +565,16 @@ function bindChatRailSeparator(separator) {
     drag = undefined;
     saveShare();
   }
+  const panels = [left, right, ...hideWith];
   function syncSeparator() {
-    separator.hidden = chatRail.hidden || activity.hidden || queue.hidden || queuePanel.hidden;
+    separator.hidden = panels.some(panel => panel.hidden);
     if (separator.hidden && drag && separator.hasPointerCapture(drag.id)) {
       separator.releasePointerCapture(drag.id);
       finishDrag();
     }
   }
   const observer = new MutationObserver(syncSeparator);
-  for (const node of [chatRail, activity, queue, queuePanel]) {
+  for (const node of panels) {
     observer.observe(node, {attributes: true, attributeFilter: ["hidden"]});
   }
   setShare(share);
@@ -577,11 +582,11 @@ function bindChatRailSeparator(separator) {
 
   separator.addEventListener("pointerdown", event => {
     if (!event.isPrimary || event.button !== 0 || separator.hidden) return;
-    const activityWidth = activity.getBoundingClientRect().width;
-    const total = activityWidth + queuePanel.getBoundingClientRect().width;
+    const leftWidth = left.getBoundingClientRect().width;
+    const total = leftWidth + right.getBoundingClientRect().width;
     if (!total) return;
     separator.setPointerCapture(event.pointerId);
-    drag = {id: event.pointerId, x: event.clientX, share: activityWidth / total * 100, total};
+    drag = {id: event.pointerId, x: event.clientX, share: leftWidth / total * 100, total};
   });
   separator.addEventListener("pointermove", event => {
     if (drag?.id !== event.pointerId) return;

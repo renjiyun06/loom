@@ -5,6 +5,47 @@ import './board-replay.mjs';
 
 const records = new Map();
 let boardViewCount = 0;
+const firstReplayKey = r => 'loom-board-played:' + r.chat + '/' + r.id;
+function needsFirstReplay(r) {
+  if (!r.replayId || r.replaySeen || r.autoReplayFailed) return false;
+  try { r.replaySeen = localStorage.getItem(firstReplayKey(r)) === '1'; } catch {}
+  return !r.replaySeen;
+}
+function rememberReplay(r) {
+  r.replaySeen = true;
+  try { localStorage.setItem(firstReplayKey(r), '1'); } catch {}
+}
+function loadReplay(r) {
+  return r.replaySnapshot ??= r.api(r.url + '?replay=' + r.replayId).catch(error => {
+    r.replaySnapshot = null;
+    throw error;
+  });
+}
+const canAutoPlay = view => view.inView && !view.drag && view.noteForm.hidden && !view.matches(':focus-within');
+async function playOnFirstView(r) {
+  if (document.hidden || r.autoReplayPending || !needsFirstReplay(r) || ![...r.views].some(canAutoPlay)) return;
+  r.autoReplayPending = true;
+  try {
+    const snapshot = await loadReplay(r);
+    if (document.hidden || !needsFirstReplay(r)) return;
+    const visible = [...r.views].filter(canAutoPlay);
+    if (!visible.length) return;
+    for (const view of visible) view.playSnapshot(snapshot, false);
+  } catch {
+    r.autoReplayFailed = true;
+  } finally {
+    r.autoReplayPending = false;
+    for (const view of r.views) view.draw();
+  }
+}
+const firstViewObserver = new IntersectionObserver(entries => {
+  for (const {target, intersectionRatio} of entries) target.inView = intersectionRatio >= 0.1;
+  for (const {target} of entries) {
+    if (!target.inView || !target.isConnected) continue;
+    playOnFirstView(target.record);
+    if (!target.surface.childElementCount) target.draw();
+  }
+}, {threshold: 0.1});
 const activeKey = (chat) => 'loom-board:' + chat;
 export function draftReferences(chat) {
   try {
@@ -237,12 +278,15 @@ class ChatBoard extends BoardScene {
       this.phoneLayout.addEventListener('change', this.syncLayout);
       this.syncLayout();
       this.observer.observe(this.surface);
+      firstViewObserver.observe(this);
       refresh(this.record);
     }
   }
   disconnectedCallback() {
     this.phoneLayout?.removeEventListener('change', this.syncLayout);
     this.observer?.disconnect();
+    firstViewObserver.unobserve(this);
+    this.inView = false;
     this.record?.views.delete(this);
     this.stopReplay();
     this.cancelDrag();
@@ -579,23 +623,29 @@ class ChatBoard extends BoardScene {
     if (this.replay || !r.replayId || this.replayButton.disabled) return;
     this.replayButton.disabled = true;
     try {
-      r.replaySnapshot ??= r.api(r.url + '?replay=' + r.replayId);
-      const snapshot = await r.replaySnapshot;
-      if (!this.isConnected || this.drag) return;
-      if (this.tip === '回放加载失败，请再试一次。') this.tip = '';
-      this.replay = document.createElement('loom-board-replay');
-      this.toggleAttribute('data-replaying', true);
-      this.surface.setAttribute('tabindex', '-1');
-      this.surface.setAttribute('aria-label', snapshot.document.title + ' · 第一版回放');
-      this.surface.parentElement.append(this.replay);
-      this.replay.start(this.surface, snapshot, () => this.stopReplay());
+      const snapshot = await loadReplay(r);
+      if (!this.isConnected || this.drag || this.replay) return;
+      this.playSnapshot(snapshot, true);
     } catch {
-      r.replaySnapshot = null;
-      this.stopReplay();
       this.tip = '回放加载失败，请再试一次。';
       this.status();
     } finally {
       this.replayButton.disabled = false;
+    }
+  }
+  playSnapshot(snapshot, focusControls) {
+    if (this.tip === '回放加载失败，请再试一次。') this.tip = '';
+    this.replay = document.createElement('loom-board-replay');
+    this.toggleAttribute('data-replaying', true);
+    this.surface.setAttribute('tabindex', '-1');
+    this.surface.setAttribute('aria-label', snapshot.document.title + ' · 第一版回放');
+    this.surface.parentElement.append(this.replay);
+    try {
+      this.replay.start(this.surface, snapshot, () => this.stopReplay(), focusControls);
+      rememberReplay(this.record);
+    } catch (error) {
+      this.stopReplay();
+      throw error;
     }
   }
   stopReplay() {
@@ -607,7 +657,7 @@ class ChatBoard extends BoardScene {
     this.surface.setAttribute('tabindex', '0');
     if (this.isConnected) {
       this.update();
-      if (restoreFocus) this.replayButton.focus({preventScroll: true});
+      if (restoreFocus) (this.replayButton.checkVisibility() ? this.replayButton : this.surface).focus({preventScroll: true});
       refresh(this.record);
     }
   }
@@ -719,6 +769,7 @@ class ChatBoard extends BoardScene {
   update() {
     const r = this.record;
     this.replayButton.hidden = !r.replayId;
+    playOnFirstView(r);
     if (r.doc) {
       if (!this.replay) this.surface.setAttribute('aria-label', r.doc.title);
       if (!this.initialTools) {
@@ -787,6 +838,8 @@ class ChatBoard extends BoardScene {
   }
   draw() {
     if (this.replay) return;
+    // The initial visible frame of a new board belongs to the drawing animation.
+    if (!this.surface.childElementCount && needsFirstReplay(this.record) && !this.matches(':focus-within')) return;
     const percent = Math.round((this.scale / paperUnit) * 100);
     const percentText = percent < 1 ? '<1%' : percent + '%';
     if (this.zoomValue.textContent !== percentText || !this.zoomValue.hasAttribute('aria-label')) {
@@ -1104,4 +1157,10 @@ document.fonts.addEventListener('loadingdone', (event) => {
   }
 });
 window.addEventListener('focus', visibleRefresh);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) for (const r of records.values()) {
+    playOnFirstView(r);
+    for (const view of r.views) if (view.inView && !view.surface.childElementCount) view.draw();
+  }
+});
 setInterval(visibleRefresh, 15000);

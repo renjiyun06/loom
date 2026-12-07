@@ -103,6 +103,19 @@ try {
   await page.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
   await page.goto(origin);
   const panel = '[data-id="board1-assistant"] loom-chat-board';
+  async function checkDrawingOnly(selector) {
+    await page.waitForSelector(selector + ' loom-board-replay', {visible: true});
+    const state = await page.$eval(selector, board => {
+      const player = board.querySelector('loom-board-replay'), surface = board.surface.getBoundingClientRect();
+      return [player.textContent.trim(), player.querySelector('div').checkVisibility(),
+        player.getBoundingClientRect().height === surface.height,
+        getComputedStyle(player.querySelector('.board-replay-surface')).backgroundColor];
+    });
+    assert.deepEqual(state, ['', false, true, 'rgba(0, 0, 0, 0)']);
+  }
+  await checkDrawingOnly(panel + '[data-replaying]');
+  assert.equal(await page.$eval('loom-chat-board[data-replaying]', b => b.contains(document.activeElement)), false);
+  await page.waitForFunction(() => !document.querySelector('loom-chat-board[data-replaying]'));
   await page.waitForSelector(panel + ' .board-point', {visible: true});
   const gallery = '#railBoardList loom-chat-board[data-board-id="' + id + '"]';
   await page.waitForSelector(gallery + ' .board-point', {visible: true});
@@ -1219,8 +1232,6 @@ try {
   } finally { legacy.close(); }
   assert.throws(() => run({operation: 'readReplay', id: obsoleteId}), e => e.status === 404);
   assert.equal(run({operation: 'read', id: plan.id}).replayId, arrows.replayId);
-  messages.push({id: 'legacy-plan', sequence: 15, role: 'assistant', text: replayFence(arrows.replayId)},
-    {id: 'retired-replay', sequence: 16, role: 'assistant', text: replayFence(obsoleteId)});
   await page.reload();
   const geometryBoard = '[data-id="board0-assistant"] loom-chat-board';
   const planBoard = '[data-id="legacy-plan"] loom-chat-board';
@@ -1229,7 +1240,8 @@ try {
     const trigger = selector + ' .board-replay-open';
     await page.waitForSelector(trigger, {visible: true});
     await page.click(trigger);
-    await page.waitForSelector(selector + '[data-replaying] loom-board-replay', {visible: true});
+    await checkDrawingOnly(selector + '[data-replaying]');
+    await page.click(selector + ' .board-replay-surface');
     await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' [data-object]')]
       .some(object => getComputedStyle(object).visibility === 'visible'), {}, selector);
     assert.equal(await page.$('dialog[open]'), null);
@@ -1240,7 +1252,6 @@ try {
   const originalSurface = await page.waitForSelector(geometryBoard + ' .board-surface');
   await openReplay(geometryBoard);
   assert.equal(await originalSurface.evaluate(node => node === node.closest('loom-chat-board').querySelector('.board-surface')), true);
-  assert.match(await page.$eval(geometryBoard + ' loom-board-replay', el => el.textContent), /第一版/);
   await page.waitForFunction(sel => {
     const line = document.querySelector(sel + ' [data-object="g4"][data-tracing] line:nth-child(2)');
     return line && parseFloat(getComputedStyle(line).strokeDashoffset) > 0;
@@ -1257,7 +1268,22 @@ try {
   await page.waitForSelector(geometryBoard + ':not([data-replaying]) .board-replay-open', {visible: true});
   assert.equal(await page.$$eval('[data-id="board0-assistant"] loom-chat-board', els => els.length), 1);
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
-  await openReplay(planBoard);
+  await page.waitForSelector(geometryBoard + ' .board-surface');
+  await page.$eval('#messageScroll', list => { list.scrollTop = (list.scrollHeight - list.clientHeight) / 2; });
+  await page.waitForFunction(() => {
+    const list = document.getElementById('messageScroll');
+    return list.scrollHeight - list.clientHeight - list.scrollTop > list.clientHeight;
+  });
+  messages.push({id: 'legacy-plan', sequence: 15, role: 'assistant', text: replayFence(arrows.replayId)},
+    {id: 'retired-replay', sequence: 16, role: 'assistant', text: replayFence(obsoleteId)});
+  await page.waitForFunction(sel => document.querySelector(sel)?.record?.replayId, {}, planBoard);
+  assert.deepEqual(await page.$eval(planBoard, board => [
+    board.getBoundingClientRect().top >= document.getElementById('messageScroll').getBoundingClientRect().bottom,
+    Boolean(board.replay || board.record.replaySnapshot),
+  ]), [true, false]);
+  await page.$eval(planBoard, board => board.scrollIntoView({block: 'center', behavior: 'instant'}));
+  await checkDrawingOnly(planBoard + '[data-replaying]');
+  await page.tap(planBoard + ' .board-replay-surface');
   await page.tap(control(planBoard, '下一步'));
   assert.deepEqual(await visibleObjects(planBoard), [client.id, service.id, connector.id].sort());
   assert.equal(await page.$eval(planBoard + ' .board-surface .diagram-hit', el => getComputedStyle(el).pointerEvents), 'none');
@@ -1266,10 +1292,14 @@ try {
   const during = saveRemote(plan.id, editedPlan.revision, livePlan);
   await page.keyboard.press('Delete');
   await page.tap(control(planBoard, '继续播放'));
-  await page.waitForSelector(planBoard + ':not([data-replaying]) .board-replay-open', {visible: true});
+  await page.waitForSelector(planBoard + ':not([data-replaying]) .board-tools-toggle', {visible: true});
   await page.waitForFunction(sel => document.querySelector(sel + ' .board-surface')?.textContent.includes('回放期间修改'), {}, planBoard);
   assert.deepEqual(await visibleObjects(planBoard), [client.id]);
   assert.deepEqual(run({operation: 'read', id: plan.id}).revision, during.revision);
+  await page.reload();
+  await page.waitForSelector(planBoard + ' .diagram-shape');
+  await page.$eval(planBoard, board => board.scrollIntoView({block: 'center', behavior: 'instant'}));
+  assert.equal(await page.$eval(planBoard, board => board.replay || board.surface.querySelector('title').textContent), '回放期间修改');
   await openReplay(planBoard);
   await page.tap(control(planBoard, '返回最新版'));
   await page.waitForSelector(planBoard + ':not([data-replaying]) .board-replay-open', {visible: true});
@@ -1286,7 +1316,7 @@ try {
   await page.waitForSelector(planBoard + ' .diagram-shape', {visible: true});
   assert.equal(await page.$eval(planBoard + ' .diagram-shape title', el => el.textContent), '回放期间修改');
   assert.equal(await page.$('[data-id="retired-replay"] .board-replay-open'), null);
-  console.log('Passed in-place first-version playback, legacy messages, paused steps, automatic return to concurrent edits, manual exit and mobile.');
+  console.log('Passed first-visible autoplay, drawing-only presentation, reload persistence, manual replay and return to concurrent edits on desktop and phone.');
   console.log('Passed live board appends at the bottom, while reading earlier boards and with one board expanded.');
   console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');
   console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');

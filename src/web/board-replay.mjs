@@ -13,20 +13,29 @@ function button(label, icon, action) {
 }
 
 class BoardReplay extends BoardScene {
-  start(surface, snapshot, finish) {
+  start(surface, snapshot, finish, focusControls) {
     this.surface = surface;
     this.snapshot = snapshot;
     this.finish = finish;
     this.setAttribute('role', 'group');
     this.setAttribute('aria-label', '画板第一版回放');
-    this.caption = document.createElement('p');
-    this.caption.setAttribute('aria-live', 'polite');
-    this.counter = document.createElement('span');
+    const controls = document.createElement('div');
+    controls.hidden = true;
+    const reveal = document.createElement('button');
+    reveal.type = 'button';
+    reveal.className = 'board-replay-surface';
+    reveal.setAttribute('aria-label', '回放控制');
+    reveal.setAttribute('aria-expanded', 'false');
+    reveal.onclick = () => {
+      controls.hidden = !controls.hidden;
+      reveal.setAttribute('aria-expanded', String(!controls.hidden));
+    };
     this.previous = button('上一步', 'chevron-left', () => this.seek(this.index - 1));
     this.toggle = button('暂停', 'pause', () => this.togglePlaying());
     this.next = button('下一步', 'chevron-right', () => this.seek(this.index + 1));
     const exit = button('返回最新版', 'x', finish);
-    this.append(this.caption, this.counter, this.previous, this.toggle, this.next, exit);
+    controls.append(this.previous, this.toggle, this.next, exit);
+    this.append(reveal, controls);
     this.index = 0;
     this.elapsed = 0;
     this.playing = true;
@@ -35,7 +44,7 @@ class BoardReplay extends BoardScene {
     this.observer = new ResizeObserver(() => this.redraw());
     this.observer.observe(this.surface);
     this.schedule();
-    this.toggle.focus({preventScroll: true});
+    if (focusControls) reveal.focus({preventScroll: true});
   }
 
   disconnectedCallback() {
@@ -68,8 +77,6 @@ class BoardReplay extends BoardScene {
         node.removeAttribute('data-tracing');
       }
     });
-    this.counter.textContent = '第一版 · ' + (this.index + 1) + ' / ' + this.groups.length;
-    this.caption.textContent = this.snapshot.steps[this.index].caption;
     const focused = document.activeElement;
     this.previous.disabled = this.index === 0;
     this.next.disabled = this.index === this.groups.length - 1;

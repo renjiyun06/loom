@@ -341,7 +341,16 @@ try {
   const inputFocus = await border('#composer');
   assert.equal(inputFocus[0], '1px');
   const surface = panel + ' .board-surface';
-  const chatScroll = () => page.$eval('#messageScroll', e => e.scrollTop);
+  const chatScroll = () => page.$eval('#messageScroll', async e => {
+    // Wait for the preceding wheel or focus scroll and composer layout to settle.
+    let last = e.scrollTop, stable = 0;
+    for (let i = 0; i < 60 && stable < 4; i++) {
+      await new Promise(requestAnimationFrame);
+      stable = last === e.scrollTop ? stable + 1 : 0;
+      last = e.scrollTop;
+    }
+    return last;
+  });
   await page.hover(surface);
   const beforeReading = await chatScroll();
   await page.mouse.wheel({deltaY: -60});
@@ -358,6 +367,11 @@ try {
   await page.hover(surface);
   await page.$eval('#messageScroll', el => { el.scrollTop = Math.min(el.scrollTop, el.scrollHeight - el.clientHeight - 80); });
   const beforeReturn = await chatScroll();
+  const visibleSurface = await page.$eval(surface, el => {
+    const rect = el.getBoundingClientRect(), viewport = document.getElementById('messageScroll').getBoundingClientRect();
+    return [rect.x + rect.width / 2, (Math.max(rect.top, viewport.top) + Math.min(rect.bottom, viewport.bottom)) / 2];
+  });
+  await page.mouse.move(...visibleSurface);
   await page.mouse.wheel({deltaY: 60});
   await page.waitForFunction(top => document.querySelector('#messageScroll').scrollTop > top, {}, beforeReturn);
   assert.equal(await percentage(), zoomedPercentage);

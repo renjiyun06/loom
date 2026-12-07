@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import {createRequire} from 'node:module';
+import {DatabaseSync} from 'node:sqlite';
 import {root} from '../../src/tools/paths.mjs';
 import {boardOperation} from '../../src/tools/chat-boards.mjs';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
@@ -29,7 +30,9 @@ try {
   const geoReplay = run(replaySpec).replayId;
   const replayFence = token => ['```loom-board-replay', token, '```'].join('\n');
   assert.equal(run(replaySpec).replayId, geoReplay);
-  assert.throws(() => run({...replaySpec, revision: 99999}), e => e.status === 404);
+  assert.throws(() => run({...replaySpec, revision: 99999}), e => e.status === 400);
+  assert.throws(() => run({...replaySpec, steps: replaySpec.steps.map(s => ({...s, caption: s.caption + '。'}))}), e => e.status === 409);
+  assert.equal(run({operation: 'read', id}).replayId, geoReplay);
   assert.throws(() => run({...replaySpec, steps: replaySpec.steps.toReversed()}), e => e.status === 400);
   assert.throws(() => run({...replaySpec, steps: replaySpec.steps.slice(1, 2)}), e => e.status === 400);
   assert.throws(() => run({operation: 'readReplay', id: geoReplay}, 'cedar'), e => e.status === 404);
@@ -1148,58 +1151,90 @@ try {
   const oldFrame = run({operation: 'readReplay', id: geoReplay});
   assert.deepEqual(oldFrame.document, board.document);
   assert.notDeepEqual(oldFrame.document, run({operation: 'read', id}).document);
-  const arrows = run({operation: 'replay', id: architecture.id, revision: 8, steps: [
+  assert.throws(() => run({operation: 'replay', id: architecture.id, revision: 8, steps: []}), e => e.status === 400);
+  const plan = run({operation: 'create', message: 'initial-plan', key: 'plan',
+    document: run({operation: 'read', id: architecture.id, revision: 8}).document});
+  const arrows = run({operation: 'replay', id: plan.id, revision: 1, steps: [
     {caption: '先放置客户端和服务', objects: [client.id, service.id]},
     {caption: '客户端发起请求', objects: [connector.id]},
   ]});
-  const beforeReplayEdits = readDiagram().document;
-  const newFrame = run({operation: 'replay', id: architecture.id, revision: readDiagram().revision,
-    steps: [{caption: '修改后只保留客户端', objects: [client.id]}]});
-  assert.notEqual(arrows.replayId, newFrame.replayId);
-  messages.push({id: 'old-plan', sequence: 15, role: 'assistant', text: replayFence(arrows.replayId)},
-    {id: 'new-plan', sequence: 16, role: 'assistant', text: replayFence(newFrame.replayId)});
+  const saveRemote = (boardId, baseRevision, document) =>
+    boardOperation(fixture, 'main', {operation: 'save', id: boardId, baseRevision, document}, 'user');
+  const editedPlan = saveRemote(plan.id, 1, readDiagram().document);
+  const obsoleteId = 'a'.repeat(24);
+  const legacy = new DatabaseSync(path.join(fixture, 'state/chat-boards/boards.sqlite'));
+  try {
+    legacy.prepare('INSERT INTO board_replays VALUES(?,?,?,?,?)').run('main', obsoleteId, plan.id, 2, '[]');
+  } finally { legacy.close(); }
+  assert.throws(() => run({operation: 'readReplay', id: obsoleteId}), e => e.status === 404);
+  assert.equal(run({operation: 'read', id: plan.id}).replayId, arrows.replayId);
+  messages.push({id: 'legacy-plan', sequence: 15, role: 'assistant', text: replayFence(arrows.replayId)},
+    {id: 'retired-replay', sequence: 16, role: 'assistant', text: replayFence(obsoleteId)});
   await page.reload();
-  const openReplay = async message => {
-    const trigger = '[data-id="' + message + '"] .board-replay-open';
+  const geometryBoard = '[data-id="board0-assistant"] loom-chat-board';
+  const planBoard = '[data-id="legacy-plan"] loom-chat-board';
+  const openReplay = async selector => {
+    const trigger = selector + ' .board-replay-open';
     await page.waitForSelector(trigger, {visible: true});
     await page.click(trigger);
-    await page.waitForSelector('dialog.board-replay-dialog[open]', {visible: true});
-    await page.waitForFunction(() => [...document.querySelectorAll('dialog[open] [data-object]')]
-      .some(object => getComputedStyle(object).visibility === 'visible'));
+    await page.waitForSelector(selector + '[data-replaying] loom-board-replay', {visible: true});
+    await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' [data-object]')]
+      .some(object => getComputedStyle(object).visibility === 'visible'), {}, selector);
+    assert.equal(await page.$('dialog[open]'), null);
   };
-  const dialog = 'dialog.board-replay-dialog[open]';
-  const control = name => dialog + ' button[aria-label="' + name + '"]';
-  const visibleObjects = () => page.$$eval(dialog + ' [data-object]', els =>
-    els.filter(el => getComputedStyle(el).visibility === 'visible').map(el => el.dataset.object).sort());
-  await openReplay('board0-assistant');
-  assert.match(await page.$eval(dialog + ' header', el => el.textContent), /第 1 版/);
-  await page.waitForFunction(() => {
-    const line = document.querySelector('dialog[open] [data-object="g4"][data-tracing] line:nth-child(2)');
+  const control = (selector, name) => selector + ' loom-board-replay button[aria-label="' + name + '"]';
+  const visibleObjects = selector => page.$eval(selector, board => [...board.surface.children]
+    .filter(el => getComputedStyle(el).visibility === 'visible').map(el => el.dataset.object).sort());
+  const originalSurface = await page.waitForSelector(geometryBoard + ' .board-surface');
+  await openReplay(geometryBoard);
+  assert.equal(await originalSurface.evaluate(node => node === node.closest('loom-chat-board').querySelector('.board-surface')), true);
+  assert.match(await page.$eval(geometryBoard + ' loom-board-replay', el => el.textContent), /第一版/);
+  await page.waitForFunction(sel => {
+    const line = document.querySelector(sel + ' [data-object="g4"][data-tracing] line:nth-child(2)');
     return line && parseFloat(getComputedStyle(line).strokeDashoffset) > 0;
-  });
-  await page.click(control('暂停'));
-  const frozen = () => page.$eval(dialog + ' [data-object="g4"]', el => el.style.getPropertyValue('--remaining'));
+  }, {}, geometryBoard);
+  await page.click(control(geometryBoard, '暂停'));
+  const frozen = () => page.$eval(geometryBoard + ' [data-object="g4"]', el => el.style.getPropertyValue('--remaining'));
   const progress = await frozen();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await frozen(), progress);
-  await page.click(control('下一步'));
-  await page.click(control('下一步'));
-  assert.equal((await visibleObjects()).length, 10);
-  await page.click(control('重新播放'));
-  assert.equal(await page.$eval(dialog + ' footer span', el => el.textContent), '1 / 4');
+  await page.click(control(geometryBoard, '下一步'));
+  await page.click(control(geometryBoard, '下一步'));
+  assert.equal((await visibleObjects(geometryBoard)).length, 10);
   await page.keyboard.press('Escape');
-  assert.equal(await page.$(dialog), null);
+  await page.waitForSelector(geometryBoard + ':not([data-replaying]) .board-replay-open', {visible: true});
+  assert.equal(await page.$$eval('[data-id="board0-assistant"] loom-chat-board', els => els.length), 1);
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
-  await openReplay('old-plan');
-  await page.tap(control('下一步'));
-  assert.deepEqual(await visibleObjects(), [client.id, service.id, connector.id].sort());
-  await page.tap(control('关闭回放'));
-  await openReplay('new-plan');
-  await page.waitForSelector(control('重新播放'), {visible: true});
-  assert.deepEqual(await visibleObjects(), [client.id]);
-  await page.tap(control('关闭回放'));
-  assert.deepEqual(readDiagram().document, beforeReplayEdits);
-  console.log('Passed immutable authored geometry and architecture replays, tracing, pause, step, replay, edit isolation and mobile.');
+  await openReplay(planBoard);
+  await page.tap(control(planBoard, '下一步'));
+  assert.deepEqual(await visibleObjects(planBoard), [client.id, service.id, connector.id].sort());
+  assert.equal(await page.$eval(planBoard + ' .board-surface .diagram-hit', el => getComputedStyle(el).pointerEvents), 'none');
+  const livePlan = structuredClone(editedPlan.document);
+  livePlan.marks[0].label = '回放期间修改';
+  const during = saveRemote(plan.id, editedPlan.revision, livePlan);
+  await page.keyboard.press('Delete');
+  await page.tap(control(planBoard, '继续播放'));
+  await page.waitForSelector(planBoard + ':not([data-replaying]) .board-replay-open', {visible: true});
+  await page.waitForFunction(sel => document.querySelector(sel + ' .board-surface')?.textContent.includes('回放期间修改'), {}, planBoard);
+  assert.deepEqual(await visibleObjects(planBoard), [client.id]);
+  assert.deepEqual(run({operation: 'read', id: plan.id}).revision, during.revision);
+  await openReplay(planBoard);
+  await page.tap(control(planBoard, '返回最新版'));
+  await page.waitForSelector(planBoard + ':not([data-replaying]) .board-replay-open', {visible: true});
+  assert.deepEqual(await visibleObjects(planBoard), [client.id]);
+  const restoredPoint = await page.$eval(planBoard, board => {
+    board.scrollIntoView({block: 'center', behavior: 'instant'});
+    const box = board.surface.querySelector('.diagram-paper').getBoundingClientRect();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  });
+  await page.touchscreen.tap(...restoredPoint);
+  await page.tap(planBoard + ' button[aria-label="删除所选"]');
+  await page.waitForSelector(planBoard + ' .diagram-shape', {hidden: true});
+  await page.tap(planBoard + ' button[aria-label="撤销"]');
+  await page.waitForSelector(planBoard + ' .diagram-shape', {visible: true});
+  assert.equal(await page.$eval(planBoard + ' .diagram-shape title', el => el.textContent), '回放期间修改');
+  assert.equal(await page.$('[data-id="retired-replay"] .board-replay-open'), null);
+  console.log('Passed in-place first-version playback, legacy messages, paused steps, automatic return to concurrent edits, manual exit and mobile.');
   console.log('Passed live board appends at the bottom, while reading earlier boards and with one board expanded.');
   console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');
   console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');

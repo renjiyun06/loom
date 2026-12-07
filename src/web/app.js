@@ -2073,12 +2073,20 @@ function renderAnswer(target, text, renderDiagrams = true, boardChat) {
         }
         if (boardChat && code.language === "loom-board-replay" && /^[a-f0-9]{24}$/.test(code.node.textContent.trim())) {
           const id = code.node.textContent.trim();
-          const replay = document.createElement("loom-board-replay");
-          code.node.parentElement.replaceWith(replay);
-          import("/board-replay.mjs").then(() => {
-            customElements.upgrade(replay);
-            replay.init(() => api(chatPath("boards", boardChat) + "?replay=" + id));
-          }).catch(() => { replay.textContent = "回放加载失败，请刷新后重试。"; });
+          // Older replies included a separate replay fence after the board.
+          const block = code.node.parentElement;
+          if (code.previousBlock?.matches("loom-chat-board")) block.remove();
+          else {
+            const slot = document.createElement("loom-chat-board");
+            block.replaceWith(slot);
+            api(chatPath("boards", boardChat) + "?replay=" + id).then(snapshot => {
+              slot.dataset.boardId = snapshot.id;
+              openBoardView(slot, boardChat, snapshot.id);
+            }).catch(error => {
+              if (error.status === 404) slot.remove();
+              else slot.textContent = "画板加载失败，请刷新后重试。";
+            });
+          }
         }
         code = undefined;
       } else {

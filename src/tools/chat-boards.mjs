@@ -217,11 +217,12 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       'PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS boards(chat TEXT,id TEXT,revision INTEGER,author TEXT,doc TEXT,PRIMARY KEY(chat,id,revision))',
     );
     db.exec('BEGIN IMMEDIATE');
+    db.exec(`CREATE TABLE IF NOT EXISTS board_replays(chat TEXT,id TEXT,board_id TEXT,revision INTEGER,steps TEXT,PRIMARY KEY(chat,id));
+      CREATE INDEX IF NOT EXISTS board_replays_by_board ON board_replays(chat,board_id,revision)`);
     if (req.operation === 'readReplay') {
-      const replay = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_replays'").get() &&
-        db.prepare(`SELECT b.doc, r.board_id, r.revision, r.steps FROM board_replays r
+      const replay = db.prepare(`SELECT b.doc, r.board_id, r.revision, r.steps FROM board_replays r
           JOIN boards b ON b.chat=r.chat AND b.id=r.board_id AND b.revision=r.revision
-          WHERE r.chat=? AND r.id=?`).get(chat, req.id);
+          WHERE r.chat=? AND r.id=? AND r.revision=1`).get(chat, req.id);
       if (!replay) fail(404, '找不到这次绘制过程。');
       db.exec('COMMIT');
       return {id: replay.board_id, revision: replay.revision, document: JSON.parse(replay.doc), steps: JSON.parse(replay.steps)};
@@ -262,7 +263,7 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       }
     } else if (!create) {
       check(['read', 'reference', 'replay'].includes(req.operation), '未知画板操作。');
-      if (req.operation === 'replay') check(Number.isSafeInteger(req.revision), '回放需要指定画板版本。');
+      if (req.operation === 'replay') check(req.revision === 1, '只能为画板第一版创建回放。');
       if (req.revision != null) {
         check(Number.isSafeInteger(req.revision) && req.revision >= 1, '画板版本无效。');
         row = rowAt.get(chat, id, req.revision);
@@ -270,10 +271,12 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       }
     }
     const document = JSON.parse(row.doc);
+    const firstReplay = ['replay', 'read'].includes(req.operation) &&
+      db.prepare('SELECT id FROM board_replays WHERE chat=? AND board_id=? AND revision=1 ORDER BY rowid LIMIT 1').get(chat, id);
     if (req.operation === 'replay') {
       const steps = JSON.stringify(replaySteps(document, req.steps));
       const replayId = createHash('sha256').update(JSON.stringify([chat, id, row.revision, steps])).digest('hex').slice(0, 24);
-      db.exec('CREATE TABLE IF NOT EXISTS board_replays(chat TEXT,id TEXT,board_id TEXT,revision INTEGER,steps TEXT,PRIMARY KEY(chat,id))');
+      if (firstReplay && firstReplay.id !== replayId) fail(409, '这块画板已有第一版的绘制过程。');
       db.prepare('INSERT OR IGNORE INTO board_replays VALUES(?,?,?,?,?)').run(chat, replayId, id, row.revision, steps);
       db.exec('COMMIT');
       return {replayId, id, revision: row.revision};
@@ -302,6 +305,7 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       author: row.author,
       document,
       userChanges: changes(base ? JSON.parse(base.doc) : document, document),
+      ...(firstReplay ? {replayId: firstReplay.id} : {}),
     };
     if (author === 'assistant' && req.operation === 'read')
       result.values = Object.fromEntries(new Geometry().load(document.geometry).evaluate());

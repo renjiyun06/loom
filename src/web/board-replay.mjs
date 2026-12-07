@@ -1,5 +1,4 @@
 import {BoardScene} from './board-scene.mjs';
-import {svg} from './board-diagram.mjs';
 
 function button(label, icon, action) {
   const control = document.createElement('button');
@@ -12,49 +11,20 @@ function button(label, icon, action) {
 }
 
 class BoardReplay extends BoardScene {
-  init(load) {
-    this.load = load;
-    this.openButton = button('回看绘制过程', 'play', () => this.open());
-    this.openButton.className = 'board-replay-open';
-    this.openButton.setAttribute('aria-haspopup', 'dialog');
-    this.openButton.append('回看绘制过程');
-    this.append(this.openButton);
-  }
-
-  async open() {
-    this.openButton.disabled = true;
-    try {
-      this.snapshot ??= await this.load();
-    } catch {
-      this.openButton.lastChild.textContent = '重新加载绘制过程';
-      return;
-    } finally {
-      this.openButton.disabled = false;
-    }
-    if (!this.isConnected || this.dialog) return;
-    this.openButton.lastChild.textContent = '回看绘制过程';
-    const {document: doc, revision} = this.snapshot;
-    const dialog = this.dialog = document.createElement('dialog');
-    dialog.className = 'board-replay-dialog';
-    dialog.setAttribute('aria-label', doc.title + '的绘制过程');
-    const header = document.createElement('header'), title = document.createElement('strong');
-    title.textContent = doc.title;
-    const version = document.createElement('small');
-    version.textContent = '原回复 · 第 ' + revision + ' 版';
-    header.append(title, version, button('关闭回放', 'x', () => dialog.close()));
-    this.surface = svg('svg', {class: 'board-surface', role: 'img', 'aria-label': doc.title});
+  start(surface, snapshot, finish) {
+    this.surface = surface;
+    this.snapshot = snapshot;
+    this.finish = finish;
+    this.setAttribute('role', 'group');
+    this.setAttribute('aria-label', '画板第一版回放');
     this.caption = document.createElement('p');
     this.caption.setAttribute('aria-live', 'polite');
     this.counter = document.createElement('span');
-    const controls = document.createElement('footer');
     this.previous = button('上一步', 'chevron-left', () => this.seek(this.index - 1));
     this.toggle = button('暂停', 'pause', () => this.togglePlaying());
     this.next = button('下一步', 'chevron-right', () => this.seek(this.index + 1));
-    controls.append(this.counter, this.previous, this.toggle, this.next);
-    dialog.append(header, this.surface, this.caption, controls);
-    this.append(dialog);
-    dialog.addEventListener('close', () => this.cleanup(), {once: true});
-    dialog.showModal();
+    const exit = button('返回最新版', 'x', finish);
+    this.append(this.caption, this.counter, this.previous, this.toggle, this.next, exit);
     this.index = 0;
     this.elapsed = 0;
     this.playing = true;
@@ -63,24 +33,17 @@ class BoardReplay extends BoardScene {
     this.observer = new ResizeObserver(() => this.redraw());
     this.observer.observe(this.surface);
     this.schedule();
+    this.toggle.focus({preventScroll: true});
   }
 
   disconnectedCallback() {
-    this.cleanup();
-  }
-
-  cleanup() {
-    if (!this.dialog) return;
     cancelAnimationFrame(this.frame);
     this.observer?.disconnect();
-    this.dialog.remove();
-    this.dialog = this.groups = null;
     this.playing = false;
-    if (this.isConnected) this.openButton.focus({preventScroll: true});
   }
 
   redraw() {
-    if (!this.dialog?.open || !this.surface.clientWidth) return;
+    if (!this.isConnected || !this.surface.clientWidth || !this.surface.clientHeight) return;
     this.fitDocument(this.snapshot.document);
     this.renderDocument(this.snapshot.document);
     const nodes = new Map([...this.surface.children].map(node => [node.dataset.object, node]));
@@ -103,10 +66,13 @@ class BoardReplay extends BoardScene {
         node.removeAttribute('data-tracing');
       }
     });
-    this.counter.textContent = (this.index + 1) + ' / ' + this.groups.length;
+    this.counter.textContent = '第一版 · ' + (this.index + 1) + ' / ' + this.groups.length;
     this.caption.textContent = this.snapshot.steps[this.index].caption;
+    const focused = document.activeElement;
     this.previous.disabled = this.index === 0;
     this.next.disabled = this.index === this.groups.length - 1;
+    if ((focused === this.previous || focused === this.next) && focused.disabled)
+      this.toggle.focus({preventScroll: true});
     this.paint();
     this.labelToggle();
   }
@@ -131,45 +97,39 @@ class BoardReplay extends BoardScene {
     cancelAnimationFrame(this.frame);
     this.playing = false;
     this.index = index;
-    this.elapsed = this.duration;
+    this.elapsed = this.duration - 700;
     this.showStep();
   }
 
-  get ended() {
-    return this.index === this.groups.length - 1 && this.elapsed >= this.duration;
-  }
-
   labelToggle() {
-    const label = this.playing ? '暂停' : this.ended ? '重新播放' : '继续播放';
+    const label = this.playing ? '暂停' : '继续播放';
     this.toggle.title = label;
     this.toggle.setAttribute('aria-label', label);
-    this.toggle.replaceChildren(LoomIcons.create(this.playing ? 'pause' : this.ended ? 'rotate-ccw' : 'play'));
+    this.toggle.replaceChildren(LoomIcons.create(this.playing ? 'pause' : 'play'));
   }
 
   togglePlaying() {
     cancelAnimationFrame(this.frame);
     this.playing = !this.playing;
-    if (this.playing) {
-      if (this.ended) {
-        this.index = this.elapsed = 0;
-        this.showStep();
-      }
-      this.schedule();
-    }
+    if (this.playing) this.schedule();
     this.labelToggle();
   }
 
   schedule() {
     let last = performance.now();
     const tick = now => {
-      if (!this.playing || !this.dialog?.open) return;
+      if (!this.playing || !this.isConnected) return;
+      if (!this.groups) {
+        last = now;
+        this.frame = requestAnimationFrame(tick);
+        return;
+      }
       this.elapsed += Math.min(100, now - last);
       last = now;
       this.paint();
       if (this.elapsed >= this.duration) {
-        if (this.ended) {
-          this.playing = false;
-          this.labelToggle();
+        if (this.index === this.groups.length - 1) {
+          this.finish();
           return;
         }
         this.index++;

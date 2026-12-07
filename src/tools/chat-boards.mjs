@@ -192,20 +192,55 @@ function automaticReplaySteps(document) {
   return steps;
 }
 
+function replayEffects(effects, drawn) {
+  check(Array.isArray(effects) && effects.length <= drawn.size, '请为已出场的对象指定强调效果。');
+  const used = new Set();
+  return effects.map(effect => {
+    check(Array.isArray(effect?.targets) && effect.targets.length > 0, '强调效果需要目标对象。');
+    for (const id of effect.targets) {
+      check(drawn.has(id) && !used.has(id), '强调对象须已出场，每步只能指定一次。');
+      used.add(id);
+    }
+    const result = {targets: effect.targets};
+    for (const [field, low, high] of [['scale', 0.1, 5], ['rotate', -360, 360], ['opacity', 0, 1]]) {
+      const value = effect[field];
+      if (value === undefined) continue;
+      check(Number.isFinite(value) && value >= low && value <= high, '回放效果参数超出范围：' + field);
+      result[field] = value;
+    }
+    if (effect.highlight !== undefined) {
+      check(typeof effect.highlight === 'boolean', 'highlight 须为布尔值。');
+      result.highlight = effect.highlight;
+    }
+    check(Object.keys(result).length > 1, '请指定缩放、旋转、透明度或高亮。');
+    return result;
+  });
+}
+
 function replaySteps(document, steps) {
   const remaining = new Map(objects(document).map(object => [object.id, object]));
-  check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size, '请提供绘制步骤。');
+  const drawn = new Set();
+  check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size + 500, '请提供回放步骤。');
   const result = steps.map(step => {
-    check(typeof step?.caption === 'string' && step.caption.trim() && step.caption.length <= 500 &&
-      Array.isArray(step.objects) && step.objects.length > 0, '每步需要说明和按绘制顺序排列的对象。');
-    for (const id of step.objects) {
+    check(typeof step?.caption === 'string' && step.caption.trim() && step.caption.length <= 500, '每步需要讲解说明。');
+    const ids = step.objects === undefined ? [] : step.objects;
+    check(Array.isArray(ids) && (ids.length || drawn.size), '请先绘制对象，再编排讲解。');
+    for (const id of ids) {
       const object = remaining.get(id);
       check(object, '步骤含有未知或重复的画板对象。');
       const parents = object.type === 'connector' ? [object.from, object.to] : object.parents ?? [];
       check(parents.every(parent => !remaining.has(parent)), '请先绘制这一步依赖的对象。');
       remaining.delete(id);
+      drawn.add(id);
     }
-    return {caption: step.caption.trim(), objects: step.objects};
+    const normalized = {caption: step.caption.trim(), objects: ids};
+    if (step.effects !== undefined) normalized.effects = replayEffects(step.effects, drawn);
+    for (const [field, low, high] of [['durationMs', 100, 120000], ['transitionMs', 0, 120000]]) {
+      if (step[field] === undefined) continue;
+      check(Number.isInteger(step[field]) && step[field] >= low && step[field] <= high, '回放时间超出范围：' + field);
+      normalized[field] = step[field];
+    }
+    return normalized;
   });
   check(!remaining.size, '回放的最后一步须包含完整的画板。');
   return result;

@@ -1,6 +1,15 @@
 import {BoardScene} from './board-scene.mjs';
+import {svg} from './board-diagram.mjs';
 
 const playbackRate = 1.25;
+
+function effectFrame(effect = {}) {
+  return {
+    transform: 'rotate(' + (effect.rotate ?? 0) + 'deg) scale(' + (effect.scale ?? 1) + ')',
+    opacity: effect.opacity ?? 1,
+    filter: effect.highlight ? 'drop-shadow(0 0 3px #bd7900)' : 'none',
+  };
+}
 
 function button(label, icon, action) {
   const control = document.createElement('button');
@@ -109,6 +118,13 @@ class BoardReplay extends BoardScene {
   start(surface, snapshot, finish, focusControls, firstSound, loadAudio) {
     this.surface = surface;
     this.snapshot = snapshot;
+    this.effectSteps = snapshot.steps.map(step => {
+      const states = new Map();
+      for (const effect of step.effects ?? [])
+        for (const id of effect.targets) states.set(id, effect);
+      return states;
+    });
+    this.animations = [];
     this.finish = finish;
     this.setAttribute('role', 'group');
     this.setAttribute('aria-label', '画板第一版回放');
@@ -152,6 +168,7 @@ class BoardReplay extends BoardScene {
 
   disconnectedCallback() {
     cancelAnimationFrame(this.frame);
+    for (const animation of this.animations) animation.cancel();
     this.observer?.disconnect();
     this.narration?.close();
     this.playing = false;
@@ -176,6 +193,16 @@ class BoardReplay extends BoardScene {
     this.renderDocument(this.snapshot.document);
     const nodes = new Map([...this.surface.children].map(node => [node.dataset.object, node]));
     this.groups = this.snapshot.steps.map(step => step.objects.map(id => nodes.get(id)).filter(Boolean));
+    // The inner SVG keeps its drawing coordinates. Playback transforms act around its rendered centre.
+    this.effectLayers = new Map();
+    for (const id of new Set(this.effectSteps.flatMap(step => [...step.keys()]))) {
+      const node = nodes.get(id);
+      if (!node) continue;
+      const layer = svg('g', {class: 'board-replay-effect'});
+      node.replaceWith(layer);
+      layer.append(node);
+      this.effectLayers.set(id, layer);
+    }
     for (const path of this.surface.querySelectorAll('.diagram-ink, .board-curve > :nth-child(2), .board-stroke')) {
       path.style.setProperty('--ink-length', path.getTotalLength() + 'px');
     }
@@ -184,10 +211,39 @@ class BoardReplay extends BoardScene {
 
   get duration() {
     const step = this.snapshot.steps[this.index];
-    return Math.max(2200, Math.min(6500, step.caption.length * 90), step.objects.length * 550 + 1000);
+    return step.durationMs ?? Math.max(2200, Math.min(6500, step.caption.length * 90), step.objects.length * 550 + 1000) / playbackRate;
+  }
+
+  get drawingDuration() {
+    return Math.max(this.duration / 2, this.duration - 700 / playbackRate);
+  }
+
+  get transitionDuration() {
+    return Math.min(this.snapshot.steps[this.index].transitionMs ?? 320, this.duration);
+  }
+
+  prepareEffects() {
+    for (const animation of this.animations) animation.cancel();
+    this.animations = [];
+    for (const layer of this.effectLayers.values()) layer.removeAttribute('style');
+    const before = this.effectSteps[this.index - 1] ?? new Map();
+    const after = this.effectSteps[this.index];
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+      const layer = this.effectLayers.get(id);
+      if (!layer) continue;
+      const end = effectFrame(after.get(id));
+      if (after.has(id)) Object.assign(layer.style, end);
+      const animation = layer.animate([effectFrame(before.get(id)), end], {
+        duration: Math.max(1, this.transitionDuration), easing: 'ease-in-out',
+      });
+      // Only the replay clock advances these animations, including after a pause, seek or resize.
+      animation.pause();
+      this.animations.push(animation);
+    }
   }
 
   showStep() {
+    this.prepareEffects();
     this.groups.forEach((group, index) => {
       for (const node of group) {
         node.style.visibility = index > this.index ? 'hidden' : '';
@@ -204,8 +260,13 @@ class BoardReplay extends BoardScene {
   }
 
   paint() {
+    for (const animation of this.animations) {
+      const time = this.reducedMotion || !this.transitionDuration ? Math.max(1, this.transitionDuration) :
+        Math.min(this.elapsed, this.transitionDuration);
+      if (animation.currentTime !== time) animation.currentTime = time;
+    }
     const group = this.groups[this.index];
-    const fraction = Math.min(1, this.elapsed / (this.duration - 700));
+    const fraction = Math.min(1, this.elapsed / this.drawingDuration);
     group.forEach((node, order) => {
       let ink = Math.max(0, Math.min(1, fraction * group.length - order));
       if (this.reducedMotion && ink > 0) ink = 1;
@@ -225,7 +286,7 @@ class BoardReplay extends BoardScene {
     this.narration.setPlaying(false);
     this.narration.step(index);
     this.index = index;
-    this.elapsed = this.duration - 700;
+    this.elapsed = Math.max(this.drawingDuration, this.transitionDuration);
     this.showStep();
   }
 
@@ -253,7 +314,7 @@ class BoardReplay extends BoardScene {
         this.frame = requestAnimationFrame(tick);
         return;
       }
-      this.elapsed += Math.min(100, now - last) * playbackRate;
+      this.elapsed += Math.min(100, now - last);
       last = now;
       this.paint();
       if (this.elapsed >= this.duration && !this.narration.waiting) {

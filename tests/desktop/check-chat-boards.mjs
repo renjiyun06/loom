@@ -1383,9 +1383,20 @@ try {
   const automaticPlan = run({operation: 'readReplay', id: plan.replayId});
   assert.deepEqual(automaticPlan.steps.flatMap(step => step.objects), [client.id, service.id, connector.id]);
   assert.throws(() => run({operation: 'readReplay', id: plan.replayId}, 'cedar'), e => e.status === 404);
+  const intro = {caption: '先放置客户端和服务', objects: [client.id, service.id]};
+  const connect = {caption: '客户端发起请求', objects: [connector.id]};
+  for (const effect of [{targets: [connector.id], scale: 1.3}, {targets: [service.id], opacity: 2},
+    {targets: [client.id, client.id], rotate: 15}]) {
+    assert.throws(() => run({operation: 'replay', id: plan.id, revision: 1,
+      steps: [intro, {caption: '强调', effects: [effect]}, connect]}), e => e.status === 400);
+  }
   const arrows = run({operation: 'replay', id: plan.id, revision: 1, steps: [
-    {caption: '先放置客户端和服务', objects: [client.id, service.id]},
-    {caption: '客户端发起请求', objects: [connector.id]},
+    intro, connect,
+    {caption: '重点是服务端', effects: [
+      {targets: [service.id], scale: 1.3, rotate: 30, highlight: true},
+      {targets: [client.id, connector.id], opacity: 0.35},
+    ], durationMs: 1600, transitionMs: 800},
+    {caption: '回到全图', durationMs: 1200},
   ]});
   const saveRemote = (boardId, baseRevision, document) =>
     boardOperation(fixture, 'main', {operation: 'save', id: boardId, baseRevision, document}, 'user');
@@ -1414,7 +1425,7 @@ try {
     assert.equal(await page.$('dialog[open]'), null);
   };
   const control = (selector, name) => selector + ' loom-board-replay button[aria-label="' + name + '"]';
-  const visibleObjects = selector => page.$eval(selector, board => [...board.surface.children]
+  const visibleObjects = selector => page.$eval(selector, board => [...board.surface.querySelectorAll('[data-object]')]
     .filter(el => getComputedStyle(el).visibility === 'visible').map(el => el.dataset.object).sort());
   const originalSurface = await page.waitForSelector(geometryBoard + ' .board-surface');
   await openReplay(geometryBoard);
@@ -1454,6 +1465,32 @@ try {
   await page.tap(control(planBoard, '下一步'));
   assert.deepEqual(await visibleObjects(planBoard), [client.id, service.id, connector.id].sort());
   assert.equal(await page.$eval(planBoard + ' .board-surface .diagram-hit', el => getComputedStyle(el).pointerEvents), 'none');
+  const effectState = () => page.$eval(planBoard, (board, ids) => ids.map(id => {
+    const layer = board.surface.querySelector('[data-object="' + id + '"]').parentElement;
+    const style = getComputedStyle(layer);
+    const matrix = new DOMMatrix(style.transform);
+    return [Math.hypot(matrix.a, matrix.b).toFixed(2), Math.round(Math.atan2(matrix.b, matrix.a) * 180 / Math.PI),
+      style.opacity, style.filter !== 'none'];
+  }), [service.id, client.id, connector.id]);
+  const neutral = ['1.00', 0, '1', false];
+  await page.tap(control(planBoard, '下一步'));
+  const emphasized = await effectState();
+  assert.deepEqual(emphasized, [['1.30', 30, '1', true], ['1.00', 0, '0.35', false], ['1.00', 0, '0.35', false]]);
+  await page.tap(control(planBoard, '下一步'));
+  assert.deepEqual(await effectState(), [neutral, neutral, neutral]);
+  await page.tap(control(planBoard, '上一步'));
+  assert.deepEqual(await effectState(), emphasized);
+  await page.tap(control(planBoard, '上一步'));
+  await page.tap(control(planBoard, '继续播放'));
+  await page.waitForFunction(sel => {
+    const player = document.querySelector(sel).replay;
+    return player?.index === 2 && player.elapsed > 100 && player.elapsed < 650;
+  }, {}, planBoard);
+  await page.tap(control(planBoard, '暂停'));
+  const pausedEffects = await effectState();
+  assert.ok(Number(pausedEffects[0][0]) > 1 && Number(pausedEffects[0][0]) < 1.3);
+  await page.waitForFunction(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+  assert.deepEqual(await effectState(), pausedEffects);
   const livePlan = structuredClone(editedPlan.document);
   livePlan.marks[0].label = '回放期间修改';
   const during = saveRemote(plan.id, editedPlan.revision, livePlan);

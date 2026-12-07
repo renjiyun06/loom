@@ -109,6 +109,7 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-point text, .board-annotation { font: var(--weight-semibold) 15px var(--font-ui); fill: var(--board-color, var(--ink)); paint-order: stroke; stroke: var(--background); stroke-width: 3px; }
 .board-annotation { font-weight: 450; }
 .board-stroke, .diagram-ink { stroke-linecap: round; stroke-linejoin: round; }
+.board-replay-effect { transform-box: fill-box; transform-origin: center; }
 .board-stroke.selected, .board-annotation.selected { outline: var(--border-width) solid var(--focus-line); outline-offset: 3px; }
 .board-note input { flex: 1; min-width: 5em; color: var(--ink); background: var(--surface); padding: .3rem .5rem; border: var(--border-width) solid var(--line); border-radius: var(--radius-sm); }
 .diagram-paper { fill: var(--board-fill, var(--background)); }

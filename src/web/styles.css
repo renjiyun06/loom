@@ -217,7 +217,7 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
 }
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
   .chat {
-    --chat-font: "Segoe UI Variable Text", "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    --chat-font: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
     --chat-code-font: Consolas, ui-monospace, monospace;
     --chat-reading-leading: 1.6;
     --chat-control-line: 1.25rem;
@@ -1625,25 +1625,26 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .message-scroll { scrollbar-gutter: stable; }
   .chat { font-family: var(--chat-font); }
   .chat .message-list .message-text {
-    font-size: var(--type-reading);
+    font-size: var(--type-body);
     line-height: var(--chat-reading-leading);
   }
   .chat .composer textarea {
-    font-size: max(var(--type-reading), var(--type-input));
     line-height: var(--chat-reading-leading);
   }
-  .chat .message-list .message-text :is(h2, h3, h4, h5, h6) {
-    font-size: var(--type-subheading);
+  .chat .message-list .message-text :is(h2, h3, h4, h5, h6),
+  .chat .empty-chat h2 {
+    font-size: var(--type-reading);
     line-height: var(--leading-body);
-    font-weight: var(--weight-bold);
   }
+  .chat .message-text :is(h2, h3, h4, h5, h6, strong, b, th),
+  .chat .empty-chat h2, .chat .rail-panel-title, .chat .artifact-card strong,
+  .chat .chat-options button[aria-selected="true"] { font-weight: var(--weight-medium); }
   .chat .message-text :is(pre, code) { font-family: var(--chat-code-font); }
   .chat .rail-panel-title {
     font-size: var(--type-small);
     line-height: var(--chat-control-line);
-    font-weight: var(--weight-semibold);
   }
-  .chat .message-progress .message-text,
+  .chat .message-progress .message-text { color: var(--muted); }
   .chat :is(.chat-turn-message, .chat-summary-title,
       .call-queue, .message-state, .composer-status, .composer-notice, .chat-picker,
       .quiet, .jump, .activity-message) {

@@ -187,7 +187,7 @@ async function assertChatTypography(page, container, phone = false) {
       size(message + ' h4'), size('.message-time'), size('textarea')];
   });
   const desktopChat = container === '#chat' && !phone;
-  assert.deepEqual(sizes, desktopChat ? ['15px', '16px', '16px', '16px', '12px', '15px']
+  assert.deepEqual(sizes, desktopChat ? ['14px', '15px', '15px', '15px', '12px', '14px']
     : ['14px', '17px', '16px', '14px', '12px', phone ? '16px' : '14px']);
   if (desktopChat) {
     const styles = await page.$eval(container, root => {
@@ -196,11 +196,13 @@ async function assertChatTypography(page, container, phone = false) {
         return [style.fontSize, style.lineHeight, style.fontWeight];
       };
       return [type('textarea'), type('.message-text h3'), type('.rail-panel-title'),
+        type('[data-id="fixture-57"] strong'), type('[data-id="fixture-57"] th'),
         type('#conversationMode'), type('.message-time'), type('#toolbarModel'),
         getComputedStyle(root.querySelector('.message-time')).fontVariantNumeric,
         getComputedStyle(root.querySelector('.message-text code')).fontFamily];
     });
-    assert.deepEqual(styles, [['15px', '24px', '400'], ['16px', '24px', '700'], ['13px', '20px', '600'],
+    assert.deepEqual(styles, [['14px', '22.4px', '400'], ['15px', '22.5px', '500'], ['13px', '20px', '500'],
+      ['14px', '22.4px', '500'], ['14px', '22.4px', '500'],
       ['13px', '20px', '400'], ['12px', '18px', '400'], ['12px', '18px', '400'], 'tabular-nums', 'Consolas, ui-monospace, monospace']);
   }
 }
@@ -3111,7 +3113,8 @@ async function run() {
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
   messages[60].audio = {id: 'recorded', state: 'completed', durationSeconds: 3723.2};
-  messages[57].text = ['# 标题', '## 小标题', '### 段落标题', '正文'].join('\n\n');
+  messages[57].text = ['# 标题', '## 小标题', '### 段落标题', '正文和**重点**',
+    '| 事项 | 状态 |\n| --- | --- |\n| 字体 | 完成 |'].join('\n\n');
   messages[59].text = ['```text', '0123456789'.repeat(28), '```'].join('\n');
   messages[26].audio = {id: 'legacy', state: 'completed'};
   messages[6].audio = {id: 'playable', state: 'completed', durationSeconds: 8};
@@ -3637,14 +3640,22 @@ async function run() {
     await shell.reload();
     await assertTimeline(question.id, ...updates.map(m => m.id), second.id);
     const progressNode = await shell.$('#messageList [data-id="update-2"]');
-    assert.equal(await progressNode.evaluate(row => getComputedStyle(row.querySelector('.message-text')).lineHeight), '20px');
+    const messageType = element => {
+      const style = getComputedStyle(element);
+      return [style.fontSize, style.lineHeight, style.color];
+    };
+    const progressType = await shell.$eval('[data-id="update-2"] .message-text', messageType);
+    assert.deepEqual(progressType, ['14px', '22.4px', 'rgb(89, 89, 89)']);
     const followUp = {...timed('follow-up', 2, 'assistant', 6), replyTo:'order'};
     const completedTurn = [question, ...updates, answer, followUp];
     const expectedOrder = [...completedTurn, second, secondAnswer].map(message => message.id);
     chatHistoryFixture = [earlier, ...completedTurn];
     canvasConversation = {messages:[second, secondAnswer], nextBefore:3, busy:false, olderLatestReplyMessages:completedTurn};
     await assertTimeline(...expectedOrder);
-    assert.equal(await shell.$eval('[data-id="follow-up"] .message-text', el => getComputedStyle(el).fontSize), '15px');
+    for (const id of [question.id, answer.id, followUp.id]) {
+      const type = await shell.$eval('[data-id="' + id + '"] .message-text', messageType);
+      assert.deepEqual(type, ['14px', '22.4px', 'rgb(41, 41, 41)']);
+    }
     assert.ok(await progressNode.evaluate(row => row.isConnected));
     await shell.click('#loadHistory');
     await assertTimeline(earlier.id, ...expectedOrder);

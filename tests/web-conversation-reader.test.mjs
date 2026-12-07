@@ -103,6 +103,11 @@ test('the board index includes earlier assistant fences once, in publication ord
   const fence = id => ['~~~LOOM-BOARD', id, '~~~'].join('\n');
   submit('old', 1, {text: fence(excluded)});
   submit('progress', 2, {role: 'assistant', replyTo: 'old', text: fence(a)});
+  const pending = await reader.state();
+  assert.equal(pending.busy, true);
+  assert.deepEqual(pending.messages.map(m => m.id), ['old-user', 'progress-assistant']);
+  assert.equal(pending.messages[1].text, fence(a));
+  assert.deepEqual(pending.boardIndex, [{id: a, messageId: 'progress-assistant', sequence: 1}]);
   reply('old', {completedAt: '2026-12-07T00:00:00Z', text: [fence(a), fence(b)].join('\n')});
   submit('later', 3, {role: 'assistant', replyTo: 'old', createdAt: '2026-12-07T01:00:00Z', text: fence(c)});
   submit('literal', 4, {role: 'assistant', text: ['~~~~md', fence(excluded), '~~~~', '~~~loom-board', excluded].join('\n')});

@@ -47,7 +47,7 @@ try {
     sequence: i + 2,
     text,
   }));
-  let hasEarlierPage = true;
+  let hasEarlierPage = true, activeMessageId = null;
   messages[0].text += '\n\n' + replayFence(geoReplay);
   const oldMessage = {id: 'old-assistant', role: 'assistant', sequence: 1, text: fence};
   const boardIndex = [{id, sequence: 1, messageId: oldMessage.id}];
@@ -55,7 +55,7 @@ try {
   let rejectNext = false,
     afterAccepted;
   const bridge = {
-    state: () => ({messages, busy: false, boardIndex, nextBefore: hasEarlierPage ? 2 : null}),
+    state: () => ({messages, busy: Boolean(activeMessageId), activeMessageId, boardIndex, nextBefore: hasEarlierPage ? 2 : null}),
     history: () => ({messages: [oldMessage], nextBefore: null}),
     toolbarStatus: () => ({}),
     callQueue: () => ({waiting: []}),
@@ -1057,9 +1057,24 @@ try {
     return list.lastElementChild?.querySelector('loom-chat-board')?.record?.doc && list.scrollTop > 0 &&
       Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop) <= 1;
   }, {timeout: 8000});
+  activeMessageId = 'explain-diagram';
+  const question = {id: activeMessageId + '-user', role: 'user', sequence: 10, text: '边画边讲', processing: true};
+  messages.push(question);
   publishBoard(architecture, 10);
+  messages.at(-1).replyTo = activeMessageId;
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 2);
   await waitForBoardBottom();
+  const progressBoard = '[data-id="gallery-10"] loom-chat-board';
+  const progressView = await page.waitForSelector(progressBoard);
+  await page.waitForSelector(progressBoard + ' .diagram-shape');
+  const finalRow = '[data-id="explain-diagram-assistant"]';
+  assert.equal(await page.$(finalRow), null);
+  messages.push({id: activeMessageId + '-assistant', role: 'assistant', sequence: 10, text: '讲解完成。'});
+  activeMessageId = null;
+  question.processing = false;
+  await page.waitForSelector(finalRow);
+  assert.equal(await progressView.evaluate((view, selector) => document.querySelector(selector) === view, progressBoard), true);
+  assert.equal(await page.$(finalRow + ' loom-chat-board'), null);
   await page.$eval('#railBoardList', list => { list.scrollTop = 0; });
   await page.waitForFunction(() => document.getElementById('railBoardList').scrollTop === 0);
   await page.$eval('#railBoardList', list => { list.scrollTop = list.scrollHeight; });

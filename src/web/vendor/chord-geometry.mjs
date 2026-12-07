@@ -11,7 +11,21 @@ const CONSTRUCTIONS = new Map([
   ["parallel", { kind: "line", parents: ["point", "line"] }],
   ["perpendicular", { kind: "line", parents: ["point", "line"] }],
   ["intersection", { kind: "point", parents: ["curve", "curve"] }],
+  ["rotation", { kind: "image", parents: ["object", "point"] }],
+  ["translation", { kind: "image", parents: ["object", "point", "point"] }],
+  ["reflection", { kind: "image", parents: ["object", "line"] }],
+  ["dilation", { kind: "image", parents: ["object", "point"] }],
+  ["length", { kind: "measure", parents: ["segment"] }],
+  ["ratio", { kind: "measure", parents: ["segment", "segment"] }],
+  ["angle", { kind: "measure", parents: ["point", "point", "point"] }],
+  ["rightAngle", { kind: "measure", parents: ["point", "point", "point"] }],
+  ["ticks", { kind: "measure", parents: ["segment"] }],
+  ["arrows", { kind: "measure", parents: ["segment"] }],
 ]);
+
+export function parentCount(type) {
+  return CONSTRUCTIONS.get(type).parents.length;
+}
 
 function point(x, y) {
   return Number.isFinite(x) && Number.isFinite(y) ? { kind: "point", x, y } : null;
@@ -40,17 +54,18 @@ function storePointCoordinates(node, x, y) {
   node.y = y === 0 ? 0 : y;
 }
 
-function validateParents(type, parents, kindOf) {
+function validateParents(type, parents, typeOf) {
   const construction = CONSTRUCTIONS.get(type);
   if (!construction) throw new RangeError(`Unknown construction type: ${type}.`);
   if (!Array.isArray(parents) || parents.length !== construction.parents.length) {
     throw new TypeError(`${type} requires ${construction.parents.length} parent objects.`);
   }
   for (const [index, required] of construction.parents.entries()) {
-    const actual = kindOf(parents[index]);
-    const compatible = required === "curve"
-      ? actual === "line" || actual === "circle"
-      : actual === required;
+    const parentType = typeOf(parents[index]);
+    const actual = CONSTRUCTIONS.get(parentType)?.kind;
+    const curve = actual === "line" || actual === "circle";
+    const compatible = actual === required || parentType === required ||
+      (required === "curve" && curve) || (required === "object" && (curve || actual === "point"));
     if (!compatible) {
       throw new TypeError(`Parent ${index + 1} of ${type} must be an existing ${required}.`);
     }
@@ -60,6 +75,20 @@ function validateParents(type, parents, kindOf) {
 function buildNode(id, type, parents, options, label) {
   if (typeof label !== "string") throw new TypeError("A label must be a string.");
   const node = { id, type, parents: [...parents], label };
+  if (options.auxiliary !== undefined) {
+    if (typeof options.auxiliary !== "boolean") throw new TypeError("Invalid auxiliary flag.");
+    if (options.auxiliary) node.auxiliary = true;
+  }
+  const parameter = type === "rotation" ? "angle" : type === "dilation" ? "factor" : null;
+  if (parameter) {
+    if (!Number.isFinite(options[parameter])) throw new TypeError("A finite transformation parameter is required.");
+    node[parameter] = options[parameter];
+  }
+  if (type === "ticks" || type === "arrows") {
+    const count = options.count ?? 1;
+    if (![1, 2, 3].includes(count)) throw new RangeError("Expected one to three marks.");
+    node.count = count;
+  }
   if (options.color !== undefined) {
     if (typeof options.color !== "string" || !/^#[0-9a-f]{6}$/i.test(options.color)) {
       throw new TypeError("A geometry color must use #RRGGBB.");
@@ -249,11 +278,63 @@ function lineInDirection(origin, reference, perpendicular) {
   return end ? lineThrough(origin, end) : null;
 }
 
+function transformPoint(node, first, second, third) {
+  switch (node.type) {
+    case "translation":
+      return point(first.x + (third.x - second.x), first.y + (third.y - second.y));
+    case "rotation": {
+      const radians = (node.angle % 360) * Math.PI / 180;
+      const dx = first.x - second.x, dy = first.y - second.y;
+      return point(second.x + dx * Math.cos(radians) - dy * Math.sin(radians),
+        second.y + dx * Math.sin(radians) + dy * Math.cos(radians));
+    }
+    case "dilation":
+      return point(second.x + node.factor * (first.x - second.x), second.y + node.factor * (first.y - second.y));
+    case "reflection": {
+      const axis = lineDetails(second);
+      const height = cross(axis.ux, axis.uy, first.x - axis.x, first.y - axis.y);
+      return point(first.x + 2 * height * axis.uy, first.y - 2 * height * axis.ux);
+    }
+  }
+}
+
+function transformObject(node, [object, reference, end]) {
+  const transform = p => transformPoint(node, p, reference, end);
+  if (object.kind === "point") return transform(object);
+  if (object.kind === "circle") {
+    const center = transform(object);
+    const radius = object.r * (node.type === "dilation" ? Math.abs(node.factor) : 1);
+    return center && Number.isFinite(radius) && radius > 0 ? {...center, kind: "circle", r: radius} : null;
+  }
+  const a = transform({x: object.x1, y: object.y1}), b = transform({x: object.x2, y: object.y2});
+  return a && b ? lineThrough(a, b, object.segment) : null;
+}
+
 function evaluateNode(node, parents) {
   if (node.type === "point") return point(node.x, node.y);
   if (parents.includes(null)) return null;
-  const [first, second] = parents;
+  if (CONSTRUCTIONS.get(node.type).kind === "image") return transformObject(node, parents);
+  const [first, second, third] = parents;
   switch (node.type) {
+    case "length":
+    case "ratio":
+    case "arrows":
+    case "ticks": {
+      const side = lineDetails(first);
+      const value = node.type === "ratio" ? side.length / lineDetails(second).length : side.length;
+      return Number.isFinite(value) ? {kind: "measure", x: average(first.x1, first.x2),
+        y: average(first.y1, first.y2), ux: side.ux, uy: side.uy, value} : null;
+    }
+    case "angle":
+    case "rightAngle": {
+      const a = Math.atan2(first.y - second.y, first.x - second.x);
+      const b = Math.atan2(third.y - second.y, third.x - second.x);
+      if ((first.x === second.x && first.y === second.y) || (third.x === second.x && third.y === second.y)) return null;
+      const sweep = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+      const value = Math.abs(sweep * 180 / Math.PI);
+      if (node.type === "rightAngle" && Math.abs(value - 90) > 1e-7) return null;
+      return {kind: "measure", x: second.x, y: second.y, start: a, sweep, value};
+    }
     case "line":
       return lineThrough(first, second);
     case "segment":
@@ -276,6 +357,7 @@ function evaluateNode(node, parents) {
 export class Geometry {
   #nodes = [];
   #nextId = 1;
+  #types = new Map();
 
   get nodes() {
     return this.#nodes.map(copyNode);
@@ -283,15 +365,14 @@ export class Geometry {
 
   add(type, parents = [], options = {}) {
     requireRecord(options, "Construction options");
-    validateParents(type, parents, id => {
-      const parent = this.#nodes.find(node => node.id === id);
-      return CONSTRUCTIONS.get(parent?.type)?.kind;
-    });
+    validateParents(type, parents, id => this.#types.get(id));
+    const resultType = CONSTRUCTIONS.get(type).kind === "image" ? this.#types.get(parents[0]) : type;
     if (this.#nextId >= Number.MAX_SAFE_INTEGER) throw new RangeError("No geometry IDs remain.");
     const id = `g${this.#nextId}`;
-    const defaultLabel = CONSTRUCTIONS.get(type).kind === "point" ? nextPointLabel(this.#nodes) : "";
+    const defaultLabel = CONSTRUCTIONS.get(resultType).kind === "point" ? nextPointLabel(this.#nodes) : "";
     const label = options.label === undefined ? defaultLabel : options.label;
     this.#nodes.push(buildNode(id, type, parents, options, label));
+    this.#types.set(id, resultType);
     this.#nextId += 1;
     return id;
   }
@@ -309,16 +390,18 @@ export class Geometry {
     this.#nodes = this.#nodes.filter(node => {
       if (node.id !== id && !node.parents.some(parent => removed.has(parent))) return true;
       removed.add(node.id);
+      this.#types.delete(node.id);
       return false;
     });
     return this.#nodes.length !== originalCount;
   }
 
-  evaluate() {
+  evaluate(overrides) {
     const values = new Map();
     for (const node of this.#nodes) {
       const parents = node.parents.map(id => values.get(id));
-      values.set(node.id, evaluateNode(node, parents));
+      const fields = overrides?.get(node.id);
+      values.set(node.id, evaluateNode(fields ? {...node, ...fields} : node, parents));
     }
     return values;
   }
@@ -333,20 +416,20 @@ export class Geometry {
       throw new TypeError("Unsupported geometry snapshot.");
     }
 
-    const kinds = new Map();
+    const types = new Map();
     const nodes = [];
     let nextId = 1;
     for (const saved of snapshot.nodes) {
       requireRecord(saved, "Geometry node");
       const match = typeof saved.id === "string" && /^g([1-9]\d*)$/.exec(saved.id);
       const number = match ? Number(match[1]) : NaN;
-      if (!Number.isSafeInteger(number) || number >= Number.MAX_SAFE_INTEGER || kinds.has(saved.id)) {
+      if (!Number.isSafeInteger(number) || number >= Number.MAX_SAFE_INTEGER || types.has(saved.id)) {
         throw new TypeError("The snapshot has a duplicate or invalid node ID.");
       }
-      validateParents(saved.type, saved.parents, id => kinds.get(id));
+      validateParents(saved.type, saved.parents, id => types.get(id));
       const node = buildNode(saved.id, saved.type, saved.parents, saved, saved.label);
       nodes.push(node);
-      kinds.set(node.id, CONSTRUCTIONS.get(node.type).kind);
+      types.set(node.id, CONSTRUCTIONS.get(node.type).kind === "image" ? types.get(node.parents[0]) : node.type);
       nextId = Math.max(nextId, number + 1);
     }
     if (snapshot.nextId !== undefined) {
@@ -355,6 +438,7 @@ export class Geometry {
       }
       nextId = snapshot.nextId;
     }
+    this.#types = types;
     this.#nodes = nodes;
     this.#nextId = nextId;
     return this;

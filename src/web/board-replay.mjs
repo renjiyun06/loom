@@ -1,7 +1,16 @@
-import {BoardScene} from './board-scene.mjs';
+import {BoardScene, geometryBounds} from './board-scene.mjs';
+import {Geometry} from './vendor/chord-geometry.mjs';
 import {svg} from './board-diagram.mjs';
 
 const playbackRate = 1.25;
+
+function motionFrame(changes, fraction, state) {
+  for (const {id, from, to} of changes) {
+    const value = {};
+    for (const key of Object.keys(to)) value[key] = from[key] * (1 - fraction) + to[key] * fraction;
+    state.set(id, value);
+  }
+}
 
 function effectFrame(effect = {}) {
   return {
@@ -118,10 +127,37 @@ class BoardReplay extends BoardScene {
   start(surface, snapshot, finish, focusControls, firstSound, loadAudio) {
     this.surface = surface;
     this.snapshot = snapshot;
+    this.geometry = new Geometry().load(snapshot.document.geometry);
+    const geometryById = new Map(snapshot.document.geometry.nodes.map(node => [node.id, node]));
+    const terms = new Map(snapshot.document.marks.filter(m => m.references).map(m => [m.id, m.references]));
+    this.guideIds = snapshot.document.geometry.nodes.filter(n => n.auxiliary).map(n => n.id);
+    this.motionBounds = [];
+    const state = new Map();
+    this.motionSteps = snapshot.steps.map(step => {
+      const changes = (step.motion ?? []).map(({id, ...to}) =>
+        ({id, to, from: state.get(id) ?? geometryById.get(id)}));
+      if (changes.length) {
+        // Include intermediate poses so a rotating radius has room to sweep across the board.
+        for (let sample = 1; sample <= 8; sample++) {
+          motionFrame(changes, sample / 8, state);
+          this.motionBounds.push(...geometryBounds(this.geometry.evaluate(state)));
+        }
+      }
+      return changes;
+    });
+    const moving = new Set(state.keys());
+    this.movingNodes = snapshot.document.geometry.nodes.filter(node => {
+      if (!moving.has(node.id) && !node.parents.some(id => moving.has(id))) return false;
+      moving.add(node.id);
+      return true;
+    });
     this.effectSteps = snapshot.steps.map(step => {
       const states = new Map();
       for (const effect of step.effects ?? [])
         for (const id of effect.targets) states.set(id, effect);
+      for (const [id, effect] of [...states]) if (effect.highlight)
+        for (const target of terms.get(id) ?? [])
+          states.set(target, {...states.get(target), highlight: true});
       return states;
     });
     this.animations = [];
@@ -189,9 +225,10 @@ class BoardReplay extends BoardScene {
 
   redraw() {
     if (!this.isConnected || !this.surface.clientWidth || !this.surface.clientHeight) return;
-    this.fitDocument(this.snapshot.document);
-    this.renderDocument(this.snapshot.document);
+    this.fitDocument(this.snapshot.document, this.motionBounds);
+    this.renderDocument(this.snapshot.document, undefined, null, true, !!this.movingNodes.length);
     const nodes = new Map([...this.surface.children].map(node => [node.dataset.object, node]));
+    this.nodes = nodes;
     this.groups = this.snapshot.steps.map(step => step.objects.map(id => nodes.get(id)).filter(Boolean));
     // The inner SVG keeps its drawing coordinates. Playback transforms act around its rendered centre.
     this.effectLayers = new Map();
@@ -244,6 +281,14 @@ class BoardReplay extends BoardScene {
 
   showStep() {
     this.prepareEffects();
+    const guides = this.snapshot.steps[this.index].guides ?? [];
+    for (const id of this.guideIds) {
+      const node = this.nodes.get(id);
+      if (node) node.style.display = guides.includes(id) ? '' : 'none';
+    }
+    this.motionState = new Map();
+    for (let n = 0; n < this.index && this.movingNodes.length; n++) motionFrame(this.motionSteps[n], 1, this.motionState);
+    this.motionProgress = null;
     this.groups.forEach((group, index) => {
       for (const node of group) {
         node.style.visibility = index > this.index ? 'hidden' : '';
@@ -260,6 +305,7 @@ class BoardReplay extends BoardScene {
   }
 
   paint() {
+    if (this.movingNodes.length) this.paintGeometry();
     for (const animation of this.animations) {
       const time = this.reducedMotion || !this.transitionDuration ? Math.max(1, this.transitionDuration) :
         Math.min(this.elapsed, this.transitionDuration);
@@ -278,6 +324,24 @@ class BoardReplay extends BoardScene {
         node.style.setProperty('--detail-opacity', Math.max(0, (ink - 0.7) / 0.3));
       }
     });
+  }
+
+  paintGeometry() {
+    const changes = this.motionSteps[this.index];
+    const fraction = !changes.length || this.reducedMotion || !this.transitionDuration ? 1 :
+      Math.min(1, this.elapsed / this.transitionDuration);
+    if (fraction === this.motionProgress) return;
+    this.motionProgress = fraction;
+    motionFrame(changes, fraction, this.motionState);
+    const values = this.geometry.evaluate(this.motionState);
+    for (const node of this.movingNodes) {
+      const layer = this.nodes.get(node.id);
+      const shape = this.geometryShape(node, values.get(node.id));
+      layer.setAttribute('class', shape?.getAttribute('class') ?? '');
+      layer.replaceChildren(...(shape ? [...shape.children] : []));
+      const ink = layer.querySelector('.board-curve > :nth-child(2)');
+      if (ink && layer.style.display !== 'none') ink.style.setProperty('--ink-length', ink.getTotalLength() + 'px');
+    }
   }
 
   seek(index) {

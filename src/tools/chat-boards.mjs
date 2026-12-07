@@ -82,6 +82,9 @@ function documentOf(doc, creating) {
       };
     }
     if (mark.type === 'text') {
+      if (mark.references !== undefined)
+        check(Array.isArray(mark.references) && mark.references.length <= 32 &&
+          mark.references.every(id => geometry.nodes.some(node => node.id === id)), '公式项引用了未知的几何对象。');
       check(
         typeof mark.text === 'string' &&
           mark.text.trim() &&
@@ -98,6 +101,7 @@ function documentOf(doc, creating) {
         x: mark.x,
         y: mark.y,
         text: mark.text,
+        ...(mark.references?.length ? {references: [...new Set(mark.references)]} : {}),
         ...colors,
         ...(appearance === 'sketch' ? {appearance} : {}),
       };
@@ -147,7 +151,9 @@ function preset(name, title) {
 const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
 
 const geometryNames = {point: '点', midpoint: '中点', segment: '线段', line: '直线', circle: '圆',
-  parallel: '平行线', perpendicular: '垂线', intersection: '交点'};
+  parallel: '平行线', perpendicular: '垂线', intersection: '交点', rotation: '旋转像', translation: '平移像',
+  reflection: '对称像', dilation: '位似像', length: '长度', angle: '角度', ratio: '长度比',
+  rightAngle: '直角标记', ticks: '等长刻痕', arrows: '平行箭头'};
 const shapeNames = {rectangle: '矩形', ellipse: '椭圆', diamond: '菱形'};
 const spokenLabel = text => Array.from(text || '').slice(0, 32).join('').trim();
 
@@ -187,7 +193,8 @@ function automaticReplaySteps(document) {
   const strokeNumbers = new Map(document.marks.filter(m => m.type === 'stroke').map((m, i) => [m.id, i + 1]));
   for (let start = 0; start < ids.length; start += 3) {
     const group = ids.slice(start, start + 3);
-    steps.push({caption: describeStep(group, byId, strokeNumbers), objects: group});
+    const guides = group.filter(id => byId.get(id).auxiliary);
+    steps.push({caption: describeStep(group, byId, strokeNumbers), objects: group, ...(guides.length ? {guides} : {})});
   }
   return steps;
 }
@@ -219,6 +226,7 @@ function replayEffects(effects, drawn) {
 
 function replaySteps(document, steps) {
   const remaining = new Map(objects(document).map(object => [object.id, object]));
+  const geometry = new Map(document.geometry.nodes.map(node => [node.id, node]));
   const drawn = new Set();
   check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size + 500, '请提供回放步骤。');
   const result = steps.map(step => {
@@ -228,12 +236,29 @@ function replaySteps(document, steps) {
     for (const id of ids) {
       const object = remaining.get(id);
       check(object, '步骤含有未知或重复的画板对象。');
-      const parents = object.type === 'connector' ? [object.from, object.to] : object.parents ?? [];
+      const parents = object.type === 'connector' ? [object.from, object.to] : object.parents ?? object.references ?? [];
       check(parents.every(parent => !remaining.has(parent)), '请先绘制这一步依赖的对象。');
       remaining.delete(id);
       drawn.add(id);
     }
     const normalized = {caption: step.caption.trim(), objects: ids};
+    if (step.guides !== undefined) {
+      check(Array.isArray(step.guides) && step.guides.length <= geometry.size &&
+        step.guides.every(id => drawn.has(id) && geometry.get(id)?.auxiliary), '辅助对象须先出场并设置 auxiliary。');
+      normalized.guides = [...new Set(step.guides)];
+    }
+    if (step.motion !== undefined) {
+      const moved = new Set();
+      check(Array.isArray(step.motion) && step.motion.length <= drawn.size, '几何动画需要已出场的对象。');
+      normalized.motion = step.motion.map(change => {
+        const id = change?.id, type = geometry.get(id)?.type;
+        const fields = type === 'point' ? ['x', 'y'] : type === 'rotation' ? ['angle'] : type === 'dilation' ? ['factor'] : [];
+        check(fields.length && drawn.has(id) && !moved.has(id) && Object.keys(change).length === fields.length + 1 &&
+          fields.every(key => coordinate(change[key])), '动画可移动自由点或改变旋转角、位似比。');
+        moved.add(id);
+        return {...change};
+      });
+    }
     if (step.effects !== undefined) normalized.effects = replayEffects(step.effects, drawn);
     for (const [field, low, high] of [['durationMs', 100, 120000], ['transitionMs', 0, 120000]]) {
       if (step[field] === undefined) continue;

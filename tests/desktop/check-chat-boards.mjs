@@ -5,6 +5,7 @@ import path from 'node:path';
 import http from 'node:http';
 import {createRequire} from 'node:module';
 import {DatabaseSync} from 'node:sqlite';
+import {testGeometryPlayback} from './geometry-playback.mjs';
 import {root} from '../../src/tools/paths.mjs';
 import {boardOperation} from '../../src/tools/chat-boards.mjs';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
@@ -507,7 +508,7 @@ try {
   await page.click(panel + ' [data-tool="text"]');
   const b = await page.$eval(panel + ' .board-surface', (el) => el.getBoundingClientRect().toJSON());
   await page.mouse.click(b.x + 35, b.y + 35);
-  await page.type(panel + ' input', 'midpoint');
+  await page.type(panel + ' .board-note input', 'midpoint');
   await page.keyboard.press('Enter');
   await saved(5);
   const selected = run({operation: 'read', id}).document.marks[0].id;
@@ -579,7 +580,7 @@ try {
   async function place(kind, label, fx, fy) {
     await tool(kind);
     await page.mouse.click(...(await canvasPoint(fx, fy)));
-    await page.type(panel + ' input', label);
+    await page.type(panel + ' .board-note input', label);
     await page.keyboard.press('Enter');
   }
   await place('rectangle', 'Client', 0.22, 0.45);
@@ -587,7 +588,7 @@ try {
   await tool('ellipse');
   await page.click(sketchButton);
   await page.mouse.click(...(await canvasPoint(0.74, 0.5)));
-  await page.type(panel + ' input', 'Service');
+  await page.type(panel + ' .board-note input', 'Service');
   await page.keyboard.press('Enter');
   await saved(5);
   const readDiagram = () => run({operation: 'read', id: architecture.id});
@@ -1540,6 +1541,7 @@ try {
   console.log(
     'Passed inline and standalone boards, pointer drag, midpoint and segment construction, annotations, persistent edits, text and voice context, frozen references, conflicts, mobile and chat isolation.',
   );
+  await testGeometryPlayback(browser, origin, run, token);
 } finally {
   await browser?.close();
   server.closeAllConnections();

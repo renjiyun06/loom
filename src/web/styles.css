@@ -108,6 +108,12 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-point .hit { fill: transparent; stroke: none; }
 .board-point text, .board-annotation { font: var(--weight-semibold) 15px var(--font-ui); fill: var(--board-color, var(--ink)); paint-order: stroke; stroke: var(--background); stroke-width: 3px; }
 .board-annotation { font-weight: 450; }
+.board-measure path { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.8; }
+.board-measure .board-annotation { cursor: pointer; font-variant-numeric: tabular-nums; }
+.board-measure.selected { filter: drop-shadow(0 0 2px var(--focus-line)); }
+[data-replaying] .board-measure[data-tracing] { opacity: var(--point-opacity); }
+.board-parameter { display: flex; align-items: center; gap: .25rem; font-size: var(--type-caption); }
+.board-parameter input { width: 4.5em; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .board-stroke, .diagram-ink { stroke-linecap: round; stroke-linejoin: round; }
 .board-replay-effect { transform-box: fill-box; transform-origin: center; }
 .board-stroke.selected, .board-annotation.selected { outline: var(--border-width) solid var(--focus-line); outline-offset: 3px; }

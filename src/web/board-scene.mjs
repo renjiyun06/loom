@@ -1,14 +1,26 @@
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {svg, renderShape, renderConnector} from './board-diagram.mjs';
 
+export function geometryBounds(values) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const add = (x, y) => {
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+  };
+  for (const v of values.values()) {
+    if (v?.kind === 'point') add(v.x, v.y);
+    if (v?.segment) { add(v.x1, v.y1); add(v.x2, v.y2); }
+    if (v?.kind === 'circle') { add(v.x - v.r, v.y - v.r); add(v.x + v.r, v.y + v.r); }
+  }
+  return x0 <= x1 ? [[x0, y0], [x1, y1]] : [];
+}
+
 export class BoardScene extends HTMLElement {
-  fitDocument(doc) {
+  fitDocument(doc, motionBounds = []) {
     const w = this.surface.clientWidth,
       h = this.surface.clientHeight;
     if (!doc || w < 1 || h < 1) return;
-    const pts = [];
-    for (const v of new Geometry().load(doc.geometry).evaluate().values())
-      if (v?.kind === 'point') pts.push([v.x, v.y]);
+    const pts = [...geometryBounds(new Geometry().load(doc.geometry).evaluate()), ...motionBounds];
     for (const m of doc.marks)
       if (m.type === 'text') pts.push([m.x, m.y]);
       else if (m.type === 'stroke') for (const p of m.points) pts.push(p);
@@ -40,12 +52,94 @@ export class BoardScene extends HTMLElement {
     ];
   }
 
-  renderDocument(doc, isSelected = () => false, resizeId = null) {
+  geometryShape(node, v, selected = false) {
+    if (!v) return null;
+    if (v.kind === 'measure') return this.measureShape(node, v);
+    const w = this.surface.clientWidth, h = this.surface.clientHeight;
+    if (v.kind === 'point') {
+      const [x, y] = this.screen([v.x, v.y]),
+        group = svg('g', {class: 'board-point ' + (node.type === 'point' ? 'free' : 'derived')});
+      group.append(svg('circle', {cx: x, cy: y, r: 13, class: 'hit'}), svg('circle', {cx: x, cy: y, r: 5}));
+      if (selected) group.append(svg('circle', {cx: x, cy: y, r: 8, class: 'diagram-selection'}));
+      const label = svg('text', {x: x + 9, y: y - 8});
+      label.textContent = node.label;
+      group.append(label);
+      return group;
+    } else {
+      let attrs, tag;
+      if (v.kind === 'line') {
+        let [x1, y1] = this.screen([v.x1, v.y1]),
+          [x2, y2] = this.screen([v.x2, v.y2]);
+        if (!v.segment) {
+          const dx = v.x2 - v.x1,
+            dy = v.y1 - v.y2,
+            len = Math.hypot(dx, dy);
+          if (!len) return null;
+          const ux = dx / len,
+            uy = dy / len,
+            t = (w / 2 - x1) * ux + (h / 2 - y1) * uy;
+          x1 += t * ux;
+          y1 += t * uy;
+          const extent = w + h;
+          x2 = x1 + extent * ux;
+          y2 = y1 + extent * uy;
+          x1 -= extent * ux;
+          y1 -= extent * uy;
+        }
+        tag = 'line';
+        attrs = {x1, y1, x2, y2};
+      } else {
+        tag = 'circle';
+        const [cx, cy] = this.screen([v.x, v.y]);
+        attrs = {cx, cy, r: v.r * this.scale};
+      }
+      const group = svg('g', {class: 'board-curve ' + (v.segment ? 'edge' : 'construction')});
+      group.append(svg(tag, {...attrs, class: 'hit'}), svg(tag, attrs));
+      if (selected) group.append(svg(tag, {...attrs, class: 'board-selected-path'}));
+      return group;
+    }
+  }
+
+  measureShape(node, value) {
+    const group = svg('g', {class: 'board-measure'});
+    const [x, y] = this.screen([value.x, value.y]);
+    const path = d => group.append(svg('path', {d}));
+    const label = (at, suffix = '') => {
+      const t = svg('text', {x: at[0], y: at[1], class: 'board-annotation', 'text-anchor': 'middle'});
+      const number = Number(value.value.toFixed(2));
+      t.textContent = (node.label ? node.label + ' = ' : '') + number + suffix;
+      group.append(t);
+    };
+    if (node.type === 'angle' || node.type === 'rightAngle') {
+      const at = (a, r) => [x + r * Math.cos(a), y - r * Math.sin(a)];
+      const end = value.start + value.sweep;
+      const r = node.type === 'angle' ? 18 : 11;
+      const first = at(value.start, r), last = at(end, r);
+      if (node.type === 'angle') {
+        path('M' + first + ' A' + r + ' ' + r + ' 0 0 ' + (value.sweep > 0 ? 0 : 1) + ' ' + last);
+        label(at(value.start + value.sweep / 2, 34), '°');
+      } else {
+        path('M' + first + ' L' + [first[0] + last[0] - x, first[1] + last[1] - y] + ' L' + last);
+      }
+    } else {
+      const at = (along, normal) => [x + along * value.ux + normal * value.uy, y - along * value.uy + normal * value.ux];
+      if (node.type === 'length' || node.type === 'ratio') {
+        label(at(0, node.type === 'length' ? -10 : 19));
+      } else {
+        for (let i = 0; i < node.count; i++) {
+          const t = (i - (node.count - 1) / 2) * 5;
+          path(node.type === 'ticks' ? 'M' + at(t, -5) + ' L' + at(t, 5) :
+            'M' + at(t - 4, -4) + ' L' + at(t + 1, 0) + ' L' + at(t - 4, 4));
+        }
+      }
+    }
+    return group;
+  }
+
+  renderDocument(doc, isSelected = () => false, resizeId = null, showAuxiliary = false, keepMissing = false) {
     const values = new Geometry().load(doc.geometry).evaluate(),
       fragment = document.createDocumentFragment(),
       points = [];
-    const w = this.surface.clientWidth,
-      h = this.surface.clientHeight;
     const spacing = this.scale * 2 ** Math.ceil(Math.log2(14 / this.scale));
     const origin = this.screen([0, 0]);
     this.surface.style.backgroundSize = spacing + 'px ' + spacing + 'px';
@@ -60,50 +154,11 @@ export class BoardScene extends HTMLElement {
       else fragment.append(shape);
     };
     for (const node of doc.geometry.nodes) {
-      const v = values.get(node.id);
-      if (!v) continue;
-      if (v.kind === 'point') {
-        const [x, y] = this.screen([v.x, v.y]),
-          group = svg('g', {class: 'board-point ' + (node.type === 'point' ? 'free' : 'derived')});
-        group.append(svg('circle', {cx: x, cy: y, r: 13, class: 'hit'}), svg('circle', {cx: x, cy: y, r: 5}));
-        if (isSelected(node.id)) group.append(svg('circle', {cx: x, cy: y, r: 8, class: 'diagram-selection'}));
-        const label = svg('text', {x: x + 9, y: y - 8});
-        label.textContent = node.label;
-        group.append(label);
-        item(group, node, true);
-      } else {
-        let attrs, tag;
-        if (v.kind === 'line') {
-          let [x1, y1] = this.screen([v.x1, v.y1]),
-            [x2, y2] = this.screen([v.x2, v.y2]);
-          if (!v.segment) {
-            const dx = v.x2 - v.x1,
-              dy = v.y1 - v.y2,
-              len = Math.hypot(dx, dy);
-            if (!len) continue;
-            const ux = dx / len,
-              uy = dy / len,
-              t = (w / 2 - x1) * ux + (h / 2 - y1) * uy;
-            x1 += t * ux;
-            y1 += t * uy;
-            const extent = w + h;
-            x2 = x1 + extent * ux;
-            y2 = y1 + extent * uy;
-            x1 -= extent * ux;
-            y1 -= extent * uy;
-          }
-          tag = 'line';
-          attrs = {x1, y1, x2, y2};
-        } else {
-          tag = 'circle';
-          const [cx, cy] = this.screen([v.x, v.y]);
-          attrs = {cx, cy, r: v.r * this.scale};
-        }
-        const group = svg('g', {class: 'board-curve ' + (node.type === 'segment' ? 'edge' : 'construction')});
-        group.append(svg(tag, {...attrs, class: 'hit'}), svg(tag, attrs));
-        if (isSelected(node.id)) group.append(svg(tag, {...attrs, class: 'board-selected-path'}));
-        item(group, node);
-      }
+      const value = values.get(node.id);
+      if (!showAuxiliary && node.auxiliary) continue;
+      const group = this.geometryShape(node, value, isSelected(node.id));
+      if (group) item(group, node, value?.kind === 'point');
+      else if (keepMissing) item(svg('g'), node, !['line', 'segment', 'circle', 'parallel', 'perpendicular'].includes(node.type));
     }
     const project = (p) => this.screen(p);
     const nodes = new Map(doc.marks.filter((m) => m.type === 'shape').map((m) => [m.id, m]));

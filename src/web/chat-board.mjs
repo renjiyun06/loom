@@ -1,4 +1,4 @@
-import {Geometry} from './vendor/chord-geometry.mjs';
+import {Geometry, parentCount} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene} from './board-scene.mjs';
 import './board-replay.mjs';
@@ -193,7 +193,8 @@ const geometryTools = new Set([
   'circle',
   'perpendicular',
   'parallel',
-  'intersection',
+  'intersection', 'rotation', 'translation', 'reflection', 'dilation',
+  'length', 'angle', 'ratio', 'ticks', 'arrows', 'rightAngle',
 ]);
 const tools = {
   select: '选择',
@@ -207,6 +208,8 @@ const tools = {
   perpendicular: '垂线',
   parallel: '平行线',
   intersection: '交点',
+  rotation: '旋转', translation: '平移', reflection: '轴对称', dilation: '位似',
+  length: '长度', angle: '角度', ratio: '长度比', ticks: '等长刻痕', arrows: '平行箭头', rightAngle: '直角标记',
   text: '文字',
   stroke: '画笔',
 };
@@ -216,7 +219,19 @@ const toolIcons = {
   midpoint: 'git-commit-horizontal', circle: 'circle', perpendicular: 'perpendicular',
   parallel: 'equal', intersection: 'intersection', text: 'type', stroke: 'pen-line',
 };
+Object.assign(toolIcons, {
+  rotation: 'rotate-ccw', translation: 'move-up-right', reflection: 'reflection', dilation: 'maximize-2',
+  length: 'length', angle: 'angle', ratio: 'ratio', ticks: 'ticks', arrows: 'arrows', rightAngle: 'rightAngle',
+});
 const constructionSymbols = {
+  reflection: 'M12 2v20 M3 16l5-9v9z M21 16l-5-9v9z',
+  length: 'M3 15h18 M3 11v8 M21 11v8',
+  angle: 'M21 19H3L17 4 M10 19a7 7 0 0 0-2-5',
+  ratio: 'M3 7h10 M3 17h18 M3 5v4 M13 5v4 M3 15v4 M21 15v4',
+  ticks: 'M2 16 22 8 M9 9l3 8 M13 7l3 8',
+  arrows: 'M2 16 22 8 M8 8l6 3-3 6',
+  rightAngle: 'M3 3v17h18 M3 13h7v7',
+  link: 'M9 15l6-6 M11 7l2-2a4 4 0 0 1 6 6l-2 2 M13 17l-2 2a4 4 0 0 1-6-6l2-2',
   segment: 'M5 19 19 5 M3 17l4 4 M17 3l4 4',
   perpendicular: 'M3 19h18 M9 19V3 M9 14h5v5',
   intersection: 'M4 4l6 6m4 4 6 6 M20 4l-6 6m-4 4-6 6 M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
@@ -245,6 +260,13 @@ const hints = {
   select: 'Shift 点选可增减对象，Shift 框选可追加。从空白处拖动框选，中键或 Alt 拖动平移。触屏长按对象可增减选择，长按空白处拖动可框选。',
   ...Object.fromEntries(Object.keys(shapes).map((shape) => [shape, '点击放置图形，或拖出大小'])),
   connector: '依次点起点和终点，箭头会跟随节点',
+  rotation: '先点原像，再点旋转中心。正角逆时针，负角顺时针',
+  translation: '依次点原像、向量起点、向量终点',
+  reflection: '先点原像，再点对称轴（直线或线段所在直线）',
+  dilation: '先点原像，再点位似中心',
+  length: '点一条线段', ratio: '依次点分子和分母对应的线段',
+  angle: '依次点三个点，第二个点是顶点', rightAngle: '依次点三个点，成直角时显示方角',
+  ticks: '点要标记的线段', arrows: '点要标记的线段',
   point: '点击空白处放点',
   segment: '依次点两个点',
   line: '依次点两个点',
@@ -330,7 +352,7 @@ class ChatBoard extends BoardScene {
     this.editBtn = iconButton('作图', 'pencil-ruler', () => {
       this.drawer.hidden = !this.drawer.hidden;
       this.editBtn.setAttribute('aria-expanded', String(!this.drawer.hidden));
-      this.status();
+      this.update();
       if (this.drawer.hidden) this.setMode('select');
       else this.drawer.querySelector('[data-tool][aria-pressed="true"]')?.focus({preventScroll: true});
     });
@@ -367,7 +389,37 @@ class ChatBoard extends BoardScene {
       b.dataset.appearance = id;
       this.styles.append(b);
     }
-    this.drawer.append(families, instruments, this.styles);
+    this.parameter = el('label', null, 'board-parameter');
+    this.parameterName = el('span');
+    this.parameterInput = el('input');
+    this.parameterInput.type = 'number';
+    this.parameterInput.step = 'any';
+    this.parameter.append(this.parameterName, this.parameterInput);
+    this.parameterInput.onchange = () => {
+      if (this.mode !== 'select' || !this.parameterInput.value || !this.parameterInput.validity.valid) return;
+      const doc = structuredClone(r.doc);
+      const node = doc.geometry.nodes.find(n => n.id === this.selected);
+      if (node && this.parameterKey) {
+        node[this.parameterKey] = this.parameterInput.valueAsNumber;
+        this.commit(doc, node.id);
+      }
+    };
+    this.guideButton = iconButton('辅助对象', 'eye', () => {
+      const doc = structuredClone(r.doc), node = doc.geometry.nodes.find(n => n.id === this.selected);
+      if (!node) return;
+      if (node.auxiliary) delete node.auxiliary;
+      else node.auxiliary = true;
+      this.commit(doc, node.id);
+    });
+    this.linkButton = iconButton('关联公式项', 'link', () => {
+      const doc = structuredClone(r.doc);
+      const term = doc.marks.find(m => m.id === this.termId);
+      if (!term) return;
+      if (this.termTargets.length) term.references = this.termTargets;
+      else delete term.references;
+      this.commit(doc, term.id);
+    });
+    this.drawer.append(families, instruments, this.parameter, this.styles, this.guideButton, this.linkButton);
     this.labelBtn = iconButton('改名称', 'file-pen-line', () => {
       const mark = r.doc?.marks.find((m) => m.id === this.selected);
       if (mark?.type === 'shape') {
@@ -736,7 +788,7 @@ class ChatBoard extends BoardScene {
     this.mode = key;
     if (key !== 'select') this.selected = null;
     this.parents = [];
-    this.tip = '';
+    this.tip = geometryTools.has(key) ? hints[key] : '';
     this.noteForm.hidden = true;
     this.update();
   }
@@ -784,6 +836,11 @@ class ChatBoard extends BoardScene {
       g = new Geometry().load(d.geometry);
     for (const node of d.geometry.nodes) if (ids.has(node.id)) g.remove(node.id);
     d.geometry = g.snapshot();
+    const surviving = new Set(d.geometry.nodes.map(node => node.id));
+    for (const mark of d.marks) if (mark.references) {
+      mark.references = mark.references.filter(id => surviving.has(id));
+      if (!mark.references.length) delete mark.references;
+    }
     d.marks = d.marks.filter(m => !ids.has(m.id) && !(m.type === 'connector' && (ids.has(m.from) || ids.has(m.to))));
     this.commit(d, null);
     this.surface.focus({preventScroll: true});
@@ -818,11 +875,38 @@ class ChatBoard extends BoardScene {
     const object = r.doc?.geometry.nodes.find((n) => n.id === this.selected);
     const mark = r.doc?.marks.find((m) => m.id === this.selected);
     this.labelBtn.disabled =
-      r.conflict || !(mark?.type === 'shape' || ['point', 'midpoint', 'intersection'].includes(object?.type));
+      r.conflict || !(mark?.type === 'shape' || object);
     this.labelBtn.hidden = this.labelBtn.disabled;
     this.deleteBtn.hidden = !this.selected;
     this.editActions.hidden = this.deleteBtn.hidden && this.undoBtn.hidden;
     const geometric = this.toolset === 'geometry';
+    const editing = this.mode === 'select', type = editing ? object?.type : this.mode;
+    const param = {rotation: ['angle', '角度（°）', 60], dilation: ['factor', '位似比', 0.5],
+      ticks: ['count', '刻痕数', 1], arrows: ['count', '箭头数', 1]}[type];
+    this.parameter.hidden = !param;
+    if (param) {
+      const [key, label, initial] = param;
+      const binding = editing ? object.id + '/' + object[key] : this.mode;
+      if (this.parameterBinding !== binding) this.parameterInput.value = editing ? object[key] : initial;
+      this.parameterName.textContent = label;
+      this.parameterInput.step = key === 'count' ? '1' : 'any';
+      this.parameterInput.min = key === 'count' ? '1' : '';
+      this.parameterInput.max = key === 'count' ? '3' : '';
+      this.parameterInput.disabled = r.conflict;
+      this.parameterBinding = binding;
+      this.parameterKey = key;
+    } else this.parameterBinding = this.parameterKey = null;
+    this.guideButton.hidden = !editing || !object;
+    this.guideButton.disabled = r.conflict;
+    this.guideButton.setAttribute('aria-pressed', String(!!object?.auxiliary));
+    const ids = selectionIds(draftReferences(r.chat).find(ref => ref.id === r.id));
+    const terms = r.doc?.marks.filter(m => m.type === 'text' && ids.includes(m.id)) ?? [];
+    this.termId = terms.length === 1 ? terms[0].id : null;
+    this.termTargets = r.doc?.geometry.nodes.filter(n => ids.includes(n.id)).map(n => n.id) ?? [];
+    this.linkButton.hidden = !editing || !this.termId || !(this.termTargets.length || terms[0].references?.length);
+    this.linkButton.disabled = r.conflict || this.termTargets.length > 32;
+    this.linkButton.title = this.termTargets.length ? '关联公式项' : '解除关联';
+    this.linkButton.setAttribute('aria-label', this.linkButton.title);
     this.styles.hidden = geometric && this.mode !== 'text' && mark?.type !== 'text';
     for (const b of this.drawer.querySelectorAll('[data-toolset]'))
       b.setAttribute('aria-pressed', String(b.dataset.toolset === this.toolset));
@@ -874,10 +958,11 @@ class ChatBoard extends BoardScene {
     const boardRef = draftReferences(this.record.chat).find((ref) => ref.id === this.record.id);
     this.toggleAttribute('data-board-selected', Boolean(boardRef));
     const selectedIds = selectionIds(boardRef);
-    const isSelected = (id) =>
+    const linked = new Set(doc.marks.filter(m => selectedIds.includes(m.id)).flatMap(m => m.references ?? []));
+    const isSelected = (id) => linked.has(id) ||
       (this.mode === 'select' && selectedIds.includes(id)) || id === this.selected || this.parents.includes(id);
     const resizeId = !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
-    this.renderDocument(doc, isSelected, resizeId);
+    this.renderDocument(doc, isSelected, resizeId, !this.drawer.hidden);
     if (this.drag?.box) this.surface.append(this.drag.box);
   }
   selectInBox(box, extend) {
@@ -906,12 +991,10 @@ class ChatBoard extends BoardScene {
       id = e.target.closest('[data-object]')?.dataset.object ?? null,
       m = r.doc.marks.find((mark) => mark.id === id);
     // Unlabelled, unconnected shapes can be parts of a drawing (for example flower petals).
-    const panOnPhone =
-      this.phoneLayout.matches &&
-      (r.conflict ||
-        m?.type !== 'shape' ||
-        (!m.label &&
-          !r.doc.marks.some((link) => link.type === 'connector' && (link.from === id || link.to === id))));
+    const freePoint = r.doc.geometry.nodes.some(node => node.id === id && node.type === 'point');
+    const mobileShape = m?.type === 'shape' && (m.label ||
+      r.doc.marks.some(link => link.type === 'connector' && (link.from === id || link.to === id)));
+    const panOnPhone = this.phoneLayout.matches && (r.conflict || !(freePoint || mobileShape));
     const panGesture = e.button === 1 || (this.mode === 'select' && e.altKey);
     if (panGesture || panOnPhone || (this.mode === 'select' && !id)) {
       if (panGesture) e.preventDefault();
@@ -996,14 +1079,19 @@ class ChatBoard extends BoardScene {
       }
       if (this.mode === 'midpoint' && n.type === 'segment') this.parents = [...n.parents];
       else this.parents.push(id);
-      if (this.parents.length < 2) {
-        this.tip = '已选择第一个对象 · ' + hints[this.mode];
+      if (this.parents.length < parentCount(this.mode)) {
+        this.tip = '已选 ' + this.parents.length + ' 个对象 · ' + hints[this.mode];
         this.update();
         return;
       }
       try {
-        if (this.parents[0] === this.parents[1]) throw Error();
+        if (['line', 'segment', 'circle', 'intersection', 'midpoint'].includes(this.mode) &&
+          this.parents[0] === this.parents[1]) throw Error();
         const options = this.mode === 'midpoint' && !g.nodes.some((n) => n.label === 'M') ? {label: 'M'} : {};
+        if (this.parameterKey) {
+          if (!this.parameterInput.value || !this.parameterInput.validity.valid) throw Error();
+          options[this.parameterKey] = this.parameterInput.valueAsNumber;
+        }
         const p = g.add(this.mode, this.parents, options);
         d.geometry = g.snapshot();
         this.parents = [];

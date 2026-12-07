@@ -87,6 +87,15 @@ try {
   const boardButton = (label) => panel + ' button[aria-label="' + label + '"]';
   const percentage = () => page.$eval(panel + ' .board-zoom-value', (e) => e.textContent);
   const fittedPercentage = await percentage();
+  const border = (selector) => page.$eval(selector, (e) => {
+    const style = getComputedStyle(e);
+    return [style.borderTopWidth, style.borderTopColor];
+  });
+  await page.focus('#messageInput');
+  const inputFocus = await border('#composer');
+  assert.equal(inputFocus[0], '1px');
+  await page.$eval(panel + ' .board-surface', e => e.focus());
+  assert.deepEqual(await border(panel), inputFocus);
   assert.equal(await page.$(panel + ' strong'), null);
   assert.equal(await page.$eval(panel + ' .board-foot', (e) => e.checkVisibility()), false);
   assert.equal(await page.$eval(boardButton('适应画布') + ' use', (e) => e.getAttribute('href')), '#lucide-scan');
@@ -163,6 +172,12 @@ try {
   assert.deepEqual(moved.userChanges.modified, ['g1']);
   await page.click(panel + ' .board-head button');
   await page.click(panel + ' [data-tool="midpoint"]');
+  const toolStyle = await page.$eval(panel + ' [data-tool="midpoint"]', (e) => {
+    const s = getComputedStyle(e);
+    return [s.outlineWidth, s.outlineColor, s.color];
+  });
+  assert.deepEqual(toolStyle.slice(0, 2), inputFocus);
+  assert.equal(toolStyle[2], await page.$eval(panel, e => getComputedStyle(e).color));
   // Pick B and C without clicking the overlapping altitude.
   for (const id of ['g2', 'g3']) await page.mouse.click(...(await position(node(id) + ' circle.hit')));
   await saved(3);
@@ -282,6 +297,11 @@ try {
   await saved(7);
   assert.notEqual(await pathOf(wire), beforeWire);
   assert.equal(await pathOf(sketch), beforeSketch);
+  assert.deepEqual(await page.$eval(node(service.id) + ' .diagram-selection', (e) => {
+    const s = getComputedStyle(e);
+    return [s.strokeWidth, s.stroke, s.vectorEffect];
+  }), [...inputFocus, 'non-scaling-stroke']);
+  assert.equal(await page.$eval(sketch, (e) => getComputedStyle(e).strokeWidth), '1.15px');
   const handle = await position(node(service.id) + ' .diagram-handle');
   await page.mouse.move(...handle);
   await page.mouse.down();
@@ -568,6 +588,8 @@ try {
     await single('touchEnd');
     assert.equal((await selectedRef()).selected, id);
     assert.equal(readColored().revision, expectedRevision);
+    assert.ok(await page.$(node(id) + ' .diagram-selection'));
+    assert.equal(await page.$(node(id) + ' .diagram-handle'), null);
     const [dragX, dragY] = await shapeCenter(id);
     await single('touchStart', [dragX, dragY]);
     await single('touchMove', [dragX + 14, dragY + 20]);
@@ -601,6 +623,9 @@ try {
   await page.mouse.click(...(await position(node('mb') + ' .diagram-paper')));
   const selectedChip = '#draftBoardRefs .board-reference';
   await page.waitForFunction((s) => document.querySelectorAll(s).length === 2, {}, selectedChip);
+  assert.equal(await page.$$eval(panel + ' .diagram-shape .diagram-selection', els => els.length), 2);
+  await page.focus('#messageInput');
+  assert.deepEqual(await border(panel), inputFocus);
   assert.deepEqual(await page.$$eval(selectedChip + ' .board-reference-copy > span', els => els.map(e => e.textContent)), ['A', 'B']);
   const otherPoint = previousPanel + ' [data-object="g2"] circle.hit';
   await page.click(otherPoint);

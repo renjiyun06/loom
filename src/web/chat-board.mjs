@@ -678,13 +678,16 @@ class ChatBoard extends HTMLElement {
     this.surface.style.backgroundSize = spacing + 'px ' + spacing + 'px';
     this.surface.style.backgroundPosition =
       (origin[0] % spacing) - spacing / 2 + 'px ' + ((origin[1] % spacing) - spacing / 2) + 'px';
-    const selectedIds = selectionIds(draftReferences(this.record.chat).find((ref) => ref.id === this.record.id));
+    const boardRef = draftReferences(this.record.chat).find((ref) => ref.id === this.record.id);
+    this.toggleAttribute('data-board-selected', Boolean(boardRef));
+    const selectedIds = selectionIds(boardRef);
+    const isSelected = (id) =>
+      (this.mode === 'select' && selectedIds.includes(id)) || id === this.selected || this.parents.includes(id);
     const item = (shape, object, point = false) => {
       shape.dataset.object = object.id;
       if (object.color) shape.style.setProperty('--board-color', object.color);
       if (object.fill) shape.style.setProperty('--board-fill', object.fill);
-      if ((this.mode === 'select' && selectedIds.includes(object.id)) || object.id === this.selected || this.parents.includes(object.id))
-        shape.classList.add('selected');
+      if (isSelected(object.id)) shape.classList.add('selected');
       if (point) points.push(shape);
       else fragment.append(shape);
     };
@@ -695,6 +698,7 @@ class ChatBoard extends HTMLElement {
         const [x, y] = this.screen([v.x, v.y]),
           group = svg('g', {class: 'board-point ' + (node.type === 'point' ? 'free' : 'derived')});
         group.append(svg('circle', {cx: x, cy: y, r: 13, class: 'hit'}), svg('circle', {cx: x, cy: y, r: 5}));
+        if (isSelected(node.id)) group.append(svg('circle', {cx: x, cy: y, r: 8, class: 'diagram-selection'}));
         const label = svg('text', {x: x + 9, y: y - 8});
         label.textContent = node.label;
         group.append(label);
@@ -729,6 +733,7 @@ class ChatBoard extends HTMLElement {
         }
         const group = svg('g', {class: 'board-curve ' + (node.type === 'segment' ? 'edge' : 'construction')});
         group.append(svg(tag, {...attrs, class: 'hit'}), svg(tag, attrs));
+        if (isSelected(node.id)) group.append(svg(tag, {...attrs, class: 'board-selected-path'}));
         item(group, node);
       }
     }
@@ -736,7 +741,7 @@ class ChatBoard extends HTMLElement {
     const nodes = new Map(doc.marks.filter((m) => m.type === 'shape').map((m) => [m.id, m]));
     for (const mark of doc.marks)
       if (mark.type === 'connector') {
-        const group = renderConnector(mark, nodes.get(mark.from), nodes.get(mark.to), project, this.scale);
+        const group = renderConnector(mark, nodes.get(mark.from), nodes.get(mark.to), project, this.scale, isSelected(mark.id));
         if (group) item(group, mark);
       }
     for (const mark of doc.marks) {
@@ -747,6 +752,7 @@ class ChatBoard extends HTMLElement {
             mark,
             project,
             this.scale,
+            isSelected(mark.id),
             !this.phoneLayout.matches && mark.id === this.selected && this.mode === 'select',
           ),
           mark,

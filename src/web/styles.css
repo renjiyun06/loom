@@ -16,6 +16,8 @@ loom-chat-board {
   color: var(--ink); font: inherit; white-space: normal; text-align: start;
 }
 .message-body:has(loom-chat-board) { width: min(100%, 48rem); }
+loom-chat-board:focus-within, loom-chat-board[data-board-selected] { border-color: var(--focus-line); }
+loom-chat-board .board-surface:focus { outline: none; }
 .board-commands, .board-head, .board-tools, .board-tool-group, .board-zoom, .board-foot, .board-note {
   display: flex; align-items: center; gap: .125rem;
 }
@@ -48,9 +50,10 @@ loom-chat-board button {
 loom-chat-board .board-icon { width: 1.8rem; height: 1.8rem; padding: 0; }
 .board-icon .ui-icon { width: 1rem; height: 1rem; stroke-width: 1.65; }
 loom-chat-board button:hover { background: var(--active); }
-loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true]) { background: var(--active); box-shadow: inset 0 0 0 1px var(--line); }
-.board-instruments button[aria-pressed=true] { color: var(--surface); background: var(--ink); box-shadow: none; }
-loom-chat-board button:focus-visible { outline: 2px solid var(--focus-line); outline-offset: -2px; }
+loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true]) { background: var(--active); }
+loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true], button:focus-visible) {
+  outline: 1px solid var(--focus-line); outline-offset: -1px;
+}
 loom-chat-board button:disabled { opacity: .45; }
 loom-chat-board [hidden] { display: none; }
 .board-surface {
@@ -71,19 +74,19 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-point text, .board-annotation { font: 600 15px var(--font-ui); fill: var(--board-color, var(--ink)); paint-order: stroke; stroke: var(--background); stroke-width: 3px; }
 .board-annotation { font-weight: 450; }
 .board-stroke, .diagram-ink { stroke-linecap: round; stroke-linejoin: round; }
-.board-point.selected circle:not(.hit) { stroke: var(--board-color, var(--ink)); fill: var(--surface); stroke-width: 3; }
-.board-curve.selected, .board-stroke.selected { stroke: var(--board-color, var(--ink)); stroke-width: 3.5; }
-.board-annotation.selected { text-decoration: underline; }
+.board-stroke.selected, .board-annotation.selected { outline: 1px solid var(--focus-line); outline-offset: 3px; }
 .board-note input { flex: 1; min-width: 5em; color: var(--ink); background: var(--surface); padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .35rem; }
 .diagram-paper { fill: var(--board-fill, var(--background)); }
 .diagram-ink { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.6; pointer-events: none; }
 .diagram-ink.sketch { stroke-width: 1.15; }
 .diagram-label { fill: var(--ink); font: 14px var(--font-ui); pointer-events: none; }
 loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font-weight: 400; }
-.diagram-selection, .diagram-handle { fill: none; stroke: var(--focus-line); vector-effect: non-scaling-stroke; }
-.diagram-selection { stroke-dasharray: 3 4; pointer-events: none; }
-.diagram-handle { fill: var(--surface); stroke: var(--ink); cursor: nwse-resize; }
-.diagram-connector.selected .diagram-ink, .diagram-shape.selected .diagram-ink { stroke-width: 2.6; }
+.diagram-selection, .board-selected-path, .diagram-handle {
+  fill: none; stroke: var(--focus-line); stroke-width: 1px; vector-effect: non-scaling-stroke;
+}
+.diagram-selection, .board-selected-path { pointer-events: none; }
+.board-selected-path { stroke-dasharray: 3 3; }
+.diagram-handle { fill: var(--surface); cursor: nwse-resize; }
 :root {
   color-scheme: light;
   --background: #fff;
@@ -1210,7 +1213,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .draft-board-context[hidden] { display: none; }
 .draft-board-context .attachment-list { max-height: 6rem; overflow-y: auto; }
 .draft-board-context > button { font-size: var(--type-small); }
-.draft-board-context > button[aria-pressed=true] { background: var(--active); }
+.draft-board-context > button[aria-pressed=true] { background: var(--active); border-color: var(--focus-line); }
 .board-reference-copy { display: grid; min-width: 0; line-height: 1.3; }
 .board-reference-copy small { color: var(--muted); }
 .board-reference .attachment-label > svg { width: 1rem; height: 1rem; flex: none; }

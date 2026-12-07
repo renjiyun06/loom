@@ -84,7 +84,7 @@ function labelNode(mark) {
   });
   return label;
 }
-export function renderShape(mark, screen, scale, selected) {
+export function renderShape(mark, screen, scale, selected, withHandle) {
   const g = groupAt(mark, screen, scale, 'shape'),
     path = shapePath(mark);
   const title = svg('title');
@@ -93,24 +93,25 @@ export function renderShape(mark, screen, scale, selected) {
   ink(g, path, mark);
   if (mark.label) g.append(labelNode(mark));
   if (selected) {
-    const x = (mark.width * unit) / 2,
-      y = (mark.height * unit) / 2,
-      s = (8 * unit) / scale;
-    g.append(
-      svg('rect', {x: -x, y: -y, width: x * 2, height: y * 2, class: 'diagram-selection'}),
-      svg('rect', {
+    const gap = (3 * unit) / scale,
+      x = (mark.width * unit) / 2 + gap,
+      y = (mark.height * unit) / 2 + gap;
+    g.append(svg('rect', {x: -x, y: -y, width: x * 2, height: y * 2, class: 'diagram-selection'}));
+    if (withHandle) {
+      const s = (8 * unit) / scale;
+      g.append(svg('rect', {
         x: x - s / 2,
         y: y - s / 2,
         width: s,
         height: s,
         class: 'diagram-handle',
         'data-resize': 'true',
-      }),
-    );
+      }));
+    }
   }
   return g;
 }
-export function renderConnector(mark, source, target, screen, scale) {
+export function renderConnector(mark, source, target, screen, scale, selected) {
   if (!source || !target) return null;
   const g = groupAt(source, screen, scale, 'connector');
   const dx = (target.x - source.x) * unit,
@@ -157,5 +158,6 @@ export function renderConnector(mark, source, target, screen, scale) {
     [end[0] - ux * 9 + uy * 4, end[1] - uy * 9 - ux * 4].join(' ');
   g.append(svg('path', {d: path, class: 'diagram-hit'}));
   ink(g, path + ' ' + arrow, mark);
+  if (selected) g.append(svg('path', {d: path + ' ' + arrow, class: 'board-selected-path'}));
   return g;
 }

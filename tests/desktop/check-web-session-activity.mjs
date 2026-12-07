@@ -3156,6 +3156,7 @@ async function run() {
   let queue = {current: a, waiting: [b], next: input, suspended: input, pendingInputs: [input]};
   let queueReads = 0;
   const sessionListReads = [];
+  const chatEntryIds = chatOnly ? ['main', 'daily', 'cedar'] : ['main', 'cedar'];
   const scopedActivityReads = [];
   const chatModes = {main:'default', cedar:'default'};
   let modeWriteGate;
@@ -3202,7 +3203,7 @@ async function run() {
       return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
     }
     if (pathname === '/api/chat-entries') return request.respond({contentType: 'application/json',
-      body: JSON.stringify({sessions: chatOnly ? ['main', 'daily', 'cedar'] : ['main', 'cedar']})});
+      body: JSON.stringify({sessions: chatEntryIds})});
     if (pathname === '/api/mode' || pathname === '/api/chat/cedar/mode') {
       const owner = pathname.includes('/cedar/') ? 'cedar' : 'main';
       if (request.method() === 'POST') {
@@ -3619,12 +3620,20 @@ async function run() {
     await shell.waitForFunction(() => activityFeed.overviewOpens === 2);
     await shell.evaluate(() => activityFeed.session({id:'cedar', state:'running'}));
     await shell.waitForSelector(statusRow('cedar', 'running'));
+    const beforeClick = await workingRow.boundingBox();
     await shell.click('#railChatList [data-id="cedar"]');
-    assert.deepEqual(await railOrder(), ['cedar', 'main', 'daily']);
+    assert.deepEqual(await railOrder(), ['main', 'daily', 'cedar']);
     await shell.waitForSelector(statusRow('cedar', 'running') + '[aria-current="true"]');
-    assert.equal(await shell.$eval('#railChatList [aria-current="true"]', row => row === document.activeElement), true);
+    assert.ok(await workingRow.evaluate(row => row === document.activeElement));
+    assert.deepEqual(await workingRow.boundingBox(), beforeClick);
+    await shell.click('#railChatsTitle');
+    await shell.waitForFunction(() => !document.querySelector('#railChats').open &&
+      !document.querySelector('#railChatList button').checkVisibility());
+    await shell.click('#railChatsTitle');
+    await shell.waitForSelector('#railChatList button[data-id="cedar"]:first-child', {visible:true});
+    assert.deepEqual(await railOrder(), ['cedar', 'main', 'daily']);
     await chooseChat('main');
-    assert.deepEqual(await railOrder(), ['main', 'cedar', 'daily']);
+    assert.deepEqual(await railOrder(), ['cedar', 'main', 'daily']);
     await shell.click('#railChatsTitle');
     await shell.waitForFunction(() => !document.querySelector('#railChatList button').checkVisibility() &&
       localStorage.getItem('loom-chat-list-collapsed') === 'true');
@@ -3849,6 +3858,21 @@ async function run() {
     await shell.waitForFunction(() => document.querySelector('#phoneQueuePanel #queueCalls')?.textContent.includes('Cedar 队列检查'));
     await chooseChat('main');
     await shell.waitForFunction(() => document.querySelector('#phoneQueuePanel #queueCalls')?.textContent.includes('整理会议记录'));
+    await shell.setViewport({width:960, height:720});
+    await shell.waitForSelector('#chatActivityRail > #callQueue + #railChats', {visible:true});
+    chatEntryIds.push(...Array.from({length:18}, (_, i) => 'research-session-' + (i + 1)));
+    await shell.reload();
+    await shell.waitForSelector('#railChatList [data-id="research-session-18"]');
+    const grid = await shell.$eval('#railChatList', group => {
+      const cards = [...group.children].map(card => card.getBoundingClientRect());
+      return {count:cards.length, columns:cards.filter(card => card.top === cards[0].top).length,
+        rows:new Set(cards.map(card => card.top)).size, fits:group.scrollWidth === group.clientWidth,
+        belowQueue:group.getBoundingClientRect().top >= document.querySelector('#queueToggle').getBoundingClientRect().bottom};
+    });
+    assert.equal(grid.count, chatEntryIds.length);
+    assert.ok(grid.columns >= 3 && grid.rows > 1 && grid.fits && grid.belowQueue, JSON.stringify(grid));
+    await shell.focus('#railChatList button:last-child');
+    assert.ok(await shell.$eval('#railChatList', group => group.scrollTop > 0));
     assert.deepEqual(errors, []);
     console.log('Composer switching, separate drafts and submission, activity streams and desktop/mobile queues passed.');
     return;

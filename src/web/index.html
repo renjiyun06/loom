@@ -195,14 +195,7 @@ SOFTWARE.</metadata>
             <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
           </button>
         </header>
-        <aside class="chat-activity-rail" id="chatActivityRail" aria-label="会话列表、主会话活动与调用队列" hidden>
-          <details class="rail-chats" id="railChats" open hidden>
-            <summary class="chat-activity-toggle" id="railChatsTitle">
-              <span class="rail-panel-title">会话列表</span>
-              <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
-            </summary>
-            <fieldset class="rail-chat-list" id="railChatList" aria-labelledby="railChatsTitle"></fieldset>
-          </details>
+        <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动、调用队列与会话切换" hidden>
           <button class="chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
             <span class="rail-panel-title">活动记录</span>
             <span class="rail-panel-preview">
@@ -227,6 +220,13 @@ SOFTWARE.</metadata>
               <ol class="queue-list" id="queueCalls" aria-label="调用顺序"></ol>
             </div>
           </section>
+          <details class="rail-chats" id="railChats" open hidden>
+            <summary class="chat-activity-toggle" id="railChatsTitle">
+              <span class="rail-panel-title">会话</span>
+              <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
+            </summary>
+            <fieldset class="rail-chat-list" id="railChatList" aria-labelledby="railChatsTitle"></fieldset>
+          </details>
         </aside>
         <div class="message-scroll" id="messageScroll" tabindex="-1" aria-label="聊天记录">
           <div class="history">

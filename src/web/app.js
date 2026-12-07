@@ -84,18 +84,12 @@ function readRecentChats() {
     recentChats = Array.isArray(saved) ? saved.filter(id => typeof id === "string") : [];
   } catch {}
 }
-readRecentChats();
 try {
   if (railChats) railChats.open = localStorage.getItem("loom-chat-list-collapsed") !== "true";
 } catch {}
-window.addEventListener("storage", event => {
-  if (event.key !== recentChatsKey) return;
-  readRecentChats();
-  renderRailChats();
-});
 railChats?.addEventListener("toggle", () => {
   try { localStorage.setItem("loom-chat-list-collapsed", String(!railChats.open)); } catch {}
-  syncRailChatStatus();
+  syncRailChats();
 });
 railChatList?.addEventListener("click", event => {
   const row = event.target.closest("button[data-id]");
@@ -129,7 +123,7 @@ async function refreshChatEntries() {
       transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <= 2;
     if (railChats) railChats.hidden = false;
     updateChatLabels();
-    syncRailChatStatus();
+    syncRailChats();
     if (atActivityEnd) transcript.scrollTop = transcript.scrollHeight;
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
@@ -168,7 +162,6 @@ function bindChat(id, leavingPosition) {
   if (registeredChats.includes(id) && recentChats[0] !== id) {
     recentChats = [id, ...recentChats.filter(other => other !== id && registeredChats.includes(other))];
     try { localStorage.setItem(recentChatsKey, JSON.stringify(recentChats)); } catch {}
-    if (id === chatId) renderRailChats();
   }
   if (id === chatId) return;
   const position = leavingPosition === undefined ? rememberChatPosition() : leavingPosition;
@@ -241,12 +234,9 @@ function renderRailChats() {
     const row = element("button", "rail-chat-row");
     row.type = "button";
     row.dataset.id = id;
-    row.append(element("span", "rail-chat-name", chatLabel(id)), element("span", "rail-chat-state"));
+    row.append(element("span", "rail-chat-name", chatLabel(id)), element("span", "rail-chat-state"), LoomIcons.create("check"));
     paintRailChatStatus(row);
-    if (id === chatId) {
-      row.setAttribute("aria-current", "true");
-      row.append(LoomIcons.create("check"));
-    }
+    if (id === chatId) row.setAttribute("aria-current", "true");
     return row;
   }));
   railChatList.scrollTop = 0;
@@ -261,8 +251,11 @@ function updateChatLabels() {
     for (const option of chatOptions.children) option.setAttribute("aria-selected", String(option.dataset.id === chatId));
   }
   $("chat")?.setAttribute("aria-label", label);
-  renderRailChats();
-  $("chatActivityRail")?.setAttribute("aria-label", "会话列表、" + label + "活动与调用队列");
+  for (const row of railChatList?.children ?? []) {
+    if (row.dataset.id === chatId) row.setAttribute("aria-current", "true");
+    else row.removeAttribute("aria-current");
+  }
+  $("chatActivityRail")?.setAttribute("aria-label", label + "活动、调用队列与会话切换");
   $("callQueue")?.setAttribute("aria-label", label + "调用队列");
 }
 
@@ -363,7 +356,7 @@ const activityClient = {
   onUnauthorized: () => leaveChat(signInExpired),
 };
 const railSessionStates = new Map();
-let railStatusVisible = false;
+let railChatsVisible = false;
 function paintRailChatStatus(row) {
   const state = railSessionStates.get(row.dataset.id) || "unknown";
   if (row.dataset.state === state) return;
@@ -389,12 +382,16 @@ const railStatusFeed = railChatList && window.LoomSessionActivity?.createEventFe
   },
   onStatus(message) { if (message) clearRailChatStatus(); },
 });
-function syncRailChatStatus(visible = authenticated && !document.hidden && !chatRail?.hidden && !railChats?.hidden && railChats?.open) {
-  if (!railStatusFeed || visible === railStatusVisible) return;
-  railStatusVisible = visible;
-  if (visible) railStatusFeed.start();
-  else {
-    railStatusFeed.stop();
+function syncRailChats(visible = authenticated && !document.hidden && !chatRail?.hidden && !railChats?.hidden && railChats?.open) {
+  if (!railChatList || visible === railChatsVisible) return;
+  railChatsVisible = visible;
+  if (visible) {
+    // Apply recency on entry so a switch never moves a card under the pointer or keyboard focus.
+    readRecentChats();
+    renderRailChats();
+    railStatusFeed?.start();
+  } else {
+    railStatusFeed?.stop();
     clearRailChatStatus();
   }
 }
@@ -708,13 +705,15 @@ function syncWorkspacePage() {
   }
   const showRail = readingSurface === "chat" && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
   if (chatRail) chatRail.hidden = !showRail;
-  syncRailChatStatus();
+  syncRailChats();
   const showPhoneActivity = readingSurface === "chat" && phoneNavigation.matches &&
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
   const queueElement = $("callQueue");
   const queueHost = phoneNavigation.matches ? $("phoneQueuePanel") : chatRail;
-  if (queueHost && queueElement && queueElement.parentElement !== queueHost) queueHost.append(queueElement);
+  if (queueHost && queueElement && queueElement.parentElement !== queueHost) {
+    queueHost.insertBefore(queueElement, queueHost === chatRail ? railChats : null);
+  }
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
   if (authenticated && restoreZhihu) {
     restoreZhihu = null;
@@ -3077,7 +3076,7 @@ window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", () => { closeInlineVoice(); clearRecording(); });
-window.addEventListener("pagehide", () => syncRailChatStatus(false));
+window.addEventListener("pagehide", () => syncRailChats(false));
 window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.hide(); chatActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);

@@ -69,6 +69,10 @@ loom-board-replay > div {
   border: 1px solid var(--line); border-radius: .5rem; background: var(--surface);
 }
 loom-board-replay > div button { width: 2.25rem; min-height: 2.25rem; }
+loom-board-replay .board-sound-prompt {
+  position: absolute; right: .375rem; bottom: .375rem; width: 2.25rem; height: 2.25rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: .5rem;
+}
 [data-replaying] :is([data-tracing] .diagram-ink, .board-curve[data-tracing] > :nth-child(2), .board-stroke[data-tracing]) {
   stroke-dasharray: var(--ink-length); stroke-dashoffset: calc(var(--ink-length) * var(--remaining));
 }

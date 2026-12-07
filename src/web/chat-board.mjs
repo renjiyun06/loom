@@ -6,10 +6,14 @@ import './board-replay.mjs';
 const records = new Map();
 let boardViewCount = 0;
 const firstReplayKey = r => 'loom-board-played:' + r.chat + '/' + r.id;
+function hasPlayed(r) {
+  if (!r.replaySeen) {
+    try { r.replaySeen = localStorage.getItem(firstReplayKey(r)) === '1'; } catch {}
+  }
+  return Boolean(r.replaySeen);
+}
 function needsFirstReplay(r) {
-  if (!r.replayId || r.replaySeen || r.autoReplayFailed) return false;
-  try { r.replaySeen = localStorage.getItem(firstReplayKey(r)) === '1'; } catch {}
-  return !r.replaySeen;
+  return r.replayId && !r.autoReplayFailed && !hasPlayed(r);
 }
 function rememberReplay(r) {
   r.replaySeen = true;
@@ -20,7 +24,7 @@ async function loadReplay(r) {
   const pending = r.replaySnapshot ??= r.api(r.url + '?replay=' + id);
   try {
     const snapshot = await pending;
-    if (r.replayId === id) return snapshot;
+    if (r.replayId === id) return {...snapshot, replayId: id};
   } catch (error) {
     if (r.replayId === id) {
       if (r.replaySnapshot === pending) r.replaySnapshot = null;
@@ -656,7 +660,10 @@ class ChatBoard extends BoardScene {
     this.surface.setAttribute('aria-label', snapshot.document.title + ' · 第一版回放');
     this.surface.parentElement.append(this.replay);
     try {
-      this.replay.start(this.surface, snapshot, () => this.stopReplay(), focusControls);
+      const record = this.record;
+      const speechUrl = record.url + '?replay=' + snapshot.replayId + '&speech=';
+      this.replay.start(this.surface, snapshot, () => this.stopReplay(), focusControls, !hasPlayed(record),
+        (index, signal) => record.api(speechUrl + index, {blob: true, signal}));
       rememberReplay(this.record);
     } catch (error) {
       this.stopReplay();

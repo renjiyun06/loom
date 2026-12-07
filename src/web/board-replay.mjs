@@ -12,8 +12,101 @@ function button(label, icon, action) {
   return control;
 }
 
+// Keep one audio clock per player. A user gesture can unlock it before the authenticated
+// audio request completes, and suspending the clock preserves the position within a sentence.
+class StepNarration {
+  constructor(load, update) {
+    this.load = load;
+    this.update = update;
+    this.playing = true;
+    this.index = 0;
+  }
+
+  get blocked() {
+    return this.enabled && this.playing && this.context?.state !== 'running';
+  }
+  get waiting() {
+    return this.enabled && !this.blocked && !this.done;
+  }
+  enable() {
+    try {
+      this.context ??= new AudioContext();
+      this.context.onstatechange = this.update;
+      this.failed = false;
+      this.enabled = true;
+      if (this.playing) {
+        this.resume();
+        if (!this.request) this.loadStep();
+      }
+    } catch { this.fail(); }
+    this.update();
+  }
+  resume() {
+    // A blocked resume can remain pending until the next gesture.
+    this.context.resume().catch(() => this.update());
+  }
+  setPlaying(playing) {
+    this.playing = playing;
+    if (!this.enabled) return;
+    if (playing) {
+      this.resume();
+      if (!this.request) this.loadStep();
+    } else this.context.suspend().catch(() => {});
+    this.update();
+  }
+  step(index) {
+    this.clearStep();
+    this.index = index;
+    if (this.enabled && this.playing) this.loadStep();
+  }
+  async loadStep() {
+    const request = this.request = new AbortController();
+    this.done = false;
+    try {
+      const blob = await this.load(this.index, request.signal);
+      if (request.signal.aborted) return;
+      const buffer = await this.context.decodeAudioData(await blob.arrayBuffer());
+      if (request.signal.aborted) return;
+      const source = this.source = this.context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(this.context.destination);
+      source.onended = () => { this.done = true; };
+      source.start();
+    } catch {
+      if (!request.signal.aborted) this.fail();
+    }
+  }
+  clearStep() {
+    this.request?.abort();
+    this.request = null;
+    if (this.source) {
+      this.source.onended = null;
+      this.source.stop();
+      this.source.disconnect();
+      this.source = null;
+    }
+    this.done = false;
+  }
+  disable() {
+    this.enabled = false;
+    this.clearStep();
+    this.update();
+  }
+  fail() {
+    this.failed = true;
+    this.disable();
+  }
+  close() {
+    this.clearStep();
+    if (this.context) {
+      this.context.onstatechange = null;
+      this.context.close().catch(() => {});
+    }
+  }
+}
+
 class BoardReplay extends BoardScene {
-  start(surface, snapshot, finish, focusControls) {
+  start(surface, snapshot, finish, focusControls, firstSound, loadAudio) {
     this.surface = surface;
     this.snapshot = snapshot;
     this.finish = finish;
@@ -29,13 +122,21 @@ class BoardReplay extends BoardScene {
     reveal.onclick = () => {
       controls.hidden = !controls.hidden;
       reveal.setAttribute('aria-expanded', String(!controls.hidden));
+      this.updateSound();
     };
     this.previous = button('上一步', 'chevron-left', () => this.seek(this.index - 1));
     this.toggle = button('暂停', 'pause', () => this.togglePlaying());
     this.next = button('下一步', 'chevron-right', () => this.seek(this.index + 1));
     const exit = button('返回最新版', 'x', finish);
-    controls.append(this.previous, this.toggle, this.next, exit);
-    this.append(reveal, controls);
+    this.narration = new StepNarration(loadAudio, () => this.updateSound());
+    this.soundButton = button('听讲解', 'volume-off', () => {
+      if (this.narration.enabled && !this.narration.blocked) this.narration.disable();
+      else this.narration.enable();
+    });
+    this.soundPrompt = button('点按开启讲解', 'volume-2', () => this.narration.enable());
+    this.soundPrompt.className = 'board-sound-prompt';
+    controls.append(this.previous, this.toggle, this.next, this.soundButton, exit);
+    this.append(reveal, controls, this.soundPrompt);
     this.index = 0;
     this.elapsed = 0;
     this.playing = true;
@@ -43,6 +144,8 @@ class BoardReplay extends BoardScene {
     this.redraw();
     this.observer = new ResizeObserver(() => this.redraw());
     this.observer.observe(this.surface);
+    if (firstSound) this.narration.enable();
+    else this.updateSound();
     this.schedule();
     if (focusControls) reveal.focus({preventScroll: true});
   }
@@ -50,7 +153,21 @@ class BoardReplay extends BoardScene {
   disconnectedCallback() {
     cancelAnimationFrame(this.frame);
     this.observer?.disconnect();
+    this.narration?.close();
     this.playing = false;
+  }
+
+  updateSound() {
+    const {enabled, blocked, failed} = this.narration;
+    const audible = Boolean(enabled && !blocked);
+    const label = failed ? '讲解加载失败，点击重试' : audible ? '关闭讲解' : '听讲解';
+    this.soundButton.title = label;
+    this.soundButton.setAttribute('aria-label', label);
+    this.soundButton.setAttribute('aria-pressed', String(audible));
+    this.soundButton.replaceChildren(LoomIcons.create(audible ? 'volume-2' : 'volume-off'));
+    this.soundPrompt.hidden = !(blocked || failed) || !this.soundButton.parentElement.hidden;
+    this.soundPrompt.title = failed ? label : '点按开启讲解';
+    this.soundPrompt.setAttribute('aria-label', this.soundPrompt.title);
   }
 
   redraw() {
@@ -105,6 +222,8 @@ class BoardReplay extends BoardScene {
   seek(index) {
     cancelAnimationFrame(this.frame);
     this.playing = false;
+    this.narration.setPlaying(false);
+    this.narration.step(index);
     this.index = index;
     this.elapsed = this.duration - 700;
     this.showStep();
@@ -120,6 +239,7 @@ class BoardReplay extends BoardScene {
   togglePlaying() {
     cancelAnimationFrame(this.frame);
     this.playing = !this.playing;
+    this.narration.setPlaying(this.playing);
     if (this.playing) this.schedule();
     this.labelToggle();
   }
@@ -128,7 +248,7 @@ class BoardReplay extends BoardScene {
     let last = performance.now();
     const tick = now => {
       if (!this.playing || !this.isConnected) return;
-      if (!this.groups) {
+      if (!this.groups || (this.narration.waiting && !this.narration.source)) {
         last = now;
         this.frame = requestAnimationFrame(tick);
         return;
@@ -136,12 +256,13 @@ class BoardReplay extends BoardScene {
       this.elapsed += Math.min(100, now - last) * playbackRate;
       last = now;
       this.paint();
-      if (this.elapsed >= this.duration) {
+      if (this.elapsed >= this.duration && !this.narration.waiting) {
         if (this.index === this.groups.length - 1) {
           this.finish();
           return;
         }
         this.index++;
+        this.narration.step(this.index);
         this.elapsed = 0;
         this.showStep();
       }

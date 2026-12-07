@@ -25,6 +25,7 @@ import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
 import {startBrowserAgent} from './browser-agent.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {acknowledgeBoardChanges, boardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
+import {narrationAudio} from '../tools/board-narration.mjs';
 import {createArtifactPreview} from './artifact-content.mjs';
 import {createDescriptionPreview} from './material-description.mjs';
 
@@ -651,6 +652,15 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (method === 'GET') {
         if (url.searchParams.has('replay')) {
           const replay = boardOperation(businessRoot, chatId, {operation: 'readReplay', id: url.searchParams.get('replay')}, 'user');
+          if (url.searchParams.has('speech')) {
+            const index = url.searchParams.get('speech');
+            if (!/^(0|[1-9]\d{0,3})$/.test(index) || !replay.steps[index]) throw new WebError(404, '找不到这一步讲解。');
+            let audio;
+            try { audio = await narrationAudio(businessRoot, replay.steps[index].caption); }
+            catch { throw new WebError(503, '这一步的语音暂时不可用。'); }
+            response.writeHead(200, {'Content-Type': 'audio/wav', 'Content-Length': audio.length}).end(audio);
+            return;
+          }
           return respond(response, 200, replay);
         }
         const id = url.searchParams.get('id');

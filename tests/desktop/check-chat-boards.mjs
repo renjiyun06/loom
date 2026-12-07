@@ -93,6 +93,22 @@ try {
       bridge,
     ),
   );
+  const speechPath = '/api/boards?replay=' + geoReplay + '&speech=0';
+  const auth = {headers: {Cookie: '__Host-loom-web=' + token}};
+  assert.equal((await fetch(origin + speechPath)).status, 401);
+  assert.equal((await fetch(origin + speechPath.replace('/api/', '/api/chat/cedar/'), auth)).status, 404);
+  assert.equal((await fetch(origin + speechPath.replace('speech=0', 'speech=99'), auth)).status, 404);
+  const waves = await Promise.all([0, 1].map(async () => {
+    const response = await fetch(origin + speechPath, auth);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Content-Type'), 'audio/wav');
+    return Buffer.from(await response.arrayBuffer());
+  }));
+  assert.equal(waves[0].toString('ascii', 8, 12), 'WAVE');
+  assert.ok(waves[0].length > 8000);
+  assert.deepEqual(waves[0], waves[1]);
+  const cache = path.join(fixture, 'state/chat-boards/narration');
+  assert.equal(fs.readdirSync(cache).length, 1);
   browser = await createRequire(path.join(root, 'runtime/mermaid/package.json'))('puppeteer-core').launch({
     executablePath: chromiumPath(),
     headless: true,
@@ -115,6 +131,39 @@ try {
     localStorage.getItem('loom-board-played:main/' + board.dataset.boardId),
     board.surface.querySelectorAll('[data-object]').length,
   ]), [false, false, null, 10]);
+  // A first play deliberately started from the list also defaults to speech.
+  const listContext = await browser.createBrowserContext();
+  try {
+    const listPage = await listContext.newPage();
+    await listPage.setViewport({width: 1100, height: 880});
+    await listPage.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
+    await listPage.goto(origin);
+    await listPage.waitForSelector(gallery + ' .board-point', {visible: true});
+    await listPage.click(gallery + ' .board-tools-toggle');
+    await listPage.click(gallery + ' .board-replay-open');
+    await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.narration.enabled);
+    await listPage.waitForFunction(() => Boolean(document.querySelector('loom-board-replay')?.narration.source));
+    assert.equal(await listPage.$eval(gallery + ' loom-board-replay', async player => {
+      const step = player.index;
+      player.elapsed = player.duration;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return player.narration.waiting && player.index === step;
+    }), true);
+    await listPage.reload();
+    await listPage.waitForSelector(gallery + ' .board-point', {visible: true});
+    await listPage.click(gallery + ' .board-tools-toggle');
+    await listPage.click(gallery + ' .board-replay-open');
+    await listPage.waitForSelector(gallery + ' loom-board-replay');
+    assert.equal(await listPage.$eval(gallery + ' loom-board-replay', player => Boolean(player.narration.enabled)), false);
+    await listPage.click(gallery + ' .board-replay-surface');
+    await listPage.click(gallery + ' [aria-label="听讲解"]');
+    await listPage.waitForFunction(() => {
+      const narration = document.querySelector('loom-board-replay')?.narration;
+      return narration?.context?.state === 'running' && Boolean(narration.source);
+    });
+    await listPage.click(gallery + ' [aria-label="关闭讲解"]');
+    assert.equal(await listPage.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.source || p.narration.enabled)), false);
+  } finally { await listContext.close(); }
   messages.forEach((message, index) => { message.text = originalTexts[index]; });
   await page.reload();
   const panel = '[data-id="board1-assistant"] loom-chat-board';
@@ -132,6 +181,28 @@ try {
   await page.waitForSelector(gallery + ' .board-point', {visible: true});
   assert.equal(await page.$eval(gallery, board => board.hasAttribute('data-replaying')), false);
   assert.equal(await page.$eval('loom-chat-board[data-replaying]', b => b.contains(document.activeElement)), false);
+  const speaker = (await page.waitForFunction(() => [...document.querySelectorAll('loom-board-replay')]
+    .find(player => player.narration.enabled))).asElement();
+  assert.equal(await page.$$eval('loom-board-replay', players => players.filter(p => p.narration.enabled).length), 1);
+  await speaker.evaluate(player => player.scrollIntoView({block: 'center', behavior: 'instant'}));
+  if (await speaker.$eval('.board-sound-prompt', b => b.checkVisibility())) await speaker.click('.board-sound-prompt');
+  await page.waitForFunction(p => p.narration.context.state === 'running' &&
+    p.narration.source?.buffer.getChannelData(0).some(sample => Math.abs(sample) > 0.01), {}, speaker);
+  async function pressSpeakerControl(selector) {
+    await (await speaker.$(selector)).focus();
+    await page.keyboard.press('Space');
+  }
+  await pressSpeakerControl('.board-replay-surface');
+  await pressSpeakerControl('button[aria-label="暂停"]');
+  await page.waitForFunction(p => p.narration.context.state === 'suspended', {}, speaker);
+  await pressSpeakerControl('button[aria-label="下一步"]');
+  assert.equal(await speaker.evaluate(p => Boolean(p.narration.source)), false);
+  await pressSpeakerControl('button[aria-label="继续播放"]');
+  await page.waitForFunction(p => p.narration.context.state === 'running' && p.narration.index === 1 &&
+    Boolean(p.narration.source), {}, speaker);
+  await pressSpeakerControl('button[aria-label="返回最新版"]');
+  await page.waitForFunction(p => p.narration.context.state === 'closed', {}, speaker);
+  await page.$eval('#messageScroll', list => { list.scrollTop = list.scrollHeight; });
   await page.waitForFunction(() => !document.querySelector('loom-chat-board[data-replaying]'));
   await page.waitForSelector(panel + ' .board-point', {visible: true});
   async function expandTools(view) {
@@ -180,6 +251,7 @@ try {
   await expandTools(gallery);
   await page.click(gallery + ' .board-replay-open');
   await checkDrawingOnly(gallery + '[data-replaying]');
+  assert.equal(await page.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled)), false);
   assert.equal(await page.$$eval('loom-chat-board[data-replaying]', boards => boards.length), 1);
   await page.keyboard.press('Escape');
   await page.waitForSelector(gallery + ':not([data-replaying]) .board-point', {visible: true});
@@ -1375,6 +1447,7 @@ try {
   await page.waitForSelector(planBoard + ' .diagram-shape', {visible: true});
   assert.equal(await page.$eval(planBoard + ' .diagram-shape title', el => el.textContent), '回放期间修改');
   assert.equal(await page.$('[data-id="retired-replay"] .board-replay-open'), null);
+  console.log('Passed real Mandarin audio, first-play sound, silent repeat plays, manual sound, pause, step synchronization and exit.');
   console.log('Passed first-visible autoplay, drawing-only presentation, reload persistence, manual replay and return to concurrent edits on desktop and phone.');
   console.log('Passed live board appends at the bottom, while reading earlier boards and with one board expanded.');
   console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');

@@ -146,6 +146,27 @@ function preset(name, title) {
 
 const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
 
+const geometryNames = {point: '点', midpoint: '中点', segment: '线段', line: '直线', circle: '圆',
+  parallel: '平行线', perpendicular: '垂线', intersection: '交点'};
+const shapeNames = {rectangle: '矩形', ellipse: '椭圆', diamond: '菱形'};
+const spokenLabel = text => Array.from(text || '').slice(0, 32).join('').trim();
+
+function describeStep(ids, byId, strokeNumbers) {
+  if (ids.length > 1 && ids.every(id => strokeNumbers.has(id)))
+    return '依次画出第' + strokeNumbers.get(ids[0]) + '至第' + strokeNumbers.get(ids.at(-1)) + '笔。';
+  const name = object => spokenLabel(object.label) || shapeNames[object.shape];
+  const phrases = [];
+  for (const id of ids) {
+    const object = byId.get(id);
+    if (object.type === 'connector') phrases.push('从' + name(byId.get(object.from)) + '画箭头指向' + name(byId.get(object.to)));
+    else if (object.type === 'shape') phrases.push('画出' + shapeNames[object.shape] + (object.label ? '“' + spokenLabel(object.label) + '”' : ''));
+    else if (object.type === 'text') phrases.push('写上“' + spokenLabel(object.text) + '”');
+    else if (object.type === 'stroke') phrases.push('画出第' + strokeNumbers.get(id) + '笔');
+    else phrases.push('画出' + geometryNames[object.type] + spokenLabel(object.label));
+  }
+  return phrases.join('，') + '。';
+}
+
 function automaticReplaySteps(document) {
   const ids = document.geometry.nodes.map(node => node.id);
   const drawn = new Set();
@@ -162,8 +183,12 @@ function automaticReplaySteps(document) {
     draw(mark.id);
   }
   const steps = [];
-  for (let start = 0; start < ids.length; start += 3)
-    steps.push({caption: '绘制', objects: ids.slice(start, start + 3)});
+  const byId = new Map(objects(document).map(object => [object.id, object]));
+  const strokeNumbers = new Map(document.marks.filter(m => m.type === 'stroke').map((m, i) => [m.id, i + 1]));
+  for (let start = 0; start < ids.length; start += 3) {
+    const group = ids.slice(start, start + 3);
+    steps.push({caption: describeStep(group, byId, strokeNumbers), objects: group});
+  }
   return steps;
 }
 

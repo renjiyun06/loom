@@ -106,6 +106,15 @@ try {
   });
   assert.match(headerEdges[0], /^1px solid /);
   assert.deepEqual(headerEdges.slice(1), [headerEdges[0], headerEdges[0]]);
+  const titleBars = await page.$$eval('#chatActivityRail .rail-header', bars => bars.map(bar => {
+    const range = document.createRange();
+    range.selectNodeContents(bar.querySelector('.rail-panel-title') || bar);
+    const text = range.getBoundingClientRect(), box = bar.getBoundingClientRect();
+    return {height: box.height, inset: text.left - box.left, center: (text.top + text.bottom - box.top - box.bottom) / 2};
+  }));
+  assert.equal(titleBars.length, 4);
+  assert.ok(titleBars.every(bar => bar.height === titleBars[0].height &&
+    Math.abs(bar.inset - titleBars[0].inset) <= 1 && Math.abs(bar.center) <= 1.5), JSON.stringify(titleBars));
   const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
   await page.click(gallery + ' button[aria-label="放大画布"]');
   assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);
@@ -921,6 +930,8 @@ try {
   assert.ok(galleryPosition > 0);
   const mountedView = await page.$(gallery);
   publishBoard(colored, 12);
+  messages.at(-1).text = fence + '\n\n' + messages.at(-1).text;
+  messages.push({id: 'after-gallery', role: 'assistant', sequence: 13, text: '后续聊天记录\n\n'.repeat(40)});
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 4);
   assert.deepEqual(await page.$$eval('#railBoardList > article', cards => cards.map(c => c.dataset.boardId)),
     [id, architecture.id, lettering.id, colored.id]);
@@ -930,8 +941,27 @@ try {
   await page.waitForSelector('#railBoards[hidden]');
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 0);
   await page.click('#railChatList [data-id="main"]');
-  await page.waitForSelector(gallery + ' .board-point', {visible: true});
+  const waitForBoardBottom = () => page.waitForFunction(() => {
+    const list = document.getElementById('railBoardList');
+    return list.lastElementChild?.querySelector('loom-chat-board')?.record?.doc && list.scrollTop > 0 &&
+      Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop) <= 1;
+  });
+  await waitForBoardBottom();
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 4);
+  await page.setViewport({width: 1000, height: 600});
+  await page.$eval('#railBoardList', list => { list.scrollTop = 0; });
+  await page.reload();
+  await waitForBoardBottom();
+  const sourceButton = '#railBoardList > article:last-child > header button[aria-controls="messageScroll"]';
+  assert.ok(await page.$eval(sourceButton, button => {
+    const box = button.getBoundingClientRect();
+    return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === button;
+  }));
+  await page.click(sourceButton);
+  await page.waitForFunction(id => {
+    const target = document.querySelector('[data-id="gallery-12"] loom-chat-board[data-board-id="' + id + '"]');
+    return target && Math.abs(target.getBoundingClientRect().top - document.querySelector('#messageScroll').getBoundingClientRect().top) < 12;
+  }, {}, colored.id);
   console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');
   console.log('Passed selection deletion, dependent objects, board and text undo shortcuts, and contextual phone actions.');
   console.log('Passed multi-board selections, removable composer chips, pinned sent labels, voice, retries and mobile.');

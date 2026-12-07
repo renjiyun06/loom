@@ -198,7 +198,7 @@ SOFTWARE.</metadata>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动、调用队列、画板与会话切换" hidden>
           <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>
           <div class="rail-monitor" id="railMonitor">
-            <button class="chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
+            <button class="rail-header chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
               <span class="rail-panel-title">活动记录</span>
               <span class="rail-panel-preview">
                 <span class="sr-only">展开活动记录，</span>
@@ -209,7 +209,7 @@ SOFTWARE.</metadata>
             <div class="chat-activity-panel" id="chatActivityPanel"></div>
             <section class="call-queue" id="callQueue" aria-label="主会话调用队列" hidden>
               <div class="queue-resize-edge" id="chatRailSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整活动记录与调用队列的宽度" aria-controls="chatActivityPanel queuePanel" aria-valuemin="15" aria-valuemax="85" aria-valuenow="60" hidden></div>
-              <button type="button" class="queue-toggle" id="queueToggle" aria-expanded="true" aria-controls="queuePanel">
+              <button type="button" class="rail-header queue-toggle" id="queueToggle" aria-expanded="true" aria-controls="queuePanel">
                 <span class="rail-panel-title">调用队列</span>
                 <span class="rail-panel-preview">
                   <span class="sr-only">调用队列 </span>
@@ -224,11 +224,11 @@ SOFTWARE.</metadata>
             </section>
           </div>
           <section class="rail-boards" id="railBoards" aria-labelledby="railBoardsTitle" hidden>
-            <h2 id="railBoardsTitle">会话画板</h2>
+            <h2 class="rail-header" id="railBoardsTitle">会话画板</h2>
             <div id="railBoardList" class="rail-board-list" tabindex="0" aria-label="会话画板列表"></div>
           </section>
           <details class="rail-chats" id="railChats" open hidden>
-            <summary class="chat-activity-toggle" id="railChatsTitle">
+            <summary class="rail-header chat-activity-toggle" id="railChatsTitle">
               <span class="rail-panel-title">会话</span>
               <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
             </summary>

@@ -362,14 +362,21 @@ a { color: var(--accent); text-underline-offset: .15em; }
   flex: 0 0 var(--summary-height);
 }
 .rail-boards { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; border-block-start: 1px solid var(--line); }
-.rail-boards h2 { flex: none; margin: 0; padding: .5rem .85rem .25rem; font-size: var(--type-small); }
+.chat-activity-rail .rail-header {
+  display: flex; align-items: center; justify-content: flex-start;
+  height: var(--summary-height); padding: 0 .85rem; text-align: start;
+}
+.rail-boards h2 { flex: none; margin: 0; font-size: var(--type-small); font-weight: 600; }
 .rail-boards > h2, .rail-chats[open] > summary { border-block-end: 1px solid var(--line); }
 .chat-activity-rail:has(.rail-boards:not([hidden])) .rail-chat-list { max-height: min(18vh, 9rem); }
 .rail-board-list { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 .65rem .5rem; }
 .rail-board-card { min-width: 0; padding-block: .25rem .55rem; }
-.rail-board-card > header { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.rail-board-card > header {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center;
+  justify-content: space-between; gap: .5rem; background: var(--surface);
+}
 .rail-board-card h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-small); margin: 0; }
-.rail-board-card > header button { flex: none; font-size: var(--type-caption); }
+.rail-board-card > header button { flex: none; font-size: var(--type-caption); border-color: var(--line); color: var(--ink); }
 .rail-board-card loom-chat-board { margin: .25rem 0 0; }
 .rail-board-card loom-chat-board:empty { min-height: clamp(230px, 34vh, 430px); }
 .chat-activity-toggle {
@@ -389,7 +396,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
 .chat-activity-toggle[aria-expanded="true"] .queue-chevron { transform: rotate(180deg); }
 .rail-chats { flex: none; min-width: 0; margin-block-start: auto; border-block-start: 1px solid var(--line); }
 .rail-chats[open] { border-block-end: 1px solid var(--line); }
-.rail-chats > summary { height: 2rem; padding-block: .25rem; list-style: none; cursor: pointer; }
+.rail-chats > summary { list-style: none; cursor: pointer; }
 .rail-chats > summary::-webkit-details-marker { display: none; }
 .rail-chats .rail-panel-title { display: block; }
 .rail-chats[open] .queue-chevron { transform: rotate(180deg); }

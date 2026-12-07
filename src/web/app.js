@@ -1858,6 +1858,24 @@ function openBoardView(slot, chat, id) {
 }
 
 const railBoardList = $("railBoardList");
+let openingBoardTop;
+function showLatestBoard() {
+  if (!railBoardList.clientHeight) return;
+  railBoardList.scrollTop = railBoardList.scrollHeight;
+  openingBoardTop = railBoardList.scrollTop;
+}
+// The final boards mount lazily, and the session list can take up space after the first paint.
+const openingBoardLayout = railBoardList && new ResizeObserver(showLatestBoard);
+if (railBoardList) {
+  const release = () => openingBoardLayout.disconnect();
+  railBoardList.addEventListener("pointerdown", release);
+  railBoardList.addEventListener("keydown", release);
+  railBoardList.addEventListener("scroll", () => {
+    const bottom = railBoardList.scrollHeight - railBoardList.clientHeight;
+    if (openingBoardTop !== undefined && railBoardList.clientHeight &&
+        railBoardList.scrollTop < Math.min(openingBoardTop, bottom) - 1) release();
+  }, {passive: true});
+}
 const boardObserver = railBoardList && new IntersectionObserver(entries => {
   for (const {target, isIntersecting} of entries) {
     if (!isIntersecting || !target.isConnected || phoneNavigation.matches) continue;
@@ -1868,6 +1886,7 @@ const boardObserver = railBoardList && new IntersectionObserver(entries => {
 
 function syncRailBoards(index) {
   if (!railBoardList) return;
+  const lastBoard = railBoardList.lastElementChild;
   const existing = new Map(Array.from(railBoardList.children, card => [card.dataset.boardId, card]));
   let previous = null;
   for (const {id, messageId, sequence} of index) {
@@ -1879,6 +1898,8 @@ function syncRailBoards(index) {
       const title = element("h3", "", "画板");
       const jump = element("button", "quiet", "回到原消息");
       jump.type = "button";
+      jump.title = "在左侧聊天中定位这张画板";
+      jump.setAttribute("aria-controls", "messageScroll");
       jump.addEventListener("click", () => revealBoardSource(card, jump));
       header.append(title, jump);
       const slot = element("loom-chat-board");
@@ -1899,6 +1920,15 @@ function syncRailBoards(index) {
     card.remove();
   }
   $("railBoards").hidden = !index.length;
+  if (lastBoard !== previous) {
+    openingBoardLayout.disconnect();
+    if (!lastBoard) openingBoardTop = undefined;
+    if (previous && openingBoardTop === undefined) {
+      openingBoardLayout.observe(railBoardList);
+      for (const card of railBoardList.children) openingBoardLayout.observe(card);
+      showLatestBoard();
+    }
+  }
 }
 
 let boardJump = 0;

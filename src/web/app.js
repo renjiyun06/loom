@@ -2071,6 +2071,15 @@ function renderAnswer(target, text, renderDiagrams = true, boardChat) {
           code.node.parentElement.replaceWith(slot);
           openBoardView(slot, boardChat, id);
         }
+        if (boardChat && code.language === "loom-board-replay" && /^[a-f0-9]{24}$/.test(code.node.textContent.trim())) {
+          const id = code.node.textContent.trim();
+          const replay = document.createElement("loom-board-replay");
+          code.node.parentElement.replaceWith(replay);
+          import("/board-replay.mjs").then(() => {
+            customElements.upgrade(replay);
+            replay.init(() => api(chatPath("boards", boardChat) + "?replay=" + id));
+          }).catch(() => { replay.textContent = "回放加载失败，请刷新后重试。"; });
+        }
         code = undefined;
       } else {
         code.node.append(`${line}\n`);

@@ -37,6 +37,8 @@ const assets = new Map([
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-scene.mjs', ['board-scene.mjs', 'text/javascript; charset=utf-8']],
   ['/board-diagram.mjs', ['board-diagram.mjs', 'text/javascript; charset=utf-8']],
   ...['latin', 'common', 'extended'].map(part => {
     const file = 'vendor/xiaolai-3.126/' + part + '.woff2';
@@ -647,6 +649,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
         throw new WebError(403, '请求来源不匹配。');
       if (method === 'GET') {
+        if (url.searchParams.has('replay')) {
+          const replay = boardOperation(businessRoot, chatId, {operation: 'readReplay', id: url.searchParams.get('replay')}, 'user');
+          return respond(response, 200, replay);
+        }
         const id = url.searchParams.get('id');
         const revision = url.searchParams.has('revision') ? Number(url.searchParams.get('revision')) : undefined;
         respond(response,200,boardOperation(businessRoot,chatId,{operation:'read',id,revision},'user'));

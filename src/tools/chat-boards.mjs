@@ -145,6 +145,25 @@ function preset(name, title) {
 }
 
 const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
+
+function replaySteps(document, steps) {
+  const remaining = new Map(objects(document).map(object => [object.id, object]));
+  check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size, '请提供绘制步骤。');
+  const result = steps.map(step => {
+    check(typeof step?.caption === 'string' && step.caption.trim() && step.caption.length <= 500 &&
+      Array.isArray(step.objects) && step.objects.length > 0, '每步需要说明和按绘制顺序排列的对象。');
+    for (const id of step.objects) {
+      const object = remaining.get(id);
+      check(object, '步骤含有未知或重复的画板对象。');
+      const parents = object.type === 'connector' ? [object.from, object.to] : object.parents ?? [];
+      check(parents.every(parent => !remaining.has(parent)), '请先绘制这一步依赖的对象。');
+      remaining.delete(id);
+    }
+    return {caption: step.caption.trim(), objects: step.objects};
+  });
+  check(!remaining.size, '回放的最后一步须包含完整的画板。');
+  return result;
+}
 function changes(base, doc) {
   const before = new Map(objects(base).map((n) => [n.id, n]));
   const added = [],
@@ -198,6 +217,15 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       'PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS boards(chat TEXT,id TEXT,revision INTEGER,author TEXT,doc TEXT,PRIMARY KEY(chat,id,revision))',
     );
     db.exec('BEGIN IMMEDIATE');
+    if (req.operation === 'readReplay') {
+      const replay = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='board_replays'").get() &&
+        db.prepare(`SELECT b.doc, r.board_id, r.revision, r.steps FROM board_replays r
+          JOIN boards b ON b.chat=r.chat AND b.id=r.board_id AND b.revision=r.revision
+          WHERE r.chat=? AND r.id=?`).get(chat, req.id);
+      if (!replay) fail(404, '找不到这次绘制过程。');
+      db.exec('COMMIT');
+      return {id: replay.board_id, revision: replay.revision, document: JSON.parse(replay.doc), steps: JSON.parse(replay.steps)};
+    }
     const create = req.operation === 'create';
     if (create)
       check(
@@ -233,7 +261,8 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
         }
       }
     } else if (!create) {
-      check(req.operation === 'read' || req.operation === 'reference', '未知画板操作。');
+      check(['read', 'reference', 'replay'].includes(req.operation), '未知画板操作。');
+      if (req.operation === 'replay') check(Number.isSafeInteger(req.revision), '回放需要指定画板版本。');
       if (req.revision != null) {
         check(Number.isSafeInteger(req.revision) && req.revision >= 1, '画板版本无效。');
         row = rowAt.get(chat, id, req.revision);
@@ -241,6 +270,14 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       }
     }
     const document = JSON.parse(row.doc);
+    if (req.operation === 'replay') {
+      const steps = JSON.stringify(replaySteps(document, req.steps));
+      const replayId = createHash('sha256').update(JSON.stringify([chat, id, row.revision, steps])).digest('hex').slice(0, 24);
+      db.exec('CREATE TABLE IF NOT EXISTS board_replays(chat TEXT,id TEXT,board_id TEXT,revision INTEGER,steps TEXT,PRIMARY KEY(chat,id))');
+      db.prepare('INSERT OR IGNORE INTO board_replays VALUES(?,?,?,?,?)').run(chat, replayId, id, row.revision, steps);
+      db.exec('COMMIT');
+      return {replayId, id, revision: row.revision};
+    }
     const ids = new Set(objects(document).map((n) => n.id));
     const selected = ids.has(req.selected) ? req.selected : null;
     const reference = {id, revision: row.revision, selected};

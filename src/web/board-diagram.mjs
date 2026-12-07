@@ -157,7 +157,10 @@ export function renderConnector(mark, source, target, screen, scale, selected) {
     ' L ' +
     [end[0] - ux * 9 + uy * 4, end[1] - uy * 9 - ux * 4].join(' ');
   g.append(svg('path', {d: path, class: 'diagram-hit'}));
-  ink(g, path + ' ' + arrow, mark);
+  ink(g, path, mark);
+  const tip = svg('g', {class: 'diagram-arrowhead'});
+  ink(tip, arrow, mark);
+  g.append(tip);
   if (selected) g.append(svg('path', {d: path + ' ' + arrow, class: 'board-selected-path'}));
   return g;
 }

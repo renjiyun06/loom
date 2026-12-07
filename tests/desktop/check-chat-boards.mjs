@@ -106,6 +106,22 @@ try {
   await page.waitForSelector(panel + ' .board-point', {visible: true});
   const gallery = '#railBoardList loom-chat-board[data-board-id="' + id + '"]';
   await page.waitForSelector(gallery + ' .board-point', {visible: true});
+  async function expandTools(view) {
+    const selector = view + ' .board-tools-toggle';
+    await page.waitForSelector(selector, {visible: true});
+    if (await page.$eval(selector, b => b.ariaExpanded === 'false')) await page.click(selector);
+  }
+  async function checkCollapsed(view) {
+    const state = await page.$eval(view, board => {
+      const toggle = board.querySelector('.board-tools-toggle');
+      const box = toggle.getBoundingClientRect(), stage = board.querySelector('.board-stage').getBoundingClientRect();
+      return [toggle.ariaExpanded, [...board.querySelectorAll('button')].filter(b => b.checkVisibility()).map(b => b.ariaLabel),
+        stage.right - box.right < 12 && stage.bottom - box.bottom < 12 && box.width <= 44 && box.height <= 44];
+    });
+    assert.deepEqual(state, ['false', ['展开画板工具'], true]);
+  }
+  await checkCollapsed(panel);
+  await checkCollapsed(gallery);
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 1);
   assert.equal(await page.$('[data-id="old-assistant"]'), null);
   const railLayout = await page.evaluate(() => {
@@ -133,6 +149,8 @@ try {
   assert.ok(titleBars.every(bar => bar.height === titleBars[0].height &&
     Math.abs(bar.inset - titleBars[0].inset) <= 1 && Math.abs(bar.center) <= 1.5), JSON.stringify(titleBars));
   const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
+  await expandTools(gallery);
+  await checkCollapsed(panel);
   await page.click(gallery + ' button[aria-label="放大画布"]');
   assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);
   const leftView = await page.$eval(panel, el => [el.scale, ...el.center]);
@@ -176,6 +194,13 @@ try {
     for (const label of ['缩小画布', '放大画布', '适应画布', '作图']) assert.ok(layout.labels.includes(label));
     assert.ok(layout.labels.includes('全屏') || layout.labels.includes('退出全屏'));
   }
+  await expandTools(panel);
+  await checkBottomToolbar();
+  assert.ok(await page.$eval(panel + ' .board-replay-open', b => b.checkVisibility() && !!b.closest('.board-commands')));
+  await page.focus(panel + ' .board-tools-toggle');
+  await page.keyboard.press('Enter');
+  await checkCollapsed(panel);
+  await page.keyboard.press('Space');
   await checkBottomToolbar();
   const percentage = () => page.$eval(panel + ' .board-zoom-value', (e) => e.textContent);
   const fittedPercentage = await percentage();
@@ -224,6 +249,10 @@ try {
   await checkBottomToolbar();
   await page.click(boardButton('作图'));
   await checkBottomToolbar();
+  await page.click(panel + ' .board-tools-toggle');
+  await checkCollapsed(panel);
+  await expandTools(panel);
+  await page.focus(panel + ' [data-tool="select"]');
   await page.keyboard.press('Escape');
   assert.equal(await page.$eval(boardButton('作图'), e => e.ariaExpanded), 'false');
   await page.click(boardButton('退出全屏'));
@@ -396,6 +425,7 @@ try {
     {},
     panel,
   );
+  await expandTools(panel);
   await page.click(panel + ' .board-head button');
   assert.equal(await page.$eval(boardButton('白板工具'), (e) => e.getAttribute('aria-pressed')), 'true');
   assert.equal(await page.$(panel + ' select'), null);
@@ -491,6 +521,7 @@ try {
     }),
   );
   for (const [red, green, blue] of palette) assert.ok(red === green && green === blue);
+  await expandTools(panel);
   await page.click(panel + ' .board-head button');
   await page.click(boardButton('删除所选'));
   await saved(9);
@@ -498,6 +529,7 @@ try {
     page.evaluate(async () => (await import('/chat-board.mjs')).messageReference('main'));
   const beforeNavigation = await selectedRef();
   const previousPanel = '[data-id="board0-assistant"] loom-chat-board';
+  await expandTools(previousPanel);
   await page.click(previousPanel + ' .board-head button');
   await page.click(previousPanel + ' [data-tool="midpoint"]');
   await page.click(previousPanel + ' [data-tool="select"]');
@@ -529,9 +561,15 @@ try {
     page.$eval(panel, (b) =>
       [...b.querySelectorAll('button,input,select,.board-head,.board-foot')]
         .filter((e) => e.checkVisibility())
-        .map((e) => e.textContent),
+        .map((e) => e.ariaLabel),
     );
-  assert.deepEqual(await visibleControls(), []);
+  assert.deepEqual(await visibleControls(), ['展开画板工具']);
+  await checkCollapsed(panel);
+  await page.tap(panel + ' .board-tools-toggle');
+  await page.waitForSelector(boardButton('适应画布'), {visible: true});
+  await page.tap(panel + ' .board-tools-toggle');
+  await page.waitForSelector(boardButton('展开画板工具'), {visible: true});
+  await checkCollapsed(panel);
   assert.equal(
     await page.$eval(panel + ' .board-surface', (e) => e.getAttribute('aria-label')),
     readDiagram().document.title,
@@ -629,6 +667,7 @@ try {
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
   await page.waitForSelector(node('mlabel') + ' .diagram-label tspan', {visible: true});
+  await expandTools(panel);
   await page.click(panel + ' .board-head button');
   await tool('text');
   await page.click(sketchButton);
@@ -789,6 +828,7 @@ try {
   await page.reload();
   await assertColors();
   assert.deepEqual(await page.$eval(panel, (e) => e.record.doc.marks), phoneEdits.document.marks);
+  await expandTools(panel);
   await page.click(panel + ' .board-head button');
   await page.click(boardButton('几何工具'));
   await tool('point');
@@ -911,6 +951,8 @@ try {
   assert.ok(!readColored().document.marks.some(m => m.id === 'ma'));
   assert.ok(!readColored().document.geometry.nodes.some(n => n.id === 'g1'));
   assert.ok(readColored().document.marks.some(m => m.id === 'mb'));
+  await checkCollapsed(panel);
+  await expandTools(panel);
   await page.click(boardButton('撤销'));
   await saved(++editRevision);
   assert.deepEqual(readColored().document, baseline.document);
@@ -963,6 +1005,7 @@ try {
   assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
   assert.equal(readColored().revision, editRevision);
   await page.tap(node('ma') + ' .diagram-paper');
+  await expandTools(panel);
   await page.tap(boardButton('删除所选'));
   await saved(++editRevision);
   assert.ok(!readColored().document.marks.some(m => m.id === 'ma'));
@@ -971,6 +1014,7 @@ try {
   assert.deepEqual(readColored().document, baseline.document);
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.waitForSelector(node('ma') + ' .diagram-paper', {visible: true});
+  await expandTools(panel);
   await page.click(boardButton('作图'));
   await tool('stroke');
   for (const height of [0.65, 0.75]) {
@@ -1035,6 +1079,7 @@ try {
   const lastBoard = '#railBoardList > article:last-child loom-chat-board';
   const sourceButton = lastBoard + ' .board-head button[aria-controls="messageScroll"]';
   const expandButton = lastBoard + ' .board-head button[aria-controls="railBoardList"]';
+  await expandTools(lastBoard);
   assert.equal(await page.$('#railBoardList :is(h3, header)'), null);
   assert.equal(await page.$('#messageList loom-chat-board :is(.board-source, .board-rail-expand)'), null);
   const sourceIcon = () => page.$eval(sourceButton, button =>
@@ -1120,8 +1165,10 @@ try {
   await assertPanelChoices([false, true, false, false]);
   await page.click('#railBoardsTitle');
   await waitForBoardBottom();
+  await expandTools(lastBoard);
   await page.click(expandButton);
   await page.reload();
+  await expandTools(lastBoard);
   await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
   assert.equal((await railView()).visibleCards, 1);
   await assertPanelChoices([false, true, true, false]);
@@ -1135,6 +1182,7 @@ try {
   await page.click('#railChatList [data-id="main"]');
   await assertPanelChoices([false, true, false, true]);
   await page.click('#railBoardsTitle');
+  await expandTools(lastBoard);
   await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
   await page.click(expandButton);
   await page.click('#chatActivityToggle');
@@ -1143,6 +1191,7 @@ try {
   await assertPanelChoices([true, false, true, true]);
   await waitForBoardBottom();
   assert.equal((await railView()).visibleCards, 4);
+  await expandTools(lastBoard);
   await page.click(expandButton);
   publishBoard(run({...spec, key: 'next-board', message: 'next-board'}), 14);
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 5);
@@ -1174,6 +1223,7 @@ try {
   const geometryBoard = '[data-id="board0-assistant"] loom-chat-board';
   const planBoard = '[data-id="legacy-plan"] loom-chat-board';
   const openReplay = async selector => {
+    await expandTools(selector);
     const trigger = selector + ' .board-replay-open';
     await page.waitForSelector(trigger, {visible: true});
     await page.click(trigger);

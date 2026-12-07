@@ -4,6 +4,7 @@ import {BoardScene} from './board-scene.mjs';
 import './board-replay.mjs';
 
 const records = new Map();
+let boardViewCount = 0;
 const activeKey = (chat) => 'loom-board:' + chat;
 export function draftReferences(chat) {
   try {
@@ -422,13 +423,29 @@ class ChatBoard extends BoardScene {
     );
     foot.append(this.statusNode, this.retry);
     const commands = controlGroup('画板工具栏', 'board-commands');
-    commands.append(zoom, this.editActions, head);
     const controls = el('div', null, 'board-controls'), stage = el('div', null, 'board-stage');
+    const items = el('div', null, 'board-command-items');
+    items.id = 'board-commands-' + ++boardViewCount;
+    this.drawer.id = items.id + '-tools';
+    const toggle = iconButton('展开画板工具', 'chevron-left', () => {
+      const collapsed = controls.toggleAttribute('data-collapsed');
+      const label = collapsed ? '展开画板工具' : '收起画板工具';
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label;
+      toggle.replaceChildren(buttonIcon(collapsed ? 'chevron-left' : 'chevron-right'));
+    });
+    toggle.classList.add('board-tools-toggle');
+    toggle.setAttribute('aria-controls', items.id + ' ' + this.drawer.id);
+    toggle.setAttribute('aria-expanded', 'false');
+    controls.setAttribute('data-collapsed', '');
     this.replayButton = iconButton('回放第一版', 'play', () => this.startReplay());
     this.replayButton.className = 'board-replay-open';
     this.replayButton.append('回放第一版');
+    items.append(zoom, this.editActions, this.replayButton, head);
+    commands.append(toggle, items);
     controls.append(this.drawer, commands);
-    stage.append(this.surface, controls, this.replayButton);
+    stage.append(this.surface, controls);
     this.replaceChildren(stage, this.noteForm, foot);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
@@ -571,7 +588,7 @@ class ChatBoard extends BoardScene {
       this.toggleAttribute('data-replaying', true);
       this.surface.setAttribute('tabindex', '-1');
       this.surface.setAttribute('aria-label', snapshot.document.title + ' · 第一版回放');
-      this.replayButton.after(this.replay);
+      this.surface.parentElement.append(this.replay);
       this.replay.start(this.surface, snapshot, () => this.stopReplay());
     } catch {
       r.replaySnapshot = null;

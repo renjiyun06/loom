@@ -45,6 +45,10 @@ replyContext compile: 'loomCallDescriptionFor: message
    at: ''title'' put: (selector = #replyToWeixin:usingContext: ifTrue: [ ''回复微信消息'' ] ifFalse: [ ''回复微信语音'' ]); yourself ].
  ^ nil'.
 replyContext compile: 'messageId ^ messageId'.
+replyContext compile: 'postAssistantMessage: text
+ "Publish a progress update for this exact input, including a priority input."
+ source = ''conversation'' ifFalse: [ self error: ''这条进度消息需要网页对话上下文'' ].
+ ^ conversation postAssistantMessage: text inReplyTo: messageId'.
 replyContext compile: 'threadId ^ threadId'.
 replyContext compile: 'prompt ^ prompt'.
 replyContext compile: 'prompt: aString prompt := aString'.

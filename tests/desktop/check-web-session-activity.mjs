@@ -2072,6 +2072,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.setViewport({width:1100,height:800,isMobile:true,hasTouch:true});
   await assertWaveformBars(page, '#recordingStrip', 24);
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+  await page.waitForSelector(inline + ' #recordingStrip', {visible:true});
   await assertInlineWaves();
   assert.deepEqual(await levels(), pausedLevels);
   await page.tap(inline + ' #toggleRecording');
@@ -3644,31 +3645,31 @@ async function run() {
     await shell.keyboard.press('Enter');
     await shell.waitForSelector('#railChatList button', {visible:true});
     assert.deepEqual(await railOrder(), ['main', 'cedar', 'daily']);
-    // The reader groups final replies with the original input for pagination. Screen
-    // order follows publication, including earlier-page updates loaded after the final.
+    // A can finish while B is active. Polls and older pages keep both groups intact.
     const timed = (id, sequence, role, second) => ({id, sequence, role, text: id,
       at: new Date(Date.UTC(2026, 11, 7, 10, 0, second)).toISOString()});
-    const question = timed('order-user', 1, 'user', 0), answer = timed('order-assistant', 1, 'assistant', 5);
-    const updates = [1, 2, 3].map(i => timed('update-' + i, i + 1, 'assistant', i));
-    const later = timed('later-update', 5, 'assistant', 6);
+    const question = timed('order-user', 2, 'user', 0), answer = timed('order-assistant', 2, 'assistant', 5);
+    const updates = [1, 2, 3].map(i => ({...timed('update-' + i, 2, 'assistant', i), replyTo:'order'}));
+    const second = timed('second-user', 3, 'user', 2), secondAnswer = timed('second-assistant', 3, 'assistant', 4);
+    const earlier = timed('earlier-user', 1, 'user', 0);
     const assertTimeline = (...ids) => shell.waitForFunction(ids =>
       JSON.stringify(Array.from(document.querySelectorAll('#messageList > [data-id]'), r => r.dataset.id)) === JSON.stringify(ids), {}, ids);
-    chatHistoryFixture = [question, updates[0]];
-    canvasConversation = {messages: updates.slice(1), nextBefore: 3, busy: true,
-      activeMessageId:'order', olderActiveMessages:[{...question, processing:true}]};
+    chatHistoryFixture = [earlier, question, ...updates];
+    canvasConversation = {messages:[second], nextBefore:3, busy:true,
+      activeMessageId:'order', olderActiveMessages:[{...question, processing:true}, ...updates]};
     await shell.reload();
-    await assertTimeline(question.id, updates[1].id, updates[2].id);
+    await assertTimeline(question.id, ...updates.map(m => m.id), second.id);
     const progressNode = await shell.$('#messageList [data-id="update-2"]');
-    chatHistoryFixture = [question, answer, updates[0]];
-    canvasConversation = {messages:[...updates.slice(1), later], nextBefore:3, busy:false, olderLatestReplyMessages:[question, answer]};
-    await assertTimeline(question.id, updates[1].id, updates[2].id, answer.id, later.id);
+    chatHistoryFixture = [earlier, question, ...updates, answer];
+    canvasConversation = {messages:[second, secondAnswer], nextBefore:3, busy:false, olderLatestReplyMessages:[question, ...updates, answer]};
+    await assertTimeline(question.id, ...updates.map(m => m.id), answer.id, second.id, secondAnswer.id);
     assert.ok(await progressNode.evaluate(row => row.isConnected));
     await shell.click('#loadHistory');
-    await assertTimeline(question.id, ...updates.map(m => m.id), answer.id, later.id);
+    await assertTimeline(earlier.id, question.id, ...updates.map(m => m.id), answer.id, second.id, secondAnswer.id);
     await shell.reload();
     await shell.waitForSelector('#loadHistory', {visible:true});
     await shell.click('#loadHistory');
-    await assertTimeline(question.id, ...updates.map(m => m.id), answer.id, later.id);
+    await assertTimeline(earlier.id, question.id, ...updates.map(m => m.id), answer.id, second.id, secondAnswer.id);
     chatHistoryFixture = undefined;
     // One reader is following the bottom; the other has paged back past the latest batch.
     canvasConversation = {messages: messages.slice(48), nextBefore: 49, busy: false};

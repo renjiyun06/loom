@@ -500,7 +500,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
           cursor = page.nextBefore;
         }
         const batches = [...missed.reverse(), state.messages, state.olderActiveMessages,
-          state.olderSuspendedMessages, state.olderLatestReplyMessages];
+          state.olderSuspendedMessages, state.olderLatestReplyMessages, ...messages.groups(state.olderProgressMessages ?? [])];
         const sequence = messages.olderSequence(batches);
         const older = sequence == null ? null : await messages.read("history?before=" + (sequence + 1), signal);
         return {state, batches, older};

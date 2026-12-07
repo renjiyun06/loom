@@ -133,7 +133,7 @@ export function artifactCounts(database) {
 }
 export function withReplyArtifacts(database, session, state) {
   if (!state?.messages) return state;
-  const lists = ['messages','olderActiveMessages','olderSuspendedMessages','olderLatestReplyMessages'].filter(k=>Array.isArray(state[k]));
+  const lists = ['messages','olderActiveMessages','olderSuspendedMessages','olderLatestReplyMessages','olderProgressMessages'].filter(k=>Array.isArray(state[k]));
   const ids = [...new Set(lists.flatMap(k=>state[k].filter(m=>m.role==='assistant').map(m=>m.id.replace(/-assistant$/,''))))];
   if (!ids.length) return state;
   const rows = readArtifacts(database,[],db=>db.prepare('SELECT '+columns+' FROM revisions WHERE session=? AND message IN ('+

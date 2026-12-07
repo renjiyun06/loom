@@ -46,7 +46,8 @@ conversation compile: 'storage: action options: options
  action = ''attachment'' ifTrue: [ ^ store attachment: (options at: ''attachmentId'') ].
  action = ''submit'' ifTrue: [ ^ store submit: options ].
  action = ''post-assistant'' ifTrue: [
-  ^ store publishAssistant: (options at: ''text'') id: (options at: ''id'') projectIds: (options at: ''projectIds'') ].
+  ^ store publishAssistant: (options at: ''text'') id: (options at: ''id'') projectIds: (options at: ''projectIds'')
+   inReplyTo: (options at: ''replyTo'' ifAbsent: [ nil ]) ].
  action = ''reply'' ifTrue: [ ^ store saveReply: (options at: ''reply'') ].
  action = ''stage-browser-reply'' ifTrue: [ ^ store stageBrowserReply: (options at: ''reply'') ].
  action = ''staged-browser-reply'' ifTrue: [ ^ store stagedBrowserReplyAt: (options at: ''id'') ].
@@ -89,6 +90,13 @@ conversation compile: 'postAssistantMessage: text id: id projectIds: projectIds
  "Reuse a stable message ID when a background operation can be resumed or retried."
  ^ self storage: ''post-assistant'' options: (Dictionary new
   at: ''id'' put: id; at: ''text'' put: text;
+  at: ''projectIds'' put: (self normalizedProjectIds: projectIds strict: true); yourself)'.
+conversation compile: 'postAssistantMessage: text inReplyTo: parentId
+ ^ self postAssistantMessage: text id: UUID new asString projectIds: #() inReplyTo: parentId'.
+conversation compile: 'postAssistantMessage: text id: id projectIds: projectIds inReplyTo: parentId
+ (parentId isString and: [ parentId isNotEmpty ]) ifFalse: [ self error: ''请指定原问题的消息 ID'' ].
+ ^ self storage: ''post-assistant'' options: (Dictionary new
+  at: ''id'' put: id; at: ''text'' put: text; at: ''replyTo'' put: parentId;
   at: ''projectIds'' put: (self normalizedProjectIds: projectIds strict: true); yourself)'.
 conversation compile: 'submit: text
  ^ self submit: text files: #()'.

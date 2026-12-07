@@ -1436,6 +1436,7 @@ async function refreshState() {
     if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
     if (state.olderSuspendedMessages?.length) renderMessagePage(state.olderSuspendedMessages);
     if (state.olderLatestReplyMessages?.length) renderMessagePage(state.olderLatestReplyMessages);
+    for (const group of messageGroups(state.olderProgressMessages ?? [])) renderMessagePage(group);
     if (previousActiveId && previousActiveId !== activeMessageId) {
       const previous = messageNodes.get(`${previousActiveId}-user`);
       if (previous?.row.classList.contains("processing")) {
@@ -1496,7 +1497,7 @@ async function readMessagePage(path, signal, owner = chatId) {
 }
 
 async function refreshOlderUnansweredMessages(previousId, state, missing, request) {
-  const pages = [state.messages, state.olderActiveMessages ?? [], state.olderSuspendedMessages ?? [], state.olderLatestReplyMessages ?? [], ...missing];
+  const pages = [state.messages, state.olderActiveMessages ?? [], state.olderSuspendedMessages ?? [], state.olderLatestReplyMessages ?? [], state.olderProgressMessages ?? [], ...missing];
   const refreshed = new Set(pages.flatMap((page) => page.map((message) => message.sequence)));
   const recentStart = state.messages[0]?.sequence ?? Infinity;
   const tracked = new Set();
@@ -2321,27 +2322,11 @@ function removeMessage(row, nodes = messageNodes) {
   row.remove();
 }
 
-// Pages use the original question's sequence to reconcile a final reply. On screen the
-// reply belongs after the messages published by its completion time, even on another page.
+// The reader returns complete groups, including progress and any follow-ups published
+// after the final answer. Polling and history can deliver those groups in different batches.
 function orderMessageRows(list, nodes) {
-  const questions = new Set();
-  for (const {message} of nodes.values()) if (message.role === "user") questions.add(message.sequence);
-  const entries = Array.from(nodes.values(), ({message, row}) => ({
-    row, sequence: message.sequence, after: message.sequence, time: Date.parse(message.at),
-    reply: message.role === "assistant" && questions.has(message.sequence),
-  }));
-  const dated = entries.filter(entry => Number.isFinite(entry.time)).sort((a, b) =>
-    a.time - b.time || a.reply - b.reply || a.sequence - b.sequence);
-  let latestArrival = 0;
-  for (const entry of dated) {
-    if (entry.reply) entry.after = Math.max(entry.sequence, latestArrival);
-    else latestArrival = Math.max(latestArrival, entry.sequence);
-  }
-  // An undated legacy reply stays with its question. Replies after the same arrival
-  // follow completion time, including when an interrupting request finishes first.
-  entries.sort((a, b) => a.after - b.after || a.reply - b.reply ||
-    (Number.isFinite(a.time) ? a.time : -Infinity) - (Number.isFinite(b.time) ? b.time : -Infinity) ||
-    a.sequence - b.sequence);
+  const entries = Array.from(nodes.values()).sort((a, b) =>
+    a.message.sequence - b.message.sequence || a.groupIndex - b.groupIndex);
   let next = list.firstElementChild;
   for (const {row} of entries) {
     if (row === next) next = row.nextElementSibling;
@@ -2355,7 +2340,10 @@ function renderMessagePage(messages, card) {
   if (!messages.length) return;
   const ids = new Set();
   let from = Infinity, through = -Infinity, orderChanged = false;
+  let previousSequence, groupIndex;
   for (const message of messages) {
+    groupIndex = previousSequence === message.sequence ? groupIndex + 1 : 0;
+    previousSequence = message.sequence;
     ids.add(message.id);
     from = Math.min(from, message.sequence);
     through = Math.max(through, message.sequence);
@@ -2365,8 +2353,8 @@ function renderMessagePage(messages, card) {
       node.row.dataset.id = message.id;
       nodes.set(message.id, node);
     }
-    if (!node.message || node.message.at !== message.at || node.message.sequence !== message.sequence ||
-        node.message.role !== message.role) orderChanged = true;
+    if (node.message?.sequence !== message.sequence || node.groupIndex !== groupIndex) orderChanged = true;
+    node.groupIndex = groupIndex;
     if (node.message?.sequence !== message.sequence) node.row.dataset.sequence = message.sequence;
     updateMessage(node, message);
   }
@@ -2400,6 +2388,7 @@ function createCardMessages(id, list) {
   let refreshBefore = Infinity;
   return {
     read: (path, signal) => readMessagePage(path, signal, id),
+    groups: messageGroups,
     prepend: messages => prependMessagePage(messages, card),
     render(batches, older, state) {
       card.activeMessageId = state.activeMessageId;

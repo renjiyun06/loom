@@ -347,14 +347,18 @@ web class compile: 'recordsWithLimit: limit before: before
  | selection parameters |
  before
   ifNil: [
-   selection := ''SELECT id, sequence, data FROM messages ORDER BY sequence DESC LIMIT ?''.
+   selection := ''SELECT id, sequence, data FROM messages WHERE json_extract(data, ''''$.replyTo'''') IS NULL ORDER BY sequence DESC LIMIT ?''.
    parameters := { limit } ]
   ifNotNil: [
-   selection := ''SELECT id, sequence, data FROM messages WHERE sequence < ? ORDER BY sequence DESC LIMIT ?''.
+   selection := ''SELECT id, sequence, data FROM messages WHERE json_extract(data, ''''$.replyTo'''') IS NULL AND sequence < ? ORDER BY sequence DESC LIMIT ?''.
    parameters := { before. limit } ].
  ^ self store database: [ :db |
   (db execute: ''SELECT json_object(
     ''''sequence'''', m.sequence, ''''message'''', json(m.data), ''''reply'''', json(r.data),
+    ''''progress'''', json((SELECT json_group_array(json(updateRow)) FROM (
+     SELECT json_object(''''id'''', p.id, ''''text'''', json_extract(p.data,''''$.text''''), ''''at'''', json_extract(p.data,''''$.createdAt''''),
+      ''''afterFinal'''', julianday(json_extract(p.data,''''$.createdAt'''')) > julianday(json_extract(r.data,''''$.completedAt''''))) AS updateRow
+     FROM messages p WHERE json_extract(p.data,''''$.replyTo'''')=m.id ORDER BY p.sequence))),
     ''''attachments'''', json((SELECT json_group_array(json(attachment)) FROM (
      SELECT json_object(''''id'''',a.id,''''name'''',json_extract(a.data,''''$.name'''')) AS attachment
      FROM json_each(m.data,''''$.attachmentIds'''') AS ids
@@ -393,7 +397,7 @@ web class compile: 'messagesFromRecords: rows displayIds: ids
  conversation := self conversation.
  current := ids first. suspended := ids second.
  messages := OrderedCollection new.
- rows do: [ :row | | message id sequence user reply audioId attachments corrections canQueue |
+ rows do: [ :row | | message id sequence user reply audioId attachments corrections canQueue followUps |
   message := row at: ''message''.
   id := message at: ''id''.
   sequence := row at: ''sequence''.
@@ -429,12 +433,18 @@ web class compile: 'messagesFromRecords: rows displayIds: ids
     user at: ''queued'' put: true.
     (message at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ user at: ''priority'' put: true ] ].
    messages add: user.
+   followUps := OrderedCollection new.
+   (row at: ''progress'' ifAbsent: [ #() ]) do: [ :update |
+    ((update at: ''afterFinal'') = 1 ifTrue: [ followUps ] ifFalse: [ messages ]) add: (Dictionary new
+     at: ''id'' put: (update at: ''id''), ''-assistant''; at: ''role'' put: ''assistant''; at: ''replyTo'' put: id;
+     at: ''sequence'' put: sequence; at: ''text'' put: (update at: ''text''); at: ''at'' put: (update at: ''at''); at: ''ok'' put: true; yourself) ].
    (reply notNil and: [ (reply at: ''cancelled'' ifAbsent: [ false ]) not ]) ifTrue: [
      messages add: (Dictionary new at: ''id'' put: id, ''-assistant''; at: ''role'' put: ''assistant'';
       at: ''sequence'' put: sequence;
       at: ''text'' put: (reply at: ''text'' ifAbsent: [ '''' ]);
       at: ''at'' put: (reply at: ''completedAt'' ifAbsent: [ nil ]);
-      at: ''ok'' put: (reply at: ''ok'' ifAbsent: [ true ]); yourself) ] ] ].
+      at: ''ok'' put: (reply at: ''ok'' ifAbsent: [ true ]); yourself) ].
+   messages addAll: followUps ] ].
  ^ messages asArray'.
 web class compile: 'addAudio: job id: id correction: correction awaitingReply: awaiting to: entry
  | state reason transcript original caption audio |

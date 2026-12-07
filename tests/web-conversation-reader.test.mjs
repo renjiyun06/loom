@@ -132,6 +132,32 @@ test('standalone assistant messages keep their author across polling, history an
   assert.deepEqual(await reader.history(state.nextBefore), history);
 });
 
+test('progress, final answers and later follow-ups page with their original question', async t => {
+  const {reader, submit, reply, setupRuntime} = await fixture(t, 1);
+  const time = n => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+  submit('a', 1, {text:'Question A'});
+  submit('b', 2, {text:'Question B'});
+  submit('a-progress', 3, {role:'assistant', replyTo:'a', text:'Progress', createdAt:time(3)});
+  await setupRuntime('current', 'current', 'a');
+  const active = await reader.state();
+  assert.deepEqual(active.olderActiveMessages.map(m => m.id), ['a-user', 'a-progress-assistant']);
+  reply('a', {text:'Answer A', completedAt:time(4)});
+  submit('a-later', 4, {role:'assistant', replyTo:'a', text:'Follow-up', createdAt:time(5)});
+  const state = await reader.state();
+  assert.deepEqual(state.messages.map(m => m.id), ['b-user']);
+  assert.equal(state.nextBefore, 2);
+  const group = (await reader.history(state.nextBefore)).messages;
+  assert.deepEqual(group.map(m => m.id), ['a-user', 'a-progress-assistant', 'a-assistant', 'a-later-assistant']);
+  assert.deepEqual(group.map(m => m.sequence), [1, 1, 1, 1]);
+  assert.equal(group[1].replyTo, 'a');
+  assert.deepEqual(group, state.olderLatestReplyMessages);
+  reply('b', {text:'Answer B', completedAt:time(6)});
+  submit('a-last', 5, {role:'assistant', replyTo:'a', text:'Delivered later', createdAt:time(7)});
+  const refreshed = await reader.state();
+  assert.equal(refreshed.latestReplyId, 'b');
+  assert.equal(refreshed.olderProgressMessages.at(-1).id, 'a-last-assistant');
+});
+
 test('only matching current-epoch snapshots show an unanswered message as active', async t => {
   const {reader, setupRuntime, submit, reply} = await fixture(t);
   submit('question', 1, {text: 'waiting'});

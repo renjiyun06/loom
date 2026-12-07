@@ -50,6 +50,10 @@ const recordsSql = (selection) => `
     json_extract(r.data, '$.text') AS replyText,
     json_extract(r.data, '$.completedAt') AS completedAt,
     COALESCE(json_extract(r.data, '$.ok'), 1) AS replyOk,
+    (SELECT json_group_array(json(updateRow)) FROM (
+      SELECT json_object('id', p.id, 'text', json_extract(p.data,'$.text'), 'at', json_extract(p.data,'$.createdAt'),
+        'afterFinal', julianday(json_extract(p.data,'$.createdAt')) > julianday(json_extract(r.data,'$.completedAt'))) AS updateRow
+      FROM messages p WHERE json_extract(p.data,'$.replyTo') = m.id ORDER BY p.sequence)) AS progress,
     (SELECT json_group_array(json_object('id', id, 'name', name))
       FROM (SELECT a.id, json_extract(a.data, '$.name') AS name
         FROM json_each(m.data, '$.attachmentIds') AS ids
@@ -79,9 +83,12 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       const pending = `NOT EXISTS (SELECT 1 FROM replies r WHERE r.id = m.id)
         AND json_extract(m.data, '$.role') IS NOT 'assistant'`;
       queries = {
-        latest: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages ORDER BY sequence DESC LIMIT ?')),
-        history: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE sequence < ? ORDER BY sequence DESC LIMIT ?')),
+        latest: database.prepare(recordsSql("SELECT id, sequence, audio_id, data FROM messages WHERE json_extract(data,'$.replyTo') IS NULL ORDER BY sequence DESC LIMIT ?")),
+        history: database.prepare(recordsSql("SELECT id, sequence, audio_id, data FROM messages WHERE json_extract(data,'$.replyTo') IS NULL AND sequence < ? ORDER BY sequence DESC LIMIT ?")),
         message: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE id = ?')),
+        recentParents: database.prepare(`SELECT DISTINCT parent FROM
+          (SELECT json_extract(data,'$.replyTo') AS parent FROM messages ORDER BY sequence DESC LIMIT ?)
+          WHERE parent IS NOT NULL`),
         isPending: database.prepare(`SELECT 1 FROM messages m WHERE m.id = ? AND ${pending}`),
         pending: database.prepare(`SELECT m.id, m.audio_id AS audioId FROM messages m WHERE ${pending}`),
         latestReply: database.prepare('SELECT id FROM replies ORDER BY rowid DESC LIMIT 1'),
@@ -109,7 +116,10 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         const pageIds = new Set(rows.slice(Math.max(rows.length - count, 0)).map(row => row.id));
         const olderMessage = id => id && !pageIds.has(id) ? queries.message.get(id) : null;
         // The newest page stays contiguous so its history cursor and DOM reconciliation are unchanged.
-        result = {rows, pending, latestReplyId, olderActive: olderMessage(activeMessageId),
+        const covered = new Set([...pageIds, activeMessageId, suspendedMessageId, latestReplyId]);
+        const olderProgress = queries.recentParents.all(count).filter(({parent}) => !covered.has(parent))
+          .map(({parent}) => queries.message.get(parent)).filter(Boolean);
+        result = {rows, pending, latestReplyId, olderProgress, olderActive: olderMessage(activeMessageId),
           olderSuspended: olderMessage(suspendedMessageId), olderLatestReply: olderMessage(latestReplyId)};
       } else {
         result = {rows: queries.history.all(before, count + 1)};
@@ -184,21 +194,22 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       user.audio = {id: row.audioId, state, error, playable};
       if (Number.isFinite(job?.duration) && job.duration > 0) user.audio.durationSeconds = job.duration;
     }
-    if (row.cancelled) {
-      user.cancelled = true;
-      return [user];
+    const messages = [user], followUps = [];
+    for (const update of JSON.parse(row.progress)) {
+      (update.afterFinal ? followUps : messages).push({id: update.id + '-assistant', role: 'assistant',
+        replyTo: row.id, sequence: row.sequence, text: update.text, at: update.at, ok: true});
     }
-    if (row.replied) {
-      return [user, {
+    if (row.cancelled) user.cancelled = true;
+    else if (row.replied) {
+      messages.push({
         id: row.id + '-assistant', role: 'assistant', sequence: row.sequence, text: row.replyText ?? '',
         at: row.completedAt, ok: Boolean(row.replyOk),
-      }];
-    }
-    if (!user.processing && !user.waitingToResume && canQueue) {
+      });
+    } else if (!user.processing && !user.waitingToResume && canQueue) {
       user.queued = true;
       if (row.priority) user.priority = true;
     }
-    return [user];
+    return messages.concat(followUps);
   }
 
   async function renderPage({rows, ...activity}, jobFor) {
@@ -221,16 +232,18 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
         }
       }
     }
-    const [page, olderActiveMessages, olderSuspendedMessages, olderLatestReplyMessages] = await Promise.all([
+    const [page, olderActiveMessages, olderSuspendedMessages, olderLatestReplyMessages, updatedGroups] = await Promise.all([
       renderPage(data, jobFor),
       olderActive ? renderRow(olderActive, data, jobFor) : null,
       olderSuspended ? renderRow(olderSuspended, data, jobFor) : null,
       olderLatestReply ? renderRow(olderLatestReply, data, jobFor) : null,
+      Promise.all(data.olderProgress.map(row => renderRow(row, data, jobFor))),
     ]);
     return {...page, activities: [], busy, latestReplyId, activeMessageId,
       ...(suspendedMessageId ? {suspendedMessageId} : {}),
       ...(olderActiveMessages ? {olderActiveMessages} : {}),
       ...(olderSuspendedMessages ? {olderSuspendedMessages} : {}),
+      ...(updatedGroups.length ? {olderProgressMessages: updatedGroups.flat()} : {}),
       ...(olderLatestReplyMessages ? {olderLatestReplyMessages} : {})};
   }
 

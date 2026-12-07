@@ -155,7 +155,7 @@ async function verifyAssistantMessages(core) {
       LoomConversationStore submit: (Dictionary new at: 'id' put: 'old-turn'; at: 'text' put: 'Old question';
         at: 'createdAt' put: DateAndTime now asUTC asString; yourself).
       LoomConversationStore saveReply: (Dictionary new at: 'id' put: 'old-turn'; at: 'text' put: 'Old answer';
-        at: 'projectIds' put: #('alpha'); yourself) ]. true`, 'seed-legacy-turn-and-projects');
+        at: 'completedAt' put: DateAndTime now asUTC asString; at: 'projectIds' put: #('alpha'); yourself) ]. true`, 'seed-legacy-turn-and-projects');
   assert.equal(await gt(post + projects, 'post-to-web'), 'stable-post');
   assert.equal(await gt(post + "#('beta' 'alpha' 'alpha')", 'replay-web-post'), 'stable-post');
   assert.equal(await rejects(post + "#('alpha')"), true);
@@ -218,6 +218,18 @@ async function verifyAssistantMessages(core) {
     assert.equal(state.activeMessageId, null);
     assert.deepEqual(projectMessages(state.messages), firstPage);
     assert.deepEqual(projectMessages((await reader.history(state.nextBefore)).messages), olderPage);
+    const linked = "LoomConversation postAssistantMessage: 'Follow-up' id: 'linked' projectIds: #() inReplyTo: ";
+    assert.equal(await gt(linked + "'old-turn'", 'post-linked-follow-up'), 'linked');
+    assert.equal(await gt(linked + "'old-turn'", 'retry-linked-follow-up'), 'linked');
+    for (const target of ["'new-turn'", "'unknown'", "'stable-post'", "nil"]) {
+      assert.equal(await rejects(linked + target), true);
+    }
+    const contextId = await gt(`(LoomApplications replyContextFor: (Dictionary new at: 'id' put: 'old-turn'; yourself)
+      from: 'conversation') postAssistantMessage: 'Context follow-up'`, 'publish-using-original-context');
+    const expected = ['old-turn-user', 'old-turn-assistant', 'linked-assistant', contextId + '-assistant', 'stable-post-assistant'];
+    const oldGroup = await gt(`LMWebConversation pageWithLimit: 2 before: ${state.nextBefore}`, 'grouped-gt-history');
+    assert.deepEqual(oldGroup.messages.map(m => m.id), expected);
+    assert.deepEqual((await reader.history(state.nextBefore)).messages, oldGroup.messages);
   } finally {
     reader.close();
   }

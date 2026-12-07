@@ -28,6 +28,7 @@ self database: [ :db |
    ''CREATE TABLE IF NOT EXISTS staged_browser_replies (id TEXT PRIMARY KEY REFERENCES messages(id), data TEXT NOT NULL)''
    ''CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id), data TEXT NOT NULL)''
    ''CREATE INDEX IF NOT EXISTS attachments_message ON attachments(message_id)'') do: [ :sql | db execute: sql ].
+ db execute: ''CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(json_extract(data, ''''$.replyTo''''), sequence)''.
  db transaction: [
   self initializeProjectLinksOn: db.
   (db execute: ''SELECT 1 FROM metadata WHERE key=''''legacy-imported'''''') ifEmpty: [
@@ -71,8 +72,8 @@ store compile: 'selectMode: identifier
   db execute: ''INSERT INTO conversation_mode VALUES (1,?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode'' values: {mode id} ] ].
  ^ mode id'.
 store compile: 'publishAssistant: text id: id projectIds: ids
- "One independent timeline entry. The initial project attribution is part of the idempotent publication,
- while message_projects remains the editable current attribution."
+ ^ self publishAssistant: text id: id projectIds: ids inReplyTo: nil'.
+store compile: 'publishAssistant: text id: id projectIds: ids inReplyTo: parentId
  | projects |
  (id isString and: [ id trimBoth isNotEmpty and: [ (id includes: Character null) not ] ])
   ifFalse: [ self error: ''消息 ID 必须是非空文字'' ].
@@ -83,18 +84,24 @@ store compile: 'publishAssistant: text id: id projectIds: ids
  projects := ids asSet asSortedCollection asArray.
  self database: [ :db | | inserted |
   inserted := db transaction: [
+   parentId ifNotNil: [
+    (db execute: ''SELECT 1 FROM messages WHERE id=? AND json_extract(data, ''''$.role'''') IS NOT ''''assistant''''''
+      values: { parentId }) ifEmpty: [ self error: ''在这个会话中找不到指定的原问题'' ] ].
    (db execute: ''SELECT data FROM messages WHERE id=?'' values: { id })
     ifEmpty: [ | message |
      message := Dictionary new at: ''id'' put: id; at: ''sequence'' put: (self nextSequenceOn: db);
       at: ''role'' put: ''assistant''; at: ''kind'' put: ''assistant''; at: ''text'' put: text;
       at: ''createdAt'' put: DateAndTime now asUTC asString; at: ''publishedProjectIds'' put: projects; yourself.
+     parentId ifNotNil: [ message at: ''replyTo'' put: parentId ].
      self insertMessage: message on: db.
      self insertProjectIds: projects forMessage: id on: db.
      true ]
     ifNotEmpty: [ :rows | | saved |
      saved := STONJSON fromString: rows first.
      ((saved at: ''role'' ifAbsent: [ nil ]) = ''assistant'' and: [ (saved at: ''text'') = text and: [
-      (saved at: ''publishedProjectIds'' ifAbsent: [ #() ]) = projects ] ]) ifFalse: [
+      (saved at: ''publishedProjectIds'' ifAbsent: [ #() ]) = projects and: [
+       (saved at: ''replyTo'' ifAbsent: [ nil ]) = parentId or: [
+        parentId isNil and: [ saved at: ''recoveredReplyTo'' ifAbsent: [ false ] ] ] ] ] ]) ifFalse: [
       self error: ''消息 ID 已用于另一条消息'' ].
      false ] ].
   inserted ifTrue: [ revision := UUID new asString ] ].

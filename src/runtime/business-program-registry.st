@@ -46,11 +46,11 @@ Smalltalk globals at: #LoomBusinessPrograms ifAbsentPut: [ | catalog |
  catalog register: 'session-requests' name: '跨会话交办' description: '把请求交给指定会话办理，并将结果送回发起会话。'
   receiver: #LoomSessionRequests selector: #submit:to:in: application: 'session-requests'
   instructions: '「交给另一个会话办理」用 LoomSessionRequests submit: request to: target in: loomRun。target 为已登记会话，提交后得到委托编号，可用 LoomSessionRequests at: id 查询。完成后回送发起会话。'.
- catalog register: 'post-message' name: '主动发送网页消息' description: '把业务结果发到网页主对话，并随对话保存。'
-  receiver: #LoomConversation selector: #postAssistantMessage: application: 'conversation'
-  instructions: '「把结果发到网页主对话」用 LoomConversation postAssistantMessage: text。会新增一条用户可见的助手消息并写入对话历史。'.
  catalog register: 'voice' name: '录音转录' description: '将主对话中的录音转成文字，供会话校对和答复。'
   receiver: #LoomGtVoice selector: #submit:message: application: 'voice'
   instructions: '用户在主对话提交录音后自动进入转录队列。录音识别完成后交给主会话发布纠正稿，并在同一次调用答复。'.
  catalog ].
+(Smalltalk globals at: #LoomBusinessPrograms) register: 'post-message' name: '主动发送网页消息' description: '在原问题下发布进度或后续结果，也可发送独立通知。'
+ receiver: #LoomConversation selector: #postAssistantMessage:inReplyTo: application: 'conversation'
+ instructions: '处理网页提问时用 context postAssistantMessage: text，自动绑定本次原问题。异步回报用原会话 postAssistantMessage: text id: stableId projectIds: ids inReplyTo: originalId。独立通知仍可用 conversation postAssistantMessage: text。'.
 (Smalltalk globals at: #LoomBusinessPrograms) remove: 'zhihu-recommendations'.

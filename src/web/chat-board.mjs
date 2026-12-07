@@ -181,6 +181,7 @@ function controlGroup(label, cls) {
   return group;
 }
 const hints = {
+  select: '从空白处拖动框选，中键或 Alt 拖动平移；触屏长按空白处后拖动框选',
   ...Object.fromEntries(Object.keys(shapes).map((shape) => [shape, '点击放置图形，或拖出大小'])),
   connector: '依次点起点和终点，箭头会跟随节点',
   point: '点击空白处放点',
@@ -490,11 +491,15 @@ class ChatBoard extends HTMLElement {
         this.draw();
       }
     };
+    this.surface.oncontextmenu = (e) => {
+      if (this.drag?.touchSelection) e.preventDefault();
+    };
     this.surface.addEventListener(
       'wheel',
       (e) => {
         if (!this.matches(':focus-within')) return;
         e.preventDefault();
+        if (this.drag?.action === 'marquee') return;
         this.zoom(Math.exp(-Math.sign(e.deltaY) * 0.15), this.location(e));
       },
       {passive: false},
@@ -561,6 +566,11 @@ class ChatBoard extends HTMLElement {
     storeReferences(r.chat, [reference(r.id, r.revision, ids), ...(keepOthers ? refs.filter((ref) => ref.id !== r.id) : [])]);
   }
   setMode(key) {
+    if (this.drag?.action === 'marquee' || this.drag?.touchSelection) {
+      const pointer = this.drag.pointer;
+      this.drag = null;
+      if (this.surface.hasPointerCapture(pointer)) this.surface.releasePointerCapture(pointer);
+    }
     this.mode = key;
     if (key !== 'select') this.selected = null;
     this.parents = [];
@@ -831,6 +841,22 @@ class ChatBoard extends HTMLElement {
       }
     }
     this.surface.replaceChildren(fragment, ...points);
+    if (this.drag?.box) this.surface.append(this.drag.box);
+  }
+  selectInBox(box) {
+    const r = this.record, bounds = box.getBoundingClientRect(), ids = [];
+    for (const object of this.surface.querySelectorAll('[data-object]')) {
+      // Measure the object itself, excluding selection handles, point labels and enlarged hit targets.
+      const content = object.querySelector('.diagram-paper, .diagram-hit, .hit + *') ?? object;
+      const rect = content.getBoundingClientRect();
+      if (rect.left >= bounds.left && rect.right <= bounds.right &&
+          rect.top >= bounds.top && rect.bottom <= bounds.bottom) ids.push(object.dataset.object);
+    }
+    const others = draftReferences(r.chat).filter(ref => ref.id !== r.id);
+    this.selected = ids.at(-1) ?? null;
+    const refs = ids.length ? [reference(r.id, r.revision, ids)] : [];
+    if (!ids.length || multipleSelection(r.chat)) refs.push(...others);
+    storeReferences(r.chat, refs);
   }
   down(e) {
     const r = this.record;
@@ -847,16 +873,23 @@ class ChatBoard extends HTMLElement {
         m?.type !== 'shape' ||
         (!m.label &&
           !r.doc.marks.some((link) => link.type === 'connector' && (link.from === id || link.to === id))));
-    if (e.button === 1 || panOnPhone || (this.mode === 'select' && !id)) {
-      if (e.button === 1) e.preventDefault();
-      this.drag = {
-        action: 'pan',
-        id: e.button === 0 ? id : null,
+    const panGesture = e.button === 1 || (this.mode === 'select' && e.altKey);
+    if (panGesture || panOnPhone || (this.mode === 'select' && !id)) {
+      if (panGesture) e.preventDefault();
+      const blankSelection = !panGesture && !id && this.mode === 'select';
+      const touchSelection = blankSelection && e.pointerType === 'touch';
+      const gesture = this.drag = {
+        action: blankSelection && !touchSelection ? 'marquee' : 'pan',
+        touchSelection,
+        id: panGesture ? null : id,
         start: pt,
         origin: [...this.center],
         pointer: e.pointerId,
         doc: r.doc,
       };
+      if (touchSelection) window.setTimeout(() => {
+        if (this.drag === gesture && !gesture.moved) gesture.action = 'marquee';
+      }, 450);
       this.surface.setPointerCapture(e.pointerId);
       return;
     }
@@ -987,9 +1020,20 @@ class ChatBoard extends HTMLElement {
     if (!a || a.pointer !== e.pointerId) return;
     const pt = this.location(e),
       [x, y] = this.world(pt);
-    const threshold = e.pointerType === 'touch' && a.action === 'move-shape' ? 6 : 2;
+    const threshold = e.pointerType === 'touch' && (a.action === 'move-shape' || a.touchSelection) ? 6 : 2;
     if (!a.moved && pixels(pt, a.start) < threshold) return;
     a.moved = true;
+    if (a.action === 'marquee') {
+      if (!a.box) {
+        a.box = svg('rect', {class: 'board-marquee', 'aria-hidden': 'true'});
+        this.surface.append(a.box);
+      }
+      a.box.setAttribute('x', Math.min(a.start[0], pt[0]));
+      a.box.setAttribute('y', Math.min(a.start[1], pt[1]));
+      a.box.setAttribute('width', Math.abs(pt[0] - a.start[0]));
+      a.box.setAttribute('height', Math.abs(pt[1] - a.start[1]));
+      return;
+    }
     if (a.action === 'pan') {
       this.center = [
         a.origin[0] - (pt[0] - a.start[0]) / this.scale,
@@ -1042,6 +1086,11 @@ class ChatBoard extends HTMLElement {
     if (!a || a.pointer !== e.pointerId) return;
     this.move(e);
     this.drag = null;
+    if (a.action === 'marquee') {
+      if (a.box && this.record.doc === a.doc) this.selectInBox(a.box);
+      this.update();
+      return;
+    }
     const changed = (a.moved || a.action === 'create-shape') && a.action !== 'pan';
     if (changed && this.record.doc !== a.original) {
       this.tip = '画板刚刚更新，请再试一次。';

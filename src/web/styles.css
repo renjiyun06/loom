@@ -66,6 +66,10 @@ loom-chat-board [hidden] { display: none; }
   display: block; width: 100%; height: clamp(230px,34vh,430px); touch-action: none; user-select: none;
   background-color: var(--background); background-image: radial-gradient(var(--line) .75px, transparent .9px);
 }
+.board-marquee {
+  fill: var(--focus-line); fill-opacity: .09; stroke: var(--focus-line); stroke-width: 1px;
+  vector-effect: non-scaling-stroke; pointer-events: none;
+}
 loom-chat-board:fullscreen { display: flex; flex-direction: column; margin: 0; border-radius: 0; }
 loom-chat-board:fullscreen .board-stage { flex: 1; }
 loom-chat-board:fullscreen .board-surface { flex: 1; min-height: 0; height: 0; }

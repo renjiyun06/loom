@@ -165,10 +165,10 @@ try {
       e.scrollIntoView({block: 'nearest', behavior: 'instant'});
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
-    return page.$eval(target, (e) => {
-      const b = e.getBoundingClientRect();
+    return page.evaluate((selector) => {
+      const b = document.querySelector(selector).getBoundingClientRect();
       return [b.x + b.width / 2, b.y + b.height / 2];
-    });
+    }, target);
   }
   const p = await position(node('g1') + ' circle.hit');
   await page.waitForFunction(
@@ -384,13 +384,16 @@ try {
   await page.click(previousPanel + ' [data-tool="midpoint"]');
   await page.click(previousPanel + ' [data-tool="select"]');
   const corner = await page.$eval(previousPanel + ' .board-surface', (el) => {
+    el.scrollIntoView({block: 'center', behavior: 'instant'});
     const r = el.getBoundingClientRect();
     return [r.left + 12, r.top + 12];
   });
   await page.mouse.move(...corner);
-  await page.mouse.down();
+  const beforePan = await page.$eval(previousPanel, b => b.center);
+  await page.mouse.down({button: 'middle'});
   await page.mouse.move(corner[0] + 33, corner[1] + 22);
-  await page.mouse.up();
+  await page.mouse.up({button: 'middle'});
+  assert.notDeepEqual(await page.$eval(previousPanel, b => b.center), beforePan);
   await page.mouse.wheel({deltaY: -90});
   assert.deepEqual(await selectedRef(), beforeNavigation);
   assert.deepEqual(
@@ -595,7 +598,7 @@ try {
       [node('g3') + ' line:not(.hit)', 'stroke', '51, 85, 119'],
       [node('g4') + ' circle:not(.hit)', 'stroke', '170, 51, 85'],
     ]) {
-      assert.equal(await page.$eval(selector, (e, prop) => getComputedStyle(e)[prop], property), 'rgb(' + rgb + ')');
+      assert.equal(await page.evaluate((s, prop) => getComputedStyle(document.querySelector(s))[prop], selector, property), 'rgb(' + rgb + ')');
     }
   }
   await page.reload();
@@ -718,6 +721,44 @@ try {
   await page.waitForSelector(node('ma') + ' .diagram-paper');
   const baseline = readColored();
   let editRevision = baseline.revision;
+  const selectionCorners = async () => {
+    await position(node('ma') + ' .diagram-paper');
+    return page.$eval(panel, board => {
+      const shape = board.querySelector('[data-object="ma"] .diagram-paper').getBoundingClientRect();
+      const point = board.querySelector('[data-object="g1"] .hit + circle').getBoundingClientRect();
+      return [
+        [Math.floor(Math.min(shape.left, point.left)) - 8, Math.floor(Math.min(shape.top, point.top)) - 8],
+        [Math.ceil(Math.max(shape.right, point.right)) + 8, Math.ceil(Math.max(shape.bottom, point.bottom)) + 8],
+      ];
+    });
+  };
+  const [cornerA, cornerB] = await selectionCorners();
+  await page.mouse.move(...cornerB);
+  await page.mouse.down();
+  await page.mouse.move(...cornerA, {steps: 5});
+  const marquee = panel + ' .board-marquee';
+  assert.ok(await page.$eval(marquee, box => box.getBoundingClientRect().width > 20));
+  await page.mouse.up();
+  assert.equal(await page.$(marquee), null);
+  assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
+  assert.equal(await page.$eval('#multiBoardRefs', el => el.ariaPressed), 'false');
+  assert.deepEqual(await page.$$eval(panel + ' [data-object].selected', objects => objects.map(n => n.dataset.object)), ['ma', 'g1']);
+  assert.equal(readColored().revision, editRevision);
+  await page.mouse.move(...cornerA);
+  await page.mouse.down();
+  await page.mouse.move(cornerA[0] + 12, cornerA[1] + 12);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.equal(await page.$(marquee), null);
+  assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
+  await page.keyboard.press('Delete');
+  await saved(++editRevision);
+  assert.ok(!readColored().document.marks.some(m => m.id === 'ma'));
+  assert.ok(!readColored().document.geometry.nodes.some(n => n.id === 'g1'));
+  assert.ok(readColored().document.marks.some(m => m.id === 'mb'));
+  await page.click(boardButton('撤销'));
+  await saved(++editRevision);
+  assert.deepEqual(readColored().document, baseline.document);
   await page.mouse.click(...(await shapeCenter('ma')));
   await page.click('#multiBoardRefs');
   await page.mouse.click(...(await position(node('g1') + ' .hit')));
@@ -751,6 +792,14 @@ try {
   await page.click('#multiBoardRefs');
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.waitForSelector(node('ma') + ' .diagram-paper', {visible: true});
+  const [touchStart, touchEnd] = await selectionCorners();
+  await single('touchStart', touchStart);
+  await page.waitForFunction(s => document.querySelector(s).drag?.action === 'marquee', {}, panel);
+  await single('touchMove', touchEnd);
+  await page.waitForSelector(marquee, {visible: true});
+  await single('touchEnd');
+  assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
+  assert.equal(readColored().revision, editRevision);
   await page.tap(node('ma') + ' .diagram-paper');
   await page.tap(boardButton('删除所选'));
   await saved(++editRevision);

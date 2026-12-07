@@ -493,6 +493,7 @@ class ChatBoard extends HTMLElement {
     this.surface.addEventListener(
       'wheel',
       (e) => {
+        if (!this.matches(':focus-within')) return;
         e.preventDefault();
         this.zoom(Math.exp(-Math.sign(e.deltaY) * 0.15), this.location(e));
       },

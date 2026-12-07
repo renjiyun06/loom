@@ -1,6 +1,6 @@
 "use strict";
 
-function queueView({root, element, setText, refresh}) {
+function queueView({root, element, setText, refresh, onToggle}) {
   const toggle = root.querySelector(".queue-toggle");
   const headlines = root.querySelector(".queue-headlines");
   const count = root.querySelector(".queue-count");
@@ -74,23 +74,25 @@ function queueView({root, element, setText, refresh}) {
     signature = key;
   }
 
+  function setOpen(open) {
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open && snapshot) renderPanel();
+  }
   toggle.addEventListener("click", () => {
-    panel.hidden = !panel.hidden;
-    toggle.setAttribute("aria-expanded", String(!panel.hidden));
-    if (!panel.hidden) {
-      if (snapshot) renderPanel();
-      refresh();
-    }
+    setOpen(panel.hidden);
+    onToggle?.(!panel.hidden);
+    if (!panel.hidden) refresh();
   });
   root.addEventListener("keydown", event => {
     if (event.key !== "Escape" || panel.hidden) return;
     event.preventDefault();
-    panel.hidden = true;
-    toggle.setAttribute("aria-expanded", "false");
+    setOpen(false);
+    onToggle?.(false);
     toggle.focus({preventScroll: true});
   });
 
-  return {render, clear};
+  return {render, clear, setOpen};
 }
 
 function watchQueues({api, endpoint, update, unavailable, onUnauthorized}) {
@@ -198,12 +200,22 @@ function bindSessionControl({button, session, iconOnly = false, api, reload, rep
 globalThis.LoomCallQueue = {
   watch: watchQueues,
   bindSessionControl,
-  create({api, element, setText, onUnauthorized}) {
+  create({api, element, setText, onUnauthorized, expanded = true, onToggle}) {
     const root = document.getElementById("callQueue");
-    const view = queueView({root, element, setText, refresh: () => feed.refresh()});
+    let phoneMode = false, phoneExpanded = true;
+    const view = queueView({root, element, setText, refresh: () => feed.refresh(), onToggle(open) {
+      if (phoneMode) phoneExpanded = open;
+      else { expanded = open; onToggle?.(open); }
+    }});
+    view.setOpen(expanded);
     const feed = watchQueues({api, endpoint: "call-queue", onUnauthorized, unavailable: view.clear,
       update(data) { view.render(data); return data.current || data.waiting.length; }});
     return {
+      setPhoneMode(enabled) {
+        if (phoneMode === enabled) return;
+        phoneMode = enabled;
+        view.setOpen(phoneMode ? phoneExpanded : expanded);
+      },
       show() { root.hidden = false; feed.show(); },
       hide: feed.hide,
       reload: feed.reload,
@@ -212,8 +224,6 @@ globalThis.LoomCallQueue = {
         feed.hide();
         view.clear();
         root.hidden = true;
-        root.querySelector(".queue-panel").hidden = false;
-        root.querySelector(".queue-toggle").setAttribute("aria-expanded", "true");
       },
     };
   },

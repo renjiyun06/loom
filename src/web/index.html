@@ -224,7 +224,10 @@ SOFTWARE.</metadata>
             </section>
           </div>
           <section class="rail-boards" id="railBoards" aria-labelledby="railBoardsTitle" hidden>
-            <h2 class="rail-header" id="railBoardsTitle">会话画板</h2>
+            <h2><button class="rail-header chat-activity-toggle" id="railBoardsTitle" type="button" aria-expanded="true" aria-controls="railBoardList">
+              <span class="rail-panel-title">会话画板</span>
+              <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
+            </button></h2>
             <div id="railBoardList" class="rail-board-list" tabindex="0" aria-label="会话画板列表"></div>
           </section>
           <details class="rail-chats" id="railChats" open hidden>

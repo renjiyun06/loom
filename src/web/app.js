@@ -88,11 +88,23 @@ function readRecentChats() {
     recentChats = Array.isArray(saved) ? saved.filter(id => typeof id === "string") : [];
   } catch {}
 }
-try {
-  if (railChats) railChats.open = localStorage.getItem("loom-chat-list-collapsed") !== "true";
-} catch {}
+function readLayout(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function saveLayout(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {}
+}
+function panelPreference(name) {
+  const key = "loom-chat-" + name + "-collapsed";
+  return {expanded: readLayout(key) !== "true", onToggle: open => saveLayout(key, String(!open))};
+}
+const chatListPreference = panelPreference("list");
+if (railChats) railChats.open = chatListPreference.expanded;
 railChats?.addEventListener("toggle", () => {
-  try { localStorage.setItem("loom-chat-list-collapsed", String(!railChats.open)); } catch {}
+  chatListPreference.onToggle(railChats.open);
   syncRailChats();
 });
 railChatList?.addEventListener("click", event => {
@@ -497,6 +509,7 @@ function syncBusinessPage(visible) {
 }
 const phoneActivityDrawer = $("phoneActivityDrawer");
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
+  ...panelPreference("activity"),
   api, onUnauthorized: activityClient.onUnauthorized,
   openSummaries: activityClient.openSummaries,
   renderReply: activityClient.renderReply,
@@ -521,6 +534,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
   },
 });
 const callQueue = $("callQueue") && window.LoomCallQueue?.create({
+  ...panelPreference("queue"),
   api: (path, options) => api(chatPath(path), options), element, setText, onUnauthorized: () => leaveChat(signInExpired),
 });
 const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionControl({
@@ -747,6 +761,7 @@ function syncWorkspacePage() {
   if (queueHost && queueElement && queueElement.parentElement !== queueHost) {
     queueHost.append(queueElement);
   }
+  callQueue?.setPhoneMode?.(phoneNavigation.matches);
   chatActivity?.setPhoneMode?.(phoneNavigation.matches);
   if (authenticated && restoreZhihu) {
     restoreZhihu = null;
@@ -1858,6 +1873,20 @@ function openBoardView(slot, chat, id, extraControls) {
 }
 
 const railBoardList = $("railBoardList");
+const railBoardsTitle = $("railBoardsTitle");
+if (railBoardList && railBoardsTitle) {
+  const preference = panelPreference("boards");
+  function displayBoards(open) {
+    railBoardList.hidden = !open;
+    railBoardsTitle.setAttribute("aria-expanded", String(open));
+  }
+  displayBoards(preference.expanded);
+  railBoardsTitle.addEventListener("click", () => {
+    displayBoards(railBoardList.hidden);
+    preference.onToggle(!railBoardList.hidden);
+  });
+}
+const expandedBoardKey = () => "loom-chat-expanded-board:" + chatId;
 let openingBoardTop;
 function showLatestBoard() {
   if (!railBoardList.clientHeight) return;
@@ -1894,19 +1923,20 @@ function railBoardControls(card) {
   const expand = element("button", "board-icon board-rail-expand");
   expand.type = "button";
   expand.setAttribute("aria-controls", "railBoardList");
-  let listPosition = 0;
+  let listPosition = Number(card.dataset.listPosition) || 0;
   function labelExpand(expanded) {
     expand.title = expanded ? "返回画板列表" : "在栏内展开";
     setButtonLabel(expand, expand.title);
     expand.setAttribute("aria-expanded", String(expanded));
     expand.replaceChildren(LoomIcons.create(expanded ? "shrink" : "panel-left"));
   }
-  labelExpand(false);
+  labelExpand(card.hasAttribute("data-expanded"));
   expand.onclick = () => {
     openingBoardLayout.disconnect();
     const expanded = !card.hasAttribute("data-expanded");
     if (expanded) listPosition = railBoardList.scrollTop;
     card.toggleAttribute("data-expanded", expanded);
+    saveLayout(expandedBoardKey(), expanded ? JSON.stringify({id: card.dataset.boardId, top: listPosition}) : null);
     railBoardList.scrollTop = expanded ? 0 : listPosition;
     labelExpand(expanded);
   };
@@ -1916,6 +1946,10 @@ function railBoardControls(card) {
 function syncRailBoards(index) {
   if (!railBoardList) return;
   const lastBoard = railBoardList.lastElementChild;
+  let restore;
+  if (!lastBoard && index.length) {
+    try { restore = JSON.parse(readLayout(expandedBoardKey())); } catch {}
+  }
   const existing = new Map(Array.from(railBoardList.children, card => [card.dataset.boardId, card]));
   let previous = null;
   for (const {id, messageId, sequence} of index) {
@@ -1923,6 +1957,10 @@ function syncRailBoards(index) {
     if (!card) {
       card = element("article", "rail-board-card");
       card.dataset.boardId = id;
+      if (restore?.id === id) {
+        card.setAttribute("data-expanded", "");
+        card.dataset.listPosition = Number.isFinite(restore.top) ? restore.top : 0;
+      }
       const slot = element("loom-chat-board");
       slot.dataset.boardId = id;
       card.append(slot);

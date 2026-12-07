@@ -1434,11 +1434,13 @@ globalThis.LoomSessionActivity = (() => {
     }};
   }
 
-  function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body, phone}) {
+  function createChat({api, openSummaries, renderReply, onUnauthorized, toggle, label, body, phone, expanded = !body.hidden, onToggle}) {
     const rail = body.parentElement;
     const afterPanel = body.nextElementSibling;
     const summary = createRollingSummary();
-    let phoneMode = false, desktopExpanded = !body.hidden;
+    let phoneMode = false, desktopExpanded = expanded;
+    body.hidden = !desktopExpanded;
+    toggle.setAttribute("aria-expanded", String(desktopExpanded));
     let chatVisible = false, phonePanelOpen = false, activityOpened = false, phoneView = "activity";
     let currentChat = "main";
     const artifactPanel = phone?.content.querySelector("#phoneArtifactsPanel");
@@ -1459,7 +1461,11 @@ globalThis.LoomSessionActivity = (() => {
     }
 
     const transcript = createTranscript({api, openSummaries, renderReply, onUnauthorized, body, onSummary});
-    bindDisclosure(toggle, body, transcript.disclosure);
+    bindDisclosure(toggle, body, open => {
+      desktopExpanded = open;
+      onToggle?.(open);
+      transcript.disclosure(open);
+    });
 
     function setPanelOpen(open) {
       body.hidden = !open;
@@ -1577,8 +1583,7 @@ globalThis.LoomSessionActivity = (() => {
         pager?.setOpen(false);
         if (phoneMode) drawer.collapse();
         selectPhoneView("activity");
-        desktopExpanded = true;
-        body.hidden = phoneMode;
+        body.hidden = phoneMode || !desktopExpanded;
         transcript.reset();
       },
     };

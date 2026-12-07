@@ -4697,6 +4697,9 @@ async function run() {
   await Promise.all([shell.waitForResponse(response => new URL(response.url()).pathname === '/api/call-queue' && response.ok()),
     expectInitialPage(() => shell.reload())]);
   await assertStandaloneNotice();
+  await assertCompactRail(shell);
+  await shell.click('#queueToggle');
+  await shell.click('#chatActivityToggle');
   await assertBothExpanded();
   assert.equal(await splitValue(), dragged, 'Reloading the desktop should restore the dragged split');
   assert.equal(await shell.$eval('#queuePanel', panel => panel.innerText.trim()), '');
@@ -5344,6 +5347,7 @@ async function run() {
   const call = turn + ' .chat-turn-message[data-side="incoming"]:not([hidden])';
   const reply = turn + ' .chat-turn-message[data-side="outgoing"]';
   const footer = chatPanel + ' .chat-turn-live';
+  await shell.click('#chatActivityToggle[aria-expanded="false"]');
   await shell.waitForSelector(call, {visible: true});
   assert.equal((await shell.$eval(call, node => node.textContent)).trim(), prompt);
   assert.equal((await shell.$eval(reply + '[data-phase="commentary"]', node => node.textContent)).trim(), commentary);

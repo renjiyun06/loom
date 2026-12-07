@@ -1028,6 +1028,45 @@ try {
   await page.mouse.click(...(await blankPoint(panel)));
   assert.deepEqual(await selectedRef(), otherBoardSelection);
   assert.equal(await page.$$eval(selectedChip, chips => chips.length), 1);
+  async function assertPanelChoices(expected) {
+    await page.waitForSelector('#railBoards:not([hidden])');
+    const choices = await page.evaluate(() => {
+      const toggles = ['chatActivityToggle', 'queueToggle', 'railBoardsTitle'].map(id => document.getElementById(id));
+      const sessionListOpen = document.getElementById('railChats').open;
+      return [
+        [...toggles.map(button => button.ariaExpanded === 'true'), sessionListOpen],
+        [...toggles.map(button => !document.getElementById(button.getAttribute('aria-controls')).hidden), sessionListOpen],
+      ];
+    });
+    assert.deepEqual(choices, [expected, expected]);
+  }
+  await page.click('#chatActivityToggle');
+  await page.click('#railBoardsTitle');
+  await page.click('#railChatsTitle');
+  await page.reload();
+  await assertPanelChoices([false, true, false, false]);
+  await page.click('#railBoardsTitle');
+  await waitForBoardBottom();
+  await page.click(expandButton);
+  await page.reload();
+  await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
+  assert.equal((await railView()).visibleCards, 1);
+  await page.click('#railBoardsTitle');
+  await page.click('#railChatsTitle');
+  await page.click('#railChatList [data-id="cedar"]');
+  await page.waitForSelector('#railBoards[hidden]');
+  await page.click('#railChatList [data-id="main"]');
+  await assertPanelChoices([false, true, false, true]);
+  await page.click('#railBoardsTitle');
+  await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
+  await page.click(expandButton);
+  await page.click('#chatActivityToggle');
+  await page.click('#queueToggle');
+  await page.reload();
+  await assertPanelChoices([true, false, true, true]);
+  await waitForBoardBottom();
+  assert.equal((await railView()).visibleCards, 4);
+  console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');
   console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');
   console.log('Passed selection deletion, dependent objects, board and text undo shortcuts, and contextual phone actions.');
   console.log('Passed multi-board selections, removable composer chips, pinned sent labels, voice, retries and mobile.');

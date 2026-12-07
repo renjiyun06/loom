@@ -1442,6 +1442,7 @@ async function refreshState() {
   if (poll) return;
   if (!authenticated && loginForm.hidden) showEntryStatus("正在连接…", true);
   const generation = session;
+  const draft = chatDraft(), previousChanges = draft.boardChanges;
   const request = new AbortController();
   poll = request;
   const timeout = window.setTimeout(() => request.abort(), 12000);
@@ -1464,6 +1465,10 @@ async function refreshState() {
     const previousSuspendedId = suspendedMessageId;
     if (latestSequence === undefined) historyBefore = state.nextBefore;
     authenticated = true;
+    if (draft.boardChanges === previousChanges) {
+      draft.boardChanges = state.boardChanges ?? [];
+      renderDraftBoardReferences();
+    }
     busy = Boolean(state.busy);
     activeMessageId = state.activeMessageId || undefined;
     suspendedMessageId = state.suspendedMessageId || undefined;
@@ -1472,7 +1477,6 @@ async function refreshState() {
     if (opening) {
       messageInput.value = readDraftText(chatId);
       showEntryStatus("");
-      renderDraftBoardReferences();
       syncWorkspacePage();
       syncReplyNotifications();
     } else if (activeMessageId !== previousActiveId || suspendedMessageId !== previousSuspendedId || wasBusy !== busy) {
@@ -2282,13 +2286,15 @@ function renderBoardReferences(list, refs, owner, board, draft = false) {
   list.hidden = !refs.length;
   for (const ref of refs) {
     const ids = board.selectionIds(ref);
-    const labels = board.referenceLabels(owner, ref, api, chatPath, draft);
+    const labels = board.referenceLabels(owner, ref, api, chatPath, draft && !ref.changed);
     for (const id of ids.length ? ids : [null]) {
       const chip = element("li", "attachment-chip board-reference");
+      chip.toggleAttribute("data-changed", Boolean(ref.changed));
       const label = element("span", "attachment-label");
       const copy = element("span", "board-reference-copy");
       const name = element("span", "attachment-name", id || "画板");
-      const source = element("small", "attachment-name", "画板 · 第 " + ref.revision + " 版");
+      const boardLabel = (ref.changed ? "画板改动" : "整张画板") + " · 第 " + ref.revision + " 版";
+      const source = element("small", "attachment-name", id ? "画板" : boardLabel);
       copy.append(name, source);
       label.append(LoomIcons.create("layers"), copy);
       chip.append(label);
@@ -2299,13 +2305,20 @@ function renderBoardReferences(list, refs, owner, board, draft = false) {
         remove.append(LoomIcons.create("x"));
         remove.setAttribute("aria-label", "移除画板引用");
         remove.disabled = Boolean(pendingSend()) || recording?.phase === "finishing";
-        remove.onclick = () => board.removeReference(owner, ref.id, id);
+        remove.onclick = () => {
+          if (ids.length <= 1) {
+            const key = omitBoardChangeKey(owner, ref.id);
+            if (ref.revision > Number(sessionStorage.getItem(key))) sessionStorage.setItem(key, String(ref.revision));
+          }
+          if (!ref.changed) board.removeReference(owner, ref.id, id);
+          renderDraftBoardReferences();
+        };
         chip.append(remove);
       }
       list.append(chip);
       labels.then(({title, labels}) => {
         name.textContent = labels.get(id) || (id ? id : title);
-        source.textContent = id ? title : "第 " + ref.revision + " 版";
+        if (id) source.textContent = title;
         chip.title = [title, labels.get(id), "第 " + ref.revision + " 版"].filter(Boolean).join(" · ");
         remove?.setAttribute("aria-label", "移除画板引用 " + chip.title);
       }).catch(() => { chip.title = "画板 " + ref.id + " · 第 " + ref.revision + " 版"; });
@@ -2313,15 +2326,28 @@ function renderBoardReferences(list, refs, owner, board, draft = false) {
   }
 }
 
+const omitBoardChangeKey = (owner, id) => "loom-board-omitted:" + owner + ":" + id;
+function visibleBoardChanges(owner) {
+  return (chatDraft(owner).boardChanges ?? []).filter(ref =>
+    ref.revision > Number(sessionStorage.getItem(omitBoardChangeKey(owner, ref.id))));
+}
+window.addEventListener("loom-board-change", ({detail: {chat, id, revision}}) => {
+  const draft = chatDraft(chat);
+  draft.boardChanges = [{id, revision, selected: null}, ...(draft.boardChanges ?? []).filter(ref => ref.id !== id)];
+  if (chat === chatId) renderDraftBoardReferences();
+});
 function renderDraftBoardReferences() {
   const owner = chatId, group = $("draftBoardContext"), list = $("draftBoardRefs");
-  if (!authenticated || (!sessionStorage.getItem("loom-board:" + owner) && !boardLoad)) {
+  if (!authenticated || (!chatDraft(owner).boardChanges?.length && !sessionStorage.getItem("loom-board:" + owner) && !boardLoad)) {
     group.hidden = true;
     return;
   }
   boardModule().then(board => {
     if (owner !== chatId || !authenticated) return;
     const refs = board.draftReferences(owner);
+    for (const change of visibleBoardChanges(owner)) {
+      if (!refs.some(ref => ref.id === change.id && ref.revision >= change.revision)) refs.push({...change, changed: true});
+    }
     group.hidden = !refs.length;
     renderBoardReferences(list, refs, owner, board, true);
   });
@@ -2477,7 +2503,7 @@ function updateMessage(node, data) {
     node.refSignature = refSignature;
     if (ref) boardModule().then(board => {
       if (node.refSignature === refSignature)
-        renderBoardReferences(node.boardRefs, [ref, ...(ref.alsoSelected || []), ...(ref.alsoChanged || [])], owner, board);
+        renderBoardReferences(node.boardRefs, [ref, ...(ref.alsoSelected || []), ...(ref.alsoChanged || []).map(change => ({...change, changed: true}))], owner, board);
     });
     else { node.boardRefs.hidden = true; delete node.boardRefs.dataset.references; node.boardRefs.replaceChildren(); }
   }
@@ -3139,13 +3165,20 @@ function confirmRecording() {
 async function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
   const body = new FormData();
   body.set("text", text);
-  if (boardLoad || sessionStorage.getItem("loom-board:" + destination)) {
-    const ref = await (await boardModule()).messageReference(destination);
-    if (ref) body.set("board", JSON.stringify(ref));
-  }
+  const ref = (boardLoad || sessionStorage.getItem("loom-board:" + destination))
+    ? await (await boardModule()).messageReference(destination) : null;
+  if (ref) body.set("board", JSON.stringify(ref));
+  const changes = visibleBoardChanges(destination);
+  body.set("boardChanges", JSON.stringify(changes));
   if (audio) body.set("audio", audio);
   for (const file of attachments) body.append("files", file);
-  return api(chatPath("messages", destination), {method:"POST", body, signal, failure:"消息发送失败，请重试。"});
+  const result = await api(chatPath("messages", destination), {method:"POST", body, signal, failure:"消息发送失败，请重试。"});
+  const draft = chatDraft(destination);
+  const sent = [...changes, ...(ref ? [ref, ...(ref.alsoSelected ?? [])] : [])];
+  draft.boardChanges = (draft.boardChanges ?? []).filter(change =>
+    !sent.some(item => item.id === change.id && item.revision >= change.revision));
+  if (destination === chatId) renderDraftBoardReferences();
+  return result;
 }
 
 async function submitMessage(audio) {

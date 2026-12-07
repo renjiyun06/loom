@@ -333,7 +333,19 @@ async function stageMessage(request, origin, bridge, resolveBoards) {
   }
   const priority = priorities.length === 1;
   if (!text.trim() && !uploads.length) throw new WebError(400, '请输入消息。');
-  const board = resolveBoards(ref);
+  let shownChanges;
+  if (form.has('boardChanges')) {
+    try {
+      const value = form.get('boardChanges');
+      if (typeof value !== 'string' || value.length > 262144) throw Error();
+      const entries = JSON.parse(value);
+      shownChanges = new Map(entries.map(({id, revision}) => {
+        if (typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id) || !Number.isSafeInteger(revision) || revision < 1) throw Error();
+        return [id, revision];
+      }));
+    } catch { throw new WebError(400, '待发送的画板改动无效。'); }
+  }
+  const board = resolveBoards(ref, shownChanges);
   const context = board ? [board] : [];
   if (!uploads.length) return bridge.submit(text, [], priority, ...context);
 
@@ -640,7 +652,9 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         respond(response,200,boardOperation(businessRoot,chatId,{operation:'read',id,revision},'user'));
       } else if (method === 'POST') {
         const {id,baseRevision,document} = await jsonBody(request,900000,'画板');
-        respond(response,200,boardOperation(businessRoot,chatId,{operation:'save',id,baseRevision,document},'user'));
+        const saved = boardOperation(businessRoot,chatId,{operation:'save',id,baseRevision,document},'user');
+        stateCaches.delete(chatId);
+        respond(response,200,saved);
       } else throw new WebError(405, '不支持的画板操作。');
     } else if (url.pathname.startsWith('/api/business/browser/')) {
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
@@ -916,8 +930,11 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         next: queue.waiting[0] ?? null, suspended: null, pendingInputs: []});
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
-        const value = await readSnapshot(cacheFor(stateCaches, chatId), async () =>
-          withReplyArtifacts(artifactDatabase,chatId,await chat.state()));
+        const value = await readSnapshot(cacheFor(stateCaches, chatId), async () => {
+          const state = withReplyArtifacts(artifactDatabase,chatId,await chat.state());
+          const changes = pendingBoardChanges(businessRoot, chatId);
+          return changes.length ? {...state, boardChanges: changes} : state;
+        });
         return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
       if (!response.destroyed) respond(response, 200, state);
@@ -966,7 +983,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!response.destroyed) response.writeHead(200, {'Content-Type': 'image/png'}).end(image);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
       let pending = [];
-      const id = await stageMessage(request, requestOrigin, chat, ref => {
+      const id = await stageMessage(request, requestOrigin, chat, (ref, shownChanges) => {
         const pin = (entry) => {
           if (!entry || !Number.isSafeInteger(entry.revision)) throw new WebError(400, '消息画板引用无效。');
           return boardOperation(businessRoot, chatId, {...entry, operation: 'reference'});
@@ -981,6 +998,13 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
           selections.set(saved.id, saved);
         }
         pending = pendingBoardChanges(businessRoot, chatId);
+        if (shownChanges) {
+          // Send and acknowledge only revisions the composer showed. Later edits stay pending.
+          pending = pending.flatMap(change => {
+            const seen = Math.max(shownChanges.get(change.id) ?? 0, selections.get(change.id)?.revision ?? 0);
+            return seen ? [{...change, revision: Math.min(seen, change.revision)}] : [];
+          });
+        }
         const primary = focus ?? pending[0];
         if (!primary) return null;
         selections.set(primary.id, primary);

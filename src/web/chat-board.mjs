@@ -80,7 +80,10 @@ async function flush(r) {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({id: r.id, baseRevision: r.revision, document: doc}),
       });
-      r.revision = result.revision;
+      if (result.revision > r.revision) {
+        r.revision = result.revision;
+        window.dispatchEvent(new CustomEvent('loom-board-change', {detail: {chat: r.chat, id: r.id, revision: r.revision}}));
+      }
       if (r.doc === doc) r.dirty = false;
       r.error = '';
     }
@@ -1111,7 +1114,11 @@ class ChatBoard extends HTMLElement {
     this.cancelDrag();
     if (a.action === 'marquee' || a.touchSelection) {
       if (a.box && this.record.doc === a.doc) this.selectInBox(a.box, a.extendSelection);
-      else if (!a.moved && !a.extendSelection) removeReference(this.record.chat, this.record.id);
+      else if (!a.moved) {
+        const {chat, id} = this.record;
+        if (!draftReferences(chat).some(ref => ref.id === id)) this.activate(null, {extend: a.extendSelection});
+        else if (!a.extendSelection) removeReference(chat, id);
+      }
       this.update();
       return;
     }

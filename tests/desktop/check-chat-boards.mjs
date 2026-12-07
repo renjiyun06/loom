@@ -185,6 +185,7 @@ try {
   const zoomedPercentage = await percentage();
   await page.focus('#messageInput');
   await page.hover(surface);
+  await page.$eval('#messageScroll', el => { el.scrollTop = Math.min(el.scrollTop, el.scrollHeight - el.clientHeight - 80); });
   const beforeReturn = await chatScroll();
   await page.mouse.wheel({deltaY: 60});
   await page.waitForFunction(top => document.querySelector('#messageScroll').scrollTop > top, {}, beforeReturn);
@@ -239,6 +240,20 @@ try {
       throw Error('No visible blank canvas point');
     });
   }
+  const draftChip = '#draftBoardRefs .board-reference';
+  const waitForChip = (label) => page.waitForFunction((selector, label) =>
+    [...document.querySelectorAll(selector)].some(chip => chip.checkVisibility() && chip.innerText.includes(label)), {timeout: 8000}, draftChip, label);
+  await waitForChip('整张画板');
+  await page.mouse.click(...(await blankPoint(gallery)));
+  await page.waitForSelector(draftChip, {hidden: true});
+  await page.mouse.click(...(await blankPoint(gallery)));
+  await waitForChip('整张画板');
+  assert.equal(await page.$eval(draftChip + ' .board-reference-copy > span', name => name.textContent), board.document.title);
+  await page.evaluate(() => postChatMessage('main', '看这张画板', []));
+  assert.deepEqual(sent.pop().at(-1), {id, revision: board.revision, selected: null});
+  await page.click(draftChip + ' button');
+  await page.evaluate(() => postChatMessage('main', '不带画板', []));
+  assert.equal(sent.pop().length, 3);
   const peerPoint = () => page.$eval(gallery + ' [data-object="g1"] circle.hit', el =>
     [el.getAttribute('cx'), el.getAttribute('cy')]);
   const initialPeer = await peerPoint();
@@ -288,6 +303,10 @@ try {
   await page.mouse.click(...(await blankPoint(gallery)));
   assert.equal(await page.$(panel + ' [data-object].selected'), null);
   assert.equal(await page.$(gallery + ' [data-object].selected'), null);
+  await waitForChip('画板改动');
+  await page.click(draftChip + ' button');
+  await page.evaluate(() => postChatMessage('main', '不带这次改动', []));
+  assert.equal(sent.pop().length, 3);
   assert.equal(await page.$eval('#draftBoardContext', group => group.hidden), true);
   assert.deepEqual(await page.$eval(panel, view => [view.record.revision, view.record.undo.length]), [2, 1]);
   const original = run({operation: 'read', id, revision: 1}),
@@ -544,6 +563,7 @@ try {
   };
   const other = userEdit(id, '第二张画板');
   const sendPhone = (chat = 'main') => page.evaluate((chat) => postChatMessage(chat, '继续看图', []), chat);
+  await waitForChip('第二张画板');
   await sendPhone('cedar');
   assert.equal(sent.at(-1).length, 3);
   rejectNext = true;
@@ -559,6 +579,7 @@ try {
     selected: null,
     alsoChanged: [{id: architecture.id, revision: 9, selected: null}],
   });
+  await waitForChip('稍后提交的修改');
   await page.evaluate(() =>
     postChatMessage('main', '', [], {audio: new File(['sound'], 'voice.webm', {type: 'audio/webm'})}),
   );
@@ -739,7 +760,13 @@ try {
   await single('touchStart', await blankPoint(panel));
   await single('touchEnd');
   assert.equal(await selectedRef(), null);
-  assert.equal(await page.$eval('#draftBoardContext', group => group.hidden), true);
+  await waitForChip('画板改动');
+  await single('touchStart', await blankPoint(panel));
+  await single('touchEnd');
+  await waitForChip('整张画板');
+  assert.deepEqual(await selectedRef(), {id: colored.id, revision: expectedRevision, selected: null});
+  await page.tap(draftChip + ':first-child button');
+  assert.equal(await selectedRef(), null);
   assert.equal(readColored().revision, phoneEdits.revision);
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
@@ -770,7 +797,7 @@ try {
   assert.deepEqual(await selectedRef(), {id: colored.id, revision: coloredEdit.revision, selected: 'mb'});
   await page.mouse.click(...(await position(node('ma') + ' .diagram-paper')));
   await withShift(clickB);
-  const selectedChip = '#draftBoardRefs .board-reference';
+  const selectedChip = '#draftBoardRefs .board-reference:not([data-changed])';
   await page.waitForFunction((s) => document.querySelectorAll(s).length === 2, {}, selectedChip);
   assert.equal(await page.$$eval(panel + ' .diagram-shape .diagram-selection', els => els.length), 2);
   await page.focus('#messageInput');

@@ -126,6 +126,7 @@ test('queued chats keep the live mode selected at submission and legacy messages
       store selectMode: 'sq'. submit value: 'fourth'.
       store selectMode: 'grill-me'. submit value: 'fifth'.
       store selectMode: 'inquiry'. submit value: 'sixth'.
+      store selectMode: 'board-interaction'. submit value: 'seventh'.
       reopened := LMConversationStore new directory: base / 'alpha'; yourself.
       saved := reopened modeId.
       store selectMode: 'default'. submit value: 'second'.
@@ -139,10 +140,11 @@ test('queued chats keep the live mode selected at submission and legacy messages
         conversation answer: (Dictionary new at: 'id' put: 'old'; at: 'text' put: 'Old'; yourself)}
     ] ensure: [base ensureDeleteAll]`, 'chat-mode-submission');
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(result.value, ['inquiry','default','default',[
+  assert.deepEqual(result.value, ['board-interaction','default','default',[
     ['LMConversationMode','default',true,'Hello'], ['LMConversationMode','humor',false,'Hello'],
     ['LMConversationMode','eli5',false,'Hello'], ['LMConversationMode','sq',false,'Hello'],
-    ['LMConversationMode','grill-me',false,'Hello'], ['LMConversationMode','inquiry',false,'Hello']
+    ['LMConversationMode','grill-me',false,'Hello'], ['LMConversationMode','inquiry',false,'Hello'],
+    ['LMConversationMode','board-interaction',false,'Hello']
   ], ['LMConversationMode','default',true,'Old']]);
 });
 

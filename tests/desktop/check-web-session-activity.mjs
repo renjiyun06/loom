@@ -3215,7 +3215,8 @@ async function run() {
       }
       return request.respond({contentType:'application/json', body:JSON.stringify({selected:chatModes[owner],
         modes:[{id:'default', label:'默认模式'}, {id:'humor', label:'搞笑模式'}, {id:'eli5', label:'ELI5'},
-          {id:'sq', label:'SQ'}, {id:'grill-me', label:'Grill Me'}, {id:'inquiry', label:'探究'}]})});
+          {id:'sq', label:'SQ'}, {id:'grill-me', label:'Grill Me'}, {id:'inquiry', label:'探究'},
+          {id:'board-interaction', label:'画板交互'}]})});
     }
     if (pathname.startsWith('/api/chat/cedar/')) {
       const route = pathname.slice('/api/chat/cedar/'.length);
@@ -3796,7 +3797,7 @@ async function run() {
     await shell.keyboard.press('ArrowDown');
     await shell.waitForFunction(() => document.activeElement.matches('#modeOptions [data-id="default"][aria-selected="true"]'));
     await shell.keyboard.press('End');
-    await shell.waitForFunction(() => document.activeElement.matches('#modeOptions [data-id="inquiry"]'));
+    await shell.waitForFunction(() => document.activeElement.matches('#modeOptions [data-id="board-interaction"]'));
     await shell.keyboard.press('Escape');
     assert.ok(await shell.$eval('#conversationMode', button => document.activeElement === button && button.getAttribute('aria-expanded') === 'false'));
     modeWriteGate = Promise.withResolvers();
@@ -3913,6 +3914,8 @@ async function run() {
     assert.equal(await shell.$eval('#modeName', label => label.innerText), 'Grill Me');
     await checkMode('grill-me', 'inquiry');
     assert.equal(await shell.$eval('#modeName', label => label.innerText), '探究');
+    await checkMode('inquiry', 'board-interaction');
+    assert.equal(await shell.$eval('#modeName', label => label.innerText), '画板交互');
     await shell.setViewport({width:390, height:844});
     await chooseChat('cedar');
     assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');

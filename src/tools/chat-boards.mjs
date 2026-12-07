@@ -146,6 +146,27 @@ function preset(name, title) {
 
 const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
 
+function automaticReplaySteps(document) {
+  const ids = document.geometry.nodes.map(node => node.id);
+  const drawn = new Set();
+  function draw(id) {
+    if (drawn.has(id)) return;
+    drawn.add(id);
+    ids.push(id);
+  }
+  for (const mark of document.marks) {
+    if (mark.type === 'connector') {
+      draw(mark.from);
+      draw(mark.to);
+    }
+    draw(mark.id);
+  }
+  const steps = [];
+  for (let start = 0; start < ids.length; start += 3)
+    steps.push({caption: '绘制', objects: ids.slice(start, start + 3)});
+  return steps;
+}
+
 function replaySteps(document, steps) {
   const remaining = new Map(objects(document).map(object => [object.id, object]));
   check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size, '请提供绘制步骤。');
@@ -220,6 +241,17 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
     db.exec(`CREATE TABLE IF NOT EXISTS board_replays(chat TEXT,id TEXT,board_id TEXT,revision INTEGER,steps TEXT,PRIMARY KEY(chat,id));
       CREATE INDEX IF NOT EXISTS board_replays_by_board ON board_replays(chat,board_id,revision)`);
     if (req.operation === 'readReplay') {
+      const automatic = /^first-([a-f0-9]{24})$/.exec(req.id);
+      if (automatic) {
+        const id = automatic[1];
+        const first = db.prepare('SELECT doc FROM boards WHERE chat=? AND id=? AND revision=1').get(chat, id);
+        if (!first) fail(404, '找不到这次绘制过程。');
+        const document = JSON.parse(first.doc);
+        const steps = automaticReplaySteps(document);
+        if (!steps.length) fail(404, '找不到这次绘制过程。');
+        db.exec('COMMIT');
+        return {id, revision: 1, document, steps};
+      }
       const replay = db.prepare(`SELECT b.doc, r.board_id, r.revision, r.steps FROM board_replays r
           JOIN boards b ON b.chat=r.chat AND b.id=r.board_id AND b.revision=r.revision
           WHERE r.chat=? AND r.id=? AND r.revision=1`).get(chat, req.id);
@@ -271,7 +303,7 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       }
     }
     const document = JSON.parse(row.doc);
-    const firstReplay = ['replay', 'read'].includes(req.operation) &&
+    const firstReplay = ['create', 'replay', 'read'].includes(req.operation) &&
       db.prepare('SELECT id FROM board_replays WHERE chat=? AND board_id=? AND revision=1 ORDER BY rowid LIMIT 1').get(chat, id);
     if (req.operation === 'replay') {
       const steps = JSON.stringify(replaySteps(document, req.steps));
@@ -282,6 +314,13 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       return {replayId, id, revision: row.revision};
     }
     const ids = new Set(objects(document).map((n) => n.id));
+    let replayId = firstReplay?.id;
+    if (!replayId && (create || req.operation === 'read')) {
+      const hasDrawing = row.revision === 1 ? ids.size : db.prepare(`SELECT 1 FROM boards
+        WHERE chat=? AND id=? AND revision=1
+        AND (json_array_length(doc,'$.geometry.nodes')>0 OR json_array_length(doc,'$.marks')>0)`).get(chat, id);
+      if (hasDrawing) replayId = 'first-' + id;
+    }
     const selected = ids.has(req.selected) ? req.selected : null;
     const reference = {id, revision: row.revision, selected};
     if (req.selectedIds !== undefined) {
@@ -305,7 +344,7 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       author: row.author,
       document,
       userChanges: changes(base ? JSON.parse(base.doc) : document, document),
-      ...(firstReplay ? {replayId: firstReplay.id} : {}),
+      ...(replayId ? {replayId} : {}),
     };
     if (author === 'assistant' && req.operation === 'read')
       result.values = Object.fromEntries(new Geometry().load(document.geometry).evaluate());

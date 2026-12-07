@@ -15,11 +15,19 @@ function rememberReplay(r) {
   r.replaySeen = true;
   try { localStorage.setItem(firstReplayKey(r), '1'); } catch {}
 }
-function loadReplay(r) {
-  return r.replaySnapshot ??= r.api(r.url + '?replay=' + r.replayId).catch(error => {
-    r.replaySnapshot = null;
-    throw error;
-  });
+async function loadReplay(r) {
+  const id = r.replayId;
+  const pending = r.replaySnapshot ??= r.api(r.url + '?replay=' + id);
+  try {
+    const snapshot = await pending;
+    if (r.replayId === id) return snapshot;
+  } catch (error) {
+    if (r.replayId === id) {
+      if (r.replaySnapshot === pending) r.replaySnapshot = null;
+      throw error;
+    }
+  }
+  return loadReplay(r);
 }
 const canAutoPlay = view => view.inView && !view.drag && view.noteForm.hidden && !view.matches(':focus-within');
 async function playOnFirstView(r) {
@@ -100,7 +108,11 @@ async function refresh(r) {
     const latest = await r.api(r.url + '?id=' + r.id);
     if (!r.dirty && !r.saving && ![...r.views].some((v) => v.drag) && latest.revision >= r.revision) {
       changed = latest.revision > r.revision || latest.replayId !== r.replayId || Boolean(r.error);
-      r.replayId = latest.replayId;
+      if (latest.replayId !== r.replayId) {
+        r.replayId = latest.replayId;
+        r.replaySnapshot = null;
+        r.autoReplayFailed = false;
+      }
       if (latest.revision > r.revision) {
         r.undo.length = 0;
         r.doc = latest.document;

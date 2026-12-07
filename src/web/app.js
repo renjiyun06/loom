@@ -2071,7 +2071,7 @@ function renderAnswer(target, text, renderDiagrams = true, boardChat) {
           code.node.parentElement.replaceWith(slot);
           openBoardView(slot, boardChat, id);
         }
-        if (boardChat && code.language === "loom-board-replay" && /^[a-f0-9]{24}$/.test(code.node.textContent.trim())) {
+        if (boardChat && code.language === "loom-board-replay" && /^(?:first-)?[a-f0-9]{24}$/.test(code.node.textContent.trim())) {
           const id = code.node.textContent.trim();
           // Older replies included a separate replay fence after the board.
           const block = code.node.parentElement;

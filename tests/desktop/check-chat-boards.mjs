@@ -681,6 +681,8 @@ try {
   messages[1].text = fence.replace(id, lettering.id);
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
+  await checkDrawingOnly(panel + '[data-replaying]');
+  await page.waitForSelector(panel + ':not([data-replaying]) .board-tools-toggle', {visible: true});
   await page.waitForSelector(node('mlabel') + ' .diagram-label tspan', {visible: true});
   await expandTools(panel);
   await page.click(panel + ' .board-head button');
@@ -776,6 +778,20 @@ try {
     }
   }
   await page.reload();
+  await checkDrawingOnly(panel + '[data-replaying]');
+  async function waitForInk(selector) {
+    await page.waitForFunction(s => {
+      const path = document.querySelector(s);
+      if (!path) return false;
+      const offset = parseFloat(getComputedStyle(path).strokeDashoffset);
+      return offset > 0 && offset < path.getTotalLength();
+    }, {polling: 'raf'}, selector);
+  }
+  await waitForInk(node('mhill') + '[data-tracing]');
+  await waitForInk(node('mpen') + '[data-tracing]');
+  await waitForInk(node('ma') + '[data-tracing] .diagram-ink');
+  await waitForInk(node('mlink') + '[data-tracing] .diagram-ink');
+  await page.waitForSelector(panel + ':not([data-replaying]) .board-tools-toggle', {visible: true});
   await assertColors();
   const readColored = () => run({operation: 'read', id: colored.id});
   const wirePath = () => pathOf(node('mlink') + ' .diagram-hit');
@@ -1231,8 +1247,14 @@ try {
   assert.deepEqual(oldFrame.document, board.document);
   assert.notDeepEqual(oldFrame.document, run({operation: 'read', id}).document);
   assert.throws(() => run({operation: 'replay', id: architecture.id, revision: 8, steps: []}), e => e.status === 400);
+  assert.equal(run({operation: 'read', id: architecture.id}).replayId, undefined);
+  const originalPlan = run({operation: 'read', id: architecture.id, revision: 8}).document;
+  originalPlan.marks = [connector, client, service];
   const plan = run({operation: 'create', message: 'initial-plan', key: 'plan',
-    document: run({operation: 'read', id: architecture.id, revision: 8}).document});
+    document: originalPlan});
+  const automaticPlan = run({operation: 'readReplay', id: plan.replayId});
+  assert.deepEqual(automaticPlan.steps.flatMap(step => step.objects), [client.id, service.id, connector.id]);
+  assert.throws(() => run({operation: 'readReplay', id: plan.replayId}, 'cedar'), e => e.status === 404);
   const arrows = run({operation: 'replay', id: plan.id, revision: 1, steps: [
     {caption: '先放置客户端和服务', objects: [client.id, service.id]},
     {caption: '客户端发起请求', objects: [connector.id]},
@@ -1240,6 +1262,8 @@ try {
   const saveRemote = (boardId, baseRevision, document) =>
     boardOperation(fixture, 'main', {operation: 'save', id: boardId, baseRevision, document}, 'user');
   const editedPlan = saveRemote(plan.id, 1, readDiagram().document);
+  assert.deepEqual(run({operation: 'readReplay', id: plan.replayId}), automaticPlan);
+  assert.deepEqual(run({operation: 'readReplay', id: readColored().replayId}).document, colored.document);
   const obsoleteId = 'a'.repeat(24);
   const legacy = new DatabaseSync(path.join(fixture, 'state/chat-boards/boards.sqlite'));
   try {

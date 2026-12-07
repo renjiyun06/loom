@@ -3692,6 +3692,23 @@ async function run() {
     }, {}, row(id), offset);
     await shell.waitForSelector(row('desktop-user'));
     await atBottom();
+    // An embedded board can grow after the first bottom scroll is queued but
+    // before the browser delivers that scroll event and the next resize callback.
+    await readAt('fixture-51');
+    const {identifier: resizeOnReload} = await shell.evaluateOnNewDocument(() => {
+      document.addEventListener('scroll', function grow(event) {
+        const s = event.target;
+        if (s.id !== 'messageScroll' || s.scrollTop <= 0 || !s.querySelector('.message')) return;
+        document.removeEventListener('scroll', grow, true);
+        document.querySelector('#messageList').lastElementChild.style.minHeight = '960px';
+        requestAnimationFrame(() => requestAnimationFrame(() => { window.reloadLayoutSettled = true; }));
+      }, true);
+    });
+    await shell.reload();
+    await shell.waitForFunction(() => window.reloadLayoutSettled);
+    assert.ok(await shell.$eval('#messageScroll', s => s.scrollHeight - s.scrollTop - s.clientHeight <= 2),
+      'Reload should stay at the latest message when the first page grows');
+    await shell.removeScriptToEvaluateOnNewDocument(resizeOnReload);
     await chooseChat('cedar');
     await shell.waitForSelector(row('cedar-reading-63'));
     await atBottom();
@@ -3729,9 +3746,19 @@ async function run() {
     await chooseChat('main');
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
+    await chooseChat('cedar');
+    await expectReading('cedar-reading-12', cedarOffset);
+    await shell.reload();
+    await shell.waitForSelector(row('cedar-reading-63'));
+    await atBottom();
+    await chooseChat('main');
     await shell.setViewport({width: 1280, height: 760});
     cedarReadingFixture = canvasConversation = undefined;
+    // A tab saved before a chat was removed must still open normally.
+    await shell.evaluate(() => history.replaceState({...history.state, chatId:'removed-chat'}, ''));
     await shell.reload();
+    await shell.waitForSelector(row('desktop-user'));
+    assert.equal(await shell.evaluate(() => history.state.chatId), 'main');
     const chooseMode = async id => {
       await shell.click('#conversationMode');
       await shell.click('#modeOptions [data-id="' + id + '"]');

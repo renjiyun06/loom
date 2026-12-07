@@ -1,6 +1,10 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+// The chat reader restores positions for switches within this document itself.
+const opensChat = !location.hash || location.hash === "#chat";
+if (opensChat) history.scrollRestoration = "manual";
+const reloaded = performance.getEntriesByType("navigation")[0]?.type === "reload";
 const messageScroll = $("messageScroll");
 const chatBottom = document.querySelector(".chat-bottom");
 const messageList = $("messageList");
@@ -97,7 +101,8 @@ railChatList?.addEventListener("click", event => {
 });
 let registeredChats = ["main"];
 const chatDrafts = new Map();
-let chatId = "main";
+const savedChatId = reloaded && opensChat && history.state?.chatId;
+let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
 let chatEntriesRequest, nextChatEntriesRead = 0;
 let session = 0;
@@ -309,7 +314,7 @@ let drawerBusinessOpen = false;
 let drawerQueueOpen = false;
 let readingSurface = "chat";
 let chatReadingPosition;
-let restoredScrollTop;
+let appliedScrollTop;
 let busy = false;
 let activeMessageId;
 let suspendedMessageId;
@@ -406,7 +411,7 @@ async function openArtifactViewer(target, trigger) {
 }
 const sessionActivity = $("activityPage") && window.LoomSessionActivity?.create(activityClient);
 let businessPage, businessLoad, openLinkedReader = false;
-let restoreZhihu = performance.getEntriesByType("navigation")[0]?.type === "reload" && history.state?.zhihuOpen;
+let restoreZhihu = reloaded && history.state?.zhihuOpen;
 let zhihuReader, readerLoad, canvasReaderHost;
 function readerHost() {
   if (!authenticated || document.hidden) return null;
@@ -581,7 +586,7 @@ function messageOffset(row) {
 
 function rememberChatPosition() {
   if (!readingSurface || !messageScroll.clientHeight) return chatReadingPosition;
-  if (messageScroll.scrollTop === restoredScrollTop) return chatReadingPosition;
+  if (messageScroll.scrollTop === appliedScrollTop) return chatReadingPosition;
   if (!messageList.childElementCount || atLatestMessage()) return null;
   const top = messageScroll.getBoundingClientRect().top;
   const anchor = Array.from(messageList.children).find(row => row.getBoundingClientRect().bottom > top);
@@ -593,7 +598,7 @@ function restoreChatPosition(position) {
   if (!position) { scrollToLatest(); return; }
   const anchor = messageNodes.get(position.id)?.row;
   messageScroll.scrollTop = anchor ? messageScroll.scrollTop + messageOffset(anchor) - position.offset : position.scrollTop;
-  restoredScrollTop = messageScroll.scrollTop;
+  appliedScrollTop = messageScroll.scrollTop;
   following = false;
   $("jumpButton").hidden = false;
 }
@@ -684,6 +689,9 @@ function syncWorkspacePage() {
   if (location.hash !== "#business") openLinkedReader = false;
   const page = phoneReader ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
+  if (authenticated && chat && history.state?.chatId !== chatId) {
+    history.replaceState({...history.state, chatId}, "");
+  }
   const changed = workspacePage !== page;
   if (changed) zhihuReader?.hide();
   const nextReader = authenticated && chat ? "chat" :
@@ -1313,7 +1321,7 @@ function resetChatView(switching = false) {
   // The floating toolbar keeps its own destination when a canvas chat opens or closes.
   if (!switching || (voiceRecipients.hidden && !inlineVoice.dataset.recipient)) closeInlineVoice();
   chatReadingPosition = undefined;
-  restoredScrollTop = undefined;
+  appliedScrollTop = undefined;
   if (!switching) {
     clearRecording();
     $("audioInput").value = "";
@@ -1456,6 +1464,11 @@ async function refreshState() {
     ]);
   } catch (error) {
     if (generation !== session || request !== poll) return;
+    if (!authenticated && chatId !== "main" && error.status === 404) {
+      // A saved entry can outlive the named chat's registration.
+      bindChat("main");
+      return;
+    }
     if (error.status === 401) {
       leaveChat(authenticated || publicToken ? signInExpired : "");
     } else if (authenticated) {
@@ -1593,10 +1606,12 @@ loginForm.addEventListener("submit", async (event) => {
 
 function scrollToLatest() {
   if (!readingSurface || !messageScroll.clientHeight) return;
-  restoredScrollTop = undefined;
   chatReadingPosition = undefined;
   following = true;
   messageScroll.scrollTop = messageScroll.scrollHeight;
+  // Its scroll event can arrive after media has grown. Only a different offset
+  // should make the reader leave the bottom and start tracking a reading position.
+  appliedScrollTop = messageScroll.scrollTop;
   $("jumpButton").hidden = true;
 }
 
@@ -1606,7 +1621,7 @@ function atLatestMessage() {
 
 function updateFollowing() {
   if (!readingSurface || !messageScroll.clientHeight || !messageList.childElementCount ||
-      messageScroll.scrollTop === restoredScrollTop) return;
+      messageScroll.scrollTop === appliedScrollTop) return;
   following = atLatestMessage();
   $("jumpButton").hidden = following;
 }
@@ -3049,15 +3064,15 @@ $("jumpButton").addEventListener("click", () => {
   messageScroll.focus({ preventScroll: true });
 });
 messageScroll.addEventListener("scroll", () => {
-  if (!readingSurface || messageScroll.scrollTop === restoredScrollTop) return;
-  restoredScrollTop = undefined;
+  if (!readingSurface || messageScroll.scrollTop === appliedScrollTop) return;
+  appliedScrollTop = undefined;
   updateFollowing();
   if (!following && !historyFailed && messageScroll.scrollTop < 96) loadOlderMessages();
 }, { passive: true });
 // Boards, diagrams and images can finish laying out after the message rows return.
 const chatSizeObserver = new ResizeObserver(() => {
   if (following) scrollToLatest();
-  else if (messageScroll.scrollTop === restoredScrollTop) restoreChatPosition(chatReadingPosition);
+  else if (messageScroll.scrollTop === appliedScrollTop) restoreChatPosition(chatReadingPosition);
 });
 chatSizeObserver.observe(messageScroll);
 chatSizeObserver.observe(messageList);
@@ -3136,5 +3151,9 @@ touchLayout.addEventListener("change", scheduleViewportLayout);
 document.addEventListener("focusin", settleViewportAfterFocus);
 document.addEventListener("focusout", settleViewportAfterFocus);
 sizeToViewport();
+if (chatId !== "main") {
+  chatActivity?.setSession?.(chatId);
+  updateChatLabels();
+}
 updateComposer();
 refreshState();

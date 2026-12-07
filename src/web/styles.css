@@ -18,7 +18,7 @@ loom-chat-board {
 .message-body:has(loom-chat-board) { width: min(100%, 48rem); }
 loom-chat-board:focus-within, loom-chat-board[data-board-selected] { border-color: var(--focus-line); }
 loom-chat-board .board-surface:focus { outline: none; }
-.board-commands, .board-head, .board-tools, .board-tool-group, .board-zoom, .board-foot, .board-note {
+.board-commands, .board-head, .board-tools, .board-tool-group, .board-edit-actions, .board-zoom, .board-foot, .board-note {
   display: flex; align-items: center; gap: .125rem;
 }
 .board-commands { justify-content: space-between; align-items: flex-start; padding: .25rem; border-bottom: 1px solid var(--line); }
@@ -39,8 +39,11 @@ loom-chat-board .board-zoom-value { min-width: 2.8rem; font: var(--type-caption)
 .board-zoom button:last-child { border-inline-start: 1px solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
 .board-foot, .board-note { gap: .35rem; padding: .25rem .5rem; border-top: 1px solid var(--line); }
 .board-foot [role=status] { flex: 1; }
-loom-chat-board[data-compact] :is(.board-commands, .board-note, .board-zoom),
+loom-chat-board[data-compact] :is(.board-head, .board-note, .board-zoom),
+loom-chat-board[data-compact]:not(:focus-within) .board-commands,
+loom-chat-board[data-compact] .board-commands:has(.board-edit-actions[hidden]),
 loom-chat-board[data-compact]:not([data-board-error]) .board-foot { display: none; }
+loom-chat-board[data-compact] .board-edit-actions button { width: 2.5rem; height: 2.5rem; }
 loom-chat-board[data-compact] .board-surface { cursor: grab; }
 .board-foot { color: var(--muted); font-size: var(--type-caption); }
 loom-chat-board button {

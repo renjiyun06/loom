@@ -48,7 +48,7 @@ export function removeReference(chat, id, objectId) {
 function notify(r) {
   for (const view of r.views) view.update();
   const refs = draftReferences(r.chat), index = refs.findIndex((ref) => ref.id === r.id);
-  if (index < 0 || !r.doc || !r.revision || r.dirty) return;
+  if (index < 0 || !r.doc || !r.revision) return;
   const keys = new Set([...r.doc.marks, ...r.doc.geometry.nodes].map((n) => n.id));
   const ids = selectionIds(refs[index]).filter((id) => keys.has(id));
   refs[index] = reference(r.id, r.revision, ids);
@@ -60,8 +60,11 @@ async function refresh(r) {
   try {
     const latest = await r.api(r.url + '?id=' + r.id);
     if (!r.dirty && !r.saving && ![...r.views].some((v) => v.drag) && latest.revision >= r.revision) {
-      r.doc = latest.document;
-      r.revision = latest.revision;
+      if (latest.revision > r.revision) {
+        r.undo.length = 0;
+        r.doc = latest.document;
+        r.revision = latest.revision;
+      }
       r.error = '';
     }
   } catch (error) {
@@ -251,6 +254,7 @@ class ChatBoard extends HTMLElement {
     this.editBtn = iconButton('作图', 'pencil-ruler', () => {
       this.drawer.hidden = !this.drawer.hidden;
       this.editBtn.setAttribute('aria-expanded', String(!this.drawer.hidden));
+      this.status();
       if (this.drawer.hidden) this.setMode('select');
       else this.drawer.querySelector('[data-tool][aria-pressed="true"]')?.focus({preventScroll: true});
     });
@@ -304,10 +308,13 @@ class ChatBoard extends HTMLElement {
       this.noteInput.focus();
       this.noteInput.select();
     });
-    this.deleteBtn = iconButton('删除所选', 'trash-2', () => this.removeSelection());
-    this.selectionTools = controlGroup('所选对象', 'board-tool-group');
-    this.selectionTools.append(this.labelBtn, this.deleteBtn);
-    this.drawer.append(this.selectionTools);
+    this.drawer.append(this.labelBtn);
+    this.deleteBtn = iconButton('删除所选', 'trash-2', () => this.removeSelection(), 'Delete / Backspace');
+    this.undoBtn = iconButton('撤销', 'rotate-ccw', () => this.undo(), 'Ctrl+Z / ⌘Z');
+    this.undoBtn.setAttribute('aria-keyshortcuts', 'Control+Z Meta+Z');
+    this.deleteBtn.setAttribute('aria-keyshortcuts', 'Delete Backspace');
+    this.editActions = controlGroup('编辑操作', 'board-edit-actions');
+    this.editActions.append(this.undoBtn, this.deleteBtn);
     this.drawer.onkeydown = (e) => {
       if (e.key === 'Escape') {
         this.editBtn.click();
@@ -326,12 +333,17 @@ class ChatBoard extends HTMLElement {
     this.noteInput.maxLength = 1000;
     this.noteInput.placeholder = '输入批注';
     this.noteInput.setAttribute('aria-label', '批注文字');
+    this.noteInput.onfocus = () => this.status();
     const ok = iconButton('保存文字', 'check', null);
     ok.type = 'submit';
     this.noteForm.append(
       this.noteInput,
       ok,
-      iconButton('取消', 'x', () => (this.noteForm.hidden = true)),
+      iconButton('取消', 'x', () => {
+        this.noteForm.hidden = true;
+        this.status();
+        this.surface.focus({preventScroll: true});
+      }),
     );
     this.noteForm.onsubmit = (e) => {
       e.preventDefault();
@@ -345,6 +357,7 @@ class ChatBoard extends HTMLElement {
         const n = [...d.geometry.nodes, ...d.marks].find((n) => n.id === this.labelId);
         this.labelId = null;
         this.noteForm.hidden = true;
+        this.surface.focus({preventScroll: true});
         if (n) {
           n.label = this.noteInput.value.trim().slice(0, n.type === 'shape' ? 160 : 100);
           this.commit(d, n.id);
@@ -355,6 +368,7 @@ class ChatBoard extends HTMLElement {
       d.marks = d.marks.filter((n) => n.id !== mark.id);
       d.marks.push(mark);
       this.noteForm.hidden = true;
+      this.surface.focus({preventScroll: true});
       this.commit(d, mark.id);
     };
     const foot = el('div', null, 'board-foot');
@@ -369,6 +383,7 @@ class ChatBoard extends HTMLElement {
           if (r.doc !== abandoned) return;
           r.doc = latest.document;
           r.revision = latest.revision;
+          r.undo.length = 0;
           r.conflict = r.dirty = false;
           r.error = '';
           notify(r);
@@ -395,7 +410,7 @@ class ChatBoard extends HTMLElement {
     );
     foot.append(this.statusNode, this.retry);
     const commands = el('div', null, 'board-commands'), stage = el('div', null, 'board-stage');
-    commands.append(this.drawer, head);
+    commands.append(this.drawer, this.editActions, head);
     stage.append(this.surface, zoom);
     this.replaceChildren(commands, stage, this.noteForm, foot);
     this.observer = new ResizeObserver(() => {
@@ -487,6 +502,18 @@ class ChatBoard extends HTMLElement {
         this.setMode('select');
       }
     };
+    this.addEventListener('keydown', (e) => {
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
+          e.target.closest('input, textarea, [contenteditable="true"]')) return;
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key.toLowerCase() !== 'z') return;
+        e.preventDefault();
+        this.undo();
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        this.removeSelection();
+      }
+    });
     if (this.isConnected) this.connectedCallback();
     this.update();
   }
@@ -540,24 +567,51 @@ class ChatBoard extends HTMLElement {
   }
   commit(doc, id) {
     const r = this.record;
+    if (JSON.stringify(doc) === JSON.stringify(r.doc)) {
+      this.status();
+      return;
+    }
+    const ref = draftReferences(r.chat).find(ref => ref.id === r.id);
+    r.undo.push({doc: r.doc, selection: selectionIds(ref)});
+    if (r.undo.length > 50) r.undo.shift();
+    this.saveDocument(doc, id);
+  }
+  saveDocument(doc, id, selection) {
+    const r = this.record;
     r.doc = doc;
     r.dirty = true;
     this.tip = '';
-    this.activate(id, true);
+    if (selection) {
+      this.selected = selection.at(-1) ?? null;
+      const others = draftReferences(r.chat).filter(ref => ref.id !== r.id);
+      storeReferences(r.chat, [reference(r.id, r.revision, selection), ...others]);
+    } else this.activate(id, true);
     notify(r);
     flush(r).catch(() => {});
   }
+  undo() {
+    const r = this.record;
+    if (!r.undo.length || r.conflict || !this.noteForm.hidden || [...r.views].some(v => v.drag)) return;
+    this.parents = [];
+    const step = r.undo.pop();
+    this.saveDocument(step.doc, null, step.selection);
+    this.surface.focus({preventScroll: true});
+  }
   removeSelection() {
     const r = this.record;
-    if (!this.selected || r.conflict) return;
+    if (!this.selected || r.conflict || !this.noteForm.hidden || [...r.views].some(v => v.drag)) return;
+    const ids = new Set([this.selected]);
+    if (this.mode === 'select') {
+      const ref = draftReferences(r.chat).find(ref => ref.id === r.id);
+      for (const id of selectionIds(ref)) ids.add(id);
+    }
     const d = structuredClone(r.doc),
       g = new Geometry().load(d.geometry);
-    if (g.remove(this.selected)) d.geometry = g.snapshot();
-    else
-      d.marks = d.marks.filter(
-        (m) => m.id !== this.selected && !(m.type === 'connector' && [m.from, m.to].includes(this.selected)),
-      );
+    for (const node of d.geometry.nodes) if (ids.has(node.id)) g.remove(node.id);
+    d.geometry = g.snapshot();
+    d.marks = d.marks.filter(m => !ids.has(m.id) && !(m.type === 'connector' && (ids.has(m.from) || ids.has(m.to))));
     this.commit(d, null);
+    this.surface.focus({preventScroll: true});
   }
   update() {
     const r = this.record;
@@ -581,14 +635,16 @@ class ChatBoard extends HTMLElement {
     this.retry.hidden = !r.error;
     this.retry.textContent = r.conflict ? '载入最新版' : '重试';
 
-    this.deleteBtn.disabled = !this.selected || r.conflict;
+    this.deleteBtn.disabled = r.conflict || !this.noteForm.hidden;
+    this.undoBtn.disabled = !r.undo.length || r.conflict || !this.noteForm.hidden;
+    this.undoBtn.hidden = !r.undo.length && this.drawer.hidden;
     const object = r.doc?.geometry.nodes.find((n) => n.id === this.selected);
     const mark = r.doc?.marks.find((m) => m.id === this.selected);
     this.labelBtn.disabled =
       r.conflict || !(mark?.type === 'shape' || ['point', 'midpoint', 'intersection'].includes(object?.type));
     this.labelBtn.hidden = this.labelBtn.disabled;
     this.deleteBtn.hidden = !this.selected;
-    this.selectionTools.hidden = !this.selected;
+    this.editActions.hidden = this.deleteBtn.hidden && this.undoBtn.hidden;
     const geometric = this.toolset === 'geometry';
     this.styles.hidden = geometric && this.mode !== 'text' && mark?.type !== 'text';
     for (const b of this.drawer.querySelectorAll('[data-toolset]'))
@@ -776,6 +832,7 @@ class ChatBoard extends HTMLElement {
   down(e) {
     const r = this.record;
     if (!r.doc || this.drag || ![0, 1].includes(e.button) || !this.noteForm.hidden) return;
+    this.surface.focus({preventScroll: true});
     const pt = this.location(e),
       [x, y] = this.world(pt),
       id = e.target.closest('[data-object]')?.dataset.object ?? null,
@@ -1008,7 +1065,7 @@ export function mountBoard(
 ) {
   const key = chat + '/' + id;
   if (!records.has(key))
-    records.set(key, {chat, id, api, url: chatPath('boards', chat), revision: 0, views: new Set()});
+    records.set(key, {chat, id, api, url: chatPath('boards', chat), revision: 0, undo: [], views: new Set()});
   slot.init(records.get(key), phoneLayout);
 }
 function visibleRefresh() {

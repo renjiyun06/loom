@@ -85,6 +85,25 @@ try {
   const panel = '[data-id="board1-assistant"] loom-chat-board';
   await page.waitForSelector(panel + ' .board-point', {visible: true});
   const boardButton = (label) => panel + ' button[aria-label="' + label + '"]';
+  async function checkBottomToolbar() {
+    const layout = await page.$eval(panel, board => {
+      const stage = board.querySelector('.board-stage').getBoundingClientRect();
+      const toolbar = board.querySelector('[aria-label="画板工具栏"]');
+      const bounds = toolbar.getBoundingClientRect();
+      const tools = board.querySelector('.board-tools');
+      return {
+        right: stage.right - bounds.right,
+        bottom: stage.bottom - bounds.bottom,
+        labels: [...toolbar.querySelectorAll('button')].filter(b => b.checkVisibility()).map(b => b.ariaLabel),
+        toolsBelowCanvas: tools.hidden || tools.getBoundingClientRect().top >= board.querySelector('.board-surface').getBoundingClientRect().bottom - 1,
+      };
+    });
+    assert.ok(layout.right >= 0 && layout.right <= 8 && layout.bottom >= 0 && layout.bottom <= 8);
+    assert.ok(layout.toolsBelowCanvas);
+    for (const label of ['缩小画布', '放大画布', '适应画布', '作图']) assert.ok(layout.labels.includes(label));
+    assert.ok(layout.labels.includes('全屏') || layout.labels.includes('退出全屏'));
+  }
+  await checkBottomToolbar();
   const percentage = () => page.$eval(panel + ' .board-zoom-value', (e) => e.textContent);
   const fittedPercentage = await percentage();
   const border = (selector) => page.$eval(selector, (e) => {
@@ -110,6 +129,11 @@ try {
   await page.click(boardButton('全屏'));
   await page.waitForSelector(boardButton('退出全屏'), {visible: true});
   assert.equal(await page.$eval(panel, (e) => document.fullscreenElement === e), true);
+  await checkBottomToolbar();
+  await page.click(boardButton('作图'));
+  await checkBottomToolbar();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval(boardButton('作图'), e => e.ariaExpanded), 'false');
   await page.click(boardButton('退出全屏'));
   await page.waitForFunction(() => !document.fullscreenElement);
   assert.deepEqual(

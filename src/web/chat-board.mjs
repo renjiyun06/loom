@@ -409,10 +409,12 @@ class ChatBoard extends HTMLElement {
       }),
     );
     foot.append(this.statusNode, this.retry);
-    const commands = el('div', null, 'board-commands'), stage = el('div', null, 'board-stage');
-    commands.append(this.drawer, this.editActions, head);
-    stage.append(this.surface, zoom);
-    this.replaceChildren(commands, stage, this.noteForm, foot);
+    const commands = controlGroup('画板工具栏', 'board-commands');
+    commands.append(zoom, this.editActions, head);
+    const controls = el('div', null, 'board-controls'), stage = el('div', null, 'board-stage');
+    controls.append(this.drawer, commands);
+    stage.append(this.surface, controls);
+    this.replaceChildren(stage, this.noteForm, foot);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
       this.draw();

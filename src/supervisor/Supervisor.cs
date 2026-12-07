@@ -7,6 +7,47 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 
+internal sealed class HeartbeatWatch {
+    readonly FileInfo pulse;
+    readonly Func<long> elapsedMs;
+    readonly Func<bool> hasPendingCheckpoint;
+    DateTime? lastWriteUtc;
+    long lastProgressMs;
+
+    public HeartbeatWatch(string path, Func<long> elapsedMs, Func<bool> hasPendingCheckpoint) {
+        pulse = new FileInfo(path);
+        this.elapsedMs = elapsedMs;
+        this.hasPendingCheckpoint = hasPendingCheckpoint;
+        lastProgressMs = elapsedMs();
+    }
+
+    int TimeoutMs { get { return lastWriteUtc.HasValue ? 15000 : 45000; } }
+
+    bool IsOverdue(out long unchangedMs) {
+        pulse.Refresh();
+        long now = elapsedMs();
+        if (pulse.Exists && pulse.LastWriteTimeUtc != lastWriteUtc) {
+            lastWriteUtc = pulse.LastWriteTimeUtc;
+            lastProgressMs = now;
+        }
+        unchangedMs = now - lastProgressMs;
+        return unchangedMs > TimeoutMs;
+    }
+
+    public string TimeoutReason() {
+        long unchangedMs;
+        if (!IsOverdue(out unchangedMs)) return null;
+        long scanStart = elapsedMs();
+        if (hasPendingCheckpoint()) return null;
+        long scanMs = elapsedMs() - scanStart;
+        // The heartbeat can advance while checkpoint receipts are being inspected.
+        if (!IsOverdue(out unchangedMs)) return null;
+        return String.Format("GT heartbeat stopped; closing its supervised job (lastHeartbeatUtc={0}, filePresent={1}, unchangedMs={2}, timeoutMs={3}, checkpointScanMs={4}, pendingCheckpoint=false)",
+            lastWriteUtc.HasValue ? lastWriteUtc.Value.ToString("o") : "none", pulse.Exists,
+            unchangedMs, TimeoutMs, scanMs);
+    }
+}
+
 // Owns the only Job handle. Closing or killing this process terminates its job.
 public static class Supervisor {
     [StructLayout(LayoutKind.Sequential)] struct BasicLimit {
@@ -103,16 +144,17 @@ public static class Supervisor {
             string pulse = Path.Combine(ipc,"runtime-heartbeat.txt");
             if(File.Exists(pulse))File.Delete(pulse);
             Check(ResumeThread(child.Thread)!=0xFFFFFFFF);
-            DateTime started = DateTime.UtcNow;
+            var uptime = Stopwatch.StartNew();
+            var heartbeat = new HeartbeatWatch(pulse, () => uptime.ElapsedMilliseconds, recovery.HasPendingCheckpoint);
             while(WaitForSingleObject(child.Process,50)==258) {
                 try {
                     recovery.SealReadyCheckpoints();
-                    DateTime lastPulse = File.Exists(pulse) ? File.GetLastWriteTimeUtc(pulse) : started;
-                    if(!recovery.HasPendingCheckpoint() && (DateTime.UtcNow-lastPulse).TotalSeconds > (File.Exists(pulse) ? 15 : 45)) {
+                    string reason = heartbeat.TimeoutReason();
+                    if(reason != null) {
                         var status = recovery.Read(statusFile);
-                        status["status"]="failed"; status["error"]="GT heartbeat stopped; closing its supervised job";
+                        status["status"]="failed"; status["error"]=reason;
                         recovery.Write(statusFile,status);
-                        Log(root,(string)status["error"]);
+                        Log(root,reason);
                         return 1;
                     }
                 } catch(IOException) { }

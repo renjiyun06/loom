@@ -2188,7 +2188,7 @@ async function actOnMessage(node, action) {
 }
 
 function updateMessage(node, data) {
-  if (!node.card) node.message = data;
+  node.message = data;
   const owner = node.card?.id ?? chatId;
   const media = node.card?.media ?? mediaNodes;
   const user = data.role === "user";
@@ -2307,34 +2307,66 @@ function removeMessage(row, nodes = messageNodes) {
   node.voicePlayer?.dispose();
   (node.card?.media ?? mediaNodes).delete(node);
   nodes.delete(row.dataset.id);
-  const next = row.nextElementSibling;
   releaseDiagrams(row);
   row.remove();
-  return next;
+}
+
+// Pages use the original question's sequence to reconcile a final reply. On screen the
+// reply belongs after the messages published by its completion time, even on another page.
+function orderMessageRows(list, nodes) {
+  const questions = new Set();
+  for (const {message} of nodes.values()) if (message.role === "user") questions.add(message.sequence);
+  const entries = Array.from(nodes.values(), ({message, row}) => ({
+    row, sequence: message.sequence, after: message.sequence, time: Date.parse(message.at),
+    reply: message.role === "assistant" && questions.has(message.sequence),
+  }));
+  const dated = entries.filter(entry => Number.isFinite(entry.time)).sort((a, b) =>
+    a.time - b.time || a.reply - b.reply || a.sequence - b.sequence);
+  let latestArrival = 0;
+  for (const entry of dated) {
+    if (entry.reply) entry.after = Math.max(entry.sequence, latestArrival);
+    else latestArrival = Math.max(latestArrival, entry.sequence);
+  }
+  // An undated legacy reply stays with its question. Replies after the same arrival
+  // follow completion time, including when an interrupting request finishes first.
+  entries.sort((a, b) => a.after - b.after || a.reply - b.reply ||
+    (Number.isFinite(a.time) ? a.time : -Infinity) - (Number.isFinite(b.time) ? b.time : -Infinity) ||
+    a.sequence - b.sequence);
+  let next = list.firstElementChild;
+  for (const {row} of entries) {
+    if (row === next) next = row.nextElementSibling;
+    else if (row.parentNode === list && list.moveBefore) list.moveBefore(row, next);
+    else list.insertBefore(row, next);
+  }
 }
 
 function renderMessagePage(messages, card) {
   const nodes = card?.nodes ?? messageNodes, list = card?.list ?? messageList;
   if (!messages.length) return;
-  const first = messages[0];
-  let current = nodes.get(first.id)?.row ?? null;
-  if (!current && first.sequence <= Number(list.lastElementChild?.dataset.sequence)) {
-    current = Array.from(list.children).find((row) => Number(row.dataset.sequence) >= first.sequence) ?? null;
-  }
+  const ids = new Set();
+  let from = Infinity, through = -Infinity, orderChanged = false;
   for (const message of messages) {
-    while (current && Number(current.dataset.sequence) < message.sequence) current = removeMessage(current, nodes);
+    ids.add(message.id);
+    from = Math.min(from, message.sequence);
+    through = Math.max(through, message.sequence);
     let node = nodes.get(message.id);
     if (!node) {
       node = newMessage(card);
       node.row.dataset.id = message.id;
-      node.row.dataset.sequence = message.sequence;
       nodes.set(message.id, node);
     }
+    if (!node.message || node.message.at !== message.at || node.message.sequence !== message.sequence ||
+        node.message.role !== message.role) orderChanged = true;
+    if (node.message?.sequence !== message.sequence) node.row.dataset.sequence = message.sequence;
     updateMessage(node, message);
-    if (current === node.row) current = current.nextElementSibling;
-    else list.insertBefore(node.row, current);
   }
-  while (current && Number(current.dataset.sequence) <= messages.at(-1).sequence) current = removeMessage(current, nodes);
+  for (const [id, node] of nodes) {
+    if (node.message.sequence >= from && node.message.sequence <= through && !ids.has(id)) {
+      removeMessage(node.row, nodes);
+      orderChanged = true;
+    }
+  }
+  if (orderChanged) orderMessageRows(list, nodes);
   if (!card) $("emptyChat").hidden = true;
 }
 

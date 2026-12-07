@@ -3107,6 +3107,7 @@ async function run() {
   messages.at(-6).at = desktopActive.at;
   let phoneMessageState;
   let canvasConversation;
+  let chatHistoryFixture;
   let cedarReadingFixture;
   const firstState = Promise.withResolvers();
   let settingsRead;
@@ -3363,7 +3364,7 @@ async function run() {
     if (canvasConversation && pathname === '/api/history') {
       const before = Number(searchParams.get('before'));
       return request.respond({contentType: 'application/json', body: JSON.stringify({
-        messages: messages.filter(m => m.sequence < before), nextBefore: null})});
+        messages: (chatHistoryFixture ?? messages).filter(m => m.sequence < before), nextBefore: null})});
     }
     if (pathname === '/api/settings' && request.method() === 'GET' && settingsRead) {
       const error = await settingsRead.promise;
@@ -3634,6 +3635,32 @@ async function run() {
     await shell.keyboard.press('Enter');
     await shell.waitForSelector('#railChatList button', {visible:true});
     assert.deepEqual(await railOrder(), ['main', 'cedar', 'daily']);
+    // The reader groups final replies with the original input for pagination. Screen
+    // order follows publication, including earlier-page updates loaded after the final.
+    const timed = (id, sequence, role, second) => ({id, sequence, role, text: id,
+      at: new Date(Date.UTC(2026, 11, 7, 10, 0, second)).toISOString()});
+    const question = timed('order-user', 1, 'user', 0), answer = timed('order-assistant', 1, 'assistant', 5);
+    const updates = [1, 2, 3].map(i => timed('update-' + i, i + 1, 'assistant', i));
+    const later = timed('later-update', 5, 'assistant', 6);
+    const assertTimeline = (...ids) => shell.waitForFunction(ids =>
+      JSON.stringify(Array.from(document.querySelectorAll('#messageList > [data-id]'), r => r.dataset.id)) === JSON.stringify(ids), {}, ids);
+    chatHistoryFixture = [question, updates[0]];
+    canvasConversation = {messages: updates.slice(1), nextBefore: 3, busy: true,
+      activeMessageId:'order', olderActiveMessages:[{...question, processing:true}]};
+    await shell.reload();
+    await assertTimeline(question.id, updates[1].id, updates[2].id);
+    const progressNode = await shell.$('#messageList [data-id="update-2"]');
+    chatHistoryFixture = [question, answer, updates[0]];
+    canvasConversation = {messages:[...updates.slice(1), later], nextBefore:3, busy:false, olderLatestReplyMessages:[question, answer]};
+    await assertTimeline(question.id, updates[1].id, updates[2].id, answer.id, later.id);
+    assert.ok(await progressNode.evaluate(row => row.isConnected));
+    await shell.click('#loadHistory');
+    await assertTimeline(question.id, ...updates.map(m => m.id), answer.id, later.id);
+    await shell.reload();
+    await shell.waitForSelector('#loadHistory', {visible:true});
+    await shell.click('#loadHistory');
+    await assertTimeline(question.id, ...updates.map(m => m.id), answer.id, later.id);
+    chatHistoryFixture = undefined;
     // One reader is following the bottom; the other has paged back past the latest batch.
     canvasConversation = {messages: messages.slice(48), nextBefore: 49, busy: false};
     cedarReadingFixture = {messages: messages.map((m, i) => ({

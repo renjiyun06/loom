@@ -1852,8 +1852,8 @@ function renderTable(lines, start) {
 
 let boardLoad;
 const boardModule = () => boardLoad ??= import("/chat-board.mjs");
-function openBoardView(slot, chat, id) {
-  boardModule().then(module => module.mountBoard(slot, chat, id, api, chatPath, phoneNavigation))
+function openBoardView(slot, chat, id, extraControls) {
+  boardModule().then(module => module.mountBoard(slot, chat, id, api, chatPath, phoneNavigation, extraControls))
     .catch(() => { slot.textContent = "画板加载失败，请刷新后重试。"; });
 }
 
@@ -1880,9 +1880,38 @@ const boardObserver = railBoardList && new IntersectionObserver(entries => {
   for (const {target, isIntersecting} of entries) {
     if (!isIntersecting || !target.isConnected || phoneNavigation.matches) continue;
     boardObserver.unobserve(target);
-    openBoardView(target, chatId, target.dataset.boardId);
+    openBoardView(target, chatId, target.dataset.boardId, railBoardControls(target.parentElement));
   }
 }, {root: railBoardList, rootMargin: "160px 0px"});
+
+function railBoardControls(card) {
+  const jump = element("button", "board-source", "回到原消息");
+  jump.type = "button";
+  jump.title = "在左侧聊天中定位这张画板";
+  jump.setAttribute("aria-controls", "messageScroll");
+  jump.onclick = () => revealBoardSource(card, jump);
+
+  const expand = element("button", "board-icon board-rail-expand");
+  expand.type = "button";
+  expand.setAttribute("aria-controls", "railBoardList");
+  let listPosition = 0;
+  function labelExpand(expanded) {
+    expand.title = expanded ? "返回画板列表" : "在栏内展开";
+    setButtonLabel(expand, expand.title);
+    expand.setAttribute("aria-expanded", String(expanded));
+    expand.replaceChildren(LoomIcons.create(expanded ? "shrink" : "panel-left"));
+  }
+  labelExpand(false);
+  expand.onclick = () => {
+    openingBoardLayout.disconnect();
+    const expanded = !card.hasAttribute("data-expanded");
+    if (expanded) listPosition = railBoardList.scrollTop;
+    card.toggleAttribute("data-expanded", expanded);
+    railBoardList.scrollTop = expanded ? 0 : listPosition;
+    labelExpand(expanded);
+  };
+  return [jump, expand];
+}
 
 function syncRailBoards(index) {
   if (!railBoardList) return;
@@ -1894,18 +1923,9 @@ function syncRailBoards(index) {
     if (!card) {
       card = element("article", "rail-board-card");
       card.dataset.boardId = id;
-      const header = element("header");
-      const title = element("h3", "", "画板");
-      const jump = element("button", "quiet", "回到原消息");
-      jump.type = "button";
-      jump.title = "在左侧聊天中定位这张画板";
-      jump.setAttribute("aria-controls", "messageScroll");
-      jump.addEventListener("click", () => revealBoardSource(card, jump));
-      header.append(title, jump);
       const slot = element("loom-chat-board");
       slot.dataset.boardId = id;
-      slot.addEventListener("loom-board-title", event => setText(title, event.detail));
-      card.append(header, slot);
+      card.append(slot);
       boardObserver.observe(slot);
     }
     existing.delete(id);
@@ -1938,6 +1958,10 @@ async function revealBoardSource(card, button) {
   button.disabled = true;
   setText(button, "正在定位…");
   try {
+    if (document.fullscreenElement?.contains(button)) {
+      await document.exitFullscreen();
+      if (jump !== boardJump || !card.isConnected) return;
+    }
     while (!messageNodes.has(id) && historyBefore > Number(card.dataset.sequence)) {
       const before = historyBefore;
       await loadOlderMessages();
@@ -1952,6 +1976,8 @@ async function revealBoardSource(card, button) {
       messageScroll.focus({preventScroll: true});
     }
     setText(button, row ? "回到原消息" : "重试定位原消息");
+  } catch {
+    setText(button, "重试定位原消息");
   } finally {
     button.disabled = false;
     if (jump !== boardJump) setText(button, "回到原消息");

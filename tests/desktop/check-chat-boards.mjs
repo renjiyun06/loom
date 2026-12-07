@@ -132,7 +132,7 @@ try {
   assert.equal(await leftPoint(), beforePreview, 'Cancelling a drag clears its preview in both views');
   assert.deepEqual(await page.$eval(panel, el => [el.scale, ...el.center]), leftView);
   assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);
-  await page.click('#railBoardList .rail-board-card button');
+  await page.click(gallery + ' .board-commands button[aria-controls="messageScroll"]');
   await page.waitForFunction(() => {
     const board = document.querySelector('[data-id="old-assistant"] loom-chat-board');
     return board?.record?.doc && Math.abs(board.getBoundingClientRect().top -
@@ -981,7 +981,34 @@ try {
   await page.$eval('#railBoardList', list => { list.scrollTop = 0; });
   await page.reload();
   await waitForBoardBottom();
-  const sourceButton = '#railBoardList > article:last-child > header button[aria-controls="messageScroll"]';
+  const lastBoard = '#railBoardList > article:last-child loom-chat-board';
+  const sourceButton = lastBoard + ' .board-head button[aria-controls="messageScroll"]';
+  const expandButton = lastBoard + ' .board-head button[aria-controls="railBoardList"]';
+  assert.equal(await page.$('#railBoardList :is(h3, header)'), null);
+  assert.equal(await page.$('#messageList loom-chat-board :is(.board-source, .board-rail-expand)'), null);
+  const railView = () => page.$eval(lastBoard, board => {
+    const list = document.getElementById('railBoardList');
+    const chat = document.getElementById('messageScroll').getBoundingClientRect();
+    const surface = board.surface.getBoundingClientRect(), toolbar = board.querySelector('.board-commands').getBoundingClientRect();
+    return {height: surface.height, right: surface.right - toolbar.right, bottom: surface.bottom - toolbar.bottom,
+      listTop: list.scrollTop, chatWidth: chat.width, chatTop: document.getElementById('messageScroll').scrollTop,
+      full: !!document.fullscreenElement, scale: board.scale, visibleCards: [...list.children].filter(c => c.checkVisibility()).length};
+  });
+  const beforeExpand = await railView();
+  assert.ok(beforeExpand.right >= 0 && beforeExpand.right < 12 && beforeExpand.bottom >= 0 && beforeExpand.bottom < 12);
+  await page.click(expandButton);
+  const expanded = await railView();
+  assert.ok(expanded.height > beforeExpand.height + 100);
+  assert.deepEqual([expanded.full, expanded.visibleCards, expanded.chatWidth, expanded.chatTop, expanded.scale],
+    [false, 1, beforeExpand.chatWidth, beforeExpand.chatTop, beforeExpand.scale]);
+  assert.equal(await page.$eval(expandButton, button => button.ariaLabel), '返回画板列表');
+  await page.focus('#chatWidthSeparator');
+  await page.keyboard.press('ArrowLeft');
+  assert.ok((await railView()).chatWidth < expanded.chatWidth);
+  await page.keyboard.press('ArrowRight');
+  await page.click(expandButton);
+  assert.deepEqual(await railView(), beforeExpand);
+  await page.click(expandButton);
   assert.ok(await page.$eval(sourceButton, button => {
     const box = button.getBoundingClientRect();
     return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === button;
@@ -991,6 +1018,8 @@ try {
     const target = document.querySelector('[data-id="gallery-12"] loom-chat-board[data-board-id="' + id + '"]');
     return target && Math.abs(target.getBoundingClientRect().top - document.querySelector('#messageScroll').getBoundingClientRect().top) < 12;
   }, {}, colored.id);
+  assert.equal(await page.$eval(expandButton, button => button.ariaExpanded), 'true');
+  await page.click(expandButton);
   await page.click(otherPoint);
   const otherBoardSelection = await selectedRef();
   await withShift(() => page.click(node('ma') + ' .diagram-paper'));

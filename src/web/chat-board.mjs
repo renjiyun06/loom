@@ -243,7 +243,7 @@ class ChatBoard extends HTMLElement {
       for (const view of this.record.views) view.draw();
     }
   }
-  init(r, phoneLayout) {
+  init(r, phoneLayout, extraControls = []) {
     this.record = r;
     this.phoneLayout = phoneLayout;
     this.selected = draftReferences(r.chat).find((ref) => ref.id === r.id)?.selected ?? null;
@@ -271,7 +271,7 @@ class ChatBoard extends HTMLElement {
       full.title = label;
       full.setAttribute('aria-label', label);
     });
-    head.append(this.editBtn, full);
+    head.append(this.editBtn, full, ...extraControls);
     this.drawer = controlGroup('作图', 'board-tools');
     this.drawer.hidden = true;
     this.toolset = 'board';
@@ -645,10 +645,7 @@ class ChatBoard extends HTMLElement {
   update() {
     const r = this.record;
     if (r.doc) {
-      if (this.surface.getAttribute('aria-label') !== r.doc.title) {
-        this.surface.setAttribute('aria-label', r.doc.title);
-        this.dispatchEvent(new CustomEvent('loom-board-title', {detail: r.doc.title}));
-      }
+      this.surface.setAttribute('aria-label', r.doc.title);
       if (!this.initialTools) {
         this.toolset =
           r.doc.geometry.nodes.length && !r.doc.marks.some((m) => m.type === 'shape') ? 'geometry' : 'board';
@@ -1141,11 +1138,12 @@ export function mountBoard(
   api,
   chatPath,
   phoneLayout = window.matchMedia('(max-width: 52rem), (pointer: coarse) and (max-height: 32rem)'),
+  extraControls,
 ) {
   const key = chat + '/' + id;
   if (!records.has(key))
     records.set(key, {chat, id, api, url: chatPath('boards', chat), revision: 0, undo: [], views: new Set()});
-  slot.init(records.get(key), phoneLayout);
+  slot.init(records.get(key), phoneLayout, extraControls);
 }
 function visibleRefresh() {
   if (!document.hidden) for (const r of records.values()) if (r.views.size) refresh(r);

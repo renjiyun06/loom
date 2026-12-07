@@ -1162,7 +1162,7 @@ try {
   }
   const waitForBoardBottom = () => page.waitForFunction(() => {
     const list = document.getElementById('railBoardList');
-    return list.lastElementChild?.querySelector('loom-chat-board')?.record?.doc && list.scrollTop > 0 &&
+    return list.lastElementChild?.querySelector('loom-chat-board')?.record?.doc && list.clientHeight > 0 &&
       Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop) <= 1;
   }, {timeout: 8000});
   activeMessageId = 'explain-diagram';
@@ -1187,11 +1187,12 @@ try {
   await page.waitForFunction(() => document.getElementById('railBoardList').scrollTop === 0);
   await page.$eval('#railBoardList', list => { list.scrollTop = list.scrollHeight; });
   await waitForBoardBottom();
+  await page.setViewport({width: 1100, height: 460});
   publishBoard(lettering, 11);
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 3);
   await waitForBoardBottom();
   const galleryPosition = await page.$eval('#railBoardList', list => {
-    list.scrollTop = 80;
+    list.scrollTop = Math.floor((list.scrollHeight - list.clientHeight) / 2);
     return list.scrollTop;
   });
   assert.ok(galleryPosition > 0);
@@ -1202,6 +1203,22 @@ try {
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 4);
   assert.deepEqual(await page.$$eval('#railBoardList > article', cards => cards.map(c => c.dataset.boardId)),
     [id, architecture.id, lettering.id, colored.id]);
+  async function checkBoardGrid() {
+    const cards = await page.$$eval('#railBoardList > article', nodes =>
+      nodes.map(node => node.getBoundingClientRect().toJSON()));
+    for (const [index, card] of cards.entries()) {
+      assert.ok(card.width > 0 && Math.abs(card.width - cards[0].width) <= 1);
+      if (index % 2 === 1) {
+        assert.equal(card.top, cards[index - 1].top);
+        assert.ok(card.left > cards[index - 1].right);
+      }
+      if (index >= 2) {
+        assert.equal(card.left, cards[index - 2].left);
+        assert.ok(card.top > cards[index - 2].bottom);
+      }
+    }
+  }
+  await checkBoardGrid();
   assert.equal(await mountedView.evaluate(el => el.isConnected), true);
   assert.equal(await page.$eval('#railBoardList', list => list.scrollTop), galleryPosition);
   await page.click('#railChatList [data-id="cedar"]');
@@ -1246,7 +1263,7 @@ try {
     const list = document.getElementById('railBoardList');
     const bounds = list.getBoundingClientRect(), card = board.getBoundingClientRect();
     const inset = parseFloat(getComputedStyle(list).paddingBottom);
-    return card.height > 0 && card.top >= bounds.top && card.top - bounds.top < 8 &&
+    return card.width > bounds.width * .9 && card.height > 0 && card.top >= bounds.top && card.top - bounds.top < 8 &&
       Math.abs(bounds.bottom - inset - card.bottom) <= 1;
   }), 'The expanded board should fill the board list within its original panel');
   assert.deepEqual([expanded.full, expanded.visibleCards, expanded.chatWidth, expanded.chatTop, expanded.scale],
@@ -1335,6 +1352,8 @@ try {
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 5);
   assert.equal(await page.$eval('#railBoardList > [data-expanded]', card => card.dataset.boardId), colored.id);
   assert.equal(await page.$$eval('#railBoardList > article', cards => cards.filter(card => card.checkVisibility()).length), 1);
+  await page.click('#railBoardList > [data-expanded] .board-rail-expand');
+  await checkBoardGrid();
   const oldFrame = run({operation: 'readReplay', id: geoReplay});
   assert.deepEqual(oldFrame.document, board.document);
   assert.notDeepEqual(oldFrame.document, run({operation: 'read', id}).document);

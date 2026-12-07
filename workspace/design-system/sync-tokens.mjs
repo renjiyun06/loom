@@ -1,7 +1,8 @@
-// Read the authored CSS rules without loading or modifying the desktop application.
+// Emit the shared variables and verify the component declarations that consume them.
 import {readFile, writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
+import {renderDesignTokens} from './render-tokens.mjs';
 
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length && !['--check', '--write'].includes(args[0]))) {
@@ -13,6 +14,13 @@ const styles = {};
 for (const path of new Set(Object.values(manifest.groups).map(group => group.source))) {
   styles[path] = await readFile(new URL('../../' + path, import.meta.url), 'utf8');
 }
+const source = manifest.groups.global.source;
+const generated = renderDesignTokens(styles[source], manifest.groups);
+const stylesheetChanged = generated !== styles[source];
+if (stylesheetChanged && args[0] !== '--write') {
+  throw new Error('Generated design tokens differ from tokens.json. Run --write.');
+}
+styles[source] = generated;
 const require = createRequire(new URL('../../runtime/mermaid/package.json', import.meta.url));
 const browser = await require('puppeteer-core').launch({executablePath: chromiumPath(), headless: true, pipe: true});
 try {
@@ -41,16 +49,21 @@ try {
         ? [...new Set(declarations.flatMap(rule => [...rule.style].filter(key => key.startsWith('--'))))]
         : Object.keys(group.values);
       if (!keys.length) throw new Error(name + ': empty token group');
-      group.values = Object.fromEntries(keys.map(key => {
+      const observed = Object.fromEntries(keys.map(key => {
         const value = declarations.map(rule => rule.style.getPropertyValue(key).trim()).filter(Boolean).at(-1);
         if (!value) throw new Error(name + ': declaration missing: ' + key);
         return [key, value];
       }));
+      if (group.generated && JSON.stringify(observed) !== JSON.stringify(group.values)) {
+        throw new Error(name + ': generated declarations differ from the token definitions.');
+      }
+      if (!group.generated) group.values = observed;
     }
     return groups;
   }, {styles, groups: manifest.groups});
   const change = JSON.stringify(groups) !== JSON.stringify(manifest.groups);
   if (change && args[0] !== '--write') throw new Error('Token drift. Review the CSS changes, then run --write.');
+  if (stylesheetChanged) await writeFile(new URL('../../' + source, import.meta.url), generated);
   if (change) await writeFile(file, JSON.stringify({...manifest, groups}, null, 2) + '\n');
   const count = Object.values(groups).reduce((sum, group) => sum + Object.keys(group.values).length, 0);
   console.log(Object.keys(groups).length + ' rule groups, ' + count + ' values verified.');

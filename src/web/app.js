@@ -469,7 +469,8 @@ function bindWidthSeparator(separator, {layout, property, preferenceKey, valueTe
   const [left, right] = separator.getAttribute("aria-controls").split(" ").map($);
   const min = Number(separator.getAttribute("aria-valuemin"));
   const max = Number(separator.getAttribute("aria-valuemax"));
-  let share = Number(separator.getAttribute("aria-valuenow"));
+  const defaultShare = Number.parseFloat(getComputedStyle(layout).getPropertyValue(property));
+  let share = Number.isFinite(defaultShare) ? defaultShare : Number(separator.getAttribute("aria-valuenow"));
   let drag;
   try {
     const saved = window.localStorage.getItem(preferenceKey);

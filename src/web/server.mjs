@@ -32,7 +32,15 @@ import {createDescriptionPreview} from './material-description.mjs';
 const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.json'), 'utf8')
   .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
 
+// A named session's icon is configured by its ID, independently of whether it has a Chat entry.
+const sessionIcons = new Map();
+for (const file of await fs.readdir(path.join(import.meta.dirname, 'icons', 'sessions'))) {
+  const match = /^([A-Za-z0-9][A-Za-z0-9_.-]{0,95})\.webp$/.exec(file);
+  if (match) sessionIcons.set(match[1], '/icons/sessions/' + file);
+}
+const chatIcons = Object.fromEntries(chatEntryIds.filter(id => sessionIcons.has(id)).map(id => [id, sessionIcons.get(id)]));
 const assets = new Map([
+  ...Array.from(sessionIcons.values(), url => [url, [url.slice(1), 'image/webp']]),
   ['/reply-worker.js', ['reply-worker.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
@@ -713,7 +721,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && url.pathname === '/api/chat-entries') {
-      respond(response, 200, {sessions: chatEntryIds});
+      respond(response, 200, {sessions: chatEntryIds, icons: chatIcons});
     } else if (replyPush && method === 'GET' && url.pathname === '/api/reply-push/key') {
       respond(response, 200, {key:(await replyPush.keys()).publicKey});
     } else if (replyPush && method === 'POST' && url.pathname === '/api/reply-push') {

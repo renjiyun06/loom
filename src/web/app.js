@@ -115,6 +115,7 @@ railChatList?.addEventListener("click", event => {
   if (row) selectChat(row.dataset.id);
 });
 let registeredChats = ["main"];
+let chatIcons = {};
 const chatDrafts = new Map();
 const draftTextPrefix = "loom-chat-draft:";
 const savedChatId = reloaded && history.state?.chatId;
@@ -137,8 +138,9 @@ async function refreshChatEntries() {
     const data = await api("chat-entries", {signal: request.signal});
     if (chatEntriesRequest !== request || !Array.isArray(data?.sessions) || !data.sessions.includes("main")) return;
     registeredChats = data.sessions;
+    chatIcons = data.icons || {};
     businessPage?.refreshChatEntries();
-    chatOptions.replaceChildren(...registeredChats.map(id => pickerOption(id, chatLabel(id))));
+    chatOptions.replaceChildren(...registeredChats.map(id => chatAvatarButton(id, true)));
     const transcript = $("chatActivityPanel")?.querySelector(".activity-transcript");
     const atActivityEnd = transcript?.clientHeight &&
       transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <= 2;
@@ -265,20 +267,35 @@ function businessSessionChat() {
   };
 }
 
+function chatAvatarButton(id, option = false) {
+  const button = option ? pickerOption(id, "") : element("button");
+  button.className = "session-avatar-button";
+  button.type = "button";
+  button.dataset.id = id;
+  const badge = element("span", "session-avatar");
+  badge.setAttribute("aria-hidden", "true");
+  if (Object.hasOwn(chatIcons, id)) {
+    const image = element("img");
+    image.alt = "";
+    image.src = chatIcons[id];
+    image.addEventListener("error", () => badge.replaceChildren(LoomIcons.create("message-square")), {once:true});
+    badge.append(image);
+  } else badge.append(LoomIcons.create("message-square"));
+  button.append(badge);
+  paintRailChatStatus(button);
+  return button;
+}
+
 function renderRailChats() {
   if (!railChatList || railChats.hidden) return;
   const focusedId = railChatList.contains(document.activeElement) ? document.activeElement.dataset.id : null;
   const ordered = new Set([...recentChats.filter(id => registeredChats.includes(id)), ...registeredChats]);
   railChatList.replaceChildren(...Array.from(ordered, id => {
-    const row = element("button", "rail-chat-row");
-    row.type = "button";
-    row.dataset.id = id;
-    row.append(element("span", "rail-chat-name", chatLabel(id)), element("span", "rail-chat-state"), LoomIcons.create("check"));
-    paintRailChatStatus(row);
+    const row = chatAvatarButton(id);
     if (id === chatId) row.setAttribute("aria-current", "true");
     return row;
   }));
-  railChatList.scrollTop = 0;
+  railChatList.scrollLeft = 0;
   if (focusedId) Array.from(railChatList.children).find(row => row.dataset.id === focusedId)?.focus();
 }
 
@@ -307,12 +324,18 @@ function pickerOption(id, label) {
   return option;
 }
 
-function bindPicker(trigger, list, choose) {
+function bindPicker(trigger, list, choose, onVisibility) {
+  const horizontal = list.getAttribute("aria-orientation") === "horizontal";
+  function focusOption(option) {
+    option?.focus({preventScroll:true});
+    if (horizontal) option?.scrollIntoView({block:"nearest", inline:"nearest"});
+  }
   function show(open, restoreFocus = false) {
     list.hidden = !open;
     trigger.setAttribute("aria-expanded", String(open));
-    if (open) list.querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
+    if (open) focusOption(list.querySelector('[aria-selected="true"]'));
     else if (restoreFocus) trigger.focus({preventScroll:true});
+    onVisibility?.();
   }
   trigger.addEventListener("click", () => show(list.hidden));
   trigger.addEventListener("keydown", event => {
@@ -329,18 +352,19 @@ function bindPicker(trigger, list, choose) {
   list.addEventListener("keydown", event => {
     if (event.key === "Escape") { event.preventDefault(); show(false, true); return; }
     const options = [...list.children], index = options.indexOf(document.activeElement);
-    const target = {Home:0, End:options.length - 1, ArrowDown:(index + 1) % options.length,
-      ArrowUp:(index - 1 + options.length) % options.length}[event.key];
+    const next = (index + 1) % options.length, previous = (index - 1 + options.length) % options.length;
+    const target = {Home:0, End:options.length - 1, ArrowDown:next, ArrowUp:previous,
+      ...(horizontal ? {ArrowRight:next, ArrowLeft:previous} : {})}[event.key];
     if (target === undefined) return;
     event.preventDefault();
-    options[target].focus({preventScroll:true});
+    focusOption(options[target]);
   });
   for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, event => {
     if (!list.hidden && !trigger.parentElement.contains(event.target)) show(false);
   });
   return show;
 }
-const showChatOptions = chatPicker && bindPicker(chatPicker, chatOptions, selectChat);
+const showChatOptions = chatPicker && bindPicker(chatPicker, chatOptions, selectChat, () => syncRailChats());
 const showModeOptions = bindPicker(conversationMode, modeOptions, selectMode);
 let authenticated = false;
 let workspacePage = "chat";
@@ -396,15 +420,19 @@ const activityClient = {
 };
 const railSessionStates = new Map();
 let railChatsVisible = false;
+let statusFeedVisible = false;
 function paintRailChatStatus(row) {
   const state = railSessionStates.get(row.dataset.id) || "unknown";
   if (row.dataset.state === state) return;
   row.dataset.state = state;
-  setText(row.querySelector(".rail-chat-state"), window.LoomSessionActivity?.stateLabel?.(state) || "状态未知");
+  setButtonLabel(row, chatLabel(row.dataset.id) + "，" + (window.LoomSessionActivity?.stateLabel?.(state) || "状态未知"));
+}
+function paintChatStatuses() {
+  for (const list of [railChatList, chatOptions]) for (const row of list.children) paintRailChatStatus(row);
 }
 function clearRailChatStatus() {
   railSessionStates.clear();
-  for (const row of railChatList.children) paintRailChatStatus(row);
+  paintChatStatuses();
 }
 const railStatusFeed = railChatList && window.LoomSessionActivity?.createEventFeed({
   openStream: activityClient.openOverview, onUnauthorized: activityClient.onUnauthorized, types: ["snapshot", "session"],
@@ -412,24 +440,31 @@ const railStatusFeed = railChatList && window.LoomSessionActivity?.createEventFe
     if (type === "snapshot") {
       railSessionStates.clear();
       for (const {id, state} of payload.sessions) railSessionStates.set(id, state);
-      for (const row of railChatList.children) paintRailChatStatus(row);
+      paintChatStatuses();
     } else if (railSessionStates.get(payload.id) !== payload.state) {
       railSessionStates.set(payload.id, payload.state);
-      const row = railChatList.querySelector(`[data-id="${CSS.escape(payload.id)}"]`);
-      if (row) paintRailChatStatus(row);
+      for (const list of [railChatList, chatOptions]) {
+        const row = list.querySelector(`[data-id="${CSS.escape(payload.id)}"]`);
+        if (row) paintRailChatStatus(row);
+      }
     }
   },
   onStatus(message) { if (message) clearRailChatStatus(); },
 });
-function syncRailChats(visible = authenticated && !document.hidden && !chatRail?.hidden && !railChats?.hidden && railChats?.open) {
-  if (!railChatList || visible === railChatsVisible) return;
-  railChatsVisible = visible;
-  if (visible) {
+function syncRailChats(active = authenticated && !document.hidden && readingSurface === "chat") {
+  if (!railChatList) return;
+  const visible = active && !chatRail.hidden && !railChats.hidden && railChats.open;
+  if (visible && !railChatsVisible) {
     // Apply recency on entry so a switch never moves a card under the pointer or keyboard focus.
     readRecentChats();
     renderRailChats();
-    railStatusFeed?.start();
-  } else {
+  }
+  railChatsVisible = visible;
+  const watching = visible || (active && !chatOptions.hidden);
+  if (watching === statusFeedVisible) return;
+  statusFeedVisible = watching;
+  if (watching) railStatusFeed?.start();
+  else {
     railStatusFeed?.stop();
     clearRailChatStatus();
   }

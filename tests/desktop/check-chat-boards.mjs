@@ -122,10 +122,16 @@ try {
   for (const message of messages) message.text = '先前的画板见列表。';
   await page.goto(origin);
   const gallery = '#railBoardList loom-chat-board[data-board-id="' + id + '"]';
+  async function assertBottomAligned(boardSelector) {
+    const gap = await page.$eval(boardSelector, board =>
+      document.getElementById('composer').getBoundingClientRect().bottom - board.getBoundingClientRect().bottom);
+    assert.ok(Math.abs(gap) <= 1, 'The board and composer bottom edges differ by ' + gap + ' CSS pixels');
+  }
   await page.waitForFunction(s => {
     const board = document.querySelector(s);
     return board?.inView && board.record.replayId && board.surface.querySelector('.board-point');
   }, {}, gallery);
+  await assertBottomAligned(gallery);
   assert.deepEqual(await page.$eval(gallery, board => [
     Boolean(board.replay), Boolean(board.record.replaySnapshot),
     localStorage.getItem('loom-board-played:main/' + board.dataset.boardId),
@@ -1206,6 +1212,7 @@ try {
   publishBoard(lettering, 11);
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 3);
   await waitForBoardBottom();
+  await assertBottomAligned('#railBoardList > article:last-child loom-chat-board');
   const galleryPosition = await page.$eval('#railBoardList', list => {
     list.scrollTop = Math.floor((list.scrollHeight - list.clientHeight) / 2);
     return list.scrollTop;
@@ -1272,6 +1279,7 @@ try {
   assert.ok(beforeExpand.right >= 0 && beforeExpand.right < 12 && beforeExpand.bottom >= 0 && beforeExpand.bottom < 12);
   await page.click(expandButton);
   const expanded = await railView();
+  await assertBottomAligned(lastBoard);
   assert.deepEqual(await panelBounds(), beforePanels);
   assert.ok(await page.$eval(lastBoard, board => {
     const list = document.getElementById('railBoardList');

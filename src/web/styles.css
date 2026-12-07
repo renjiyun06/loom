@@ -152,6 +152,7 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   --scrollbar-thumb: #929292;
   --inner-width: min(55rem, calc(100vw - 3rem));
   --chat-padding: 1.1rem;
+  --chat-bottom-inset: max(.55rem, env(safe-area-inset-bottom));
   --chat-padding-start: max(var(--chat-padding), env(safe-area-inset-left));
   --chat-padding-end: max(var(--chat-padding), env(safe-area-inset-right));
   accent-color: var(--accent);
@@ -394,8 +395,12 @@ a { color: var(--accent); text-underline-offset: .15em; }
 .rail-boards h2 { flex: none; margin: 0; font-size: var(--type-small); font-weight: 600; }
 .rail-boards .rail-header[aria-expanded="true"] { border-block-end: 1px solid var(--line); }
 .rail-boards:has(> .rail-board-list[hidden]) { flex: none; }
-.rail-board-list { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 .65rem .5rem; }
+.rail-board-list {
+  min-height: 0; margin-block-start: auto; overflow: auto; overscroll-behavior: contain;
+  padding: 0 .65rem var(--chat-bottom-inset);
+}
 .rail-board-card { min-width: 0; padding-block: .25rem .55rem; }
+.rail-board-card:last-child { padding-block-end: 0; }
 .rail-board-card loom-chat-board { margin: 0; }
 .rail-board-card loom-chat-board:empty { min-height: clamp(230px, 34vh, 430px); }
 .rail-board-list:has(> [data-expanded]) > .rail-board-card:not([data-expanded]) { display: none; }
@@ -1084,7 +1089,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .chat-bottom { background: var(--background); }
 .composer-wrap {
   position: relative;
-  padding-block-end: max(.55rem, env(safe-area-inset-bottom));
+  padding-block-end: var(--chat-bottom-inset);
 }
 .jump {
   position: absolute;

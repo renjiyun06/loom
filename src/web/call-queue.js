@@ -161,7 +161,6 @@ function bindSessionControl({button, session, iconOnly = false, api, reload, rep
   const currentSession = typeof session === "function" ? session : () => session;
   function render() {
     const id = currentSession();
-    const label = id === "main" ? "主会话" : id + " 会话";
     const action = paused ? "继续" : "暂停";
     if (button.textContent !== action || (iconOnly && !button.firstElementChild)) {
       if (iconOnly) {
@@ -170,7 +169,7 @@ function bindSessionControl({button, session, iconOnly = false, api, reload, rep
         button.replaceChildren(LoomIcons.create(paused ? "play" : "pause"), caption);
       } else button.textContent = action;
     }
-    button.setAttribute("aria-label", action + label);
+    button.setAttribute("aria-label", action + id + " 会话");
     button.dataset.paused = String(paused === true);
     button.disabled = busy || typeof paused !== "boolean";
   }

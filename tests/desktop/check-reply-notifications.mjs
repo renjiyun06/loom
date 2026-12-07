@@ -51,14 +51,14 @@ try {
     self.displayed = [];
     ServiceWorkerRegistration.prototype.showNotification = async function(title, options) {
       await show.call(this, title, options);
-      self.displayed.push(options.tag);
+      self.displayed.push({tag: options.tag, title});
     };
   });
   async function expectTags(expected) {
     const deadline = Date.now() + 10000;
     let tags;
     do {
-      tags = await worker.evaluate(()=>self.displayed.slice().sort());
+      tags = await worker.evaluate(()=>self.displayed.map(row => row.tag).sort());
       if (tags.length >= expected.length) break;
       await delay(100);
     } while (Date.now() < deadline);
@@ -67,9 +67,14 @@ try {
   events.push({chat:'cedar',id:'first',ok:true},{chat:'main',id:'second',ok:true});
   const tags = ['loom-reply-cedar-first','loom-reply-main-second'];
   await expectTags(tags);
+  assert.deepEqual(await worker.evaluate(() => self.displayed.map(row => row.title).sort()),
+    ['Loom cedar 有新回复', 'Loom main 有新回复']);
   await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message',
     {data:{type:'open-reply',chat:'cedar',id:'first'}})));
   await page.waitForFunction(() => document.getElementById('chatSessionName').textContent === 'cedar');
+  assert.deepEqual(await page.evaluate(() => [
+    document.title, document.getElementById('navChat').getAttribute('aria-label'), document.getElementById('phoneNavChat').textContent,
+  ]), ['Loom cedar', 'cedar', 'cedar']);
   const blank = await chrome.newPage();
   await blank.bringToFront();
   events.push({chat:'daily',id:'third',ok:true});

@@ -99,7 +99,7 @@ test('one shared call queue represents every session including an empty registry
     assert.deepEqual(new Set(sessions.map(n => n.sessionId)), new Set(ids));
     for (const session of sessions) {
       assert.equal(session.id, 'session:' + session.sessionId);
-      assert.equal(session.title, session.sessionId === 'main' ? '主会话' : session.sessionId);
+      assert.equal(session.title, session.sessionId);
     }
     if (ids.length) assert.ok(edges.some(e => e.source === 'project:a' && e.target === 'session:' + ids[0]));
     for (const component of [queue, ...sessions]) {

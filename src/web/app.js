@@ -104,8 +104,6 @@ function chatPath(path, id = chatId) {
   return id === "main" ? path : `chat/${encodeURIComponent(id)}/${path}`;
 }
 
-function chatLabel(id = chatId) { return id === "main" ? "主会话" : id; }
-
 async function refreshChatEntries() {
   if (!chatPicker || chatEntriesRequest || Date.now() < nextChatEntriesRead) return;
   const request = new AbortController();
@@ -115,7 +113,7 @@ async function refreshChatEntries() {
     if (chatEntriesRequest !== request || !Array.isArray(data?.sessions) || !data.sessions.includes("main")) return;
     registeredChats = data.sessions;
     businessPage?.refreshChatEntries();
-    chatOptions.replaceChildren(...registeredChats.map(id => pickerOption(id, chatLabel(id))));
+    chatOptions.replaceChildren(...registeredChats.map(id => pickerOption(id, id)));
     updateChatLabels();
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
@@ -232,15 +230,14 @@ function businessSessionChat() {
 }
 
 function updateChatLabels() {
-  const label = chatLabel();
   if (chatPicker) {
-    setText($("chatSessionName"), label);
-    chatPicker.setAttribute("aria-label", "切换聊天会话，当前为" + label);
+    setText($("chatSessionName"), chatId);
+    chatPicker.setAttribute("aria-label", "切换聊天会话，当前为" + chatId);
     for (const option of chatOptions.children) option.setAttribute("aria-selected", String(option.dataset.id === chatId));
   }
-  $("chat")?.setAttribute("aria-label", label);
-  $("chatActivityRail")?.setAttribute("aria-label", label + "活动、调用队列与画板");
-  $("callQueue")?.setAttribute("aria-label", label + "调用队列");
+  $("chat")?.setAttribute("aria-label", chatId);
+  $("chatActivityRail")?.setAttribute("aria-label", chatId + "活动、调用队列与画板");
+  $("callQueue")?.setAttribute("aria-label", chatId + "调用队列");
 }
 
 function pickerOption(id, label) {
@@ -641,6 +638,8 @@ function syncWorkspacePage() {
   const page = phoneReader ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
   const workspaceChatId = chatBeforePanel ?? chatId;
+  $("navChat")?.setAttribute("aria-label", workspaceChatId);
+  if ($("phoneNavChat")) setText($("phoneNavChat"), workspaceChatId);
   if (authenticated && history.state?.chatId !== workspaceChatId) {
     history.replaceState({...history.state, chatId: workspaceChatId}, "");
   }
@@ -684,7 +683,7 @@ function syncWorkspacePage() {
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = phoneReader ? "Loom 知乎推荐" : business ? "Loom 业务组件" : activity ? "Loom 会话活动" : "Loom " + chatLabel();
+  document.title = phoneReader ? "Loom 知乎推荐" : business ? "Loom 业务组件" : activity ? "Loom 会话活动" : "Loom " + workspaceChatId;
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";
@@ -974,7 +973,7 @@ function showReplyNotification({chat, id, ok}) {
     return;
   }
   try {
-    const notification = new Notification("Loom " + chatLabel(chat) + (ok ? "有新回复" : "任务未完成"), {
+    const notification = new Notification("Loom " + chat + (ok ? " 有新回复" : " 任务未完成"), {
       body: "点击返回对话。",
       icon: "/icons/icon-192.png",
       tag: `loom-reply-${chat}-${id}`,
@@ -2761,16 +2760,14 @@ function syncVoiceSurface() {
   const inlineChat = inlineVoice.dataset.recipient ?? (trigger === businessToolbarRecord ? workspaceChat : toolbarChat);
   if (recording && recording.chatId !== inlineChat) inlineVoice.hidden = true;
   const expanded = !inlineVoice.hidden;
-  const inlineName = inlineVoice.dataset.recipient ?? chatLabel(inlineChat);
-  inlineVoice.setAttribute("aria-label", voiceRecipients.hidden ? inlineName + "语音输入" : "选择语音接收会话");
+  inlineVoice.setAttribute("aria-label", voiceRecipients.hidden ? inlineChat + "语音输入" : "选择语音接收会话");
   const destination = $("voiceDestination");
   destination.hidden = !expanded || !inlineVoice.dataset.recipient;
-  if (!destination.hidden) setText(destination, inlineName);
+  if (!destination.hidden) setText(destination, inlineChat);
   function updateTrigger(button, id, global) {
-    const label = global ? id : chatLabel(id);
     button.disabled = Boolean(recording && recording.chatId !== id);
-    setButtonLabel(button, recording && !button.disabled ? "查看" + label + "录音" : global && !recording ?
-      "选择语音接收会话" : canRecord ? "开始" + label + "录音" : "选择语音文件");
+    setButtonLabel(button, recording && !button.disabled ? "查看" + id + "录音" : global && !recording ?
+      "选择语音接收会话" : canRecord ? "开始" + id + "录音" : "选择语音文件");
     button.hidden = expanded && button === trigger;
     button.setAttribute("aria-expanded", String(button.hidden));
   }
@@ -2786,7 +2783,7 @@ function syncVoiceSurface() {
   if (panel) {
     if (recording) panel.dataset.session = recording.chatId;
     panel.toggleAttribute("data-recording", Boolean(recording));
-    setButtonLabel(panel, chatLabel(panel.dataset.session ?? "main") + "录音");
+    setButtonLabel(panel, (panel.dataset.session ?? "main") + "录音");
     panel.hidden = !onCanvas || (!recording && $("businessVoiceNotice").hidden);
     if (interactiveBusinessPage()) businessPage?.positionVoicePanel();
   }

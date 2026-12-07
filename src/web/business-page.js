@@ -850,7 +850,7 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       const busy = active() || Boolean(submitting);
       play.disabled = busy || !node.jokeReady;
       play.setAttribute("aria-label", !node.jokeReady ? "LoomJoke 尚未就绪" : busy ? "正在讲笑话" : "运行 LoomJoke 讲个笑话");
-      setText(notice, submitError || readError || (submitting ? "正在提交…" : active() ? "等待主会话返回笑话…" :
+      setText(notice, submitError || readError || (submitting ? "正在提交…" : active() ? "等待 main 返回笑话…" :
         rows === undefined ? "正在读取运行记录…" : rows.length ? "" : "还没有运行记录。"));
       const key = JSON.stringify(rows);
       if (signature === key) return;

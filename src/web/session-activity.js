@@ -459,7 +459,7 @@ globalThis.LoomSessionActivity = (() => {
     let latestItem, activeTurn, footerItem;
     const transcript = element("div", "activity-transcript");
     transcript.setAttribute("role", "region");
-    transcript.setAttribute("aria-label", (names.get(sessionId) || sessionId || "主会话") + "的活动记录");
+    transcript.setAttribute("aria-label", (names.get(sessionId) || sessionId || "main") + "的活动记录");
     transcript.tabIndex = 0;
     const timeline = element("ol", "activity-timeline chat-summary-list");
     timeline.setAttribute("aria-label", "按时间排列的 Codex 对话");

@@ -1347,7 +1347,7 @@ async function verifyCanvasKeyboard(page) {
   async function openSession(id) {
     await page.click(button(id));
     await waitForInput();
-    assert.equal(await page.$eval(panel + ' h2', el => el.textContent), id === 'main' ? '主会话' : id);
+    assert.equal(await page.$eval(panel + ' h2', el => el.textContent), id);
   }
   async function closeSession(id) {
     await page.keyboard.press('Escape');
@@ -1510,7 +1510,7 @@ async function verifyCanvasKeyboard(page) {
   await page.waitForFunction(() => typeof window.finishCedarReset === 'function');
   await page.click('#navChat');
   await page.waitForSelector('#chat #messageInput', {visible:true});
-  assert.equal(await page.$eval('#chatSessionName', el => el.textContent), '主会话');
+  assert.equal(await page.$eval('#chatSessionName', el => el.textContent), 'main');
   assert.equal(await page.$eval('#messageInput', el => el.value), '从画布继续的草稿');
   assert.deepEqual(await page.$$eval('#chat #draftFiles .attachment-name', nodes => nodes.map(el => el.textContent)), ['chat-draft.txt']);
   await page.click('#navBusiness');
@@ -1614,7 +1614,7 @@ async function verifyCanvasVoice(page) {
   assert.ok(floating.left >= stage.left && floating.right <= stage.right && floating.top >= stage.top &&
     floating.bottom <= stage.bottom && Math.abs(endY - floating.bottom) <= 16 &&
     endX >= floating.left - 16 && endX <= floating.right + 16, 'Dock the recorder beside the pointer inside the canvas');
-  assert.ok(!(await page.$eval(panel, el => el.innerText)).includes('主会话录音'));
+  assert.ok(!(await page.$eval(panel, el => el.innerText)).includes('main录音'));
   assert.equal(await page.evaluate(() => canvasVoiceProbe.recorder.state), 'recording');
   await page.hover(confirm);
   assert.deepEqual(await floatingBox(), floating, 'The controls stay still while the pointer approaches');
@@ -2027,13 +2027,13 @@ async function verifyWorkspaceVoice(page, origin) {
     await page.waitForFunction((action, icon) => {
       const button = document.querySelector('#sessionPause');
       const svg = button.querySelector('svg');
-      return !button.disabled && button.getAttribute('aria-label') === action + '主会话' &&
+      return !button.disabled && button.getAttribute('aria-label') === action + 'main 会话' &&
         !button.querySelector('span')?.checkVisibility() && svg?.checkVisibility() &&
         svg.firstElementChild.getAttribute('href') === '#lucide-' + icon && svg.getBBox().width > 0;
     }, {}, action, icon);
     await page.tap('#sessionPause');
   }
-  await page.waitForSelector('#sessionPause[aria-label="暂停主会话"]:enabled');
+  await page.waitForSelector('#sessionPause[aria-label="暂停main 会话"]:enabled');
   await checkPhoneReveal('left');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneChatMic, '.composer-actions');
@@ -2505,7 +2505,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       label: button.getAttribute('aria-label'), icon: button.querySelector('svg').checkVisibility()};
   });
   assert.deepEqual(toolbar, {right: 4, bottom: 4, text: '', label: '还原布局', icon: true});
-  assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), '主会话');
+  assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), 'main');
   assert.equal(await page.$eval('[data-node-id="session:cedar"] .bc-title', el => el.textContent), 'cedar');
   await verifyDepthView(page);
   await verifyCanvasKeyboard(page);
@@ -2635,13 +2635,13 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.focus(jokePlay);
   await page.keyboard.press('Enter');
   await page.waitForSelector(jokePlay + ':disabled');
-  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('等待主会话返回'), {}, jokeHistory);
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('等待 main 返回'), {}, jokeHistory);
   await page.$eval(jokePlay, el => el.click());
   assert.equal(jokeRuns.length, 1);
   Object.assign(jokeRuns[0], {status: 'completed', text: '测试笑话正文'});
   await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('测试笑话正文'), {}, jokeHistory);
   await page.click(jokePlay);
-  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('等待主会话返回'), {}, jokeHistory);
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('等待 main 返回'), {}, jokeHistory);
   assert.equal(jokeRuns.length, 2);
   Object.assign(jokeRuns[0], {status: 'failed', error: '程序执行失败'});
   await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('程序执行失败'), {}, jokeHistory);
@@ -3516,7 +3516,7 @@ async function run() {
     await shell.$eval('#messageInput', el => el.blur());
     await shell.tap(chatLogo);
     await open();
-    assert.deepEqual(await shell.$$eval(nav + ' a', links => links.map(link => link.textContent)), ['主会话','知乎推荐']);
+    assert.deepEqual(await shell.$$eval(nav + ' a', links => links.map(link => link.textContent)), ['main','知乎推荐']);
     assert.equal(await shell.$eval(nav + ' [aria-current="page"]', link => link.hash), '#chat');
     await shell.keyboard.press('Escape');
     await shell.waitForSelector(nav, {hidden:true});
@@ -3622,7 +3622,7 @@ async function run() {
     assert.equal(await shell.$('#railChatList'), null);
     await shell.click('#chatSession');
     assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', options =>
-      options.map(option => option.textContent)), ['主会话', 'daily', 'cedar']);
+      options.map(option => option.textContent)), ['main', 'daily', 'cedar']);
     assert.equal(await shell.evaluate(() => activityFeed.overviewOpens), 0);
     await shell.keyboard.press('Escape');
     // A can finish while B is active. Polls and older pages keep both groups intact.
@@ -4047,10 +4047,10 @@ async function run() {
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
   await shell.waitForSelector('#sessionPause:enabled');
   await shell.click('#sessionPause');
-  await shell.waitForSelector('#sessionPause[aria-label="继续主会话"]');
+  await shell.waitForSelector('#sessionPause[aria-label="继续main 会话"]');
   assert.equal(sentMessage, undefined);
   await shell.click('#sessionPause');
-  await shell.waitForSelector('#sessionPause[aria-label="暂停主会话"]');
+  await shell.waitForSelector('#sessionPause[aria-label="暂停main 会话"]');
   const recorded = '[data-id="fixture-60"] .message-voice';
   const legacy = '[data-id="fixture-26"] .message-voice';
   const playable = '[data-id="fixture-6"] .message-voice';
@@ -4178,7 +4178,7 @@ async function run() {
       row.querySelector('.message-cancel').hidden && row.querySelector('.message-promote').hidden;
   }, {}, target);
   await shell.waitForFunction(label => document.querySelector('#toolbarModel').textContent === label, {}, model.label);
-  assert.ok(await shell.$('::-p-aria(主会话[role="link"])'));
+  assert.ok(await shell.$('::-p-aria(main[role="link"])'));
   assert.ok(await shell.$('::-p-aria(会话活动[role="link"])'));
   assert.ok(await shell.$('::-p-aria(业务组件[role="link"])'));
   assert.equal(await shell.$('#navSessionRequests, #sessionRequestsPage'), null);

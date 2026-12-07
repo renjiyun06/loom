@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#fff">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-title" content="Loom">
-    <title>Loom 主会话</title>
+    <title>Loom main</title>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
@@ -147,7 +147,7 @@ SOFTWARE.</metadata>
           <img class="app-logo" src="/icons/icon-192.png" alt="" width="48" height="48">
           <div>
             <p class="wordmark">Loom</p>
-            <h1>登录主会话</h1>
+            <h1>登录 main 会话</h1>
           </div>
         </div>
         <p id="entryStatus" role="status">正在连接…</p>
@@ -177,7 +177,7 @@ SOFTWARE.</metadata>
     <div class="shell" id="shell" hidden>
       <nav class="workspace-nav" aria-label="主导航">
         <img class="app-logo workspace-brand" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
-        <a class="workspace-link" id="navChat" href="#chat" aria-label="主会话" aria-current="page">
+        <a class="workspace-link" id="navChat" href="#chat" aria-label="main" aria-current="page">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg>
         </a>
         <a class="workspace-link" id="navActivity" href="#activity" aria-label="会话活动">
@@ -191,13 +191,13 @@ SOFTWARE.</metadata>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>
         </a>
       </nav>
-      <main class="chat" id="chat" aria-label="主会话">
+      <main class="chat" id="chat" aria-label="main">
         <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
           <button class="phone-nav-toggle" type="button" aria-label="打开页面导航" aria-haspopup="dialog" aria-controls="phoneNav">
             <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
           </button>
         </header>
-        <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动、调用队列与画板" hidden>
+        <aside class="chat-activity-rail" id="chatActivityRail" aria-label="main活动、调用队列与画板" hidden>
           <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>
           <div class="rail-monitor" id="railMonitor">
             <button class="rail-header chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
@@ -209,7 +209,7 @@ SOFTWARE.</metadata>
               <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
             </button>
             <div class="chat-activity-panel" id="chatActivityPanel"></div>
-            <section class="call-queue" id="callQueue" aria-label="主会话调用队列" hidden>
+            <section class="call-queue" id="callQueue" aria-label="main调用队列" hidden>
               <div class="queue-resize-edge" id="chatRailSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整活动记录与调用队列的宽度" aria-controls="chatActivityPanel queuePanel" aria-valuemin="15" aria-valuemax="85" aria-valuenow="60" hidden></div>
               <button type="button" class="rail-header queue-toggle" id="queueToggle" aria-expanded="true" aria-controls="queuePanel">
                 <span class="rail-panel-title">调用队列</span>
@@ -311,10 +311,10 @@ SOFTWARE.</metadata>
                     <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-paperclip"></use></svg>
                   </button>
                   <div class="workspace-voice" id="workspaceVoice">
-                    <button class="quiet composer-icon" type="button" id="recordButton" aria-label="开始主会话录音" aria-controls="inlineVoice" aria-expanded="false">
+                    <button class="quiet composer-icon" type="button" id="recordButton" aria-label="开始main录音" aria-controls="inlineVoice" aria-expanded="false">
                       <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-mic"></use></svg>
                     </button>
-                    <div id="inlineVoice" role="group" aria-label="主会话语音输入" tabindex="-1" hidden>
+                    <div id="inlineVoice" role="group" aria-label="main语音输入" tabindex="-1" hidden>
                       <span class="sr-only" id="inlineVoiceState" role="status"></span>
                       <div id="voiceRecipientList" role="group" aria-label="选择接收会话" hidden></div>
                       <span id="voiceDestination" hidden></span>
@@ -348,7 +348,7 @@ SOFTWARE.</metadata>
                   </button>
                   <div class="chat-options" id="modeOptions" role="listbox" aria-label="对话模式" hidden></div>
                 </div>
-                <button type="button" class="quiet session-pause" id="sessionPause" aria-label="暂停主会话" disabled>暂停</button>
+                <button type="button" class="quiet session-pause" id="sessionPause" aria-label="暂停main 会话" disabled>暂停</button>
                 <button class="quiet send" id="sendButton" type="submit" aria-label="发送" disabled>
                   <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg>
                 </button>
@@ -356,8 +356,8 @@ SOFTWARE.</metadata>
               <div class="composer-session" id="sessionToolbar">
                 <div class="chat-identity" id="chatIdentity">
                   <div class="chat-picker" id="chatPicker" hidden>
-                    <button type="button" id="chatSession" aria-haspopup="listbox" aria-expanded="false" aria-controls="chatOptions" aria-label="切换聊天会话，当前为主会话">
-                      <span id="chatSessionName">主会话</span>
+                    <button type="button" id="chatSession" aria-haspopup="listbox" aria-expanded="false" aria-controls="chatOptions" aria-label="切换聊天会话，当前为main">
+                      <span id="chatSessionName">main</span>
                       <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#lucide-chevron-down"></use></svg>
                     </button>
                     <div class="chat-options" id="chatOptions" role="listbox" aria-label="聊天会话" hidden></div>
@@ -411,7 +411,7 @@ SOFTWARE.</metadata>
           <button type="button" aria-label="关闭页面导航"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
         </header>
         <nav aria-label="手机页面">
-          <a href="#chat">主会话</a>
+          <a id="phoneNavChat" href="#chat">main</a>
           <a href="#zhihu">知乎推荐</a>
         </nav>
       </dialog>
@@ -439,7 +439,7 @@ SOFTWARE.</metadata>
             <path class="bc-mini-nodes"></path>
             <rect class="bc-mini-view"></rect>
           </svg>
-          <div class="canvas-toolbar business-voice-panel" id="businessVoicePanel" role="group" aria-label="主会话录音" hidden>
+          <div class="canvas-toolbar business-voice-panel" id="businessVoicePanel" role="group" aria-label="main录音" hidden>
             <div class="voice-strip-controls" id="businessVoiceControls"></div>
             <p id="businessVoiceNotice" role="status" hidden></p>
           </div>
@@ -451,7 +451,7 @@ SOFTWARE.</metadata>
             <button type="button" id="businessReset" aria-label="还原布局"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-rotate-ccw"></use></svg></button>
             <button type="button" id="businessDepth" aria-label="多层视图" title="多层视图" aria-pressed="false" aria-controls="businessOrbit" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-layers"></use></svg></button>
             <div class="workspace-voice" id="businessToolbarVoice" hidden>
-              <button class="quiet composer-icon" type="button" id="businessToolbarRecord" aria-label="开始主会话录音" aria-controls="inlineVoice" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-mic"></use></svg></button>
+              <button class="quiet composer-icon" type="button" id="businessToolbarRecord" aria-label="开始main录音" aria-controls="inlineVoice" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-mic"></use></svg></button>
             </div>
           </div>
         </div>

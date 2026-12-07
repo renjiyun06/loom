@@ -32,9 +32,8 @@ async function notify({chat, id, ok}) {
   if (typeof chat !== "string" || typeof id !== "string") return;
   const tag = "loom-reply-" + chat + "-" + id;
   if (!await claim(tag).catch(() => true)) return;
-  const name = chat === "main" ? "主会话" : chat;
   try {
-    await self.registration.showNotification("Loom " + name + (ok ? "有新回复" : "任务未完成"),
+    await self.registration.showNotification("Loom " + chat + (ok ? " 有新回复" : " 任务未完成"),
       {tag, body:"点击返回对话。", icon:"/icons/icon-192.png", data:{chat, id}});
   } catch (error) {
     await claim(tag, true).catch(() => {});

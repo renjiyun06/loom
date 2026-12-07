@@ -140,7 +140,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     const own = requests.filter(row => row.from === name || row.to === name);
     const working = own.some(row => row.to === name && row.phase.key === "working");
     const status = working ? "办理中" : stateNames.get(state) ?? "";
-    const session = node("session:" + name, "session", name === "main" ? "主会话" : name, status,
+    const session = node("session:" + name, "session", name, status,
       isLeft ? left : right, y, sessionWidth, sessionHeight,
       requestDetail(own) || "可以发起委托、办理其他会话的请求，并接收应答。");
     session.state = working ? "running" : state;

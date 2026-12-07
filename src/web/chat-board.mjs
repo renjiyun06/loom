@@ -12,13 +12,6 @@ export function draftReferences(chat) {
   }
 }
 export const selectionIds = (ref) => ref?.selectedIds ?? (ref?.selected ? [ref.selected] : []);
-const multiKey = (chat) => activeKey(chat) + ':multi';
-export const multipleSelection = (chat) => sessionStorage.getItem(multiKey(chat)) === '1';
-export function setMultipleSelection(chat, on) {
-  if (on) sessionStorage.setItem(multiKey(chat), '1');
-  else sessionStorage.removeItem(multiKey(chat));
-  window.dispatchEvent(new CustomEvent('loom-board-selection', {detail: chat}));
-}
 function reference(id, revision, ids) {
   return {id, revision, selected: ids.at(-1) ?? null, ...(ids.length > 1 ? {selectedIds: ids} : {})};
 }
@@ -181,7 +174,7 @@ function controlGroup(label, cls) {
   return group;
 }
 const hints = {
-  select: '从空白处拖动框选，中键或 Alt 拖动平移；触屏长按空白处后拖动框选',
+  select: 'Shift 点选可增减对象，Shift 框选可追加。从空白处拖动框选，中键或 Alt 拖动平移。触屏长按对象可增减选择，长按空白处拖动可框选。',
   ...Object.fromEntries(Object.keys(shapes).map((shape) => [shape, '点击放置图形，或拖出大小'])),
   connector: '依次点起点和终点，箭头会跟随节点',
   point: '点击空白处放点',
@@ -421,6 +414,7 @@ class ChatBoard extends HTMLElement {
       this.draw();
     });
     this.surface.ondblclick = (e) => {
+      if (e.shiftKey) return;
       const mark = r.doc?.marks.find((m) => m.id === e.target.closest('[data-object]')?.dataset.object);
       if (!this.phoneLayout.matches && this.mode === 'select' && mark?.type === 'shape' && !r.conflict) {
         this.editLabel(mark);
@@ -461,6 +455,16 @@ class ChatBoard extends HTMLElement {
         }
       }
       this.down(e);
+      const gesture = this.drag;
+      if (!gesture || gesture.pointer !== e.pointerId) return;
+      gesture.extendSelection = e.shiftKey;
+      if (e.pointerType === 'touch' && this.mode === 'select' && (gesture.touchSelection || gesture.id)) {
+        window.setTimeout(() => {
+          if (this.drag !== gesture || gesture.moved) return;
+          if (gesture.touchSelection) gesture.action = 'marquee';
+          else gesture.extendSelection = true;
+        }, 450);
+      }
     };
     this.surface.onpointermove = (e) => {
       if (touches.has(e.pointerId)) touches.set(e.pointerId, this.location(e));
@@ -492,7 +496,7 @@ class ChatBoard extends HTMLElement {
       }
     };
     this.surface.oncontextmenu = (e) => {
-      if (this.drag?.touchSelection) e.preventDefault();
+      if (this.drag?.touchSelection || (e.pointerType === 'touch' && this.drag?.id)) e.preventDefault();
     };
     this.surface.addEventListener(
       'wheel',
@@ -553,14 +557,18 @@ class ChatBoard extends HTMLElement {
     }
     this.status();
   }
-  activate(id = this.selected, editing = false) {
+  activate(id, {editing = false, extend = false} = {}) {
     const r = this.record;
     if (!r.revision) return;
-    this.selected = id ?? null;
     const refs = draftReferences(r.chat);
     const previous = refs.find((ref) => ref.id === r.id);
     const previousIds = selectionIds(previous);
-    const keepOthers = multipleSelection(r.chat) || (editing && (id === null || previousIds.includes(id)));
+    if (extend && previousIds.includes(id)) {
+      removeReference(r.chat, r.id, id);
+      return;
+    }
+    this.selected = id ?? null;
+    const keepOthers = extend || (editing && (id === null || previousIds.includes(id)));
     const ids = keepOthers ? previousIds.filter((key) => key !== id) : [];
     if (id) ids.push(id);
     storeReferences(r.chat, [reference(r.id, r.revision, ids), ...(keepOthers ? refs.filter((ref) => ref.id !== r.id) : [])]);
@@ -598,7 +606,7 @@ class ChatBoard extends HTMLElement {
       this.selected = selection.at(-1) ?? null;
       const others = draftReferences(r.chat).filter(ref => ref.id !== r.id);
       storeReferences(r.chat, [reference(r.id, r.revision, selection), ...others]);
-    } else this.activate(id, true);
+    } else this.activate(id, {editing: true});
     notify(r);
     flush(r).catch(() => {});
   }
@@ -843,7 +851,7 @@ class ChatBoard extends HTMLElement {
     this.surface.replaceChildren(fragment, ...points);
     if (this.drag?.box) this.surface.append(this.drag.box);
   }
-  selectInBox(box) {
+  selectInBox(box, extend) {
     const r = this.record, bounds = box.getBoundingClientRect(), ids = [];
     for (const object of this.surface.querySelectorAll('[data-object]')) {
       // Measure the object itself, excluding selection handles, point labels and enlarged hit targets.
@@ -852,10 +860,12 @@ class ChatBoard extends HTMLElement {
       if (rect.left >= bounds.left && rect.right <= bounds.right &&
           rect.top >= bounds.top && rect.bottom <= bounds.bottom) ids.push(object.dataset.object);
     }
-    const others = draftReferences(r.chat).filter(ref => ref.id !== r.id);
-    this.selected = ids.at(-1) ?? null;
-    const refs = ids.length ? [reference(r.id, r.revision, ids)] : [];
-    if (!ids.length || multipleSelection(r.chat)) refs.push(...others);
+    if (extend && !ids.length) return;
+    const previous = draftReferences(r.chat);
+    const selected = extend ? [...new Set([...selectionIds(previous.find(ref => ref.id === r.id)), ...ids])] : ids;
+    this.selected = selected.at(-1) ?? null;
+    const refs = selected.length ? [reference(r.id, r.revision, selected)] : [];
+    if (!selected.length || extend) refs.push(...previous.filter(ref => ref.id !== r.id));
     storeReferences(r.chat, refs);
   }
   down(e) {
@@ -878,7 +888,7 @@ class ChatBoard extends HTMLElement {
       if (panGesture) e.preventDefault();
       const blankSelection = !panGesture && !id && this.mode === 'select';
       const touchSelection = blankSelection && e.pointerType === 'touch';
-      const gesture = this.drag = {
+      this.drag = {
         action: blankSelection && !touchSelection ? 'marquee' : 'pan',
         touchSelection,
         id: panGesture ? null : id,
@@ -887,9 +897,6 @@ class ChatBoard extends HTMLElement {
         pointer: e.pointerId,
         doc: r.doc,
       };
-      if (touchSelection) window.setTimeout(() => {
-        if (this.drag === gesture && !gesture.moved) gesture.action = 'marquee';
-      }, 450);
       this.surface.setPointerCapture(e.pointerId);
       return;
     }
@@ -1087,7 +1094,7 @@ class ChatBoard extends HTMLElement {
     this.move(e);
     this.drag = null;
     if (a.action === 'marquee') {
-      if (a.box && this.record.doc === a.doc) this.selectInBox(a.box);
+      if (a.box && this.record.doc === a.doc) this.selectInBox(a.box, a.extendSelection);
       this.update();
       return;
     }
@@ -1101,7 +1108,7 @@ class ChatBoard extends HTMLElement {
       this.commit(a.doc, created || a.action === 'stroke' ? a.doc.marks.at(-1).id : a.id);
       if (created) this.editLabel(a.doc.marks.at(-1));
     } else {
-      if (!a.moved && a.id && this.mode === 'select') this.activate(a.id);
+      if (!a.moved && a.id && this.mode === 'select') this.activate(a.id, {extend: a.extendSelection});
       this.update();
     }
   }

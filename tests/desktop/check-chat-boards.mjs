@@ -663,9 +663,21 @@ try {
   assert.deepEqual(coloredEdit.document.marks, phoneEdits.document.marks);
   assert.deepEqual(coloredEdit.userChanges.modified, ['ma', 'mb']);
   await tool('select');
+  const withShift = async gesture => {
+    await page.keyboard.down('Shift');
+    try { await gesture(); } finally { await page.keyboard.up('Shift'); }
+  };
+  await page.evaluate(() => sessionStorage.setItem('loom-board:main:multi', '1'));
   await page.mouse.click(...(await position(node('ma') + ' .diagram-paper')));
-  await page.click('#multiBoardRefs');
-  await page.mouse.click(...(await position(node('mb') + ' .diagram-paper')));
+  const clickB = async () => page.mouse.click(...(await position(node('mb') + ' .diagram-paper')));
+  await withShift(clickB);
+  assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'mb']);
+  await withShift(clickB);
+  assert.deepEqual(await selectedRef(), {id: colored.id, revision: coloredEdit.revision, selected: 'ma'});
+  await clickB();
+  assert.deepEqual(await selectedRef(), {id: colored.id, revision: coloredEdit.revision, selected: 'mb'});
+  await page.mouse.click(...(await position(node('ma') + ' .diagram-paper')));
+  await withShift(clickB);
   const selectedChip = '#draftBoardRefs .board-reference';
   await page.waitForFunction((s) => document.querySelectorAll(s).length === 2, {}, selectedChip);
   assert.equal(await page.$$eval(panel + ' .diagram-shape .diagram-selection', els => els.length), 2);
@@ -673,11 +685,11 @@ try {
   assert.deepEqual(await border(panel), inputFocus);
   assert.deepEqual(await page.$$eval(selectedChip + ' .board-reference-copy > span', els => els.map(e => e.textContent)), ['A', 'B']);
   const otherPoint = previousPanel + ' [data-object="g2"] circle.hit';
-  await page.click(otherPoint);
+  await withShift(() => page.click(otherPoint));
   await page.waitForFunction((s) => document.querySelectorAll(s).length === 3, {}, selectedChip);
   await page.reload();
   await page.waitForSelector(selectedChip + ' button', {visible: true});
-  assert.equal(await page.$eval('#multiBoardRefs', e => e.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$('#multiBoardRefs'), null);
   const draft = await selectedRef();
   assert.equal(draft.id, id);
   assert.equal(draft.selected, 'g2');
@@ -713,7 +725,6 @@ try {
   assert.equal((await selectedRef()).id, colored.id);
   await page.tap(selectedChip + ' button');
   assert.equal(await selectedRef(), null);
-  await page.tap('#multiBoardRefs');
   assert.equal(await page.$eval('#draftBoardContext', e => e.hidden), true);
   // Exercise the closed toolbar, board-scoped shortcuts and native text editing.
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
@@ -732,6 +743,15 @@ try {
       ];
     });
   };
+  await page.mouse.click(...(await shapeCenter('mb')));
+  await withShift(async () => {
+    const [start, end] = await selectionCorners();
+    await page.mouse.move(...end);
+    await page.mouse.down();
+    await page.mouse.move(...start, {steps: 5});
+    await page.mouse.up();
+  });
+  assert.deepEqual((await selectedRef()).selectedIds, ['mb', 'ma', 'g1']);
   const [cornerA, cornerB] = await selectionCorners();
   await page.mouse.move(...cornerB);
   await page.mouse.down();
@@ -741,7 +761,6 @@ try {
   await page.mouse.up();
   assert.equal(await page.$(marquee), null);
   assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
-  assert.equal(await page.$eval('#multiBoardRefs', el => el.ariaPressed), 'false');
   assert.deepEqual(await page.$$eval(panel + ' [data-object].selected', objects => objects.map(n => n.dataset.object)), ['ma', 'g1']);
   assert.equal(readColored().revision, editRevision);
   await page.mouse.move(...cornerA);
@@ -760,8 +779,7 @@ try {
   await saved(++editRevision);
   assert.deepEqual(readColored().document, baseline.document);
   await page.mouse.click(...(await shapeCenter('ma')));
-  await page.click('#multiBoardRefs');
-  await page.mouse.click(...(await position(node('g1') + ' .hit')));
+  await withShift(async () => page.mouse.click(...(await position(node('g1') + ' .hit'))));
   assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
   assert.equal(await page.$eval(boardButton('删除所选'), e => e.checkVisibility()), true);
   await page.keyboard.press('Delete');
@@ -789,7 +807,6 @@ try {
   await page.click(boardButton('撤销'));
   await saved(++editRevision);
   assert.deepEqual(readColored().document, baseline.document);
-  await page.click('#multiBoardRefs');
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.waitForSelector(node('ma') + ' .diagram-paper', {visible: true});
   const [touchStart, touchEnd] = await selectionCorners();
@@ -798,6 +815,15 @@ try {
   await single('touchMove', touchEnd);
   await page.waitForSelector(marquee, {visible: true});
   await single('touchEnd');
+  assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
+  const holdB = async () => {
+    await single('touchStart', await shapeCenter('mb'));
+    await page.waitForFunction(s => document.querySelector(s).drag?.extendSelection, {}, panel);
+    await single('touchEnd');
+  };
+  await holdB();
+  assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1', 'mb']);
+  await holdB();
   assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
   assert.equal(readColored().revision, editRevision);
   await page.tap(node('ma') + ' .diagram-paper');

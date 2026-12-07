@@ -2079,19 +2079,15 @@ function renderBoardReferences(list, refs, owner, board, draft = false) {
 }
 
 function renderDraftBoardReferences() {
-  const owner = chatId, group = $("draftBoardContext"), list = $("draftBoardRefs"), toggle = $("multiBoardRefs");
+  const owner = chatId, group = $("draftBoardContext"), list = $("draftBoardRefs");
   if (!authenticated || (!sessionStorage.getItem("loom-board:" + owner) && !boardLoad)) {
     group.hidden = true;
     return;
   }
   boardModule().then(board => {
     if (owner !== chatId || !authenticated) return;
-    const refs = board.draftReferences(owner), multi = board.multipleSelection(owner);
-    group.hidden = !refs.length && !multi;
-    toggle.setAttribute("aria-pressed", String(multi));
-    toggle.textContent = multi ? "完成多选" : "多选";
-    toggle.title = "可在同一张或不同画板上继续点选对象";
-    toggle.onclick = () => board.setMultipleSelection(owner, !multi);
+    const refs = board.draftReferences(owner);
+    group.hidden = !refs.length;
     renderBoardReferences(list, refs, owner, board, true);
   });
 }

@@ -1,5 +1,5 @@
 import {Geometry} from './vendor/chord-geometry.mjs';
-import {svg, shapes, renderShape, renderConnector} from './board-diagram.mjs';
+import {svg, shapes, renderShape, renderConnector, paperUnit} from './board-diagram.mjs';
 
 const records = new Map();
 const activeKey = (chat) => 'loom-board:' + chat;
@@ -146,6 +146,37 @@ const tools = {
   text: '文字',
   stroke: '画笔',
 };
+const toolIcons = {
+  select: 'mouse-pointer-2', rectangle: 'rectangle-horizontal', ellipse: 'ellipse', diamond: 'diamond',
+  connector: 'move-up-right', point: 'dot', segment: 'segment', line: 'move-diagonal',
+  midpoint: 'git-commit-horizontal', circle: 'circle', perpendicular: 'perpendicular',
+  parallel: 'equal', intersection: 'intersection', text: 'type', stroke: 'pen-line',
+};
+const constructionSymbols = {
+  segment: 'M5 19 19 5 M3 17l4 4 M17 3l4 4',
+  perpendicular: 'M3 19h18 M9 19V3 M9 14h5v5',
+  intersection: 'M4 4l6 6m4 4 6 6 M20 4l-6 6m-4 4-6 6 M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
+};
+function buttonIcon(name) {
+  if (!constructionSymbols[name]) return LoomIcons.create(name);
+  const icon = svg('svg', {class: 'ui-icon', viewBox: '0 0 24 24', 'aria-hidden': true});
+  icon.append(svg('path', {d: constructionSymbols[name]}));
+  return icon;
+}
+function iconButton(label, icon, action, hint) {
+  const button = btn('', action);
+  button.className = 'board-icon';
+  button.setAttribute('aria-label', label);
+  button.title = hint ? label + ' · ' + hint : label;
+  button.append(buttonIcon(icon));
+  return button;
+}
+function controlGroup(label, cls) {
+  const group = el('div', null, cls);
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', label);
+  return group;
+}
 const hints = {
   ...Object.fromEntries(Object.keys(shapes).map((shape) => [shape, '点击放置图形，或拖出大小'])),
   connector: '依次点起点和终点，箭头会跟随节点',
@@ -215,55 +246,49 @@ class ChatBoard extends HTMLElement {
     this.appearance = 'clean';
     this.parents = [];
     this.center = [0, 0];
-    this.scale = 55;
-    const head = el('div', null, 'board-head');
-    this.titleNode = el('strong', '共享画板');
-    this.editBtn = btn('作图', () => {
+    this.scale = paperUnit;
+    const head = controlGroup('画板操作', 'board-head');
+    this.editBtn = iconButton('作图', 'pencil-ruler', () => {
       this.drawer.hidden = !this.drawer.hidden;
       this.editBtn.setAttribute('aria-expanded', String(!this.drawer.hidden));
       if (this.drawer.hidden) this.setMode('select');
+      else this.drawer.querySelector('[data-tool][aria-pressed="true"]')?.focus({preventScroll: true});
     });
     this.editBtn.setAttribute('aria-expanded', 'false');
-    const full = btn('全屏', () => {
+    const full = iconButton('全屏', 'maximize-2', () => {
       if (document.fullscreenElement === this) document.exitFullscreen();
       else this.requestFullscreen?.().catch(() => {});
     });
-    head.append(this.titleNode, this.editBtn, full);
-    this.drawer = el('div', null, 'board-tools');
+    this.addEventListener('fullscreenchange', () => {
+      const expanded = document.fullscreenElement === this, label = expanded ? '退出全屏' : '全屏';
+      full.replaceChildren(buttonIcon(expanded ? 'minimize-2' : 'maximize-2'));
+      full.title = label;
+      full.setAttribute('aria-label', label);
+    });
+    head.append(this.editBtn, full);
+    this.drawer = controlGroup('作图', 'board-tools');
     this.drawer.hidden = true;
-    this.toolset = el('select');
-    this.toolset.setAttribute('aria-label', '作图工具组');
-    this.toolset.add(new Option('白板', 'board'));
-    this.toolset.add(new Option('几何', 'geometry'));
-    this.toolset.onchange = () => this.setMode('select');
-    this.drawer.append(this.toolset);
-    for (const [key, name] of Object.entries(tools)) {
-      const b = btn(name, () => this.setMode(key));
-      b.dataset.tool = key;
-      this.drawer.append(b);
+    this.toolset = 'board';
+    const families = controlGroup('作图工具组', 'board-tool-group');
+    for (const [id, label, icon] of [['board', '白板工具', 'shapes'], ['geometry', '几何工具', 'drafting-compass']]) {
+      const b = iconButton(label, icon, () => { this.toolset = id; this.setMode('select'); });
+      b.dataset.toolset = id;
+      families.append(b);
     }
-    this.lineStyle = el('select');
-    this.lineStyle.setAttribute('aria-label', '画板样式');
-    this.lineStyle.add(new Option('规整样式', 'clean'));
-    this.lineStyle.add(new Option('手绘样式', 'sketch'));
-    this.lineStyle.onchange = () => {
-      this.appearance = this.lineStyle.value;
-      if (!this.noteForm.hidden && !this.labelId && this.note) {
-        this.note.appearance = this.appearance;
-        this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
-        return;
-      }
-      const doc = structuredClone(r.doc),
-        selected = doc.marks.find((m) => m.id === this.selected);
-      if (selected && ['shape', 'connector', 'text'].includes(selected.type) && !r.conflict) {
-        selected.appearance = this.appearance;
-        if (!this.noteForm.hidden && this.labelId === selected.id)
-          this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
-        this.commit(doc, selected.id);
-      }
-    };
-    this.drawer.append(this.lineStyle);
-    this.labelBtn = btn('改名称', () => {
+    const instruments = controlGroup('绘图工具', 'board-tool-group board-instruments');
+    for (const [key, name] of Object.entries(tools)) {
+      const b = iconButton(name, toolIcons[key], () => this.setMode(key), hints[key]);
+      b.dataset.tool = key;
+      instruments.append(b);
+    }
+    this.styles = controlGroup('画板样式', 'board-tool-group');
+    for (const [id, label, icon] of [['clean', '规整样式', 'slash'], ['sketch', '手绘样式', 'line-squiggle']]) {
+      const b = iconButton(label, icon, () => this.setAppearance(id));
+      b.dataset.appearance = id;
+      this.styles.append(b);
+    }
+    this.drawer.append(families, instruments, this.styles);
+    this.labelBtn = iconButton('改名称', 'file-pen-line', () => {
       const mark = r.doc?.marks.find((m) => m.id === this.selected);
       if (mark?.type === 'shape') {
         this.editLabel(mark);
@@ -279,8 +304,16 @@ class ChatBoard extends HTMLElement {
       this.noteInput.focus();
       this.noteInput.select();
     });
-    this.deleteBtn = btn('删除所选', () => this.removeSelection());
-    this.drawer.append(this.labelBtn, this.deleteBtn);
+    this.deleteBtn = iconButton('删除所选', 'trash-2', () => this.removeSelection());
+    this.selectionTools = controlGroup('所选对象', 'board-tool-group');
+    this.selectionTools.append(this.labelBtn, this.deleteBtn);
+    this.drawer.append(this.selectionTools);
+    this.drawer.onkeydown = (e) => {
+      if (e.key === 'Escape') {
+        this.editBtn.click();
+        this.editBtn.focus();
+      }
+    };
     this.surface = svg('svg', {
       class: 'board-surface',
       role: 'group',
@@ -293,12 +326,12 @@ class ChatBoard extends HTMLElement {
     this.noteInput.maxLength = 1000;
     this.noteInput.placeholder = '输入批注';
     this.noteInput.setAttribute('aria-label', '批注文字');
-    const ok = el('button', '保存文字');
+    const ok = iconButton('保存文字', 'check', null);
     ok.type = 'submit';
     this.noteForm.append(
       this.noteInput,
       ok,
-      btn('取消', () => (this.noteForm.hidden = true)),
+      iconButton('取消', 'x', () => (this.noteForm.hidden = true)),
     );
     this.noteForm.onsubmit = (e) => {
       e.preventDefault();
@@ -347,17 +380,24 @@ class ChatBoard extends HTMLElement {
       else await refresh(r);
     });
 
-    const zoom = el('div', null, 'board-zoom');
+    const zoom = controlGroup('画布缩放', 'board-zoom');
+    this.zoomValue = btn('100%', () => this.zoom(paperUnit / this.scale));
+    this.zoomValue.className = 'board-zoom-value';
+    this.zoomValue.title = '恢复到 100%';
     zoom.append(
-      btn('−', () => this.zoom(0.8)),
-      btn('+', () => this.zoom(1.25)),
-      btn('适应', () => {
+      iconButton('缩小画布', 'minus', () => this.zoom(0.8)),
+      this.zoomValue,
+      iconButton('放大画布', 'plus', () => this.zoom(1.25)),
+      iconButton('适应画布', 'scan', () => {
         this.fit();
         this.draw();
       }),
     );
-    foot.append(this.statusNode, this.retry, zoom);
-    this.replaceChildren(head, this.drawer, this.surface, this.noteForm, foot);
+    foot.append(this.statusNode, this.retry);
+    const commands = el('div', null, 'board-commands'), stage = el('div', null, 'board-stage');
+    commands.append(this.drawer, head);
+    stage.append(this.surface, zoom);
+    this.replaceChildren(commands, stage, this.noteForm, foot);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
       this.draw();
@@ -459,6 +499,25 @@ class ChatBoard extends HTMLElement {
     this.noteInput.focus();
     this.noteInput.select();
   }
+  setAppearance(value) {
+    const r = this.record;
+    if (!r.doc || r.conflict) return;
+    this.appearance = value;
+    if (!this.noteForm.hidden && !this.labelId && this.note) {
+      this.note.appearance = value;
+      this.noteInput.classList.toggle('board-handwriting', value === 'sketch');
+    } else {
+      const doc = structuredClone(r.doc), mark = doc.marks.find((m) => m.id === this.selected);
+      if (mark && ['shape', 'connector', 'text'].includes(mark.type)) {
+        mark.appearance = value;
+        if (!this.noteForm.hidden && this.labelId === mark.id)
+          this.noteInput.classList.toggle('board-handwriting', value === 'sketch');
+        this.commit(doc, mark.id);
+        return;
+      }
+    }
+    this.status();
+  }
   activate(id = this.selected, editing = false) {
     const r = this.record;
     if (!r.revision) return;
@@ -503,10 +562,9 @@ class ChatBoard extends HTMLElement {
   update() {
     const r = this.record;
     if (r.doc) {
-      this.titleNode.textContent = r.doc.title;
       this.surface.setAttribute('aria-label', r.doc.title);
       if (!this.initialTools) {
-        this.toolset.value =
+        this.toolset =
           r.doc.geometry.nodes.length && !r.doc.marks.some((m) => m.type === 'shape') ? 'geometry' : 'board';
         this.initialTools = true;
       }
@@ -518,8 +576,8 @@ class ChatBoard extends HTMLElement {
   status() {
     const r = this.record;
     this.toggleAttribute('data-board-error', Boolean(r.error));
-    this.statusNode.textContent =
-      r.error || (r.dirty ? '正在保存…' : this.tip || hints[this.mode] || '拖动对象或平移画板');
+    this.statusNode.textContent = r.error || this.tip || '';
+    this.statusNode.parentElement.hidden = !this.statusNode.textContent;
     this.retry.hidden = !r.error;
     this.retry.textContent = r.conflict ? '载入最新版' : '重试';
 
@@ -530,10 +588,15 @@ class ChatBoard extends HTMLElement {
       r.conflict || !(mark?.type === 'shape' || ['point', 'midpoint', 'intersection'].includes(object?.type));
     this.labelBtn.hidden = this.labelBtn.disabled;
     this.deleteBtn.hidden = !this.selected;
-    const geometric = this.toolset.value === 'geometry';
-    this.lineStyle.hidden = geometric && this.mode !== 'text' && mark?.type !== 'text';
-    this.lineStyle.disabled = !r.doc || r.conflict;
-    this.lineStyle.value = this.appearance;
+    this.selectionTools.hidden = !this.selected;
+    const geometric = this.toolset === 'geometry';
+    this.styles.hidden = geometric && this.mode !== 'text' && mark?.type !== 'text';
+    for (const b of this.drawer.querySelectorAll('[data-toolset]'))
+      b.setAttribute('aria-pressed', String(b.dataset.toolset === this.toolset));
+    for (const b of this.styles.children) {
+      b.disabled = !r.doc || r.conflict;
+      b.setAttribute('aria-pressed', String(b.dataset.appearance === this.appearance));
+    }
     for (const b of this.drawer.querySelectorAll('[data-tool]')) {
       const tool = b.dataset.tool;
       b.hidden = geometryTools.has(tool) ? !geometric : (tool in shapes || tool === 'connector') && geometric;
@@ -597,6 +660,12 @@ class ChatBoard extends HTMLElement {
     this.draw();
   }
   draw() {
+    const percent = Math.round((this.scale / paperUnit) * 100);
+    const percentText = percent < 1 ? '<1%' : percent + '%';
+    if (this.zoomValue.textContent !== percentText || !this.zoomValue.hasAttribute('aria-label')) {
+      this.zoomValue.textContent = percentText;
+      this.zoomValue.setAttribute('aria-label', '当前缩放 ' + percentText + '，恢复到 100%');
+    }
     const doc = this.drag?.doc || this.record.doc;
     if (!doc) return;
     const values = new Geometry().load(doc.geometry).evaluate(),
@@ -776,7 +845,7 @@ class ChatBoard extends HTMLElement {
           ? {...m}
           : {type: 'text', id: markId(), x, y, text: '', appearance: this.appearance};
       this.appearance = this.note.appearance ?? 'clean';
-      this.lineStyle.value = this.appearance;
+      this.status();
       this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
       this.noteInput.value = this.note.text;
       this.noteForm.hidden = false;
@@ -832,7 +901,6 @@ class ChatBoard extends HTMLElement {
     else if (m?.type === 'stroke') action = 'move-stroke';
     if (this.mode === 'select' && m && ['shape', 'connector', 'text'].includes(m.type)) {
       this.appearance = m.appearance ?? 'clean';
-      this.lineStyle.value = m.appearance;
     }
     if (stroke) d.marks.push({id: markId(), type: 'stroke', points: [[x, y]]});
     this.drag = {

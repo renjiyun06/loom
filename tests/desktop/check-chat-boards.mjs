@@ -84,6 +84,25 @@ try {
   await page.goto(origin);
   const panel = '[data-id="board1-assistant"] loom-chat-board';
   await page.waitForSelector(panel + ' .board-point', {visible: true});
+  const boardButton = (label) => panel + ' button[aria-label="' + label + '"]';
+  const percentage = () => page.$eval(panel + ' .board-zoom-value', (e) => e.textContent);
+  const fittedPercentage = await percentage();
+  assert.equal(await page.$(panel + ' strong'), null);
+  assert.equal(await page.$eval(panel + ' .board-foot', (e) => e.checkVisibility()), false);
+  assert.equal(await page.$eval(boardButton('适应画布') + ' use', (e) => e.getAttribute('href')), '#lucide-scan');
+  await page.click(panel + ' .board-zoom-value');
+  assert.equal(await percentage(), '100%');
+  await page.click(boardButton('放大画布'));
+  assert.equal(await percentage(), '125%');
+  await page.click(boardButton('缩小画布'));
+  assert.equal(await percentage(), '100%');
+  await page.click(boardButton('适应画布'));
+  assert.equal(await percentage(), fittedPercentage);
+  await page.click(boardButton('全屏'));
+  await page.waitForSelector(boardButton('退出全屏'), {visible: true});
+  assert.equal(await page.$eval(panel, (e) => document.fullscreenElement === e), true);
+  await page.click(boardButton('退出全屏'));
+  await page.waitForFunction(() => !document.fullscreenElement);
   assert.deepEqual(
     await page.$eval(panel, (e) => [e.previousElementSibling.textContent, e.nextElementSibling.textContent]),
     ['上方', '下方'],
@@ -154,7 +173,7 @@ try {
   assert.deepEqual(read.document.geometry.nodes.at(-1).parents, ['g1', 'g11']);
   assert.equal(read.document.geometry.nodes.at(-2).label, 'M');
   await page.click(panel + ' [data-tool="text"]');
-  const b = await page.$eval(panel + ' svg', (el) => el.getBoundingClientRect().toJSON());
+  const b = await page.$eval(panel + ' .board-surface', (el) => el.getBoundingClientRect().toJSON());
   await page.mouse.click(b.x + 35, b.y + 35);
   await page.type(panel + ' input', 'midpoint');
   await page.keyboard.press('Enter');
@@ -187,7 +206,7 @@ try {
   await page.reload();
   await page.waitForSelector(panel + ' .board-point', {visible: true});
   assert.ok(await page.$eval(panel, (e) => e.clientWidth > 160 && e.clientWidth <= 390));
-  assert.equal(await page.$eval(panel + ' strong', (e) => e.textContent), '继续作图');
+  assert.equal(await page.$eval(panel + ' .board-surface', (e) => e.getAttribute('aria-label')), '继续作图');
   const architecture = run({
     operation: 'create',
     key: 'architecture',
@@ -198,15 +217,18 @@ try {
   await page.setViewport({width: 1100, height: 960});
   await page.reload();
   await page.waitForFunction(
-    (s) => document.querySelector(s + ' strong')?.textContent === '服务架构',
+    (s) => document.querySelector(s + ' .board-surface')?.getAttribute('aria-label') === '服务架构',
     {},
     panel,
   );
   await page.click(panel + ' .board-head button');
-  assert.equal(await page.$eval(panel + ' select', (e) => e.value), 'board');
+  assert.equal(await page.$eval(boardButton('白板工具'), (e) => e.getAttribute('aria-pressed')), 'true');
+  assert.equal(await page.$(panel + ' select'), null);
+  assert.ok(await page.$$eval(panel + ' .board-tools button', (all) =>
+    all.every(b => b.title && b.getAttribute('aria-label') && b.querySelector('svg') && !b.textContent)));
   assert.equal(await page.$eval(panel + ' [data-tool="midpoint"]', (e) => e.hidden), true);
   const tool = async (key) => page.click(panel + ' [data-tool="' + key + '"]');
-  const style = panel + ' [aria-label="画板样式"]';
+  const sketchButton = boardButton('手绘样式');
   async function canvasPoint(fx, fy) {
     await page.$eval(panel + ' .board-surface', (el) =>
       el.scrollIntoView({block: 'nearest', behavior: 'instant'}),
@@ -230,7 +252,7 @@ try {
   await place('rectangle', 'Client', 0.22, 0.45);
   await saved(3);
   await tool('ellipse');
-  await page.select(style, 'sketch');
+  await page.click(sketchButton);
   await page.mouse.click(...(await canvasPoint(0.74, 0.5)));
   await page.type(panel + ' input', 'Service');
   await page.keyboard.press('Enter');
@@ -290,9 +312,7 @@ try {
   );
   for (const [red, green, blue] of palette) assert.ok(red === green && green === blue);
   await page.click(panel + ' .board-head button');
-  const del = await page.$$(panel + ' .board-tools button');
-  for (const button of del)
-    if (await button.evaluate((e) => e.textContent === '删除所选')) await button.click();
+  await page.click(boardButton('删除所选'));
   await saved(9);
   const selectedRef = () =>
     page.evaluate(async () => (await import('/chat-board.mjs')).messageReference('main'));
@@ -426,7 +446,7 @@ try {
   await page.waitForSelector(node('mlabel') + ' .diagram-label tspan', {visible: true});
   await page.click(panel + ' .board-head button');
   await tool('text');
-  await page.select(style, 'sketch');
+  await page.click(sketchButton);
   await page.mouse.click(...(await canvasPoint(0.28, 0.24)));
   await page.keyboard.sendCharacter('中英 ABC 龘');
   await page.keyboard.press('Enter');
@@ -567,7 +587,7 @@ try {
   await assertColors();
   assert.deepEqual(await page.$eval(panel, (e) => e.record.doc.marks), phoneEdits.document.marks);
   await page.click(panel + ' .board-head button');
-  await page.select(panel + ' [aria-label="作图工具组"]', 'geometry');
+  await page.click(boardButton('几何工具'));
   await tool('point');
   await page.mouse.click(...(await canvasPoint(0.8, 0.8)));
   await saved(expectedRevision + 1);

@@ -11,6 +11,9 @@ const names = [
   'layers', 'list-checks', 'mail', 'message-square', 'message-square-reply', 'message-square-text', 'mic', 'minus',
   'network', 'panel-left', 'paperclip', 'pause', 'play', 'plus', 'rotate-ccw', 'rotate-cw', 'scan', 'search', 'send', 'settings',
   'shrink', 'terminal', 'wrench', 'x',
+  'diamond', 'dot', 'drafting-compass', 'ellipse', 'equal', 'git-commit-horizontal', 'line-squiggle',
+  'maximize-2', 'minimize-2', 'mouse-pointer-2', 'move-diagonal', 'move-up-right', 'pen-line',
+  'pencil-ruler', 'rectangle-horizontal', 'shapes', 'slash', 'trash-2', 'type',
 ];
 const html = await readFile(page, 'utf8');
 const eol = html.includes('\r\n') ? '\r\n' : '\n';

@@ -4,6 +4,7 @@ export const shapes = {rectangle: '矩形', ellipse: '椭圆', diamond: '菱形'
 // Diagram paths are generated in local paper units. Panning and zooming only transform
 // those paths, so the same sketch stays still and retains its stroke at every scale.
 const unit = 50;
+export {unit as paperUnit};
 const generator = rough.generator();
 
 export function svg(name, attrs = {}) {

@@ -1218,22 +1218,21 @@ try {
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 4);
   assert.deepEqual(await page.$$eval('#railBoardList > article', cards => cards.map(c => c.dataset.boardId)),
     [id, architecture.id, lettering.id, colored.id]);
-  async function checkBoardGrid() {
-    const cards = await page.$$eval('#railBoardList > article', nodes =>
-      nodes.map(node => node.getBoundingClientRect().toJSON()));
-    for (const [index, card] of cards.entries()) {
-      assert.ok(card.width > 0 && Math.abs(card.width - cards[0].width) <= 1);
-      if (index % 2 === 1) {
-        assert.equal(card.top, cards[index - 1].top);
-        assert.ok(card.left > cards[index - 1].right);
-      }
-      if (index >= 2) {
-        assert.equal(card.left, cards[index - 2].left);
-        assert.ok(card.top > cards[index - 2].bottom);
-      }
+  async function checkBoardColumn() {
+    const {width, boards} = await page.$eval('#railBoardList', list => {
+      const style = getComputedStyle(list);
+      return {
+        width: list.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+        boards: [...list.querySelectorAll('loom-chat-board')].map(board => board.getBoundingClientRect().toJSON()),
+      };
+    });
+    for (const [index, board] of boards.entries()) {
+      assert.ok(Math.abs(board.width - width) <= 1 && board.height >= 230);
+      assert.equal(board.left, boards[0].left);
+      if (index) assert.ok(board.top > boards[index - 1].bottom);
     }
   }
-  await checkBoardGrid();
+  await checkBoardColumn();
   assert.equal(await mountedView.evaluate(el => el.isConnected), true);
   assert.equal(await page.$eval('#railBoardList', list => list.scrollTop), galleryPosition);
   await chooseChat('cedar');
@@ -1363,7 +1362,7 @@ try {
   assert.equal(await page.$eval('#railBoardList > [data-expanded]', card => card.dataset.boardId), colored.id);
   assert.equal(await page.$$eval('#railBoardList > article', cards => cards.filter(card => card.checkVisibility()).length), 1);
   await page.click('#railBoardList > [data-expanded] .board-rail-expand');
-  await checkBoardGrid();
+  await checkBoardColumn();
   const oldFrame = run({operation: 'readReplay', id: geoReplay});
   assert.deepEqual(oldFrame.document, board.document);
   assert.notDeepEqual(oldFrame.document, run({operation: 'read', id}).document);

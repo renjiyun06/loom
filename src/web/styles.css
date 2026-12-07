@@ -394,20 +394,13 @@ a { color: var(--accent); text-underline-offset: .15em; }
 .rail-boards h2 { flex: none; margin: 0; font-size: var(--type-small); font-weight: 600; }
 .rail-boards .rail-header[aria-expanded="true"] { border-block-end: 1px solid var(--line); }
 .rail-boards:has(> .rail-board-list[hidden]) { flex: none; }
-.rail-board-list {
-  --board-preview-height: clamp(9rem, 20vh, 14rem);
-  min-height: 0; overflow: auto; overscroll-behavior: contain; padding: .25rem .65rem .5rem;
-}
-.rail-board-list:not(:has(> [data-expanded])) {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; align-content: start;
-}
-.rail-board-card { min-width: 0; }
+.rail-board-list { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0 .65rem .5rem; }
+.rail-board-card { min-width: 0; padding-block: .25rem .55rem; }
 .rail-board-card loom-chat-board { margin: 0; }
-.rail-board-card:not([data-expanded]) > loom-chat-board:empty { min-height: var(--board-preview-height); }
-.rail-board-card:not([data-expanded]) > loom-chat-board:not(:fullscreen) .board-surface { height: var(--board-preview-height); }
+.rail-board-card loom-chat-board:empty { min-height: clamp(230px, 34vh, 430px); }
 .rail-board-list:has(> [data-expanded]) > .rail-board-card:not([data-expanded]) { display: none; }
 .rail-board-list:has(> [data-expanded]) { flex: 1; }
-.rail-board-card[data-expanded] { height: 100%; display: flex; }
+.rail-board-card[data-expanded] { height: 100%; display: flex; padding-bottom: 0; }
 .rail-board-card[data-expanded] > loom-chat-board { display: flex; flex-direction: column; min-height: 0; }
 .chat-activity-toggle {
   display: flex;

@@ -80,8 +80,8 @@ loom-board-replay .board-sound-prompt {
 [data-replaying] .board-stroke[data-tracing] { fill-opacity: var(--detail-opacity); }
 [data-replaying] :is(.board-point, .board-annotation)[data-tracing] { opacity: var(--point-opacity); }
 loom-chat-board button:hover { background: var(--active); }
-loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true]:where(:not(.board-rail-expand))) { background: var(--active); }
-loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true]:where(:not(.board-rail-expand)), button:focus-visible) {
+loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true]:where(:not(.board-rail-expand, .board-tools-toggle))) { background: var(--active); }
+loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true]:where(:not(.board-rail-expand, .board-tools-toggle)), button:focus-visible) {
   outline: 1px solid var(--focus-line); outline-offset: -1px;
 }
 loom-chat-board button:disabled { opacity: .45; }

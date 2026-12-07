@@ -249,6 +249,17 @@ try {
     Math.abs(bar.inset - titleBars[0].inset) <= 1 && Math.abs(bar.center) <= 1.5), JSON.stringify(titleBars));
   const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
   await expandTools(gallery);
+  const galleryToggle = gallery + ' .board-tools-toggle';
+  assert.equal(await page.$eval(galleryToggle, button => getComputedStyle(button).outlineStyle), 'none');
+  await page.hover('#railBoardsTitle');
+  assert.deepEqual(await page.$eval(galleryToggle, button => [
+    button.ariaExpanded, button.querySelector('use').getAttribute('href'), getComputedStyle(button).backgroundColor,
+  ]), ['true', '#lucide-chevron-right', 'rgba(0, 0, 0, 0)']);
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('Tab');
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('Tab');
+  assert.ok(await page.$eval(galleryToggle, button => button.matches(':focus-visible') && getComputedStyle(button).outlineStyle !== 'none'));
   await page.click(gallery + ' .board-replay-open');
   await checkDrawingOnly(gallery + '[data-replaying]');
   assert.equal(await page.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled)), false);

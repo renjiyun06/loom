@@ -186,7 +186,23 @@ async function assertChatTypography(page, container, phone = false) {
     return [size(message), size(message + ' h2'), size(message + ' h3'),
       size(message + ' h4'), size('.message-time'), size('textarea')];
   });
-  assert.deepEqual(sizes, ['14px', '17px', '16px', '14px', '12px', phone ? '16px' : '14px']);
+  const desktopChat = container === '#chat' && !phone;
+  assert.deepEqual(sizes, desktopChat ? ['15px', '16px', '16px', '16px', '12px', '15px']
+    : ['14px', '17px', '16px', '14px', '12px', phone ? '16px' : '14px']);
+  if (desktopChat) {
+    const styles = await page.$eval(container, root => {
+      const type = selector => {
+        const style = getComputedStyle(root.querySelector(selector));
+        return [style.fontSize, style.lineHeight, style.fontWeight];
+      };
+      return [type('textarea'), type('.message-text h3'), type('.rail-panel-title'),
+        type('#conversationMode'), type('.message-time'), type('#toolbarModel'),
+        getComputedStyle(root.querySelector('.message-time')).fontVariantNumeric,
+        getComputedStyle(root.querySelector('.message-text code')).fontFamily];
+    });
+    assert.deepEqual(styles, [['15px', '24px', '400'], ['16px', '24px', '700'], ['13px', '20px', '600'],
+      ['13px', '20px', '400'], ['12px', '18px', '400'], ['12px', '18px', '400'], 'tabular-nums', 'Consolas, ui-monospace, monospace']);
+  }
 }
 
 async function assertComposerLayout(page, phone = false) {
@@ -3621,16 +3637,21 @@ async function run() {
     await shell.reload();
     await assertTimeline(question.id, ...updates.map(m => m.id), second.id);
     const progressNode = await shell.$('#messageList [data-id="update-2"]');
-    chatHistoryFixture = [earlier, question, ...updates, answer];
-    canvasConversation = {messages:[second, secondAnswer], nextBefore:3, busy:false, olderLatestReplyMessages:[question, ...updates, answer]};
-    await assertTimeline(question.id, ...updates.map(m => m.id), answer.id, second.id, secondAnswer.id);
+    assert.equal(await progressNode.evaluate(row => getComputedStyle(row.querySelector('.message-text')).lineHeight), '20px');
+    const followUp = {...timed('follow-up', 2, 'assistant', 6), replyTo:'order'};
+    const completedTurn = [question, ...updates, answer, followUp];
+    const expectedOrder = [...completedTurn, second, secondAnswer].map(message => message.id);
+    chatHistoryFixture = [earlier, ...completedTurn];
+    canvasConversation = {messages:[second, secondAnswer], nextBefore:3, busy:false, olderLatestReplyMessages:completedTurn};
+    await assertTimeline(...expectedOrder);
+    assert.equal(await shell.$eval('[data-id="follow-up"] .message-text', el => getComputedStyle(el).fontSize), '15px');
     assert.ok(await progressNode.evaluate(row => row.isConnected));
     await shell.click('#loadHistory');
-    await assertTimeline(earlier.id, question.id, ...updates.map(m => m.id), answer.id, second.id, secondAnswer.id);
+    await assertTimeline(earlier.id, ...expectedOrder);
     await shell.reload();
     await shell.waitForSelector('#loadHistory', {visible:true});
     await shell.click('#loadHistory');
-    await assertTimeline(earlier.id, question.id, ...updates.map(m => m.id), answer.id, second.id, secondAnswer.id);
+    await assertTimeline(earlier.id, ...expectedOrder);
     chatHistoryFixture = undefined;
     // One reader is following the bottom; the other has paged back past the latest batch.
     canvasConversation = {messages: messages.slice(48), nextBefore: 49, busy: false};

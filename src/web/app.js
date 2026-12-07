@@ -2511,7 +2511,7 @@ function renderMessagePage(messages, card) {
   if (!messages.length) return;
   const ids = new Set();
   let from = Infinity, through = -Infinity, orderChanged = false;
-  let previousSequence, groupIndex;
+  let previousSequence, groupIndex, finalAnswerSequence;
   for (const message of messages) {
     groupIndex = previousSequence === message.sequence ? groupIndex + 1 : 0;
     previousSequence = message.sequence;
@@ -2526,6 +2526,9 @@ function renderMessagePage(messages, card) {
     }
     if (node.message?.sequence !== message.sequence || node.groupIndex !== groupIndex) orderChanged = true;
     node.groupIndex = groupIndex;
+    // Linked updates after the final answer are follow-up messages and use body type.
+    if (message.role === "assistant" && !message.replyTo) finalAnswerSequence = message.sequence;
+    node.row.classList.toggle("message-progress", Boolean(message.replyTo) && finalAnswerSequence !== message.sequence);
     if (node.message?.sequence !== message.sequence) node.row.dataset.sequence = message.sequence;
     updateMessage(node, message);
   }

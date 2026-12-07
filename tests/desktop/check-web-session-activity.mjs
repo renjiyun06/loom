@@ -187,8 +187,8 @@ async function assertChatTypography(page, container, phone = false) {
       size(message + ' h4'), size('.message-time'), size('textarea')];
   });
   const desktopChat = container === '#chat' && !phone;
-  assert.deepEqual(sizes, desktopChat ? ['14px', '15px', '15px', '15px', '12px', '14px']
-    : ['14px', '17px', '16px', '14px', '12px', phone ? '16px' : '14px']);
+  assert.deepEqual(sizes, phone ? ['14px', '17px', '16px', '14px', '12px', '16px']
+    : ['14px', '15px', '15px', '15px', '12px', '14px']);
   if (desktopChat) {
     const styles = await page.$eval(container, root => {
       const type = selector => {
@@ -2306,7 +2306,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       assert.ok(layout.ordered, 'Tabs, scrollable pane and activity footer should appear in order');
       assert.equal(layout.summaryCount, 1);
       assert.notEqual(...layout.colors);
-      assert.ok(layout.weight === 600 && layout.inactiveWeight < layout.weight);
+      assert.ok(layout.weight === 500 && layout.inactiveWeight < layout.weight);
       assert.equal(layout.underlined, false);
     }
     assert.equal(await page.$('#businessCanvas [data-node-id="channel"]'), null);

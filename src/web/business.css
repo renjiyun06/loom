@@ -513,6 +513,32 @@ details[open] > .mi-disclosure > .ui-icon { transform: rotate(90deg); }
   max-height: none; overflow: visible; padding-inline: .3rem; border-top: 0;
 }
 .bc-queue-idle { margin-inline-start: auto; color: var(--muted); }
+@media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
+  .desktop-business-stage .business-canvas { --bc-emphasis-weight: var(--weight-emphasis); }
+  .desktop-business-stage .bc-detail-body {
+    --bc-panel-title: calc(var(--type-section-title) * var(--bc-panel-type-scale, 1));
+    --bc-panel-subheading: var(--bc-panel-title);
+  }
+  .desktop-business-stage :is(.bc-title, .bc-example-node text, .bc-standing-chat > header h2) {
+    font-size: var(--type-section-title);
+    font-weight: var(--weight-emphasis);
+  }
+  .desktop-business-stage :is(.bc-subtitle, .bc-side-metric, .bc-edge-label, .bc-handoff-label) {
+    font-size: var(--type-small);
+  }
+  .desktop-business-stage .bc-sheet-title { font-size: var(--type-heading); font-weight: var(--weight-emphasis); }
+  .desktop-business-stage :is(.bc-detail-body :is(h2, h3, h4, h5, h6, strong, b, th), .bc-side-metric.needs-attention,
+      .bc-handoff-label, .bc-browser-tab.is-active .bc-tab-caption, .zh-topics [aria-pressed=true],
+      .state-label:is([data-state="running"], [data-state="failed"])) { font-weight: var(--weight-emphasis); }
+  .desktop-business-stage .bc-detail-body .message-text :is(h2, h3, h4, h5, h6) {
+    font-size: var(--bc-panel-title);
+    line-height: var(--leading-body);
+  }
+  .desktop-business-stage :is(.bc-project-content, .bc-snapshot-body, .bc-joke-body, .bc-zhihu-body,
+      .bc-session-browsers, .bc-program-catalog, .bc-material-index, .message-text) {
+    line-height: var(--reading-leading);
+  }
+}
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .desktop-business-stage { display: none; }
   .phone-business-stage { display: flex; flex-direction: column; }

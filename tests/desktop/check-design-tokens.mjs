@@ -25,9 +25,18 @@ try {
   });
   await page.goto('http://design.test/');
   await page.evaluate(() => {
-    // Activity cards are created by the session activity renderer once a session arrives.
-    document.querySelector('#activitySessions').append(Object.assign(document.createElement('article'), {className: 'activity-card'}));
+    // These three titles are normally populated by their respective page renderers.
+    document.querySelector('#messageList').innerHTML = '<li><div class="message-text"><h2>回复标题</h2></div></li>';
+    document.querySelector('#activitySessions').innerHTML =
+      '<article class="activity-card"><h2 class="activity-card-heading"><span class="session-name">会话</span></h2></article>';
+    document.querySelector('#businessCanvas').innerHTML = '<g class="bc-node"><text class="bc-title">项目</text></g>';
   });
+  const titleStyles = () => page.evaluate(() =>
+    ['#messageList h2', '#activitySessions .session-name', '#businessCanvas .bc-title'].map(selector => {
+      const style = getComputedStyle(document.querySelector(selector));
+      return [style.fontFamily.split(',')[0].trim(), style.fontSize, style.fontWeight];
+    }));
+  assert.deepEqual(await titleStyles(), Array(3).fill(['"Noto Sans SC"', '15px', '500']));
   const borders = () => page.evaluate(() => ['#composer', '#activitySessions .activity-card', '#businessMinimap'].map(selector =>
     getComputedStyle(document.querySelector(selector)).borderTopWidth));
   const initial = await borders();
@@ -36,16 +45,21 @@ try {
   groups.global.values['--border-width'] = probeWidth;
   groups.global.values['--business-grid-step'] = '23px';
   groups.desktop.values['--chat-padding'] = '17px';
+  Object.assign(groups.desktopTypography.values, {
+    '--font-ui': 'serif', '--type-section-title': '19px', '--weight-emphasis': '575',
+  });
   groups.compact.values['--chat-padding'] = '13px';
   // Substitute the generated stylesheet only in this browser document.
   await page.addStyleTag({content: renderDesignTokens(shared, groups)});
   assert.deepEqual(await borders(), [probeWidth, probeWidth, probeWidth]);
+  assert.deepEqual(await titleStyles(), Array(3).fill(['serif', '19px', '575']));
   assert.equal(await page.$eval('.desktop-business-stage', stage => getComputedStyle(stage).backgroundSize), '23px 23px');
   const chatPadding = () => page.$eval(':root', node => getComputedStyle(node).getPropertyValue('--chat-padding').trim());
   assert.equal(await chatPadding(), '17px');
   await page.setViewport({width: 390, height: 844});
   await page.waitForFunction(() => matchMedia('(max-width: 52rem)').matches);
   assert.equal(await chatPadding(), '13px');
+  assert.ok((await titleStyles()).every(([font, size, weight]) => font !== 'serif' && size !== '19px' && weight !== '575'));
 
   groups.global.values['--chat-default-share'] = '58';
   groups.global.values['--activity-default-share'] = '63';

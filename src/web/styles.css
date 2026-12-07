@@ -216,11 +216,14 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   }
 }
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
-  .chat {
-    --chat-font: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
-    --chat-code-font: Consolas, ui-monospace, monospace;
-    --chat-reading-leading: 1.6;
-    --chat-control-line: 1.25rem;
+  .chat, .activity-page, .desktop-business-stage {
+    --font-ui: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    --code-font: Consolas, ui-monospace, monospace;
+    --type-section-title: var(--type-reading);
+    --weight-regular: 400;
+    --weight-emphasis: var(--weight-medium);
+    --reading-leading: 1.6;
+    --control-line: 1.25rem;
   }
 }
 @media (max-width: 52rem), (pointer: coarse) {
@@ -1623,35 +1626,41 @@ button[aria-expanded="true"] > .activity-card-chevron {
 
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
   .message-scroll { scrollbar-gutter: stable; }
-  .chat { font-family: var(--chat-font); }
-  .chat .message-list .message-text {
+  .chat, .activity-page, .desktop-business-stage {
+    font-family: var(--font-ui);
+    font-weight: var(--weight-regular);
+  }
+  :is(.chat, .bc-standing-chat) .message-list .message-text,
+  .activity-page .chat-turn-message {
     font-size: var(--type-body);
-    line-height: var(--chat-reading-leading);
+    line-height: var(--reading-leading);
   }
-  .chat .composer textarea {
-    line-height: var(--chat-reading-leading);
+  :is(.chat, .bc-standing-chat) .composer textarea {
+    line-height: var(--reading-leading);
   }
-  .chat .message-list .message-text :is(h2, h3, h4, h5, h6),
-  .chat .empty-chat h2 {
-    font-size: var(--type-reading);
+  :is(.chat .message-list, .bc-standing-chat, .activity-page) .message-text :is(h2, h3, h4, h5, h6),
+  :is(.chat, .bc-standing-chat) .empty-chat h2, .activity-page .session-name {
+    font-size: var(--type-section-title);
     line-height: var(--leading-body);
   }
-  .chat .message-text :is(h2, h3, h4, h5, h6, strong, b, th),
-  .chat .empty-chat h2, .chat .rail-panel-title, .chat .artifact-card strong,
-  .chat .chat-options button[aria-selected="true"] { font-weight: var(--weight-medium); }
-  .chat .message-text :is(pre, code) { font-family: var(--chat-code-font); }
-  .chat .rail-panel-title {
+  :is(.chat, .activity-page, .desktop-business-stage) .message-text :is(h2, h3, h4, h5, h6, strong, b, th),
+  :is(.chat, .activity-page, .desktop-business-stage) :is(.empty-chat h2, .rail-panel-title, .artifact-card strong, .chat-options button[aria-selected="true"]),
+  .activity-page .session-name { font-weight: var(--weight-emphasis); }
+  :is(.chat, .activity-page, .desktop-business-stage) .message-text :is(pre, code) { font-family: var(--code-font); }
+  :is(.chat, .activity-page, .bc-standing-chat) .rail-panel-title {
     font-size: var(--type-small);
-    line-height: var(--chat-control-line);
+    line-height: var(--control-line);
   }
-  .chat .message-progress .message-text { color: var(--muted); }
-  .chat :is(.chat-turn-message, .chat-summary-title,
+  :is(.chat, .desktop-business-stage) .message-progress .message-text { color: var(--muted); }
+  .activity-page :is(.chat-summary-title, .activity-message, .call-queue),
+  :is(.chat, .bc-standing-chat) :is(.chat-turn-message, .chat-summary-title,
       .call-queue, .message-state, .composer-status, .composer-notice, .chat-picker,
       .quiet, .jump, .activity-message) {
     font-size: var(--type-small);
-    line-height: var(--chat-control-line);
+    line-height: var(--control-line);
   }
-  .chat :is(.message-time, .message-voice-time, .chat-summary-meta, .composer-model, .composer-usage, .queue-count) {
+  .activity-page :is(.session-config, .session-context, .chat-summary-meta, .queue-count),
+  :is(.chat, .bc-standing-chat) :is(.message-time, .message-voice-time, .chat-summary-meta, .composer-model, .composer-usage, .queue-count) {
     font-size: var(--type-caption);
     line-height: var(--leading-body);
     font-variant-numeric: tabular-nums;

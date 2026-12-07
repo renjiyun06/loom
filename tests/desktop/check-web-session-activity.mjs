@@ -3195,7 +3195,7 @@ async function run() {
       return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
     }
     if (pathname === '/api/chat-entries') return request.respond({contentType: 'application/json',
-      body: JSON.stringify({sessions: ['main', 'cedar']})});
+      body: JSON.stringify({sessions: chatOnly ? ['main', 'daily', 'cedar'] : ['main', 'cedar']})});
     if (pathname === '/api/mode' || pathname === '/api/chat/cedar/mode') {
       const owner = pathname.includes('/cedar/') ? 'cedar' : 'main';
       if (request.method() === 'POST') {
@@ -3588,6 +3588,23 @@ async function run() {
       assert.ok(Object.values(placement).every(Boolean), JSON.stringify(placement));
     };
     await verifyPickerPosition();
+    const railOrder = () => shell.$$eval('#railChatList button', rows => rows.map(row => row.dataset.id));
+    assert.deepEqual(await railOrder(), ['main', 'daily', 'cedar']);
+    await shell.click('#railChatList [data-id="cedar"]');
+    assert.deepEqual(await railOrder(), ['cedar', 'main', 'daily']);
+    assert.equal(await shell.$eval('#railChatList [aria-current="true"]', row => row === document.activeElement), true);
+    await chooseChat('main');
+    assert.deepEqual(await railOrder(), ['main', 'cedar', 'daily']);
+    await shell.click('#railChatsTitle');
+    await shell.waitForFunction(() => !document.querySelector('#railChatList button').checkVisibility() &&
+      localStorage.getItem('loom-chat-list-collapsed') === 'true');
+    await shell.reload();
+    await shell.waitForSelector('#railChatsTitle', {visible:true});
+    assert.equal(await shell.$eval('#railChats', list => list.open), false);
+    await shell.focus('#railChatsTitle');
+    await shell.keyboard.press('Enter');
+    await shell.waitForSelector('#railChatList button', {visible:true});
+    assert.deepEqual(await railOrder(), ['main', 'cedar', 'daily']);
     const chooseMode = async id => {
       await shell.click('#conversationMode');
       await shell.click('#modeOptions [data-id="' + id + '"]');
@@ -3633,7 +3650,7 @@ async function run() {
     await checkMode('default');
     await chooseChat('main');
     await checkMode('humor', 'default');
-    assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', opts => opts.map(o => o.dataset.id)), ['main', 'cedar']);
+    assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', opts => opts.map(o => o.dataset.id)), ['main', 'daily', 'cedar']);
     await shell.focus('#chatSession');
     await shell.keyboard.press('ArrowDown');
     await shell.keyboard.press('End');
@@ -3642,7 +3659,7 @@ async function run() {
     await shell.keyboard.press('Escape');
     assert.equal(await shell.$eval('#chatSession', el => document.activeElement === el && el.getAttribute('aria-expanded') === 'false'), true);
     await shell.type('#messageInput', '主会话草稿');
-    await chooseChat('cedar');
+    await shell.click('#railChatList [data-id="cedar"]');
     await shell.waitForFunction(() => document.querySelector('#messageList').textContent === 'Cedar 独立进展' ||
       document.querySelector('[data-id="cedar-update-assistant"]')?.textContent.includes('Cedar 独立进展'));
     await checkChatMath();

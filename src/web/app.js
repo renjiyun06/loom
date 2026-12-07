@@ -74,6 +74,32 @@ const voiceLabels = new Map(Object.entries({
 const activeVoiceStates = new Set(["preparing", "uploading", "processing", "transcribing", "correcting"]);
 const chatPicker = $("chatSession");
 const chatOptions = $("chatOptions");
+const railChats = $("railChats");
+const railChatList = $("railChatList");
+const recentChatsKey = "loom-chat-recent-sessions";
+let recentChats = [];
+function readRecentChats() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(recentChatsKey));
+    recentChats = Array.isArray(saved) ? saved.filter(id => typeof id === "string") : [];
+  } catch {}
+}
+readRecentChats();
+try {
+  if (railChats) railChats.open = localStorage.getItem("loom-chat-list-collapsed") !== "true";
+} catch {}
+window.addEventListener("storage", event => {
+  if (event.key !== recentChatsKey) return;
+  readRecentChats();
+  renderRailChats();
+});
+railChats?.addEventListener("toggle", () => {
+  try { localStorage.setItem("loom-chat-list-collapsed", String(!railChats.open)); } catch {}
+});
+railChatList?.addEventListener("click", event => {
+  const row = event.target.closest("button[data-id]");
+  if (row) selectChat(row.dataset.id);
+});
 let registeredChats = ["main"];
 const chatDrafts = new Map();
 let chatId = "main";
@@ -97,6 +123,7 @@ async function refreshChatEntries() {
     registeredChats = data.sessions;
     businessPage?.refreshChatEntries();
     chatOptions.replaceChildren(...registeredChats.map(id => pickerOption(id, chatLabel(id))));
+    if (railChats) railChats.hidden = false;
     updateChatLabels();
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
@@ -131,6 +158,12 @@ function chatDraft(id = chatId) {
 }
 
 function bindChat(id) {
+  readRecentChats();
+  if (registeredChats.includes(id) && recentChats[0] !== id) {
+    recentChats = [id, ...recentChats.filter(other => other !== id && registeredChats.includes(other))];
+    try { localStorage.setItem(recentChatsKey, JSON.stringify(recentChats)); } catch {}
+    if (id === chatId) renderRailChats();
+  }
   if (id === chatId) return;
   Object.assign(chatDraft(), {text: messageInput.value, files, error: $("composerError").textContent});
   chatId = id;
@@ -171,6 +204,25 @@ function businessSessionChat() {
   };
 }
 
+function renderRailChats() {
+  if (!railChatList || railChats.hidden) return;
+  const focusedId = railChatList.contains(document.activeElement) ? document.activeElement.dataset.id : null;
+  const ordered = new Set([...recentChats.filter(id => registeredChats.includes(id)), ...registeredChats]);
+  railChatList.replaceChildren(...Array.from(ordered, id => {
+    const row = element("button", "rail-chat-row");
+    row.type = "button";
+    row.dataset.id = id;
+    row.append(element("span", "", chatLabel(id)));
+    if (id === chatId) {
+      row.setAttribute("aria-current", "true");
+      row.append(LoomIcons.create("check"));
+    }
+    return row;
+  }));
+  railChatList.scrollTop = 0;
+  if (focusedId) Array.from(railChatList.children).find(row => row.dataset.id === focusedId)?.focus();
+}
+
 function updateChatLabels() {
   const label = chatLabel();
   if (chatPicker) {
@@ -179,7 +231,8 @@ function updateChatLabels() {
     for (const option of chatOptions.children) option.setAttribute("aria-selected", String(option.dataset.id === chatId));
   }
   $("chat")?.setAttribute("aria-label", label);
-  $("chatActivityRail")?.setAttribute("aria-label", label + "活动与调用队列");
+  renderRailChats();
+  $("chatActivityRail")?.setAttribute("aria-label", "会话列表、" + label + "活动与调用队列");
   $("callQueue")?.setAttribute("aria-label", label + "调用队列");
 }
 
@@ -1216,6 +1269,7 @@ function leaveChat(message = "") {
   chatDrafts.clear();
   chatId = "main";
   if (chatPicker) { showChatOptions(false); $("chatPicker").hidden = true; registeredChats = ["main"]; }
+  if (railChats) { railChats.hidden = true; railChatList.replaceChildren(); }
   resetChatView();
   chatActivity?.setSession?.(chatId);
   updateChatLabels();
@@ -2469,6 +2523,7 @@ function showVoiceError(message = "") {
 function updateComposer() {
   const sending = pendingSend();
   if (chatPicker) chatPicker.disabled = !authenticated || Boolean(sending || recording || toolbarAction);
+  if (railChatList) railChatList.disabled = chatPicker.disabled;
   const phase = recording?.phase;
   const textLocked = sending === "message";
   const attachmentsLocked = Boolean(sending) || phase === "finishing";

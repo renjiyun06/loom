@@ -226,6 +226,19 @@ try {
       return [b.x + b.width / 2, b.y + b.height / 2];
     }, target);
   }
+  async function blankPoint(boardSelector) {
+    return page.$eval(boardSelector + ' .board-surface', surface => {
+      surface.scrollIntoView({block: 'nearest', behavior: 'instant'});
+      const rect = surface.getBoundingClientRect();
+      for (const fy of [.12, .5, .8]) {
+        for (const fx of [.05, .25, .8]) {
+          const point = [rect.left + fx * rect.width, rect.top + fy * rect.height];
+          if (document.elementFromPoint(...point) === surface) return point;
+        }
+      }
+      throw Error('No visible blank canvas point');
+    });
+  }
   const peerPoint = () => page.$eval(gallery + ' [data-object="g1"] circle.hit', el =>
     [el.getAttribute('cx'), el.getAttribute('cy')]);
   const initialPeer = await peerPoint();
@@ -271,6 +284,12 @@ try {
     }
   }
   await saved(2);
+  assert.ok(await page.$(gallery + ' [data-object="g1"].selected'));
+  await page.mouse.click(...(await blankPoint(gallery)));
+  assert.equal(await page.$(panel + ' [data-object].selected'), null);
+  assert.equal(await page.$(gallery + ' [data-object].selected'), null);
+  assert.equal(await page.$eval('#draftBoardContext', group => group.hidden), true);
+  assert.deepEqual(await page.$eval(panel, view => [view.record.revision, view.record.undo.length]), [2, 1]);
   const original = run({operation: 'read', id, revision: 1}),
     moved = run({operation: 'read', id});
   assert.notDeepEqual(original.values.g10, moved.values.g10);
@@ -712,6 +731,16 @@ try {
     assert.deepEqual(await selectedRef(), {id: colored.id, revision: expectedRevision, selected: id});
   }
   const phoneEdits = readColored();
+  const emptyTouch = await blankPoint(panel);
+  await single('touchStart', emptyTouch);
+  await single('touchMove', [emptyTouch[0] + 20, emptyTouch[1] + 10]);
+  await single('touchEnd');
+  assert.equal((await selectedRef()).selected, 'mb');
+  await single('touchStart', await blankPoint(panel));
+  await single('touchEnd');
+  assert.equal(await selectedRef(), null);
+  assert.equal(await page.$eval('#draftBoardContext', group => group.hidden), true);
+  assert.equal(readColored().revision, phoneEdits.revision);
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
   await assertColors();
@@ -962,6 +991,14 @@ try {
     const target = document.querySelector('[data-id="gallery-12"] loom-chat-board[data-board-id="' + id + '"]');
     return target && Math.abs(target.getBoundingClientRect().top - document.querySelector('#messageScroll').getBoundingClientRect().top) < 12;
   }, {}, colored.id);
+  await page.click(otherPoint);
+  const otherBoardSelection = await selectedRef();
+  await withShift(() => page.click(node('ma') + ' .diagram-paper'));
+  await withShift(clickB);
+  assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'mb']);
+  await page.mouse.click(...(await blankPoint(panel)));
+  assert.deepEqual(await selectedRef(), otherBoardSelection);
+  assert.equal(await page.$$eval(selectedChip, chips => chips.length), 1);
   console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');
   console.log('Passed selection deletion, dependent objects, board and text undo shortcuts, and contextual phone actions.');
   console.log('Passed multi-board selections, removable composer chips, pinned sent labels, voice, retries and mobile.');

@@ -22,9 +22,9 @@ function storeReferences(chat, refs) {
   else sessionStorage.removeItem(activeKey(chat));
   for (const board of records.values()) {
     if (board.chat !== chat) continue;
-    const selected = refs.find((ref) => ref.id === board.id)?.selected ?? null;
+    const ref = refs.find((ref) => ref.id === board.id);
     for (const view of board.views) {
-      if (view.mode === 'select') view.selected = selected;
+      if (!ref || view.mode === 'select') view.selected = ref?.selected ?? null;
       view.update();
     }
   }
@@ -33,6 +33,7 @@ function storeReferences(chat, refs) {
 export function removeReference(chat, id, objectId) {
   const refs = draftReferences(chat).flatMap((ref) => {
     if (ref.id !== id) return [ref];
+    if (objectId == null) return [];
     const ids = selectionIds(ref).filter((key) => key !== objectId);
     return ids.length ? [reference(id, ref.revision, ids)] : [];
   });
@@ -1111,8 +1112,9 @@ class ChatBoard extends HTMLElement {
     if (!a || a.pointer !== e.pointerId) return;
     this.move(e);
     this.cancelDrag();
-    if (a.action === 'marquee') {
+    if (a.action === 'marquee' || a.touchSelection) {
       if (a.box && this.record.doc === a.doc) this.selectInBox(a.box, a.extendSelection);
+      else if (!a.moved && !a.extendSelection) removeReference(this.record.chat, this.record.id);
       this.update();
       return;
     }

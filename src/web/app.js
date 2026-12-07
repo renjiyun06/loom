@@ -123,8 +123,12 @@ async function refreshChatEntries() {
     registeredChats = data.sessions;
     businessPage?.refreshChatEntries();
     chatOptions.replaceChildren(...registeredChats.map(id => pickerOption(id, chatLabel(id))));
+    const transcript = $("chatActivityPanel")?.querySelector(".activity-transcript");
+    const atActivityEnd = transcript?.clientHeight &&
+      transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <= 2;
     if (railChats) railChats.hidden = false;
     updateChatLabels();
+    if (atActivityEnd) transcript.scrollTop = transcript.scrollHeight;
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
     const url = new URL(location.href);
@@ -157,7 +161,7 @@ function chatDraft(id = chatId) {
   return chatDrafts.get(id);
 }
 
-function bindChat(id) {
+function bindChat(id, leavingPosition) {
   readRecentChats();
   if (registeredChats.includes(id) && recentChats[0] !== id) {
     recentChats = [id, ...recentChats.filter(other => other !== id && registeredChats.includes(other))];
@@ -165,7 +169,14 @@ function bindChat(id) {
     if (id === chatId) renderRailChats();
   }
   if (id === chatId) return;
-  Object.assign(chatDraft(), {text: messageInput.value, files, error: $("composerError").textContent});
+  const position = leavingPosition === undefined ? rememberChatPosition() : leavingPosition;
+  Object.assign(chatDraft(), {
+    text: messageInput.value, files, error: $("composerError").textContent,
+    history: position && {
+      position, before: historyBefore, latest: latestSequence, activeMessageId, suspendedMessageId,
+      messages: Array.from(messageList.children, row => messageNodes.get(row.dataset.id).message),
+    },
+  });
   chatId = id;
   resetChatView(true);
   const draft = chatDraft();
@@ -175,8 +186,22 @@ function bindChat(id) {
   showError("composerError", draft.error);
   chatActivity?.setSession?.(id);
   updateChatLabels();
+  if (draft.history) {
+    const {position, before, latest, messages} = draft.history;
+    chatReadingPosition = position;
+    following = false;
+    historyBefore = before;
+    latestSequence = latest;
+    activeMessageId = draft.history.activeMessageId;
+    suspendedMessageId = draft.history.suspendedMessageId;
+    renderMessagePage(messages);
+    for (const node of mediaNodes) node.refreshMediaAt = 0;
+    updateHistoryButton();
+    draft.history = undefined;
+  }
   renderDraftFiles();
   resizeComposer();
+  restoreChatPosition(chatReadingPosition);
   updateComposer();
   refreshState();
 }
@@ -186,19 +211,21 @@ function businessSessionChat() {
   return {
     element: panel, input: messageInput, close: panel.querySelector("header button"),
     show({sessionId, title}) {
+      const position = rememberChatPosition();
       chatBeforePanel = chatId;
       $("businessSessionChatTitle").textContent = title;
       panel.append(messageScroll, chatBottom);
-      bindChat(sessionId);
+      bindChat(sessionId, position);
       syncWorkspacePage();
       resizeComposer();
     },
     hide() {
       const previous = chatBeforePanel;
+      chatReadingPosition = rememberChatPosition();
       chatBeforePanel = undefined;
       $("chat").append(messageScroll, chatBottom);
       readingSurface = authenticated && workspacePage === "chat" ? "chat" : null;
-      if (authenticated && previous) bindChat(previous);
+      if (authenticated && previous) bindChat(previous, chatReadingPosition);
       syncVoiceSurface();
     },
   };
@@ -286,6 +313,7 @@ let drawerBusinessOpen = false;
 let drawerQueueOpen = false;
 let readingSurface = "chat";
 let chatReadingPosition;
+let restoredScrollTop;
 let busy = false;
 let activeMessageId;
 let suspendedMessageId;
@@ -516,9 +544,22 @@ function messageOffset(row) {
 }
 
 function rememberChatPosition() {
+  if (!readingSurface || !messageScroll.clientHeight) return chatReadingPosition;
+  if (messageScroll.scrollTop === restoredScrollTop) return chatReadingPosition;
+  if (!messageList.childElementCount || atLatestMessage()) return null;
   const top = messageScroll.getBoundingClientRect().top;
   const anchor = Array.from(messageList.children).find(row => row.getBoundingClientRect().bottom > top);
-  return {anchor, offset: anchor && messageOffset(anchor), scrollTop: messageScroll.scrollTop};
+  return {id: anchor?.dataset.id, offset: anchor && messageOffset(anchor), scrollTop: messageScroll.scrollTop};
+}
+
+function restoreChatPosition(position) {
+  if (!readingSurface || !messageScroll.clientHeight) return;
+  if (!position) { scrollToLatest(); return; }
+  const anchor = messageNodes.get(position.id)?.row;
+  messageScroll.scrollTop = anchor ? messageScroll.scrollTop + messageOffset(anchor) - position.offset : position.scrollTop;
+  restoredScrollTop = messageScroll.scrollTop;
+  following = false;
+  $("jumpButton").hidden = false;
 }
 
 const phoneNav = $("phoneNav");
@@ -613,7 +654,7 @@ function syncWorkspacePage() {
     business && chatBeforePanel && !phoneNavigation.matches ? "business" : null;
   const readerChanged = nextReader !== readingSurface;
   if (readerChanged && readingSurface) {
-    chatReadingPosition = following ? null : rememberChatPosition();
+    chatReadingPosition = rememberChatPosition();
   }
   const chatPane = $("chat");
   workspacePage = page;
@@ -661,12 +702,7 @@ function syncWorkspacePage() {
     stopToolbarRead();
     refreshToolbar(true);
     if (chat) resizeComposer();
-    const position = chatReadingPosition;
-    if (position) {
-      const {anchor, offset, scrollTop} = position;
-      messageScroll.scrollTop = anchor?.isConnected ? messageScroll.scrollTop + messageOffset(anchor) - offset : scrollTop;
-      updateFollowing();
-    } else scrollToLatest();
+    restoreChatPosition(chatReadingPosition);
   }
 }
 
@@ -1238,6 +1274,7 @@ function resetChatView(switching = false) {
   // The floating toolbar keeps its own destination when a canvas chat opens or closes.
   if (!switching || (voiceRecipients.hidden && !inlineVoice.dataset.recipient)) closeInlineVoice();
   chatReadingPosition = undefined;
+  restoredScrollTop = undefined;
   if (!switching) {
     clearRecording();
     $("audioInput").value = "";
@@ -1317,11 +1354,13 @@ async function refreshState() {
   const timeout = window.setTimeout(() => request.abort(), 12000);
   try {
     const state = await readMessagePage("state", request.signal);
+    if (request !== poll) return;
     const missing = [];
     let before = state.nextBefore;
     // A backgrounded tab may miss more than one page of incoming messages.
     while (latestSequence !== undefined && before > latestSequence + 1) {
       const page = await readMessagePage(`history?before=${before}`, request.signal);
+      if (request !== poll) return;
       missing.push(page.messages);
       before = page.nextBefore;
     }
@@ -1514,15 +1553,22 @@ loginForm.addEventListener("submit", async (event) => {
 });
 
 function scrollToLatest() {
-  if (!readingSurface) return;
+  if (!readingSurface || !messageScroll.clientHeight) return;
+  restoredScrollTop = undefined;
+  chatReadingPosition = undefined;
   following = true;
   messageScroll.scrollTop = messageScroll.scrollHeight;
   $("jumpButton").hidden = true;
 }
 
+function atLatestMessage() {
+  return messageScroll.scrollHeight - messageScroll.scrollTop - messageScroll.clientHeight < 64;
+}
+
 function updateFollowing() {
-  if (!readingSurface) return;
-  following = messageScroll.scrollHeight - messageScroll.scrollTop - messageScroll.clientHeight < 64;
+  if (!readingSurface || !messageScroll.clientHeight || !messageList.childElementCount ||
+      messageScroll.scrollTop === restoredScrollTop) return;
+  following = atLatestMessage();
   $("jumpButton").hidden = following;
 }
 
@@ -2102,6 +2148,7 @@ async function actOnMessage(node, action) {
 }
 
 function updateMessage(node, data) {
+  if (!node.card) node.message = data;
   const owner = node.card?.id ?? chatId;
   const media = node.card?.media ?? mediaNodes;
   const user = data.role === "user";
@@ -2935,11 +2982,18 @@ $("jumpButton").addEventListener("click", () => {
   messageScroll.focus({ preventScroll: true });
 });
 messageScroll.addEventListener("scroll", () => {
-  if (!readingSurface) return;
+  if (!readingSurface || messageScroll.scrollTop === restoredScrollTop) return;
+  restoredScrollTop = undefined;
   updateFollowing();
   if (!following && !historyFailed && messageScroll.scrollTop < 96) loadOlderMessages();
 }, { passive: true });
-new ResizeObserver(() => { if (following) scrollToLatest(); }).observe(messageScroll);
+// Boards, diagrams and images can finish laying out after the message rows return.
+const chatSizeObserver = new ResizeObserver(() => {
+  if (following) scrollToLatest();
+  else if (messageScroll.scrollTop === restoredScrollTop) restoreChatPosition(chatReadingPosition);
+});
+chatSizeObserver.observe(messageScroll);
+chatSizeObserver.observe(messageList);
 document.addEventListener("visibilitychange", () => {
   syncWorkspacePage();
   if (!document.hidden && authenticated) {

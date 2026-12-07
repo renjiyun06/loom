@@ -3102,6 +3102,7 @@ async function run() {
   messages.at(-6).at = desktopActive.at;
   let phoneMessageState;
   let canvasConversation;
+  let cedarReadingFixture;
   const firstState = Promise.withResolvers();
   let settingsRead;
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
@@ -3222,6 +3223,7 @@ async function run() {
         'call-queue': {current: {id: 'cedar-check', title: 'Cedar 队列检查'}, waiting: []},
         messages: {id: 'cedar-submission'},
       };
+      if (route === 'state' && cedarReadingFixture) endpoints.state = cedarReadingFixture;
       if (route === 'state' && sentMessage?.includes('Cedar keyboard draft'))
         endpoints.state.messages.push({id:'cedar-keyboard-reply', sequence:2, role:'assistant', text:'Cedar 已收到'});
       return request.respond({status: route in endpoints ? 200 : 404, contentType: 'application/json', body: JSON.stringify(endpoints[route] ?? {})});
@@ -3605,6 +3607,68 @@ async function run() {
     await shell.keyboard.press('Enter');
     await shell.waitForSelector('#railChatList button', {visible:true});
     assert.deepEqual(await railOrder(), ['main', 'cedar', 'daily']);
+    // One reader is following the bottom; the other has paged back past the latest batch.
+    canvasConversation = {messages: messages.slice(48), nextBefore: 49, busy: false};
+    cedarReadingFixture = {messages: messages.map((m, i) => ({
+      id: 'cedar-reading-' + i, sequence: i + 1, role: 'assistant', text: 'Cedar 历史 ' + i,
+    })), nextBefore: null, busy: false};
+    await shell.reload();
+    const row = id => '#messageList [data-id="' + id + '"]';
+    const atBottom = () => shell.waitForFunction(() => {
+      const s = document.querySelector('#messageScroll');
+      return s.scrollHeight > s.clientHeight && s.scrollHeight - s.clientHeight - s.scrollTop <= 2;
+    });
+    const readAt = id => shell.$eval(row(id), el => {
+      const s = document.querySelector('#messageScroll');
+      s.scrollTop += el.getBoundingClientRect().top - s.getBoundingClientRect().top + 6;
+      return el.getBoundingClientRect().top - s.getBoundingClientRect().top;
+    });
+    const expectReading = (id, offset) => shell.waitForFunction((sel, offset) => {
+      const el = document.querySelector(sel), s = document.querySelector('#messageScroll');
+      return el && Math.abs(el.getBoundingClientRect().top - s.getBoundingClientRect().top - offset) <= 2;
+    }, {}, row(id), offset);
+    await shell.waitForSelector(row('desktop-user'));
+    await atBottom();
+    await chooseChat('cedar');
+    await shell.waitForSelector(row('cedar-reading-63'));
+    await atBottom();
+    const cedarOffset = await readAt('cedar-reading-12');
+    await shell.click('#railChatList [data-id="main"]');
+    await shell.waitForSelector(row('desktop-user'));
+    await atBottom();
+    await shell.$eval('#loadHistory', b => b.click());
+    await shell.waitForSelector(row('fixture-12'));
+    const mainOffset = await readAt('fixture-12');
+    await chooseChat('cedar');
+    await expectReading('cedar-reading-12', cedarOffset);
+    canvasConversation.messages.push({id: 'unseen-main', sequence: 65, role: 'assistant', text: '新回复'});
+    await chooseChat('main');
+    await shell.waitForSelector(row('unseen-main'));
+    await expectReading('fixture-12', mainOffset);
+    await shell.$eval(row('fixture-2'), el => { el.style.minHeight = '320px'; });
+    await expectReading('fixture-12', mainOffset);
+    await shell.evaluate(() => {
+      document.querySelector('#railChatList [data-id="cedar"]').click();
+      document.querySelector('#railChatList [data-id="main"]').click();
+    });
+    await expectReading('fixture-12', mainOffset);
+    await shell.click('#jumpButton');
+    await atBottom();
+    await chooseChat('cedar');
+    await expectReading('cedar-reading-12', cedarOffset);
+    canvasConversation.messages.push({id: 'latest-main', sequence: 66, role: 'assistant', text: '又一条回复'});
+    await chooseChat('main');
+    await shell.waitForSelector(row('latest-main'));
+    await atBottom();
+    await shell.setViewport({width: 390, height: 844});
+    await chooseChat('cedar');
+    await expectReading('cedar-reading-12', cedarOffset);
+    await chooseChat('main');
+    await shell.waitForSelector(row('latest-main'));
+    await atBottom();
+    await shell.setViewport({width: 1280, height: 760});
+    cedarReadingFixture = canvasConversation = undefined;
+    await shell.reload();
     const chooseMode = async id => {
       await shell.click('#conversationMode');
       await shell.click('#modeOptions [data-id="' + id + '"]');

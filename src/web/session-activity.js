@@ -26,10 +26,12 @@ globalThis.LoomSessionActivity = (() => {
     running: "运行中", queued: "排队中", idle: "空闲", unbound: "未绑定",
     inProgress: "进行中", started: "已开始", completed: "已完成", done: "已完成",
     failed: "失败", error: "失败", interrupted: "已中断", cancelled: "已取消",
-    canceled: "已取消", pending: "等待中", unknown: "未知",
+    canceled: "已取消", pending: "等待中", paused: "已暂停", unknown: "状态未知",
   }));
   const names = new Map([["github-trending", "GitHub Trending"], ["zhihu-recommendations", "知乎推荐"]]);
   const liveWindowLimit = 120;
+
+  function stateLabel(state) { return states.get(state) || state || "状态未知"; }
 
   function element(tag, className, value) {
     const node = document.createElement(tag);
@@ -312,7 +314,7 @@ globalThis.LoomSessionActivity = (() => {
         list.insertBefore(card.root, before || null);
       }
       card.state.dataset.state = session.state || "";
-      text(card.stateLabel, states.get(session.state) || session.state || "状态未知");
+      text(card.stateLabel, stateLabel(session.state));
       const effort = session.effort ? session.effort.charAt(0).toUpperCase() + session.effort.slice(1) : "";
       notice(card.model, session.modelLabel || session.model || "");
       notice(card.effort, effort);
@@ -1582,5 +1584,5 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  return {create, createChat, createEventFeed, createRollingSummary, createTranscript};
+  return {create, createChat, createEventFeed, createRollingSummary, createTranscript, stateLabel};
 })();

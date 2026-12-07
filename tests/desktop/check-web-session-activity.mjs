@@ -3039,8 +3039,13 @@ async function run() {
     const feed = window.activityFeed = {clients, opens: 0, overviewOpens: 0, resumes: [], holdReady: false, send(item) {
       log.push(item);
       if (!this.holdReady) for (const client of clients) client.enqueue(frame('activity', item, item.revision + '-' + item.seq));
+    }, snapshot(sessions) {
+      for (const client of overviewClients) client.enqueue(frame('snapshot', {sessions}));
     }, session(item) {
       for (const client of overviewClients) client.enqueue(frame('session', item));
+    }, disconnectOverview() {
+      for (const client of overviewClients) client.close();
+      overviewClients.clear();
     }, ready() {
       this.holdReady = false;
       for (const client of clients) replay(client, client.cursor);
@@ -3592,8 +3597,30 @@ async function run() {
     await verifyPickerPosition();
     const railOrder = () => shell.$$eval('#railChatList button', rows => rows.map(row => row.dataset.id));
     assert.deepEqual(await railOrder(), ['main', 'daily', 'cedar']);
+    await shell.waitForFunction(() => activityFeed.overviewOpens === 1);
+    await shell.evaluate(() => activityFeed.snapshot([{id:'main', state:'idle'}, {id:'cedar', state:'running'}, {id:'daily', state:'queued'}]));
+    const statusRow = (id, state) => `#railChatList [data-id="${id}"][data-state="${state}"]`;
+    const workingRow = await shell.waitForSelector(statusRow('cedar', 'running'));
+    assert.deepEqual(await workingRow.evaluate(row => [row.innerText.includes('运行中'), getComputedStyle(row).backgroundColor,
+      getComputedStyle(row.querySelector('.rail-chat-state')).color]), [true, 'rgb(247, 251, 248)', 'rgb(40, 105, 65)']);
+    assert.equal(await shell.$eval(statusRow('daily', 'queued') + ' .rail-chat-state', s => s.textContent), '排队中');
+    await workingRow.focus();
+    await shell.evaluate(() => {
+      activityFeed.session({id:'cedar', state:'idle'});
+      activityFeed.session({id:'main', state:'running'});
+    });
+    await shell.waitForSelector(statusRow('main', 'running') + '[aria-current="true"]');
+    await shell.waitForSelector(statusRow('cedar', 'idle') + ':focus');
+    assert.deepEqual(await workingRow.evaluate(row => [row.isConnected, row.querySelector('.rail-chat-state').textContent]), [true, '空闲']);
+    assert.deepEqual(await railOrder(), ['main', 'daily', 'cedar']);
+    await shell.evaluate(() => activityFeed.disconnectOverview());
+    await shell.waitForSelector(statusRow('main', 'unknown'));
+    await shell.waitForFunction(() => activityFeed.overviewOpens === 2);
+    await shell.evaluate(() => activityFeed.session({id:'cedar', state:'running'}));
+    await shell.waitForSelector(statusRow('cedar', 'running'));
     await shell.click('#railChatList [data-id="cedar"]');
     assert.deepEqual(await railOrder(), ['cedar', 'main', 'daily']);
+    await shell.waitForSelector(statusRow('cedar', 'running') + '[aria-current="true"]');
     assert.equal(await shell.$eval('#railChatList [aria-current="true"]', row => row === document.activeElement), true);
     await chooseChat('main');
     assert.deepEqual(await railOrder(), ['main', 'cedar', 'daily']);

@@ -95,6 +95,7 @@ window.addEventListener("storage", event => {
 });
 railChats?.addEventListener("toggle", () => {
   try { localStorage.setItem("loom-chat-list-collapsed", String(!railChats.open)); } catch {}
+  syncRailChatStatus();
 });
 railChatList?.addEventListener("click", event => {
   const row = event.target.closest("button[data-id]");
@@ -128,6 +129,7 @@ async function refreshChatEntries() {
       transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <= 2;
     if (railChats) railChats.hidden = false;
     updateChatLabels();
+    syncRailChatStatus();
     if (atActivityEnd) transcript.scrollTop = transcript.scrollHeight;
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
@@ -239,7 +241,8 @@ function renderRailChats() {
     const row = element("button", "rail-chat-row");
     row.type = "button";
     row.dataset.id = id;
-    row.append(element("span", "", chatLabel(id)));
+    row.append(element("span", "rail-chat-name", chatLabel(id)), element("span", "rail-chat-state"));
+    paintRailChatStatus(row);
     if (id === chatId) {
       row.setAttribute("aria-current", "true");
       row.append(LoomIcons.create("check"));
@@ -359,6 +362,42 @@ const activityClient = {
     headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
 };
+const railSessionStates = new Map();
+let railStatusVisible = false;
+function paintRailChatStatus(row) {
+  const state = railSessionStates.get(row.dataset.id) || "unknown";
+  if (row.dataset.state === state) return;
+  row.dataset.state = state;
+  setText(row.querySelector(".rail-chat-state"), window.LoomSessionActivity?.stateLabel?.(state) || "状态未知");
+}
+function clearRailChatStatus() {
+  railSessionStates.clear();
+  for (const row of railChatList.children) paintRailChatStatus(row);
+}
+const railStatusFeed = railChatList && window.LoomSessionActivity?.createEventFeed({
+  openStream: activityClient.openOverview, onUnauthorized: activityClient.onUnauthorized, types: ["snapshot", "session"],
+  onFrame(type, payload) {
+    if (type === "snapshot") {
+      railSessionStates.clear();
+      for (const {id, state} of payload.sessions) railSessionStates.set(id, state);
+      for (const row of railChatList.children) paintRailChatStatus(row);
+    } else if (railSessionStates.get(payload.id) !== payload.state) {
+      railSessionStates.set(payload.id, payload.state);
+      const row = railChatList.querySelector(`[data-id="${CSS.escape(payload.id)}"]`);
+      if (row) paintRailChatStatus(row);
+    }
+  },
+  onStatus(message) { if (message) clearRailChatStatus(); },
+});
+function syncRailChatStatus(visible = authenticated && !document.hidden && !chatRail?.hidden && !railChats?.hidden && railChats?.open) {
+  if (!railStatusFeed || visible === railStatusVisible) return;
+  railStatusVisible = visible;
+  if (visible) railStatusFeed.start();
+  else {
+    railStatusFeed.stop();
+    clearRailChatStatus();
+  }
+}
 async function openArtifactViewer(target, trigger) {
   const generation = session;
   try {
@@ -669,6 +708,7 @@ function syncWorkspacePage() {
   }
   const showRail = readingSurface === "chat" && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
   if (chatRail) chatRail.hidden = !showRail;
+  syncRailChatStatus();
   const showPhoneActivity = readingSurface === "chat" && phoneNavigation.matches &&
     Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
@@ -3005,6 +3045,7 @@ window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", () => { closeInlineVoice(); clearRecording(); });
+window.addEventListener("pagehide", () => syncRailChatStatus(false));
 window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.hide(); chatActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);

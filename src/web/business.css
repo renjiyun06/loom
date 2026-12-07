@@ -133,15 +133,15 @@
 .bc-tag-bg { fill: var(--active); pointer-events: none; }
 .bc-tag-text { font-size: var(--type-caption); }
 .bc-node[data-state="running"] {
-  --node-line: #76ae8a;
-  --node-surface: #f7fbf8;
-  --state-ink: #286941;
+  --node-line: var(--working-line);
+  --node-surface: var(--working-surface);
+  --state-ink: var(--working-ink);
 }
 .bc-node:is([data-state="queued"], [data-state="paused"]) { --state-ink: #845a1a; }
 .bc-node:is([data-state="failed"], [data-state="interrupted"]) { --state-ink: #94383c; }
 @media (prefers-reduced-motion: no-preference) {
   .bc-node[data-state="running"] .bc-shape { animation: bc-working 2.8s ease-in-out infinite; }
-  @keyframes bc-working { 50% { stroke: #398159; } }
+  @keyframes bc-working { 50% { stroke: var(--working-pulse); } }
 }
 @media (hover: hover) {
   .bc-node:hover:not([data-node-id="browser"], [data-state="running"], :has(.bc-voice-button:hover)) { --node-line: var(--focus-line); --node-surface: var(--active); }

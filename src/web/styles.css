@@ -108,6 +108,10 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   --accent: #333;
   --active: #f6f6f6;
   --subtle: #fafafa;
+  --working-line: #76ae8a;
+  --working-surface: #f7fbf8;
+  --working-ink: #286941;
+  --working-pulse: #398159;
   --font-ui: system-ui, -apple-system, "Microsoft YaHei", sans-serif;
   --board-handwriting: "Loom Hand Latin", "Loom Hand Common", "Loom Hand Extended", cursive;
   --type-caption: .75rem;
@@ -364,12 +368,19 @@ a { color: var(--accent); text-underline-offset: .15em; }
   margin: 0; padding: 0 .5rem .4rem; border: 0;
 }
 .rail-chat-row {
-  display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-width: 0;
-  min-height: 1.65rem; padding: .18rem .4rem; border: 0; border-radius: .3rem;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto .85rem; align-items: center; gap: .5rem; min-width: 0;
+  min-height: 1.65rem; padding: .18rem .4rem; border: 1px solid transparent; border-radius: .3rem;
   color: var(--ink); background: transparent; text-align: start; font-size: var(--type-small);
 }
-.rail-chat-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-chat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-chat-row[aria-current="true"] { background: var(--active); font-weight: 600; }
+.rail-chat-state { color: var(--muted); font-weight: 400; font-size: var(--type-caption); white-space: nowrap; }
+.rail-chat-row[data-state="running"] { border-color: var(--working-line); background: var(--working-surface); }
+.rail-chat-row[data-state="running"] .rail-chat-state { color: var(--working-ink); font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .rail-chat-row[data-state="running"] { animation: rail-working 2.8s ease-in-out infinite; }
+  @keyframes rail-working { 50% { border-color: var(--working-pulse); } }
+}
 .rail-chat-row .ui-icon { flex: none; width: .85rem; height: .85rem; }
 .rail-panel-title {
   display: none;

@@ -230,21 +230,25 @@ try {
       rect('chatActivityToggle').right <= rect('queueToggle').left + 1];
   });
   assert.deepEqual(railLayout, [true, true, true]);
-  await page.waitForSelector('#railChats[open] > summary', {visible: true});
+  assert.equal(await page.$('#railChatList'), null);
+  async function chooseChat(id) {
+    await page.click('#chatSession');
+    await page.click('#chatOptions [data-id="' + id + '"]');
+  }
   const headerEdges = await page.evaluate(() => {
     const edge = (selector, side) => getComputedStyle(document.querySelector(selector))
       .getPropertyValue('border-block-' + side);
-    return [edge('#chatActivityPanel', 'start'), edge('#railBoardsTitle', 'end'), edge('#railChatsTitle', 'end')];
+    return [edge('#chatActivityPanel', 'start'), edge('#railBoardsTitle', 'end')];
   });
   assert.match(headerEdges[0], /^1px solid /);
-  assert.deepEqual(headerEdges.slice(1), [headerEdges[0], headerEdges[0]]);
+  assert.equal(headerEdges[1], headerEdges[0]);
   const titleBars = await page.$$eval('#chatActivityRail .rail-header', bars => bars.map(bar => {
     const range = document.createRange();
     range.selectNodeContents(bar.querySelector('.rail-panel-title') || bar);
     const text = range.getBoundingClientRect(), box = bar.getBoundingClientRect();
     return {height: box.height, inset: text.left - box.left, center: (text.top + text.bottom - box.top - box.bottom) / 2};
   }));
-  assert.equal(titleBars.length, 4);
+  assert.equal(titleBars.length, 3);
   assert.ok(titleBars.every(bar => bar.height === titleBars[0].height &&
     Math.abs(bar.inset - titleBars[0].inset) <= 1 && Math.abs(bar.center) <= 1.5), JSON.stringify(titleBars));
   const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
@@ -1232,10 +1236,10 @@ try {
   await checkBoardGrid();
   assert.equal(await mountedView.evaluate(el => el.isConnected), true);
   assert.equal(await page.$eval('#railBoardList', list => list.scrollTop), galleryPosition);
-  await page.click('#railChatList [data-id="cedar"]');
+  await chooseChat('cedar');
   await page.waitForSelector('#railBoards[hidden]');
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 0);
-  await page.click('#railChatList [data-id="main"]');
+  await chooseChat('main');
   await waitForBoardBottom();
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 4);
   await page.setViewport({width: 1000, height: 600});
@@ -1252,7 +1256,7 @@ try {
     [button.querySelector('use')?.getAttribute('href'), button.textContent.trim(), button.ariaLabel, button.title]);
   const expectedSource = ['#lucide-message-square-reply', '', '回到原消息', '回到原消息'];
   assert.deepEqual(await sourceIcon(), expectedSource);
-  const panelBounds = () => page.evaluate(() => ['railMonitor', 'railBoards', 'railChats'].map(id => {
+  const panelBounds = () => page.evaluate(() => ['railMonitor', 'railBoards'].map(id => {
     const rect = document.getElementById(id).getBoundingClientRect();
     return [rect.top, rect.height];
   }));
@@ -1316,19 +1320,17 @@ try {
     await page.waitForSelector('#railBoards:not([hidden])');
     const choices = await page.evaluate(() => {
       const toggles = ['chatActivityToggle', 'queueToggle', 'railBoardsTitle'].map(id => document.getElementById(id));
-      const sessionListOpen = document.getElementById('railChats').open;
       return [
-        [...toggles.map(button => button.ariaExpanded === 'true'), sessionListOpen],
-        [...toggles.map(button => !document.getElementById(button.getAttribute('aria-controls')).hidden), sessionListOpen],
+        toggles.map(button => button.ariaExpanded === 'true'),
+        toggles.map(button => !document.getElementById(button.getAttribute('aria-controls')).hidden),
       ];
     });
     assert.deepEqual(choices, [expected, expected]);
   }
   await page.click('#chatActivityToggle');
   await page.click('#railBoardsTitle');
-  await page.click('#railChatsTitle');
   await page.reload();
-  await assertPanelChoices([false, true, false, false]);
+  await assertPanelChoices([false, true, false]);
   await page.click('#railBoardsTitle');
   await waitForBoardBottom();
   await expandTools(lastBoard);
@@ -1337,16 +1339,13 @@ try {
   await expandTools(lastBoard);
   await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
   assert.equal((await railView()).visibleCards, 1);
-  await assertPanelChoices([false, true, true, false]);
+  await assertPanelChoices([false, true, true]);
   assert.ok(await page.$eval('#queueToggle', button => button.checkVisibility()));
-  assert.ok(await page.$eval('#railChatsTitle', summary => summary.checkVisibility()));
   await page.click('#railBoardsTitle');
-  await page.click('#railChatsTitle');
-  await page.waitForSelector('#railChatList [data-id="cedar"]', {visible: true});
-  await page.click('#railChatList [data-id="cedar"]');
+  await chooseChat('cedar');
   await page.waitForSelector('#railBoards[hidden]');
-  await page.click('#railChatList [data-id="main"]');
-  await assertPanelChoices([false, true, false, true]);
+  await chooseChat('main');
+  await assertPanelChoices([false, true, false]);
   await page.click('#railBoardsTitle');
   await expandTools(lastBoard);
   await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
@@ -1354,7 +1353,7 @@ try {
   await page.click('#chatActivityToggle');
   await page.click('#queueToggle');
   await page.reload();
-  await assertPanelChoices([true, false, true, true]);
+  await assertPanelChoices([true, false, true]);
   await waitForBoardBottom();
   assert.equal((await railView()).visibleCards, 4);
   await expandTools(lastBoard);

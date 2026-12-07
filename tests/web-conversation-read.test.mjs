@@ -88,7 +88,7 @@ test('authenticated state and history read committed chat data while GT is pause
   assert.deepEqual(history.body.messages.map(message => [message.id, message.text]),
     [['past-user', 'older message'], ['past-assistant', 'saved reply']]);
   const registeredChats = JSON.parse(await fs.readFile(new URL('../config/chat-entries.json', import.meta.url), 'utf8'));
-  assert.deepEqual((await request('/api/chat-entries')).body.sessions, registeredChats);
+  assert.deepEqual((await request('/api/chat-entries')).body, {sessions: registeredChats});
   assert.equal((await request('/api/chat/cedar/state', {})).status, 401);
   assert.equal((await request('/api/chat/tool-only/state')).status, 404);
   const cedarDir = path.join(fixture, 'chat-sessions', 'cedar');

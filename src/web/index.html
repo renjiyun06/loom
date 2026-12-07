@@ -197,7 +197,7 @@ SOFTWARE.</metadata>
             <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
           </button>
         </header>
-        <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动、调用队列、画板与会话切换" hidden>
+        <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动、调用队列与画板" hidden>
           <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>
           <div class="rail-monitor" id="railMonitor">
             <button class="rail-header chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
@@ -232,13 +232,6 @@ SOFTWARE.</metadata>
             </button></h2>
             <div id="railBoardList" class="rail-board-list" tabindex="0" aria-label="会话画板列表"></div>
           </section>
-          <details class="rail-chats" id="railChats" open hidden>
-            <summary class="rail-header chat-activity-toggle" id="railChatsTitle">
-              <span class="rail-panel-title">会话</span>
-              <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
-            </summary>
-            <fieldset class="rail-chat-list" id="railChatList" aria-labelledby="railChatsTitle"></fieldset>
-          </details>
         </aside>
         <div class="message-scroll" id="messageScroll" tabindex="-1" aria-label="聊天记录">
           <div class="history">
@@ -367,7 +360,7 @@ SOFTWARE.</metadata>
                       <span id="chatSessionName">主会话</span>
                       <svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><use href="#lucide-chevron-down"></use></svg>
                     </button>
-                    <div class="chat-options" id="chatOptions" role="listbox" aria-label="聊天会话" aria-orientation="horizontal" hidden></div>
+                    <div class="chat-options" id="chatOptions" role="listbox" aria-label="聊天会话" hidden></div>
                   </div>
                   <div class="composer-model" role="group" aria-label="当前模型配置">
                     <span><span class="sr-only">模型 </span><span id="toolbarModel">—</span></span>

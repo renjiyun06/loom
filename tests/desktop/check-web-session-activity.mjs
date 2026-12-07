@@ -3042,13 +3042,8 @@ async function run() {
     const feed = window.activityFeed = {clients, overviewClients, opens: 0, overviewOpens: 0, resumes: [], holdReady: false, send(item) {
       log.push(item);
       if (!this.holdReady) for (const client of clients) client.enqueue(frame('activity', item, item.revision + '-' + item.seq));
-    }, snapshot(sessions) {
-      for (const client of overviewClients) client.enqueue(frame('snapshot', {sessions}));
     }, session(item) {
       for (const client of overviewClients) client.enqueue(frame('session', item));
-    }, disconnectOverview() {
-      for (const client of overviewClients) client.close();
-      overviewClients.clear();
     }, ready() {
       this.holdReady = false;
       for (const client of clients) replay(client, client.cursor);
@@ -3079,7 +3074,6 @@ async function run() {
     };
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
-    ...['main','cedar','daily','alder'].map(id => ['/icons/sessions/' + id + '.webp', ['icons/sessions/' + id + '.webp','image/webp']]),
     ['/zhihu-reader.js', ['zhihu-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
@@ -3207,8 +3201,7 @@ async function run() {
       return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
     }
     if (pathname === '/api/chat-entries') return request.respond({contentType: 'application/json',
-      body: JSON.stringify({sessions: chatEntryIds, icons: Object.fromEntries(chatEntryIds.filter(id =>
-        assets.has('/icons/sessions/' + id + '.webp')).map(id => [id, '/icons/sessions/' + id + '.webp']))})});
+      body: JSON.stringify({sessions: chatEntryIds})});
     if (pathname === '/api/mode' || pathname === '/api/chat/cedar/mode') {
       const owner = pathname.includes('/cedar/') ? 'cedar' : 'main';
       if (request.method() === 'POST') {
@@ -3607,57 +3600,12 @@ async function run() {
       assert.ok(Object.values(placement).every(Boolean), JSON.stringify(placement));
     };
     await verifyPickerPosition();
-    const railOrder = () => shell.$$eval('#railChatList button', rows => rows.map(row => row.dataset.id));
-    assert.deepEqual(await railOrder(), ['main', 'daily', 'cedar']);
-    await shell.waitForFunction(() => activityFeed.overviewOpens === 1);
-    await shell.evaluate(() => activityFeed.snapshot([{id:'main', state:'idle'}, {id:'cedar', state:'running'}, {id:'daily', state:'queued'}]));
-    const statusRow = (id, state) => `#railChatList [data-id="${id}"][data-state="${state}"]`;
-    const workingRow = await shell.waitForSelector(statusRow('cedar', 'running'));
-    await shell.waitForFunction(() => [...document.querySelectorAll('#railChatList img')].every(img => img.naturalWidth > 0));
-    assert.deepEqual(await workingRow.evaluate(row => [row.innerText, row.ariaLabel, row.querySelector('img').naturalWidth,
-      getComputedStyle(row.querySelector('.session-avatar')).boxShadow !== 'none']), ['', 'cedar，运行中', 160, true]);
-    await shell.mouse.move(0, 0);
-    assert.deepEqual(await shell.$eval(statusRow('daily', 'queued'), row =>
-      [row.ariaLabel, getComputedStyle(row.firstElementChild).boxShadow]), ['daily，排队中', 'none']);
-    await workingRow.focus();
-    await shell.evaluate(() => {
-      activityFeed.session({id:'cedar', state:'idle'});
-      activityFeed.session({id:'main', state:'running'});
-    });
-    await shell.waitForSelector(statusRow('main', 'running') + '[aria-current="true"]');
-    await shell.waitForSelector(statusRow('cedar', 'idle') + ':focus');
-    assert.deepEqual(await workingRow.evaluate(row => [row.isConnected, row.ariaLabel,
-      getComputedStyle(row.firstElementChild).boxShadow]), [true, 'cedar，空闲', 'none']);
-    assert.deepEqual(await railOrder(), ['main', 'daily', 'cedar']);
-    await shell.evaluate(() => activityFeed.disconnectOverview());
-    await shell.waitForSelector(statusRow('main', 'unknown'));
-    await shell.waitForFunction(() => activityFeed.overviewOpens === 2);
-    await shell.evaluate(() => activityFeed.session({id:'cedar', state:'running'}));
-    await shell.waitForSelector(statusRow('cedar', 'running'));
-    const beforeClick = await workingRow.boundingBox();
-    await shell.click('#railChatList [data-id="cedar"]');
-    assert.deepEqual(await railOrder(), ['main', 'daily', 'cedar']);
-    await shell.waitForSelector(statusRow('cedar', 'running') + '[aria-current="true"]');
-    assert.ok(await workingRow.evaluate(row => row === document.activeElement));
-    assert.deepEqual(await workingRow.boundingBox(), beforeClick);
-    await shell.click('#railChatsTitle');
-    await shell.waitForFunction(() => !document.querySelector('#railChats').open &&
-      !document.querySelector('#railChatList button').checkVisibility());
-    await shell.click('#railChatsTitle');
-    await shell.waitForSelector('#railChatList button[data-id="cedar"]:first-child', {visible:true});
-    assert.deepEqual(await railOrder(), ['cedar', 'main', 'daily']);
-    await chooseChat('main');
-    assert.deepEqual(await railOrder(), ['cedar', 'main', 'daily']);
-    await shell.click('#railChatsTitle');
-    await shell.waitForFunction(() => !document.querySelector('#railChatList button').checkVisibility() &&
-      localStorage.getItem('loom-chat-list-collapsed') === 'true');
-    await shell.reload();
-    await shell.waitForSelector('#railChatsTitle', {visible:true});
-    assert.equal(await shell.$eval('#railChats', list => list.open), false);
-    await shell.focus('#railChatsTitle');
-    await shell.keyboard.press('Enter');
-    await shell.waitForSelector('#railChatList button', {visible:true});
-    assert.deepEqual(await railOrder(), ['main', 'cedar', 'daily']);
+    assert.equal(await shell.$('#railChatList'), null);
+    await shell.click('#chatSession');
+    assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', options =>
+      options.map(option => option.textContent)), ['主会话', 'daily', 'cedar']);
+    assert.equal(await shell.evaluate(() => activityFeed.overviewOpens), 0);
+    await shell.keyboard.press('Escape');
     // A can finish while B is active. Polls and older pages keep both groups intact.
     const timed = (id, sequence, role, second) => ({id, sequence, role, text: id,
       at: new Date(Date.UTC(2026, 11, 7, 10, 0, second)).toISOString()});
@@ -3727,7 +3675,7 @@ async function run() {
     await shell.waitForSelector(row('cedar-reading-63'));
     await atBottom();
     const cedarOffset = await readAt('cedar-reading-12');
-    await shell.click('#railChatList [data-id="main"]');
+    await chooseChat('main');
     await shell.waitForSelector(row('desktop-user'));
     await atBottom();
     await shell.$eval('#loadHistory', b => b.click());
@@ -3742,8 +3690,10 @@ async function run() {
     await shell.$eval(row('fixture-2'), el => { el.style.minHeight = '320px'; });
     await expectReading('fixture-12', mainOffset);
     await shell.evaluate(() => {
-      document.querySelector('#railChatList [data-id="cedar"]').click();
-      document.querySelector('#railChatList [data-id="main"]').click();
+      document.querySelector('#chatSession').click();
+      document.querySelector('#chatOptions [data-id="cedar"]').click();
+      document.querySelector('#chatSession').click();
+      document.querySelector('#chatOptions [data-id="main"]').click();
     });
     await expectReading('fixture-12', mainOffset);
     await shell.click('#jumpButton');
@@ -3827,7 +3777,7 @@ async function run() {
     await shell.keyboard.press('Escape');
     assert.equal(await shell.$eval('#chatSession', el => document.activeElement === el && el.getAttribute('aria-expanded') === 'false'), true);
     await shell.type('#messageInput', '主会话草');
-    await shell.click('#railChatList [data-id="cedar"]');
+    await chooseChat('cedar');
     await shell.waitForFunction(() => document.querySelector('#messageList').textContent === 'Cedar 独立进展' ||
       document.querySelector('[data-id="cedar-update-assistant"]')?.textContent.includes('Cedar 独立进展'));
     await checkChatMath();
@@ -3910,15 +3860,11 @@ async function run() {
     await shell.waitForFunction(() => parseFloat(document.documentElement.style.getPropertyValue('--visible-height')) === visualViewport.height);
     await checkMode('eli5');
     await shell.click('#chatSession');
-    await shell.waitForFunction(() => activityFeed.overviewClients.size > 0);
-    await shell.evaluate(() => activityFeed.session({id:'daily', state:'running'}));
-    await shell.waitForSelector('#chatOptions [data-id="daily"][data-state="running"]');
     assert.ok(await shell.$eval('#chatOptions', list => {
-      const buttons = [...list.children], bounds = list.getBoundingClientRect();
-      return bounds.left >= 0 && bounds.right <= innerWidth && buttons.every(b =>
-        b.innerText === '' && b.offsetTop === buttons[0].offsetTop && b.querySelector('img')?.naturalWidth > 0);
+      const bounds = list.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth && [...list.children].every(button => button.innerText.trim());
     }));
-    await shell.keyboard.press('ArrowRight');
+    await shell.keyboard.press('ArrowDown');
     assert.equal(await shell.evaluate(() => document.activeElement.dataset.id), 'daily');
     await shell.keyboard.press('Escape');
     assert.equal(await shell.$eval('#modeName', label => label.innerText), 'ELI5');
@@ -3958,25 +3904,20 @@ async function run() {
     await expectDraft('主会话草稿');
     await shell.waitForFunction(() => document.querySelector('#phoneQueuePanel #queueCalls')?.textContent.includes('整理会议记录'));
     await shell.setViewport({width:960, height:720});
-    await shell.waitForSelector('#chatActivityRail > #railMonitor:has(> #callQueue) ~ #railChats', {visible:true});
+    await shell.waitForSelector('#chatActivityRail > #railMonitor:has(> #callQueue)', {visible:true});
     chatEntryIds.push(...Array.from({length:18}, (_, i) => 'research-session-' + (i + 1)));
     await shell.reload();
-    await shell.waitForSelector('#railChatList [data-id="research-session-18"]');
-    for (const width of [960, 1440]) {
-      await shell.setViewport({width, height:720});
-      const list = await shell.$eval('#railChatList', group => {
-        const rows = Array.from(group.children, row => row.getBoundingClientRect());
-        return {count:rows.length, singleRow:rows.every((row, i) => row.top === rows[0].top && row.width >= 44 &&
-          (!i || row.left >= rows[i - 1].right)), scrolls:group.scrollWidth > group.clientWidth && group.clientHeight === group.scrollHeight,
-          belowQueue:group.getBoundingClientRect().top >= document.querySelector('#queueToggle').getBoundingClientRect().bottom,
-          atFoot:Math.abs(group.closest('details').getBoundingClientRect().bottom -
-            document.querySelector('#chatActivityRail').getBoundingClientRect().bottom) <= 1};
-      });
-      assert.equal(list.count, chatEntryIds.length);
-      assert.ok(list.singleRow && list.scrolls && list.belowQueue && list.atFoot, JSON.stringify(list));
-    }
-    await shell.focus('#railChatList button:last-child');
-    assert.ok(await shell.$eval('#railChatList', group => group.scrollLeft > 0));
+    await shell.waitForSelector('#chatSession', {visible:true});
+    await shell.click('#chatSession');
+    await shell.keyboard.press('End');
+    assert.ok(await shell.$eval('#chatOptions', list => {
+      const option = document.activeElement, bounds = list.getBoundingClientRect();
+      const row = option.getBoundingClientRect();
+      return option.textContent === 'research-session-18' && list.scrollTop > 0 &&
+        row.top >= bounds.top && row.bottom <= bounds.bottom;
+    }));
+    await shell.keyboard.press('Escape');
+    await shell.setViewport({width:1440, height:720});
     const divider = '#chatWidthSeparator';
     const chatWidths = () => shell.evaluate(() => {
       const width = id => document.getElementById(id).getBoundingClientRect().width;

@@ -986,6 +986,14 @@ try {
   const expandButton = lastBoard + ' .board-head button[aria-controls="railBoardList"]';
   assert.equal(await page.$('#railBoardList :is(h3, header)'), null);
   assert.equal(await page.$('#messageList loom-chat-board :is(.board-source, .board-rail-expand)'), null);
+  const sourceIcon = () => page.$eval(sourceButton, button =>
+    [button.querySelector('use')?.getAttribute('href'), button.textContent.trim(), button.ariaLabel, button.title]);
+  const expectedSource = ['#lucide-message-square-reply', '', '回到原消息', '回到原消息'];
+  assert.deepEqual(await sourceIcon(), expectedSource);
+  const panelBounds = () => page.evaluate(() => ['railMonitor', 'railBoards', 'railChats'].map(id => {
+    const rect = document.getElementById(id).getBoundingClientRect();
+    return [rect.top, rect.height];
+  }));
   const railView = () => page.$eval(lastBoard, board => {
     const list = document.getElementById('railBoardList');
     const chat = document.getElementById('messageScroll').getBoundingClientRect();
@@ -995,13 +1003,26 @@ try {
       full: !!document.fullscreenElement, scale: board.scale, visibleCards: [...list.children].filter(c => c.checkVisibility()).length};
   });
   const beforeExpand = await railView();
+  const beforePanels = await panelBounds();
   assert.ok(beforeExpand.right >= 0 && beforeExpand.right < 12 && beforeExpand.bottom >= 0 && beforeExpand.bottom < 12);
   await page.click(expandButton);
   const expanded = await railView();
-  assert.ok(expanded.height > beforeExpand.height + 100);
+  assert.deepEqual(await panelBounds(), beforePanels);
+  assert.ok(await page.$eval(lastBoard, board => {
+    const list = document.getElementById('railBoardList');
+    const bounds = list.getBoundingClientRect(), card = board.getBoundingClientRect();
+    const inset = parseFloat(getComputedStyle(list).paddingBottom);
+    return card.height > 0 && card.top >= bounds.top && card.top - bounds.top < 8 &&
+      Math.abs(bounds.bottom - inset - card.bottom) <= 1;
+  }), 'The expanded board should fill the board list within its original panel');
   assert.deepEqual([expanded.full, expanded.visibleCards, expanded.chatWidth, expanded.chatTop, expanded.scale],
     [false, 1, beforeExpand.chatWidth, beforeExpand.chatTop, beforeExpand.scale]);
   assert.equal(await page.$eval(expandButton, button => button.ariaLabel), '返回画板列表');
+  await page.hover(expandButton);
+  assert.equal(await page.$eval(expandButton, button => getComputedStyle(button).outlineStyle), 'none');
+  await page.focus(sourceButton);
+  await page.keyboard.press('Tab');
+  assert.ok(await page.$eval(expandButton, button => button.matches(':focus-visible') && getComputedStyle(button).outlineStyle !== 'none'));
   await page.focus('#chatWidthSeparator');
   await page.keyboard.press('ArrowLeft');
   assert.ok((await railView()).chatWidth < expanded.chatWidth);
@@ -1011,13 +1032,14 @@ try {
   await page.click(expandButton);
   assert.ok(await page.$eval(sourceButton, button => {
     const box = button.getBoundingClientRect();
-    return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === button;
+    return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   }));
   await page.click(sourceButton);
   await page.waitForFunction(id => {
     const target = document.querySelector('[data-id="gallery-12"] loom-chat-board[data-board-id="' + id + '"]');
     return target && Math.abs(target.getBoundingClientRect().top - document.querySelector('#messageScroll').getBoundingClientRect().top) < 12;
   }, {}, colored.id);
+  assert.deepEqual(await sourceIcon(), expectedSource);
   assert.equal(await page.$eval(expandButton, button => button.ariaExpanded), 'true');
   await page.click(expandButton);
   await page.click(otherPoint);
@@ -1051,8 +1073,12 @@ try {
   await page.reload();
   await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
   assert.equal((await railView()).visibleCards, 1);
+  await assertPanelChoices([false, true, true, false]);
+  assert.ok(await page.$eval('#queueToggle', button => button.checkVisibility()));
+  assert.ok(await page.$eval('#railChatsTitle', summary => summary.checkVisibility()));
   await page.click('#railBoardsTitle');
   await page.click('#railChatsTitle');
+  await page.waitForSelector('#railChatList [data-id="cedar"]', {visible: true});
   await page.click('#railChatList [data-id="cedar"]');
   await page.waitForSelector('#railBoards[hidden]');
   await page.click('#railChatList [data-id="main"]');

@@ -102,11 +102,14 @@ function panelPreference(name) {
   return {expanded: readLayout(key) !== "true", onToggle: open => saveLayout(key, String(!open))};
 }
 const chatListPreference = panelPreference("list");
-if (railChats) railChats.open = chatListPreference.expanded;
-railChats?.addEventListener("toggle", () => {
-  chatListPreference.onToggle(railChats.open);
-  syncRailChats();
-});
+if (railChats) {
+  railChats.open = chatListPreference.expanded;
+  // The native toggle event can still be queued when the user reloads the page.
+  new MutationObserver(() => {
+    chatListPreference.onToggle(railChats.open);
+    syncRailChats();
+  }).observe(railChats, {attributes: true, attributeFilter: ["open"]});
+}
 railChatList?.addEventListener("click", event => {
   const row = event.target.closest("button[data-id]");
   if (row) selectChat(row.dataset.id);
@@ -1913,10 +1916,15 @@ const boardObserver = railBoardList && new IntersectionObserver(entries => {
   }
 }, {root: railBoardList, rootMargin: "160px 0px"});
 
+function labelBoardControl(button, label) {
+  button.title = label;
+  setButtonLabel(button, label);
+}
 function railBoardControls(card) {
-  const jump = element("button", "board-source", "回到原消息");
+  const jump = element("button", "board-icon board-source");
   jump.type = "button";
-  jump.title = "在左侧聊天中定位这张画板";
+  labelBoardControl(jump, "回到原消息");
+  jump.append(LoomIcons.create("message-square-reply"));
   jump.setAttribute("aria-controls", "messageScroll");
   jump.onclick = () => revealBoardSource(card, jump);
 
@@ -1925,8 +1933,7 @@ function railBoardControls(card) {
   expand.setAttribute("aria-controls", "railBoardList");
   let listPosition = Number(card.dataset.listPosition) || 0;
   function labelExpand(expanded) {
-    expand.title = expanded ? "返回画板列表" : "在栏内展开";
-    setButtonLabel(expand, expand.title);
+    labelBoardControl(expand, expanded ? "返回画板列表" : "在栏内展开");
     expand.setAttribute("aria-expanded", String(expanded));
     expand.replaceChildren(LoomIcons.create(expanded ? "shrink" : "panel-left"));
   }
@@ -1994,7 +2001,8 @@ async function revealBoardSource(card, button) {
   const jump = ++boardJump;
   const id = card.dataset.messageId;
   button.disabled = true;
-  setText(button, "正在定位…");
+  labelBoardControl(button, "正在定位…");
+  let label = "回到原消息";
   try {
     if (document.fullscreenElement?.contains(button)) {
       await document.exitFullscreen();
@@ -2012,13 +2020,12 @@ async function revealBoardSource(card, button) {
       messageScroll.scrollTop += messageOffset(target) - 8;
       updateFollowing();
       messageScroll.focus({preventScroll: true});
-    }
-    setText(button, row ? "回到原消息" : "重试定位原消息");
+    } else label = "重试定位原消息";
   } catch {
-    setText(button, "重试定位原消息");
+    label = "重试定位原消息";
   } finally {
     button.disabled = false;
-    if (jump !== boardJump) setText(button, "回到原消息");
+    labelBoardControl(button, jump === boardJump ? label : "回到原消息");
   }
 }
 function renderAnswer(target, text, renderDiagrams = true, boardChat) {

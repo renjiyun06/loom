@@ -175,30 +175,47 @@ SOFTWARE.</metadata>
     </main>
 
     <div class="shell" id="shell" hidden>
+      <header class="desktop-chat-bar">
+        <div class="desktop-brand"><img class="app-logo" src="/icons/icon-192.png" alt="" width="30" height="30"><strong>Loom</strong></div>
+        <div class="desktop-location"><span>工作区</span><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-right"></use></svg><strong>Chat</strong></div>
+        <div class="layout-switch" role="group" aria-label="聊天布局">
+          <button type="button" data-layout="read" aria-pressed="true">日常读写</button>
+          <button type="button" data-layout="board" aria-pressed="false">对照画板</button>
+        </div>
+      </header>
       <nav class="workspace-nav" aria-label="主导航">
         <img class="app-logo workspace-brand" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
         <a class="workspace-link" id="navChat" href="#chat" aria-label="主会话" aria-current="page">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg>
+          <span class="desktop-nav-label">Chat</span>
         </a>
         <a class="workspace-link" id="navActivity" href="#activity" aria-label="会话活动">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-activity"></use></svg>
+          <span class="desktop-nav-label">活动</span>
         </a>
         <a class="workspace-link" id="navBusiness" href="#business" aria-label="业务组件">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-network"></use></svg>
+          <span class="desktop-nav-label">业务</span>
         </a>
         <a class="workspace-link repo-link" id="repoLink" href="https://github.com/renjiyun06/loom" target="_blank" rel="noopener noreferrer" aria-label="在 GitHub 打开 Loom 仓库">
           <!-- GitHub Octicons, copyright (c) 2026 GitHub Inc., MIT, https://github.com/primer/octicons/blob/main/LICENSE -->
           <svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>
+          <span class="desktop-nav-label">仓库</span>
         </a>
       </nav>
       <main class="chat" id="chat" aria-label="主会话">
+        <header class="desktop-chat-heading">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg>
+          <h1 id="desktopChatName">主会话</h1><span id="desktopChatId">main</span>
+        </header>
         <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
           <button class="phone-nav-toggle" type="button" aria-label="打开页面导航" aria-haspopup="dialog" aria-controls="phoneNav">
             <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
           </button>
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="主会话活动、调用队列与画板" hidden>
-          <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>
+          <h2 class="desktop-rail-heading">会话面板</h2>
+          <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="65"></div>
           <div class="rail-monitor" id="railMonitor">
             <button class="rail-header chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
               <span class="rail-panel-title">活动记录</span>
@@ -232,6 +249,7 @@ SOFTWARE.</metadata>
             </button></h2>
             <div id="railBoardList" class="rail-board-list" tabindex="0" aria-label="会话画板列表"></div>
           </section>
+          <p class="board-layout-empty">会话画板会显示在这里。</p>
         </aside>
         <div class="message-scroll" id="messageScroll" tabindex="-1" aria-label="聊天记录">
           <div class="history">

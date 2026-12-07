@@ -186,7 +186,8 @@ async function assertChatTypography(page, container, phone = false) {
     return [size(message), size(message + ' h2'), size(message + ' h3'),
       size(message + ' h4'), size('.message-time'), size('textarea')];
   });
-  assert.deepEqual(sizes, ['14px', '17px', '16px', '14px', '12px', phone ? '16px' : '14px']);
+  const reading = container === '#chat' && !phone ? '15px' : '14px';
+  assert.deepEqual(sizes, [reading, '17px', '16px', reading, '12px', phone ? '16px' : '14px']);
 }
 
 async function assertComposerLayout(page, phone = false) {
@@ -215,6 +216,7 @@ async function assertComposerLayout(page, phone = false) {
     };
     return {compactControls, width: document.documentElement.scrollWidth, viewport: innerWidth, scrollTop: scroll.top,
       attachment: iconSize('attachButton'), microphone: iconSize('recordButton'),
+      desktopHeaderBottom: document.querySelector(".desktop-chat-heading").getBoundingClientRect().bottom,
       headerBottom: header.getBoundingClientRect().bottom,
       headerHeight: header.getBoundingClientRect().height, logo: logo?.naturalWidth && logo.getBoundingClientRect().width,
       bottomActions: ['sendButton', 'attachButton'].every(id => composer.contains(document.getElementById(id)))};
@@ -228,7 +230,7 @@ async function assertComposerLayout(page, phone = false) {
     assert.ok(Math.abs(layout.headerBottom - layout.scrollTop) <= 1,
       'Phone chat history should begin directly under the session header: ' + JSON.stringify(layout));
   } else {
-    assert.ok(layout.headerHeight === 0 && layout.scrollTop <= 1, 'Desktop chat history starts at the top');
+    assert.ok(layout.headerHeight === 0 && layout.desktopHeaderBottom > 0 && Math.abs(layout.scrollTop - layout.desktopHeaderBottom) <= 1, 'Desktop history starts directly below the session title');
   }
   for (const control of layout.compactControls) {
     assert.ok(control.visible && control.inViewport, JSON.stringify(control));
@@ -248,7 +250,11 @@ async function assertWhiteSurfaces(page) {
       return [selector, node && getComputedStyle(node).backgroundColor];
     });
   });
-  for (const [selector, color] of surfaces) assert.equal(color, 'rgb(255, 255, 255)', selector);
+  const shades = {'.workspace-nav': 245, '#chatActivityRail': 248, '#chatActivityToggle': 248};
+  for (const [selector, color] of surfaces) {
+    const shade = shades[selector] ?? 255;
+    assert.equal(color, `rgb(${shade}, ${shade}, ${shade})`, selector);
+  }
   const divider = await page.$eval('.workspace-nav', nav => {
     const style = getComputedStyle(nav);
     return [style.borderInlineEndWidth, style.borderInlineEndStyle, style.borderInlineEndColor];
@@ -326,7 +332,7 @@ async function assertCompactRail(page) {
     const rail = document.getElementById('chatActivityRail');
     const activity = document.getElementById('chatActivityToggle');
     const queue = document.getElementById('queueToggle');
-    return {inside: rail.contains(queue) && rail.contains(activity), gap: queue.getBoundingClientRect().left - activity.getBoundingClientRect().right,
+    return {inside: rail.contains(queue) && rail.contains(activity), gap: queue.getBoundingClientRect().top - activity.getBoundingClientRect().bottom,
       expanded: [activity, queue].map(node => node.getAttribute('aria-expanded'))};
   });
   assert.ok(headers.inside && Math.abs(headers.gap) <= 3, 'Place both compact headers together at the top: ' + JSON.stringify(headers));
@@ -3781,6 +3787,7 @@ async function run() {
     await shell.waitForFunction(() => document.querySelector('#messageList').textContent === 'Cedar 独立进展' ||
       document.querySelector('[data-id="cedar-update-assistant"]')?.textContent.includes('Cedar 独立进展'));
     await checkChatMath();
+    await shell.click('#queueToggle[aria-expanded="false"]');
     await shell.waitForFunction(() => document.querySelector('#queueCalls').textContent.includes('Cedar 队列检查') &&
       document.querySelector('#chatActivityPanel').textContent.includes('cedar 工作') &&
       document.querySelector('#toolbarModel').textContent === 'GPT-6.2-Sol');
@@ -3924,7 +3931,7 @@ async function run() {
       return [width('messageScroll'), width('chatActivityRail')];
     });
     const [left, right] = await chatWidths();
-    assert.ok(Math.abs(left / (left + right) - .55) < .001);
+    assert.ok(Math.abs(left / (left + right) - .65) < .001);
     const handle = await shell.$eval(divider, node => {
       const box = node.getBoundingClientRect();
       const points = [.05, .5, .95].map(f => [box.left + 2, box.top + box.height * f]);
@@ -3938,21 +3945,21 @@ async function run() {
     await shell.mouse.up();
     const resized = await chatWidths();
     assert.ok(resized[0] < left && resized[1] > right);
-    assert.equal(await shell.$eval(divider, node => node.ariaValueNow), '45');
+    assert.equal(await shell.$eval(divider, node => node.ariaValueNow), '55');
     assert.equal(await shell.$eval('#chatRailSeparator', node => node.ariaValueNow), '60');
     await shell.reload();
     await shell.waitForSelector(divider, {visible:true});
     assert.deepEqual(await chatWidths(), resized);
     await shell.focus(divider);
     await shell.keyboard.press('ArrowRight');
-    assert.equal(await shell.$eval(divider, node => node.ariaValueNow), '50');
+    assert.equal(await shell.$eval(divider, node => node.ariaValueNow), '60');
     await shell.setViewport({width:390, height:780});
     await shell.waitForSelector(divider, {hidden:true});
     await shell.waitForFunction(() => document.getElementById('messageScroll').clientWidth === innerWidth);
     await shell.setViewport({width:960, height:720});
     await shell.waitForSelector(divider, {visible:true});
     const [restoredLeft, restoredRight] = await chatWidths();
-    assert.ok(Math.abs(restoredLeft - restoredRight) <= 1);
+    assert.ok(Math.abs(restoredLeft / (restoredLeft + restoredRight) - .60) < .001);
     assert.deepEqual(errors, []);
     console.log('Composer switching, separate drafts and submission, activity streams and desktop/mobile queues passed.');
     return;
@@ -4123,7 +4130,7 @@ async function run() {
     function textGap(row, selector) {
       const range = document.createRange();
       range.selectNodeContents(row.querySelector(selector));
-      return range.getBoundingClientRect().top - row.querySelector('.message-body').getBoundingClientRect().bottom;
+      return row.querySelector('.message-body').getBoundingClientRect().top - range.getBoundingClientRect().bottom;
     }
     const dots = active.querySelector('.processing-dots');
     return {animation: getComputedStyle(dots).animation, animationName: getComputedStyle(dots).animationName, dots: dots.textContent,
@@ -4136,9 +4143,10 @@ async function run() {
   assert.equal(desktopFooter.dots, '...');
   assert.equal(desktopFooter.spinner, false);
   assert.deepEqual(desktopFooter.decorations, ['none', 'none']);
-  for (const gap of [desktopFooter.time, desktopFooter.status, desktopFooter.action]) {
-    assert.ok(Math.abs(gap - desktopFooter.reference) <= 1, 'Desktop footer spacing: ' + JSON.stringify(desktopFooter));
+  for (const gap of [desktopFooter.reference, desktopFooter.time, desktopFooter.status, desktopFooter.action]) {
+    assert.ok(gap >= 0 && gap <= 18, 'Metadata sits just above the message: ' + JSON.stringify(desktopFooter));
   }
+  assert.ok(Math.abs(desktopFooter.time - desktopFooter.action) <= 1, 'Timestamp and message actions share a baseline');
   await shell.click(target + ' .message-cancel');
   await shell.waitForFunction(selector => {
     const row = document.querySelector(selector);
@@ -4154,7 +4162,7 @@ async function run() {
     logo: nav.querySelector('img')?.naturalWidth,
     icons: [...nav.querySelectorAll('a')].map(link => link.querySelector('svg')?.getBoundingClientRect().width)}));
   assert.ok(rail.width > 0 && rail.width <= 64, JSON.stringify(rail));
-  assert.equal(rail.text, '');
+  assert.deepEqual(rail.text.split(/\s+/), ['Chat', '活动', '业务', '仓库']);
   assert.ok(rail.logo > 0);
   assert.ok(rail.icons.length === 4 && rail.icons.every(width => width > 0));
   const logoFilters = await shell.$$eval('.app-logo', logos => logos.flatMap(logo => {
@@ -4271,7 +4279,8 @@ async function run() {
       assert.equal(visible, labels[0]);
       assert.ok([labels[0], '收起' + labels[0]].includes(accessible), accessible);
     } else {
-      assert.equal(visible, labels.join(' '));
+      const title = await button.$eval('.rail-panel-title', node => node.textContent);
+      assert.equal(visible, [title, ...labels.filter(label => label !== title)].join(' '));
       for (const label of labels) assert.ok(visible.includes(label) && accessible.includes(label), JSON.stringify({visible, accessible, label}));
     }
     return accessible;
@@ -4353,7 +4362,7 @@ async function run() {
       assert.equal(statusIcon, undefined);
       assert.equal(view.hiddenLabel, false, 'Failure should have a visible text label');
       const [red, green, blue] = view.color.match(/\d+/g).map(Number);
-      assert.ok(red > green + 45 && red > blue + 45, 'Failure text should be red: ' + view.color);
+      assert.ok(red === green && green === blue, 'Desktop failure text uses the neutral palette');
     } else {
       assert.ok(statusIcon && view.hiddenLabel, 'The status icon needs a screen-reader label');
     }
@@ -4370,6 +4379,7 @@ async function run() {
     return view;
   }
   await shell.waitForFunction(() => activityFeed.clients.size === 1);
+  await shell.click('#queueToggle[aria-expanded="false"]');
   await assertBothExpanded();
   assert.equal(await splitValue(), 60, 'A fresh browser starts with the default split');
   await shell.click('#queueToggle');

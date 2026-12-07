@@ -87,9 +87,15 @@ function saveLayout(key, value) {
     else localStorage.setItem(key, value);
   } catch {}
 }
+let desktopChatLayout = readLayout("loom-chat-layout") === "board" ? "board" : "read";
+function layoutKey(suffix) {
+  return (desktopChatLayout === "board" ? "loom-chat-board-layout-" : "loom-chat-") + suffix;
+}
 function panelPreference(name) {
-  const key = "loom-chat-" + name + "-collapsed";
-  return {expanded: readLayout(key) !== "true", onToggle: open => saveLayout(key, String(!open))};
+  const key = () => layoutKey(name + "-collapsed");
+  const saved = readLayout(key());
+  const defaultOpen = name === "boards" || (desktopChatLayout === "read" && name === "activity");
+  return {expanded: saved === null ? defaultOpen : saved !== "true", onToggle: open => saveLayout(key(), String(!open))};
 }
 let registeredChats = ["main"];
 const chatDrafts = new Map();
@@ -233,6 +239,10 @@ function businessSessionChat() {
 
 function updateChatLabels() {
   const label = chatLabel();
+  if ($("desktopChatName")) {
+    setText($("desktopChatName"), label);
+    $("desktopChatId").hidden = chatId !== "main";
+  }
   if (chatPicker) {
     setText($("chatSessionName"), label);
     chatPicker.setAttribute("aria-label", "切换聊天会话，当前为" + label);
@@ -455,27 +465,28 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
   reload() { stopToolbarRead(); refreshToolbar(true); callQueue?.reload(); },
 });
 const chatRail = $("chatActivityRail");
-bindWidthSeparator($("chatWidthSeparator"), {
-  layout: $("chat"), property: "--chat-width-share", preferenceKey: "loom-chat-width-share",
+const restoreChatWidth = bindWidthSeparator($("chatWidthSeparator"), {
+  layout: $("chat"), property: "--chat-width-share", preferenceKey: () => layoutKey("width-share"),
+  defaultShare: () => desktopChatLayout === "board" ? 47 : 65,
   valueText: share => `聊天区 ${share}%，右栏 ${100 - share}%`,
 });
 bindWidthSeparator($("chatRailSeparator"), {
-  layout: chatRail, property: "--activity-share", preferenceKey: "loom-chat-activity-width-share",
+  layout: chatRail, property: "--activity-share", preferenceKey: () => "loom-chat-activity-width-share",
   valueText: share => `活动 ${share}%，队列 ${100 - share}%`, hideWith: [chatRail, $("callQueue")],
 });
 
-function bindWidthSeparator(separator, {layout, property, preferenceKey, valueText, hideWith = []}) {
+function bindWidthSeparator(separator, {layout, property, preferenceKey, defaultShare, valueText, hideWith = []}) {
   if (!separator) return;
   const [left, right] = separator.getAttribute("aria-controls").split(" ").map($);
   const min = Number(separator.getAttribute("aria-valuemin"));
   const max = Number(separator.getAttribute("aria-valuemax"));
-  let share = Number(separator.getAttribute("aria-valuenow"));
-  let drag;
-  try {
-    const saved = window.localStorage.getItem(preferenceKey);
+  const initialShare = Number(separator.getAttribute("aria-valuenow"));
+  let share, drag;
+  function restore() {
+    const saved = readLayout(preferenceKey());
     const percent = Number(saved);
-    if (/^\d+$/.test(saved) && percent >= min && percent <= max) share = percent;
-  } catch {}
+    setShare(/^\d+$/.test(saved) && percent >= min && percent <= max ? percent : defaultShare?.() ?? initialShare);
+  }
 
   function setShare(percent) {
     share = Math.max(min, Math.min(max, Math.round(percent)));
@@ -484,7 +495,7 @@ function bindWidthSeparator(separator, {layout, property, preferenceKey, valueTe
     separator.setAttribute("aria-valuetext", valueText(share));
   }
   function saveShare() {
-    try { window.localStorage.setItem(preferenceKey, String(share)); } catch {}
+    saveLayout(preferenceKey(), String(share));
   }
   function finishDrag() {
     if (!drag) return;
@@ -503,7 +514,7 @@ function bindWidthSeparator(separator, {layout, property, preferenceKey, valueTe
   for (const node of panels) {
     observer.observe(node, {attributes: true, attributeFilter: ["hidden"]});
   }
-  setShare(share);
+  restore();
   syncSeparator();
 
   separator.addEventListener("pointerdown", event => {
@@ -525,6 +536,32 @@ function bindWidthSeparator(separator, {layout, property, preferenceKey, valueTe
     event.preventDefault();
     setShare(next);
     saveShare();
+  });
+  return restore;
+}
+
+const layoutSwitch = document.querySelector(".layout-switch");
+function displayChatLayout() {
+  $("chat").dataset.chatLayout = desktopChatLayout;
+  for (const button of layoutSwitch.querySelectorAll("[data-layout]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.layout === desktopChatLayout));
+  }
+}
+if (layoutSwitch) {
+  displayChatLayout();
+  layoutSwitch.addEventListener("click", event => {
+    const layout = event.target.closest("[data-layout]")?.dataset.layout;
+    if (!layout || layout === desktopChatLayout || phoneNavigation.matches) return;
+    const position = rememberChatPosition();
+    desktopChatLayout = layout;
+    saveLayout("loom-chat-layout", layout);
+    displayChatLayout();
+    restoreChatWidth();
+    for (const [name, id] of [["activity", "chatActivityToggle"], ["queue", "queueToggle"], ["boards", "railBoardsTitle"]]) {
+      const toggle = $(id);
+      if (toggle.getAttribute("aria-expanded") !== String(panelPreference(name).expanded)) toggle.click();
+    }
+    restoreChatPosition(position);
   });
 }
 
@@ -639,6 +676,7 @@ function syncWorkspacePage() {
   if (location.hash !== "#business") openLinkedReader = false;
   const page = phoneReader ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
+  messageInput.placeholder = chat && !phoneNavigation.matches ? "输入消息…" : "";
   const workspaceChatId = chatBeforePanel ?? chatId;
   if (authenticated && history.state?.chatId !== workspaceChatId) {
     history.replaceState({...history.state, chatId: workspaceChatId}, "");
@@ -1801,29 +1839,41 @@ if (railBoardList && railBoardsTitle) {
   });
 }
 const expandedBoardKey = () => "loom-chat-expanded-board:" + chatId;
-let followedBoardTop = null;
+let followedBoardTop = null, lastBoardScrollLimit = null;
+function boardScrollLimit() {
+  return railBoardList.scrollHeight - railBoardList.clientHeight;
+}
 function boardListAtBottom() {
   if (!railBoardList.clientHeight) return followedBoardTop !== null;
-  return railBoardList.scrollHeight - railBoardList.clientHeight - railBoardList.scrollTop <= 2;
+  return boardScrollLimit() - railBoardList.scrollTop <= 2;
+}
+function boardListWasAtBottom() {
+  return lastBoardScrollLimit !== null && Math.abs(railBoardList.scrollTop - lastBoardScrollLimit) <= 2;
 }
 function showLatestBoard() {
   if (!railBoardList.clientHeight) return;
   railBoardList.scrollTop = railBoardList.scrollHeight;
   followedBoardTop = railBoardList.scrollTop;
 }
-// Keep the bottom in view while new cards mount and the sidebar settles.
-const boardListLayout = railBoardList && new ResizeObserver(showLatestBoard);
-function releaseBoardList() {
-  boardListLayout.disconnect();
-  followedBoardTop = null;
-}
+function releaseBoardList() { followedBoardTop = null; }
+// A resize can arrive before the scroll event for a reader who just returned to the bottom.
+const boardListLayout = railBoardList && new ResizeObserver(() => {
+  if (!railBoardList.clientHeight) return;
+  if (!railBoardList.querySelector(":scope > [data-expanded]") &&
+      (boardListWasAtBottom() || (followedBoardTop !== null && railBoardList.scrollTop >= followedBoardTop - 1))) {
+    showLatestBoard();
+  }
+  lastBoardScrollLimit = boardScrollLimit();
+});
 if (railBoardList) {
+  boardListLayout.observe(railBoardList);
   railBoardList.addEventListener("pointerdown", releaseBoardList);
   railBoardList.addEventListener("keydown", releaseBoardList);
   railBoardList.addEventListener("scroll", () => {
     if (!railBoardList.clientHeight) return;
     if (boardListAtBottom()) followedBoardTop = railBoardList.scrollTop;
-    else if (followedBoardTop !== null && railBoardList.scrollTop < followedBoardTop - 1) releaseBoardList();
+    else if (boardScrollLimit() === lastBoardScrollLimit && followedBoardTop !== null &&
+             railBoardList.scrollTop < followedBoardTop - 1) releaseBoardList();
   }, {passive: true});
 }
 const boardObserver = railBoardList && new IntersectionObserver(entries => {
@@ -1871,7 +1921,7 @@ function railBoardControls(card) {
 function syncRailBoards(index) {
   if (!railBoardList) return;
   const lastBoard = railBoardList.lastElementChild;
-  const followTail = !lastBoard || (lastBoard.dataset.boardId !== index.at(-1)?.id && boardListAtBottom());
+  const followTail = !lastBoard || (lastBoard.dataset.boardId !== index.at(-1)?.id && (boardListAtBottom() || boardListWasAtBottom()));
   let restore;
   if (!lastBoard && index.length) {
     try { restore = JSON.parse(readLayout(expandedBoardKey())); } catch {}
@@ -1892,6 +1942,7 @@ function syncRailBoards(index) {
       slot.setAttribute("data-manual-replay", "");
       card.append(slot);
       boardObserver.observe(slot);
+      boardListLayout.observe(card);
     }
     existing.delete(id);
     card.dataset.messageId = messageId;
@@ -1901,6 +1952,7 @@ function syncRailBoards(index) {
     previous = card;
   }
   for (const card of existing.values()) {
+    boardListLayout.unobserve(card);
     boardObserver.unobserve(card.querySelector("loom-chat-board"));
     card.remove();
   }
@@ -1909,8 +1961,6 @@ function syncRailBoards(index) {
     releaseBoardList();
     if (previous && followTail && !railBoardList.querySelector(":scope > [data-expanded]")) {
       followedBoardTop = 0;
-      boardListLayout.observe(railBoardList);
-      for (const card of railBoardList.children) boardListLayout.observe(card);
       showLatestBoard();
     }
   }
@@ -2321,9 +2371,10 @@ function newMessage(card) {
   state.append(status, promote, cancel, error);
   body.append(attachments, boardRefs, audio, content, artifacts, corrections);
   details.append(state);
-  footer.append(details, time);
+  const author = element("span", "desktop-author");
+  footer.append(author, details, time);
   row.append(body, footer);
-  const node = { card, row, footer, details, time, audio, voiceFallback, content, attachments, boardRefs, artifacts, corrections, correctionList, state, statusText, dots, promote, cancel, error };
+  const node = { card, row, footer, author, details, time, audio, voiceFallback, content, attachments, boardRefs, artifacts, corrections, correctionList, state, statusText, dots, promote, cancel, error };
   promote.addEventListener("click", () => actOnMessage(node, "promote"));
   cancel.addEventListener("click", () => actOnMessage(node, "cancel"));
   return node;
@@ -2374,6 +2425,7 @@ function updateMessage(node, data) {
   const media = node.card?.media ?? mediaNodes;
   const user = data.role === "user";
   node.row.dataset.role = data.role;
+  if (!node.card) setText(node.author, user ? "你" : data.role === "assistant" ? "Loom" : "");
   if (node.at !== data.at) {
     const date = new Date(data.at || NaN);
     node.time.hidden = !Number.isFinite(date.getTime());
@@ -2476,7 +2528,9 @@ function updateMessageState(node, processing, queued, priority, waiting = false)
   const inProgress = !node.cancelled && !waiting && (node.voiceLabel ? node.voiceInProgress : processing);
   node.state.hidden = !status && node.cancel.hidden && !queued;
   node.details.hidden = node.state.hidden;
-  node.footer.hidden = node.details.hidden && node.time.hidden;
+  const authorOnly = node.details.hidden && node.time.hidden;
+  node.footer.hidden = authorOnly && !node.author.textContent;
+  node.footer.classList.toggle("desktop-author-only", authorOnly);
   setText(node.statusText, status);
   setText(node.dots, inProgress ? "..." : "");
   node.promote.hidden = !queued || priority;

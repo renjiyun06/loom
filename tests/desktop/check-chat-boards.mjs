@@ -121,6 +121,8 @@ try {
   const originalTexts = messages.map(message => message.text);
   for (const message of messages) message.text = '先前的画板见列表。';
   await page.goto(origin);
+  await page.waitForSelector('#railBoardList loom-chat-board');
+  assert.equal(await page.$('[data-id="old-assistant"]'), null);
   const gallery = '#railBoardList loom-chat-board[data-board-id="' + id + '"]';
   await page.waitForFunction(s => {
     const board = document.querySelector(s);
@@ -222,14 +224,33 @@ try {
   await checkCollapsed(panel);
   await checkCollapsed(gallery);
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 1);
-  assert.equal(await page.$('[data-id="old-assistant"]'), null);
   const railLayout = await page.evaluate(() => {
     const rect = id => document.getElementById(id).getBoundingClientRect();
     return [rect('railBoards').height > rect('railMonitor').height,
       Math.abs(rect('railBoards').width - rect('railMonitor').width) < 1,
-      rect('chatActivityToggle').right <= rect('queueToggle').left + 1];
+      Math.abs(rect('chatActivityPanel').bottom - rect('queueToggle').top) <= 1];
   });
   assert.deepEqual(railLayout, [true, true, true]);
+  await assertPanelChoices([true, false, true]);
+  await page.click('[data-layout="board"]');
+  await assertPanelChoices([false, false, true]);
+  assert.equal(await page.$eval('#chatWidthSeparator', node => node.ariaValueNow), '47');
+  await page.focus('#chatWidthSeparator');
+  await page.keyboard.press('ArrowRight');
+  await page.click('#queueToggle');
+  await assertPanelChoices([false, true, true]);
+  await page.click('[data-layout="read"]');
+  await assertPanelChoices([true, false, true]);
+  assert.equal(await page.$eval('#chatWidthSeparator', node => node.ariaValueNow), '65');
+  await page.click('[data-layout="board"]');
+  await page.reload();
+  await page.waitForSelector('[data-layout="board"][aria-pressed="true"]', {visible: true});
+  assert.equal(await page.$eval('#chatWidthSeparator', node => node.ariaValueNow), '52');
+  await assertPanelChoices([false, true, true]);
+  await page.click('[data-layout="read"]');
+  await page.click('#queueToggle');
+  await assertPanelChoices([true, true, true]);
+  await page.waitForSelector(gallery + ' .board-point', {visible: true});
   assert.equal(await page.$('#railChatList'), null);
   async function chooseChat(id) {
     await page.click('#chatSession');
@@ -273,6 +294,7 @@ try {
   await checkCollapsed(panel);
   await page.click(gallery + ' button[aria-label="放大画布"]');
   assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);
+  await page.click(gallery + ' button[aria-label="适应画布"]');
   const leftView = await page.$eval(panel, el => [el.scale, ...el.center]);
   const galleryHit = await page.$(gallery + ' [data-object="g1"] circle.hit');
   const hit = await galleryHit.boundingBox();

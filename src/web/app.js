@@ -1890,22 +1890,29 @@ if (railBoardList && railBoardsTitle) {
   });
 }
 const expandedBoardKey = () => "loom-chat-expanded-board:" + chatId;
-let openingBoardTop;
+let followedBoardTop = null;
+function boardListAtBottom() {
+  if (!railBoardList.clientHeight) return followedBoardTop !== null;
+  return railBoardList.scrollHeight - railBoardList.clientHeight - railBoardList.scrollTop <= 2;
+}
 function showLatestBoard() {
   if (!railBoardList.clientHeight) return;
   railBoardList.scrollTop = railBoardList.scrollHeight;
-  openingBoardTop = railBoardList.scrollTop;
+  followedBoardTop = railBoardList.scrollTop;
 }
-// The final boards mount lazily, and the session list can take up space after the first paint.
-const openingBoardLayout = railBoardList && new ResizeObserver(showLatestBoard);
+// Keep the bottom in view while new cards mount and the sidebar settles.
+const boardListLayout = railBoardList && new ResizeObserver(showLatestBoard);
+function releaseBoardList() {
+  boardListLayout.disconnect();
+  followedBoardTop = null;
+}
 if (railBoardList) {
-  const release = () => openingBoardLayout.disconnect();
-  railBoardList.addEventListener("pointerdown", release);
-  railBoardList.addEventListener("keydown", release);
+  railBoardList.addEventListener("pointerdown", releaseBoardList);
+  railBoardList.addEventListener("keydown", releaseBoardList);
   railBoardList.addEventListener("scroll", () => {
-    const bottom = railBoardList.scrollHeight - railBoardList.clientHeight;
-    if (openingBoardTop !== undefined && railBoardList.clientHeight &&
-        railBoardList.scrollTop < Math.min(openingBoardTop, bottom) - 1) release();
+    if (!railBoardList.clientHeight) return;
+    if (boardListAtBottom()) followedBoardTop = railBoardList.scrollTop;
+    else if (followedBoardTop !== null && railBoardList.scrollTop < followedBoardTop - 1) releaseBoardList();
   }, {passive: true});
 }
 const boardObserver = railBoardList && new IntersectionObserver(entries => {
@@ -1939,7 +1946,7 @@ function railBoardControls(card) {
   }
   labelExpand(card.hasAttribute("data-expanded"));
   expand.onclick = () => {
-    openingBoardLayout.disconnect();
+    releaseBoardList();
     const expanded = !card.hasAttribute("data-expanded");
     if (expanded) listPosition = railBoardList.scrollTop;
     card.toggleAttribute("data-expanded", expanded);
@@ -1953,6 +1960,7 @@ function railBoardControls(card) {
 function syncRailBoards(index) {
   if (!railBoardList) return;
   const lastBoard = railBoardList.lastElementChild;
+  const followTail = !lastBoard || (lastBoard.dataset.boardId !== index.at(-1)?.id && boardListAtBottom());
   let restore;
   if (!lastBoard && index.length) {
     try { restore = JSON.parse(readLayout(expandedBoardKey())); } catch {}
@@ -1986,11 +1994,11 @@ function syncRailBoards(index) {
   }
   $("railBoards").hidden = !index.length;
   if (lastBoard !== previous) {
-    openingBoardLayout.disconnect();
-    if (!lastBoard) openingBoardTop = undefined;
-    if (previous && openingBoardTop === undefined) {
-      openingBoardLayout.observe(railBoardList);
-      for (const card of railBoardList.children) openingBoardLayout.observe(card);
+    releaseBoardList();
+    if (previous && followTail && !railBoardList.querySelector(":scope > [data-expanded]")) {
+      followedBoardTop = 0;
+      boardListLayout.observe(railBoardList);
+      for (const card of railBoardList.children) boardListLayout.observe(card);
       showLatestBoard();
     }
   }

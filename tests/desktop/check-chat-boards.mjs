@@ -949,9 +949,21 @@ try {
     messages.push({id: messageId, role: 'assistant', sequence, text: fence.replace(id, entry.id)});
     boardIndex.push({id: entry.id, sequence, messageId});
   }
+  const waitForBoardBottom = () => page.waitForFunction(() => {
+    const list = document.getElementById('railBoardList');
+    return list.lastElementChild?.querySelector('loom-chat-board')?.record?.doc && list.scrollTop > 0 &&
+      Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop) <= 1;
+  }, {timeout: 8000});
   publishBoard(architecture, 10);
+  await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 2);
+  await waitForBoardBottom();
+  await page.$eval('#railBoardList', list => { list.scrollTop = 0; });
+  await page.waitForFunction(() => document.getElementById('railBoardList').scrollTop === 0);
+  await page.$eval('#railBoardList', list => { list.scrollTop = list.scrollHeight; });
+  await waitForBoardBottom();
   publishBoard(lettering, 11);
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 3);
+  await waitForBoardBottom();
   const galleryPosition = await page.$eval('#railBoardList', list => {
     list.scrollTop = 80;
     return list.scrollTop;
@@ -970,11 +982,6 @@ try {
   await page.waitForSelector('#railBoards[hidden]');
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 0);
   await page.click('#railChatList [data-id="main"]');
-  const waitForBoardBottom = () => page.waitForFunction(() => {
-    const list = document.getElementById('railBoardList');
-    return list.lastElementChild?.querySelector('loom-chat-board')?.record?.doc && list.scrollTop > 0 &&
-      Math.abs(list.scrollHeight - list.clientHeight - list.scrollTop) <= 1;
-  });
   await waitForBoardBottom();
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 4);
   await page.setViewport({width: 1000, height: 600});
@@ -1092,6 +1099,12 @@ try {
   await assertPanelChoices([true, false, true, true]);
   await waitForBoardBottom();
   assert.equal((await railView()).visibleCards, 4);
+  await page.click(expandButton);
+  publishBoard(run({...spec, key: 'next-board', message: 'next-board'}), 14);
+  await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 5);
+  assert.equal(await page.$eval('#railBoardList > [data-expanded]', card => card.dataset.boardId), colored.id);
+  assert.equal(await page.$$eval('#railBoardList > article', cards => cards.filter(card => card.checkVisibility()).length), 1);
+  console.log('Passed live board appends at the bottom, while reading earlier boards and with one board expanded.');
   console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');
   console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');
   console.log('Passed selection deletion, dependent objects, board and text undo shortcuts, and contextual phone actions.');

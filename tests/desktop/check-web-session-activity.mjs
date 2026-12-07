@@ -3610,8 +3610,11 @@ async function run() {
     await shell.evaluate(() => activityFeed.snapshot([{id:'main', state:'idle'}, {id:'cedar', state:'running'}, {id:'daily', state:'queued'}]));
     const statusRow = (id, state) => `#railChatList [data-id="${id}"][data-state="${state}"]`;
     const workingRow = await shell.waitForSelector(statusRow('cedar', 'running'));
-    assert.deepEqual(await workingRow.evaluate(row => [row.innerText.includes('运行中'), getComputedStyle(row).backgroundColor,
-      getComputedStyle(row.querySelector('.rail-chat-state')).color]), [true, 'rgb(247, 251, 248)', 'rgb(40, 105, 65)']);
+    assert.deepEqual(await workingRow.evaluate(row => [row.innerText.includes('运行中'), getComputedStyle(row).borderWidth,
+      getComputedStyle(row.querySelector('.rail-chat-state')).color]), [true, '0px', 'rgb(40, 105, 65)']);
+    await workingRow.hover();
+    assert.equal(await workingRow.evaluate(row => getComputedStyle(row).boxShadow), 'none');
+    await shell.mouse.move(0, 0);
     assert.equal(await shell.$eval(statusRow('daily', 'queued') + ' .rail-chat-state', s => s.textContent), '排队中');
     await workingRow.focus();
     await shell.evaluate(() => {
@@ -3949,7 +3952,7 @@ async function run() {
         const contentWidth = group.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         const name = group.querySelector('.rail-chat-name').getBoundingClientRect();
         const state = group.querySelector('.rail-chat-state').getBoundingClientRect();
-        return {count:rows.length, singleColumn:rows.every((row, i) =>
+        return {count:rows.length, compact:rows.every(row => row.height <= 25), singleColumn:rows.every((row, i) =>
           Math.abs(row.width - contentWidth) <= 1 && (!i || row.top >= rows[i - 1].bottom - 1)),
           inlineState:state.left >= name.right && state.top < name.bottom && name.top < state.bottom,
           fits:group.scrollWidth === group.clientWidth,
@@ -3958,7 +3961,7 @@ async function run() {
             document.querySelector('#chatActivityRail').getBoundingClientRect().bottom) <= 1};
       });
       assert.equal(list.count, chatEntryIds.length);
-      assert.ok(list.singleColumn && list.inlineState && list.fits && list.belowQueue && list.atFoot, JSON.stringify(list));
+      assert.ok(list.compact && list.singleColumn && list.inlineState && list.fits && list.belowQueue && list.atFoot, JSON.stringify(list));
     }
     await shell.focus('#railChatList button:last-child');
     assert.ok(await shell.$eval('#railChatList', group => group.scrollTop > 0));

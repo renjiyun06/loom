@@ -101,7 +101,22 @@ try {
   const page = await browser.newPage();
   await page.setViewport({width: 1100, height: 880});
   await page.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
+  // First the board is visible only in the list. Its source message is published below.
+  const originalTexts = messages.map(message => message.text);
+  for (const message of messages) message.text = '先前的画板见列表。';
   await page.goto(origin);
+  const gallery = '#railBoardList loom-chat-board[data-board-id="' + id + '"]';
+  await page.waitForFunction(s => {
+    const board = document.querySelector(s);
+    return board?.inView && board.record.replayId && board.surface.querySelector('.board-point');
+  }, {}, gallery);
+  assert.deepEqual(await page.$eval(gallery, board => [
+    Boolean(board.replay), Boolean(board.record.replaySnapshot),
+    localStorage.getItem('loom-board-played:main/' + board.dataset.boardId),
+    board.surface.querySelectorAll('[data-object]').length,
+  ]), [false, false, null, 10]);
+  messages.forEach((message, index) => { message.text = originalTexts[index]; });
+  await page.reload();
   const panel = '[data-id="board1-assistant"] loom-chat-board';
   async function checkDrawingOnly(selector) {
     await page.waitForSelector(selector + ' loom-board-replay', {visible: true});
@@ -114,11 +129,11 @@ try {
     assert.deepEqual(state, ['', false, true, 'rgba(0, 0, 0, 0)']);
   }
   await checkDrawingOnly(panel + '[data-replaying]');
+  await page.waitForSelector(gallery + ' .board-point', {visible: true});
+  assert.equal(await page.$eval(gallery, board => board.hasAttribute('data-replaying')), false);
   assert.equal(await page.$eval('loom-chat-board[data-replaying]', b => b.contains(document.activeElement)), false);
   await page.waitForFunction(() => !document.querySelector('loom-chat-board[data-replaying]'));
   await page.waitForSelector(panel + ' .board-point', {visible: true});
-  const gallery = '#railBoardList loom-chat-board[data-board-id="' + id + '"]';
-  await page.waitForSelector(gallery + ' .board-point', {visible: true});
   async function expandTools(view) {
     const selector = view + ' .board-tools-toggle';
     await page.waitForSelector(selector, {visible: true});
@@ -163,6 +178,11 @@ try {
     Math.abs(bar.inset - titleBars[0].inset) <= 1 && Math.abs(bar.center) <= 1.5), JSON.stringify(titleBars));
   const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
   await expandTools(gallery);
+  await page.click(gallery + ' .board-replay-open');
+  await checkDrawingOnly(gallery + '[data-replaying]');
+  assert.equal(await page.$$eval('loom-chat-board[data-replaying]', boards => boards.length), 1);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(gallery + ':not([data-replaying]) .board-point', {visible: true});
   await checkCollapsed(panel);
   await page.click(gallery + ' button[aria-label="放大画布"]');
   assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);

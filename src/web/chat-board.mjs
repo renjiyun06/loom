@@ -29,7 +29,7 @@ async function loadReplay(r) {
   }
   return loadReplay(r);
 }
-const canAutoPlay = view => view.inView && !view.drag && view.noteForm.hidden && !view.matches(':focus-within');
+const canAutoPlay = view => view.autoReplayEnabled && view.inView && !view.drag && view.noteForm.hidden && !view.matches(':focus-within');
 async function playOnFirstView(r) {
   if (document.hidden || r.autoReplayPending || !needsFirstReplay(r) || ![...r.views].some(canAutoPlay)) return;
   r.autoReplayPending = true;
@@ -284,6 +284,9 @@ export async function referenceLabels(chat, ref, api, chatPath, draft) {
 }
 
 class ChatBoard extends BoardScene {
+  get autoReplayEnabled() {
+    return !this.hasAttribute('data-manual-replay');
+  }
   connectedCallback() {
     if (this.record) {
       this.record.views.add(this);
@@ -850,8 +853,8 @@ class ChatBoard extends BoardScene {
   }
   draw() {
     if (this.replay) return;
-    // The initial visible frame of a new board belongs to the drawing animation.
-    if (!this.surface.childElementCount && needsFirstReplay(this.record) && !this.matches(':focus-within')) return;
+    // Inline boards reserve their first frame for playback. List cards draw the latest revision immediately.
+    if (this.autoReplayEnabled && !this.surface.childElementCount && needsFirstReplay(this.record) && !this.matches(':focus-within')) return;
     const percent = Math.round((this.scale / paperUnit) * 100);
     const percentText = percent < 1 ? '<1%' : percent + '%';
     if (this.zoomValue.textContent !== percentText || !this.zoomValue.hasAttribute('aria-label')) {

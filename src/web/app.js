@@ -1982,6 +1982,7 @@ function syncRailBoards(index) {
       }
       const slot = element("loom-chat-board");
       slot.dataset.boardId = id;
+      slot.setAttribute("data-manual-replay", "");
       card.append(slot);
       boardObserver.observe(slot);
     }

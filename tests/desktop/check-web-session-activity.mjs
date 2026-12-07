@@ -2043,6 +2043,8 @@ async function verifyWorkspaceVoice(page, origin) {
   const [leftWave] = await waveWidths();
   await assertInlineWaves();
   await page.tap('#messageInput');
+  assert.equal(await page.$eval('#messageInput', input => input.value), draftText);
+  await page.$eval('#messageInput', input => input.select());
   await page.type('#messageInput', '录音时的草稿');
   await page.tap(inline + ' #cancelRecording');
   assert.equal(await page.$eval('#messageInput', input => input.value), '录音时的草稿');
@@ -3587,6 +3589,10 @@ async function run() {
       await shell.click('#chatSession');
       await shell.click('#chatOptions [data-id="' + id + '"]');
     };
+    const expectDraft = text => shell.waitForFunction(value => {
+      const input = document.querySelector('#messageInput');
+      return input.checkVisibility() && input.value === value;
+    }, {}, text);
     const verifyPickerPosition = async () => {
       const placement = await shell.evaluate(() => {
         const box = id => document.getElementById(id).getBoundingClientRect();
@@ -3813,7 +3819,7 @@ async function run() {
       getComputedStyle(document.activeElement).outlineStyle === 'none');
     await shell.keyboard.press('Escape');
     assert.equal(await shell.$eval('#chatSession', el => document.activeElement === el && el.getAttribute('aria-expanded') === 'false'), true);
-    await shell.type('#messageInput', '主会话草稿');
+    await shell.type('#messageInput', '主会话草');
     await shell.click('#railChatList [data-id="cedar"]');
     await shell.waitForFunction(() => document.querySelector('#messageList').textContent === 'Cedar 独立进展' ||
       document.querySelector('[data-id="cedar-update-assistant"]')?.textContent.includes('Cedar 独立进展'));
@@ -3824,14 +3830,40 @@ async function run() {
     assert.equal(await shell.$eval('#messageInput', el => el.value), '');
     assert.ok(await shell.evaluate(() => activityFeed.resumes.some(([search]) => search === '?session=cedar')));
     await shell.type('#messageInput', '给 Cedar 的消息');
+    await shell.reload();
+    await expectDraft('给 Cedar 的消息');
+    await shell.waitForFunction(() => !document.querySelector('#sendButton').disabled);
+    await shell.evaluate(() => {
+      const fetch = window.fetch;
+      window.fetch = (url, options) => {
+        if (options?.method !== 'POST' || !String(url).endsWith('/chat/cedar/messages')) return fetch(url, options);
+        window.fetch = fetch;
+        return Promise.resolve(new Response(JSON.stringify({error:'草稿发送失败测试'}), {status:503}));
+      };
+    });
+    await shell.click('#sendButton');
+    await shell.waitForFunction(() => document.querySelector('#composerError').textContent.includes('草稿发送失败测试'));
+    await shell.reload();
+    await expectDraft('给 Cedar 的消息');
     const sent = shell.waitForRequest(req => new URL(req.url()).pathname === '/api/chat/cedar/messages' && req.method() === 'POST');
     await shell.click('#sendButton');
     await sent;
     await shell.waitForFunction(() => !document.querySelector('#chatSession').disabled);
     assert.ok(sentMessage.includes('给 Cedar 的消息'));
+    await shell.reload();
+    await expectDraft('');
     await shell.type('#messageInput', 'Cedar 草稿');
     await shell.click('#navBusiness');
     const toolbarMic = '#businessTools #recordButton';
+    await shell.waitForSelector(toolbarMic, {visible: true});
+    const mainKeyboard = '#businessCanvas .bc-keyboard-button[data-session="main"]';
+    await shell.waitForSelector(mainKeyboard, {visible:true});
+    await shell.click(mainKeyboard);
+    await expectDraft('主会话草');
+    await shell.focus('#messageInput');
+    await shell.keyboard.press('End');
+    await shell.type('#messageInput', '稿');
+    await shell.reload();
     await shell.waitForSelector(toolbarMic, {visible: true});
     assert.equal(await shell.$eval(toolbarMic, el => el.getAttribute('aria-label')), '选择语音接收会话');
     await shell.click(toolbarMic);
@@ -3879,12 +3911,28 @@ async function run() {
     await shell.setViewport({width:390, height:844});
     await chooseChat('cedar');
     assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');
+    await shell.focus('#messageInput');
+    await shell.keyboard.press('End');
+    await shell.keyboard.down('Control');
+    await shell.keyboard.press('Enter');
+    await shell.keyboard.up('Control');
+    await shell.type('#messageInput', '第二行  ');
+    await shell.reload();
+    await expectDraft('Cedar 草稿\n第二行  ');
+    await shell.focus('#messageInput');
+    await shell.keyboard.down('Control');
+    await shell.keyboard.press('a');
+    await shell.keyboard.up('Control');
+    await shell.keyboard.press('Backspace');
+    await shell.reload();
+    await expectDraft('');
     await checkChatMath();
     await shell.click('#phoneActivityToggle');
     await shell.waitForFunction(() => document.querySelector('#phoneActivitySessionName').textContent === 'cedar');
     await shell.click('#phoneQueueTab');
     await shell.waitForFunction(() => document.querySelector('#phoneQueuePanel #queueCalls')?.textContent.includes('Cedar 队列检查'));
     await chooseChat('main');
+    await expectDraft('主会话草稿');
     await shell.waitForFunction(() => document.querySelector('#phoneQueuePanel #queueCalls')?.textContent.includes('整理会议记录'));
     await shell.setViewport({width:960, height:720});
     await shell.waitForSelector('#chatActivityRail > #callQueue + #railChats', {visible:true});
@@ -5131,6 +5179,8 @@ async function run() {
     await assertModelStatus(shell, model.label, fast === true, true);
     await assertNoTooltips(shell);
     if (width === 320) {
+      assert.equal(await shell.$eval('#messageInput', input => input.value), '普通草稿');
+      await shell.$eval('#messageInput', input => input.select());
       await shell.type('#messageInput', '从手机发送');
       await openSettings();
       await shell.click('#settingsFast');

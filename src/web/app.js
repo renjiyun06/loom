@@ -101,7 +101,8 @@ railChatList?.addEventListener("click", event => {
 });
 let registeredChats = ["main"];
 const chatDrafts = new Map();
-const savedChatId = reloaded && opensChat && history.state?.chatId;
+const draftTextPrefix = "loom-chat-draft:";
+const savedChatId = reloaded && history.state?.chatId;
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
 let chatEntriesRequest, nextChatEntriesRead = 0;
@@ -162,6 +163,24 @@ function chatDraft(id = chatId) {
   return chatDrafts.get(id);
 }
 
+function readDraftText(id) {
+  const draft = chatDraft(id);
+  if (!draft.storageWriteFailed) {
+    try { draft.text = localStorage.getItem(draftTextPrefix + id) ?? ""; } catch {}
+  }
+  return draft.text;
+}
+
+function saveDraftText(id, text) {
+  const draft = chatDraft(id);
+  draft.text = text;
+  try {
+    if (text) localStorage.setItem(draftTextPrefix + id, text);
+    else localStorage.removeItem(draftTextPrefix + id);
+    draft.storageWriteFailed = false;
+  } catch { draft.storageWriteFailed = true; }
+}
+
 function bindChat(id, leavingPosition) {
   readRecentChats();
   if (registeredChats.includes(id) && recentChats[0] !== id) {
@@ -181,7 +200,7 @@ function bindChat(id, leavingPosition) {
   resetChatView(true);
   const draft = chatDraft();
   toolbarAction = draft.toolbarAction;
-  messageInput.value = draft.text;
+  messageInput.value = readDraftText(id);
   files = draft.files;
   showError("composerError", draft.error);
   chatActivity?.setSession?.(id);
@@ -689,8 +708,9 @@ function syncWorkspacePage() {
   if (location.hash !== "#business") openLinkedReader = false;
   const page = phoneReader ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
   const chat = page === "chat";
-  if (authenticated && chat && history.state?.chatId !== chatId) {
-    history.replaceState({...history.state, chatId}, "");
+  const workspaceChatId = chatBeforePanel ?? chatId;
+  if (authenticated && history.state?.chatId !== workspaceChatId) {
+    history.replaceState({...history.state, chatId: workspaceChatId}, "");
   }
   const changed = workspacePage !== page;
   if (changed) zhihuReader?.hide();
@@ -1424,6 +1444,7 @@ async function refreshState() {
     $("shell").hidden = false;
     $("entry").hidden = true;
     if (opening) {
+      messageInput.value = readDraftText(chatId);
       showEntryStatus("");
       renderDraftBoardReferences();
       syncWorkspacePage();
@@ -2660,8 +2681,9 @@ function updateComposer() {
   setButtonLabel(toggleRecordingButton, paused ? "继续录音" : "暂停录音");
   $("pauseIcon").toggleAttribute("hidden", paused);
   $("resumeIcon").toggleAttribute("hidden", !paused);
-  setText(composerStatus, stateRetryNotice);
-  composerStatus.hidden = !stateRetryNotice;
+  const notice = stateRetryNotice || (chatDrafts.get(chatId)?.storageWriteFailed ? "本地草稿保存失败，刷新前请先复制文字。" : "");
+  setText(composerStatus, notice);
+  composerStatus.hidden = !notice;
   $("attachButton").disabled = attachmentsLocked;
   fileInput.disabled = attachmentsLocked;
   messageInput.readOnly = textLocked;
@@ -2942,15 +2964,18 @@ async function submitMessage(audio) {
     return;
   }
   const owner = audio ? recording : draft;
+  const text = audio ? "" : messageInput.value;
   const request = owner.pending = new AbortController();
   updateComposer();
   reportError();
   try {
-    await postChatMessage(destination, audio ? "" : messageInput.value.trim(), attachments, {audio, signal: request.signal});
+    await postChatMessage(destination, text.trim(), attachments, {audio, signal: request.signal});
     if (request.signal.aborted) return;
     if (!audio) {
-      draft.text = draft.error = "";
-      if (destination === chatId) messageInput.value = "";
+      draft.error = "";
+      // Another tab may have started a new draft while this message was sending.
+      if (readDraftText(destination) === text) saveDraftText(destination, "");
+      if (destination === chatId) messageInput.value = draft.text;
     }
     if (includeFiles) {
       draft.files = [];
@@ -3008,6 +3033,16 @@ messageInput.addEventListener("keydown", (event) => {
 });
 
 messageInput.addEventListener("input", () => {
+  if (authenticated) saveDraftText(chatId, messageInput.value);
+  resizeComposer();
+  updateComposer();
+});
+
+window.addEventListener("storage", event => {
+  if (!authenticated || (event.key !== null && event.key !== draftTextPrefix + chatId)) return;
+  const text = readDraftText(chatId);
+  if (messageInput.value === text) return;
+  messageInput.value = text;
   resizeComposer();
   updateComposer();
 });

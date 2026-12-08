@@ -3,21 +3,15 @@
 const $ = id => document.getElementById(id);
 const canvas = $('view');
 const inline=new URLSearchParams(location.search).get('view')==='board';
-let boardChanged=null,boardActive=true,needsRender=true,wheelTimer;
+let boardChanged=null,playbackChanged=null,boardActive=true,needsRender=true,wheelTimer;
 if(inline){
   document.documentElement.classList.add('inline-board');
-  const header=document.querySelector('header'),aside=document.querySelector('aside');
-  $('pen').textContent='画笔';header.append($('pen'));
-  const toggle=document.createElement('button');toggle.id='boardTools';toggle.textContent='工具';
-  toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','boardInspector');
-  aside.id='boardInspector';header.append(toggle);
-  toggle.onclick=()=>{
-    const open=document.body.classList.toggle('tools-open');toggle.setAttribute('aria-expanded',String(open));
-  };
-  aside.prepend($('record'));aside.append($('resetView'));
-  const cut=$('offset').closest('label');cut.classList.add('inline-cut');
-  document.querySelector('.viewport').append(cut);
-  $('leave').textContent='结束回放';
+  const aside=document.querySelector('aside'),label=document.createElement('label');
+  const content=document.createElement('select');content.id='boardContent';
+  content.add(new Option('庭院','scene'));content.add(new Option('正方体截面','lesson'));
+  content.onchange=()=>changeMode(content.value);
+  label.className='selectrow';label.append('场景',content);
+  aside.prepend(label);aside.append($('viewmode'),$('resetView'),$('record'));
 }
 let replay=null, locked=false, pen=false, style='natural', build=1;
 const uuid=()=>THREE.MathUtils.generateUUID();
@@ -300,7 +294,7 @@ function navigate(to){
 }
 function changeMode(to){
   mode=to;const lesson=to==='lesson';
-  document.body.classList.toggle('lesson-mode',lesson);
+  if(inline)$('boardContent').value=to;
   $('sceneTab').setAttribute('aria-pressed',String(!lesson));$('lessonTab').setAttribute('aria-pressed',String(lesson));
   $('lessonControls').hidden=!lesson;$('sceneControls').hidden=lesson;$('viewmode').hidden=lesson;
   section.visible=lesson;objects.visible=!lesson;selectionBox.visible=!lesson&&Boolean(selected);
@@ -310,8 +304,11 @@ function changeMode(to){
 }
 $('orbit').onclick=()=>navigate('orbit');$('walk').onclick=()=>navigate('walk');$('sceneTab').onclick=()=>changeMode('scene');$('lessonTab').onclick=()=>changeMode('lesson');$('resetView').onclick=defaultView;
 const raycaster=new THREE.Raycaster();
-function pick(x,y){
+function setPointerRay(x,y){
   const r=canvas.getBoundingClientRect();raycaster.setFromCamera({x:2*(x-r.left)/r.width-1,y:1-2*(y-r.top)/r.height},camera);
+}
+function pick(x,y){
+  setPointerRay(x,y);
   const hits=raycaster.intersectObjects(world.children,true).filter(hit=>hit.object.visible&&hit.object.isMesh&&hit.object.material.visible);
   for(const hit of hits){
     let g=hit.object;while(g!==world && g.parent!==objects && g.parent)g=g.parent;
@@ -328,6 +325,19 @@ canvas.addEventListener('pointerdown',e=>{
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(pointers.size===1){
     gesture={x:e.clientX,y:e.clientY,moved:false};
+    if(inline && mode==='lesson' && lab.visible){
+      setPointerRay(e.clientX,e.clientY);
+      const hit=raycaster.intersectObject(polygonMesh,false)[0];
+      if(hit){
+        const normal=V(0,0,1).applyQuaternion(planeMesh.quaternion);
+        const range=cubeEdge*.5*(Math.abs(normal.x)+Math.abs(normal.y)+Math.abs(normal.z));
+        const end=hit.point.clone().addScaledVector(normal,range).project(camera);
+        const start=hit.point.clone().project(camera);
+        let x=(end.x-start.x)*canvas.clientWidth/2,y=(start.y-end.y)*canvas.clientHeight/2;
+        if(Math.hypot(x,y)<12){x=0;y=-canvas.clientHeight/3;}
+        gesture.cut={x,y,offset:Number($('offset').value)};
+      }
+    }
     if(inline && mode==='scene' && navigation==='orbit'){
       const obj=pick(e.clientX,e.clientY);
       if(obj){
@@ -336,7 +346,7 @@ canvas.addEventListener('pointerdown',e=>{
         if(point)gesture.drag={obj,plane,point,x:entry.x,z:entry.z};
       }
     }
-  }else if(gesture){gesture.drag=null;gesture.moved=true;gesture.separation=distance();}
+  }else if(gesture){gesture.drag=null;gesture.cut=null;gesture.moved=true;gesture.separation=distance();}
 });
 canvas.addEventListener('pointermove',e=>{
   if(locked)return;
@@ -346,6 +356,11 @@ canvas.addEventListener('pointermove',e=>{
   if(pointers.size>1){const d=distance();if(navigation==='orbit'&&gesture.separation&&d>1)zoom(gesture.separation/d);gesture.separation=d;return;}
   if(Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y)>4)gesture.moved=true;
   if(!gesture.moved)return;
+  if(gesture.cut){
+    const {x,y,offset}=gesture.cut;
+    const delta=(e.clientX-gesture.x)*x+(e.clientY-gesture.y)*y;
+    $('offset').value=offset+100*delta/(x*x+y*y);updateCut();return;
+  }
   if(gesture.drag){
     const {obj,plane,point,x,z}=gesture.drag,now=strokePoint(e,plane);
     if(now){
@@ -699,7 +714,8 @@ function makeDemo(){
     'section-ink':{color:'#934e3e',mode:'lesson',brush:'ink',normal:[0,0,1],width:.029,points:curve}
   },frames};
 }
-replay=StudioReplay.setup({inline,state,apply:applyState,saveEditor,restoreEditor,collectLines,bindLines,lock,describe},makeDemo());
+replay=StudioReplay.setup({inline,state,apply:applyState,saveEditor,restoreEditor,collectLines,bindLines,lock,describe,
+  playbackChanged:()=>playbackChanged?.()},makeDemo());
 if(inline)replay.load(null);
 for(const event of ['click','input','change']){
   document.addEventListener(event,e=>{if(e.target.closest('aside,header,#viewmode') && !$('dataDialog').open)replay.capture(true);});
@@ -722,7 +738,7 @@ function edited(){
 }
 if(inline){
   for(const name of ['click','change'])document.addEventListener(name,e=>{
-    if(e.target.closest('aside,header,#viewmode,#pad,#load,.inline-cut'))edited();
+    if(e.target.closest('aside,header,#viewmode,#pad,#load'))edited();
   });
   document.addEventListener('input',()=>{needsRender=true;});
   for(const name of ['pointerup','pointercancel','lostpointercapture']){
@@ -738,6 +754,12 @@ window.loomSpatialStudio={
     clearTimeout(wheelTimer);replay.exit();openProject(input);needsRender=true;
   },
   onEdit(callback){boardChanged=callback;},
+  onPlayback(callback){playbackChanged=callback;},
+  setTools(open){document.body.classList.toggle('tools-open',open);},
+  get playback(){return replay.status;},
+  togglePlayback(){$('play').click();},
+  seekPlayback(time){replay.scrub(time);},
+  endPlayback(){replay.exit();},
   get editing(){return Boolean(replay.recording || activeStroke || pointers.size);},
   get previewing(){return replay.previewing;},
   finishEdits(){
@@ -754,7 +776,7 @@ window.loomSpatialStudio={
     needsRender=true;
   },
   dispose(){
-    clearTimeout(wheelTimer);boardChanged=null;renderer.setAnimationLoop(null);renderer.dispose();renderer.forceContextLoss();
+    clearTimeout(wheelTimer);boardChanged=playbackChanged=null;renderer.setAnimationLoop(null);renderer.dispose();renderer.forceContextLoss();
   },
   save:snapshot
 };

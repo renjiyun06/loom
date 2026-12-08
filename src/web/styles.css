@@ -22,12 +22,14 @@ loom-chat-board .board-surface:focus { outline: none; }
   display: flex; align-items: center; gap: .125rem;
 }
 .board-stage { position: relative; display: flex; flex-direction: column; min-height: 0; }
-.board-spatial-viewport {position:relative; width:100%; height:max(300px,var(--board-preview-height)); overflow:hidden; background:var(--surface);}
+.board-spatial-viewport {position:relative; width:100%; height:var(--board-preview-height); overflow:hidden; background:var(--surface);}
 .board-spatial-frame,.board-spatial-viewport img {position:absolute; inset:0; width:100%; height:100%; border:0;}
 .board-spatial-viewport img {object-fit:contain; pointer-events:none;}
 loom-chat-board[data-spatial-inline] .board-surface {display:none;}
-loom-chat-board[data-spatial-inline] .board-controls {position:relative; inset:auto; max-width:100%; padding:0 .25rem; border-top:1px solid var(--line);}
-loom-chat-board[data-spatial-inline] :is(.board-zoom,.board-tools,.board-replay-open,.board-head [aria-label="作图"]) {display:none;}
+loom-chat-board[data-spatial-inline] :is(.board-zoom,.board-tools) {display:none;}
+loom-chat-board[data-spatial-inline][data-compact] .board-head {display:flex;}
+loom-chat-board[data-spatial-tools] .board-controls:not([data-collapsed]) {position:static;max-width:100%;}
+.board-spatial-scrub {width:clamp(3rem,12vw,8rem);accent-color:var(--ink);}
 :is(loom-chat-board:fullscreen,.rail-board-card[data-expanded]) .board-spatial-viewport {flex:1; min-height:0;}
 .board-controls {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .25rem;

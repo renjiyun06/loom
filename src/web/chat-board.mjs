@@ -364,6 +364,10 @@ class ChatBoard extends BoardScene {
     this.scale = paperUnit;
     const head = controlGroup('画板操作', 'board-head');
     this.editBtn = iconButton('作图', 'pencil-ruler', () => {
+      if (this.hasAttribute('data-spatial-inline')) {
+        this.setSpatialTools(!this.hasAttribute('data-spatial-tools'));
+        return;
+      }
       this.drawer.hidden = !this.drawer.hidden;
       this.editBtn.setAttribute('aria-expanded', String(!this.drawer.hidden));
       this.update();
@@ -383,6 +387,7 @@ class ChatBoard extends BoardScene {
     });
     this.spatialTool = iconButton('三维手绘', 'box', () => {
       this.spatialApi?.finishEdits();
+      this.setSpatialTools(false);
       this.spatialChoice = !this.hasAttribute('data-spatial-inline');
       if (this.spatialChoice) { this.stopReplay(); this.drawer.hidden = true; }
       this.update();
@@ -593,6 +598,10 @@ class ChatBoard extends BoardScene {
     this.drawer.id = items.id + '-tools';
     const toggle = iconButton('展开画板工具', 'chevron-left', () => {
       const collapsed = controls.toggleAttribute('data-collapsed');
+      if (this.hasAttribute('data-spatial-inline')) {
+        if (collapsed) this.setSpatialTools(false);
+        this.syncSpatialReplay();
+      }
       const label = collapsed ? '展开画板工具' : '收起画板工具';
       toggle.setAttribute('aria-expanded', String(!collapsed));
       toggle.setAttribute('aria-label', label);
@@ -603,9 +612,19 @@ class ChatBoard extends BoardScene {
     toggle.setAttribute('aria-controls', items.id + ' ' + this.drawer.id);
     toggle.setAttribute('aria-expanded', 'false');
     controls.setAttribute('data-collapsed', '');
-    this.replayButton = iconButton('回放第一版', 'play', () => this.startReplay());
+    this.controls = controls;
+    this.replayButton = iconButton('回放第一版', 'play', () => {
+      if (this.hasAttribute('data-spatial-inline')) this.spatialApi?.togglePlayback();
+      else this.startReplay();
+    });
     this.replayButton.classList.add('board-replay-open');
-    items.append(zoom, this.editActions, this.replayButton, this.spatialTool, head);
+    this.spatialScrub = el('input', null, 'board-spatial-scrub');
+    this.spatialScrub.type = 'range'; this.spatialScrub.min = '0'; this.spatialScrub.step = '.01';
+    this.spatialScrub.setAttribute('aria-label','回放进度');
+    this.spatialScrub.oninput = () => this.spatialApi?.seekPlayback(this.spatialScrub.valueAsNumber);
+    this.spatialExit = iconButton('结束回放', 'square', () => this.spatialApi?.endPlayback());
+    this.spatialScrub.hidden = this.spatialExit.hidden = true;
+    items.append(zoom, this.editActions, this.replayButton, this.spatialScrub, this.spatialExit, this.spatialTool, head);
     commands.append(toggle, items);
     controls.append(this.drawer, commands);
     this.spatialSlot = el('div', null, 'board-spatial-viewport');
@@ -632,7 +651,7 @@ class ChatBoard extends BoardScene {
     this.syncLayout = () => {
       const compact = this.phoneLayout.matches;
       this.toggleAttribute('data-compact', compact);
-      if (compact) {
+      if (compact && !this.hasAttribute('data-spatial-inline')) {
         this.mode = 'select';
         this.parents = [];
         this.tip = '';
@@ -764,11 +783,37 @@ class ChatBoard extends BoardScene {
     this.spatialFrame?.remove();
     this.spatialFrame = this.spatialApi = this.spatialSource = null;
   }
+  setSpatialTools(open) {
+    this.toggleAttribute('data-spatial-tools',open);
+    this.editBtn.setAttribute('aria-expanded',String(open));
+    this.spatialApi?.setTools(open);
+  }
+  syncSpatialReplay() {
+    const spatial=this.hasAttribute('data-spatial-inline'), playback=spatial && this.spatialApi?.playback;
+    const preview=Boolean(playback?.preview);
+    if (preview && this.hasAttribute('data-spatial-tools')) this.setSpatialTools(false);
+    if (spatial) this.editBtn.disabled=!playback || preview || Boolean(this.record.conflict);
+    const label=spatial ? (playback?.playing?'暂停回放':preview?'继续回放':'回放绘制过程') : '回放第一版';
+    if (label!==this.replayButton.title) {
+      this.replayButton.title=label;this.replayButton.setAttribute('aria-label',label);
+      this.replayButton.replaceChildren(buttonIcon(playback?.playing?'pause':'play'));
+    }
+    this.replayButton.hidden=spatial ? !playback : !this.record.replayId;
+    if (spatial) this.replayButton.disabled=!playback || playback.recording;
+    this.spatialScrub.hidden=this.spatialExit.hidden=!preview;
+    if (preview && !this.controls.hasAttribute('data-collapsed')) {
+      this.spatialScrub.max=String(playback.duration);this.spatialScrub.value=String(playback.time);
+    }
+  }
   syncSpatial() {
     if (!this.spatialSlot) return;
     const r = this.record, doc = r.doc;
     const visible = this.spatialChoice ?? Boolean(doc?.spatial && !doc.marks.length && !doc.geometry.nodes.length);
+    const wasSpatial=this.hasAttribute('data-spatial-inline');
     this.toggleAttribute('data-spatial-inline', visible);
+    if (wasSpatial && !visible) {
+      this.setSpatialTools(false);this.editBtn.disabled=false;this.replayButton.disabled=false;
+    }
     this.spatialSlot.hidden = !visible;
     this.spatialTool.setAttribute('aria-pressed', String(visible));
     this.spatialTool.setAttribute('aria-label', visible ? '返回二维画板' : '三维手绘');
@@ -811,8 +856,11 @@ class ChatBoard extends BoardScene {
       if (this.spatialSource) api.open(structuredClone(this.spatialSource));
       this.spatialBaseline = JSON.stringify(api.project);
       api.onEdit(() => this.saveSpatial());
+      api.onPlayback(() => this.syncSpatialReplay());
+      api.setTools(this.hasAttribute('data-spatial-tools'));
       this.spatialImage.hidden = true;
       this.syncSpatial();
+      this.syncSpatialReplay();
     };
     frame.src = '/spatial/index.html?view=board';
     this.spatialFrame = frame; this.spatialSlot.append(frame);
@@ -1024,7 +1072,7 @@ class ChatBoard extends BoardScene {
     const r = this.record;
     this.spatialTool.disabled = !r.doc || Boolean(r.conflict);
     this.syncSpatial();
-    this.replayButton.hidden = !r.replayId;
+    this.syncSpatialReplay();
     playOnFirstView(r);
     if (r.doc) {
       if (!this.replay) this.surface.setAttribute('aria-label', r.doc.title);

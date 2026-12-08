@@ -42,13 +42,25 @@ try {
     await page.waitForFunction(s=>{const r=document.querySelector(s).record;return !r.dirty && !r.saving;},{},container);
     return read();
   }
+  async function expectCanvasOnly(frame) {
+    const visible=await frame.evaluate(()=>[...document.querySelectorAll('header,aside,.transport,button,select,input')]
+      .filter(el=>el.checkVisibility() && el.getBoundingClientRect().width>0).map(el=>el.id || el.tagName));
+    assert.deepEqual(visible,[]);
+    assert.equal(await frame.$eval('#view',el=>el.clientWidth===innerWidth && el.clientHeight===innerHeight),true);
+    assert.deepEqual(await page.$$eval(container+' button',buttons=>buttons.filter(el=>el.checkVisibility())
+      .map(el=>el.getAttribute('aria-label'))),['展开画板工具']);
+  }
+  async function expand(){await page.click(container+' [aria-label="展开画板工具"]');}
+  async function collapse(){await page.click(container+' [aria-label="收起画板工具"]');}
+  async function edit(){await page.click(container+' button[aria-label="作图"]');}
   const editor=await studio();
   await editor.waitForFunction(()=>document.body.classList.contains('preview'));
+  await expectCanvasOnly(editor);
   await editor.waitForFunction(()=>!document.body.classList.contains('preview') && document.querySelector('#play').textContent==='重播');
   assert.equal(read().revision,1,'Watching the construction must never write a board revision');
   assert.equal(await page.$('dialog[open]'),null);
   assert.equal(await editor.$eval('header',el=>el.inert),false);
-  await editor.click('#boardTools');
+  await expectCanvasOnly(editor);await expand();await edit();
   await editor.click('#palette button');
   const object=(await saved()).document.spatial.state.items.at(-1);
   // Project the actual model center into the inline canvas, then drag that model.
@@ -86,11 +98,18 @@ try {
   await page.reload();
   const reopened=await studio();
   const prior=read();
-  await reopened.click('#play');
+  await expectCanvasOnly(reopened);await expand();
+  await page.click(container+' [aria-label="回放绘制过程"]');
+  await page.click(container+' [aria-label="暂停回放"]');
+  await page.$eval(container+' [aria-label="回放进度"]',el=>{
+    el.value=Number(el.max)*.3;el.dispatchEvent(new Event('input'));
+  });
+  await page.click(container+' [aria-label="继续回放"]');await collapse();
   await reopened.waitForFunction(()=>!document.body.classList.contains('preview') && document.querySelector('#play').textContent==='重播');
   assert.equal(await reopened.$eval('#style',el=>el.value),'clay');
   assert.equal(await page.$('dialog[open]'),null);
   assert.equal(read().revision,prior.revision);
+  await expectCanvasOnly(reopened);
   const phone=await (await reopened.$('#view')).boundingBox();
   await page.mouse.move(phone.x+25,phone.y+23);await page.mouse.down();
   await page.mouse.move(phone.x+63,phone.y+35,{steps:4});await page.mouse.up();
@@ -102,15 +121,21 @@ try {
   await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:pair(53)});
   await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
   assert.ok((await saved()).document.spatial.state.view.coords[5]<rotated[5]);
-  await reopened.click('#lessonTab');
+  await expand();await edit();await reopened.select('#boardContent','lesson');
   await reopened.focus('#offset');await page.keyboard.press('ArrowRight');
   const cut=await saved();assert.equal(cut.document.spatial.state.lesson.offset,1);
   assert.equal(cut.document.spatial.state.view.mode,'lesson');
+  await collapse();await expectCanvasOnly(reopened);
+  const rect=await (await reopened.$('#view')).boundingBox();
+  const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+  await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+19,y-29,{steps:5});await page.mouse.up();
+  const dragged=await saved();assert.notEqual(dragged.document.spatial.state.lesson.offset,1);
   const bad=structuredClone(cut.document);Object.values(bad.spatial.lines)[0].brush='unknown';
   assert.throws(()=>run({operation:'save',id:board.id,baseRevision:cut.revision,document:bad}),e=>e.status===400);
-  const newer=structuredClone(cut.document);newer.spatial.state.style='natural';
-  run({operation:'save',id:board.id,baseRevision:cut.revision,document:newer});
-  await page.keyboard.press('ArrowRight');
+  await expand();await edit();await reopened.focus('#offset');
+  const newer=structuredClone(dragged.document);newer.spatial.state.style='natural';
+  run({operation:'save',id:board.id,baseRevision:dragged.revision,document:newer});
+  await page.keyboard.press(dragged.document.spatial.state.lesson.offset===95?'ArrowLeft':'ArrowRight');
   await page.waitForFunction(s=>document.querySelector(s).record.conflict,{},container);
   assert.equal(read().document.spatial.state.style,'natural');
   assert.deepEqual(errors,[]);

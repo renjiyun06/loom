@@ -78,6 +78,7 @@ const StudioReplay = (() => {
       $('record').setAttribute('aria-pressed',String(Boolean(draft)));
       $('film').disabled=Boolean(draft);
       $('ownFilm').disabled=!own;
+      api.playbackChanged?.();
     }
     function preview(){
       if(home)return;
@@ -128,7 +129,8 @@ const StudioReplay = (() => {
     }
     $('record').onclick=record;
     $('leave').onclick=()=>leave();
-    $('scrub').oninput=()=>{playing=false;seek(Number($('scrub').value));};
+    function scrub(t){playing=false;seek(t);}
+    $('scrub').oninput=()=>scrub(Number($('scrub').value));
     $('play').onclick=()=>{
       if(playing){playing=false;seek(playStart+now()-playOrigin);return;}
       if(time>=clip.duration)time=0;
@@ -138,6 +140,8 @@ const StudioReplay = (() => {
     ui();
     return {
       capture,
+      scrub,
+      get status(){return {playing,preview:Boolean(home),recording:Boolean(draft),time,duration:clip.duration};},
       exit:()=>leave(),
       pause(){if(playing){playing=false;seek(playStart+now()-playOrigin);}},
       get playing(){return playing;},

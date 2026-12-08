@@ -635,6 +635,18 @@ globalThis.LoomSessionActivity = (() => {
       return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
     }
 
+    // The board index and the activity page arrive independently. Keep the
+    // latest row in view as the viewport settles, unless the reader moved away.
+    let pinnedTop = null;
+    function pinToLatest() {
+      transcript.scrollTop = transcript.scrollHeight;
+      pinnedTop = transcript.scrollTop;
+    }
+    const viewportLayout = new ResizeObserver(() => {
+      if (transcript.clientHeight && pinnedTop !== null && transcript.scrollTop === pinnedTop)
+        pinToLatest();
+    });
+
     function trimHistory() {
       if (rows.size <= liveWindowLimit || readingEarlier || body.querySelector("details[open]")) return;
       for (const group of [...timeline.children]) {
@@ -659,7 +671,8 @@ globalThis.LoomSessionActivity = (() => {
 
     function merge(items, page, recent = false) {
       const history = !!page;
-      const following = (!history || recent) && (body.hidden || (live.hidden && nearEnd()));
+      const atLatest = transcript.scrollTop === pinnedTop || nearEnd();
+      const following = (!history || recent) && (body.hidden || (live.hidden && atLatest));
       const top = transcript.getBoundingClientRect().top;
       const candidates = ".chat-turn-message:not([hidden]), li[data-seq]:not(.chat-turn-message)";
       const anchor = !body.hidden && !following &&
@@ -681,8 +694,9 @@ globalThis.LoomSessionActivity = (() => {
       more.hidden = nextBefore === null;
       notice(message, rows.size ? "" : (history ? "还没有活动记录。" : "等待新活动。"));
       if (!body.hidden) {
-        if (following || (!anchor && history)) transcript.scrollTop = transcript.scrollHeight;
+        if (following || (!anchor && history)) pinToLatest();
         else if (anchor) {
+          pinnedTop = null;
           if (!history) live.hidden = false;
           transcript.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
         }
@@ -754,10 +768,13 @@ globalThis.LoomSessionActivity = (() => {
     live.addEventListener("click", () => {
       readingEarlier = false;
       live.hidden = true;
-      transcript.scrollTop = transcript.scrollHeight;
+      pinToLatest();
     });
     transcript.addEventListener("scroll", () => {
-      if (!body.hidden && nearEnd()) live.hidden = true;
+      if (!transcript.clientHeight) return;
+      if (nearEnd()) live.hidden = true;
+      if (transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop <= 1) pinnedTop = transcript.scrollTop;
+      else if (transcript.scrollTop !== pinnedTop) pinnedTop = null;
     });
     function setConnection(value) {
       if (connection === value) return;
@@ -786,7 +803,7 @@ globalThis.LoomSessionActivity = (() => {
     });
 
     function disclosure(open) {
-      if (open) transcript.scrollTop = transcript.scrollHeight;
+      if (open) pinToLatest();
       else {
         if (!needsRecentPage) cancelPage();
         live.hidden = true;
@@ -801,8 +818,9 @@ globalThis.LoomSessionActivity = (() => {
     function show() {
       if (visible) return;
       visible = true;
+      viewportLayout.observe(transcript);
       if (scrollToRecentOnShow) {
-        transcript.scrollTop = transcript.scrollHeight;
+        pinToLatest();
         scrollToRecentOnShow = false;
       }
       summary();
@@ -811,12 +829,14 @@ globalThis.LoomSessionActivity = (() => {
     }
     function hide() {
       visible = false;
+      viewportLayout.disconnect();
       preloadAttempted = false;
       feed.stop();
       cancelPage();
     }
     function reset() {
       hide();
+      pinnedTop = null;
       needsRecentPage = true;
       scrollToRecentOnShow = false;
       readingEarlier = false;

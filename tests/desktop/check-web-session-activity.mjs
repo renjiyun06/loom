@@ -3110,6 +3110,10 @@ async function run() {
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
     ['/session-activity.js', ['session-activity.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
+  for (const name of ['chat-board', 'board-diagram', 'board-scene', 'board-writing', 'board-replay',
+    'board-tracks', 'board-ink', 'board-labels', 'board-label-layout', 'vendor/rough-4.6.6', 'vendor/chord-geometry']) {
+    assets.set('/' + name + '.mjs', [name + '.mjs', 'application/javascript']);
+  }
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,
     role: i % 2 ? 'assistant' : 'user', text: '历史消息 ' + i, createdAt: '2026-12-01T10:30:00Z'}));
   messages[60].audio = {id: 'recorded', state: 'completed', durationSeconds: 3723.2};
@@ -3125,7 +3129,7 @@ async function run() {
   let phoneMessageState;
   let canvasConversation;
   let chatHistoryFixture;
-  let cedarReadingFixture;
+  let cedarReadingFixture, cedarStateGate;
   const firstState = Promise.withResolvers();
   let settingsRead;
   const current = {model: 'gpt-6.2-astra', effort: 'ultra', fast: true};
@@ -3203,6 +3207,10 @@ async function run() {
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
     const asset = assets.get(pathname);
     if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});
+    if (pathname === '/api/boards' || pathname === '/api/chat/cedar/boards') {
+      return request.respond({contentType:'application/json', body:JSON.stringify({id:searchParams.get('id'), revision:1,
+        document:{title:'测试画板', geometry:{version:1, nextId:1, nodes:[]}, marks:[]}})});
+    }
     if (pathname.startsWith('/api/audio/')) {
       audioReads.push(pathname);
       // Real, seekable mono WAV. Known clips open only after a playback interaction.
@@ -3234,6 +3242,7 @@ async function run() {
     }
     if (pathname.startsWith('/api/chat/cedar/')) {
       const route = pathname.slice('/api/chat/cedar/'.length);
+      if (route === 'state' && cedarStateGate) await cedarStateGate.promise;
       if (route === 'messages') sentMessage = request.postData() ?? await request.fetchPostData();
       const endpoints = {
         state: {messages: [{id: 'cedar-update-assistant', sequence: 1, role: 'assistant', text: [
@@ -3625,6 +3634,50 @@ async function run() {
       options.map(option => option.textContent)), ['main', 'daily', 'cedar']);
     assert.equal(await shell.evaluate(() => activityFeed.overviewOpens), 0);
     await shell.keyboard.press('Escape');
+
+    // Let the activity page finish while the destination board index is still pending.
+    const fixtureBoard = digit => ({id:digit.repeat(24), messageId:'board-message', sequence:1});
+    canvasConversation = {messages, nextBefore:null, boardIndex:[fixtureBoard('a')]};
+    cedarReadingFixture = {messages:[], nextBefore:null, boardIndex:[fixtureBoard('b')]};
+    await shell.reload();
+    await shell.waitForSelector('#railBoardList [data-board-id^="aaaa"]');
+    const railHeight = () => shell.$eval('#railMonitor', el => el.clientHeight);
+    const monitorHeight = await railHeight();
+    cedarStateGate = Promise.withResolvers();
+    await chooseChat('cedar');
+    const railTranscript = '#chatActivityPanel .activity-transcript';
+    await shell.waitForSelector(railTranscript + '[aria-label^="cedar"] [data-seq="25"]');
+    assert.equal(await railHeight(), monitorHeight);
+    assert.equal(await shell.$('#railBoardList [data-board-id]'), null);
+    cedarStateGate.resolve();
+    cedarStateGate = undefined;
+    await shell.waitForSelector('#railBoardList [data-board-id^="bbbb"]');
+    assert.equal(await railHeight(), monitorHeight);
+    const pinned = () => shell.waitForFunction(selector => {
+      const el = document.querySelector(selector);
+      return el.scrollHeight > el.clientHeight && Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
+    }, {}, railTranscript);
+    await pinned();
+    await shell.setViewport({width:1280, height:650});
+    await pinned();
+    const readingTop = await shell.$eval(railTranscript, el => (el.scrollTop = 70));
+    await shell.setViewport({width:1280, height:600});
+    await shell.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await shell.$eval(railTranscript, el => el.scrollTop), readingTop);
+
+    await chooseChat('main');
+    await shell.waitForSelector('#railBoardList [data-board-id^="aaaa"]');
+    cedarStateGate = Promise.withResolvers();
+    await chooseChat('cedar');
+    assert.ok(await shell.$('#railBoardList [data-board-id^="bbbb"]'), 'Restore the destination index while refreshing it');
+    cedarReadingFixture = {messages:[], nextBefore:null, boardIndex:[]};
+    cedarStateGate.resolve();
+    cedarStateGate = undefined;
+    await shell.waitForSelector('#railBoards[hidden]');
+    await chooseChat('main');
+    await shell.waitForSelector('#railBoardList [data-board-id^="aaaa"]');
+    await shell.setViewport({width:1280, height:760});
+    cedarReadingFixture = undefined;
     // A can finish while B is active. Polls and older pages keep both groups intact.
     const timed = (id, sequence, role, second) => ({id, sequence, role, text: id,
       at: new Date(Date.UTC(2026, 11, 7, 10, 0, second)).toISOString()});

@@ -1256,8 +1256,7 @@ function resetMessageHistory() {
 function resetChatView(switching = false) {
   session += 1;
   boardJump++;
-  syncRailBoards([]);
-  if (railBoardList) railBoardList.scrollTop = 0;
+  resetRailBoards(switching ? chatDraft().boardIndex : []);
   modeRead?.abort();
   modeRead = undefined;
   nextModeRead = 0;
@@ -1391,7 +1390,8 @@ async function refreshState() {
     }
     for (const messages of missing.reverse()) renderMessagePage(messages);
     renderMessagePage(state.messages);
-    syncRailBoards(state.boardIndex ?? []);
+    draft.boardIndex = state.boardIndex ?? [];
+    syncRailBoards(draft.boardIndex);
     if (state.olderActiveMessages?.length) renderMessagePage(state.olderActiveMessages);
     if (state.olderSuspendedMessages?.length) renderMessagePage(state.olderSuspendedMessages);
     if (state.olderLatestReplyMessages?.length) renderMessagePage(state.olderLatestReplyMessages);
@@ -1866,6 +1866,17 @@ function railBoardControls(card) {
     labelExpand(expanded);
   };
   return [jump, expand];
+}
+
+function resetRailBoards(index) {
+  if (!railBoardList) return;
+  boardObserver.disconnect();
+  releaseBoardList();
+  railBoardList.replaceChildren();
+  railBoardList.scrollTop = 0;
+  // Keep the split until the first index arrives. On a return visit, restore
+  // the destination's own list immediately, including a known empty list.
+  if (index !== undefined) syncRailBoards(index);
 }
 
 function syncRailBoards(index) {

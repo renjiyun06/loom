@@ -211,6 +211,15 @@ async function assertComposerLayout(page, phone = false) {
   await assertSharedIcons(page);
   await assertRepositoryLink(page, phone);
   await assertChatTypography(page, '#chat', phone);
+  const reset = await page.$eval('#newConversation', button => {
+    const icon = button.querySelector('svg');
+    const {width, height} = button.getBoundingClientRect();
+    return {text: button.innerText.trim(), icon: icon.checkVisibility(), label: button.getAttribute('aria-label'), width, height};
+  });
+  assert.equal(reset.label, '重置模型上下文');
+  assert.equal(reset.text, phone ? '' : '重置模型上下文');
+  assert.equal(reset.icon, phone);
+  if (phone) assert.ok(reset.width >= 44 && reset.height >= 44, JSON.stringify(reset));
   const controls = ['chatSession', 'toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
   const layout = await page.evaluate(ids => {
     const composer = document.getElementById('composer');
@@ -531,6 +540,11 @@ async function assertPhoneActivityCollapsed(page) {
     const box = toggle.getBoundingClientRect();
     const input = document.querySelector('#messageInput').getBoundingClientRect();
     const title = document.querySelector('#phoneActivitySummary .chat-summary-title');
+    const glyph = title?.parentElement.querySelector('.activity-icon svg');
+    const centerY = node => {
+      const {top, height} = node.getBoundingClientRect();
+      return top + height / 2;
+    };
     const content = document.getElementById('phoneActivityContent');
     const drawer = toggle.closest('#phoneActivityDrawer');
     const tabs = ['phoneActivityTab', 'phoneBusinessTab'].map(id => document.getElementById(id));
@@ -541,10 +555,12 @@ async function assertPhoneActivityCollapsed(page) {
       fullWidth: Math.abs(box.left - bounds.left) <= 1 && Math.abs(box.right - bounds.right) <= 1,
       hiddenTabs: tabs.every(tab => !tab.checkVisibility() && !tab.getClientRects().length),
       height: bounds.height, gap: input.top - bounds.bottom,
+      iconOffset: glyph && centerY(glyph) - centerY(title),
       visible: box.width > 0 && box.left >= 0 && box.right <= innerWidth + 1 && title?.checkVisibility()};
   });
   assert.ok(chip.visible && chip.collapsed && chip.drawer && chip.fullWidth && chip.hiddenTabs && chip.height > 0 && chip.height <= 48 &&
     chip.gap >= -1 && chip.gap <= 24, 'Latest activity should occupy a single row just above the input: ' + JSON.stringify(chip));
+  assert.ok(Math.abs(chip.iconOffset) <= 0.5, 'Activity glyph should align with the center of its title: ' + JSON.stringify(chip));
 }
 
 async function assertPhoneStatusLayout(page) {

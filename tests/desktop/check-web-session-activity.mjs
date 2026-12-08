@@ -187,7 +187,7 @@ async function assertChatTypography(page, container, phone = false) {
       size(message + ' h4'), size('.message-time'), size('textarea')];
   });
   const desktopChat = container === '#chat' && !phone;
-  assert.deepEqual(sizes, phone ? ['14px', '17px', '16px', '14px', '12px', '16px']
+  assert.deepEqual(sizes, phone ? ['16px', '17px', '17px', '17px', '13px', '16px']
     : ['14px', '15px', '15px', '15px', '12px', '14px']);
   if (desktopChat) {
     const styles = await page.$eval(container, root => {
@@ -1891,7 +1891,7 @@ async function verifyWorkspaceVoice(page, origin) {
     return Math.abs(rect.y + rect.height / 2 - mic.y - mic.height / 2) <= 1;
   }, dockMic), 'Recipients expand on the microphone row');
   assert.deepEqual(await page.$$eval('#voiceRecipientList [data-id]', options => options.map(o=>[o.dataset.id,o.textContent])), [['main','main'],['cedar','cedar']]);
-  const desktopRecipients = await recipientRow();
+  assert.deepEqual(await recipientRow(), [['main', '13px', 0], ['cedar', '13px', 0]]);
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
   await openVoice();
@@ -1980,7 +1980,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await openVoice();
   const phoneRecipient = '#voiceRecipientList [data-id="cedar"]';
-  assert.deepEqual(await recipientRow(), desktopRecipients, 'Phone and desktop show the same session names on one row');
+  assert.deepEqual(await recipientRow(), [['main', '14px', 0], ['cedar', '14px', 0]], 'Phone session names fit on one row');
   assert.ok(await page.$eval(phoneRecipient, option => {
     const r = option.getBoundingClientRect();
     return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&

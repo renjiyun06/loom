@@ -61,6 +61,50 @@ try {
   assert.equal(await chatPadding(), '13px');
   assert.ok((await titleStyles()).every(([font, size, weight]) => font !== 'serif' && size !== '19px' && weight !== '575'));
 
+  await page.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
+  await page.goto('http://design.test/');
+  await page.evaluate(() => {
+    document.querySelector('#entry').hidden = true;
+    document.querySelector('#shell').hidden = false;
+    document.querySelector('#messageList').innerHTML = [
+      '<li class="message" data-role="user"><div class="message-body"><div class="message-text">手机上阅读一段中文消息。</div></div></li>',
+      '<li class="message message-progress" data-role="assistant"><div class="message-text">正在处理</div></li>',
+      '<li class="message" data-role="assistant"><div class="message-text"><h2>回复标题</h2><p>回复正文与 <code>code</code></p></div></li>',
+    ].join('');
+    document.querySelector('#phoneActivityPages .phone-activity-track').innerHTML =
+      '<ol class="chat-turn-messages"><li class="chat-turn-message message-text">展开的对话</li></ol>';
+    document.querySelector('#phoneBusinessCanvas').innerHTML =
+      '<g class="bc-node"><text class="bc-title">业务名称</text><text class="bc-subtitle">状态</text></g>';
+    document.querySelector('#phoneReaderFeed').innerHTML =
+      '<div class="zh-reader"><article class="zh-story"><h3>阅读标题</h3></article></div>';
+  });
+  const phoneTitles = ['#messageList h2', '.phone-activity-name-slot strong', '#phoneBusinessCanvas .bc-title',
+    '#phoneNav h2', '#phoneReaderTitle', '#phoneReaderFeed h3'];
+  const phoneBodies = ['[data-role="user"] .message-text', '.message-progress .message-text',
+    '[data-role="assistant"]:last-child .message-text', '#phoneActivityPages .chat-turn-message', '#phoneReaderFeed .zh-reader'];
+  const stylesOf = (selectors, properties) => page.evaluate((selectors, properties) => selectors.map(selector => {
+    const style = getComputedStyle(document.querySelector(selector));
+    return properties.map(property => style[property]);
+  }), selectors, properties);
+  for (const [width, height] of [[320, 690], [390, 844], [896, 414]]) {
+    await page.setViewport({width, height, isMobile: true, hasTouch: true});
+    assert.deepEqual(await stylesOf(phoneTitles, ['fontSize', 'fontWeight']), phoneTitles.map(() => ['17px', '500']));
+    assert.deepEqual(await stylesOf(phoneBodies, ['fontSize', 'lineHeight']), phoneBodies.map(() => ['16px', '26.4px']));
+    assert.deepEqual(await stylesOf(['#messageInput', '#chatSession', '#phoneBusinessCanvas .bc-subtitle'], ['fontSize']),
+      [['16px'], ['13px'], ['14px']]);
+    assert.equal(await page.$eval('html', el => el.scrollWidth), width, 'Chat should fit the touch viewport');
+    assert.match((await stylesOf(['#messageList code'], ['fontFamily']))[0][0], /monospace/);
+    for (const [font] of await stylesOf(phoneTitles, ['fontFamily'])) assert.match(font, /^"Noto Sans SC"/);
+  }
+  await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
+  assert.deepEqual(await stylesOf(['#messageInput', '.message-text', '#phoneReaderFeed h3'], ['fontSize']),
+    [['20px'], ['20px'], ['21.25px']]);
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
+  Object.assign(groups.mobileTypography.values, {'--type-section-title': '18px', '--weight-emphasis': '550', '--reading-leading': '1.75'});
+  await page.addStyleTag({content: renderDesignTokens(shared, groups)});
+  assert.deepEqual(await stylesOf(phoneTitles, ['fontSize', 'fontWeight']), phoneTitles.map(() => ['18px', '550']));
+  assert.deepEqual(await stylesOf(phoneBodies, ['lineHeight']), phoneBodies.map(() => ['28px']));
+
   groups.global.values['--chat-default-share'] = '58';
   groups.global.values['--activity-default-share'] = '63';
   assets.set('/styles.css', ['text/css', renderDesignTokens(shared, groups)]);

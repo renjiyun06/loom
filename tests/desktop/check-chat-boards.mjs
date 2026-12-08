@@ -1270,8 +1270,11 @@ try {
     await page.waitForFunction(s => document.querySelector(s).drag?.extendSelection, {}, panel);
     await single('touchEnd');
   };
+  const phoneReferencesHeight = () => page.$eval('#draftBoardRefs', list => list.getBoundingClientRect().height);
+  const twoReferencesHeight = await phoneReferencesHeight();
   await holdB();
   assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1', 'mb']);
+  assert.equal(await phoneReferencesHeight(), twoReferencesHeight, 'Adding a reference should keep the phone composer height stable');
   await holdB();
   assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
   assert.equal(readColored().revision, editRevision);

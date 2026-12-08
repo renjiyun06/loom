@@ -2,7 +2,7 @@
 (() => {
 const $ = id => document.getElementById(id);
 const canvas = $('view');
-const inline=new URLSearchParams(location.search).get('view')==='board';
+const inline=document.documentElement.classList.contains('inline-board') || new URLSearchParams(location.search).get('view')==='board';
 let boardChanged=null,playbackChanged=null,boardActive=true,needsRender=true,wheelTimer;
 if(inline){
   document.documentElement.classList.add('inline-board');
@@ -319,7 +319,6 @@ function pick(x,y){
 const distance=()=>{const [a,b]=[...pointers.values()];return Math.hypot(a.x-b.x,a.y-b.y);};
 function zoom(factor){radius=THREE.MathUtils.clamp(radius*factor,mode==='lesson'?2:3,mode==='lesson'?28:39);syncCamera();}
 canvas.addEventListener('pointerdown',e=>{
-  if(inline && locked && e.button===0)replay.exit();
   if(locked||e.button!==0)return;canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);
   if(pen){startStroke(e);return;}
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -751,25 +750,32 @@ if(inline){
 }
 window.loomSpatialStudio={
   open(input){
-    clearTimeout(wheelTimer);replay.exit();openProject(input);needsRender=true;
+    clearTimeout(wheelTimer);replay.exit();openProject(input);
+    resize();renderer.render(scene,camera);needsRender=false;
   },
   onEdit(callback){boardChanged=callback;},
   onPlayback(callback){playbackChanged=callback;},
   setTools(open){document.body.classList.toggle('tools-open',open);},
-  get playback(){return replay.status;},
-  togglePlayback(){$('play').click();},
-  seekPlayback(time){replay.scrub(time);},
-  endPlayback(){replay.exit();},
+  get recording(){return replay.recording;},
+  beginReplay(project){
+    const clip=spatialReplayClip(project),sample=StudioReplay.sampler(clip),home=saveEditor();
+    lock(true);bindLines(clip.lines);
+    return {
+      paint(step,elapsed){
+        const milliseconds=step.startMs+Math.min(step.durationMs,elapsed);
+        const time=milliseconds>=Math.round(clip.duration*1000)?clip.duration:milliseconds/1000;
+        applyState(sample(time)[0]);needsRender=true;
+      },
+      close(){lock(false);restoreEditor(home);needsRender=true;}
+    };
+  },
   get editing(){return Boolean(replay.recording || activeStroke || pointers.size);},
-  get previewing(){return replay.previewing;},
   finishEdits(){
     if(locked || pointers.size || activeStroke)return;
     if(replay.recording)$('record').click();
     clearTimeout(wheelTimer);edited();
   },
-  updatePlayback(){if(!replay.own && !locked && !replay.recording)replay.load(null);},
   get project(){return locked || replay.recording?null:exportProject();},
-  play(){if(!replay.playing)$('play').click();},
   setActive(value){
     boardActive=value;
     if(!value){replay.pause();keys.clear();}

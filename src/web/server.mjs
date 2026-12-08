@@ -611,6 +611,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (name === 'spatial/index.html') response.setHeader('Content-Security-Policy',
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
       let content = await fs.readFile(path.join(import.meta.dirname, name));
+      if (name === 'spatial/index.html' && url.searchParams.get('view') === 'board')
+        content = content.toString('utf8').replace('<html ', '<html class="inline-board" ');
       if (publicRequest && name === 'index.html') {
         content = content.toString('utf8').replace('<html ', '<html data-public-session="true" ');
       }

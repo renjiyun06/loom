@@ -449,7 +449,7 @@ try {
   await checkBottomToolbar();
   assert.deepEqual(await page.$eval(panel + ' .board-commands .board-replay-open', b =>
     [b.checkVisibility(), b.textContent.trim(), b.querySelector('use')?.getAttribute('href'), b.ariaLabel, b.title]),
-    [true, '', '#lucide-play', '回放第一版', '回放第一版']);
+    [true, '', '#lucide-play', '回放绘制过程', '回放绘制过程']);
   await page.focus(panel + ' .board-tools-toggle');
   await page.keyboard.press('Enter');
   await checkCollapsed(panel);

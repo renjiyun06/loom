@@ -168,9 +168,68 @@ class StepNarration {
 }
 
 class BoardReplay extends BoardScene {
-  start(surface, snapshot, finish, focusControls, startWithSound, loadAudio) {
+  start(surface, snapshot, finish, focusControls, startWithSound, loadAudio, scenePlayer) {
     this.surface = surface;
     this.snapshot = snapshot;
+    this.scenePlayer = scenePlayer;
+    if (!scenePlayer) this.prepareDrawing(snapshot);
+    this.animations = [];
+    this.finish = finish;
+    this.setAttribute('role', 'group');
+    this.setAttribute('aria-label', '画板绘制过程回放');
+    const controls = document.createElement('div');
+    controls.hidden = true;
+    this.caption = document.createElement('output');
+    this.caption.className = 'board-replay-caption';
+    this.caption.hidden = true;
+    const reveal = document.createElement('button');
+    reveal.type = 'button';
+    reveal.className = 'board-replay-surface';
+    reveal.setAttribute('aria-label', '回放控制');
+    reveal.setAttribute('aria-expanded', 'false');
+    reveal.onclick = () => {
+      this.caption.hidden = controls.hidden = !controls.hidden;
+      reveal.setAttribute('aria-expanded', String(!controls.hidden));
+      this.updateSound();
+    };
+    this.previous = button('上一步', 'chevron-left', () => this.seek(this.index - 1));
+    this.toggle = button('暂停', 'pause', () => this.togglePlaying());
+    this.next = button('下一步', 'chevron-right', () => this.seek(this.index + 1));
+    const exit = button('返回最新版', 'x', finish);
+    this.rate = Number(document.documentElement.dataset.boardPlaybackRate ?? 1);
+    this.narration = new StepNarration(loadAudio, () => this.updateSound(), this.rate);
+    const speed = document.createElement('select');
+    const speedPicker = document.createElement('loom-select');
+    speedPicker.className = 'settings-select board-speed-picker';
+    speedPicker.append(speed);
+    speed.setAttribute('aria-label', '本次回放速度');
+    for (const rate of [1, 1.25, 1.5, 2]) speed.add(new Option(rate + '×', String(rate)));
+    speed.value = String(this.rate);
+    speed.onchange = () => {
+      this.rate = Number(speed.value);
+      this.narration.setRate(this.rate);
+    };
+    this.soundButton = button('听讲解', 'volume-off', () => {
+      if (this.narration.enabled && !this.narration.blocked) this.narration.disable();
+      else this.narration.enable();
+    });
+    this.soundButton.className = 'board-sound-toggle';
+    this.soundPrompt = button('点按开启讲解', 'volume-2', () => this.narration.enable());
+    this.soundPrompt.className = 'board-sound-prompt';
+    controls.append(this.previous, this.toggle, this.next, speedPicker, this.soundButton, exit);
+    this.append(reveal, this.caption, controls, this.soundPrompt);
+    this.index = 0;
+    this.elapsed = 0;
+    this.playing = true;
+    if (scenePlayer) this.showStep();
+    else this.startDrawing(snapshot);
+    if (startWithSound) this.narration.enable();
+    else this.updateSound();
+    this.schedule();
+    if (focusControls) reveal.focus({preventScroll: true});
+  }
+
+  prepareDrawing(snapshot) {
     this.geometry = new Geometry().load(snapshot.document.geometry);
     this.measureKinds = new Map(snapshot.document.geometry.nodes.filter(n =>
       ['angle','rightAngle','equalAngles','length','ratio','ticks','arrows'].includes(n.type)).map(n => [n.id,n.type]));
@@ -207,51 +266,9 @@ class BoardReplay extends BoardScene {
       return states;
     });
     this.prepareMotionAndFraming(snapshot, geometryById);
-    this.animations = [];
-    this.finish = finish;
-    this.setAttribute('role', 'group');
-    this.setAttribute('aria-label', '画板第一版回放');
-    const controls = document.createElement('div');
-    controls.hidden = true;
-    const reveal = document.createElement('button');
-    reveal.type = 'button';
-    reveal.className = 'board-replay-surface';
-    reveal.setAttribute('aria-label', '回放控制');
-    reveal.setAttribute('aria-expanded', 'false');
-    reveal.onclick = () => {
-      controls.hidden = !controls.hidden;
-      reveal.setAttribute('aria-expanded', String(!controls.hidden));
-      this.updateSound();
-    };
-    this.previous = button('上一步', 'chevron-left', () => this.seek(this.index - 1));
-    this.toggle = button('暂停', 'pause', () => this.togglePlaying());
-    this.next = button('下一步', 'chevron-right', () => this.seek(this.index + 1));
-    const exit = button('返回最新版', 'x', finish);
-    this.rate = Number(document.documentElement.dataset.boardPlaybackRate ?? 1);
-    this.narration = new StepNarration(loadAudio, () => this.updateSound(), this.rate);
-    const speed = document.createElement('select');
-    const speedPicker = document.createElement('loom-select');
-    speedPicker.className = 'settings-select board-speed-picker';
-    speedPicker.append(speed);
-    speed.setAttribute('aria-label', '本次回放速度');
-    for (const rate of [1, 1.25, 1.5, 2]) speed.add(new Option(rate + '×', String(rate)));
-    speed.value = String(this.rate);
-    speed.onchange = () => {
-      this.rate = Number(speed.value);
-      this.narration.setRate(this.rate);
-    };
-    this.soundButton = button('听讲解', 'volume-off', () => {
-      if (this.narration.enabled && !this.narration.blocked) this.narration.disable();
-      else this.narration.enable();
-    });
-    this.soundButton.className = 'board-sound-toggle';
-    this.soundPrompt = button('点按开启讲解', 'volume-2', () => this.narration.enable());
-    this.soundPrompt.className = 'board-sound-prompt';
-    controls.append(this.previous, this.toggle, this.next, speedPicker, this.soundButton, exit);
-    this.append(reveal, controls, this.soundPrompt);
-    this.index = 0;
-    this.elapsed = 0;
-    this.playing = true;
+  }
+
+  startDrawing(snapshot) {
     const fonts = new Set(snapshot.document.marks.filter(m => m.writing).map(m => m.writing.font));
     if (fonts.size) {
       this.loadingWriting = true;
@@ -264,10 +281,6 @@ class BoardReplay extends BoardScene {
     this.observer.observe(this.surface);
     this.fontsChanged = () => { this.labelFrame = null; this.paint(); };
     document.fonts.addEventListener('loadingdone', this.fontsChanged);
-    if (startWithSound) this.narration.enable();
-    else this.updateSound();
-    this.schedule();
-    if (focusControls) reveal.focus({preventScroll: true});
   }
 
   prepareMotionAndFraming(snapshot, geometryById) {
@@ -327,9 +340,10 @@ class BoardReplay extends BoardScene {
 
   disconnectedCallback() {
     cancelAnimationFrame(this.frame);
-    for (const animation of this.animations) animation.cancel();
+    for (const animation of this.animations ?? []) animation.cancel();
+    this.scenePlayer?.close();
     this.observer?.disconnect();
-    document.fonts.removeEventListener('loadingdone', this.fontsChanged);
+    if (this.fontsChanged) document.fonts.removeEventListener('loadingdone', this.fontsChanged);
     this.labelKey?.remove();
     this.narration?.close();
     this.playing = false;
@@ -452,6 +466,19 @@ class BoardReplay extends BoardScene {
   }
 
   showStep() {
+    if (!this.scenePlayer) this.showDrawingStep();
+    const steps = this.snapshot.steps;
+    this.caption.textContent = (this.index + 1) + ' / ' + steps.length + '　' + steps[this.index].caption;
+    const focused = document.activeElement;
+    this.previous.disabled = this.index === 0;
+    this.next.disabled = this.index === this.snapshot.steps.length - 1;
+    if ((focused === this.previous || focused === this.next) && focused.disabled)
+      this.toggle.focus({preventScroll: true});
+    this.paint();
+    this.labelToggle();
+  }
+
+  showDrawingStep() {
     this.prepareEffects();
     const guides = this.snapshot.steps[this.index].guides ?? [];
     for (const id of this.guideIds) {
@@ -476,16 +503,10 @@ class BoardReplay extends BoardScene {
         if (index < this.index && node.matches('.board-foot-construction')) this.paintFoot(node, {extension: 1, perpendicular: 1, showPoint: true});
       }
     });
-    const focused = document.activeElement;
-    this.previous.disabled = this.index === 0;
-    this.next.disabled = this.index === this.groups.length - 1;
-    if ((focused === this.previous || focused === this.next) && focused.disabled)
-      this.toggle.focus({preventScroll: true});
-    this.paint();
-    this.labelToggle();
   }
 
   paint() {
+    if (this.scenePlayer) return this.scenePlayer.paint(this.snapshot.steps[this.index], this.elapsed);
     if (this.movingNodes.length) this.paintGeometry();
     const frame = this.frameValues ?? this.stillValues;
     for (const [id, deps] of this.requiredGeometry) this.nodes.get(id)?.toggleAttribute('data-missing-geometry', deps.some(key => !frame.get(key)));
@@ -617,7 +638,7 @@ class BoardReplay extends BoardScene {
     this.narration.step(index);
     this.labelPlacements?.clear();
     this.index = index;
-    this.elapsed = Math.max(this.drawingDuration, this.motionDuration);
+    this.elapsed = this.scenePlayer ? this.duration : Math.max(this.drawingDuration, this.motionDuration);
     this.showStep();
   }
 
@@ -640,7 +661,7 @@ class BoardReplay extends BoardScene {
     let last = performance.now();
     const tick = now => {
       if (!this.playing || !this.isConnected) return;
-      if (!this.groups || this.loadingWriting || (this.narration.waiting && !this.narration.started)) {
+      if ((!this.scenePlayer && !this.groups) || this.loadingWriting || (this.narration.waiting && !this.narration.started)) {
         last = now;
         this.frame = requestAnimationFrame(tick);
         return;
@@ -649,7 +670,7 @@ class BoardReplay extends BoardScene {
       last = now;
       this.paint();
       if (this.elapsed >= this.duration && !this.narration.waiting) {
-        if (this.index === this.groups.length - 1) {
+        if (this.index === this.snapshot.steps.length - 1) {
           this.finish();
           return;
         }

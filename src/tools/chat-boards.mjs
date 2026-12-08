@@ -612,15 +612,18 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
       CREATE INDEX IF NOT EXISTS board_replays_by_board ON board_replays(chat,board_id,revision)`);
     if (req.operation === 'readReplay') {
       const automatic = /^first-([a-f0-9]{24})$/.exec(req.id);
-      if (automatic) {
-        const id = automatic[1];
-        const first = db.prepare('SELECT doc FROM boards WHERE chat=? AND id=? AND revision=1').get(chat, id);
-        if (!first) fail(404, '找不到这次绘制过程。');
-        const document = JSON.parse(first.doc);
-        const steps = automaticReplaySteps(document);
+      const spatial = /^spatial-([a-f0-9]{24})-([1-9]\d*)$/.exec(req.id);
+      if (automatic || spatial) {
+        const id = (automatic ?? spatial)[1], revision = spatial ? Number(spatial[2]) : 1;
+        const row = db.prepare('SELECT doc FROM boards WHERE chat=? AND id=? AND revision=?').get(chat, id, revision);
+        if (!row) fail(404, '找不到这次绘制过程。');
+        const document = JSON.parse(row.doc);
+        if (spatial && !document.spatial) fail(404, '找不到这次绘制过程。');
+        const steps = spatial ? spatialFormat.spatialReplaySteps(spatialFormat.spatialReplayClip(document.spatial)) :
+          automaticReplaySteps(document);
         if (!steps.length) fail(404, '找不到这次绘制过程。');
         db.exec('COMMIT');
-        return {id, revision: 1, document, steps};
+        return {id, revision, document, steps};
       }
       const replay = db.prepare(`SELECT b.doc, r.board_id, r.revision, r.steps FROM board_replays r
           JOIN boards b ON b.chat=r.chat AND b.id=r.board_id AND b.revision=r.revision
@@ -648,6 +651,24 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
     const head = rowAt.get(chat, id, Number.MAX_SAFE_INTEGER);
     let row = head;
     if (!head && !create) fail(404, '找不到这块画板。');
+    // Keep authored narration with its recording so later scene edits retain the same chapters.
+    let authoredSpatial = false;
+    if (req.operation === 'replay' && Number.isSafeInteger(req.revision)) {
+      const source = rowAt.get(chat, id, req.revision);
+      const document = source?.revision === req.revision && JSON.parse(source.doc);
+      if (document?.spatial) {
+        const clip = spatialFormat.spatialReplayClip(document.spatial);
+        clip.steps = req.steps;
+        check(Array.isArray(clip.steps), '请提供回放步骤。');
+        try {
+          clip.steps = spatialFormat.spatialReplaySteps(clip).map(({caption,startMs,durationMs}) =>
+            ({endMs:startMs + durationMs, caption}));
+        } catch (error) { fail(400, error.message); }
+        document.spatial.recording = clip;
+        req = {...req, operation:'save', baseRevision:req.revision, document};
+        authoredSpatial = true;
+      }
+    }
     if ((create && !head) || req.operation === 'save') {
       const doc = JSON.stringify(
         documentOf(create && !req.document ? preset(req.preset, req.title) : req.document, create),
@@ -711,7 +732,7 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
       return {replayId, id, revision: row.revision};
     }
     const ids = new Set(objects(document).map((n) => n.id));
-    let replayId = firstReplay?.id;
+    let replayId = document.spatial ? 'spatial-' + id + '-' + row.revision : firstReplay?.id;
     if (!replayId && (create || req.operation === 'read')) {
       const hasDrawing = row.revision === 1 ? ids.size : db.prepare(`SELECT 1 FROM boards
         WHERE chat=? AND id=? AND revision=1
@@ -735,6 +756,7 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
       )
       .get(chat, id, row.revision);
     db.exec('COMMIT');
+    if (authoredSpatial) return {id, revision:row.revision, replayId};
     if (req.operation === 'reference') return reference;
     const result = {
       ...reference,

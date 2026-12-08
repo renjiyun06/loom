@@ -24,12 +24,17 @@ loom-chat-board .board-surface:focus { outline: none; }
 .board-stage { position: relative; display: flex; flex-direction: column; min-height: 0; }
 .board-spatial-viewport {position:relative; width:100%; height:var(--board-preview-height); overflow:hidden; background:var(--surface);}
 .board-spatial-frame,.board-spatial-viewport img {position:absolute; inset:0; width:100%; height:100%; border:0;}
+.board-spatial-frame:not([data-ready]) {visibility:hidden;}
 .board-spatial-viewport img {object-fit:contain; pointer-events:none;}
 loom-chat-board[data-spatial-inline] .board-surface {display:none;}
 loom-chat-board[data-spatial-inline] :is(.board-zoom,.board-tools) {display:none;}
 loom-chat-board[data-spatial-inline][data-compact] .board-head {display:flex;}
 loom-chat-board[data-spatial-tools] .board-controls:not([data-collapsed]) {position:static;max-width:100%;}
-.board-spatial-scrub {width:clamp(3rem,12vw,8rem);accent-color:var(--ink);}
+loom-chat-board[data-spatial-annotations] .board-surface {
+  display:block; position:absolute; inset:0; z-index:1; height:100%; pointer-events:none; background:transparent;
+}
+loom-chat-board[data-spatial-annotations]:not([data-replaying]) .board-surface [data-object] {pointer-events:visiblePainted;}
+loom-chat-board[data-spatial-annotations] :is(.board-controls,loom-board-replay) {z-index:2;}
 :is(loom-chat-board:fullscreen,.rail-board-card[data-expanded]) .board-spatial-viewport {flex:1; min-height:0;}
 .board-controls {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .25rem;
@@ -73,6 +78,10 @@ loom-chat-board[data-replaying] .board-replay-surface {
   background: transparent; outline: none;
 }
 loom-chat-board[data-replaying] .board-replay-surface:focus-visible { outline: var(--border-width) solid var(--focus-line); }
+.board-replay-caption {
+  position:absolute; top:.375rem; left:.375rem; max-width:calc(100% - .75rem); max-height:40%; overflow:auto;
+  padding:.25rem .5rem; border-radius:var(--radius-md); background:var(--surface); overflow-wrap:anywhere;
+}
 loom-board-replay > div {
   position: absolute; right: .375rem; bottom: .375rem; display: flex; flex-wrap: wrap; align-items: center;
   max-width: calc(100% - .75rem); padding: .1rem;

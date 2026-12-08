@@ -54,9 +54,9 @@ try {
   async function collapse(){await page.click(container+' [aria-label="收起画板工具"]');}
   async function edit(){await page.click(container+' button[aria-label="作图"]');}
   const editor=await studio();
+  await page.waitForSelector(container+' loom-board-replay');
   await editor.waitForFunction(()=>document.body.classList.contains('preview'));
-  await expectCanvasOnly(editor);
-  await editor.waitForFunction(()=>!document.body.classList.contains('preview') && document.querySelector('#play').textContent==='重播');
+  await page.waitForSelector(container+' loom-board-replay',{hidden:true});
   assert.equal(read().revision,1,'Watching the construction must never write a board revision');
   assert.equal(await page.$('dialog[open]'),null);
   assert.equal(await editor.$eval('header',el=>el.inert),false);
@@ -94,18 +94,74 @@ try {
   assert.ok(painted.document.spatialPoster.startsWith('data:image/jpeg;base64,'));
   // Leave the saved result different from the recording's final frame.
   await editor.select('#style','clay');await saved();
+  const latest=read(),duration=Math.round(latest.document.spatial.recording.duration*1000);
+  const authored=[{caption:'先调整庭院的风格。',endMs:Math.floor(duration/2)},
+    {caption:'再用三种笔法画出线条。',endMs:duration}];
+  const author=steps=>run({operation:'replay',id:board.id,revision:latest.revision,steps});
+  assert.throws(()=>author([{caption:'提前结束',endMs:100}]),e=>e.status===400);
+  const published=author(authored);
+  assert.equal(author(authored).revision,published.revision);
+  const frozen=run({operation:'readReplay',id:published.replayId});
+  assert.deepEqual(frozen.steps.map(s=>s.caption),authored.map(s=>s.caption));
+  assert.equal(author(frozen.steps).revision,published.revision);
+  assert.equal(run({operation:'readReplay',id:board.replayId}).revision,1);
+  // Hold the rendering library across a phone reload to observe the actual pre-script layout.
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
-  await page.reload();
+  await page.setCacheEnabled(false);
+  await page.setRequestInterception(true);
+  let releaseLibrary;
+  const stalled=new Promise(resolve=>{
+    page.on('request',request=>{
+      if(!releaseLibrary && request.url().endsWith('/spatial/vendor/three.min.js')) {
+        releaseLibrary=()=>request.continue();
+        resolve();
+      } else request.continue();
+    });
+  });
+  await page.reload({waitUntil:'domcontentloaded'});
+  await stalled;
+  const loadingFrame=await page.$(container+' .board-spatial-frame');
+  assert.equal(await loadingFrame.evaluate(el=>getComputedStyle(el).visibility),'hidden');
+  assert.equal(await page.$eval(container+' .board-spatial-viewport img',el=>!el.hidden && el.complete && el.naturalWidth>0),true);
+  const loadingDocument=await loadingFrame.contentFrame();
+  assert.equal(await loadingDocument.$eval('html',el=>el.classList.contains('inline-board')),true);
+  assert.equal(await loadingDocument.$eval('header',el=>getComputedStyle(el).display),'none');
+  await releaseLibrary();
   const reopened=await studio();
+  assert.equal(await loadingFrame.evaluate(el=>el.hasAttribute('data-ready') && getComputedStyle(el).visibility==='visible'),true);
+  assert.equal(await reopened.$eval('#style',el=>el.value),'clay');
   const prior=read();
   await expectCanvasOnly(reopened);await expand();
-  await page.click(container+' [aria-label="回放绘制过程"]');
-  await page.click(container+' [aria-label="暂停回放"]');
-  await page.$eval(container+' [aria-label="回放进度"]',el=>{
-    el.value=Number(el.max)*.3;el.dispatchEvent(new Event('input'));
-  });
-  await page.click(container+' [aria-label="继续回放"]');await collapse();
-  await reopened.waitForFunction(()=>!document.body.classList.contains('preview') && document.querySelector('#play').textContent==='重播');
+  assert.equal(await page.$(container+' [aria-label="返回二维画板"]'),null);
+  async function clickControl(label){
+    const selector=container+' [aria-label="'+label+'"]';
+    await page.waitForSelector(selector,{visible:true});
+    await page.click(selector);
+  }
+  const replaySelector=container+' loom-board-replay';
+  const speech=page.waitForResponse(r=>r.url().includes('speech=0'));
+  speech.catch(()=>{});
+  await page.evaluate(()=>{document.documentElement.dataset.boardAutoNarrate='true';});
+  await clickControl('回放绘制过程');
+  await clickControl('回放控制');
+  await clickControl('暂停');
+  const audio=await speech;
+  assert.equal(audio.status(),200);
+  const wav=await audio.buffer();
+  assert.equal(wav.toString('ascii',0,4),'RIFF');
+  assert.equal(await page.$eval(replaySelector+' .board-replay-caption',e=>e.textContent),'1 / 2　'+authored[0].caption);
+  await clickControl('下一步');
+  assert.equal(await page.$eval(replaySelector+' .board-replay-caption',e=>e.textContent),'2 / 2　'+authored[1].caption);
+  await clickControl('上一步');
+  await page.select(replaySelector+' select','1.5');
+  assert.equal(await page.$eval(replaySelector,r=>r.rate),1.5);
+  await clickControl('返回最新版');
+  assert.equal(await reopened.$eval('#style',el=>el.value),'clay');
+  await page.evaluate(()=>{document.documentElement.dataset.boardAutoNarrate='false';});
+  await clickControl('回放绘制过程');
+  await page.waitForSelector(replaySelector);
+  await page.waitForSelector(replaySelector,{hidden:true});
+  await collapse();
   assert.equal(await reopened.$eval('#style',el=>el.value),'clay');
   assert.equal(await page.$('dialog[open]'),null);
   assert.equal(read().revision,prior.revision);
@@ -138,8 +194,17 @@ try {
   await page.keyboard.press(dragged.document.spatial.state.lesson.offset===95?'ArrowLeft':'ArrowRight');
   await page.waitForFunction(s=>document.querySelector(s).record.conflict,{},container);
   assert.equal(read().document.spatial.state.style,'natural');
+  // Existing documents can also carry flat annotations. They remain on the same interactive scene.
+  const mixed=read();
+  mixed.document.marks.push({id:'m1',type:'text',x:0,y:0,text:'庭院'});
+  run({operation:'save',id:board.id,baseRevision:mixed.revision,document:mixed.document});
+  await page.reload();
+  await studio();
+  await page.waitForSelector(container+' .board-surface [data-object="m1"]',{visible:true});
+  assert.equal(await page.$eval(container+' .board-surface',el=>el.getBoundingClientRect().width>0),true);
+  assert.equal(await page.$(container+' [aria-label="返回二维画板"]'),null);
   assert.deepEqual(errors,[]);
-  console.log('Passed inline autoplay, editable final scene, object drag, recording, phone rotation and pinch, cut adjustment, auto-save and conflict handling.');
+  console.log('Passed shared step controls, Mandarin audio, authored and legacy timelines, return to latest, mobile editing, mixed annotations and conflicts.');
 } finally {
   await browser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
   fs.rmSync(fixture,{recursive:true,force:true});

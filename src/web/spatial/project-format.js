@@ -47,6 +47,7 @@ function validateSpatialProject(data){
   if(clip!=null){
     require(typeof clip.title==='string' && number(clip.duration,.001,Number.MAX_SAFE_INTEGER) && Array.isArray(clip.frames));
     checkLines(clip.lines);checkState(clip.start,clip.lines,true);
+    if(clip.steps!==undefined) spatialReplaySteps(clip);
     let prior=0;
     for(const f of clip.frames){
       require(number(f.t,prior,clip.duration+.000001) && number(f.ease,0,f.t-prior+.000001) && typeof f.label==='string');
@@ -61,4 +62,60 @@ function blankSpatialProject(){
     lesson:{edge:2,direction:'diagonal',offset:0},
     view:{mode:'scene',nav:'orbit',coords:[.1,.95,-1.2,-.48,.48,16,0,1.6,5.7,0,0]}},lines:{},recording:null};
 }
-if(typeof module!=='undefined' && module.exports)module.exports={validateSpatialProject,blankSpatialProject};
+// Older boards may contain only the finished scene. Reveal their own geometry and strokes.
+function spatialConstruction(state,lines) {
+  const start={...state,build:0,items:[],ink:[]},frames=[];
+  let t=0;
+  if(state.build>0){
+    t=4;frames.push({t,ease:t,label:'搭建庭院',patch:{build:state.build}});
+  }
+  state.items.forEach((item,i)=>{
+    t+=Math.min(.55,5/state.items.length);
+    frames.push({t,ease:0,label:'放置'+item.name,patch:{items:state.items.slice(0,i+1)}});
+  });
+  const batch=Math.max(1,Math.ceil(state.ink.length/40));
+  for(let i=0;i<state.ink.length;i+=batch){
+    const ease=Math.min(1.1,9/Math.ceil(state.ink.length/batch));t+=ease;
+    frames.push({t,ease,label:'绘制空间笔迹',patch:{ink:state.ink.slice(0,i+batch)}});
+  }
+  return {title:'场景构建',start,lines,frames,duration:t+.65};
+}
+
+function spatialReplayClip(project) {
+  return project.recording ?? spatialConstruction(project.state,project.lines);
+}
+
+// Time is stored in seconds in the camera recording and in milliseconds in board steps.
+function spatialReplaySteps(clip) {
+  const endMs=Math.min(Number.MAX_SAFE_INTEGER,Math.max(1,Math.round(clip.duration*1000)));
+  let chapters=clip.steps;
+  if(chapters===undefined) {
+    chapters=[];
+    for(const frame of clip.frames) {
+      const end=Math.min(endMs,Math.round(frame.t*1000));
+      if(end<=0)continue;
+      const caption=frame.label.trim().slice(0,500) || '观察场景';
+      const last=chapters.at(-1);
+      if(last && (last.caption===caption || end<=last.endMs || chapters.length>=500))last.endMs=end;
+      else chapters.push({caption,endMs:end});
+    }
+    if(!chapters.length)chapters.push({caption:clip.title.trim().slice(0,500) || '观察场景',endMs});
+    chapters.at(-1).endMs=endMs;
+  }
+  if(!Array.isArray(chapters) || !chapters.length || chapters.length>500)throw Error('请提供 1 到 500 个回放步骤。');
+  let startMs=0;
+  const steps=chapters.map(chapter=>{
+    const end=chapter?.endMs ?? startMs+chapter?.durationMs;
+    if(typeof chapter?.caption!=='string' || !chapter.caption.trim() || chapter.caption.length>500 ||
+       !Number.isSafeInteger(end) || end<=startMs || end>endMs ||
+       (chapter.startMs!==undefined && chapter.startMs!==startMs) ||
+       (chapter.durationMs!==undefined && chapter.durationMs!==end-startMs))
+      throw Error('每步需要讲解文字和连续的播放时间（毫秒）。');
+    const step={caption:chapter.caption.trim(),startMs,durationMs:end-startMs};
+    startMs=end;
+    return step;
+  });
+  if(startMs!==endMs)throw Error('最后一步须覆盖整段录制。');
+  return steps;
+}
+if(typeof module!=='undefined' && module.exports)module.exports={validateSpatialProject,blankSpatialProject,spatialReplayClip,spatialReplaySteps};

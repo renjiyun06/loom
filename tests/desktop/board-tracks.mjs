@@ -25,7 +25,7 @@ export async function testBoardTracks(browser, origin, run) {
   const step = {
     caption: '诗画同起。',
     tracks: [
-      {objects: ['mtext'], endMs: 6000},
+      {objects: ['mtext'], endMs: 6000, pace: [[0, 0], [0.2, 0.45], [0.4, 0.45], [1, 1]]},
       {objects: ['mboat', 'mwater'], startMs: 1000, endMs: 5000},
       {objects: ['mhill'], startMs: 500, endMs: 3500, reveal: 'fade'},
     ],
@@ -38,6 +38,9 @@ export async function testBoardTracks(browser, origin, run) {
     {...step, tracks: [...step.tracks, {objects: ['mhill'], endMs: 1400}]},
     {...step, tracks: [{objects: ['mtext'], startMs: 1000, endMs: 1000}]},
     {...step, tracks: [{objects: ['munknown'], endMs: 1200}]},
+    ...['fast', [[0, 0], [0, 0.3], [1, 1]], [[0, 0], [0.3, 0.7], [0.6, 0.5], [1, 1]],
+      [[0, 0.1], [1, 1]], [[0, 0], [1, 0.9]]].map(pace =>
+      ({...step, tracks: [{...step.tracks[0], pace}, ...step.tracks.slice(1)]})),
   ];
   for (const bad of invalid)
     assert.throws(
@@ -73,6 +76,11 @@ export async function testBoardTracks(browser, origin, run) {
       }),
     (e) => e.status === 400,
   );
+  // The segment cannot appear while its second vertex is still waiting for ink.
+  for (const pace of ['ease-in', [[0, 0], [0.25, 0.5], [0.75, 0.5], [1, 1]]]) {
+    const tracks = [{objects: ['g1', 'g2'], pace}, {objects: ['g3'], startMs: 1100}];
+    assert.throws(() => run({...geoReplay, steps: [{...geomStep, tracks}]}), e => e.status === 400);
+  }
   const geo = run({operation: 'readReplay', id: run(geoReplay).replayId});
   assert.deepEqual(geo.steps[0].objects, ['g1', 'g2', 'g3']);
 
@@ -109,6 +117,7 @@ export async function testBoardTracks(browser, origin, run) {
           water = player.nodes.get('mwater'),
           hill = player.nodes.get('mhill');
         return {
+          glyph: text.index,
           ink: text.image?.data.reduce((sum, v, i) => sum + (i % 4 === 3 ? v : 0), 0) ?? 0,
           boat: boat.style.visibility,
           boatLeft: Number(boat.style.getPropertyValue('--remaining')),
@@ -150,7 +159,8 @@ export async function testBoardTracks(browser, origin, run) {
     }, snapshot);
     const {early, a, b, paused, resized, after, next, rewound, reduced} = checks;
     assert.equal(early.boat, 'hidden');
-    assert.ok(a.ink > 0 && b.ink > a.ink, JSON.stringify(checks));
+    assert.ok(early.ink > 0 && a.ink > early.ink && after.glyph > b.glyph, JSON.stringify(checks));
+    assert.equal(a.ink, b.ink);
     assert.ok(a.drawing && b.drawing && !a.fadingStroke);
     assert.equal(a.boatLeft, 0.8);
     assert.equal(b.boatLeft, 0.5);

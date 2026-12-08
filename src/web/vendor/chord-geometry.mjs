@@ -293,9 +293,16 @@ function transformPoint(node, first, second, third) {
     case "reflection": {
       const axis = lineDetails(second);
       const height = cross(axis.ux, axis.uy, first.x - axis.x, first.y - axis.y);
-      return point(first.x + 2 * height * axis.uy, first.y - 2 * height * axis.ux);
+      const k = 1 - foldScale(node);
+      return point(first.x + k * height * axis.uy, first.y - k * height * axis.ux);
     }
   }
+}
+
+// This override belongs to a replay frame. Saved reflection nodes remain exact mirrors.
+function foldScale(node) {
+  if (node.foldProgress === undefined) return -1;
+  return node.foldProgress === 0.5 ? 0 : Math.cos(Math.PI * node.foldProgress);
 }
 
 function transformObject(node, [object, reference, end]) {
@@ -304,6 +311,10 @@ function transformObject(node, [object, reference, end]) {
   if (object.kind === "circle") {
     const center = transform(object);
     const radius = object.r * (node.type === "dilation" ? Math.abs(node.factor) : 1);
+    if (center && node.type === "reflection" && node.foldProgress > 0 && node.foldProgress < 1) {
+      const axis = lineDetails(reference);
+      return {...center, kind: "ellipse", rx: radius, ry: Math.abs(foldScale(node)) * radius, ux: axis.ux, uy: axis.uy};
+    }
     return center && Number.isFinite(radius) && radius > 0 ? {...center, kind: "circle", r: radius} : null;
   }
   const a = transform({x: object.x1, y: object.y1}), b = transform({x: object.x2, y: object.y2});
@@ -312,7 +323,8 @@ function transformObject(node, [object, reference, end]) {
 
 function evaluateNode(node, parents) {
   if (node.type === "point") return point(node.x, node.y);
-  if (parents.includes(null)) return null;
+  // Circle-based constructions are defined again when the projected outline becomes a circle.
+  if (parents.some(parent => !parent || parent.kind === "ellipse")) return null;
   if (CONSTRUCTIONS.get(node.type).kind === "image") return transformObject(node, parents);
   const [first, second, third] = parents;
   switch (node.type) {

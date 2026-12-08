@@ -2,16 +2,38 @@ import {BoardScene, geometryBounds} from './board-scene.mjs';
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {svg} from './board-diagram.mjs';
 import {prepareWriting, paintWriting} from './board-writing.mjs';
-import {trackIntervals} from './board-tracks.mjs';
+import {onset, pacedProgress} from './board-tracks.mjs';
 
 const playbackRate = 1.25;
 
-function motionFrame(changes, fraction, state) {
-  for (const {id, from, to} of changes) {
-    const value = {};
-    for (const key of Object.keys(to)) value[key] = from[key] * (1 - fraction) + to[key] * fraction;
-    state.set(id, value);
+function motionFrame({id, from, to}, fraction, state) {
+  const value = {};
+  for (const key of Object.keys(to)) value[key] = from[key] * (1 - fraction) + to[key] * fraction;
+  state.set(id, value);
+}
+
+function actionProgress(action, elapsed, transition, reduced) {
+  const start = action.startMs ?? 0, end = action.endMs ?? transition;
+  if (elapsed < start) return 0;
+  if (reduced || elapsed >= end) return 1;
+  return pacedProgress((elapsed - start) / (end - start), action.pace);
+}
+
+function applyGeometryFrame(changes, folds, elapsed, transition, state, reduced = false) {
+  const progress = action => actionProgress(action, elapsed, transition, reduced);
+  for (const change of changes) motionFrame(change, progress(change), state);
+  for (const [id, fold] of folds) state.set(id, {foldProgress: progress(fold)});
+}
+
+function motionSampleTimes(actions, transition) {
+  const times = new Set([0]);
+  for (const action of actions) {
+    const start = action.startMs ?? 0, end = action.endMs ?? transition;
+    for (let i = 0; i <= 8; i++) times.add(start + (end - start) * onset(i / 8, action.pace));
   }
+  const ordered = [...times].sort((a, b) => a - b);
+  if (ordered.length <= 33) return ordered;
+  return Array.from({length: 33}, (_, i) => ordered[Math.round(i * (ordered.length - 1) / 32)]);
 }
 
 function effectFrame(effect = {}) {
@@ -135,13 +157,20 @@ class BoardReplay extends BoardScene {
     this.guideIds = snapshot.document.geometry.nodes.filter(n => n.auxiliary).map(n => n.id);
     this.motionBounds = [];
     const state = new Map();
-    this.motionSteps = snapshot.steps.map(step => {
-      const changes = (step.motion ?? []).map(({id, ...to}) =>
-        ({id, to, from: state.get(id) ?? geometryById.get(id)}));
-      if (changes.length) {
-        // Include intermediate poses so a rotating radius has room to sweep across the board.
-        for (let sample = 1; sample <= 8; sample++) {
-          motionFrame(changes, sample / 8, state);
+    this.foldSteps = snapshot.steps.map(step => {
+      const folds = new Map();
+      for (const fold of step.folds ?? []) for (const id of fold.targets) folds.set(id, fold);
+      return folds;
+    });
+    this.motionSteps = snapshot.steps.map((step, index) => {
+      const changes = (step.motion ?? []).map(({id, startMs, endMs, pace, ...to}) =>
+        ({id, startMs, endMs, pace, to, from: state.get(id) ?? geometryById.get(id)}));
+      const folds = this.foldSteps[index];
+      if (changes.length || folds.size) {
+        // Sample the same clock as playback, including short motions beside long holds.
+        const transition = Math.min(step.transitionMs ?? 320, step.durationMs ?? Infinity);
+        for (const time of motionSampleTimes([...changes, ...(step.folds ?? [])], transition)) {
+          applyGeometryFrame(changes, folds, time, transition, state);
           this.motionBounds.push(...geometryBounds(this.geometry.evaluate(state)));
         }
       }
@@ -238,9 +267,8 @@ class BoardReplay extends BoardScene {
     const nodes = new Map([...this.surface.children].map(node => [node.dataset.object, node]));
     this.nodes = nodes;
     this.groups = this.snapshot.steps.map(step => step.objects.map(id => nodes.get(id)).filter(Boolean));
-    this.timelines = this.snapshot.steps.map(step => step.tracks?.flatMap(track =>
-      Array.from(trackIntervals(track), interval => ({...interval, node: nodes.get(interval.id)}))
-    ).filter(interval => interval.node));
+    this.timelines = this.snapshot.steps.map(step => step.tracks?.map(track =>
+      ({...track, nodes: track.objects.map(id => nodes.get(id))})));
     // The inner SVG keeps its drawing coordinates. Playback transforms act around its rendered centre.
     this.effectLayers = new Map();
     for (const id of new Set(this.effectSteps.flatMap(step => [...step.keys()]))) {
@@ -277,6 +305,12 @@ class BoardReplay extends BoardScene {
     return Math.min(this.snapshot.steps[this.index].transitionMs ?? 320, this.duration);
   }
 
+  get motionDuration() {
+    const step = this.snapshot.steps[this.index];
+    return Math.max(this.transitionDuration, ...(step.motion ?? []).map(a => a.endMs ?? 0),
+      ...(step.folds ?? []).map(a => a.endMs ?? 0));
+  }
+
   prepareEffects() {
     for (const animation of this.animations) animation.cancel();
     this.animations = [];
@@ -305,7 +339,9 @@ class BoardReplay extends BoardScene {
       if (node) node.style.display = guides.includes(id) ? '' : 'none';
     }
     this.motionState = new Map();
-    for (let n = 0; n < this.index && this.movingNodes.length; n++) motionFrame(this.motionSteps[n], 1, this.motionState);
+    for (let n = 0; n < this.index && this.movingNodes.length; n++)
+      for (const change of this.motionSteps[n]) motionFrame(change, 1, this.motionState);
+    this.motionEnd = this.motionDuration;
     this.motionProgress = null;
     this.groups.forEach((group, index) => {
       for (const node of group) {
@@ -333,8 +369,13 @@ class BoardReplay extends BoardScene {
     }
     const timeline = this.timelines[this.index];
     if (timeline) {
-      for (const {node, startMs, endMs, fade} of timeline)
-        this.paintObject(node, (this.elapsed - startMs) / (endMs - startMs), fade);
+      for (const {nodes, startMs, endMs, pace, reveal} of timeline) {
+        const progress = pacedProgress((this.elapsed - startMs) / (endMs - startMs), pace);
+        const fade = reveal === 'fade';
+        nodes.forEach((node, i) => {
+          if (node) this.paintObject(node, fade ? progress : progress * nodes.length - i, fade);
+        });
+      }
     } else {
       const group = this.groups[this.index];
       const fraction = Math.min(1, this.elapsed / this.drawingDuration);
@@ -358,11 +399,11 @@ class BoardReplay extends BoardScene {
 
   paintGeometry() {
     const changes = this.motionSteps[this.index];
-    const fraction = !changes.length || this.reducedMotion || !this.transitionDuration ? 1 :
-      Math.min(1, this.elapsed / this.transitionDuration);
-    if (fraction === this.motionProgress) return;
-    this.motionProgress = fraction;
-    motionFrame(changes, fraction, this.motionState);
+    const folds = this.foldSteps[this.index];
+    const time = changes.length || folds.size ? Math.min(this.elapsed, this.motionEnd) : 0;
+    if (time === this.motionProgress) return;
+    this.motionProgress = time;
+    applyGeometryFrame(changes, folds, time, this.transitionDuration, this.motionState, this.reducedMotion);
     const values = this.geometry.evaluate(this.motionState);
     for (const node of this.movingNodes) {
       const layer = this.nodes.get(node.id);
@@ -380,7 +421,7 @@ class BoardReplay extends BoardScene {
     this.narration.setPlaying(false);
     this.narration.step(index);
     this.index = index;
-    this.elapsed = Math.max(this.drawingDuration, this.transitionDuration);
+    this.elapsed = Math.max(this.drawingDuration, this.motionDuration);
     this.showStep();
   }
 

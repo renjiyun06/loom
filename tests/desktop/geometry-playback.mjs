@@ -15,6 +15,9 @@ export async function testGeometryPlayback(browser, origin, run, token) {
   const circle = g.add('circle', [o, up]);
   const small = g.add('dilation', [circle, p], {factor: -0.5});
   const right = g.add('rightAngle', [p, o, q]);
+  const mirrorPoint = g.add('reflection', [p, axis]);
+  const mirrorCircle = g.add('reflection', [circle, axis]);
+  const side = g.add('segment', [up, mirrorPoint]);
   const values = g.evaluate();
   assert.equal(values.get(measure).value, 90);
   assert.equal(values.get(length).value, 4);
@@ -33,10 +36,20 @@ export async function testGeometryPlayback(browser, origin, run, token) {
   const steps = [{caption: '准备', objects: [...g.nodes.map(n => n.id), 'mterm']},
     {caption: '旋转', guides: [axis], motion: [{id: q, angle: -90}, {id: p, x: 6, y: 0}],
       effects: [{targets: ['mterm'], highlight: true}], transitionMs: 2000, durationMs: 3000},
-    {caption: '保持'}];
+    {caption: '保持'},
+    {caption: '先转动，再沿轴翻折。', motion: [{id: q, angle: 0, endMs: 500, pace: 'ease-in'}],
+      folds: [{targets: [mirrorPoint, mirrorCircle], startMs: 500, endMs: 2500,
+        pace: [[0, 0], [0.4, 0.5], [0.6, 0.5], [1, 1]]}]}];
   const replay = {operation: 'replay', revision: 1, id, steps};
   assert.throws(() => run({...replay, steps: [steps[0], {...steps[1], motion: [{id: ray, angle: 90}]}]}));
-  run(replay);
+  for (const extra of [{folds: [{targets: [axis]}]}, {folds: [{targets: [mirrorPoint, mirrorPoint]}]},
+    {motion: [{id: q, angle: 10, startMs: 500, endMs: 200}]},
+    {durationMs: 300, motion: [{id: q, angle: 10, endMs: 400}]}])
+    assert.throws(() => run({...replay, steps: [steps[0], {caption: '无效', ...extra}]}), e => e.status === 400);
+  const {replayId} = run(replay);
+  const stored = run({operation: 'readReplay', id: replayId}).steps;
+  assert.equal(stored.at(-1).durationMs, 2500);
+  assert.equal(run({...replay, steps: stored}).replayId, replayId);
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   try {
@@ -60,7 +73,7 @@ export async function testGeometryPlayback(browser, origin, run, token) {
     }, id);
     await page.waitForSelector('#test-math .board-measure');
     const rendered = await page.$eval('#test-math', async (board, ids) => {
-      const [q, axis, measure, length, ray, base] = ids;
+      const [q, axis, measure, length, ray, base, mirrorPoint, mirrorCircle, side] = ids;
       await board.startReplay();
       const player = board.replay;
       player.seek(1);
@@ -77,11 +90,36 @@ export async function testGeometryPlayback(browser, origin, run, token) {
       player.seek(1);
       player.redraw();
       const resized = text(length);
+      player.seek(3);
+      const frame = ms => {
+        player.elapsed = ms;
+        player.paint();
+        const shape = player.nodes.get(mirrorCircle).children[1];
+        const x = Number(player.nodes.get(mirrorPoint).children[1].getAttribute('cx'));
+        const edgeX = Number(player.nodes.get(side).children[1].getAttribute('x2'));
+        if (Math.abs(edgeX - x) > 1e-8) throw Error('顶点的边未同步');
+        return [Math.round((x - player.screen([0, 0])[0]) / player.scale * 100) / 100,
+          shape.tagName, player.motionState.get(q).angle];
+      };
+      const fold = [250, 1000, 1350, 1650, 2000, 2500].map(frame);
+      player.redraw();
+      const redrawn = frame(1650);
+      player.reducedMotion = true;
+      const reduced = [frame(200), frame(600)];
       board.stopReplay();
       const saved = board.surface.querySelector('[data-object="' + length + '"]').textContent;
-      return {midway, highlighted, guide, end, start, resized, saved};
-    }, [q, axis, measure, length, ray, base]);
-    assert.deepEqual(rendered, {midway: ['0°', '5'], highlighted: true, guide: '', end: ['90°', '6', 'none'],
+      return {midway, highlighted, guide, end, start, resized, saved, fold, redrawn, reduced};
+    }, [q, axis, measure, length, ray, base, mirrorPoint, mirrorCircle, side]);
+    const {fold, redrawn, reduced, ...ordinary} = rendered;
+    assert.deepEqual(fold[0], [6, 'circle', -67.5]);
+    assert.ok(fold[1][0] > 0 && fold[1][0] < 6 && fold[1][1] === 'ellipse' && fold[1][2] === 0);
+    assert.deepEqual(fold[2], [0, 'line', 0]);
+    assert.deepEqual(fold[3], fold[2]);
+    assert.deepEqual(redrawn, fold[2]);
+    assert.ok(fold[4][0] < 0 && fold[4][0] > -6 && fold[4][1] === 'ellipse');
+    assert.deepEqual(fold[5], [-6, 'circle', 0]);
+    assert.deepEqual(reduced, [[6, 'circle', 0], [-6, 'circle', 0]]);
+    assert.deepEqual(ordinary, {midway: ['0°', '5'], highlighted: true, guide: '', end: ['90°', '6', 'none'],
       start: ['90°', '4'], resized: '6', saved: '4'});
     // Make a new image through the editor, then read the persisted mathematical construction.
     await page.click('#test-math .board-tools-toggle');

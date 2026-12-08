@@ -4,7 +4,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {Geometry} from '../web/vendor/chord-geometry.mjs';
-import {trackIntervals} from '../web/board-tracks.mjs';
+import {trackIntervals, validPace} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 
 export class BoardError extends Error {
@@ -236,6 +236,23 @@ function replayEffects(effects, drawn) {
 
 const replayParents = object => object.type === 'connector' ? [object.from, object.to] : object.parents ?? object.references ?? [];
 
+function paceOf(action) {
+  if (action.pace === undefined) return {};
+  check(validPace(action.pace), '节奏须为预设曲线或从 [0,0] 到 [1,1] 的时间、进度坐标；时间递增，进度可停顿。');
+  return {pace: action.pace};
+}
+
+function motionTiming(action, step) {
+  const timing = paceOf(action);
+  const limit = step.durationMs ?? 120000;
+  const start = action.startMs ?? 0, end = action.endMs ?? Math.min(step.transitionMs ?? 320, limit);
+  check(Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end <= limit,
+    '运动起止时间须在本步范围内。');
+  if (action.startMs !== undefined) timing.startMs = start;
+  if (action.endMs !== undefined || action.startMs !== undefined) timing.endMs = end;
+  return timing;
+}
+
 function parallelDrawing(step, remaining) {
   check(Array.isArray(step.tracks) && step.tracks.length > 0 && step.tracks.length <= remaining.size,
     '并行绘制需要包含本步新对象的轨道。');
@@ -247,7 +264,7 @@ function parallelDrawing(step, remaining) {
       endMs <= (step.durationMs ?? 120000) && endMs <= 120000, '轨道起止时间须在本步范围内。');
     const reveal = track.reveal ?? 'draw';
     check(reveal === 'draw' || reveal === 'fade', '未知轨道呈现方式。');
-    const normalized = {objects: track.objects, startMs, endMs, reveal};
+    const normalized = {objects: track.objects, startMs, endMs, reveal, ...paceOf(track)};
     for (const {id, startMs} of trackIntervals(normalized)) {
       check(remaining.has(id) && !starts.has(id), '轨道含有未知或重复的画板对象。');
       starts.set(id, startMs);
@@ -266,7 +283,7 @@ function parallelDrawing(step, remaining) {
     if (ordered.has(id)) return;
     for (const parent of replayParents(remaining.get(id))) {
       if (!remaining.has(parent)) continue;
-      check(starts.has(parent) && starts.get(parent) <= starts.get(id), '请让依赖对象先出场或同时出场。');
+      check(starts.has(parent) && starts.get(parent) <= starts.get(id) + 1e-8, '请让依赖对象先出场或同时出场。');
       add(parent);
     }
     ordered.add(id);
@@ -305,13 +322,29 @@ function replaySteps(document, steps) {
       normalized.motion = step.motion.map(change => {
         const id = change?.id, type = geometry.get(id)?.type;
         const fields = type === 'point' ? ['x', 'y'] : type === 'rotation' ? ['angle'] : type === 'dilation' ? ['factor'] : [];
-        check(fields.length && drawn.has(id) && !moved.has(id) && Object.keys(change).length === fields.length + 1 &&
+        check(fields.length && drawn.has(id) && !moved.has(id) &&
+          Object.keys(change).every(key => ['id', 'pace', 'startMs', 'endMs', ...fields].includes(key)) &&
           fields.every(key => coordinate(change[key])), '动画可移动自由点或改变旋转角、位似比。');
         moved.add(id);
-        return {...change};
+        return {...change, ...motionTiming(change, step)};
       });
     }
+    if (step.folds !== undefined) {
+      const folded = new Set();
+      check(Array.isArray(step.folds) && step.folds.length <= drawn.size, '翻折需要已出场的轴对称像。');
+      normalized.folds = step.folds.map(fold => {
+        check(Array.isArray(fold?.targets) && fold.targets.length && fold.targets.length <= drawn.size, '请指定要翻折的对称像。');
+        for (const id of fold.targets) {
+          check(drawn.has(id) && geometry.get(id)?.type === 'reflection' && !folded.has(id), '每个翻折目标须为已出场的对称像，每步只能指定一次。');
+          folded.add(id);
+        }
+        return {targets: fold.targets, ...motionTiming(fold, step)};
+      });
+    }
+    const ends = [...(normalized.motion ?? []), ...(normalized.folds ?? [])].filter(action => action.endMs !== undefined);
     if (step.effects !== undefined) normalized.effects = replayEffects(step.effects, drawn);
+    if (step.durationMs === undefined && ends.length)
+      normalized.durationMs = Math.max(100, normalized.durationMs ?? 0, ...ends.map(action => action.endMs));
     for (const [field, low, high] of [['durationMs', 100, 120000], ['transitionMs', 0, 120000]]) {
       if (step[field] === undefined) continue;
       check(Number.isInteger(step[field]) && step[field] >= low && step[field] <= high, '回放时间超出范围：' + field);

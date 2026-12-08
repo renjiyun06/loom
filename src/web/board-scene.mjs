@@ -12,6 +12,10 @@ export function geometryBounds(values) {
     if (v?.kind === 'point') add(v.x, v.y);
     if (v?.segment) { add(v.x1, v.y1); add(v.x2, v.y2); }
     if (v?.kind === 'circle') { add(v.x - v.r, v.y - v.r); add(v.x + v.r, v.y + v.r); }
+    if (v?.kind === 'ellipse') {
+      const dx = Math.hypot(v.rx * v.ux, v.ry * v.uy), dy = Math.hypot(v.rx * v.uy, v.ry * v.ux);
+      add(v.x - dx, v.y - dy); add(v.x + dx, v.y + dy);
+    }
   }
   return x0 <= x1 ? [[x0, y0], [x1, y1]] : [];
 }
@@ -90,9 +94,19 @@ export class BoardScene extends HTMLElement {
         tag = 'line';
         attrs = {x1, y1, x2, y2};
       } else {
-        tag = 'circle';
         const [cx, cy] = this.screen([v.x, v.y]);
-        attrs = {cx, cy, r: v.r * this.scale};
+        if (v.kind === 'ellipse' && !v.ry) {
+          tag = 'line';
+          const dx = this.scale * v.rx * v.ux, dy = -this.scale * v.rx * v.uy;
+          attrs = {x1: cx - dx, y1: cy - dy, x2: cx + dx, y2: cy + dy};
+        } else if (v.kind === 'ellipse') {
+          tag = 'ellipse';
+          const angle = -Math.atan2(v.uy, v.ux) * 180 / Math.PI;
+          attrs = {cx, cy, rx: v.rx * this.scale, ry: v.ry * this.scale, transform: `rotate(${angle} ${cx} ${cy})`};
+        } else {
+          tag = 'circle';
+          attrs = {cx, cy, r: v.r * this.scale};
+        }
       }
       const group = svg('g', {class: 'board-curve ' + (v.segment ? 'edge' : 'construction')});
       group.append(svg(tag, {...attrs, class: 'hit'}), svg(tag, attrs));

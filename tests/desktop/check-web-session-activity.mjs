@@ -3635,8 +3635,16 @@ async function run() {
     await shell.waitForSelector(sessionSettings, {visible:true});
     const expanded = await gripBounds();
     assert.ok(expanded.top - folded.top >= 44);
+    const logo = '#phoneChatTools img[alt="Loom"]';
+    assert.ok(await shell.$eval(logo, img => {
+      const tools = img.parentElement, box = img.getBoundingClientRect();
+      const left = tools.getBoundingClientRect().left + parseFloat(getComputedStyle(tools).paddingLeft);
+      return img.naturalWidth > 0 && box.width === 28 && Math.abs(box.left - left) < 1 &&
+        box.right <= tools.querySelector('.composer-session-actions').getBoundingClientRect().left;
+    }), 'The expanded phone toolbar shows the Loom logo at its left inset');
     await swipe(expanded.x, expanded.y, 1, -34);
     await shell.waitForSelector(sessionSettings, {hidden:true});
+    await shell.waitForSelector(logo, {hidden:true});
     await swipe(110, 180, 0, 55);
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     await shell.focus(grip);

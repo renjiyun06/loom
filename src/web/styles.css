@@ -1909,7 +1909,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-header-grip::after { content: ""; position: absolute; inset: 0 0 -.75rem; }
   .phone-chat-tools {
     display: flex;
-    justify-content: flex-end;
     align-items: center;
     min-width: 0;
     padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));

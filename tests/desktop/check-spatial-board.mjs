@@ -225,9 +225,20 @@ try {
   // Existing documents can also carry flat annotations. They remain on the same interactive scene.
   const mixed=read();
   mixed.document.marks.push({id:'m1',type:'text',x:0,y:0,text:'庭院'});
+  const project=mixed.document.spatial;
+  project.paper='#f4e7d2';
+  project.models={roof:[{vertices:[0,0,0,0,1,0,1,0,0],indices:[0,1,2]}]};
+  project.state.items.push({type:'model',model:'roof',uid:'gable',name:'山墙',color:'#bb7755',x:1,y:0,z:1,scale:1,angle:0});
+  const invalid=structuredClone(mixed.document);
+  invalid.spatial.models.roof[0].indices[2]=3;
+  assert.throws(()=>run({operation:'save',id:board.id,baseRevision:mixed.revision,document:invalid}),e=>e.status===400);
   run({operation:'save',id:board.id,baseRevision:mixed.revision,document:mixed.document});
   await page.reload();
-  await studio();
+  const modelEditor=await studio();
+  const roundTrip=await modelEditor.evaluate(()=>loomSpatialStudio.project);
+  assert.deepEqual(roundTrip.models,project.models);
+  assert.equal(roundTrip.paper,project.paper);
+  assert.deepEqual(roundTrip.state.items.at(-1),project.state.items.at(-1));
   await page.waitForSelector(container+' .board-surface [data-object="m1"]',{visible:true});
   assert.equal(await page.$eval(container+' .board-surface',el=>el.getBoundingClientRect().width>0),true);
   assert.equal(await page.$(container+' [aria-label="返回二维画板"]'),null);

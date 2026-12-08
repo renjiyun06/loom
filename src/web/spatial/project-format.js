@@ -5,6 +5,19 @@ function validateSpatialProject(data){
   const idOK=id=>typeof id==='string' && /^[a-z0-9-]{1,80}$/i.test(id) && !Object.hasOwn(Object.prototype,id);
   const colorOK=c=>typeof c==='string' && /^#[0-9a-f]{6}$/i.test(c);
   require(data.version===2);
+  require(data.paper===undefined || colorOK(data.paper));
+  const models=data.models ?? {};
+  require(typeof models==='object' && !Array.isArray(models));
+  for(const [key,parts] of Object.entries(models)){
+    require(idOK(key) && Array.isArray(parts) && parts.length>0 && parts.length<=128);
+    for(const part of parts){
+      require(part && (part.color===undefined || colorOK(part.color)) && (part.outline===undefined || typeof part.outline==='boolean'));
+      require(Array.isArray(part.vertices) && part.vertices.length>=9 && part.vertices.length%3===0 &&
+        part.vertices.every(n=>number(n,-100,100)));
+      require(Array.isArray(part.indices) && part.indices.length>=3 && part.indices.length%3===0 &&
+        part.indices.every(i=>Number.isInteger(i) && i>=0 && i<part.vertices.length/3));
+    }
+  }
   function checkLines(bank){
     require(bank && typeof bank==='object' && !Array.isArray(bank));
     for(const [id,s] of Object.entries(bank)){
@@ -30,8 +43,10 @@ function validateSpatialProject(data){
     if('items' in s){
       require(Array.isArray(s.items) && s.items.length<=80);
       for(const o of s.items){
-        require(o && ['arch','tree','cube','sphere','cone','cylinder'].includes(o.type) && colorOK(o.color) &&
+        require(o && (o.type==='model' ? idOK(o.model) && Object.hasOwn(models,o.model) :
+          ['arch','tree','cube','sphere','cone','cylinder'].includes(o.type)) && colorOK(o.color) &&
           typeof o.name==='string' && o.name.trim() && o.name.length<=40);
+        require(o.fixed===undefined || typeof o.fixed==='boolean');
         require(number(o.x,-9,9) && number(o.y,0,6) && number(o.z,-7,7) && number(o.scale,.25,4) && number(o.angle,-180,180));
       }
       require(s.items.every(o=>idOK(o.uid)) && new Set(s.items.map(o=>o.uid)).size===s.items.length);

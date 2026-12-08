@@ -3,9 +3,10 @@ const StudioDrawing = (() => {
   const paper=new THREE.Color('#efe7d6');
   function material(base,style){
     const pencil=style==='pencil';
-    const color=pencil?paper.clone():base.color.clone().lerp(paper,.47);
+    const color=pencil?paper.clone():base.color.clone().lerp(paper,base.userData.pigment ? .06 : .47);
     const result=new THREE.MeshBasicMaterial({color,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
-    result.customProgramCacheKey=()=>style;
+    const etched=!pencil && base.userData.pigment;
+    result.customProgramCacheKey=()=>etched ? style+'-ink' : style;
     result.onBeforeCompile=shader=>{
       shader.vertexShader='varying vec3 sheetPoint; varying float sheetLight;\n'+shader.vertexShader;
       shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>
@@ -33,7 +34,13 @@ const StudioDrawing = (() => {
         float pool=blot(sheetPoint*1.3)*.68+blot(sheetPoint*5.)*.32;
         float pigment=floor((sheetLight*.65+pool*.35)*5.)/5.;
         outgoingLight=diffuseColor.rgb*(.70+.22*pigment+.16*pool)+vec3(.035*pool);`;
-      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',finish+'\n#include <opaque_fragment>');
+      const ink=etched?`
+        float stroke=dot(sheetPoint,vec3(9.8,12.6,6.3))+.12*blot(sheetPoint*4.);
+        float lineWidth=max(.018,fwidth(stroke)*.64);
+        float hatch=1.-smoothstep(.065-lineWidth,.065+lineWidth,abs(fract(stroke)-.5));
+        outgoingLight*=1.-.25*hatch*(1.-sheetLight)*smoothstep(.24,.70,pool);
+      `:'';
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',finish+ink+'\n#include <opaque_fragment>');
     };
     return result;
   }

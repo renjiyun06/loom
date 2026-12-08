@@ -47,6 +47,14 @@ function surface(color) {
   if (!mats.has(color)) mats.set(color,new THREE.MeshStandardMaterial({color,roughness:.86}));
   return mats.get(color);
 }
+const pigments=new Map();
+function pigment(color){
+  if(!pigments.has(color)){
+    const mat=surface(color).clone();
+    mat.userData.pigment=true;pigments.set(color,mat);
+  }
+  return pigments.get(color);
+}
 const unitBox = new THREE.BoxGeometry();
 function mesh(parent,geo,mat,x=0,y=0,z=0) {
   const obj=new THREE.Mesh(geo,mat);
@@ -201,12 +209,24 @@ const solids={
 };
 const heights={cube:.5,sphere:.62,cylinder:.6,cone:.725};
 const objects=new THREE.Group();world.add(objects);
+let models={},paper=null;
 let selected=null,serial=1;
 const selectionBox=new THREE.BoxHelper(new THREE.Object3D(),0x985d27);
 selectionBox.visible=false;scene.add(selectionBox);
 function makeObject(entry) {
   const type=entry.type, group=new THREE.Group(), color=new THREE.Color(entry.color).getHex();
-  if(type==='arch')arch(group,0,0,2.15,2.85,.45,color,false);
+  if(type==='model'){
+    group.userData.definition=models[entry.model];
+    for(const part of group.userData.definition){
+      const geometry=new THREE.BufferGeometry();
+      geometry.setAttribute('position',new THREE.Float32BufferAttribute(part.vertices,3));
+      geometry.setIndex(part.indices);geometry.computeVertexNormals();
+      const child=mesh(group,geometry,pigment(part.color ?? color));
+      child.userData.fixedColor=part.color!==undefined;
+      child.userData.drawOutline=part.outline!==false;
+    }
+  }
+  else if(type==='arch')arch(group,0,0,2.15,2.85,.45,color,false);
   else if(type==='tree')tree(group,0,0,2.6,color);
   else mesh(group,solids[type],surface(color),0,heights[type],0);
   group.userData.entry={...entry,uid:entry.uid || uuid()};objects.add(group);applyTransform(group);
@@ -243,7 +263,7 @@ function choose(group) {
 function discard(obj){
   objects.remove(obj);
   obj.traverse(child=>{
-    if(child.isMesh && child.geometry.type==='ExtrudeGeometry'){
+    if(child.isMesh && (obj.userData.definition || child.geometry.type==='ExtrudeGeometry')){
       child.geometry.dispose();blueprintEdges.get(child.geometry)?.dispose();
     }
   });
@@ -311,8 +331,11 @@ function pick(x,y){
   setPointerRay(x,y);
   const hits=raycaster.intersectObjects(world.children,true).filter(hit=>hit.object.visible&&hit.object.isMesh&&hit.object.material.visible);
   for(const hit of hits){
+    let ancestor=hit.object.parent;
+    while(ancestor?.visible)ancestor=ancestor.parent;
+    if(ancestor)continue;
     let g=hit.object;while(g!==world && g.parent!==objects && g.parent)g=g.parent;
-    if(g.parent===objects){choose(g);return g;}
+    if(g.parent===objects){if(g.userData.entry.fixed)return;choose(g);return g;}
     if(!hit.object.material.transparent)break;
   }
 }
@@ -449,7 +472,7 @@ function styleMeshes(root){
     if(!obj.isMesh || obj.material.transparent)return;
     const base=obj.userData.baseMaterial || obj.material;
     obj.userData.baseMaterial=base;
-    if(['blueprint','pencil','wash'].includes(style))outline(obj).visible=true;
+    if(['blueprint','pencil','wash'].includes(style) && obj.userData.drawOutline!==false)outline(obj).visible=true;
     else if(obj.userData.outline)obj.userData.outline.visible=false;
     if(style==='natural'){obj.material=base;return;}
     const cache=variants[style];
@@ -465,8 +488,9 @@ function styleMeshes(root){
 }
 function paintObject(obj,color){
   obj.traverse(child=>{
-    if(child.isMesh && child.geometry!==trunkGeo){
-      child.userData.baseMaterial=surface(new THREE.Color(color).getHex());
+    if(child.isMesh && child.geometry!==trunkGeo && !child.userData.fixedColor){
+      const materialFor=obj.userData.definition ? pigment : surface;
+      child.userData.baseMaterial=materialFor(new THREE.Color(color).getHex());
       child.material=child.userData.baseMaterial;
     }
   });
@@ -479,6 +503,8 @@ function setStyle(next){
   blueprintInk.color.setHex(blueprint?0x9ed3e6:next==='pencil'?0x645c50:0x706d5a);
   blueprintInk.transparent=hand;blueprintInk.opacity=next==='wash'?.41:next==='pencil'?.8:1;
   scene.background.setHex(blueprint?0x16344d:clay?0xe1c4af:next==='pencil'?0xf7f0df:next==='wash'?0xe5ecdc:0xd9e8df);
+  if(hand && paper)scene.background.set(paper);
+  world.children[0].visible=!(hand && paper);
   scene.fog.color.copy(scene.background);
   skyLight.color.setHex(clay?0xffdec3:0xfff6dc);
   edges.material.color.setHex(blueprint?0xc1edff:0x214c45);
@@ -596,7 +622,7 @@ function setItems(entries){
   for(const [id,g] of byId)if(!wanted.has(id))discard(g);
   const list=entries.map(e=>{
     let g=byId.get(e.uid);
-    if(!g || g.userData.entry.type!==e.type){
+    if(!g || g.userData.entry.type!==e.type || (e.type==='model' && g.userData.definition!==models[e.model])){
       if(g)discard(g);
       return makeObject(e);
     }
@@ -646,16 +672,16 @@ function describe(patch,before){
   if(patch.lesson)return '调整正方体截面';
   return patch.view?.mode!==before.view.mode?'切换工作区':'移动观察视角';
 }
-function saveEditor(){return {state:state(),lines,selected:selected?.userData.entry.uid,pen};}
+function saveEditor(){return {state:state(),lines,models,paper,selected:selected?.userData.entry.uid,pen};}
 function restoreEditor(saved){
-  bindLines(saved.lines);lastApplied={};applyState(saved.state);
+  models=saved.models;paper=saved.paper;bindLines(saved.lines);lastApplied={};applyState(saved.state);
   choose(objects.children.find(g=>g.userData.entry.uid===saved.selected) || null);setPen(saved.pen);
   if(navigation==='walk')$('hint').textContent='拖动转向 · WASD 或方向按钮移动';
 }
 function exportProject(){
   keys.clear();if(replay.recording)$('record').click();
   const s=state(),bank={};collectLines(bank,s.ink);
-  return {version:2,state:s,lines:bank,recording:replay.own};
+  return {version:2,state:s,lines:bank,...(paper?{paper}:{}),...(Object.keys(models).length?{models}:{}),recording:replay.own};
 }
 $('dataBtn').onclick=()=>{$('dataStatus').textContent='';$('sceneData').value=JSON.stringify(exportProject(),null,2);$('dataDialog').showModal();};
 $('copy').onclick=async()=>{const text=$('sceneData');text.focus();text.select();try{await navigator.clipboard.writeText(text.value);$('dataStatus').textContent='已复制场景数据。';}catch{$('dataStatus').textContent='已选中数据，可用系统复制操作保存。';}};
@@ -667,7 +693,9 @@ function readProject(data){
 }
 function openProject(input){
   const data=readProject(input);
-  bindLines(data.lines);applyState(data.state);setPen(false);choose(objects.children[0] || null);
+  models=data.models ?? {};paper=data.paper ?? null;bindLines(data.lines);applyState(data.state);setPen(false);
+  if(inline)$('boardContent').options[0].text=Object.keys(models).length?'三维场景':'庭院';
+  choose(objects.children[0]?.userData.entry.fixed ? null : objects.children[0] || null);
   serial=Math.max(serial,...data.state.items.map(o=>(Number(o.name.match(/ (\d+)$/)?.[1]) || 0)+1));
   replay.load(data.recording || null);
 }
@@ -766,7 +794,7 @@ window.loomSpatialStudio={
   get recording(){return replay.recording;},
   beginReplay(project){
     const clip=spatialReplayClip(project),sample=StudioReplay.sampler(clip),home=saveEditor();
-    lock(true);bindLines(clip.lines);
+    models=project.models ?? {};paper=project.paper ?? null;lock(true);bindLines(clip.lines);
     return {
       paint(step,elapsed){
         const milliseconds=step.startMs+Math.min(step.durationMs,elapsed);

@@ -1386,6 +1386,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   min-width: 0;
   margin: 0;
   color: var(--muted);
+}
+#chatSession, .composer-model, .composer-usage {
   font-size: var(--type-caption);
   line-height: 1.4;
 }
@@ -1687,6 +1689,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
     font-size: var(--type-small);
     line-height: var(--control-line);
   }
+  #chatSession,
   .activity-page :is(.session-config, .session-context, .chat-summary-meta, .queue-count),
   :is(.chat, .bc-standing-chat) :is(.message-time, .message-voice-time, .chat-summary-meta, .composer-model, .composer-usage, .queue-count) {
     font-size: var(--type-caption);

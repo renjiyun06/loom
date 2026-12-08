@@ -1364,6 +1364,9 @@ button[aria-expanded="true"] > .activity-card-chevron {
   color: var(--ink); font: inherit; text-align: start;
 }
 .chat-picker button svg, .chat-options button svg { width: .75rem; height: .75rem; }
+.session-chevron { flex: none; }
+/* Align the chevron with the lowercase session name in the same font. */
+.session-chevron svg { vertical-align: middle; translate: 0 -.035em; }
 .chat-picker button:focus-visible, .chat-options button:is(:focus, :hover):enabled { outline: none; box-shadow: none; background: var(--active); }
 .chat-options {
   position: absolute; z-index: 5; inset-inline-start: 0; bottom: calc(100% + .25rem);
@@ -1910,7 +1913,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .chat-picker { max-width: min(25vw, 10rem); }
   #chatSession { max-width: 100%; }
   #chatSessionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #chatSession svg { flex: none; }
   .composer-usage { display: contents; }
   .composer-usage > div { flex: none; white-space: nowrap; }
   .context-usage dt {

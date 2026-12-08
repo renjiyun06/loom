@@ -1908,21 +1908,18 @@ button[aria-expanded="true"] > .activity-card-chevron {
   }
   .phone-header-grip::after { content: ""; position: absolute; inset: 0 0 -.75rem; }
   .phone-chat-tools {
-    display: grid;
-    grid-template: "links actions" auto / minmax(0, 1fr) auto;
+    display: flex;
+    justify-content: flex-end;
     align-items: center;
-    column-gap: .55rem;
     min-width: 0;
     padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));
   }
-  .phone-page-links { grid-area: links; display: flex; flex-wrap: wrap; align-items: center; gap: 0 .25rem; }
-  .phone-page-link {
+  #phoneReaderBack {
     display: inline-flex; align-items: center; justify-content: center;
     min-width: 2.75rem; min-height: 2.75rem; padding: 0 .25rem;
     border: 0; background: transparent; color: var(--ink); font: inherit;
     font-size: var(--type-small); text-decoration: none; white-space: nowrap; cursor: pointer;
   }
-  #phoneReaderSettings { margin-inline-start: auto; }
   .phone-reader-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .phone-reader-header {
     display: flex; align-items: center; gap: .85rem; min-height: 3.15rem; flex: none;
@@ -1949,7 +1946,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
   .weekly-usage { margin-inline-start: auto; padding-inline-start: .35rem; }
-  .phone-chat-header .composer-session-actions { grid-area: actions; gap: .05rem; }
+  .phone-chat-header .composer-session-actions { gap: .05rem; }
   .phone-chat-header .composer-session-actions .quiet { min-height: 2.75rem; }
   .phone-chat-header :is(.toolbar-icon, .repo-link) { width: 2.75rem; height: 2.75rem; }
   .phone-chat-header .context-reset > svg { display: block; }
@@ -1968,7 +1965,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
 
 @media (max-width: 26rem) {
   .phone-chat-tools {
-    column-gap: .35rem;
     padding-inline: max(.35rem, env(safe-area-inset-left)) max(.35rem, env(safe-area-inset-right));
   }
 }
@@ -1978,7 +1974,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
 
 @media (max-width: 22rem) {
   .phone-chat-tools {
-    column-gap: .15rem;
     padding-inline: max(.2rem, env(safe-area-inset-left)) max(.2rem, env(safe-area-inset-right));
   }
 }

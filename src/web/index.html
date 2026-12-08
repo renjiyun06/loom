@@ -198,12 +198,7 @@ SOFTWARE.</metadata>
       <main class="chat" id="chat" aria-label="main">
         <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
           <button class="phone-header-grip" id="phoneHeaderGrip" type="button" aria-label="展开顶部工具栏" aria-expanded="false" aria-controls="phoneChatTools"></button>
-          <div class="phone-chat-tools" id="phoneChatTools" hidden>
-            <nav class="phone-page-links" aria-label="手机页面">
-              <a class="phone-page-link" href="#zhihu">知乎推荐</a>
-              <button class="phone-page-link" type="button" id="phoneGlobalSettings" aria-haspopup="dialog" aria-controls="globalSettingsDialog">全局设置</button>
-            </nav>
-          </div>
+          <div class="phone-chat-tools" id="phoneChatTools" hidden></div>
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="main活动、调用队列与画板" hidden>
           <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>
@@ -395,11 +390,10 @@ SOFTWARE.</metadata>
       </template>
       <main class="phone-reader-page" id="phoneReaderPage" aria-labelledby="phoneReaderTitle" hidden>
         <header class="phone-reader-header">
-          <a class="phone-page-link" id="phoneReaderBack" href="#chat" aria-label="返回聊天">
+          <a id="phoneReaderBack" href="#chat" aria-label="返回聊天">
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-arrow-left"></use></svg>
           </a>
           <h1 id="phoneReaderTitle">知乎推荐</h1>
-          <button class="phone-page-link" id="phoneReaderSettings" type="button" aria-haspopup="dialog" aria-controls="globalSettingsDialog">全局设置</button>
         </header>
         <div class="phone-reader-feed" id="phoneReaderFeed" tabindex="0" role="region" aria-label="推荐阅读流"></div>
       </main>

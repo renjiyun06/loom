@@ -1147,8 +1147,6 @@ function setGlobalSaving(saving) {
   window.LoomLoading.setText($("saveGlobalSettings"), saving ? "正在保存…" : "保存设置", saving);
 }
 $("openGlobalSettings").addEventListener("click", showGlobalSettings);
-$("phoneGlobalSettings").addEventListener("click", showGlobalSettings);
-$("phoneReaderSettings")?.addEventListener("click", showGlobalSettings);
 $("closeGlobalSettings").addEventListener("click", () => globalSettingsDialog.close());
 globalSettingsDialog.addEventListener("cancel", event => {
   if ($("saveGlobalSettings").disabled) event.preventDefault();

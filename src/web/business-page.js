@@ -133,7 +133,8 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
   function paint() {
     frame = 0;
     if (!visible) return;
-    const graph = businessComponents({sessions: Array.from(sessions.values()), topology, sources, recentCount});
+    const graph = businessComponents({sessions: Array.from(sessions.values()), topology, sources, recentCount,
+      showZhihuReader: canvas !== phoneCanvas});
     details.reconcile(graph.nodes.filter(node => node.kind === "session").map(node => node.sessionId));
     if (canvas === phoneCanvas) {
       for (const node of graph.nodes) {

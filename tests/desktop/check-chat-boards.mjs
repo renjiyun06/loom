@@ -193,7 +193,12 @@ try {
       await mobile.goto(origin);
       await mobile.waitForSelector('#phoneHeaderGrip', {visible: true});
       await mobile.tap('#phoneHeaderGrip');
-      await mobile.tap('#phoneGlobalSettings');
+      assert.equal(await mobile.$eval('#openGlobalSettings', button => button.checkVisibility()), false);
+      assert.equal(await mobile.$('#phoneChatTools [aria-controls="globalSettingsDialog"]'), null);
+      await mobile.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1.5' &&
+        document.documentElement.dataset.boardAutoNarrate === 'true');
+      await mobile.setViewport({width: 1100, height: 880});
+      await mobile.click('#openGlobalSettings');
       await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
       await mobile.waitForFunction(() => document.querySelector('#notificationNote').textContent.includes('后台推送暂不可用'));
       assert.ok(await mobile.$eval('#notificationToggle', toggle => {
@@ -204,15 +209,15 @@ try {
       }), 'A background push failure should leave the notification label and switch aligned on one row');
       assert.equal(await mobile.$eval('#boardDefaultSpeed', el => el.value), '1.5');
       assert.equal(await mobile.$eval('#boardAutoNarrate', el => el.checked), true);
-      await mobile.tap('#boardDefaultSpeed ~ .picker-field');
+      await mobile.click('#boardDefaultSpeed ~ .picker-field');
       assert.equal(await mobile.$eval('.field-options:not([hidden])', menu => {
         const r = menu.getBoundingClientRect();
         return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
           menu.querySelector('[aria-selected="true"]').textContent === '1.5×';
       }), true);
-      await mobile.tap('.field-options:not([hidden]) [role="option"][data-id="3"]');
+      await mobile.click('.field-options:not([hidden]) [role="option"][data-id="3"]');
       assert.equal(await mobile.$eval('#boardDefaultSpeed ~ .picker-field', b => b.textContent), '2×');
-      await mobile.tap('#closeGlobalSettings');
+      await mobile.click('#closeGlobalSettings');
       assert.equal(await mobile.evaluate(() => document.documentElement.dataset.boardPlaybackRate), '1.5');
     } finally { await phoneContext.close(); }
     if (!await listPage.$eval(gallery + ' .board-replay-open', b => b.checkVisibility()))

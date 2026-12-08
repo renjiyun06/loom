@@ -62,7 +62,7 @@ function requestDetail(requests) {
 
 // All coordinates are in diagram space; node x and y are the top-left corner.
 // Ports run left to right on horizontal sides and top to bottom on vertical sides.
-export function businessComponents({sessions, topology, sources, recentCount} = {}) {
+export function businessComponents({sessions, topology, sources, recentCount, showZhihuReader = true} = {}) {
   const registered = sessionsByName(sessions, topology);
   const requests = recordedRequests(topology);
   const nodes = [];
@@ -124,7 +124,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   const inventory = sources?.inventory;
   node("browser", "component", "浏览器", "", left, projectY + recordsHeight + 158, 264, 62,
     "打开网页、切换标签页和播放媒体。");
-  const reader = inventory?.zhihu && node("zhihu", "component", "知乎推荐", "推荐阅读流", left, projectY + recordsHeight + 48, recordsWidth, 76,
+  const reader = showZhihuReader && inventory?.zhihu && node("zhihu", "component", "知乎推荐", "推荐阅读流", left, projectY + recordsHeight + 48, recordsWidth, 76,
     "按主题阅读入选内容，查看命中理由和知乎原文。");
   const projects = inventory?.projects;
   const project = node("project", "project", "项目", Array.isArray(projects) ? "已登记 " + projects.length + " 项" : "登记待读取",

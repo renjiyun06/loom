@@ -12,19 +12,13 @@ function projectPicker(element, id, onChange) {
   trigger.append(label, LoomIcons.create("chevron-down"));
   picker.append(trigger, list);
   let value = "", signature;
-  function outside(event) { if (!picker.contains(event.target)) close(); }
-  function close(focus = false) {
-    list.hidden = true;
-    trigger.setAttribute("aria-expanded", "false");
-    document.removeEventListener("pointerdown", outside, true);
-    if (focus) trigger.focus({preventScroll:true});
-  }
-  function open() {
-    list.hidden = false;
-    trigger.setAttribute("aria-expanded", "true");
-    document.addEventListener("pointerdown", outside, true);
-    list.querySelector('[aria-selected="true"]')?.focus();
-  }
+  const show = LoomPickers.bind(trigger, list, id => {
+    if (id === value) return;
+    value = id;
+    sync();
+    onChange();
+  });
+  function close(focus = false) { show(false, focus); }
   function sync() {
     for (const option of list.children) {
       const selected = option.dataset.id === value;
@@ -33,25 +27,6 @@ function projectPicker(element, id, onChange) {
     }
     trigger.setAttribute("aria-label", "搜索项目，当前为" + label.textContent);
   }
-  trigger.addEventListener("click", () => list.hidden ? open() : close());
-  trigger.addEventListener("keydown", e => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); open(); }
-  });
-  picker.addEventListener("focusout", e => { if (!picker.contains(e.relatedTarget)) close(); });
-  list.addEventListener("click", e => {
-    const option = e.target.closest('[role="option"]');
-    if (!option) return;
-    const changed = value !== option.dataset.id;
-    value = option.dataset.id;
-    sync(); close(true);
-    if (changed) onChange();
-  });
-  list.addEventListener("keydown", e => {
-    if (e.key === "Escape") { e.preventDefault(); close(true); return; }
-    const options = Array.from(list.children), i = options.indexOf(e.target), n = options.length;
-    const next = {Home:0, End:n-1, ArrowDown:(i+1)%n, ArrowUp:(i+n-1)%n}[e.key];
-    if (next !== undefined) { e.preventDefault(); options[next].focus(); }
-  });
   function update(projects) {
     const key = JSON.stringify([...projects]);
     if (key === signature) return;
@@ -59,14 +34,10 @@ function projectPicker(element, id, onChange) {
     const focused = !list.hidden;
     const reset = value !== "" && !projects.has(value);
     if (reset) value = "";
-    list.replaceChildren(...[["", "全部项目"], ...projects].map(([id, name]) => {
-      const option = element("button", "", name);
-      option.type = "button"; option.tabIndex = -1; option.dataset.id = id;
-      option.setAttribute("role", "option"); option.append(LoomIcons.create("check"));
-      return option;
-    }));
+    if (focused) close();
+    list.replaceChildren(...[["", "全部项目"], ...projects].map(([id, name]) => LoomPickers.option(id, name)));
     sync();
-    if (focused) open();
+    if (focused) show(true);
     if (reset) onChange();
   }
   return {element:picker, get value() { return value; }, close, update};

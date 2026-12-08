@@ -36,7 +36,7 @@ const openSettingsButton = $("openSettings");
 const newConversationButton = $("newConversation");
 const settingsDialog = $("settingsDialog");
 const globalSettingsDialog = $("globalSettingsDialog");
-const boardDefaultSpeed = $("boardDefaultSpeed");
+const boardDefaultSpeed = $("boardDefaultSpeed").closest("loom-select");
 const boardAutoNarrate = $("boardAutoNarrate");
 let savedPlayback = {rate: 1, autoNarrate: false, revision: 0};
 let globalDraft;
@@ -118,7 +118,7 @@ async function refreshChatEntries() {
     if (chatEntriesRequest !== request || !Array.isArray(data?.sessions) || !data.sessions.includes("main")) return;
     registeredChats = data.sessions;
     businessPage?.refreshChatEntries();
-    chatOptions.replaceChildren(...registeredChats.map(id => pickerOption(id, id)));
+    chatOptions.replaceChildren(...registeredChats.map(id => LoomPickers.option(id, id)));
     updateChatLabels();
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
@@ -245,54 +245,8 @@ function updateChatLabels() {
   $("callQueue")?.setAttribute("aria-label", chatId + "调用队列");
 }
 
-function pickerOption(id, label) {
-  const option = element("button", "", label);
-  option.type = "button";
-  option.tabIndex = -1;
-  option.dataset.id = id;
-  option.setAttribute("role", "option");
-  return option;
-}
-
-function bindPicker(trigger, list, choose) {
-  function focusOption(option) {
-    option?.focus({preventScroll:true});
-    option?.scrollIntoView({block:"nearest", inline:"nearest"});
-  }
-  function show(open, restoreFocus = false) {
-    list.hidden = !open;
-    trigger.setAttribute("aria-expanded", String(open));
-    if (open) focusOption(list.querySelector('[aria-selected="true"]'));
-    else if (restoreFocus) trigger.focus({preventScroll:true});
-  }
-  trigger.addEventListener("click", () => show(list.hidden));
-  trigger.addEventListener("keydown", event => {
-    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-    event.preventDefault();
-    show(true);
-  });
-  list.addEventListener("click", event => {
-    const option = event.target.closest('[role="option"]');
-    if (!option) return;
-    show(false, true);
-    choose(option.dataset.id);
-  });
-  list.addEventListener("keydown", event => {
-    if (event.key === "Escape") { event.preventDefault(); show(false, true); return; }
-    const options = [...list.children], index = options.indexOf(document.activeElement);
-    const next = (index + 1) % options.length, previous = (index - 1 + options.length) % options.length;
-    const target = {Home:0, End:options.length - 1, ArrowDown:next, ArrowUp:previous}[event.key];
-    if (target === undefined) return;
-    event.preventDefault();
-    focusOption(options[target]);
-  });
-  for (const type of ["pointerdown", "focusin"]) document.addEventListener(type, event => {
-    if (!list.hidden && !trigger.parentElement.contains(event.target)) show(false);
-  });
-  return show;
-}
-const showChatOptions = chatPicker && bindPicker(chatPicker, chatOptions, selectChat);
-const showModeOptions = bindPicker(conversationMode, modeOptions, selectMode);
+const showChatOptions = chatPicker && LoomPickers.bind(chatPicker, chatOptions, selectChat);
+const showModeOptions = LoomPickers.bind(conversationMode, modeOptions, selectMode);
 let authenticated = false;
 let workspacePage = "chat";
 let drawerBusinessOpen = false;
@@ -833,7 +787,7 @@ function fillSelect(select, options, value) {
     option.value = value;
     return option;
   }));
-  select.value = value;
+  select.parentElement.value = value;
 }
 
 function selectedSettingsModel() {
@@ -1016,7 +970,7 @@ function updateToolbarControls() {
 }
 
 function displayMode(id, modes) {
-  if (modes) modeOptions.replaceChildren(...modes.map(mode => pickerOption(mode.id, mode.label)));
+  if (modes) modeOptions.replaceChildren(...modes.map(mode => LoomPickers.option(mode.id, mode.label)));
   let label = "对话模式";
   for (const option of modeOptions.children) {
     const selected = option.dataset.id === id;

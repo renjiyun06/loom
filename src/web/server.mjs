@@ -78,6 +78,7 @@ const assets = new Map([
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
+  ['/pickers.js', ['pickers.js', 'text/javascript; charset=utf-8']],
   ['/voice-player.js', ['voice-player.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
   ['/icons/apple-touch-icon.png', ['icons/apple-touch-icon.png', 'image/png']],

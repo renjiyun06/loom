@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/business.css">
     <script src="/session-activity.js" defer></script>
+    <script src="/pickers.js" defer></script>
     <script src="/call-queue.js" defer></script>
     <script src="/voice-player.js" defer></script>
     <script src="/vendor/katex.min.js" defer></script>
@@ -472,15 +473,13 @@ SOFTWARE.</metadata>
         </div>
         <fieldset id="settingsFields" aria-label="模型参数" disabled>
           <label for="settingsModel">模型</label>
-          <span class="settings-select">
+          <loom-select class="settings-select">
             <select id="settingsModel" required></select>
-            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
-          </span>
+          </loom-select>
           <label for="settingsEffort">思考强度</label>
-          <span class="settings-select">
+          <loom-select class="settings-select">
             <select id="settingsEffort" required></select>
-            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
-          </span>
+          </loom-select>
           <label for="settingsFast">Fast 模式</label>
           <input id="settingsFast" type="checkbox" role="switch">
         </fieldset>
@@ -503,12 +502,11 @@ SOFTWARE.</metadata>
         </div>
         <fieldset id="globalSettingsFields" aria-label="全局偏好">
           <label for="boardDefaultSpeed">画板倍速</label>
-          <span class="settings-select">
+          <loom-select class="settings-select">
             <select id="boardDefaultSpeed" aria-describedby="playbackScope">
               <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
             </select>
-            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
-          </span>
+          </loom-select>
           <label for="boardAutoNarrate">自动播放讲解</label>
           <input id="boardAutoNarrate" type="checkbox" role="switch" aria-describedby="playbackScope">
           <label for="notificationToggle">桌面通知</label>
@@ -568,7 +566,7 @@ SOFTWARE.</metadata>
           <label>音量<input class="voice-volume" type="range" min="0" max="1" step="0.05" value="1"></label>
           <button class="voice-mute" type="button" aria-label="静音" aria-pressed="false">静音</button>
           <label>倍速
-            <span class="settings-select">
+            <loom-select class="settings-select">
               <select class="voice-speed" aria-label="播放速度">
                 <option value="0.5">0.5×</option>
                 <option value="0.75">0.75×</option>
@@ -578,8 +576,7 @@ SOFTWARE.</metadata>
                 <option value="1.75">1.75×</option>
                 <option value="2">2×</option>
               </select>
-              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
-            </span>
+            </loom-select>
           </label>
           <a class="voice-download" download>下载</a>
         </div>

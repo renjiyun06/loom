@@ -64,7 +64,9 @@ try {
   groups.global.values['--chat-default-share'] = '58';
   groups.global.values['--activity-default-share'] = '63';
   assets.set('/styles.css', ['text/css', renderDesignTokens(shared, groups)]);
-  assets.set('/app.js', ['text/javascript', await read('src/web/app.js')]);
+  for (const script of ['session-activity.js', 'call-queue.js', 'pickers.js', 'app.js']) {
+    assets.set('/' + script, ['text/javascript', await read('src/web/' + script)]);
+  }
   const shares = () => page.evaluate(() => ['chatWidthSeparator', 'chatRailSeparator'].map(id =>
     document.getElementById(id).getAttribute('aria-valuenow')));
   await page.reload();

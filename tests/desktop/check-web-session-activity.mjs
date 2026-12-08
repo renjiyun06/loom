@@ -617,6 +617,7 @@ async function verifyActivityCards(errors) {
     'Fast must be absent before the first toolbar response');
   await page.addScriptTag({path: path.join(root, 'src/web/call-queue.js')});
   await page.addScriptTag({path: path.join(root, 'src/web/session-activity.js')});
+  await page.addScriptTag({path: path.join(root, 'src/web/pickers.js')});
   await page.evaluate(() => {
     document.getElementById('entry').hidden = true;
     document.getElementById('shell').hidden = false;
@@ -3108,7 +3109,7 @@ async function run() {
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
-    ['/session-activity.js', ['session-activity.js', 'application/javascript']],
+    ['/session-activity.js', ['session-activity.js', 'application/javascript']], ['/pickers.js', ['pickers.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   for (const name of ['chat-board', 'board-diagram', 'board-scene', 'board-writing', 'board-replay',
     'board-tracks', 'board-ink', 'board-labels', 'board-label-layout', 'vendor/rough-4.6.6', 'vendor/chord-geometry']) {
@@ -4157,8 +4158,8 @@ async function run() {
     assert.deepEqual(paint, [true, inputFocusColor, '1px', 'none'], selector);
   }
   await shell.click(playable + ' .voice-options-toggle');
-  await shell.waitForSelector(playable + ' .voice-speed', {visible: true});
-  const speedBorder = await shell.$eval(playable + ' .voice-speed', select => {
+  await shell.waitForSelector(playable + ' .voice-speed ~ .picker-field', {visible: true});
+  const speedBorder = await shell.$eval(playable + ' .voice-speed ~ .picker-field', select => {
     const style = getComputedStyle(select);
     return {width: style.borderWidth, style: style.borderStyle, color: style.borderColor,
       panelColor: getComputedStyle(select.closest('.voice-options')).borderColor,
@@ -4167,12 +4168,13 @@ async function run() {
   assert.equal(speedBorder.width, '1px');
   assert.equal(speedBorder.style, 'solid');
   assert.equal(speedBorder.color, speedBorder.panelColor);
-  await assertFieldFocus(playable + ' .voice-speed');
+  await assertFieldFocus(playable + ' .voice-speed ~ .picker-field');
   assert.ok(speedBorder.corners.every(radius => parseFloat(radius) > 0), 'The playback speed select should have four rounded corners');
   const textDecoration = selector => shell.$eval(playable + ' ' + selector, node => getComputedStyle(node).textDecorationLine);
   assert.equal(await textDecoration('.voice-mute[aria-pressed="false"]'), 'none');
   assert.equal(await textDecoration('.voice-download'), 'none');
-  await shell.select(playable + ' .voice-speed', '1.5');
+  await shell.click(playable + ' .voice-speed ~ .picker-field');
+  await shell.click('.field-options:not([hidden]) [data-id="4"]');
   assert.equal(await shell.$eval(playable + ' audio', audio => audio.playbackRate), 1.5);
   await shell.click(playable + ' .voice-volume');
   assert.ok(await shell.$eval(playable + ' audio', audio => audio.volume > .2 && audio.volume < .8));
@@ -4267,7 +4269,7 @@ async function run() {
   await assertModelStatus(shell, model.label, true);
   assert.ok(await shell.$('::-p-aria(重置模型上下文[role="button"])'));
   async function openSettings(error) {
-    const bounds = () => shell.$$eval('#settingsDialog, #settingsModel, #saveSettings', nodes =>
+    const bounds = () => shell.$$eval('#settingsDialog, #settingsModel ~ .picker-field, #saveSettings', nodes =>
       nodes.map(node => {
         const {x, y, width, height} = node.getBoundingClientRect();
         return {id: node.id, edges: [x, y, width, height]};
@@ -4319,8 +4321,8 @@ async function run() {
   await shell.click('#closeSettings');
   await openSettings();
   assert.ok(await shell.$eval('#settingsFast', input => input.checked));
-  await assertFieldFocus('#settingsModel');
-  await assertFieldFocus('#settingsEffort');
+  await assertFieldFocus('#settingsModel ~ .picker-field');
+  await assertFieldFocus('#settingsEffort ~ .picker-field');
   assert.equal(await shell.$eval('#settingsModel', n => n.value), current.model);
   await shell.click('#settingsFast');
   await shell.click('#saveSettings');
@@ -5254,7 +5256,7 @@ async function run() {
     if (width === 320) {
       await shell.tap(recorded + ' .voice-options-toggle');
       await shell.waitForSelector(recorded + ' .voice-download', {visible: true});
-      const fits = await shell.$$eval(recorded + ' :is(.voice-mute, .voice-volume, .voice-speed, .voice-download)', nodes => nodes.every(node => {
+      const fits = await shell.$$eval(recorded + ' :is(.voice-mute, .voice-volume, .picker-field, .voice-download)', nodes => nodes.every(node => {
         const rect = node.getBoundingClientRect();
         return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth + 1;
       }));
@@ -5304,8 +5306,11 @@ async function run() {
         const previous = {...current};
         assert.ok(await shell.$eval('#newConversation', button => button.disabled));
         await openSettings();
-        await shell.select('#settingsModel', alternateModel.id);
-        await shell.select('#settingsEffort', 'high');
+        for (const [id, value] of [['settingsModel', alternateModel.id], ['settingsEffort', 'high']]) {
+          const index = await shell.$eval('#' + id, (s, v) => [...s.options].find(o => o.value === v).index, value);
+          await shell.tap('#' + id + ' ~ .picker-field');
+          await shell.tap('.field-options:not([hidden]) [data-id="' + index + '"]');
+        }
         assert.ok(await shell.$eval('#saveSettings', button => !button.disabled));
         await shell.click('#saveSettings');
         await shell.waitForFunction(() => !document.querySelector('#settingsDialog').open);

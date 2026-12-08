@@ -129,7 +129,7 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .writing-hit { fill: transparent; stroke: none; pointer-events: all; }
 .board-writing.selected .writing-hit { stroke: var(--focus-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .board-note { flex-wrap: wrap; }
-.board-note select { max-width: 10em; font: inherit; color: var(--ink); background: var(--surface); }
+.board-note .settings-select { --settings-field-padding: .45rem; --settings-select-height: 2rem; max-width: 10em; }
 .board-measure path { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.8; }
 .board-measure .board-annotation { cursor: pointer; font-variant-numeric: tabular-nums; }
 .board-measure.selected { filter: drop-shadow(0 0 2px var(--focus-line)); }
@@ -387,7 +387,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   background: var(--background);
   font-size: var(--type-input);
 }
-.entry input:focus, .settings-select select:focus { outline: none; border-color: var(--focus-line); }
+.entry input:focus, .settings-select .picker-field:focus { outline: none; border-color: var(--focus-line); }
 .password-field { position: relative; }
 .password-field input { padding-inline-end: 3.75rem; }
 .password-field input::-ms-reveal { display: none; }
@@ -900,8 +900,11 @@ button[aria-expanded="true"] > .activity-card-chevron {
   border: 0;
 }
 .settings-dialog label { color: var(--muted); }
-.settings-select { position: relative; min-width: 0; }
-.settings-dialog select, .board-speed-picker select {
+.settings-select { display: inline-block; position: relative; min-width: 0; }
+.settings-select .picker-field {
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
   appearance: none;
   display: block;
   inline-size: 100%;
@@ -931,7 +934,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   stroke-linejoin: round;
   pointer-events: none;
 }
-.settings-dialog :is(select, input):disabled,
+.settings-dialog :is(.picker-field, input):disabled,
 .settings-dialog fieldset:disabled .settings-select svg { opacity: .6; }
 .settings-dialog input[type="checkbox"] {
   appearance: none;
@@ -1153,7 +1156,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   justify-self: start;
   max-width: 100%;
 }
-.voice-options select {
+.voice-options .picker-field {
   appearance: none;
   display: block;
   width: 100%;
@@ -1355,13 +1358,13 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 .chat-identity { display: flex; align-items: center; gap: .65rem; min-width: 0; }
 .chat-picker { position: relative; flex: none; font-size: var(--type-caption); }
-.chat-picker button {
+.chat-picker button, .chat-options button {
   display: inline-flex; align-items: center; gap: .25rem; padding: .28rem .35rem;
   min-height: 1.9rem; border: 0; border-radius: .3rem; background: transparent;
   color: var(--ink); font: inherit; text-align: start;
 }
-.chat-picker button svg { width: .75rem; height: .75rem; }
-.chat-picker button:focus-visible { outline: none; box-shadow: none; background: var(--active); }
+.chat-picker button svg, .chat-options button svg { width: .75rem; height: .75rem; }
+.chat-picker button:focus-visible, .chat-options button:is(:focus, :hover):enabled { outline: none; box-shadow: none; background: var(--active); }
 .chat-options {
   position: absolute; z-index: 5; inset-inline-start: 0; bottom: calc(100% + .25rem);
   display: grid; gap: .1rem; min-width: 8rem; max-width: min(18rem, 80vw);
@@ -1369,7 +1372,11 @@ button[aria-expanded="true"] > .activity-card-chevron {
   border: var(--border-width) solid var(--line); border-radius: var(--radius-control); background: var(--surface);
   box-shadow: 0 .18rem .8rem rgb(0 0 0 / .08);
 }
-.chat-options button { width: 100%; justify-content: space-between; padding-inline: .55rem; }
+.field-options { position: fixed; z-index: 1000; inset: auto; width: max-content; max-width: calc(100vw - 1rem); margin: 0; font: var(--type-caption)/1.4 var(--font-ui); }
+.chat-options button svg { flex: none; }
+.chat-options button[aria-selected="false"] svg { visibility: hidden; }
+.chat-options button { width: 100%; min-width: 0; justify-content: space-between; padding-inline: .55rem; overflow-wrap: anywhere; }
+.chat-options button:disabled { opacity: .55; }
 .chat-options button[aria-selected="true"] { font-weight: var(--weight-semibold); }
 .composer-model, .composer-usage {
   display: flex;

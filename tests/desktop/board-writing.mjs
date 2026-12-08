@@ -39,6 +39,7 @@ export async function testBoardWriting(browser, origin, run, token, document) {
     await page.addStyleTag({url: origin + '/styles.css'});
     await page.addStyleTag({content: '.board-surface{height:440px}'});
     await page.addScriptTag({url: origin + '/session-activity.js'});
+    await page.addScriptTag({url: origin + '/pickers.js'});
     await page.evaluate(async (id) => {
       const {mountBoard} = await import('/chat-board.mjs');
       const board = document.createElement('loom-chat-board');
@@ -100,7 +101,18 @@ export async function testBoardWriting(browser, origin, run, token, document) {
     assert.ok(frames[0].coverage < frames[1].coverage && frames[1].coverage < frames[2].coverage);
     await page.click('.board-tools-toggle');
     await page.click('button[aria-label="字体"]');
-    await page.select('select[aria-label="书写字体"]', 'mashanzheng');
+    const fontTrigger = 'select[aria-label="书写字体"] ~ .picker-field';
+    async function pickFont(value) {
+      const index = await page.$eval('select[aria-label="书写字体"]', (el, v) =>
+        [...el.options].find(o => o.value === v).index, value);
+      await page.click(fontTrigger);
+      await page.click('.field-options:not([hidden]) [data-id="' + index + '"]');
+    }
+    await pickFont('mashanzheng');
+    await page.click('select[aria-label="书写方向"] ~ .picker-field');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.$eval('select[aria-label="书写方向"]', e => e.value), 'vertical');
     await page.click('button[aria-label="保存文字"]');
     await page.waitForFunction(() => document.getElementById('writing-test').record.revision >= 2);
     assert.equal(
@@ -111,8 +123,8 @@ export async function testBoardWriting(browser, origin, run, token, document) {
     await page.waitForFunction(() => document.querySelector('.board-writing canvas')?.isConnected);
     await page.setViewport({width: 380, height: 670});
     await page.click('button[aria-label="字体"]');
-    assert.equal(await page.$eval('select[aria-label="书写字体"]', (e) => e.checkVisibility()), true);
-    await page.select('select[aria-label="书写字体"]', 'liujianmaocao');
+    assert.equal(await page.$eval(fontTrigger, e => e.checkVisibility()), true);
+    await pickFont('liujianmaocao');
     await page.click('button[aria-label="保存文字"]');
     await page.waitForFunction(() => document.getElementById('writing-test').record.revision >= 3);
     assert.equal(

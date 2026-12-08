@@ -482,14 +482,16 @@ class ChatBoard extends BoardScene {
     this.noteInput.placeholder = '输入批注';
     this.noteInput.setAttribute('aria-label', '批注文字');
     this.noteInput.onfocus = () => this.status();
-    this.fontChoice = el('select');
-    this.fontChoice.setAttribute('aria-label', '书写字体');
-    this.fontChoice.add(new Option('普通批注', ''));
-    for (const [font, label] of Object.entries(writingFonts)) this.fontChoice.add(new Option(label, font));
-    this.writingDirection = el('select');
-    this.writingDirection.setAttribute('aria-label', '书写方向');
-    this.writingDirection.add(new Option('横写', 'horizontal'));
-    this.writingDirection.add(new Option('竖写', 'vertical'));
+    const writingPicker = (name, choices) => {
+      const picker = el('loom-select', null, 'settings-select');
+      const select = el('select');
+      select.setAttribute('aria-label', name);
+      for (const [value, label] of choices) select.add(new Option(label, value));
+      picker.append(select);
+      return picker;
+    };
+    this.fontChoice = writingPicker('书写字体', [['', '普通批注'], ...Object.entries(writingFonts)]);
+    this.writingDirection = writingPicker('书写方向', [['horizontal', '横写'], ['vertical', '竖写']]);
     this.fontChoice.onchange = () => { this.writingDirection.hidden = !this.fontChoice.value; };
     const ok = iconButton('保存文字', 'check', null);
     ok.type = 'submit';

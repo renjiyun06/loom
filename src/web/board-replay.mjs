@@ -245,9 +245,9 @@ class BoardReplay extends BoardScene {
     this.rate = Number(document.documentElement.dataset.boardPlaybackRate ?? 1);
     this.narration = new StepNarration(loadAudio, () => this.updateSound(), this.rate);
     const speed = document.createElement('select');
-    const speedPicker = document.createElement('span');
+    const speedPicker = document.createElement('loom-select');
     speedPicker.className = 'settings-select board-speed-picker';
-    speedPicker.append(speed, LoomIcons.create('chevron-down'));
+    speedPicker.append(speed);
     speed.setAttribute('aria-label', '本次回放速度');
     for (const rate of [1, 1.25, 1.5, 2]) speed.add(new Option(rate + '×', String(rate)));
     speed.value = String(this.rate);

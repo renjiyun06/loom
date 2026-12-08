@@ -160,7 +160,14 @@ try {
     await listPage.click('#openGlobalSettings');
     assert.equal(await listPage.$('#settingsDialog #notificationToggle'), null);
     await listPage.waitForSelector('#globalSettingsDialog #notificationToggle', {visible: true});
-    await listPage.select('#boardDefaultSpeed', '1.5');
+    await listPage.click('#globalSettingsDialog label[for^="field-trigger-"]');
+    await listPage.keyboard.press('End');
+    await listPage.keyboard.press('Escape');
+    assert.equal(await listPage.$eval('#boardDefaultSpeed', select =>
+      select.value === '1' && select.closest('dialog').open &&
+      select.parentElement.querySelector('.picker-field') === document.activeElement), true);
+    await listPage.click('#boardDefaultSpeed ~ .picker-field');
+    await listPage.click('#globalSettingsDialog [role="option"][data-id="2"]');
     assert.equal(await listPage.$eval('#boardAutoNarrate', el => el.checked), false);
     await listPage.click('#boardAutoNarrate');
     assert.notEqual(await listPage.evaluate(() => document.documentElement.dataset.boardPlaybackRate), '1.5');
@@ -185,7 +192,14 @@ try {
       await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
       assert.equal(await mobile.$eval('#boardDefaultSpeed', el => el.value), '1.5');
       assert.equal(await mobile.$eval('#boardAutoNarrate', el => el.checked), true);
-      await mobile.select('#boardDefaultSpeed', '2');
+      await mobile.tap('#boardDefaultSpeed ~ .picker-field');
+      assert.equal(await mobile.$eval('.field-options:not([hidden])', menu => {
+        const r = menu.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+          menu.querySelector('[aria-selected="true"]').textContent === '1.5×';
+      }), true);
+      await mobile.tap('.field-options:not([hidden]) [role="option"][data-id="3"]');
+      assert.equal(await mobile.$eval('#boardDefaultSpeed ~ .picker-field', b => b.textContent), '2×');
       await mobile.tap('#closeGlobalSettings');
       assert.equal(await mobile.evaluate(() => document.documentElement.dataset.boardPlaybackRate), '1.5');
     } finally { await phoneContext.close(); }
@@ -221,9 +235,11 @@ try {
     await listPage.click(gallery + ' .board-replay-surface');
     const speedControl = gallery + ' [aria-label="本次回放速度"]';
     assert.equal(await listPage.$eval(speedControl, el => el.value), '1.5');
-    assert.equal(await listPage.$eval(speedControl, el => Boolean(el.closest('.settings-select')?.querySelector('svg')) &&
+    assert.equal(await listPage.$eval(speedControl + " ~ .picker-field", el => Boolean(el.closest('.settings-select')?.querySelector('svg')) &&
       getComputedStyle(el).appearance === 'none' && getComputedStyle(el).borderTopStyle === 'solid'), true);
-    await listPage.select(speedControl, '2');
+    await listPage.click(speedControl + ' ~ .picker-field');
+    await listPage.keyboard.press('End');
+    await listPage.keyboard.press('Enter');
     const drawingRate = await listPage.$eval(gallery + ' loom-board-replay', async player => {
       player.elapsed = 0;
       const start = performance.now();

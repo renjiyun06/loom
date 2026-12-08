@@ -405,7 +405,6 @@ details[open] > .mi-disclosure > .ui-icon { transform: rotate(90deg); }
 .mi-scope button svg { flex: none; width: 1em; height: 1em; }
 .mi-scope [aria-expanded="true"] svg { transform: rotate(180deg); }
 .mi-scope .chat-options { top: 100%; bottom: auto; min-width: 9em; max-width: 18em; max-height: 12em; }
-.mi-scope [aria-selected="false"] svg { visibility: hidden; }
 .bc-material-index .mi-entry > button { margin-top: .6em; }
 .bc-material-index .mi-text { white-space: pre-wrap; }
 :is(.bc-activity-body, .bc-conversation-body, .bc-snapshot-body) :is(.message-text h2, .empty-chat h2) {

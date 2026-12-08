@@ -34,7 +34,7 @@ async function loadReplay(r) {
   }
   return loadReplay(r);
 }
-const canAutoPlay = view => view.autoReplayEnabled && view.inView && !view.drag && view.noteForm.hidden && !view.matches(':focus-within');
+const canAutoPlay = view => !view.hasAttribute('data-spatial-inline') && view.autoReplayEnabled && view.inView && !view.drag && view.noteForm.hidden && !view.matches(':focus-within');
 async function playOnFirstView(r) {
   if (document.hidden || r.autoReplayPending || !needsFirstReplay(r) || ![...r.views].some(canAutoPlay)) return;
   r.autoReplayPending = true;
@@ -55,6 +55,7 @@ async function playOnFirstView(r) {
 const firstViewObserver = new IntersectionObserver(entries => {
   for (const {target, intersectionRatio} of entries) target.inView = intersectionRatio >= 0.1;
   for (const {target} of entries) {
+    target.syncSpatial();
     if (!target.inView || !target.isConnected) continue;
     playOnFirstView(target.record);
     if (!target.surface.childElementCount) target.draw();
@@ -107,12 +108,13 @@ function notify(r) {
   storeReferences(r.chat, refs);
 }
 async function refresh(r) {
-  if (r.loading || r.dirty || r.saving || [...r.views].some((v) => v.drag)) return;
+  const editing = () => [...r.views].some(v => v.drag || v.spatialApi?.editing);
+  if (r.loading || r.dirty || r.saving || editing()) return;
   r.loading = true;
   let changed = false;
   try {
     const latest = await r.api(r.url + '?id=' + r.id);
-    if (!r.dirty && !r.saving && ![...r.views].some((v) => v.drag) && latest.revision >= r.revision) {
+    if (!r.dirty && !r.saving && !editing() && latest.revision >= r.revision) {
       changed = latest.revision > r.revision || latest.replayId !== r.replayId || Boolean(r.error);
       if (latest.replayId !== r.replayId) {
         r.replayId = latest.replayId;
@@ -168,6 +170,7 @@ async function flush(r) {
 export async function messageReference(chat) {
   for (const board of records.values()) {
     if (board.chat !== chat) continue;
+    for (const view of board.views) view.spatialApi?.finishEdits();
     if ([...board.views].some((view) => view.drag?.moved && view.drag.action !== 'pan'))
       throw new Error('请先完成正在进行的画板操作。');
     if (board.dirty || board.saving) await flush(board);
@@ -334,7 +337,7 @@ class ChatBoard extends BoardScene {
     }
   }
   disconnectedCallback() {
-    this.spatialDialog?.close();
+    this.releaseSpatial();
     this.phoneLayout?.removeEventListener('change', this.syncLayout);
     this.observer?.disconnect();
     firstViewObserver.unobserve(this);
@@ -378,7 +381,12 @@ class ChatBoard extends BoardScene {
       full.title = label;
       full.setAttribute('aria-label', label);
     });
-    this.spatialTool = iconButton('三维手绘', 'box', () => this.openSpatial());
+    this.spatialTool = iconButton('三维手绘', 'box', () => {
+      this.spatialApi?.finishEdits();
+      this.spatialChoice = !this.hasAttribute('data-spatial-inline');
+      if (this.spatialChoice) { this.stopReplay(); this.drawer.hidden = true; }
+      this.update();
+    });
     head.append(this.editBtn, full, ...extraControls);
     this.drawer = controlGroup('作图', 'board-tools');
     this.drawer.hidden = true;
@@ -600,13 +608,12 @@ class ChatBoard extends BoardScene {
     items.append(zoom, this.editActions, this.replayButton, this.spatialTool, head);
     commands.append(toggle, items);
     controls.append(this.drawer, commands);
-    this.spatialCover = btn('', () => this.openSpatial());
-    this.spatialCover.className = 'board-spatial-cover';
-    this.spatialCover.hidden = true;
+    this.spatialSlot = el('div', null, 'board-spatial-viewport');
+    this.spatialSlot.hidden = true;
     this.spatialImage = el('img');
-    this.spatialImage.alt = '';
-    this.spatialCover.append(this.spatialImage, el('span','打开三维手绘'));
-    stage.append(this.surface, this.spatialCover, controls);
+    this.spatialImage.alt = ''; this.spatialImage.hidden = true;
+    this.spatialSlot.append(this.spatialImage);
+    stage.append(this.surface, this.spatialSlot, controls);
     this.replaceChildren(stage, this.noteForm, foot);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
@@ -751,56 +758,90 @@ class ChatBoard extends BoardScene {
       this.replayButton.disabled = false;
     }
   }
-  async openSpatial() {
-    const r = this.record;
-    if (!r.doc || this.spatialDialog || r.conflict) return;
-    this.stopReplay();
-    const openedSpatial = r.doc.spatial;
-    const baseSpatial = JSON.stringify(openedSpatial);
-    const dialog = el('dialog', null, 'board-spatial-dialog');
-    this.spatialDialog = dialog;
+  releaseSpatial() {
+    clearTimeout(this.spatialIdle); this.spatialIdle = null;
+    this.spatialApi?.dispose();
+    this.spatialFrame?.remove();
+    this.spatialFrame = this.spatialApi = this.spatialSource = null;
+  }
+  syncSpatial() {
+    if (!this.spatialSlot) return;
+    const r = this.record, doc = r.doc;
+    const visible = this.spatialChoice ?? Boolean(doc?.spatial && !doc.marks.length && !doc.geometry.nodes.length);
+    this.toggleAttribute('data-spatial-inline', visible);
+    this.spatialSlot.hidden = !visible;
+    this.spatialTool.setAttribute('aria-pressed', String(visible));
+    this.spatialTool.setAttribute('aria-label', visible ? '返回二维画板' : '三维手绘');
+    this.spatialTool.title = visible ? '返回二维画板' : '三维手绘';
+    if (!visible || !this.isConnected || !doc) { this.releaseSpatial(); return; }
+    const active = this.inView && !document.hidden;
+    const poster = doc.spatialPoster;
+    this.spatialImage.hidden = !poster || Boolean(this.spatialApi);
+    if (poster && this.spatialImage.getAttribute('src') !== poster) this.spatialImage.src = poster;
+    if (!active) {
+      this.spatialApi?.setActive(false);
+      if (this.spatialFrame && !this.spatialIdle) {
+        this.spatialIdle = setTimeout(() => {
+          this.spatialIdle = null;
+          if (!this.spatialApi?.editing && !this.inView) this.releaseSpatial();
+        }, 30000);
+      }
+      return;
+    }
+    clearTimeout(this.spatialIdle); this.spatialIdle = null;
+    if (this.spatialApi) {
+      if (this.spatialSource !== doc.spatial && !this.spatialApi.editing) {
+        if (!doc.spatial) { this.releaseSpatial(); this.syncSpatial(); return; }
+        this.spatialApi.open(structuredClone(doc.spatial)); this.spatialSource = doc.spatial;
+        this.spatialBaseline = JSON.stringify(this.spatialApi.project);
+      }
+      this.spatialApi.setActive(true); this.autoPlaySpatial();
+      return;
+    }
+    if (this.spatialFrame) return;
     const frame = el('iframe');
-    frame.title = '三维手绘工作区';
-    const bar = el('div', null, 'board-spatial-bar'), status = el('span');
-    status.setAttribute('role', 'status');
-    const cancel = btn('取消', () => dialog.close());
-    const save = btn('保存到画板', async () => {
-      save.disabled = cancel.disabled = true;
-      try {
-        const {project,poster} = frame.contentWindow.loomSpatialStudio.save();
-        await flush(r);
-        const latest = await r.api(r.url + '?id=' + r.id);
-        if (JSON.stringify(latest.document.spatial) !== baseSpatial)
-          throw new Error('这块画板的三维场景已有更新。可先从作品菜单复制当前修改，再重新打开画板。');
-        const doc = {...latest.document, spatial: project, spatialPoster: poster};
-        const result = await r.api(r.url, {method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({id:r.id,baseRevision:latest.revision,document:doc})});
-        if (!r.dirty && result.revision >= r.revision) {
-          if (r.revision !== latest.revision) r.undo.length = 0;
-          r.undo.push({doc:latest.document, selection:[]});
-          if (r.undo.length > 50) r.undo.shift();
-          r.revision = result.revision; r.doc = doc; r.error = ''; notify(r);
-        }
-        window.dispatchEvent(new CustomEvent('loom-board-change',{detail:{chat:r.chat,id:r.id,revision:result.revision}}));
-        dialog.close();
-      } catch (error) { status.textContent = error.message; }
-      finally { save.disabled = cancel.disabled = false; }
-    });
-    save.disabled = true;
+    frame.className = 'board-spatial-frame';
+    frame.title = doc.title + ' · 交互式三维画板';
     frame.onload = () => {
-      try {
-        const studio = frame.contentWindow.loomSpatialStudio;
-        if (!studio) throw new Error('三维工作区未能启动，请检查浏览器是否支持 WebGL。');
-        if (openedSpatial) studio.open(openedSpatial);
-        save.disabled = false;
-      } catch (error) { status.textContent = error.message; }
+      if (this.spatialFrame !== frame) return;
+      const api = frame.contentWindow.loomSpatialStudio;
+      if (!api) { this.tip = '此浏览器无法启动三维画板，请检查 WebGL 是否可用。'; this.status(); return; }
+      this.spatialApi = api;
+      this.spatialSource = r.doc.spatial;
+      if (this.spatialSource) api.open(structuredClone(this.spatialSource));
+      this.spatialBaseline = JSON.stringify(api.project);
+      api.onEdit(() => this.saveSpatial());
+      this.spatialImage.hidden = true;
+      this.syncSpatial();
     };
-    frame.src = '/spatial/index.html';
-    bar.append(status, cancel, save); dialog.append(frame, bar);
-    dialog.setAttribute('aria-label','三维手绘工作区');
-    dialog.addEventListener('cancel', event => { if (cancel.disabled) event.preventDefault(); });
-    dialog.onclose = () => { dialog.remove(); this.spatialDialog = null; };
-    this.append(dialog); dialog.showModal();
+    frame.src = '/spatial/index.html?view=board';
+    this.spatialFrame = frame; this.spatialSlot.append(frame);
+  }
+  autoPlaySpatial() {
+    const r = this.record;
+    if (!this.spatialApi || !this.autoReplayEnabled || this.spatialChoice != null || !this.spatialSource ||
+        r.spatialSeen || this.spatialApi.editing || this.spatialApi.previewing) return;
+    const key = 'loom-spatial-played:' + r.chat + '/' + r.id;
+    try { if(localStorage.getItem(key)) { r.spatialSeen = true; return; } } catch {}
+    r.spatialSeen = true; this.spatialApi.play();
+    try { localStorage.setItem(key,'1'); } catch {}
+  }
+  saveSpatial() {
+    const r = this.record, api = this.spatialApi;
+    const project = api?.project;
+    if (!project || r.conflict) return;
+    if (this.spatialSource !== r.doc.spatial) {
+      this.tip = '这块画板已有其他修改，请先载入最新版。'; this.status(); return;
+    }
+    const serialized = JSON.stringify(project);
+    if (serialized === this.spatialBaseline) return;
+    const {poster} = api.save();
+    // Keep the document independent of the live editor's mutable stroke buffers.
+    const spatial = structuredClone(project);
+    this.spatialSource = spatial;
+    this.spatialBaseline = serialized;
+    api.updatePlayback();
+    this.commit({...r.doc, spatial, spatialPoster:poster}, null);
   }
   playSnapshot(snapshot, focusControls, allowNarration = true) {
     if (this.tip === '回放加载失败，请再试一次。') this.tip = '';
@@ -982,12 +1023,7 @@ class ChatBoard extends BoardScene {
   update() {
     const r = this.record;
     this.spatialTool.disabled = !r.doc || Boolean(r.conflict);
-    this.spatialCover.hidden = !r.doc?.spatial || Boolean(r.doc.marks.length || r.doc.geometry.nodes.length);
-    if (!this.spatialCover.hidden) {
-      const poster = r.doc.spatialPoster;
-      this.spatialImage.hidden = !poster;
-      if (poster && this.spatialImage.getAttribute('src') !== poster) this.spatialImage.src = poster;
-    }
+    this.syncSpatial();
     this.replayButton.hidden = !r.replayId;
     playOnFirstView(r);
     if (r.doc) {
@@ -1093,7 +1129,7 @@ class ChatBoard extends BoardScene {
     this.draw();
   }
   draw() {
-    if (this.replay) return;
+    if (this.replay || this.hasAttribute('data-spatial-inline')) return;
     // Inline boards reserve their first frame for playback. List cards draw the latest revision immediately.
     if (this.autoReplayEnabled && !this.surface.childElementCount && needsFirstReplay(this.record) && !this.matches(':focus-within')) return;
     const percent = Math.round((this.scale / paperUnit) * 100);
@@ -1421,7 +1457,9 @@ document.fonts.addEventListener('loadingdone', (event) => {
 });
 window.addEventListener('focus', visibleRefresh);
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) for (const r of records.values()) {
+  for (const r of records.values()) {
+    for (const view of r.views) view.syncSpatial();
+    if (document.hidden) continue;
     playOnFirstView(r);
     for (const view of r.views) if (view.inView && !view.surface.childElementCount) view.draw();
   }

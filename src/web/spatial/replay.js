@@ -42,6 +42,24 @@ const StudioReplay = (() => {
     };
   }
   const clock=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+  // Older boards may contain only the finished scene. Reveal their own geometry and strokes.
+  function construction(state,lines) {
+    const start={...state,build:0,items:[],ink:[]},frames=[];
+    let t=0;
+    if(state.build>0){
+      t=4;frames.push({t,ease:t,label:'搭建庭院',patch:{build:state.build}});
+    }
+    state.items.forEach((item,i)=>{
+      t+=Math.min(.55,5/state.items.length);
+      frames.push({t,ease:0,label:'放置'+item.name,patch:{items:state.items.slice(0,i+1)}});
+    });
+    const batch=Math.max(1,Math.ceil(state.ink.length/40));
+    for(let i=0;i<state.ink.length;i+=batch){
+      const ease=Math.min(1.1,9/Math.ceil(state.ink.length/batch));t+=ease;
+      frames.push({t,ease,label:'绘制空间笔迹',patch:{ink:state.ink.slice(0,i+batch)}});
+    }
+    return {title:'场景构建',start,lines,frames,duration:t+.65};
+  }
   function setup(api,demo){
     let own=null,draft=null,home=null,read=null,clip=demo,playing=false,time=0;
     let started=0,previousSample=0,lastState=null,playOrigin=0,playStart=0;
@@ -64,19 +82,23 @@ const StudioReplay = (() => {
     function preview(){
       if(home)return;
       home=api.saveEditor();
+      if(api.inline && !own)clip=construction(home.state,home.lines);
       api.lock(true);
       api.bindLines(clip.lines);
       read=sampler(clip);
     }
     function seek(t){
       preview();time=Math.min(clip.duration,Math.max(0,t));
+      if(api.inline && time>=clip.duration){
+        leave(true);return;
+      }
       const [state,label]=read(time);
       api.apply(state);ui(label);
     }
-    function leave(){
+    function leave(ended=false){
       if(!home)return;
       playing=false;
-      api.restoreEditor(home);home=null;read=null;time=0;api.lock(false);ui();
+      api.lock(false);api.restoreEditor(home);home=null;read=null;time=ended?clip.duration:0;ui();
     }
     function capture(force=false){
       if(!draft)return;
@@ -105,7 +127,7 @@ const StudioReplay = (() => {
       started=now();previousSample=0;time=0;ui('录制中 · 开始绘制或搭建');
     }
     $('record').onclick=record;
-    $('leave').onclick=leave;
+    $('leave').onclick=()=>leave();
     $('scrub').oninput=()=>{playing=false;seek(Number($('scrub').value));};
     $('play').onclick=()=>{
       if(playing){playing=false;seek(playStart+now()-playOrigin);return;}
@@ -116,6 +138,10 @@ const StudioReplay = (() => {
     ui();
     return {
       capture,
+      exit:()=>leave(),
+      pause(){if(playing){playing=false;seek(playStart+now()-playOrigin);}},
+      get playing(){return playing;},
+      get previewing(){return Boolean(home);},
       tick(){
         if(draft){capture();return;}
         if(!playing)return;
@@ -126,7 +152,8 @@ const StudioReplay = (() => {
       get own(){return own;},
       get recording(){return Boolean(draft);},
       load(stored){
-        own=stored;clip=own || demo;$('film').value=own?'own':'demo';time=0;ui();
+        own=stored;clip=own || (api.inline?construction(api.state(),{}):demo);
+        $('film').value=own?'own':'demo';time=0;ui();
       }
     };
   }

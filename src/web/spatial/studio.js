@@ -2,6 +2,23 @@
 (() => {
 const $ = id => document.getElementById(id);
 const canvas = $('view');
+const inline=new URLSearchParams(location.search).get('view')==='board';
+let boardChanged=null,boardActive=true,needsRender=true,wheelTimer;
+if(inline){
+  document.documentElement.classList.add('inline-board');
+  const header=document.querySelector('header'),aside=document.querySelector('aside');
+  $('pen').textContent='画笔';header.append($('pen'));
+  const toggle=document.createElement('button');toggle.id='boardTools';toggle.textContent='工具';
+  toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','boardInspector');
+  aside.id='boardInspector';header.append(toggle);
+  toggle.onclick=()=>{
+    const open=document.body.classList.toggle('tools-open');toggle.setAttribute('aria-expanded',String(open));
+  };
+  aside.prepend($('record'));aside.append($('resetView'));
+  const cut=$('offset').closest('label');cut.classList.add('inline-cut');
+  document.querySelector('.viewport').append(cut);
+  $('leave').textContent='结束回放';
+}
 let replay=null, locked=false, pen=false, style='natural', build=1;
 const uuid=()=>THREE.MathUtils.generateUUID();
 let renderer;
@@ -257,6 +274,7 @@ choose(objects.children[0]);
 const target=V(0,1,0);let yaw=.63,pitch=.47,radius=15,heading=0,lookPitch=0;
 const walker=V(0,1.6,5.7),keys=new Set(),pointers=new Map();let gesture=null;
 function syncCamera(){
+  needsRender=true;
   if(navigation==='walk'){
     camera.position.copy(walker);
     camera.lookAt(walker.x+Math.sin(heading)*Math.cos(lookPitch),walker.y+Math.sin(lookPitch),walker.z-Math.cos(heading)*Math.cos(lookPitch));
@@ -282,6 +300,7 @@ function navigate(to){
 }
 function changeMode(to){
   mode=to;const lesson=to==='lesson';
+  document.body.classList.toggle('lesson-mode',lesson);
   $('sceneTab').setAttribute('aria-pressed',String(!lesson));$('lessonTab').setAttribute('aria-pressed',String(lesson));
   $('lessonControls').hidden=!lesson;$('sceneControls').hidden=lesson;$('viewmode').hidden=lesson;
   section.visible=lesson;objects.visible=!lesson;selectionBox.visible=!lesson&&Boolean(selected);
@@ -296,18 +315,28 @@ function pick(x,y){
   const hits=raycaster.intersectObjects(world.children,true).filter(hit=>hit.object.visible&&hit.object.isMesh&&hit.object.material.visible);
   for(const hit of hits){
     let g=hit.object;while(g!==world && g.parent!==objects && g.parent)g=g.parent;
-    if(g.parent===objects){choose(g);return;}
+    if(g.parent===objects){choose(g);return g;}
     if(!hit.object.material.transparent)break;
   }
 }
 const distance=()=>{const [a,b]=[...pointers.values()];return Math.hypot(a.x-b.x,a.y-b.y);};
 function zoom(factor){radius=THREE.MathUtils.clamp(radius*factor,mode==='lesson'?2:3,mode==='lesson'?28:39);syncCamera();}
 canvas.addEventListener('pointerdown',e=>{
+  if(inline && locked && e.button===0)replay.exit();
   if(locked||e.button!==0)return;canvas.focus({preventScroll:true});canvas.setPointerCapture(e.pointerId);
   if(pen){startStroke(e);return;}
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-  if(pointers.size===1)gesture={x:e.clientX,y:e.clientY,moved:false};
-  else if(gesture){gesture.moved=true;gesture.separation=distance();}
+  if(pointers.size===1){
+    gesture={x:e.clientX,y:e.clientY,moved:false};
+    if(inline && mode==='scene' && navigation==='orbit'){
+      const obj=pick(e.clientX,e.clientY);
+      if(obj){
+        const entry=obj.userData.entry,plane=new THREE.Plane(V(0,1,0),-obj.position.y);
+        const point=strokePoint(e,plane);
+        if(point)gesture.drag={obj,plane,point,x:entry.x,z:entry.z};
+      }
+    }
+  }else if(gesture){gesture.drag=null;gesture.moved=true;gesture.separation=distance();}
 });
 canvas.addEventListener('pointermove',e=>{
   if(locked)return;
@@ -317,6 +346,16 @@ canvas.addEventListener('pointermove',e=>{
   if(pointers.size>1){const d=distance();if(navigation==='orbit'&&gesture.separation&&d>1)zoom(gesture.separation/d);gesture.separation=d;return;}
   if(Math.hypot(e.clientX-gesture.x,e.clientY-gesture.y)>4)gesture.moved=true;
   if(!gesture.moved)return;
+  if(gesture.drag){
+    const {obj,plane,point,x,z}=gesture.drag,now=strokePoint(e,plane);
+    if(now){
+      const entry=obj.userData.entry;
+      entry.x=THREE.MathUtils.clamp(x+now.x-point.x,-9,9);
+      entry.z=THREE.MathUtils.clamp(z+now.z-point.z,-7,7);
+      applyTransform(obj);fieldInputs.x.value=entry.x.toFixed(2);fieldInputs.z.value=entry.z.toFixed(2);
+    }
+    return;
+  }
   if(navigation==='walk'){heading+=dx*.005;lookPitch=THREE.MathUtils.clamp(lookPitch-dy*.005,-1.28,1.28);}
   else{yaw-=dx*.008;pitch=THREE.MathUtils.clamp(pitch+dy*.007,.045,1.49);}
   syncCamera();
@@ -548,6 +587,7 @@ function setItems(entries){
 }
 let lastApplied={};
 function applyState(s){
+  needsRender=true;
   if(lastApplied.style!==s.style)setStyle(s.style);
   if(lastApplied.build!==s.build)setBuild(s.build);
   const modeChange=s.view.mode!==mode;
@@ -568,6 +608,7 @@ function applyState(s){
 function lock(to){
   locked=to;document.body.classList.toggle('preview',to);
   for(const el of document.querySelectorAll('header,aside,#viewmode,#pad'))el.inert=to;
+  if(inline)$('offset').disabled=to;
   $('viewmode').style.visibility=to?'hidden':'';$('pad').style.visibility=to?'hidden':'';
   if(to){setPen(false);keys.clear();pointers.clear();gesture=null;selectionBox.visible=false;}
 }
@@ -614,7 +655,7 @@ $('load').onclick=()=>{
 };
 function resize(){
   const w=canvas.clientWidth,h=canvas.clientHeight;if(!w||!h)return;
-  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();needsRender=true;
 }
 new ResizeObserver(resize).observe(canvas);resize();changeMode('scene');setStyle('pencil');$('penColor').value='#524b40';
 const initialState=state();
@@ -658,25 +699,71 @@ function makeDemo(){
     'section-ink':{color:'#934e3e',mode:'lesson',brush:'ink',normal:[0,0,1],width:.029,points:curve}
   },frames};
 }
-replay=StudioReplay.setup({state,apply:applyState,saveEditor,restoreEditor,collectLines,bindLines,lock,describe},makeDemo());
+replay=StudioReplay.setup({inline,state,apply:applyState,saveEditor,restoreEditor,collectLines,bindLines,lock,describe},makeDemo());
+if(inline)replay.load(null);
 for(const event of ['click','input','change']){
   document.addEventListener(event,e=>{if(e.target.closest('aside,header,#viewmode') && !$('dataDialog').open)replay.capture(true);});
 }
 // The same-origin board editor reads and writes the same format as the standalone work.
-window.loomSpatialStudio={
-  open:openProject,
-  save(){
-    if(locked)$('leave').click();
-    const project=exportProject(),thumb=document.createElement('canvas');
-    const factor=Math.min(480/Math.max(1,canvas.width),420/Math.max(1,canvas.height));
-    thumb.width=Math.max(1,Math.round(canvas.width*factor));thumb.height=Math.max(1,Math.round(canvas.height*factor));
-    const selectedVisible=selectionBox.visible;
-    selectionBox.visible=false;
-    try{renderer.render(scene,camera);thumb.getContext('2d').drawImage(canvas,0,0,thumb.width,thumb.height);}
-    finally{selectionBox.visible=selectedVisible;}
-    return {project,poster:thumb.toDataURL('image/jpeg',.70)};
+function snapshot(){
+  if(locked)$('leave').click();
+  const project=exportProject(),thumb=document.createElement('canvas');
+  const factor=Math.min(480/Math.max(1,canvas.width),420/Math.max(1,canvas.height));
+  thumb.width=Math.max(1,Math.round(canvas.width*factor));thumb.height=Math.max(1,Math.round(canvas.height*factor));
+  const selectedVisible=selectionBox.visible;
+  selectionBox.visible=false;
+  try{renderer.render(scene,camera);thumb.getContext('2d').drawImage(canvas,0,0,thumb.width,thumb.height);}
+  finally{selectionBox.visible=selectedVisible;needsRender=true;}
+  return {project,poster:thumb.toDataURL('image/jpeg',.70)};
+}
+function edited(){
+  needsRender=true;
+  if(boardChanged && !locked && !replay.recording && !activeStroke && !pointers.size)boardChanged();
+}
+if(inline){
+  for(const name of ['click','change'])document.addEventListener(name,e=>{
+    if(e.target.closest('aside,header,#viewmode,#pad,#load,.inline-cut'))edited();
+  });
+  document.addEventListener('input',()=>{needsRender=true;});
+  for(const name of ['pointerup','pointercancel','lostpointercapture']){
+    canvas.addEventListener(name,edited);
+    $('pad').addEventListener(name,edited);
   }
+  canvas.addEventListener('pointermove',()=>{needsRender=true;});
+  canvas.addEventListener('wheel',()=>{clearTimeout(wheelTimer);wheelTimer=setTimeout(edited,180);},{passive:true});
+  window.addEventListener('keyup',edited);
+}
+window.loomSpatialStudio={
+  open(input){
+    clearTimeout(wheelTimer);replay.exit();openProject(input);needsRender=true;
+  },
+  onEdit(callback){boardChanged=callback;},
+  get editing(){return Boolean(replay.recording || activeStroke || pointers.size);},
+  get previewing(){return replay.previewing;},
+  finishEdits(){
+    if(locked || pointers.size || activeStroke)return;
+    if(replay.recording)$('record').click();
+    clearTimeout(wheelTimer);edited();
+  },
+  updatePlayback(){if(!replay.own && !locked && !replay.recording)replay.load(null);},
+  get project(){return locked || replay.recording?null:exportProject();},
+  play(){if(!replay.playing)$('play').click();},
+  setActive(value){
+    boardActive=value;
+    if(!value){replay.pause();keys.clear();}
+    needsRender=true;
+  },
+  dispose(){
+    clearTimeout(wheelTimer);boardChanged=null;renderer.setAnimationLoop(null);renderer.dispose();renderer.forceContextLoss();
+  },
+  save:snapshot
 };
 let previous=performance.now();
-renderer.setAnimationLoop(now=>{const dt=Math.min(.05,Math.max(0,(now-previous)/1000));previous=now;if(document.hidden)return;if(!locked)step(dt);replay.tick();renderer.render(scene,camera);});
+renderer.setAnimationLoop(now=>{
+  const dt=Math.min(.05,Math.max(0,(now-previous)/1000));previous=now;
+  if(document.hidden || !boardActive)return;
+  if(!locked)step(dt);
+  const playing=replay.playing;replay.tick();
+  if(!inline || needsRender || playing){renderer.render(scene,camera);needsRender=false;}
+});
 })();

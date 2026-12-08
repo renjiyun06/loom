@@ -58,6 +58,7 @@ export async function testGeometryPlayback(browser, origin, run, token) {
     await page.goto(origin + '/styles.css');
     await page.addStyleTag({url: origin + '/styles.css'});
     await page.addScriptTag({url: origin + '/session-activity.js'});
+    await checkReplayFraming(page);
     await page.evaluate(async id => {
       const {mountBoard} = await import('/chat-board.mjs');
       const board = document.createElement('loom-chat-board');
@@ -156,5 +157,47 @@ export async function testGeometryPlayback(browser, origin, run, token) {
     assert.equal(edited[ratio].value, 0.5);
   } finally {
     await context.close();
+  }
+}
+
+async function checkReplayFraming(page) {
+  const g = new Geometry();
+  const o = g.add('point', [], {x: 0, y: 0}), q = g.add('point', [], {x: 0, y: 3});
+  const circle = g.add('circle', [o, q]);
+  const remote = g.add('point', [], {x: 800, y: 0});
+  const guide = g.add('point', [], {x: -900, y: 140, auxiliary: true});
+  const document = {geometry: g.snapshot(), marks: [{id: 'note', type: 'text', text: '备注', x: 2000, y: 0}]};
+  const hidden = {targets: [remote, 'note'], opacity: 0};
+  const steps = [
+    {caption: '看圆', objects: [o, q, circle, remote, guide, 'note'], effects: [hidden], transitionMs: 0},
+    {caption: '辅助点在幕后移动', objects: [], motion: [{id: remote, x: 4, y: 0}], effects: [hidden]},
+    {caption: '显示点并移动', objects: [], motion: [{id: remote, x: 6, y: 0}], effects: [{targets: ['note'], opacity: 0}]},
+  ];
+  const samples = await page.evaluate(async ({snapshot, circle, remote}) => {
+    await import('/board-replay.mjs');
+    const samples = [];
+    for (const [width, height] of [[350, 280], [690, 420]]) {
+      const host = document.createElement('section');
+      host.setAttribute('data-replaying', '');
+      const surface = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      surface.classList.add('board-surface');
+      surface.style.cssText = 'width:' + width + 'px;height:' + height + 'px';
+      const player = document.createElement('loom-board-replay');
+      host.append(surface, player);
+      document.body.append(host);
+      player.start(surface, snapshot, () => {}, false, false, () => null);
+      player.seek(0);
+      const radius = player.nodes.get(circle).querySelector('circle').getBoundingClientRect().width / 2;
+      player.seek(2);
+      const point = player.nodes.get(remote).querySelector('circle').getBoundingClientRect();
+      const view = surface.getBoundingClientRect();
+      samples.push({diameter: 2 * radius, height, inside: point.left >= view.left && point.right <= view.right});
+      host.remove();
+    }
+    return samples;
+  }, {snapshot: {document, steps}, circle, remote});
+  for (const sample of samples) {
+    assert.ok(sample.diameter >= sample.height / 2, 'Hidden geometry or notes shrank the main circle');
+    assert.ok(sample.inside, 'The later visible motion must still fit');
   }
 }

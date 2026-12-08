@@ -4,13 +4,14 @@ import {layoutBoardLabels} from './board-labels.mjs';
 import {svg, renderShape, renderConnector} from './board-diagram.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 
-export function geometryBounds(values) {
+export function geometryBounds(values, include) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const add = (x, y) => {
     x0 = Math.min(x0, x); y0 = Math.min(y0, y);
     x1 = Math.max(x1, x); y1 = Math.max(y1, y);
   };
-  for (const v of values.values()) {
+  for (const [id, v] of values) {
+    if (include && !include(id)) continue;
     if (v?.kind === 'point') add(v.x, v.y);
     if (v?.segment) { add(v.x1, v.y1); add(v.x2, v.y2); }
     if (v?.kind === 'circle' || v?.kind === 'arc') { add(v.x - v.r, v.y - v.r); add(v.x + v.r, v.y + v.r); }
@@ -24,16 +25,18 @@ export function geometryBounds(values) {
 }
 
 export class BoardScene extends HTMLElement {
-  fitDocument(doc, motionBounds = []) {
+  fitDocument(doc, geometryExtent, marks = doc?.marks) {
     const w = this.surface.clientWidth,
       h = this.surface.clientHeight;
     if (!doc || w < 1 || h < 1) return;
-    const pts = [...geometryBounds(new Geometry().load(doc.geometry).evaluate()), ...motionBounds];
-    for (const m of doc.marks)
+    const pts = geometryExtent ? [...geometryExtent] : geometryBounds(new Geometry().load(doc.geometry).evaluate());
+    for (const m of marks)
       if (m.type === 'text') pts.push(...(m.writing ? writingBounds(m) : [[m.x, m.y]]));
       else if (m.type === 'stroke') for (const p of m.points) pts.push(p);
       else if (m.type === 'shape')
         pts.push([m.x - m.width / 2, m.y - m.height / 2], [m.x + m.width / 2, m.y + m.height / 2]);
+    // A scene made solely of infinite lines can still be located by its construction points.
+    if (!pts.length && geometryExtent) pts.push(...geometryBounds(new Geometry().load(doc.geometry).evaluate()));
     if (!pts.length) pts.push([-2, -1], [2, 1]);
     let loX = Infinity,
       loY = Infinity,

@@ -3,7 +3,7 @@ import {Geometry} from './vendor/chord-geometry.mjs';
 import {inkBounds, coincide} from './board-ink.mjs';
 import {svg} from './board-diagram.mjs';
 import {prepareWriting, paintWriting} from './board-writing.mjs';
-import {onset, pacedProgress, motionFrame, applyGeometryFrame, footFrame, defaultStepDuration, orderedDrawingDuration} from './board-tracks.mjs';
+import {onset, pacedProgress, motionFrame, applyGeometryFrame, footFrame, defaultStepDuration, orderedDrawingDuration, trackIntervals} from './board-tracks.mjs';
 
 function motionSampleTimes(actions, transition) {
   const times = new Set([0]);
@@ -22,6 +22,17 @@ function effectFrame(effect = {}) {
     opacity: effect.opacity ?? 1,
     filter: effect.highlight ? 'drop-shadow(0 0 3px #bd7900)' : 'none',
   };
+}
+
+function revealTimes(step, duration) {
+  const tracks = step.tracks ?? [{objects: step.objects, startMs: 0,
+    endMs: step.ink?.drawingMs ?? orderedDrawingDuration(duration)}];
+  const times = new Map();
+  for (const track of tracks) for (const {id, startMs} of trackIntervals(track)) {
+    const rule = step.ink?.rules[id];
+    times.set(id, rule?.startMs ?? rule?.atMs ?? (startMs + (rule?.delayMs ?? 0)));
+  }
+  return times;
 }
 
 // Moving a label can change the SVG fill box. Keep decorative transforms centred on
@@ -179,33 +190,6 @@ class BoardReplay extends BoardScene {
     const geometryById = new Map(snapshot.document.geometry.nodes.map(node => [node.id, node]));
     const terms = new Map(snapshot.document.marks.filter(m => m.references).map(m => [m.id, m.references]));
     this.guideIds = snapshot.document.geometry.nodes.filter(n => n.auxiliary).map(n => n.id);
-    this.motionBounds = [];
-    const state = new Map();
-    this.foldSteps = snapshot.steps.map(step => {
-      const folds = new Map();
-      for (const fold of step.folds ?? []) for (const id of fold.targets) folds.set(id, fold);
-      return folds;
-    });
-    this.motionSteps = snapshot.steps.map((step, index) => {
-      const changes = (step.motion ?? []).map(({id, startMs, endMs, pace, ...to}) =>
-        ({id, startMs, endMs, pace, to, from: state.get(id) ?? geometryById.get(id)}));
-      const folds = this.foldSteps[index];
-      if (changes.length || folds.size) {
-        // Sample the same clock as playback, including short motions beside long holds.
-        const transition = Math.min(step.transitionMs ?? 320, step.durationMs ?? Infinity);
-        for (const time of motionSampleTimes([...changes, ...(step.folds ?? [])], transition)) {
-          applyGeometryFrame(changes, folds, time, transition, state);
-          this.motionBounds.push(...geometryBounds(this.geometry.evaluate(state)));
-        }
-      }
-      return changes;
-    });
-    const moving = new Set(state.keys());
-    this.movingNodes = snapshot.document.geometry.nodes.filter(node => {
-      if (!moving.has(node.id) && !node.parents.some(id => moving.has(id))) return false;
-      moving.add(node.id);
-      return true;
-    });
     this.effectSteps = snapshot.steps.map(step => {
       const states = new Map();
       for (const effect of step.effects ?? [])
@@ -222,6 +206,7 @@ class BoardReplay extends BoardScene {
       }
       return states;
     });
+    this.prepareMotionAndFraming(snapshot, geometryById);
     this.animations = [];
     this.finish = finish;
     this.setAttribute('role', 'group');
@@ -285,6 +270,61 @@ class BoardReplay extends BoardScene {
     if (focusControls) reveal.focus({preventScroll: true});
   }
 
+  prepareMotionAndFraming(snapshot, geometryById) {
+    this.frameBounds = [];
+    const introduced = new Set(), framedMarks = new Set();
+    let frameValues = this.stillValues;
+    const state = new Map();
+    this.foldSteps = snapshot.steps.map(step => {
+      const folds = new Map();
+      for (const fold of step.folds ?? []) for (const id of fold.targets) folds.set(id, fold);
+      return folds;
+    });
+    this.motionSteps = snapshot.steps.map((step, index) => {
+      const changes = (step.motion ?? []).map(({id, startMs, endMs, pace, ...to}) =>
+        ({id, startMs, endMs, pace, to, from: state.get(id) ?? geometryById.get(id)}));
+      const folds = this.foldSteps[index];
+      const moving = changes.length || folds.size;
+      const duration = step.durationMs ?? defaultStepDuration(step);
+      const transition = Math.min(step.transitionMs ?? 320, duration);
+      const guides = new Set(step.guides), starts = revealTimes(step, duration);
+      const effects = this.effectSteps[index], previous = this.effectSteps[index - 1];
+      for (const id of step.objects) introduced.add(id);
+      // Use one stable camera for the replay. Only reserve space for a pose
+      // while its object is on screen, including the visible part of a fade.
+      const times = new Set(moving ? motionSampleTimes([...changes, ...(step.folds ?? [])], transition) : []);
+      times.add(duration);
+      if (moving) times.add(transition);
+      for (const time of [...times].sort((a, b) => a - b)) {
+        if (moving) {
+          applyGeometryFrame(changes, folds, time, transition, state);
+          frameValues = this.geometry.evaluate(state);
+        }
+        const visible = id => {
+          if (!introduced.has(id) || time < (starts.get(id) ?? 0)) return false;
+          if (geometryById.get(id)?.auxiliary && (!guides.has(id) || time < (step.ink?.guideAt?.[id] ?? 0))) return false;
+          if (effects.get(id)?.opacity === 0 && (time >= transition || previous?.get(id)?.opacity === 0)) return false;
+          if (this.requiredGeometry.get(id)?.some(key => !frameValues.get(key))) return false;
+          const pair = this.coincidences.get(id);
+          return !pair || coincide(frameValues.get(pair[0]), frameValues.get(pair[1]), this.inkBounds);
+        };
+        this.frameBounds.push(...geometryBounds(frameValues, visible));
+        for (const mark of snapshot.document.marks) if (!framedMarks.has(mark.id) && visible(mark.id)) {
+          framedMarks.add(mark.id);
+          if (mark.type === 'connector') { framedMarks.add(mark.from); framedMarks.add(mark.to); }
+        }
+      }
+      return changes;
+    });
+    this.frameMarks = snapshot.document.marks.filter(mark => framedMarks.has(mark.id));
+    const moving = new Set(state.keys());
+    this.movingNodes = snapshot.document.geometry.nodes.filter(node => {
+      if (!moving.has(node.id) && !node.parents.some(id => moving.has(id))) return false;
+      moving.add(node.id);
+      return true;
+    });
+  }
+
   disconnectedCallback() {
     cancelAnimationFrame(this.frame);
     for (const animation of this.animations) animation.cancel();
@@ -325,7 +365,7 @@ class BoardReplay extends BoardScene {
 
   redraw() {
     if (!this.isConnected || !this.surface.clientWidth || !this.surface.clientHeight) return;
-    this.fitDocument(this.snapshot.document, this.motionBounds);
+    this.fitDocument(this.snapshot.document, this.frameBounds, this.frameMarks);
     this.frameValues = this.stillValues;
     this.renderDocument(this.snapshot.document, undefined, null, true, !!this.movingNodes.length);
     this.labelFrame = null;

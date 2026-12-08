@@ -3339,6 +3339,10 @@ async function run() {
           {id:'sq', label:'SQ'}, {id:'grill-me', label:'Grill Me'}, {id:'inquiry', label:'探究'},
           {id:'board-interaction', label:'画板交互'}]})});
     }
+    if (pathname === '/api/chat/daily/state' || pathname === '/api/chat/daily/toolbar') {
+      const value = pathname.endsWith('/state') ? {messages:[], nextBefore:null, busy:false} : {current, modelLabel:model.label, ...usage};
+      return request.respond({contentType:'application/json', body:JSON.stringify(value)});
+    }
     if (pathname.startsWith('/api/chat/cedar/')) {
       const route = pathname.slice('/api/chat/cedar/'.length);
       if (route === 'state' && cedarStateGate) await cedarStateGate.promise;
@@ -3384,6 +3388,8 @@ async function run() {
         if (!signedIn) return request.respond({status: 401});
         const session = searchParams.get('session');
         scopedActivityReads.push({session, incremental: searchParams.has('after')});
+        if (session === 'daily') return request.respond({contentType:'application/json',
+          body:JSON.stringify({items:[], turns:[], context:[], cursor:'0-0', nextBefore:null})});
         if (session === 'cedar') {
           const after = searchParams.get('after');
           const sequences = after === null ? range(1, 25) : after === '25-25' ? [26] : [];
@@ -3902,13 +3908,42 @@ async function run() {
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
     await shell.setViewport({width: 390, height: 844});
-    await chooseChat('cedar');
+    const swipes = await shell.createCDPSession();
+    await swipes.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+    const savedMainDraft = await shell.$eval('#messageInput', input => input.value);
+    const swipeChat = async (dx, dy, expected, cancel = false) => {
+      const {x, y} = await shell.$eval('#messageScroll', (scroll, dx) => {
+        const r = scroll.getBoundingClientRect(), x = r.left + r.width * (dx < 0 ? .77 : .23);
+        for (let y = r.top + r.height * .35; y < r.bottom - 70; y += 6) {
+          const el = document.elementFromPoint(x, y);
+          if (scroll.contains(el) && !el.closest('button, a, pre, .message-table, .message-voice, loom-chat-board')) return {x, y};
+        }
+        throw Error('No plain chat surface for touch');
+      }, dx);
+      const send = (type, points) => swipes.send('Input.dispatchTouchEvent', {type, touchPoints:points});
+      await send('touchStart', [{x,y}]);
+      for (const t of [.25,.6,1]) await send('touchMove', [{x:x+dx*t,y:y+dy*t}]);
+      await send(cancel ? 'touchCancel' : 'touchEnd', []);
+      assert.equal(await shell.$eval('#chatSessionName', el => el.textContent), expected);
+    };
+    await swipeChat(100, 3, 'main');
+    await swipeChat(-25, 0, 'main');
+    await swipeChat(-100, 2, 'main', true);
+    await swipeChat(-100, 3, 'daily');
+    await swipeChat(-100, 3, 'cedar');
     await expectReading('cedar-reading-12', cedarOffset);
-    await chooseChat('main');
+    await swipeChat(-100, 3, 'cedar');
+    await swipeChat(100, 3, 'daily');
+    await swipeChat(100, 3, 'main');
+    await expectDraft(savedMainDraft);
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
-    await chooseChat('cedar');
+    await swipeChat(-100, 3, 'daily');
+    await swipeChat(-100, 3, 'cedar');
     await expectReading('cedar-reading-12', cedarOffset);
+    await swipeChat(6, -75, 'cedar');
+    await swipes.send('Emulation.setTouchEmulationEnabled', {enabled:false});
+    await swipes.detach();
     await shell.reload();
     await shell.waitForSelector(row('cedar-reading-63'));
     await atBottom();

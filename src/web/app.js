@@ -150,6 +150,40 @@ function selectChat(id) {
   syncWorkspacePage();
 }
 
+function bindChatSwipe() {
+  let start;
+  // Horizontal content and embedded editors own gestures that start inside them.
+  const interactive = "a, button, input, textarea, select, [contenteditable], [role=button], pre, .message-table, .display-formula, .message-voice, loom-chat-board, loom-board-replay, canvas, iframe, audio, video";
+  messageScroll.addEventListener("touchstart", event => {
+    start = null;
+    if (!phoneNavigation.matches || readingSurface !== "chat" || chatPicker.disabled || registeredChats.length < 2 ||
+        event.touches.length !== 1 || event.target.closest(interactive) || !window.getSelection()?.isCollapsed ||
+        (window.visualViewport?.scale ?? 1) > 1.01) return;
+    const touch = event.touches[0];
+    start = {chat:chatId, id:touch.identifier, x:touch.clientX, y:touch.clientY};
+  }, {passive:true});
+  messageScroll.addEventListener("touchmove", event => {
+    if (!start) return;
+    const touch = event.touches[0];
+    if (event.touches.length !== 1 || touch.identifier !== start.id || !event.cancelable) { start = null; return; }
+    const dx = Math.abs(touch.clientX - start.x), dy = Math.abs(touch.clientY - start.y);
+    if (dy >= 10 && dy >= dx) { start = null; return; }
+    if (dx >= 10 && dx >= dy * 1.5) event.preventDefault();
+  }, {passive:false});
+  messageScroll.addEventListener("touchcancel", () => { start = null; }, {passive:true});
+  messageScroll.addEventListener("touchend", event => {
+    const from = start;
+    start = null;
+    const touch = event.changedTouches[0];
+    if (!from || event.touches.length || touch.identifier !== from.id || chatId !== from.chat ||
+        !phoneNavigation.matches || readingSurface !== "chat" || !window.getSelection()?.isCollapsed) return;
+    const dx = touch.clientX - from.x, dy = touch.clientY - from.y;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    const index = registeredChats.indexOf(from.chat);
+    if (index >= 0) selectChat(registeredChats[index + (dx < 0 ? 1 : -1)]);
+  }, {passive:true});
+}
+
 function chatDraft(id = chatId) {
   if (!chatDrafts.has(id)) chatDrafts.set(id, {text: "", files: [], error: ""});
   return chatDrafts.get(id);
@@ -517,6 +551,7 @@ function restoreChatPosition(position) {
   $("jumpButton").hidden = false;
 }
 
+if (chatPicker) bindChatSwipe();
 if (phoneHeaderGrip) bindPhoneHeader();
 
 function setPhoneHeaderExpanded(open) {

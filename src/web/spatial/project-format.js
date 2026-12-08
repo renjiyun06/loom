@@ -12,6 +12,7 @@ function validateSpatialProject(data){
     require(idOK(key) && Array.isArray(parts) && parts.length>0 && parts.length<=128);
     for(const part of parts){
       require(part && (part.color===undefined || colorOK(part.color)) && (part.outline===undefined || typeof part.outline==='boolean'));
+      require(part.unlit===undefined || typeof part.unlit==='boolean');
       require(Array.isArray(part.vertices) && part.vertices.length>=9 && part.vertices.length%3===0 &&
         part.vertices.every(n=>number(n,-100,100)));
       require(Array.isArray(part.indices) && part.indices.length>=3 && part.indices.length%3===0 &&

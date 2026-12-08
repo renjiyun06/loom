@@ -227,10 +227,13 @@ try {
   mixed.document.marks.push({id:'m1',type:'text',x:0,y:0,text:'庭院'});
   const project=mixed.document.spatial;
   project.paper='#f4e7d2';
-  project.models={roof:[{vertices:[0,0,0,0,1,0,1,0,0],indices:[0,1,2]}]};
+  project.models={roof:[{vertices:[0,0,0,0,1,0,1,0,0],indices:[0,1,2],unlit:true}]};
   project.state.items.push({type:'model',model:'roof',uid:'gable',name:'山墙',color:'#bb7755',x:1,y:0,z:1,scale:1,angle:0});
   const invalid=structuredClone(mixed.document);
   invalid.spatial.models.roof[0].indices[2]=3;
+  assert.throws(()=>run({operation:'save',id:board.id,baseRevision:mixed.revision,document:invalid}),e=>e.status===400);
+  invalid.spatial.models.roof[0].indices[2]=2;
+  invalid.spatial.models.roof[0].unlit='true';
   assert.throws(()=>run({operation:'save',id:board.id,baseRevision:mixed.revision,document:invalid}),e=>e.status===400);
   run({operation:'save',id:board.id,baseRevision:mixed.revision,document:mixed.document});
   await page.reload();

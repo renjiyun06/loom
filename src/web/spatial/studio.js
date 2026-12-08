@@ -48,6 +48,11 @@ function surface(color) {
   return mats.get(color);
 }
 const pigments=new Map();
+const unlitMaterials=new Map();
+function unlitSurface(color){
+  if(!unlitMaterials.has(color))unlitMaterials.set(color,new THREE.MeshBasicMaterial({color,fog:false}));
+  return unlitMaterials.get(color);
+}
 function pigment(color){
   if(!pigments.has(color)){
     const mat=surface(color).clone();
@@ -221,7 +226,10 @@ function makeObject(entry) {
       const geometry=new THREE.BufferGeometry();
       geometry.setAttribute('position',new THREE.Float32BufferAttribute(part.vertices,3));
       geometry.setIndex(part.indices);geometry.computeVertexNormals();
-      const child=mesh(group,geometry,pigment(part.color ?? color));
+      const materialFor=part.unlit ? unlitSurface : pigment;
+      const child=mesh(group,geometry,materialFor(part.color ?? color));
+      child.userData.unlit=part.unlit===true;
+      if(part.unlit)child.castShadow=false;
       child.userData.fixedColor=part.color!==undefined;
       child.userData.drawOutline=part.outline!==false;
     }
@@ -469,7 +477,7 @@ function outline(obj){
 }
 function styleMeshes(root){
   root.traverse(obj=>{
-    if(!obj.isMesh || obj.material.transparent)return;
+    if(!obj.isMesh || obj.material.transparent || obj.userData.unlit)return;
     const base=obj.userData.baseMaterial || obj.material;
     obj.userData.baseMaterial=base;
     if(['blueprint','pencil','wash'].includes(style) && obj.userData.drawOutline!==false)outline(obj).visible=true;
@@ -489,7 +497,7 @@ function styleMeshes(root){
 function paintObject(obj,color){
   obj.traverse(child=>{
     if(child.isMesh && child.geometry!==trunkGeo && !child.userData.fixedColor){
-      const materialFor=obj.userData.definition ? pigment : surface;
+      const materialFor=child.userData.unlit ? unlitSurface : obj.userData.definition ? pigment : surface;
       child.userData.baseMaterial=materialFor(new THREE.Color(color).getHex());
       child.material=child.userData.baseMaterial;
     }

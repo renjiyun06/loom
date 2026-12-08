@@ -71,17 +71,17 @@ try {
       '<li class="message message-progress" data-role="assistant"><div class="message-text">正在处理</div></li>',
       '<li class="message" data-role="assistant"><div class="message-text"><h2>回复标题</h2><p>回复正文与 <code>code</code></p></div></li>',
     ].join('');
-    document.querySelector('#phoneActivityPages .phone-activity-track').innerHTML =
-      '<ol class="chat-turn-messages"><li class="chat-turn-message message-text">展开的对话</li></ol>';
+    document.querySelector('#phoneActivityView').innerHTML =
+      '<ol class="chat-turn-messages"><li class="chat-turn-message message-text"><h3>活动标题</h3>展开的对话</li></ol>';
     document.querySelector('#phoneBusinessCanvas').innerHTML =
       '<g class="bc-node"><text class="bc-title">业务名称</text><text class="bc-subtitle">状态</text></g>';
     document.querySelector('#phoneReaderFeed').innerHTML =
       '<div class="zh-reader"><article class="zh-story"><h3>阅读标题</h3></article></div>';
   });
-  const phoneTitles = ['#messageList h2', '.phone-activity-name-slot strong', '#phoneBusinessCanvas .bc-title',
+  const phoneTitles = ['#messageList h2', '#phoneActivityView h3', '#phoneBusinessCanvas .bc-title',
     '#phoneNav h2', '#phoneReaderTitle', '#phoneReaderFeed h3'];
   const phoneBodies = ['[data-role="user"] .message-text', '.message-progress .message-text',
-    '[data-role="assistant"]:last-child .message-text', '#phoneActivityPages .chat-turn-message', '#phoneReaderFeed .zh-reader'];
+    '[data-role="assistant"]:last-child .message-text', '#phoneActivityView .chat-turn-message', '#phoneReaderFeed .zh-reader'];
   const stylesOf = (selectors, properties) => page.evaluate((selectors, properties) => selectors.map(selector => {
     const style = getComputedStyle(document.querySelector(selector));
     return properties.map(property => style[property]);

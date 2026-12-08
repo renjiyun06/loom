@@ -452,7 +452,6 @@ globalThis.LoomSessionActivity = (() => {
   function createTranscript({api, openSummaries, renderReply, onUnauthorized, body, sessionId, onSummary, showToolFooter = true}) {
     let visible = false, ready = false, connection = "", pageRequest, nextBefore, cursor;
     let needsRecentPage = true, retryRecent, recentFailures = 0, readingEarlier = false;
-    let preloadAttempted = false, scrollToRecentOnShow = false;
     const rows = new Map();
     const turns = new Map();
     const displayOrder = new WeakMap();
@@ -712,9 +711,9 @@ globalThis.LoomSessionActivity = (() => {
       setLoadingText(more, more.textContent);
     }
 
-    async function loadPage(preloading = false) {
+    async function loadPage() {
       const recent = needsRecentPage;
-      if ((!visible && !preloading) || pageRequest || (!recent && (body.hidden || nextBefore === null))) return;
+      if (!visible || pageRequest || (!recent && (body.hidden || nextBefore === null))) return;
       clearTimeout(retryRecent);
       const params = new URLSearchParams();
       if (sessionId) params.set("session", sessionId);
@@ -741,8 +740,7 @@ globalThis.LoomSessionActivity = (() => {
           recentFailures = 0;
           text(more, "加载更早的活动");
           cursor = page.cursor;
-          if (visible) feed.start();
-          else scrollToRecentOnShow = true;
+          feed.start();
         }
       } catch (error) {
         if (pageRequest !== request) return;
@@ -810,19 +808,10 @@ globalThis.LoomSessionActivity = (() => {
       }
       summary();
     }
-    function preload() {
-      if (visible || !needsRecentPage || preloadAttempted) return;
-      preloadAttempted = true;
-      return loadPage(true);
-    }
     function show() {
       if (visible) return;
       visible = true;
       viewportLayout.observe(transcript);
-      if (scrollToRecentOnShow) {
-        pinToLatest();
-        scrollToRecentOnShow = false;
-      }
       summary();
       if (needsRecentPage) loadPage();
       else feed.start();
@@ -830,7 +819,6 @@ globalThis.LoomSessionActivity = (() => {
     function hide() {
       visible = false;
       viewportLayout.disconnect();
-      preloadAttempted = false;
       feed.stop();
       cancelPage();
     }
@@ -838,7 +826,6 @@ globalThis.LoomSessionActivity = (() => {
       hide();
       pinnedTop = null;
       needsRecentPage = true;
-      scrollToRecentOnShow = false;
       readingEarlier = false;
       recentFailures = 0;
       ready = false;
@@ -859,7 +846,7 @@ globalThis.LoomSessionActivity = (() => {
       live.hidden = true;
       summary();
     }
-    return {show, hide, reset, disclosure, preload, setSession(id) {
+    return {show, hide, reset, disclosure, setSession(id) {
       reset();
       sessionId = id;
       transcript.setAttribute("aria-label", (names.get(id) || id) + "的活动记录");
@@ -913,69 +900,6 @@ globalThis.LoomSessionActivity = (() => {
         else schedule(0);
       },
     };
-  }
-
-  function bindPhoneSessionSwipes(target, {drag, release, cancel}) {
-    let swipe;
-    function abandon() {
-      const active = swipe?.horizontal;
-      swipe = undefined;
-      if (active) cancel();
-    }
-    function nativeGesture(origin) {
-      if (origin.closest("a[href], button, input, label, select, textarea, summary, audio, video, [role=slider], [draggable=true]") ||
-          origin.isContentEditable) return true;
-      for (let node = origin; node && target.contains(node); node = node.parentElement) {
-        if (node.scrollWidth > node.clientWidth + 1 && /^(auto|scroll)$/.test(getComputedStyle(node).overflowX)) return true;
-      }
-      return false;
-    }
-    // A second finger can start outside the drawer. Give that gesture back to the browser.
-    document.addEventListener("touchstart", event => {
-      abandon();
-      const origin = event.target;
-      if (event.touches.length !== 1 || !(origin instanceof Element) || !target.contains(origin) ||
-          target.closest("[hidden], [inert]") || window.getSelection()?.isCollapsed === false) return;
-      const finger = event.touches[0], viewport = window.visualViewport;
-      if ((viewport && viewport.scale > 1.01) || finger.clientX < 26 ||
-          finger.clientX > document.documentElement.clientWidth - 26 || nativeGesture(origin)) return;
-      swipe = {id: finger.identifier, x: finger.clientX, y: finger.clientY, time: event.timeStamp,
-        horizontal: false, samples: [{dx: 0, time: event.timeStamp}]};
-    }, {capture: true, passive: true});
-    target.addEventListener("touchmove", event => {
-      if (!swipe) return;
-      const finger = event.touches[0];
-      if (event.touches.length !== 1 || finger.identifier !== swipe.id || target.closest("[hidden], [inert]") ||
-          window.getSelection()?.isCollapsed === false) { abandon(); return; }
-      const dx = finger.clientX - swipe.x, dy = Math.abs(finger.clientY - swipe.y);
-      if (!swipe.horizontal) {
-        if (Math.max(Math.abs(dx), dy) < 10) return;
-        if (Math.abs(dx) < dy * 1.5 || event.timeStamp - swipe.time > 450) { abandon(); return; }
-        swipe.horizontal = true;
-      }
-      if (event.cancelable) event.preventDefault();
-      swipe.samples.push({dx, time: event.timeStamp});
-      while (event.timeStamp - swipe.samples[0].time > 120) swipe.samples.shift();
-      drag(dx);
-    }, {passive: false});
-    target.addEventListener("touchend", event => {
-      const start = swipe;
-      const finger = event.changedTouches[0];
-      if (!start?.horizontal || event.touches.length || finger?.identifier !== start.id ||
-          target.closest("[hidden], [inert]") || window.getSelection()?.isCollapsed === false) { abandon(); return; }
-      const dx = finger.clientX - start.x, dy = finger.clientY - start.y;
-      const threshold = Math.min(120, target.clientWidth * .25);
-      const sample = start.samples.find(point => event.timeStamp - point.time <= 120);
-      const velocity = sample ? (dx - sample.dx) / Math.max(16, event.timeStamp - sample.time) : 0;
-      const flick = Math.abs(dx) >= 26 && Math.sign(dx) * velocity >= .6;
-      swipe = undefined;
-      drag(dx);
-      release(Math.abs(dx) >= Math.abs(dy) * 1.5 && (Math.abs(dx) >= threshold || flick));
-    }, {passive: true});
-    target.addEventListener("touchcancel", abandon, {passive: true});
-    target.addEventListener("contextmenu", abandon);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) abandon(); });
-    return abandon;
   }
 
   function bindPhoneDrawer({drawer, toggle, content, messages}, panel, setPanelOpen) {
@@ -1107,250 +1031,6 @@ globalThis.LoomSessionActivity = (() => {
         if (drawer.hidden || !content.contains(panel)) present(false);
       },
     };
-  }
-
-  function createPhoneSessionPager({content, mainPanel, api, renderReply, onUnauthorized}) {
-    const name = content.querySelector("#phoneActivitySessionName");
-    if (!name) return;
-    const [currentName, incomingName] = content.querySelectorAll(".phone-activity-name-slot");
-    const previous = content.querySelector("#phoneActivityPrevious");
-    const next = content.querySelector("#phoneActivityNext");
-    const listNotice = content.querySelector("#phoneActivitySessionsNotice");
-    const track = content.querySelector(".phone-activity-track");
-    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-    let baseId = "main";
-    const panels = new Map([[baseId, {body: mainPanel}]]);
-    let ids = [baseId], selected = baseId, open = false, visible = false;
-    let listRequest, timer, preview, motion, nameMotion, dragOrigin, lastDrag = 0, offset = 0;
-
-    function label(slot, id) {
-      slot.dataset.session = id;
-      text(slot.firstElementChild, id);
-    }
-
-    function paint() {
-      const index = ids.indexOf(selected);
-      text(name, selected);
-      label(currentName, selected);
-      previous.disabled = index <= 0;
-      next.disabled = index < 0 || index >= ids.length - 1;
-    }
-
-    function panelFor(id) {
-      let view = panels.get(id);
-      if (!view) {
-        const body = element("div", "chat-activity-panel phone-session-panel");
-        body.hidden = true;
-        body.dataset.session = id;
-        track.append(body);
-        view = {body, history: createTranscript({api, renderReply, onUnauthorized, body, sessionId: id})};
-        panels.set(id, view);
-      }
-      return view;
-    }
-
-    function warmNeighbors() {
-      if (!visible || !open) return;
-      const index = ids.indexOf(selected);
-      for (const id of [ids[index - 1], ids[index + 1]]) {
-        if (id && id !== preview?.id) panelFor(id).history?.preload();
-      }
-    }
-
-    function hidePanel(id) {
-      const {body, history} = panels.get(id);
-      history?.hide();
-      body.hidden = true;
-      body.inert = false;
-      body.style.removeProperty("left");
-    }
-    function clearPreview() {
-      preview = undefined;
-      incomingName.hidden = true;
-      delete incomingName.dataset.session;
-    }
-    function stage(direction) {
-      const id = ids[ids.indexOf(selected) + direction];
-      if (preview && preview.id !== id) {
-        hidePanel(preview.id);
-        clearPreview();
-      }
-      if (!id || preview) return;
-      const {body, history} = panelFor(id);
-      body.style.left = direction * 100 + "%";
-      body.inert = true;
-      body.hidden = false;
-      history?.show();
-      preview = {id, direction};
-      label(incomingName, id);
-      incomingName.style.order = String(direction);
-      incomingName.hidden = false;
-    }
-
-    const translate = fraction => "translateX(" + fraction * 100 + "%)";
-    const nameWidth = fraction => Math.abs(fraction) * 100 + "%";
-    function position(fraction) {
-      offset = fraction;
-      track.style.transform = fraction ? translate(fraction) : "";
-      incomingName.style.width = nameWidth(fraction);
-    }
-    function stopMotion() {
-      if (!motion) return;
-      motion.onfinish = null;
-      motion.cancel();
-      nameMotion.cancel();
-      motion = undefined;
-      nameMotion = undefined;
-    }
-    function finish(commit) {
-      stopMotion();
-      dragOrigin = undefined;
-      if (preview) {
-        if (commit) {
-          hidePanel(selected);
-          selected = preview.id;
-          const {body} = panels.get(selected);
-          body.style.removeProperty("left");
-          body.inert = false;
-        } else hidePanel(preview.id);
-        clearPreview();
-      }
-      position(0);
-      paint();
-    }
-    function settle(commit) {
-      dragOrigin = undefined;
-      if (!preview) return;
-      const end = commit ? -preview.direction : 0;
-      const distance = Math.abs(end - offset);
-      if (reducedMotion.matches || distance < .002) {
-        finish(commit);
-        warmNeighbors();
-        return;
-      }
-      const timing = {duration: 120 + Math.round(140 * distance), easing: "cubic-bezier(.2,.7,.25,1)", fill: "both"};
-      motion = track.animate([{transform: translate(offset)}, {transform: translate(end)}], timing);
-      // Share the space between the arrows in the same proportion as the visible pages.
-      nameMotion = incomingName.animate([{width: nameWidth(offset)}, {width: nameWidth(end)}], timing);
-      motion.onfinish = () => {finish(commit); warmNeighbors();};
-    }
-    function drag(dx) {
-      const width = track.clientWidth;
-      if (!open || !visible || !width) return;
-      if (dragOrigin === undefined) {
-        if (motion) {
-          // Pick up the moving pages exactly where a new finger catches them.
-          const transform = getComputedStyle(track).transform;
-          const fraction = transform === "none" ? offset : new DOMMatrixReadOnly(transform).m41 / width;
-          stopMotion();
-          position(fraction);
-        }
-        dragOrigin = offset;
-      }
-      lastDrag = dx;
-      const fraction = Math.max(-1, Math.min(1, dragOrigin + dx / width));
-      if (fraction) stage(fraction < 0 ? 1 : -1);
-      position(preview ? fraction : 0);
-    }
-    function change(direction) {
-      if (!open || !visible || motion || dragOrigin !== undefined) return;
-      stage(direction);
-      settle(true);
-    }
-
-    previous.addEventListener("click", () => change(-1));
-    next.addEventListener("click", () => change(1));
-    for (const button of [previous, next]) button.addEventListener("pointerdown", event => {
-      if (document.activeElement?.matches("textarea")) event.preventDefault();
-    });
-    const cancelSwipe = bindPhoneSessionSwipes(content.querySelector(".phone-activity-view") || content, {
-      drag,
-      release(commit) {
-        const advance = commit ? offset * lastDrag > 0 : !!dragOrigin && Math.abs(offset) > .5;
-        settle(advance);
-      },
-      cancel() {if (dragOrigin !== undefined) settle(false);},
-    });
-
-    function stopList() {
-      clearTimeout(timer);
-      listRequest?.abort();
-      listRequest = undefined;
-    }
-    async function readList() {
-      if (!open || !visible || listRequest) return;
-      const request = new AbortController();
-      listRequest = request;
-      const timeout = setTimeout(() => request.abort(), 15000);
-      let interval = 30000;
-      try {
-        const data = await api("sessions", {signal: request.signal});
-        if (request !== listRequest) return;
-        ids = [baseId, ...data.sessions.filter(id => id !== baseId)];
-        if (!ids.includes(selected) || (preview && preview.id !== ids[ids.indexOf(selected) + preview.direction])) {
-          cancelSwipe();
-          finish(false);
-          if (!ids.includes(selected)) {
-            hidePanel(selected);
-            selected = baseId;
-            mainPanel.hidden = false;
-          }
-        }
-        listNotice.hidden = true;
-        paint();
-        warmNeighbors();
-      } catch (error) {
-        if (request !== listRequest) return;
-        if (error.status === 401) {onUnauthorized(); return;}
-        text(listNotice, "暂时无法更新会话列表，正在重试…");
-        listNotice.hidden = false;
-        interval = 5000;
-      } finally {
-        clearTimeout(timeout);
-        if (request === listRequest) {
-          listRequest = undefined;
-          if (open && visible) timer = setTimeout(readList, interval);
-        }
-      }
-    }
-
-    function setOpen(value) {
-      if (open === value) return;
-      open = value;
-      if (open) {paint(); readList(); return;}
-      stopList();
-      cancelSwipe();
-      finish(false);
-      for (const [id, view] of panels) {
-        if (id === baseId) continue;
-        view.history.hide();
-        view.body.remove();
-        panels.delete(id);
-      }
-      selected = baseId;
-      ids = [baseId];
-      listNotice.hidden = true;
-      paint();
-    }
-
-    return {setOpen, setSession(id) {
-      setOpen(false);
-      panels.delete(baseId);
-      baseId = selected = id;
-      panels.set(id, {body: mainPanel});
-      ids = [id];
-      paint();
-    }, setVisible(value) {
-      if (visible === value) return;
-      visible = value;
-      if (visible && open) {readList(); panels.get(selected).history?.show(); warmNeighbors();}
-      else {
-        stopList();
-        cancelSwipe();
-        finish(false);
-        for (const view of panels.values()) view.history?.hide();
-      }
-    }};
   }
 
   function createRollingSummary() {
@@ -1492,20 +1172,17 @@ globalThis.LoomSessionActivity = (() => {
       transcript.disclosure(open);
     }
 
-    const pager = phone && createPhoneSessionPager({content: phone.content, mainPanel: body, api, renderReply, onUnauthorized});
+    const phoneActivityView = phone?.content.querySelector("#phoneActivityView");
     function syncPhonePanel() {
       const activity = phoneView === "activity";
       syncArtifacts();
-      pager?.setVisible(chatVisible && phoneMode && activity);
       phone.onBusinessToggle(phoneMode && phonePanelOpen && phoneView === "business");
       phone.onQueueToggle?.(chatVisible && phoneMode && phonePanelOpen && phoneView === "queue");
       if (phoneMode && phonePanelOpen && activity && !activityOpened) {
         activityOpened = true;
-        pager?.setOpen(true);
         setPanelOpen(true);
       } else if (!phonePanelOpen && activityOpened) {
         activityOpened = false;
-        pager?.setOpen(false);
         if (phoneMode) setPanelOpen(false);
       }
     }
@@ -1520,7 +1197,7 @@ globalThis.LoomSessionActivity = (() => {
       phone.artifactsTab?.setAttribute("aria-pressed", String(view === "artifacts"));
       if (artifactPanel) artifactPanel.hidden = view !== "artifacts";
       phone.content.setAttribute("aria-label", phoneViewLabels[view]);
-      phone.content.querySelector("#phoneActivityView").hidden = !activity;
+      phoneActivityView.hidden = !activity;
       phone.content.querySelector("#phoneBusinessPanel").hidden = view !== "business";
       const queuePanel = phone.content.querySelector("#phoneQueuePanel");
       if (queuePanel) queuePanel.hidden = view !== "queue";
@@ -1565,7 +1242,7 @@ globalThis.LoomSessionActivity = (() => {
       const destination = enabled ? phone.label : label;
       (enabled ? label : phone.label).replaceChildren();
       destination.replaceChildren(summary.element);
-      if (enabled) (phone.content.querySelector(".phone-activity-track") || phone.content).append(body);
+      if (enabled) phoneActivityView.append(body);
       else rail.insertBefore(body, afterPanel);
       drawer.collapse();
       // On a wide breakpoint the phone drawer is already display:none.
@@ -1582,9 +1259,7 @@ globalThis.LoomSessionActivity = (() => {
         currentChat = id;
         syncArtifacts();
         transcript.setSession(id);
-        pager?.setSession(id);
         if (phoneMode && phonePanelOpen && phoneView === "activity") {
-          pager?.setOpen(true);
           setPanelOpen(true);
         }
         if (chatVisible) transcript.show();
@@ -1592,15 +1267,12 @@ globalThis.LoomSessionActivity = (() => {
       hide({keepDrawer = false} = {}) {
         chatVisible = false;
         syncArtifacts();
-        pager?.setVisible(false);
         if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();
       },
       reset() {
         chatVisible = false;
         artifacts?.sync(null, false);
-        pager?.setVisible(false);
-        pager?.setOpen(false);
         if (phoneMode) drawer.collapse();
         selectPhoneView("activity");
         body.hidden = phoneMode || !desktopExpanded;

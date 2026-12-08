@@ -3340,7 +3340,9 @@ async function run() {
           {id:'board-interaction', label:'画板交互'}]})});
     }
     if (pathname === '/api/chat/daily/state' || pathname === '/api/chat/daily/toolbar') {
-      const value = pathname.endsWith('/state') ? {messages:[], nextBefore:null, busy:false} : {current, modelLabel:model.label, ...usage};
+      const value = pathname.endsWith('/state') ? {messages:[
+        {id:'daily-note', sequence:1, role:'assistant', text:'Daily swipe fixture'},
+      ], nextBefore:null, busy:false} : {current, modelLabel:model.label, ...usage};
       return request.respond({contentType:'application/json', body:JSON.stringify(value)});
     }
     if (pathname.startsWith('/api/chat/cedar/')) {
@@ -3918,8 +3920,16 @@ async function run() {
     await shell.setViewport({width: 390, height: 844});
     const swipes = await shell.createCDPSession();
     await swipes.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+    await shell.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
+    await shell.evaluate(() => {
+      window.slideFinishes = 0;
+      document.querySelector('#messageScroll').addEventListener('transitionend', event => {
+        if (event.target.id === 'messageScroll' && event.propertyName === 'transform') window.slideFinishes++;
+      });
+    });
     const savedMainDraft = await shell.$eval('#messageInput', input => input.value);
-    const swipeChat = async (dx, dy, expected, cancel = false) => {
+    const swipeChat = async (dx, dy, expected, cancel = false, previewId, fractions = [.25, .6, 1]) => {
+      const original = await shell.$eval('#chatSessionName', el => el.textContent);
       const {x, y} = await shell.$eval('#messageScroll', (scroll, dx) => {
         const r = scroll.getBoundingClientRect(), x = r.left + r.width * (dx < 0 ? .77 : .23);
         for (let y = r.top + r.height * .35; y < r.bottom - 70; y += 6) {
@@ -3930,26 +3940,50 @@ async function run() {
       }, dx);
       const send = (type, points) => swipes.send('Input.dispatchTouchEvent', {type, touchPoints:points});
       await send('touchStart', [{x,y}]);
-      for (const t of [.25,.6,1]) await send('touchMove', [{x:x+dx*t,y:y+dy*t}]);
+      for (const t of fractions) {
+        await send('touchMove', [{x:x+dx*t,y:y+dy*t}]);
+        if (!previewId) continue;
+        const id = Array.isArray(previewId) ? previewId[t < 0 ? 1 : 0] : previewId;
+        const previewRow = '.chat-swipe-preview [data-id="' + id + '"]';
+        await shell.waitForSelector(previewRow);
+        const panes = await shell.$eval(previewRow, row => {
+          const rect = el => el.getBoundingClientRect().toJSON();
+          const preview = row.closest('.chat-swipe-preview');
+          return {chat:rect(document.querySelector('#chat')), current:rect(document.querySelector('#messageScroll')),
+            preview:rect(preview), row:rect(row), active:document.querySelector('#chatSessionName').textContent};
+        });
+        assert.equal(panes.active, original);
+        assert.ok(Math.abs(panes.current.left - panes.chat.left - dx*t) < 2, 'Current chat follows the finger');
+        const seam = dx*t < 0 ? panes.current.right : panes.current.left;
+        assert.ok(seam > panes.chat.left && seam < panes.chat.right, 'Both chats are visible');
+        assert.ok(Math.abs(seam - (dx*t < 0 ? panes.preview.left : panes.preview.right)) < 2, 'The pages meet at the finger-tracked seam');
+        assert.ok(Math.abs(panes.current.top - panes.preview.top) < 2 && Math.abs(panes.current.height - panes.preview.height) < 2);
+        assert.ok(panes.row.bottom > panes.preview.top && panes.row.top < panes.preview.bottom, 'The neighbor shows its reading position');
+      }
       await send(cancel ? 'touchCancel' : 'touchEnd', []);
-      assert.equal(await shell.$eval('#chatSessionName', el => el.textContent), expected);
+      await shell.waitForFunction(id => !document.querySelector('.chat-swipe-preview') &&
+        document.querySelector('#chatSessionName').textContent === id, {timeout:3000}, expected);
     };
     await swipeChat(100, 3, 'main');
-    await swipeChat(-25, 0, 'main');
-    await swipeChat(-100, 2, 'main', true);
-    await swipeChat(-100, 3, 'daily');
-    await swipeChat(-100, 3, 'cedar');
+    await swipeChat(-160, 0, 'main', false, 'daily-note', [.45, 1, .25]);
+    await swipeChat(-100, 2, 'main', true, 'daily-note');
+    await swipeChat(-195, 3, 'daily', false, 'daily-note');
+    await swipeChat(-120, 0, 'daily', true, ['cedar-reading-12', 'latest-main'], [.5, -.5]);
+    await swipeChat(-160, 3, 'cedar', false, 'cedar-reading-12');
     await expectReading('cedar-reading-12', cedarOffset);
     await swipeChat(-100, 3, 'cedar');
-    await swipeChat(100, 3, 'daily');
+    await swipeChat(195, 3, 'daily', false, 'daily-note');
+    assert.ok(await shell.evaluate(() => window.slideFinishes > 0), 'Release animates the pages into place');
+    await shell.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'reduce'}]);
     await swipeChat(100, 3, 'main');
     await expectDraft(savedMainDraft);
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
-    await swipeChat(-100, 3, 'daily');
+    await swipeChat(-100, 3, 'daily', false, 'daily-note');
     await swipeChat(-100, 3, 'cedar');
     await expectReading('cedar-reading-12', cedarOffset);
     await swipeChat(6, -75, 'cedar');
+    await shell.emulateMediaFeatures([]);
     await swipes.send('Emulation.setTouchEmulationEnabled', {enabled:false});
     await swipes.detach();
     await shell.reload();

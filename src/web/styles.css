@@ -1755,6 +1755,20 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .shell { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
   .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .chat-swiping { position: relative; overflow: clip; }
+  .chat-swiping > #messageScroll { transform: translate3d(var(--swipe-x, 0px), 0, 0); }
+  .chat-swipe-preview {
+    position: absolute;
+    grid-area: 2 / 1 / 3 / 2;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    background: var(--background);
+    transform: translate3d(calc(var(--swipe-side) + var(--swipe-x, 0px)), 0, 0);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .chat-swipe-settling > :is(#messageScroll, .chat-swipe-preview) { transition: transform 180ms ease-out; }
+  }
   .phone-composer-slot[inert] { max-height: 0; visibility: hidden; overflow: clip; }
   .phone-activity-drawer[data-dragging] + .phone-composer-slot { visibility: visible; overflow: clip; }
   .phone-activity-drawer {

@@ -10,9 +10,17 @@ export const sessionLifetime = 30 * 86400;
 export class LoginSessions {
   constructor(file) {
     this.db = new DatabaseSync(file);
-    this.db.exec(`PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, origin TEXT NOT NULL, expires INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS playback_preferences (username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL);`);
+    this.db.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE');
+    try {
+      this.db.exec(`CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, origin TEXT NOT NULL, expires INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS playback_preferences (username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL, auto_narrate INTEGER NOT NULL DEFAULT 0);`);
+      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('playback_preferences') WHERE name = 'auto_narrate'").get())
+        this.db.exec('ALTER TABLE playback_preferences ADD COLUMN auto_narrate INTEGER NOT NULL DEFAULT 0');
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   issue(origin) {
@@ -33,13 +41,17 @@ export class LoginSessions {
   }
 
   playbackPreference(username) {
-    return this.db.prepare('SELECT rate, revision FROM playback_preferences WHERE username = ?').get(username);
+    const row = this.db.prepare('SELECT rate, revision, auto_narrate AS autoNarrate FROM playback_preferences WHERE username = ?').get(username);
+    return row && {...row, autoNarrate: Boolean(row.autoNarrate)};
   }
 
-  savePlaybackRate(username, rate) {
-    return this.db.prepare(`INSERT INTO playback_preferences VALUES (?, ?, 1)
-      ON CONFLICT(username) DO UPDATE SET rate = excluded.rate, revision = revision + 1
-      RETURNING rate, revision`).get(username, rate);
+  savePlaybackPreference(username, {rate, autoNarrate}) {
+    this.db.prepare(`INSERT INTO playback_preferences(username, rate, auto_narrate, revision)
+      VALUES ($username, coalesce($rate, 1), coalesce($sound, 0), 1)
+      ON CONFLICT(username) DO UPDATE SET rate = coalesce($rate, rate),
+        auto_narrate = coalesce($sound, auto_narrate), revision = revision + 1`)
+      .run({username, rate: rate ?? null, sound: autoNarrate === undefined ? null : Number(autoNarrate)});
+    return this.playbackPreference(username);
   }
 
   close() {

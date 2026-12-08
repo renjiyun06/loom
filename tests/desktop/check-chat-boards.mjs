@@ -143,7 +143,7 @@ try {
     localStorage.getItem('loom-board-played:main/' + board.dataset.boardId),
     board.surface.querySelectorAll('[data-object]').length,
   ]), [false, false, null, 10]);
-  // A first play deliberately started from the list also defaults to speech.
+  // Replay audio follows the account default on both initial and repeat plays.
   const listContext = await browser.createBrowserContext();
   try {
     const listPage = await listContext.newPage();
@@ -151,14 +151,24 @@ try {
     await listPage.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
     await listPage.goto(origin);
     await listPage.waitForSelector(gallery + ' .board-point', {visible: true});
+    await listPage.click(gallery + ' .board-tools-toggle');
+    await listPage.click(gallery + ' .board-replay-open');
+    await listPage.waitForSelector(gallery + ' loom-board-replay');
+    assert.equal(await listPage.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled || p.narration.request)), false);
+    await listPage.click(gallery + ' .board-replay-surface');
+    await listPage.click(gallery + ' [aria-label="返回最新版"]');
     await listPage.click('#openGlobalSettings');
     assert.equal(await listPage.$('#settingsDialog #notificationToggle'), null);
     await listPage.waitForSelector('#globalSettingsDialog #notificationToggle', {visible: true});
     await listPage.select('#boardDefaultSpeed', '1.5');
+    assert.equal(await listPage.$eval('#boardAutoNarrate', el => el.checked), false);
+    await listPage.click('#boardAutoNarrate');
     assert.notEqual(await listPage.evaluate(() => document.documentElement.dataset.boardPlaybackRate), '1.5');
     await listPage.click('#closeGlobalSettings');
     await listPage.click('#openGlobalSettings');
     assert.equal(await listPage.$eval('#boardDefaultSpeed', el => el.value), '1');
+    assert.equal(await listPage.$eval('#boardAutoNarrate', el => el.checked), false);
+    await listPage.click('#boardAutoNarrate');
     await listPage.select('#boardDefaultSpeed', '1.5');
     await listPage.click('#saveGlobalSettings');
     await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1.5' &&
@@ -174,11 +184,13 @@ try {
       await mobile.tap('#phoneGlobalSettings');
       await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
       assert.equal(await mobile.$eval('#boardDefaultSpeed', el => el.value), '1.5');
+      assert.equal(await mobile.$eval('#boardAutoNarrate', el => el.checked), true);
       await mobile.select('#boardDefaultSpeed', '2');
       await mobile.tap('#closeGlobalSettings');
       assert.equal(await mobile.evaluate(() => document.documentElement.dataset.boardPlaybackRate), '1.5');
     } finally { await phoneContext.close(); }
-    await listPage.click(gallery + ' .board-tools-toggle');
+    if (!await listPage.$eval(gallery + ' .board-replay-open', b => b.checkVisibility()))
+      await listPage.click(gallery + ' .board-tools-toggle');
     await listPage.click(gallery + ' .board-replay-open');
     await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.narration.enabled);
     await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.narration.started);
@@ -195,10 +207,22 @@ try {
     await listPage.click(gallery + ' .board-tools-toggle');
     await listPage.click(gallery + ' .board-replay-open');
     await listPage.waitForSelector(gallery + ' loom-board-replay');
+    assert.equal(await listPage.$eval(gallery + ' loom-board-replay', player => player.narration.enabled), true);
+    await listPage.click('#openGlobalSettings');
+    await listPage.click('#boardAutoNarrate');
+    await listPage.click('#saveGlobalSettings');
+    await listPage.waitForFunction(() => document.documentElement.dataset.boardAutoNarrate === 'false');
+    await listPage.reload();
+    await listPage.waitForSelector(gallery + ' .board-point', {visible: true});
+    await listPage.click(gallery + ' .board-tools-toggle');
+    await listPage.click(gallery + ' .board-replay-open');
+    await listPage.waitForSelector(gallery + ' loom-board-replay');
     assert.equal(await listPage.$eval(gallery + ' loom-board-replay', player => Boolean(player.narration.enabled)), false);
     await listPage.click(gallery + ' .board-replay-surface');
     const speedControl = gallery + ' [aria-label="本次回放速度"]';
     assert.equal(await listPage.$eval(speedControl, el => el.value), '1.5');
+    assert.equal(await listPage.$eval(speedControl, el => Boolean(el.closest('.settings-select')?.querySelector('svg')) &&
+      getComputedStyle(el).appearance === 'none' && getComputedStyle(el).borderTopStyle === 'solid'), true);
     await listPage.select(speedControl, '2');
     const drawingRate = await listPage.$eval(gallery + ' loom-board-replay', async player => {
       player.elapsed = 0;
@@ -212,6 +236,13 @@ try {
       const narration = document.querySelector('loom-board-replay')?.narration;
       return narration?.started && narration.media.playbackRate === 2;
     });
+    assert.equal(await listPage.$eval(gallery + ' .board-sound-toggle', el => getComputedStyle(el).outlineStyle), 'none');
+    await listPage.keyboard.press('Tab');
+    await listPage.keyboard.down('Shift');
+    await listPage.keyboard.press('Tab');
+    await listPage.keyboard.up('Shift');
+    assert.equal(await listPage.$eval(gallery + ' .board-sound-toggle', el => el.matches(':focus-visible') &&
+      getComputedStyle(el).outlineStyle === 'solid'), true);
     assert.equal(await listPage.$eval('#boardDefaultSpeed', el => el.value), '1.5');
     await listPage.select(speedControl, '1.25');
     assert.equal(await listPage.$eval(gallery + ' loom-board-replay', p => p.narration.media.playbackRate), 1.25);
@@ -224,6 +255,7 @@ try {
     await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.rate === 1.5);
     await listPage.click('#openGlobalSettings');
     await listPage.select('#boardDefaultSpeed', '1');
+    await listPage.click('#boardAutoNarrate');
     await listPage.click('#saveGlobalSettings');
     await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1');
   } finally { await listContext.close(); }
@@ -268,6 +300,11 @@ try {
   await page.waitForFunction(p => p.narration.started && !p.narration.media.paused && p.narration.index === 1, {}, speaker);
   await pressSpeakerControl('button[aria-label="返回最新版"]');
   await page.waitForFunction(p => !p.narration.source && p.narration.media.paused, {}, speaker);
+  await page.click('#openGlobalSettings');
+  assert.equal(await page.$eval('#boardAutoNarrate', el => el.checked), true);
+  await page.click('#boardAutoNarrate');
+  await page.click('#saveGlobalSettings');
+  await page.waitForFunction(() => document.documentElement.dataset.boardAutoNarrate === 'false');
   await page.$eval('#messageScroll', list => { list.scrollTop = list.scrollHeight; });
   await page.waitForFunction(() => !document.querySelector('loom-chat-board[data-replaying]'));
   await page.waitForSelector(panel + ' .board-point', {visible: true});
@@ -1594,7 +1631,7 @@ try {
   await page.waitForSelector(planBoard + ' .diagram-shape', {visible: true});
   assert.equal(await page.$eval(planBoard + ' .diagram-shape title', el => el.textContent), '回放期间修改');
   assert.equal(await page.$('[data-id="retired-replay"] .board-replay-open'), null);
-  console.log('Passed real Mandarin audio, first-play sound, silent repeat plays, manual sound, pause, step synchronization and exit.');
+  console.log('Passed real Mandarin audio, silent defaults, account narration on initial and repeat plays, manual sound, pause and step synchronization.');
   console.log('Passed first-visible autoplay, drawing-only presentation, reload persistence, manual replay and return to concurrent edits on desktop and phone.');
   console.log('Passed live board appends at the bottom, while reading earlier boards and with one board expanded.');
   console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');

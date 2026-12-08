@@ -3,6 +3,7 @@ import {createHash, scryptSync} from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {root} from '../src/tools/paths.mjs';
 import {createHandler} from '../src/web/server.mjs';
@@ -24,7 +25,11 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const fixture = await fs.mkdtemp(path.join(audioDir, 'web-origin-test-'));
   const file = path.join(fixture, 'recording.wav');
   const sessionFile = path.join(fixture, 'login-sessions.sqlite');
+  const legacy = new DatabaseSync(sessionFile);
+  legacy.exec("CREATE TABLE playback_preferences(username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL); INSERT INTO playback_preferences VALUES ('old-user', 1.25, 7)");
+  legacy.close();
   let loginSessions = new LoginSessions(sessionFile);
+  assert.deepEqual(loginSessions.playbackPreference('old-user'), {rate: 1.25, autoNarrate: false, revision: 7});
   t.after(async () => {
     loginSessions.close();
     for (const entry of [file, sessionFile]) await fs.unlink(entry).catch(error => { if (error.code !== 'ENOENT') throw error; });
@@ -603,10 +608,20 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal((await save(1.5, {Authorization})).status, 200);
     const other = await request(lan, '/api/state', {headers: {Cookie}});
     assert.equal(JSON.parse(other.body).playback.rate, 1.5);
+    const sound = autoNarrate => request(publicOrigin, '/api/preferences/playback', {
+      method: 'POST', headers: {Origin: publicOrigin, 'Content-Type': 'application/json', Authorization},
+      body: JSON.stringify({autoNarrate}),
+    });
+    assert.equal(JSON.parse(other.body).playback.autoNarrate, false);
+    assert.equal((await sound('on')).status, 400);
+    assert.equal(JSON.parse((await sound(true)).body).rate, 1.5);
+    assert.equal(JSON.parse((await save(1.25, {Authorization})).body).autoNarrate, true);
+    assert.equal(JSON.parse((await save(1.5, {Authorization})).body).autoNarrate, true);
   });
   loginSessions.close();
   loginSessions = new LoginSessions(sessionFile);
   assert.equal(loginSessions.playbackPreference(username).rate, 1.5);
+  assert.equal(loginSessions.playbackPreference(username).autoNarrate, true);
   handler = freshHandler();
   const restoredState = await request(publicOrigin, '/api/state', {headers: {Authorization}});
   assert.equal(restoredState.status, 200);

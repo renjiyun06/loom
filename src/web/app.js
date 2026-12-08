@@ -37,7 +37,8 @@ const newConversationButton = $("newConversation");
 const settingsDialog = $("settingsDialog");
 const globalSettingsDialog = $("globalSettingsDialog");
 const boardDefaultSpeed = $("boardDefaultSpeed");
-let savedPlayback = {rate: 1, revision: 0};
+const boardAutoNarrate = $("boardAutoNarrate");
+let savedPlayback = {rate: 1, autoNarrate: false, revision: 0};
 let globalDraft;
 const settingsFields = $("settingsFields");
 const settingsModel = $("settingsModel");
@@ -1169,13 +1170,16 @@ function applyPlaybackPreference(value) {
   if (!value || value.revision <= savedPlayback.revision) return;
   savedPlayback = value;
   document.documentElement.dataset.boardPlaybackRate = String(value.rate);
+  document.documentElement.dataset.boardAutoNarrate = String(value.autoNarrate === true);
   if (globalDraft?.rate === undefined) boardDefaultSpeed.value = String(value.rate);
+  if (globalDraft?.autoNarrate === undefined) boardAutoNarrate.checked = value.autoNarrate === true;
 }
 function showGlobalSettings() {
   if (!authenticated || globalSettingsDialog.open) return;
   if (phoneNav?.open) phoneNav.close();
   globalDraft = {};
   boardDefaultSpeed.value = String(savedPlayback.rate);
+  boardAutoNarrate.checked = savedPlayback.autoNarrate === true;
   showError("globalSettingsError");
   setGlobalSaving(false);
   renderNotificationSetting();
@@ -1201,6 +1205,10 @@ boardDefaultSpeed.addEventListener("change", () => {
   globalDraft.rate = rate === savedPlayback.rate ? undefined : rate;
   showError("globalSettingsError");
 });
+boardAutoNarrate.addEventListener("change", () => {
+  globalDraft.autoNarrate = boardAutoNarrate.checked === savedPlayback.autoNarrate ? undefined : boardAutoNarrate.checked;
+  showError("globalSettingsError");
+});
 notificationToggle.addEventListener("change", () => {
   const enabled = notificationsEnabled && notificationPermission() === "granted";
   globalDraft.notifications = notificationToggle.checked === enabled ? undefined : notificationToggle.checked;
@@ -1223,9 +1231,9 @@ $("globalSettingsForm").addEventListener("submit", async event => {
       }
     }
     if (draft !== globalDraft || !globalSettingsDialog.open) return;
-    if (draft.rate !== undefined && draft.rate !== savedPlayback.rate) {
+    if (draft.rate !== undefined || draft.autoNarrate !== undefined) {
       applyPlaybackPreference(await api("preferences/playback", {method:"POST",
-        headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate: draft.rate})}));
+        headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate: draft.rate, autoNarrate: draft.autoNarrate})}));
     }
     if (draft !== globalDraft || !globalSettingsDialog.open) return;
     if (draft.notifications !== undefined) {

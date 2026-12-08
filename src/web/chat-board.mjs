@@ -43,7 +43,8 @@ async function playOnFirstView(r) {
     if (document.hidden || !needsFirstReplay(r)) return;
     const visible = [...r.views].filter(canAutoPlay);
     if (!visible.length) return;
-    for (const view of visible) view.playSnapshot(snapshot, false);
+    // A board may appear twice in the conversation. Only its first visible copy narrates.
+    visible.forEach((view, index) => view.playSnapshot(snapshot, false, index === 0));
   } catch {
     r.autoReplayFailed = true;
   } finally {
@@ -738,7 +739,7 @@ class ChatBoard extends BoardScene {
       this.replayButton.disabled = false;
     }
   }
-  playSnapshot(snapshot, focusControls) {
+  playSnapshot(snapshot, focusControls, allowNarration = true) {
     if (this.tip === '回放加载失败，请再试一次。') this.tip = '';
     this.labelKey?.remove();
     this.replay = document.createElement('loom-board-replay');
@@ -749,7 +750,8 @@ class ChatBoard extends BoardScene {
     try {
       const record = this.record;
       const speechUrl = record.url + '?replay=' + snapshot.replayId + '&speech=';
-      this.replay.start(this.surface, snapshot, () => this.stopReplay(), focusControls, !hasPlayed(record),
+      const startWithSound = allowNarration && document.documentElement.dataset.boardAutoNarrate === 'true';
+      this.replay.start(this.surface, snapshot, () => this.stopReplay(), focusControls, startWithSound,
         (index, signal) => record.api(speechUrl + index, {blob: true, signal}));
       rememberReplay(this.record);
     } catch (error) {

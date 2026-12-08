@@ -509,12 +509,14 @@ SOFTWARE.</metadata>
             </select>
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
           </span>
+          <label for="boardAutoNarrate">自动播放讲解</label>
+          <input id="boardAutoNarrate" type="checkbox" role="switch" aria-describedby="playbackScope">
           <label for="notificationToggle">桌面通知</label>
           <input id="notificationToggle" type="checkbox" role="switch" aria-describedby="notificationNote">
         </fieldset>
         <div class="settings-actions">
           <div class="settings-feedback">
-            <p class="settings-note" id="playbackScope">默认倍速在电脑和手机间同步。</p>
+            <p class="settings-note" id="playbackScope">画板回放设置在电脑和手机间同步。</p>
             <p class="settings-note" id="notificationNote" role="status"></p>
             <p class="error settings-error" id="globalSettingsError" role="alert" hidden></p>
           </div>

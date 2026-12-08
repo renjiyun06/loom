@@ -70,7 +70,7 @@ loom-board-replay > div {
   border: var(--border-width) solid var(--line); border-radius: var(--radius-md); background: var(--surface);
 }
 loom-board-replay > div button { width: 2.25rem; min-height: 2.25rem; }
-loom-board-replay > div select { min-height: 2.25rem; padding-inline: .25rem; border: 0; background: var(--surface); color: var(--ink); font: inherit; }
+loom-board-replay .board-speed-picker { --settings-field-padding: .45rem; --settings-select-height: 2.25rem; width: 5.25rem; max-width: 100%; }
 loom-board-replay .board-sound-prompt {
   position: absolute; right: .375rem; bottom: .375rem; width: 2.25rem; height: 2.25rem;
   background: var(--surface); border: var(--border-width) solid var(--line); border-radius: var(--radius-md);
@@ -81,9 +81,9 @@ loom-board-replay .board-sound-prompt {
 [data-replaying] [data-tracing] :is(.diagram-paper, .diagram-label, .diagram-arrowhead) { opacity: var(--detail-opacity); }
 [data-replaying] .board-stroke[data-tracing] { fill-opacity: var(--detail-opacity); }
 [data-replaying] :is(.board-point, .board-annotation)[data-tracing] { opacity: var(--point-opacity); }
-loom-chat-board button:hover { background: var(--active); }
-loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true]:where(:not(.board-rail-expand, .board-tools-toggle))) { background: var(--active); }
-loom-chat-board :is(button[aria-pressed=true], button[aria-expanded=true]:where(:not(.board-rail-expand, .board-tools-toggle)), button:focus-visible) {
+loom-chat-board button:hover:where(:not(.board-sound-toggle)) { background: var(--active); }
+loom-chat-board :is(button[aria-pressed=true]:where(:not(.board-sound-toggle)), button[aria-expanded=true]:where(:not(.board-rail-expand, .board-tools-toggle))) { background: var(--active); }
+loom-chat-board :is(button[aria-pressed=true]:where(:not(.board-sound-toggle)), button[aria-expanded=true]:where(:not(.board-rail-expand, .board-tools-toggle)), button:focus-visible) {
   outline: var(--border-width) solid var(--focus-line); outline-offset: var(--focus-offset);
 }
 loom-chat-board button:disabled { opacity: .45; }
@@ -890,7 +890,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .settings-heading h2:focus { outline: none; }
 .settings-dialog fieldset {
   display: grid;
-  grid-template-columns: minmax(4.5em, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(6em, max-content) minmax(0, 1fr);
   grid-auto-rows: 1fr;
   gap: .6rem .8rem;
   align-items: center;
@@ -901,11 +901,11 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 .settings-dialog label { color: var(--muted); }
 .settings-select { position: relative; min-width: 0; }
-.settings-dialog select {
+.settings-dialog select, .board-speed-picker select {
   appearance: none;
   display: block;
   inline-size: 100%;
-  min-block-size: 2.5rem;
+  min-block-size: var(--settings-select-height, 2.5rem);
   padding-block: .35rem;
   padding-inline: var(--settings-field-padding) calc(var(--settings-field-padding) + 1.5rem);
   border: var(--border-width) solid var(--line);

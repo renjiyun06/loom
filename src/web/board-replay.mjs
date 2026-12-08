@@ -157,7 +157,7 @@ class StepNarration {
 }
 
 class BoardReplay extends BoardScene {
-  start(surface, snapshot, finish, focusControls, firstSound, loadAudio) {
+  start(surface, snapshot, finish, focusControls, startWithSound, loadAudio) {
     this.surface = surface;
     this.snapshot = snapshot;
     this.geometry = new Geometry().load(snapshot.document.geometry);
@@ -245,6 +245,9 @@ class BoardReplay extends BoardScene {
     this.rate = Number(document.documentElement.dataset.boardPlaybackRate ?? 1);
     this.narration = new StepNarration(loadAudio, () => this.updateSound(), this.rate);
     const speed = document.createElement('select');
+    const speedPicker = document.createElement('span');
+    speedPicker.className = 'settings-select board-speed-picker';
+    speedPicker.append(speed, LoomIcons.create('chevron-down'));
     speed.setAttribute('aria-label', '本次回放速度');
     for (const rate of [1, 1.25, 1.5, 2]) speed.add(new Option(rate + '×', String(rate)));
     speed.value = String(this.rate);
@@ -256,9 +259,10 @@ class BoardReplay extends BoardScene {
       if (this.narration.enabled && !this.narration.blocked) this.narration.disable();
       else this.narration.enable();
     });
+    this.soundButton.className = 'board-sound-toggle';
     this.soundPrompt = button('点按开启讲解', 'volume-2', () => this.narration.enable());
     this.soundPrompt.className = 'board-sound-prompt';
-    controls.append(this.previous, this.toggle, this.next, speed, this.soundButton, exit);
+    controls.append(this.previous, this.toggle, this.next, speedPicker, this.soundButton, exit);
     this.append(reveal, controls, this.soundPrompt);
     this.index = 0;
     this.elapsed = 0;
@@ -275,7 +279,7 @@ class BoardReplay extends BoardScene {
     this.observer.observe(this.surface);
     this.fontsChanged = () => { this.labelFrame = null; this.paint(); };
     document.fonts.addEventListener('loadingdone', this.fontsChanged);
-    if (firstSound) this.narration.enable();
+    if (startWithSound) this.narration.enable();
     else this.updateSound();
     this.schedule();
     if (focusControls) reveal.focus({preventScroll: true});

@@ -16,6 +16,8 @@ const passwordInput = $("password");
 const passwordToggle = $("passwordToggle");
 const composer = $("composer");
 const phoneChatHeader = $("phoneChatHeader");
+const phoneChatTools = $("phoneChatTools");
+const phoneHeaderGrip = $("phoneHeaderGrip");
 const sessionToolbar = $("sessionToolbar");
 const repoLink = $("repoLink");
 const messageInput = $("messageInput");
@@ -517,6 +519,45 @@ function restoreChatPosition(position) {
 
 const phoneNav = $("phoneNav");
 if (phoneNav) bindPhoneNavigation();
+if (phoneHeaderGrip) bindPhoneHeader();
+
+function setPhoneHeaderExpanded(open) {
+  if (!phoneChatTools || phoneChatTools.hidden === !open) return;
+  if (!open && phoneChatTools.contains(document.activeElement)) phoneHeaderGrip.focus({preventScroll:true});
+  phoneChatTools.hidden = !open;
+  phoneHeaderGrip.setAttribute("aria-expanded", String(open));
+  phoneHeaderGrip.setAttribute("aria-label", open ? "收起顶部工具栏" : "展开顶部工具栏");
+}
+
+function bindPhoneHeader() {
+  let start, dragged = false;
+  phoneHeaderGrip.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    start = {id:event.pointerId, x:event.clientX, y:event.clientY};
+    dragged = false;
+    phoneHeaderGrip.setPointerCapture(event.pointerId);
+  });
+  phoneHeaderGrip.addEventListener("pointerup", event => {
+    if (start?.id !== event.pointerId) return;
+    const dx = Math.abs(event.clientX - start.x), dy = event.clientY - start.y;
+    dragged = Math.max(dx, Math.abs(dy)) >= 8;
+    if (Math.abs(dy) >= 16 && Math.abs(dy) > dx) setPhoneHeaderExpanded(dy > 0);
+    start = null;
+  });
+  phoneHeaderGrip.addEventListener("lostpointercapture", () => { start = null; });
+  phoneHeaderGrip.addEventListener("click", event => {
+    if (!dragged || event.detail === 0) setPhoneHeaderExpanded(phoneChatTools.hidden);
+  });
+  phoneChatHeader.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !phoneChatTools.hidden) {
+      setPhoneHeaderExpanded(false);
+      phoneHeaderGrip.focus({preventScroll:true});
+    }
+  });
+  $("chat").addEventListener("click", event => {
+    if (!phoneChatHeader.contains(event.target)) setPhoneHeaderExpanded(false);
+  });
+}
 
 function syncPhoneNavigation(page, changed) {
   if (!phoneNav) return;
@@ -526,8 +567,9 @@ function syncPhoneNavigation(page, changed) {
     else link.removeAttribute("aria-current");
   }
   if (changed && authenticated && phoneNavigation.matches && !document.hidden) {
-    const header = page === "zhihu" ? $("phoneReaderPage") : page === "chat" ? phoneChatHeader : null;
-    header?.querySelector(".phone-nav-toggle")?.focus({preventScroll:true});
+    const toggle = page === "zhihu" ? $("phoneReaderPage")?.querySelector(".phone-nav-toggle") :
+      page === "chat" ? phoneHeaderGrip ?? phoneChatHeader?.querySelector(".phone-nav-toggle") : null;
+    toggle?.focus({preventScroll:true});
   }
 }
 
@@ -572,7 +614,7 @@ function syncWorkspacePage() {
   if (!$("activityPage")) return;
   if (phoneChatHeader && sessionToolbar) {
     const actions = newConversationButton.parentElement;
-    const parent = phoneNavigation.matches ? phoneChatHeader : sessionToolbar;
+    const parent = phoneNavigation.matches ? phoneChatTools ?? phoneChatHeader : sessionToolbar;
     if (actions.parentElement !== parent) {
       const active = document.activeElement;
       const focused = actions.contains(active) || active === repoLink ? active : null;
@@ -581,6 +623,7 @@ function syncWorkspacePage() {
         const links = phoneNavigation.matches ? newConversationButton.parentElement : $("navChat").parentElement;
         links.append(repoLink);
       }
+      if (focused && phoneNavigation.matches) setPhoneHeaderExpanded(true);
       focused?.focus({preventScroll: true});
     }
   }
@@ -608,6 +651,7 @@ function syncWorkspacePage() {
     history.replaceState({...history.state, chatId: workspaceChatId}, "");
   }
   const changed = workspacePage !== page;
+  if (!chat || !authenticated || !phoneNavigation.matches) setPhoneHeaderExpanded(false);
   if (changed) zhihuReader?.hide();
   const nextReader = authenticated && chat ? "chat" :
     business && chatBeforePanel && !phoneNavigation.matches ? "business" : null;

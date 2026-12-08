@@ -197,9 +197,12 @@ SOFTWARE.</metadata>
       </nav>
       <main class="chat" id="chat" aria-label="main">
         <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
-          <button class="phone-nav-toggle" type="button" aria-label="打开页面导航" aria-haspopup="dialog" aria-controls="phoneNav">
-            <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
-          </button>
+          <button class="phone-header-grip" id="phoneHeaderGrip" type="button" aria-label="展开顶部工具栏" aria-expanded="false" aria-controls="phoneChatTools"></button>
+          <div class="phone-chat-tools" id="phoneChatTools" hidden>
+            <button class="phone-nav-toggle" type="button" aria-label="打开页面导航" aria-haspopup="dialog" aria-controls="phoneNav">
+              <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
+            </button>
+          </div>
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="main活动、调用队列与画板" hidden>
           <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>

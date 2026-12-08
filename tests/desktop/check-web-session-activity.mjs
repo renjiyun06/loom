@@ -19,6 +19,12 @@ async function assertNoTooltips(page) {
   assert.deepEqual(tips, [], 'Unexpected hover tips');
 }
 
+async function openPhoneHeader(page) {
+  const grip = '#phoneHeaderGrip[aria-expanded="false"]';
+  if (await page.$eval('#phoneHeaderGrip', node => node.checkVisibility()) && await page.$(grip))
+    await page.click(grip);
+}
+
 async function controlPaint(page, selector) {
   return page.$eval(selector, control => [control, ...control.querySelectorAll('*'), control.closest('.composer')].filter(Boolean).map(node => {
     const style = getComputedStyle(node);
@@ -143,7 +149,7 @@ async function assertRepositoryLink(page, phone = false) {
   const href = 'a[href="https://github.com/renjiyun06/loom"]';
   assert.equal(await page.$('#settingsDialog ' + href), null);
   const placement = await page.$eval((phone ? '#phoneChatHeader' : '.workspace-nav') + ' ' + href, (link, phone) => {
-    const area = link.closest(phone ? '#phoneChatHeader' : '.workspace-nav');
+    const area = link.closest(phone ? '#phoneChatTools' : '.workspace-nav');
     const bounds = area.getBoundingClientRect(), box = link.getBoundingClientRect();
     const padding = getComputedStyle(area);
     const reset = document.querySelector('#newConversation').getBoundingClientRect();
@@ -208,6 +214,7 @@ async function assertChatTypography(page, container, phone = false) {
 }
 
 async function assertComposerLayout(page, phone = false) {
+  if (phone) await openPhoneHeader(page);
   await assertSharedIcons(page);
   await assertRepositoryLink(page, phone);
   await assertChatTypography(page, '#chat', phone);
@@ -3110,6 +3117,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(new URL(page.url()).hash, '#chat');
   await page.tap('#recordButton');
   await page.waitForSelector('#inlineVoice #recordingStrip #toggleRecording:enabled', {visible: true});
+  await openPhoneHeader(page);
   await page.tap('#phoneChatHeader .phone-nav-toggle');
   await page.tap('#phoneNav [href="#zhihu"]');
   await page.waitForSelector('#phoneReaderPage', {visible:true});
@@ -3612,9 +3620,34 @@ async function run() {
       await point('touchEnd');
     };
     const open = () => shell.waitForSelector(nav + '[open]', {visible:true});
+    const grip = '#phoneHeaderGrip';
+    await shell.waitForSelector(grip, {visible:true});
+    const gripBounds = () => shell.$eval(grip, node => {
+      const r = node.getBoundingClientRect();
+      return {x:r.x+r.width/2, y:r.y+r.height/2, top:document.querySelector('#messageScroll').getBoundingClientRect().top};
+    });
+    assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
+    const folded = await gripBounds();
+    assert.ok(folded.top <= 16);
+    await swipe(folded.x, folded.y, 1, 47);
     await shell.waitForSelector(chatLogo, {visible:true});
+    const expanded = await gripBounds();
+    assert.ok(expanded.top - folded.top >= 44);
+    await swipe(expanded.x, expanded.y, 1, -34);
+    await shell.waitForSelector(chatLogo, {hidden:true});
+    await swipe(110, 180, 0, 55);
+    assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
+    await shell.focus(grip);
+    await shell.keyboard.press('Enter');
+    await shell.waitForSelector(chatLogo, {visible:true});
+    await shell.keyboard.press('Escape');
+    await shell.waitForSelector(chatLogo, {hidden:true});
     await shell.type('#messageInput', '稍后继续');
     await shell.$eval('#messageInput', el => el.blur());
+    await shell.tap(grip);
+    await shell.tap('#messageInput');
+    await shell.waitForSelector(chatLogo, {hidden:true});
+    await shell.tap(grip);
     await shell.tap(chatLogo);
     await open();
     assert.deepEqual(await shell.$$eval(nav + ' a', links => links.map(link => link.textContent)), ['main','知乎推荐']);
@@ -3642,7 +3675,7 @@ async function run() {
     await shell.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
     const commandCount = readerCommands.length;
     await shell.goBack();
-    await shell.waitForSelector(chatLogo, {visible:true});
+    await shell.waitForSelector(grip, {visible:true});
     assert.equal(await shell.$eval('#messageInput', el => el.value), '稍后继续');
     await shell.goForward();
     await shell.waitForSelector(feed + ' .zh-story a', {visible:true});
@@ -3667,7 +3700,7 @@ async function run() {
     await shell.tap(readerLogo);
     await open();
     await shell.tap(nav + ' [href="#chat"]');
-    await shell.waitForSelector(chatLogo, {visible:true});
+    await shell.waitForSelector(grip, {visible:true});
     await shell.goBack();
     await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
     await runLabel('暂停筛选');
@@ -3679,7 +3712,7 @@ async function run() {
     await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
     assert.equal(new URL(shell.url()).hash, '#zhihu');
     await shell.goForward();
-    await shell.waitForSelector(chatLogo, {visible:true});
+    await shell.waitForSelector(grip, {visible:true});
     await shell.tap('#phoneActivityToggle');
     await shell.tap('#phoneBusinessTab');
     await shell.waitForSelector('#phoneBusinessCanvas', {visible:true});
@@ -4029,7 +4062,7 @@ async function run() {
     assert.equal(await shell.$eval('#messageInput', el => el.value), '主会话草稿');
     assert.equal(await shell.$('#chat [data-id="cedar-update-assistant"]'), null);
     await shell.setViewport({width: 390, height: 844});
-    await shell.waitForSelector('#phoneChatHeader .composer-session-actions', {visible:true});
+    await shell.waitForSelector('#phoneHeaderGrip', {visible:true});
     await shell.waitForSelector('#composer #chatIdentity #chatSession', {visible:true});
     await checkMode('default', 'eli5');
     await verifyPickerPosition();
@@ -4366,6 +4399,7 @@ async function run() {
   await assertModelStatus(shell, model.label, true);
   assert.ok(await shell.$('::-p-aria(重置模型上下文[role="button"])'));
   async function openSettings(error) {
+    await openPhoneHeader(shell);
     const bounds = () => shell.$$eval('#settingsDialog, #settingsModel ~ .picker-field, #saveSettings', nodes =>
       nodes.map(node => {
         const {x, y, width, height} = node.getBoundingClientRect();
@@ -5263,6 +5297,7 @@ async function run() {
           .map(node => node.id || node.localName));
       assert.deepEqual(highlighted, [], 'Tapping a control or its nested icon or label must not flash a background');
       const button = '#openSettings';
+      await openPhoneHeader(shell);
       const rest = await controlPaint(shell, button);
       const {x, y} = await shell.$eval(button, node => {
         const rect = node.getBoundingClientRect();

@@ -1880,6 +1880,34 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-queue-panel .queue-resize-edge { display: none; }
   .phone-activity-view .chat-turn-message { font-size: var(--type-body); line-height: var(--reading-leading); }
   .phone-chat-header {
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+  }
+  .phone-header-grip {
+    position: relative;
+    z-index: 1;
+    align-self: center;
+    order: 1;
+    display: grid;
+    place-items: center;
+    width: 4.5rem;
+    height: .75rem;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    touch-action: none;
+    cursor: pointer;
+  }
+  .phone-header-grip::before {
+    content: "";
+    width: 1.75rem;
+    height: .1875rem;
+    border-radius: 1rem;
+    background: var(--scrollbar-thumb);
+  }
+  .phone-header-grip::after { content: ""; position: absolute; inset: 0 0 -.75rem; }
+  .phone-chat-tools {
     --phone-logo-size: 1.75rem;
     display: grid;
     grid-template: "logo actions" auto / auto minmax(0, 1fr);
@@ -1887,8 +1915,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
     column-gap: .55rem;
     min-width: 0;
     padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));
-    border-block-end: var(--border-width) solid var(--line);
-    background: var(--surface);
   }
   .phone-nav-toggle {
     grid-area: logo;
@@ -1955,7 +1981,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 
 @media (max-width: 26rem) {
-  .phone-chat-header {
+  .phone-chat-tools {
     column-gap: .35rem;
     padding-inline: max(.35rem, env(safe-area-inset-left)) max(.35rem, env(safe-area-inset-right));
   }
@@ -1965,7 +1991,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 
 @media (max-width: 22rem) {
-  .phone-chat-header {
+  .phone-chat-tools {
     column-gap: .15rem;
     padding-inline: max(.2rem, env(safe-area-inset-left)) max(.2rem, env(safe-area-inset-right));
   }

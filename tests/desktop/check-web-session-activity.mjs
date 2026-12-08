@@ -4822,6 +4822,55 @@ async function run() {
   const touch = (type, x, y) => ax.send('Input.dispatchTouchEvent', {
     type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
   });
+  async function checkPhoneComposerFold() {
+    const button = '#phoneComposerToggle';
+    const historyHeight = () => shell.$eval('#messageScroll', node => node.clientHeight);
+    const waitForInput = expanded => shell.waitForFunction(expanded =>
+      document.querySelector('#phoneComposerToggle').getAttribute('aria-expanded') === String(expanded) &&
+      document.querySelector('#messageInput').checkVisibility() === expanded &&
+      !document.querySelector('#composer').getAnimations().some(a => a.playState === 'running'), {}, expanded);
+    async function drag(distance) {
+      const {x, y} = await shell.$eval(button, node => {
+        const r = node.getBoundingClientRect();
+        return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+      });
+      await touch('touchStart', x, y);
+      await touch('touchMove', x, y + distance);
+      await touch('touchEnd');
+    }
+    const previous = await shell.$eval('#messageInput', field => field.value);
+    await shell.type('#messageInput', '草稿');
+    await shell.$eval('#fileInput', field => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['draft'], 'fold.txt'));
+      field.files = transfer.files;
+      field.dispatchEvent(new Event('change', {bubbles: true}));
+    });
+    const originalHeight = await historyHeight();
+    await drag(32);
+    await waitForInput(false);
+    assert.ok(await historyHeight() > originalHeight + 40, 'Folding the composer should free space for messages');
+    assert.ok(await shell.$eval(button, node => node.innerText.trim() === '展开输入框' && document.activeElement !== document.querySelector('#messageInput')));
+    await shell.focus('#phoneActivityToggle');
+    await shell.keyboard.press('Enter');
+    await waitForPhoneDrawer(true);
+    await shell.keyboard.press('Escape');
+    await waitForPhoneDrawer(false);
+    await drag(-32);
+    await waitForInput(true);
+    assert.equal(await shell.$eval('#messageInput', field => field.value), previous + '草稿');
+    assert.ok(await shell.$eval('#draftFiles .attachment-name', file => file.checkVisibility() && file.textContent === 'fold.txt'));
+    await shell.tap(button);
+    await waitForInput(false);
+    await shell.focus(button);
+    await shell.keyboard.press('Space');
+    await waitForInput(true);
+    await shell.click('#draftFiles .attachment-remove');
+    await shell.$eval('#messageInput', (field, value) => {
+      field.value = value;
+      field.dispatchEvent(new Event('input', {bubbles: true}));
+    }, previous);
+  }
   async function swipeCodeBlock(selector = '[data-id="fixture-59"] pre') {
     await shell.$eval(selector, block => {
       block.scrollIntoView({block: 'center', behavior: 'instant'});
@@ -5122,6 +5171,7 @@ async function run() {
     assert.equal(requestsFixture.reads.length, phoneRequestReads, 'Entering a collapsed phone chat should not read delegation data');
     assert.equal(sessionListReads.length, rosterReads, 'A collapsed drawer should not fetch the session list');
     assert.equal(scopedActivityReads.length, otherReads, 'A collapsed drawer should not prefetch another session');
+    if (width === 390) await checkPhoneComposerFold();
     await assertPhoneScrollbars(shell);
     if (width === 390 || width === 932) await swipeCodeBlock();
     if (width === 390) {

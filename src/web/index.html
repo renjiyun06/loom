@@ -288,9 +288,16 @@ SOFTWARE.</metadata>
               <div class="draft-board-context" id="draftBoardContext" hidden>
                 <ul class="attachment-list" id="draftBoardRefs" aria-label="待发送的画板引用"></ul>
               </div>
-              <textarea id="messageInput" name="text" rows="2" aria-label="输入消息"></textarea>
+              <div class="composer-input-row">
+                <textarea id="messageInput" name="text" rows="2" aria-label="输入消息"></textarea>
+                <button class="phone-composer-toggle" id="phoneComposerToggle" type="button" aria-label="收起输入框"
+                        aria-expanded="true" aria-controls="messageInput draftFiles draftBoardContext composerStatus composerActions sessionToolbar">
+                  <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
+                  <span>展开输入框</span>
+                </button>
+              </div>
               <p class="composer-status" id="composerStatus" role="status" hidden></p>
-              <div class="composer-actions">
+              <div class="composer-actions" id="composerActions">
                 <div class="tool-buttons" role="group" aria-label="附件和语音">
                   <input type="file" id="fileInput" multiple hidden>
                   <button class="quiet composer-icon" type="button" id="attachButton" data-attach aria-label="添加附件">

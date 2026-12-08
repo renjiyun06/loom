@@ -35,6 +35,9 @@ const confirmRecordingButton = $("confirmRecording");
 const openSettingsButton = $("openSettings");
 const newConversationButton = $("newConversation");
 const settingsDialog = $("settingsDialog");
+const globalSettingsDialog = $("globalSettingsDialog");
+const boardDefaultSpeed = $("boardDefaultSpeed");
+let savedPlayback = {rate: 1, revision: 0};
 const settingsFields = $("settingsFields");
 const settingsModel = $("settingsModel");
 const settingsEffort = $("settingsEffort");
@@ -858,7 +861,7 @@ function renderNotificationSetting() {
   const note = permission === "unsupported" ? "当前浏览器不支持桌面通知。"
     : permission === "denied" ? "请在浏览器的站点设置中允许通知。"
       : notificationPermissionPending ? "等待浏览器授权…"
-        : notificationProblem || "所有聊天会话有新回复时提醒。启用后台推送后，关闭 Loom 标签页也能收到。";
+        : notificationProblem || "在当前浏览器接收所有会话的新回复。启用后台推送后，关闭 Loom 标签页也能收到。";
   setText($("notificationNote"), note);
 }
 
@@ -890,7 +893,7 @@ async function configureReplyPush(signal) {
     if (signal.aborted) return;
     notificationProblem = "后台推送暂不可用。保留一个 Loom 标签页即可接收所有会话的通知。";
   }
-  if (settingsDialog.open) renderNotificationSetting();
+  if (globalSettingsDialog.open) renderNotificationSetting();
 }
 
 async function unsubscribeReplyPush() {
@@ -989,7 +992,7 @@ function showReplyNotification({chat, id, ok}) {
   } catch {
     notificationProblem = "当前浏览器未能显示桌面通知。";
   }
-  if (settingsDialog.open) renderNotificationSetting();
+  if (globalSettingsDialog.open) renderNotificationSetting();
 }
 
 function visitReply(chat, id) {
@@ -1113,7 +1116,6 @@ async function showSettings() {
   settingsFast.checked = fast === true;
   showError("settingsError");
   showError("settingsNote", "正在读取设置…", true);
-  renderNotificationSetting();
   settingsDialog.showModal();
   updateToolbarControls();
   const request = new AbortController();
@@ -1187,12 +1189,42 @@ async function changeConversation(action, values) {
 }
 
 openSettingsButton.addEventListener("click", showSettings);
+function applyPlaybackPreference(value) {
+  if (!value || value.revision <= savedPlayback.revision) return;
+  savedPlayback = value;
+  document.documentElement.dataset.boardPlaybackRate = String(value.rate);
+  if (!boardDefaultSpeed.disabled) boardDefaultSpeed.value = String(value.rate);
+}
+function showGlobalSettings() {
+  if (!authenticated || globalSettingsDialog.open) return;
+  if (phoneNav?.open) phoneNav.close();
+  renderNotificationSetting();
+  globalSettingsDialog.showModal();
+}
+$("openGlobalSettings").addEventListener("click", showGlobalSettings);
+$("phoneGlobalSettings").addEventListener("click", showGlobalSettings);
+$("closeGlobalSettings").addEventListener("click", () => globalSettingsDialog.close());
+boardDefaultSpeed.addEventListener("change", async () => {
+  const rate = Number(boardDefaultSpeed.value);
+  boardDefaultSpeed.disabled = true;
+  showError("playbackError");
+  try {
+    applyPlaybackPreference(await api("preferences/playback", {method:"POST",
+      headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate})}));
+  } catch (error) {
+    if (error.status === 401) leaveChat(signInExpired);
+    else showError("playbackError", error.message);
+  } finally {
+    boardDefaultSpeed.disabled = false;
+    boardDefaultSpeed.value = String(savedPlayback.rate);
+  }
+});
 notificationToggle.addEventListener("click", toggleReplyNotifications);
 window.addEventListener("storage", (event) => {
   if (event.key !== notificationPreferenceKey) return;
   notificationsEnabled = event.newValue === "on";
   syncReplyNotifications();
-  if (settingsDialog.open) renderNotificationSetting();
+  if (globalSettingsDialog.open) renderNotificationSetting();
 });
 newConversationButton.addEventListener("click", () => changeConversation("new"));
 $("closeSettings").addEventListener("click", () => settingsDialog.close());
@@ -1270,6 +1302,7 @@ function resetChatView(switching = false) {
   setMainPaused?.(undefined);
   nextToolbarRead = 0;
   if (settingsDialog.open) settingsDialog.close();
+  if (!switching && globalSettingsDialog.open) globalSettingsDialog.close();
   showToolbarNotice();
   // The floating toolbar keeps its own destination when a canvas chat opens or closes.
   if (!switching || (voiceRecipients.hidden && !inlineVoice.dataset.recipient)) closeInlineVoice();
@@ -1371,6 +1404,7 @@ async function refreshState() {
     const previousSuspendedId = suspendedMessageId;
     if (latestSequence === undefined) historyBefore = state.nextBefore;
     authenticated = true;
+    applyPlaybackPreference(state.playback);
     if (draft.boardChanges === previousChanges) {
       draft.boardChanges = state.boardChanges ?? [];
       renderDraftBoardReferences();

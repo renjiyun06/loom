@@ -151,10 +151,31 @@ try {
     await listPage.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
     await listPage.goto(origin);
     await listPage.waitForSelector(gallery + ' .board-point', {visible: true});
+    await listPage.click('#openGlobalSettings');
+    assert.equal(await listPage.$('#settingsDialog #notificationToggle'), null);
+    await listPage.waitForSelector('#globalSettingsDialog #notificationToggle', {visible: true});
+    await listPage.select('#boardDefaultSpeed', '1.5');
+    await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1.5');
+    await listPage.click('#closeGlobalSettings');
+    const phoneContext = await browser.createBrowserContext();
+    try {
+      const mobile = await phoneContext.newPage();
+      await mobile.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
+      await mobile.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
+      await mobile.goto(origin);
+      await mobile.waitForSelector('#phoneChatHeader .phone-nav-toggle', {visible: true});
+      await mobile.tap('#phoneChatHeader .phone-nav-toggle');
+      await mobile.tap('#phoneGlobalSettings');
+      await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
+      assert.equal(await mobile.$eval('#boardDefaultSpeed', el => el.value), '1.5');
+      await mobile.tap('#closeGlobalSettings');
+    } finally { await phoneContext.close(); }
     await listPage.click(gallery + ' .board-tools-toggle');
     await listPage.click(gallery + ' .board-replay-open');
     await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.narration.enabled);
-    await listPage.waitForFunction(() => Boolean(document.querySelector('loom-board-replay')?.narration.source));
+    await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.narration.started);
+    assert.deepEqual(await listPage.$eval(gallery + ' loom-board-replay', p =>
+      [p.rate, p.narration.media.playbackRate, p.narration.media.preservesPitch]), [1.5, 1.5, true]);
     assert.equal(await listPage.$eval(gallery + ' loom-board-replay', async player => {
       const step = player.index;
       player.elapsed = player.duration;
@@ -168,13 +189,34 @@ try {
     await listPage.waitForSelector(gallery + ' loom-board-replay');
     assert.equal(await listPage.$eval(gallery + ' loom-board-replay', player => Boolean(player.narration.enabled)), false);
     await listPage.click(gallery + ' .board-replay-surface');
+    const speedControl = gallery + ' [aria-label="本次回放速度"]';
+    assert.equal(await listPage.$eval(speedControl, el => el.value), '1.5');
+    await listPage.select(speedControl, '2');
+    const drawingRate = await listPage.$eval(gallery + ' loom-board-replay', async player => {
+      player.elapsed = 0;
+      const start = performance.now();
+      await new Promise(resolve => setTimeout(resolve, 200));
+      return player.elapsed / (performance.now() - start);
+    });
+    assert.ok(drawingRate > 1.5 && drawingRate < 2.5, 'Drawing follows the selected 2× speed');
     await listPage.click(gallery + ' [aria-label="听讲解"]');
     await listPage.waitForFunction(() => {
       const narration = document.querySelector('loom-board-replay')?.narration;
-      return narration?.context?.state === 'running' && Boolean(narration.source);
+      return narration?.started && narration.media.playbackRate === 2;
     });
+    assert.equal(await listPage.$eval('#boardDefaultSpeed', el => el.value), '1.5');
+    await listPage.select(speedControl, '1.25');
+    assert.equal(await listPage.$eval(gallery + ' loom-board-replay', p => p.narration.media.playbackRate), 1.25);
     await listPage.click(gallery + ' [aria-label="关闭讲解"]');
     assert.equal(await listPage.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.source || p.narration.enabled)), false);
+    await listPage.click(gallery + ' [aria-label="返回最新版"]');
+    if (!await listPage.$eval(gallery + ' .board-replay-open', button => button.checkVisibility()))
+      await listPage.click(gallery + ' .board-tools-toggle');
+    await listPage.click(gallery + ' .board-replay-open');
+    await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.rate === 1.5);
+    await listPage.click('#openGlobalSettings');
+    await listPage.select('#boardDefaultSpeed', '1');
+    await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1');
   } finally { await listContext.close(); }
   messages.forEach((message, index) => { message.text = originalTexts[index]; });
   await page.reload();
@@ -183,7 +225,7 @@ try {
     await page.waitForSelector(selector + ' loom-board-replay', {visible: true});
     const state = await page.$eval(selector, board => {
       const player = board.querySelector('loom-board-replay'), surface = board.surface.getBoundingClientRect();
-      return [player.textContent.trim(), player.querySelector('div').checkVisibility(),
+      return [player.innerText.trim(), player.querySelector('div').checkVisibility(),
         player.getBoundingClientRect().height === surface.height,
         getComputedStyle(player.querySelector('.board-replay-surface')).backgroundColor];
     });
@@ -198,22 +240,25 @@ try {
   assert.equal(await page.$$eval('loom-board-replay', players => players.filter(p => p.narration.enabled).length), 1);
   await speaker.evaluate(player => player.scrollIntoView({block: 'center', behavior: 'instant'}));
   if (await speaker.$eval('.board-sound-prompt', b => b.checkVisibility())) await speaker.click('.board-sound-prompt');
-  await page.waitForFunction(p => p.narration.context.state === 'running' &&
-    p.narration.source?.buffer.getChannelData(0).some(sample => Math.abs(sample) > 0.01), {}, speaker);
+  await page.waitForFunction(p => p.narration.started && p.narration.media.currentTime > 0, {}, speaker);
+  assert.ok(await page.evaluate(async encoded => {
+    const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+    const buffer = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(bytes.buffer);
+    return buffer.getChannelData(0).some(sample => Math.abs(sample) > 0.01);
+  }, waves[0].toString('base64')));
   async function pressSpeakerControl(selector) {
     await (await speaker.$(selector)).focus();
     await page.keyboard.press('Space');
   }
   await pressSpeakerControl('.board-replay-surface');
   await pressSpeakerControl('button[aria-label="暂停"]');
-  await page.waitForFunction(p => p.narration.context.state === 'suspended', {}, speaker);
+  await page.waitForFunction(p => p.narration.media.paused, {}, speaker);
   await pressSpeakerControl('button[aria-label="下一步"]');
   assert.equal(await speaker.evaluate(p => Boolean(p.narration.source)), false);
   await pressSpeakerControl('button[aria-label="继续播放"]');
-  await page.waitForFunction(p => p.narration.context.state === 'running' && p.narration.index === 1 &&
-    Boolean(p.narration.source), {}, speaker);
+  await page.waitForFunction(p => p.narration.started && !p.narration.media.paused && p.narration.index === 1, {}, speaker);
   await pressSpeakerControl('button[aria-label="返回最新版"]');
-  await page.waitForFunction(p => p.narration.context.state === 'closed', {}, speaker);
+  await page.waitForFunction(p => !p.narration.source && p.narration.media.paused, {}, speaker);
   await page.$eval('#messageScroll', list => { list.scrollTop = list.scrollHeight; });
   await page.waitForFunction(() => !document.querySelector('loom-chat-board[data-replaying]'));
   await page.waitForSelector(panel + ' .board-point', {visible: true});

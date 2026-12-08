@@ -43,66 +43,85 @@ function button(label, icon, action) {
   return control;
 }
 
-// Keep one audio clock per player. A user gesture can unlock it before the authenticated
-// audio request completes, and suspending the clock preserves the position within a sentence.
+// Keep a single media element so native pitch correction and the user's playback
+// permission carry across steps. Blob URLs also work for authenticated public sessions.
 class StepNarration {
-  constructor(load, update) {
+  constructor(load, update, rate) {
     this.load = load;
     this.update = update;
+    this.rate = rate;
     this.playing = true;
     this.index = 0;
   }
 
-  get blocked() {
-    return this.enabled && this.playing && this.context?.state !== 'running';
-  }
   get waiting() {
-    return this.enabled && !this.blocked && !this.done;
+    return this.enabled && this.playing && !this.blocked && !this.done;
   }
   enable() {
     try {
-      this.context ??= new AudioContext();
-      this.context.onstatechange = this.update;
+      if (!this.media) {
+        this.media = new Audio();
+        this.media.preservesPitch = true;
+        this.media.onended = () => {
+          if (this.source && this.media.currentSrc === this.source) this.done = true;
+        };
+        // A short silent WAV lets a tap unlock playback before the API supplies the first clip.
+        const silence = atob('UklGRjQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YRAAAACAgICAgICAgICAgICAgICA');
+        this.primer = URL.createObjectURL(new Blob([Uint8Array.from(silence, c => c.charCodeAt(0))], {type: 'audio/wav'}));
+      }
       this.failed = false;
       this.enabled = true;
-      if (this.playing) {
-        this.resume();
-        if (!this.request) this.loadStep();
-      }
+      if (this.playing) this.resume();
     } catch { this.fail(); }
     this.update();
   }
   resume() {
-    // A blocked resume can remain pending until the next gesture.
-    this.context.resume().catch(() => this.update());
+    if (this.done) return;
+    this.blocked = false;
+    if (!this.source) this.media.src = this.primer;
+    this.playMedia();
+    if (!this.request) this.loadStep();
+  }
+  playMedia() {
+    const src = this.media.src;
+    this.setRate(this.rate);
+    this.media.play().then(() => {
+      if (this.source === src) this.started = true;
+    }).catch(error => {
+      if (!this.enabled || !this.playing || this.media.src !== src || error.name === 'AbortError') return;
+      if (error.name === 'NotAllowedError') {
+        this.blocked = true;
+        this.update();
+      } else this.fail();
+    });
+  }
+  setRate(rate) {
+    this.rate = rate;
+    if (this.media) {
+      this.media.defaultPlaybackRate = rate;
+      this.media.playbackRate = rate;
+    }
   }
   setPlaying(playing) {
     this.playing = playing;
     if (!this.enabled) return;
-    if (playing) {
-      this.resume();
-      if (!this.request) this.loadStep();
-    } else this.context.suspend().catch(() => {});
+    if (playing) this.resume();
+    else this.media.pause();
     this.update();
   }
   step(index) {
     this.clearStep();
     this.index = index;
-    if (this.enabled && this.playing) this.loadStep();
+    if (this.enabled && this.playing && !this.blocked) this.loadStep();
   }
   async loadStep() {
     const request = this.request = new AbortController();
-    this.done = false;
     try {
       const blob = await this.load(this.index, request.signal);
       if (request.signal.aborted) return;
-      const buffer = await this.context.decodeAudioData(await blob.arrayBuffer());
-      if (request.signal.aborted) return;
-      const source = this.source = this.context.createBufferSource();
-      source.buffer = buffer;
-      source.connect(this.context.destination);
-      source.onended = () => { this.done = true; };
-      source.start();
+      this.source = URL.createObjectURL(blob);
+      this.media.src = this.source;
+      if (this.playing && !this.blocked) this.playMedia();
     } catch {
       if (!request.signal.aborted) this.fail();
     }
@@ -110,16 +129,19 @@ class StepNarration {
   clearStep() {
     this.request?.abort();
     this.request = null;
-    if (this.source) {
-      this.source.onended = null;
-      this.source.stop();
-      this.source.disconnect();
-      this.source = null;
+    if (this.media) {
+      this.media.pause();
+      this.media.removeAttribute('src');
+      this.media.load();
     }
+    if (this.source) URL.revokeObjectURL(this.source);
+    this.source = null;
+    this.started = false;
     this.done = false;
   }
   disable() {
     this.enabled = false;
+    this.blocked = false;
     this.clearStep();
     this.update();
   }
@@ -128,11 +150,9 @@ class StepNarration {
     this.disable();
   }
   close() {
+    this.enabled = false;
     this.clearStep();
-    if (this.context) {
-      this.context.onstatechange = null;
-      this.context.close().catch(() => {});
-    }
+    if (this.primer) URL.revokeObjectURL(this.primer);
   }
 }
 
@@ -222,14 +242,23 @@ class BoardReplay extends BoardScene {
     this.toggle = button('暂停', 'pause', () => this.togglePlaying());
     this.next = button('下一步', 'chevron-right', () => this.seek(this.index + 1));
     const exit = button('返回最新版', 'x', finish);
-    this.narration = new StepNarration(loadAudio, () => this.updateSound());
+    this.rate = Number(document.documentElement.dataset.boardPlaybackRate ?? 1);
+    this.narration = new StepNarration(loadAudio, () => this.updateSound(), this.rate);
+    const speed = document.createElement('select');
+    speed.setAttribute('aria-label', '本次回放速度');
+    for (const rate of [1, 1.25, 1.5, 2]) speed.add(new Option(rate + '×', String(rate)));
+    speed.value = String(this.rate);
+    speed.onchange = () => {
+      this.rate = Number(speed.value);
+      this.narration.setRate(this.rate);
+    };
     this.soundButton = button('听讲解', 'volume-off', () => {
       if (this.narration.enabled && !this.narration.blocked) this.narration.disable();
       else this.narration.enable();
     });
     this.soundPrompt = button('点按开启讲解', 'volume-2', () => this.narration.enable());
     this.soundPrompt.className = 'board-sound-prompt';
-    controls.append(this.previous, this.toggle, this.next, this.soundButton, exit);
+    controls.append(this.previous, this.toggle, this.next, speed, this.soundButton, exit);
     this.append(reveal, controls, this.soundPrompt);
     this.index = 0;
     this.elapsed = 0;
@@ -567,12 +596,12 @@ class BoardReplay extends BoardScene {
     let last = performance.now();
     const tick = now => {
       if (!this.playing || !this.isConnected) return;
-      if (!this.groups || this.loadingWriting || (this.narration.waiting && !this.narration.source)) {
+      if (!this.groups || this.loadingWriting || (this.narration.waiting && !this.narration.started)) {
         last = now;
         this.frame = requestAnimationFrame(tick);
         return;
       }
-      this.elapsed += Math.min(100, now - last);
+      this.elapsed += Math.min(100, now - last) * this.rate;
       last = now;
       this.paint();
       if (this.elapsed >= this.duration && !this.narration.waiting) {

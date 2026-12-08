@@ -958,6 +958,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       // Already-open tabs still read these three fields from the previous queue format.
       if (!response.destroyed) respond(response, 200, {current: queue.current, waiting: queue.waiting, paused: queue.paused === true,
         next: queue.waiting[0] ?? null, suspended: null, pendingInputs: []});
+    } else if (method === 'POST' && url.pathname === '/api/preferences/playback') {
+      const body = await jsonBody(request, 256, '画板播放速度');
+      if (![1, 1.25, 1.5, 2].includes(body?.rate)) throw new WebError(400, '请选择有效的画板播放速度。');
+      respond(response, 200, loginSessions.savePlaybackRate(username, body.rate));
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
         const value = await readSnapshot(cacheFor(stateCaches, chatId), async () => {
@@ -967,7 +971,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         });
         return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
-      if (!response.destroyed) respond(response, 200, state);
+      if (!response.destroyed) {
+        const playback = loginSessions.playbackPreference(username);
+        respond(response, 200, playback ? {...state, playback} : state);
+      }
     } else if (method === 'GET' && url.pathname === '/api/history') {
       const cursor = url.searchParams.get('before');
       const before = Number(cursor);

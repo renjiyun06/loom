@@ -4267,7 +4267,7 @@ async function run() {
   await assertModelStatus(shell, model.label, true);
   assert.ok(await shell.$('::-p-aria(重置模型上下文[role="button"])'));
   async function openSettings(error) {
-    const bounds = () => shell.$$eval('#settingsDialog, #settingsModel, #notificationToggle, #saveSettings', nodes =>
+    const bounds = () => shell.$$eval('#settingsDialog, #settingsModel, #saveSettings', nodes =>
       nodes.map(node => {
         const {x, y, width, height} = node.getBoundingClientRect();
         return {id: node.id, edges: [x, y, width, height]};
@@ -4288,7 +4288,7 @@ async function run() {
     } else {
       await shell.waitForSelector('#settingsFields:not([disabled]) #settingsModel option');
       const ready = await bounds();
-      assert.equal(opening.length, 4);
+      assert.equal(opening.length, 3);
       for (const [i, {id, edges}] of opening.entries()) {
         assert.equal(ready[i].id, id);
         assert.ok(edges.every((value, j) => Math.abs(value - ready[i].edges[j]) <= 1),

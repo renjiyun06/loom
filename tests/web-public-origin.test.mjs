@@ -592,8 +592,21 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(publicOrigin, message.audio.url, {headers: {Origin: otherPort}})).status, 401);
   assert.equal((await request(lan, message.audio.url)).status, 401);
 
+  await t.test('the account playback rate is shared across origins and rejects unsupported speeds', async () => {
+    const save = (rate, headers) => request(publicOrigin, '/api/preferences/playback', {
+      method: 'POST', headers: {Origin: publicOrigin, 'Content-Type': 'application/json', ...headers},
+      body: JSON.stringify({rate}),
+    });
+    assert.equal((await save(1.5, {})).status, 401);
+    assert.equal((await save(1.5, {Authorization, Origin: otherPort})).status, 403);
+    assert.equal((await save(99, {Authorization})).status, 400);
+    assert.equal((await save(1.5, {Authorization})).status, 200);
+    const other = await request(lan, '/api/state', {headers: {Cookie}});
+    assert.equal(JSON.parse(other.body).playback.rate, 1.5);
+  });
   loginSessions.close();
   loginSessions = new LoginSessions(sessionFile);
+  assert.equal(loginSessions.playbackPreference(username).rate, 1.5);
   handler = freshHandler();
   const restoredState = await request(publicOrigin, '/api/state', {headers: {Authorization}});
   assert.equal(restoredState.status, 200);

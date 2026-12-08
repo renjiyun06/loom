@@ -386,7 +386,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
   body: $("chatActivityPanel"),
   phone: phoneActivityDrawer && {
     drawer: phoneActivityDrawer, toggle: $("phoneActivityToggle"), label: $("phoneActivitySummary"),
-    content: $("phoneActivityContent"), messages: messageScroll,
+    content: $("phoneActivityContent"), messages: messageScroll, composerSlot: $("phoneComposerSlot"), composer,
     activityTab: $("phoneActivityTab"), queueTab: $("phoneQueueTab"),
     onQueueToggle(open) {
       drawerQueueOpen = open;
@@ -2912,58 +2912,6 @@ function resizeComposer() {
   }
   if (following) scrollToLatest();
 }
-
-function bindPhoneComposer(toggle) {
-  let gesture, ignoreClick = false, motion;
-  function setCollapsed(collapsed, animate = true) {
-    if (composer.hasAttribute("data-collapsed") === collapsed) return;
-    const before = composer.getBoundingClientRect().height;
-    motion?.cancel();
-    if (collapsed) toggle.focus({preventScroll: true});
-    composer.toggleAttribute("data-collapsed", collapsed);
-    toggle.setAttribute("aria-expanded", String(!collapsed));
-    setButtonLabel(toggle, collapsed ? "展开输入框" : "收起输入框");
-    if (!collapsed) resizeComposer();
-    if (animate && before && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      const after = composer.getBoundingClientRect().height;
-      motion = composer.animate([before, after].map(height => ({height: height + "px", overflow: "clip", alignContent: "start"})),
-        {duration: 160, easing: "ease-out"});
-    }
-  }
-  toggle.addEventListener("pointerdown", event => {
-    if (!event.isPrimary || event.button !== 0) return;
-    if (document.activeElement === messageInput) event.preventDefault();
-    gesture = {id: event.pointerId, x: event.clientX, y: event.clientY};
-    ignoreClick = false;
-    toggle.setPointerCapture(event.pointerId);
-  });
-  toggle.addEventListener("pointerup", event => {
-    if (gesture?.id !== event.pointerId) return;
-    const dx = Math.abs(event.clientX - gesture.x), dy = event.clientY - gesture.y;
-    if (Math.max(dx, Math.abs(dy)) >= 20) {
-      ignoreClick = true;
-      if (Math.abs(dy) > dx) setCollapsed(dy > 0);
-    } else if (event.pointerType === "touch") {
-      // A mobile browser can suppress the compatibility click after the form moves.
-      ignoreClick = true;
-      setCollapsed(!composer.hasAttribute("data-collapsed"));
-    }
-    gesture = undefined;
-  });
-  toggle.addEventListener("lostpointercapture", () => { gesture = undefined; });
-  toggle.addEventListener("click", event => {
-    if (!(ignoreClick && event.detail)) setCollapsed(!composer.hasAttribute("data-collapsed"));
-    ignoreClick = false;
-  });
-  phoneNavigation.addEventListener("change", () => {
-    if (!phoneNavigation.matches) {
-      motion?.cancel();
-      setCollapsed(false, false);
-    }
-  });
-}
-
-if ($("phoneComposerToggle")) bindPhoneComposer($("phoneComposerToggle"));
 
 function renderDraftFiles() {
   renderChatAttachments();

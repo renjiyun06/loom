@@ -672,7 +672,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   grid-area: 1 / 2 / 3 / 3; align-self: stretch; justify-self: start;
   position: relative; margin-inline-start: -.3125rem;
 }
-.phone-chat-header, .phone-activity-drawer, .phone-reader-page, .phone-composer-toggle { display: none; }
+.phone-chat-header, .phone-activity-drawer, .phone-reader-page { display: none; }
 :is(.history, .composer-wrap) {
   width: min(100%, var(--inner-width));
   margin-inline: auto;
@@ -1737,19 +1737,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .shell { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
   .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .composer-input-row { display: flex; align-items: flex-start; }
-  .composer-input-row textarea { min-width: 0; flex: 1; }
-  .phone-composer-toggle {
-    display: inline-flex; flex: none; align-items: center; justify-content: center; gap: .4rem;
-    width: 2.75rem; min-height: 2.75rem; padding: 0; border: 0; border-radius: var(--radius-sm);
-    background: transparent; color: var(--muted); font-size: var(--type-small); touch-action: none; user-select: none;
-  }
-  .phone-composer-toggle .ui-icon { width: 1rem; height: 1rem; }
-  .phone-composer-toggle[aria-expanded="true"] span { display: none; }
-  .phone-composer-toggle[aria-expanded="false"] { width: 100%; }
-  .phone-composer-toggle[aria-expanded="false"] .ui-icon { transform: rotate(180deg); }
-  #composer[data-collapsed] > :not(.composer-input-row), #composer[data-collapsed] textarea { display: none; }
-  #composer[data-collapsed] > .composer-actions:has(.recording:not([hidden])) { display: grid; }
+  .phone-composer-slot[inert] { max-height: 0; visibility: hidden; overflow: clip; }
+  .phone-activity-drawer[data-dragging] + .phone-composer-slot { visibility: visible; overflow: clip; }
   .phone-activity-drawer {
     --preview-height: 2.125rem;
     position: relative;

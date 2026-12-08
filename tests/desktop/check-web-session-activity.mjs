@@ -550,8 +550,8 @@ async function assertPhoneActivityCollapsed(page) {
     const tabs = ['phoneActivityTab', 'phoneBusinessTab'].map(id => document.getElementById(id));
     const bounds = drawer.getBoundingClientRect();
     return {collapsed: toggle.getAttribute('aria-expanded') === 'false' && content?.inert && content.getBoundingClientRect().height <= 1,
-      drawer: drawer.nextElementSibling?.id === 'composer' &&
-        toggle.getAttribute('aria-controls') === content?.id && content.getAttribute('role') === 'region',
+      drawer: drawer.nextElementSibling?.contains(document.querySelector('#composer')) &&
+        toggle.getAttribute('aria-controls') === 'phoneActivityContent composer' && content.getAttribute('role') === 'region',
       fullWidth: Math.abs(box.left - bounds.left) <= 1 && Math.abs(box.right - bounds.right) <= 1,
       hiddenTabs: tabs.every(tab => !tab.checkVisibility() && !tab.getClientRects().length),
       height: bounds.height, gap: input.top - bounds.bottom,
@@ -4823,20 +4823,22 @@ async function run() {
     type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x: Math.round(x), y: Math.round(y), id: 1}],
   });
   async function checkPhoneComposerFold() {
-    const button = '#phoneComposerToggle';
+    const button = '#phoneActivityToggle';
     const historyHeight = () => shell.$eval('#messageScroll', node => node.clientHeight);
     const waitForInput = expanded => shell.waitForFunction(expanded =>
-      document.querySelector('#phoneComposerToggle').getAttribute('aria-expanded') === String(expanded) &&
-      document.querySelector('#messageInput').checkVisibility() === expanded &&
-      !document.querySelector('#composer').getAnimations().some(a => a.playState === 'running'), {}, expanded);
-    async function drag(distance) {
-      const {x, y} = await shell.$eval(button, node => {
-        const r = node.getBoundingClientRect();
-        return {x: r.x + r.width / 2, y: r.y + r.height / 2};
-      });
-      await touch('touchStart', x, y);
-      await touch('touchMove', x, y + distance);
-      await touch('touchEnd');
+      document.querySelector('#phoneComposerSlot').inert !== expanded &&
+      document.querySelector('#messageInput').checkVisibility({visibilityProperty: true}) === expanded &&
+      (document.querySelector('#phoneComposerSlot').clientHeight > 0) === expanded, {}, expanded);
+    async function dragComposer(distance, cancel = false) {
+      const start = await drawerPosition();
+      await touch('touchStart', start.x, start.y);
+      const preview = 20 * Math.sign(distance);
+      await touch('touchMove', start.x, start.y + preview);
+      await shell.waitForFunction(({top, preview}) =>
+        Math.abs(document.querySelector('#phoneActivityDrawer').getBoundingClientRect().top - top - preview) <= 2,
+        {timeout: 3000}, {top: start.top, preview});
+      await touch('touchMove', start.x, start.y + distance);
+      await touch(cancel ? 'touchCancel' : 'touchEnd');
     }
     const previous = await shell.$eval('#messageInput', field => field.value);
     await shell.type('#messageInput', '草稿');
@@ -4847,24 +4849,30 @@ async function run() {
       field.dispatchEvent(new Event('change', {bubbles: true}));
     });
     const originalHeight = await historyHeight();
-    await drag(32);
+    assert.equal(await shell.$('#phoneComposerToggle'), null);
+    await dragComposer(56, true);
+    await waitForInput(true);
+    await dragComposer(60);
     await waitForInput(false);
     assert.ok(await historyHeight() > originalHeight + 40, 'Folding the composer should free space for messages');
-    assert.ok(await shell.$eval(button, node => node.innerText.trim() === '展开输入框' && document.activeElement !== document.querySelector('#messageInput')));
-    await shell.focus('#phoneActivityToggle');
-    await shell.keyboard.press('Enter');
-    await waitForPhoneDrawer(true);
-    await shell.keyboard.press('Escape');
     await waitForPhoneDrawer(false);
-    await drag(-32);
+    assert.ok(await shell.$eval(button, node => node === document.activeElement && node.innerText.includes('展开输入框')));
+    // Even a long upward swipe from the bottom should stop at the input.
+    await dragComposer(-240);
     await waitForInput(true);
+    await waitForPhoneDrawer(false);
     assert.equal(await shell.$eval('#messageInput', field => field.value), previous + '草稿');
     assert.ok(await shell.$eval('#draftFiles .attachment-name', file => file.checkVisibility() && file.textContent === 'fold.txt'));
-    await shell.tap(button);
-    await waitForInput(false);
-    await shell.focus(button);
-    await shell.keyboard.press('Space');
+    await dragPhoneDrawer(true);
     await waitForInput(true);
+    await dragPhoneDrawer(false);
+    await waitForInput(true);
+    await shell.focus(button);
+    await shell.keyboard.press('ArrowDown');
+    await waitForInput(false);
+    await shell.tap(button);
+    await waitForInput(true);
+    await waitForPhoneDrawer(false);
     await shell.click('#draftFiles .attachment-remove');
     await shell.$eval('#messageInput', (field, value) => {
       field.value = value;

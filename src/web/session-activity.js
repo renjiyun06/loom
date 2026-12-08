@@ -902,8 +902,11 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  function bindPhoneDrawer({drawer, toggle, content, messages}, panel, setPanelOpen) {
-    let expanded = false, panelOpen = false, closing = false, height = 0, maximum = 0, drag, skipClick = false;
+  function bindPhoneDrawer({drawer, toggle, content, messages, composerSlot, composer}, panel, setPanelOpen) {
+    // The shared grip rests at three positions: summary only, composer, and tabbed panel.
+    const folded = 0, input = 1, tabs = 2;
+    const summaryPrefix = toggle.querySelector(".sr-only");
+    let level = input, panelOpen = false, closing = false, height = 0, maximum = 0, drag, skipClick = false;
 
     function present(open) {
       if (panelOpen === open) return;
@@ -914,7 +917,10 @@ globalThis.LoomSessionActivity = (() => {
 
     function updateLabel() {
       if (height > 0) toggle.setAttribute("aria-label", "收起" + phoneViewLabels[drawer.dataset.view]);
-      else toggle.removeAttribute("aria-label");
+      else {
+        toggle.removeAttribute("aria-label");
+        text(summaryPrefix, level === folded ? "展开输入框，" : "展开活动记录，");
+      }
     }
     function paint(value) {
       height = Math.max(0, Math.min(maximum, value));
@@ -946,7 +952,7 @@ globalThis.LoomSessionActivity = (() => {
       const limit = Math.floor(Math.min(room * .66, visibleHeight * .55));
       if (maximum !== limit) {
         maximum = limit;
-        paint(drag ? height : expanded ? maximum : 0);
+        paint(drag ? height : level === tabs ? maximum : 0);
       }
       // Keep the rows painted as the drawer slides shut. The observer also
       // handles an immediate close when the user prefers reduced motion.
@@ -957,10 +963,13 @@ globalThis.LoomSessionActivity = (() => {
     observer.observe(drawer);
     window.visualViewport?.addEventListener("resize", measure);
 
-    function settle(open) {
-      expanded = open;
-      if (!open && panelOpen) closing = true;
-      paint(open ? maximum : 0);
+    function settle(next) {
+      level = Math.min(tabs, Math.max(folded, next));
+      if (level === folded && composer.contains(document.activeElement)) toggle.focus({preventScroll: true});
+      composerSlot.inert = level === folded;
+      composerSlot.style.removeProperty("max-height");
+      if (level !== tabs && panelOpen) closing = true;
+      paint(level === tabs ? maximum : 0);
     }
     function endDrag() {
       if (!drag) return;
@@ -977,48 +986,71 @@ globalThis.LoomSessionActivity = (() => {
       if (document.activeElement?.matches("textarea")) event.preventDefault();
       measure();
       skipClick = false;
-      drag = {id: event.pointerId, y: event.clientY, start: drawerTravel(), moved: false};
+      drag = {id: event.pointerId, x: event.clientX, y: event.clientY, start: drawerTravel(),
+        composerHeight: composer.getBoundingClientRect().height, moved: false};
       toggle.setPointerCapture(event.pointerId);
     }
     function move(event) {
       if (drag?.id !== event.pointerId) return;
       const delta = drag.y - event.clientY;
-      if (!drag.moved && Math.abs(delta) < 5) return;
+      if (!drag.moved && (Math.abs(delta) < 5 || Math.abs(delta) < Math.abs(event.clientX - drag.x))) return;
       drag.moved = true;
       drawer.dataset.dragging = "true";
-      paint(drag.start + delta);
+      if (level === folded || (level === input && delta < 0)) {
+        const visible = (level === folded ? 0 : drag.composerHeight) + delta;
+        composerSlot.style.maxHeight = Math.max(0, Math.min(drag.composerHeight, visible)) + "px";
+        paint(0);
+      } else {
+        composerSlot.style.removeProperty("max-height");
+        paint(drag.start + delta);
+      }
     }
     function release(event) {
       if (drag?.id !== event.pointerId) return;
       move(event);
       const delta = drag.y - event.clientY;
-      const threshold = Math.min(maximum * .35, 56);
-      const open = drag.moved && Math.abs(delta) >= threshold ? delta > 0 : expanded;
+      const throughComposer = level === folded || (level === input && delta < 0);
+      const threshold = throughComposer ? Math.min(drag.composerHeight * .35, 32) : Math.min(maximum * .35, 56);
+      const step = drag.moved && Math.abs(delta) >= threshold ? Math.sign(delta) : 0;
+      const horizontal = !drag.moved && Math.abs(event.clientX - drag.x) >= 8;
+      const tap = !drag.moved && !horizontal && event.pointerType === "touch";
       endDrag();
-      settle(open);
+      if (tap || horizontal) skipClick = true;
+      settle(tap ? (level === tabs ? input : level + 1) : level + step);
     }
     function cancel(event) {
       if (drag?.id !== event.pointerId) return;
       endDrag();
-      settle(expanded);
+      settle(level);
     }
     toggle.addEventListener("pointerdown", start);
     toggle.addEventListener("pointermove", move);
     toggle.addEventListener("pointerup", release);
     toggle.addEventListener("pointercancel", cancel);
     toggle.addEventListener("lostpointercapture", cancel);
+    // Touch release already moved the grip. A synthesized click at its old
+    // position could select a tab or focus the composer underneath it.
+    toggle.addEventListener("touchend", event => event.preventDefault(), {passive: false});
     toggle.addEventListener("click", event => {
       if (drawer.hidden) return;
       if (skipClick && event.detail) {skipClick = false; return;}
       measure();
-      settle(!expanded);
+      settle(level === tabs ? input : level + 1);
+    });
+    toggle.addEventListener("keydown", event => {
+      if (!["ArrowUp", "ArrowDown"].includes(event.key) || event.isComposing) return;
+      event.preventDefault();
+      endDrag();
+      measure();
+      settle(level + (event.key === "ArrowUp" ? 1 : -1));
     });
     document.addEventListener("keydown", event => {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || !height || drawer.hidden ||
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || drawer.hidden ||
+          (!height && (level !== input || event.target !== toggle)) ||
           document.querySelector("dialog:modal")) return;
       event.preventDefault();
       endDrag();
-      settle(false);
+      settle(level - 1);
       toggle.focus({preventScroll: true});
     });
 
@@ -1027,7 +1059,7 @@ globalThis.LoomSessionActivity = (() => {
       updateLabel,
       collapse() {
         endDrag();
-        settle(false);
+        settle(input);
         if (drawer.hidden || !content.contains(panel)) present(false);
       },
     };

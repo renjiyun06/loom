@@ -38,6 +38,7 @@ const settingsDialog = $("settingsDialog");
 const globalSettingsDialog = $("globalSettingsDialog");
 const boardDefaultSpeed = $("boardDefaultSpeed");
 let savedPlayback = {rate: 1, revision: 0};
+let globalDraft;
 const settingsFields = $("settingsFields");
 const settingsModel = $("settingsModel");
 const settingsEffort = $("settingsEffort");
@@ -323,7 +324,6 @@ let settingsRead;
 let modeRead, nextModeRead = 0;
 let publicToken;
 let notificationsEnabled = false;
-let notificationPermissionPending = false;
 let notificationProblem = "";
 let replyFeed, replyTarget, replyRegistration;
 const replyNotifications = new Set();
@@ -854,14 +854,13 @@ function notificationPermission() {
 
 function renderNotificationSetting() {
   const permission = notificationPermission();
-  const enabled = notificationsEnabled && permission === "granted";
-  notificationToggle.disabled = notificationPermissionPending || permission === "unsupported" || permission === "denied";
-  setText(notificationToggle, enabled ? "关闭" : "开启");
-  notificationToggle.setAttribute("aria-label", enabled ? "关闭桌面通知" : "开启桌面通知");
+  notificationToggle.disabled = permission === "unsupported" || permission === "denied";
+  notificationToggle.checked = !notificationToggle.disabled &&
+    (globalDraft?.notifications ?? (notificationsEnabled && permission === "granted"));
   const note = permission === "unsupported" ? "当前浏览器不支持桌面通知。"
     : permission === "denied" ? "请在浏览器的站点设置中允许通知。"
-      : notificationPermissionPending ? "等待浏览器授权…"
-        : notificationProblem || "在当前浏览器接收所有会话的新回复。启用后台推送后，关闭 Loom 标签页也能收到。";
+      : globalDraft?.requestingPermission ? "等待浏览器授权…"
+        : notificationProblem || "通知仅在当前浏览器生效。";
   setText($("notificationNote"), note);
 }
 
@@ -945,29 +944,6 @@ function saveNotificationPreference(enabled) {
   } catch {}
   syncReplyNotifications();
   if (!enabled) unsubscribeReplyPush();
-}
-
-async function toggleReplyNotifications() {
-  if (notificationToggle.disabled) return;
-  const permission = notificationPermission();
-  notificationProblem = "";
-  if (notificationsEnabled && permission === "granted") {
-    saveNotificationPreference(false);
-    renderNotificationSetting();
-    return;
-  }
-  notificationPermissionPending = true;
-  renderNotificationSetting();
-  try {
-    if (permission === "granted" || await Notification.requestPermission() === "granted") {
-      saveNotificationPreference(true);
-    }
-  } catch {
-    notificationProblem = "无法请求浏览器通知权限。";
-  } finally {
-    notificationPermissionPending = false;
-    renderNotificationSetting();
-  }
 }
 
 function showReplyNotification({chat, id, ok}) {
@@ -1193,33 +1169,81 @@ function applyPlaybackPreference(value) {
   if (!value || value.revision <= savedPlayback.revision) return;
   savedPlayback = value;
   document.documentElement.dataset.boardPlaybackRate = String(value.rate);
-  if (!boardDefaultSpeed.disabled) boardDefaultSpeed.value = String(value.rate);
+  if (globalDraft?.rate === undefined) boardDefaultSpeed.value = String(value.rate);
 }
 function showGlobalSettings() {
   if (!authenticated || globalSettingsDialog.open) return;
   if (phoneNav?.open) phoneNav.close();
+  globalDraft = {};
+  boardDefaultSpeed.value = String(savedPlayback.rate);
+  showError("globalSettingsError");
+  setGlobalSaving(false);
   renderNotificationSetting();
   globalSettingsDialog.showModal();
+}
+function setGlobalSaving(saving) {
+  $("globalSettingsFields").disabled = saving;
+  $("closeGlobalSettings").disabled = saving;
+  $("saveGlobalSettings").disabled = saving;
+  window.LoomLoading.setText($("saveGlobalSettings"), saving ? "正在保存…" : "保存设置", saving);
 }
 $("openGlobalSettings").addEventListener("click", showGlobalSettings);
 $("phoneGlobalSettings").addEventListener("click", showGlobalSettings);
 $("closeGlobalSettings").addEventListener("click", () => globalSettingsDialog.close());
-boardDefaultSpeed.addEventListener("change", async () => {
+globalSettingsDialog.addEventListener("cancel", event => {
+  if ($("saveGlobalSettings").disabled) event.preventDefault();
+});
+globalSettingsDialog.addEventListener("close", () => {
+  if (!globalSettingsDialog.open) globalDraft = undefined;
+});
+boardDefaultSpeed.addEventListener("change", () => {
   const rate = Number(boardDefaultSpeed.value);
-  boardDefaultSpeed.disabled = true;
-  showError("playbackError");
+  globalDraft.rate = rate === savedPlayback.rate ? undefined : rate;
+  showError("globalSettingsError");
+});
+notificationToggle.addEventListener("change", () => {
+  const enabled = notificationsEnabled && notificationPermission() === "granted";
+  globalDraft.notifications = notificationToggle.checked === enabled ? undefined : notificationToggle.checked;
+  showError("globalSettingsError");
+});
+$("globalSettingsForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const draft = globalDraft;
+  if (!draft || $("saveGlobalSettings").disabled) return;
+  setGlobalSaving(true);
+  showError("globalSettingsError");
   try {
-    applyPlaybackPreference(await api("preferences/playback", {method:"POST",
-      headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate})}));
+    // Request browser permission from the Save gesture, before any network await.
+    if (draft.notifications && notificationPermission() !== "granted") {
+      draft.requestingPermission = true;
+      renderNotificationSetting();
+      if (await Notification.requestPermission() !== "granted") {
+        draft.notifications = undefined;
+        throw new Error("未获得通知权限。你可以继续保存其他设置。");
+      }
+    }
+    if (draft !== globalDraft || !globalSettingsDialog.open) return;
+    if (draft.rate !== undefined && draft.rate !== savedPlayback.rate) {
+      applyPlaybackPreference(await api("preferences/playback", {method:"POST",
+        headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate: draft.rate})}));
+    }
+    if (draft !== globalDraft || !globalSettingsDialog.open) return;
+    if (draft.notifications !== undefined) {
+      notificationProblem = "";
+      saveNotificationPreference(draft.notifications);
+    }
+    globalSettingsDialog.close();
   } catch (error) {
     if (error.status === 401) leaveChat(signInExpired);
-    else showError("playbackError", error.message);
+    else if (draft === globalDraft) showError("globalSettingsError", error.message);
   } finally {
-    boardDefaultSpeed.disabled = false;
-    boardDefaultSpeed.value = String(savedPlayback.rate);
+    if (draft === globalDraft) {
+      draft.requestingPermission = false;
+      setGlobalSaving(false);
+      renderNotificationSetting();
+    }
   }
 });
-notificationToggle.addEventListener("click", toggleReplyNotifications);
 window.addEventListener("storage", (event) => {
   if (event.key !== notificationPreferenceKey) return;
   notificationsEnabled = event.newValue === "on";

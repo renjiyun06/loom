@@ -494,32 +494,33 @@ SOFTWARE.</metadata>
       </form>
     </dialog>
     <dialog class="settings-dialog" id="globalSettingsDialog" aria-labelledby="globalSettingsTitle">
-      <div class="global-settings-content">
+      <form id="globalSettingsForm" method="post">
         <div class="settings-heading">
           <h2 id="globalSettingsTitle" tabindex="-1" autofocus>全局设置</h2>
           <button class="quiet toolbar-icon" type="button" id="closeGlobalSettings" aria-label="关闭全局设置">
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg>
           </button>
         </div>
-        <div class="playback-setting">
-          <label for="boardDefaultSpeed">画板默认播放速度</label>
+        <fieldset id="globalSettingsFields" aria-label="全局偏好">
+          <label for="boardDefaultSpeed">画板倍速</label>
           <span class="settings-select">
             <select id="boardDefaultSpeed" aria-describedby="playbackScope">
               <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
             </select>
             <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
           </span>
-          <p class="settings-note" id="playbackScope">用于所有画板，电脑和手机共用。</p>
-          <p class="error settings-error" id="playbackError" role="alert" hidden></p>
-        </div>
-        <div class="notification-setting">
-          <div>
-            <span>桌面通知</span>
+          <label for="notificationToggle">桌面通知</label>
+          <input id="notificationToggle" type="checkbox" role="switch" aria-describedby="notificationNote">
+        </fieldset>
+        <div class="settings-actions">
+          <div class="settings-feedback">
+            <p class="settings-note" id="playbackScope">默认倍速在电脑和手机间同步。</p>
             <p class="settings-note" id="notificationNote" role="status"></p>
+            <p class="error settings-error" id="globalSettingsError" role="alert" hidden></p>
           </div>
-          <button class="quiet settings-action" id="notificationToggle" type="button" aria-describedby="notificationNote" disabled>开启</button>
+          <button class="quiet settings-action" type="submit" id="saveGlobalSettings">保存设置</button>
         </div>
-      </div>
+      </form>
     </dialog>
     <dialog id="artifactViewer" class="artifact-viewer" aria-label="项目制品">
       <header tabindex="-1" autofocus>

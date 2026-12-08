@@ -4299,14 +4299,22 @@ async function run() {
     assert.equal(await shell.$('#settingsDialog .loom-loading-spinner'), null);
   }
   await openSettings();
-  const actionStyles = await shell.$$eval('#notificationToggle, #saveSettings', buttons => buttons.map(button => {
-    const style = getComputedStyle(button);
-    return [style.fontFamily, style.fontSize, style.fontWeight, style.borderRadius, style.borderWidth, style.borderStyle, style.borderColor];
-  }));
-  assert.equal(actionStyles.length, 2);
-  assert.deepEqual(actionStyles[0], actionStyles[1], 'Save and notification actions should share typography, corners and border treatment');
+  const settingsLayout = id => shell.$eval(id, dialog => {
+    const bounds = dialog.getBoundingClientRect();
+    return ['select', '[role=switch]', 'button[type=submit]'].map(selector => {
+      const control = dialog.querySelector(selector), rect = control.getBoundingClientRect();
+      const style = getComputedStyle(control);
+      return [rect.left - bounds.left, rect.width, rect.height, style.fontFamily, style.fontSize,
+        style.fontWeight, style.borderRadius, style.borderWidth, style.borderStyle];
+    });
+  });
+  const sessionLayout = await settingsLayout('#settingsDialog');
   await shell.keyboard.press('Escape');
   assert.ok(await shell.$eval('#openSettings', button => document.activeElement === button));
+  await shell.click('#openGlobalSettings');
+  assert.deepEqual(await settingsLayout('#globalSettingsDialog'), sessionLayout);
+  await shell.keyboard.press('Escape');
+  assert.ok(await shell.$eval('#openGlobalSettings', button => document.activeElement === button));
   await openSettings('设置读取失败');
   await shell.click('#closeSettings');
   await openSettings();

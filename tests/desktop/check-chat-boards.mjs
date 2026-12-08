@@ -155,8 +155,14 @@ try {
     assert.equal(await listPage.$('#settingsDialog #notificationToggle'), null);
     await listPage.waitForSelector('#globalSettingsDialog #notificationToggle', {visible: true});
     await listPage.select('#boardDefaultSpeed', '1.5');
-    await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1.5');
+    assert.notEqual(await listPage.evaluate(() => document.documentElement.dataset.boardPlaybackRate), '1.5');
     await listPage.click('#closeGlobalSettings');
+    await listPage.click('#openGlobalSettings');
+    assert.equal(await listPage.$eval('#boardDefaultSpeed', el => el.value), '1');
+    await listPage.select('#boardDefaultSpeed', '1.5');
+    await listPage.click('#saveGlobalSettings');
+    await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1.5' &&
+      !document.querySelector('#globalSettingsDialog').open);
     const phoneContext = await browser.createBrowserContext();
     try {
       const mobile = await phoneContext.newPage();
@@ -168,7 +174,9 @@ try {
       await mobile.tap('#phoneGlobalSettings');
       await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
       assert.equal(await mobile.$eval('#boardDefaultSpeed', el => el.value), '1.5');
+      await mobile.select('#boardDefaultSpeed', '2');
       await mobile.tap('#closeGlobalSettings');
+      assert.equal(await mobile.evaluate(() => document.documentElement.dataset.boardPlaybackRate), '1.5');
     } finally { await phoneContext.close(); }
     await listPage.click(gallery + ' .board-tools-toggle');
     await listPage.click(gallery + ' .board-replay-open');
@@ -216,6 +224,7 @@ try {
     await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.rate === 1.5);
     await listPage.click('#openGlobalSettings');
     await listPage.select('#boardDefaultSpeed', '1');
+    await listPage.click('#saveGlobalSettings');
     await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1');
   } finally { await listContext.close(); }
   messages.forEach((message, index) => { message.text = originalTexts[index]; });

@@ -883,16 +883,14 @@ button[aria-expanded="true"] > .activity-card-chevron {
   padding: .9rem 1rem 1rem;
   overflow: auto;
 }
-.settings-dialog form, .global-settings-content { display: grid; gap: .9rem; }
-.playback-setting { display: grid; grid-template-columns: 1fr 6rem; align-items: center; gap: .25rem .75rem; }
-.playback-setting p { grid-column: 1 / -1; }
+.settings-dialog form { display: grid; gap: .9rem; }
 .settings-heading, .settings-actions, .image-preview-header { display: flex; align-items: center; }
 .settings-heading { justify-content: space-between; }
 .settings-heading h2, .image-preview-header h2 { margin: 0; font-size: var(--type-heading); }
 .settings-heading h2:focus { outline: none; }
 .settings-dialog fieldset {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(4.5em, max-content) minmax(0, 1fr);
   grid-auto-rows: 1fr;
   gap: .6rem .8rem;
   align-items: center;
@@ -963,14 +961,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 .settings-note, .settings-error { margin: 0; font-size: var(--type-small); }
 .settings-note { color: var(--muted); }
-.notification-setting {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .75rem;
-  padding-block-start: .65rem;
-  border-block-start: var(--border-width) solid var(--line);
-}
 .settings-action { flex: none; min-width: 3.25rem; padding-inline: .75rem; border-color: var(--line); color: var(--ink); }
 .settings-actions { gap: .75rem; }
 .settings-feedback { flex: 1; min-width: 0; overflow-wrap: anywhere; }

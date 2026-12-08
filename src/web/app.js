@@ -821,8 +821,9 @@ function renderNotificationSetting() {
   const note = permission === "unsupported" ? "当前浏览器不支持桌面通知。"
     : permission === "denied" ? "请在浏览器的站点设置中允许通知。"
       : globalDraft?.requestingPermission ? "等待浏览器授权…"
-        : notificationProblem || "通知仅在当前浏览器生效。";
+        : notificationProblem;
   setText($("notificationNote"), note);
+  $("notificationNote").hidden = !note;
 }
 
 function stopReplyNotifications() {

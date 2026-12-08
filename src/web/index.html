@@ -492,19 +492,20 @@ SOFTWARE.</metadata>
         <fieldset id="globalSettingsFields" aria-label="全局偏好">
           <label for="boardDefaultSpeed">画板倍速</label>
           <loom-select class="settings-select">
-            <select id="boardDefaultSpeed" aria-describedby="playbackScope">
+            <select id="boardDefaultSpeed">
               <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
             </select>
           </loom-select>
           <label for="boardAutoNarrate">自动播放讲解</label>
-          <input id="boardAutoNarrate" type="checkbox" role="switch" aria-describedby="playbackScope">
+          <input id="boardAutoNarrate" type="checkbox" role="switch">
           <label for="notificationToggle">桌面通知</label>
-          <input id="notificationToggle" type="checkbox" role="switch" aria-describedby="notificationNote">
+          <div class="notification-setting">
+            <input id="notificationToggle" type="checkbox" role="switch" aria-describedby="notificationNote">
+            <p class="settings-note" id="notificationNote" role="status" hidden></p>
+          </div>
         </fieldset>
         <div class="settings-actions">
           <div class="settings-feedback">
-            <p class="settings-note" id="playbackScope">画板回放设置在电脑和手机间同步。</p>
-            <p class="settings-note" id="notificationNote" role="status"></p>
             <p class="error settings-error" id="globalSettingsError" role="alert" hidden></p>
           </div>
           <button class="quiet settings-action" type="submit" id="saveGlobalSettings">保存设置</button>

@@ -377,12 +377,6 @@ function syncBusinessPage(visible) {
 }
 const phoneActivityDrawer = $("phoneActivityDrawer");
 const phoneActivityVoice = $("phoneActivityVoice");
-function sizeFoldedRecorder() {
-  if (workspaceVoice.parentElement !== phoneActivityVoice) return;
-  const room = chatVoiceHost.getBoundingClientRect().right - $("attachButton").getBoundingClientRect().right;
-  phoneActivityVoice.style.setProperty("--composer-voice-room", Math.max(0, room) + "px");
-}
-if (phoneActivityVoice) new ResizeObserver(sizeFoldedRecorder).observe(chatVoiceHost);
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
   ...panelPreference("activity"),
   api, onUnauthorized: activityClient.onUnauthorized,
@@ -2819,7 +2813,6 @@ function syncVoiceSurface() {
   const dock = $("workspaceVoiceDock");
   const inActivityBar = phoneActivityVoice && workspacePage === "chat" && !phoneActivityDrawer.hidden &&
     phoneActivityDrawer.hasAttribute("data-folded") && !inlineVoice.hidden && !otherDraft;
-  composer.toggleAttribute("data-folded-voice", Boolean(inActivityBar && recording));
   const buttonHost = inActivityBar ? phoneActivityVoice : inComposer ? chatVoiceHost : board ? $("businessTools") : dock;
   if (businessToolbarVoice) {
     // Keep an open workspace recorder on the canvas toolbar when its shared button moves into a card.
@@ -2831,7 +2824,6 @@ function syncVoiceSurface() {
     if (!inActivityBar) inlineVoice.removeAttribute("data-opening");
     if (buttonHost === chatVoiceHost) $("attachButton").after(workspaceVoice);
     else buttonHost.append(workspaceVoice);
-    if (inActivityBar) sizeFoldedRecorder();
   }
   dock.hidden = !authenticated || buttonHost !== dock;
   const trigger = inlineRecordButton();

@@ -2093,7 +2093,6 @@ async function verifyWorkspaceVoice(page, origin) {
   await assertExpandedAt(widerMic, '.composer-actions');
   await assertPhoneComposerGroups();
   const widerWaves = await waveWidths();
-  const widerChatStyle = await recorderStyle();
   await assertInlineWaves();
   assert.ok(widerWaves[0] > leftWave,
     'The waveform grows into the available space on the wider phone');
@@ -2128,11 +2127,22 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.keyboard.press('Enter');
   await page.keyboard.up('Shift');
   await page.waitForSelector(foldedRecorder + ' #toggleRecording:enabled', {visible:true});
-  for (const [width, height, style, wave] of [[320,700,phoneChatStyle,leftWave], [390,844,widerChatStyle,widerWaves[0]]]) {
+  for (const [width, height] of [[320,700], [844,390], [390,844]]) {
     await page.setViewport({width,height,isMobile:true,hasTouch:true});
-    await page.waitForFunction(expected => Math.abs(document.querySelector('#recordingStrip .recording-wave').getBoundingClientRect().width - expected) < 1,
-      {timeout:3000}, wave);
-    assert.deepEqual(await recorderStyle(), style, 'The folded and composer recorders should have identical controls at ' + width + 'px');
+    const boxes = await page.$eval(foldedRecorder, strip => {
+      const rect = node => node.getBoundingClientRect().toJSON();
+      return [rect(strip.closest('#phoneActivityDrawer')), rect(strip.closest('#inlineVoice')), ...Array.from(strip.children, rect)];
+    });
+    const [row, frame, cancel, left, pause, right, send] = boxes;
+    assert.ok(Math.abs(frame.left - row.left) <= 1 && Math.abs(frame.right - row.right) <= 1 &&
+      Math.abs(cancel.left - row.left) < 4 && Math.abs(row.right - send.right) < 4, 'The recorder and its controls must span the activity row at ' + width + 'px');
+    assert.ok(Math.abs(pause.x + pause.width / 2 - (row.x + row.width / 2)) <= 1 &&
+      Math.abs(left.width - right.width) <= 1 && left.width + right.width > row.width / 2, 'The waves should fill the space around Pause');
+    const style = await recorderStyle();
+    assert.deepEqual(style.frame, phoneChatStyle.frame);
+    assert.deepEqual(style.order, phoneChatStyle.order);
+    assert.deepEqual(style.waves, phoneChatStyle.waves);
+    assert.ok(style.buttons.every(([w,h]) => w >= 44 && h >= 44));
   }
   const confirmPoint = await page.$eval('#confirmRecording', node => {
     const r = node.getBoundingClientRect();
@@ -2160,6 +2170,8 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector(foldedRecorder + ' #toggleRecording[aria-label="暂停录音"]:enabled', {visible:true});
   await waitForWaveSignal(page, foldedRecorder);
   await lift('touchEnd');
+  await page.tap(foldedRecorder + ' .recording-wave');
+  assert.ok(await page.$eval('#phoneComposerSlot', node => node.inert), 'Tapping the waveform should keep the recorder in the activity row');
   await page.tap('#toggleRecording');
   await page.waitForSelector(foldedRecorder + ' #toggleRecording[aria-label="继续录音"]', {visible:true});
   assert.equal(await page.evaluate(() => foldedVoiceUploads), 0, 'Releasing the long press over Send must never upload the recording');

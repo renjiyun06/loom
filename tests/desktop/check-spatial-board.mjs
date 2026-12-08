@@ -14,7 +14,10 @@ const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'loom-spatial-'));
 const sessions=new LoginSessions(':memory:'), server=http.createServer();
 const run=req=>boardOperation(fixture,'main',req);
 const board=run({operation:'create',message:'one',key:'spatial',preset:'spatial'});
-const messages=[{id:'one',role:'assistant',sequence:1,text:['```loom-board',board.id,'```'].join('\n')}];
+const messages=[
+  {id:'history',role:'assistant',sequence:1,text:Array.from({length:40},(_,i)=>'聊天记录 '+i).join('\n\n')},
+  {id:'one',role:'assistant',sequence:2,text:['```loom-board',board.id,'```'].join('\n')},
+];
 const bridge={state:()=>({messages,busy:false,boardIndex:[],nextBefore:null}),history:()=>({messages:[],nextBefore:null}),
   toolbarStatus:()=>({}),callQueue:()=>({waiting:[]})};
 bridge.forChat=()=>bridge;
@@ -60,7 +63,32 @@ try {
   assert.equal(read().revision,1,'Watching the construction must never write a board revision');
   assert.equal(await page.$('dialog[open]'),null);
   assert.equal(await editor.$eval('header',el=>el.inert),false);
-  await expectCanvasOnly(editor);await expand();await edit();
+  await expectCanvasOnly(editor);
+  const radius=()=>editor.evaluate(()=>loomSpatialStudio.project.state.view.coords[5]);
+  const scrollPosition=()=>page.$eval('#messageScroll',el=>el.scrollTop);
+  async function hoverScene(){
+    const rect=await (await editor.$('#view')).boundingBox();
+    await page.mouse.move(rect.x+rect.width/2,rect.y+rect.height/2);
+  }
+  async function scrollChatOverScene(){
+    const before=await scrollPosition(),camera=await radius(),revision=read().revision;
+    assert.ok(before>100);
+    await hoverScene();
+    await page.mouse.wheel({deltaY:-100});
+    await page.waitForFunction(top=>document.querySelector('#messageScroll').scrollTop<=top-99,{timeout:5000},before);
+    assert.equal(await radius(),camera);
+    assert.equal(read().revision,revision);
+  }
+  await scrollChatOverScene();
+  await hoverScene();await page.mouse.down();await page.mouse.up();
+  const focusedTop=await scrollPosition(),focusedRadius=await radius();
+  await page.mouse.wheel({deltaY:-60});
+  await editor.waitForFunction(r=>loomSpatialStudio.project.state.view.coords[5]<r,{timeout:5000},focusedRadius);
+  await page.waitForFunction(s=>document.querySelector(s).record.revision>1,{},container);
+  assert.equal(await scrollPosition(),focusedTop);
+  await page.click('#messageInput');
+  await scrollChatOverScene();
+  await expand();await edit();
   await editor.click('#palette button');
   const object=(await saved()).document.spatial.state.items.at(-1);
   // Project the actual model center into the inline canvas, then drag that model.

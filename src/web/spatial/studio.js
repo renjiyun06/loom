@@ -382,7 +382,15 @@ function finishPointer(e,click){
 }
 canvas.addEventListener('pointerup',e=>finishPointer(e,true));canvas.addEventListener('pointercancel',e=>finishPointer(e,false));
 canvas.addEventListener('lostpointercapture',e=>finishPointer(e,false));
-canvas.addEventListener('wheel',e=>{if(!locked && navigation==='orbit'){e.preventDefault();zoom(Math.exp(THREE.MathUtils.clamp(e.deltaY,-250,250)*.0015));}},{passive:false});
+// A focused canvas in a child document appears as the iframe in the board's document.
+const wheelFocusTarget=inline ? window.frameElement?.closest('loom-chat-board') ?? canvas : null;
+canvas.addEventListener('wheel',e=>{
+  if(locked || navigation!=='orbit')return;
+  if(wheelFocusTarget && !wheelFocusTarget.contains(wheelFocusTarget.ownerDocument.activeElement))return;
+  e.preventDefault();
+  zoom(Math.exp(THREE.MathUtils.clamp(e.deltaY,-250,250)*.0015));
+  if(inline){clearTimeout(wheelTimer);wheelTimer=setTimeout(edited,180);}
+},{passive:false});
 const keyMap={w:'w',a:'a',s:'s',d:'d',arrowup:'w',arrowleft:'a',arrowdown:'s',arrowright:'d'};
 window.addEventListener('keydown',e=>{if(locked||navigation!=='walk'||$('dataDialog').open||e.target.matches('input,select,textarea'))return;const key=keyMap[e.key.toLowerCase()];if(key){e.preventDefault();keys.add(key);}});
 window.addEventListener('keyup',e=>keys.delete(keyMap[e.key.toLowerCase()]));window.addEventListener('blur',()=>keys.clear());
@@ -745,7 +753,6 @@ if(inline){
     $('pad').addEventListener(name,edited);
   }
   canvas.addEventListener('pointermove',()=>{needsRender=true;});
-  canvas.addEventListener('wheel',()=>{clearTimeout(wheelTimer);wheelTimer=setTimeout(edited,180);},{passive:true});
   window.addEventListener('keyup',edited);
 }
 window.loomSpatialStudio={

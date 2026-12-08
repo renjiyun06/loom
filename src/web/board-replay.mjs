@@ -1,6 +1,7 @@
 import {BoardScene, geometryBounds} from './board-scene.mjs';
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {svg} from './board-diagram.mjs';
+import {prepareWriting, paintWriting} from './board-writing.mjs';
 
 const playbackRate = 1.25;
 
@@ -192,6 +193,12 @@ class BoardReplay extends BoardScene {
     this.index = 0;
     this.elapsed = 0;
     this.playing = true;
+    const fonts = new Set(snapshot.document.marks.filter(m => m.writing).map(m => m.writing.font));
+    if (fonts.size) {
+      this.loadingWriting = true;
+      Promise.all([...fonts].map(prepareWriting)).then(results => { this.penData = results[0][0]; })
+        .catch(() => {}).finally(() => { this.loadingWriting = false; });
+    }
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.redraw();
     this.observer = new ResizeObserver(() => this.redraw());
@@ -248,6 +255,11 @@ class BoardReplay extends BoardScene {
 
   get duration() {
     const step = this.snapshot.steps[this.index];
+    const written = this.groups?.[this.index]?.filter(node => node.writing);
+    if (step.durationMs === undefined && written?.length) {
+      const longest = Math.max(...written.map(node => node.writing.count));
+      return Math.max(2200, Math.min(120000, longest * step.objects.length * 1150 + 700));
+    }
     return step.durationMs ?? Math.max(2200, Math.min(6500, step.caption.length * 90), step.objects.length * 550 + 1000) / playbackRate;
   }
 
@@ -293,6 +305,7 @@ class BoardReplay extends BoardScene {
       for (const node of group) {
         node.style.visibility = index > this.index ? 'hidden' : '';
         node.removeAttribute('data-tracing');
+        if (node.writing && index !== this.index) paintWriting(node, index < this.index ? 1 : 0, this.penData);
       }
     });
     const focused = document.activeElement;
@@ -318,6 +331,7 @@ class BoardReplay extends BoardScene {
       if (this.reducedMotion && ink > 0) ink = 1;
       node.style.visibility = ink === 0 ? 'hidden' : '';
       node.toggleAttribute('data-tracing', ink > 0 && ink < 1);
+      if (node.writing) paintWriting(node, ink, this.penData);
       if (ink > 0 && ink < 1) {
         node.style.setProperty('--remaining', 1 - ink);
         node.style.setProperty('--point-opacity', Math.min(1, ink * 3));
@@ -373,7 +387,7 @@ class BoardReplay extends BoardScene {
     let last = performance.now();
     const tick = now => {
       if (!this.playing || !this.isConnected) return;
-      if (!this.groups || (this.narration.waiting && !this.narration.source)) {
+      if (!this.groups || this.loadingWriting || (this.narration.waiting && !this.narration.source)) {
         last = now;
         this.frame = requestAnimationFrame(tick);
         return;

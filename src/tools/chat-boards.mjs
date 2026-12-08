@@ -95,12 +95,21 @@ function documentOf(doc, creating) {
       );
       const appearance = mark.appearance ?? 'clean';
       check(appearance === 'clean' || appearance === 'sketch', '未知文字样式。');
+      let writing;
+      if (mark.writing !== undefined) {
+        const {font, direction = 'horizontal', size = .55} = mark.writing ?? {};
+        check(['liujianmaocao', 'mashanzheng'].includes(font), '未知书写字体。');
+        check(['horizontal', 'vertical'].includes(direction) && Number.isFinite(size) && size >= .02 && size <= 50,
+          '书写方向或字号无效。');
+        writing = {font, size, direction};
+      }
       return {
         id: mark.id,
         type: 'text',
         x: mark.x,
         y: mark.y,
         text: mark.text,
+        ...(writing ? {writing} : {}),
         ...(mark.references?.length ? {references: [...new Set(mark.references)]} : {}),
         ...colors,
         ...(appearance === 'sketch' ? {appearance} : {}),

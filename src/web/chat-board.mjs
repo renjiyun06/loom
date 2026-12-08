@@ -1,6 +1,7 @@
 import {Geometry, parentCount} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene} from './board-scene.mjs';
+import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
 import './board-replay.mjs';
 
 const records = new Map();
@@ -437,12 +438,17 @@ class ChatBoard extends BoardScene {
       this.noteInput.select();
     });
     this.drawer.append(this.labelBtn);
+    this.tryWritingBtn = iconButton('试写', 'pen-line', () => this.tryWriting(), '按当前字体试写所选文字');
+    this.editWritingBtn = iconButton('字体', 'type', () => {
+      const mark = r.doc?.marks.find(m => m.id === this.selected);
+      if (mark?.writing && !r.conflict) this.editNote(mark);
+    }, '修改所选文字的书写字体');
     this.deleteBtn = iconButton('删除所选', 'trash-2', () => this.removeSelection(), 'Delete / Backspace');
     this.undoBtn = iconButton('撤销', 'rotate-ccw', () => this.undo(), 'Ctrl+Z / ⌘Z');
     this.undoBtn.setAttribute('aria-keyshortcuts', 'Control+Z Meta+Z');
     this.deleteBtn.setAttribute('aria-keyshortcuts', 'Delete Backspace');
     this.editActions = controlGroup('编辑操作', 'board-edit-actions');
-    this.editActions.append(this.undoBtn, this.deleteBtn);
+    this.editActions.append(this.editWritingBtn, this.tryWritingBtn, this.undoBtn, this.deleteBtn);
     this.drawer.onkeydown = (e) => {
       if (e.key === 'Escape') {
         this.editBtn.click();
@@ -462,6 +468,15 @@ class ChatBoard extends BoardScene {
     this.noteInput.placeholder = '输入批注';
     this.noteInput.setAttribute('aria-label', '批注文字');
     this.noteInput.onfocus = () => this.status();
+    this.fontChoice = el('select');
+    this.fontChoice.setAttribute('aria-label', '书写字体');
+    this.fontChoice.add(new Option('普通批注', ''));
+    for (const [font, label] of Object.entries(writingFonts)) this.fontChoice.add(new Option(label, font));
+    this.writingDirection = el('select');
+    this.writingDirection.setAttribute('aria-label', '书写方向');
+    this.writingDirection.add(new Option('横写', 'horizontal'));
+    this.writingDirection.add(new Option('竖写', 'vertical'));
+    this.fontChoice.onchange = () => { this.writingDirection.hidden = !this.fontChoice.value; };
     const ok = iconButton('保存文字', 'check', null);
     ok.type = 'submit';
     this.noteForm.append(
@@ -493,8 +508,14 @@ class ChatBoard extends BoardScene {
         return;
       }
       const mark = {...this.note, text: this.noteInput.value.trim()};
-      d.marks = d.marks.filter((n) => n.id !== mark.id);
-      d.marks.push(mark);
+      this.lastWritingFont = this.fontChoice.value;
+      this.lastWritingDirection = this.writingDirection.value;
+      if (this.lastWritingFont) {
+        mark.writing = {font: this.lastWritingFont, size: mark.writing?.size ?? .55, direction: this.lastWritingDirection};
+      } else delete mark.writing;
+      const at = d.marks.findIndex(n => n.id === mark.id);
+      if (at < 0) d.marks.push(mark);
+      else d.marks[at] = mark;
       this.noteForm.hidden = true;
       this.surface.focus({preventScroll: true});
       this.commit(d, mark.id);
@@ -744,6 +765,40 @@ class ChatBoard extends BoardScene {
     this.noteInput.focus();
     this.noteInput.select();
   }
+  editNote(mark) {
+    this.labelId = null;
+    this.note = {...mark};
+    this.appearance = mark.appearance ?? 'clean';
+    const existing = this.record.doc.marks.some(m => m.id === mark.id);
+    this.fontChoice.value = existing ? (mark.writing?.font ?? '') : (this.lastWritingFont ?? '');
+    this.writingDirection.value = mark.writing?.direction ?? this.lastWritingDirection ?? 'horizontal';
+    this.noteInput.maxLength = 1000;
+    this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
+    this.noteInput.value = mark.text;
+    this.noteForm.hidden = false;
+    this.status();
+    this.noteInput.focus();
+  }
+  async tryWriting() {
+    const id = this.selected;
+    const mark = this.record.doc?.marks.find(m => m.id === id);
+    if (!mark?.writing || this.replay) return;
+    const token = this.writingPreview = {};
+    let data;
+    try { [data] = await prepareWriting(mark.writing.font); }
+    catch { this.tip = '笔路暂时无法载入，请再点一次试写。'; this.status(); return; }
+    if (this.writingPreview !== token || this.selected !== id || this.replay || !this.isConnected) return;
+    const node = [...this.surface.children].find(n => n.dataset.object === id);
+    if (!node?.writing) return;
+    const start = performance.now(), duration = Math.min(120000, Math.max(1100, node.writing.count * 1150));
+    const paint = now => {
+      if (!node.isConnected || this.writingPreview !== token) return;
+      const progress = Math.min(1, Math.max(0, (now - start) / duration));
+      paintWriting(node, progress, data);
+      if (progress < 1) requestAnimationFrame(paint);
+    };
+    paint(start);
+  }
   setAppearance(value) {
     const r = this.record;
     if (!r.doc || r.conflict) return;
@@ -878,6 +933,15 @@ class ChatBoard extends BoardScene {
       r.conflict || !(mark?.type === 'shape' || object);
     this.labelBtn.hidden = this.labelBtn.disabled;
     this.deleteBtn.hidden = !this.selected;
+    this.tryWritingBtn.hidden = !mark?.writing || !this.noteForm.hidden || r.conflict;
+    this.editWritingBtn.hidden = this.tryWritingBtn.hidden;
+    if (this.noteForm.hidden || this.labelId) {
+      this.fontChoice.remove();
+      this.writingDirection.remove();
+    } else if (this.fontChoice.parentNode !== this.noteForm) {
+      this.noteInput.after(this.fontChoice, this.writingDirection);
+    }
+    this.writingDirection.hidden = !this.fontChoice.value;
     this.editActions.hidden = this.deleteBtn.hidden && this.undoBtn.hidden;
     const geometric = this.toolset === 'geometry';
     const editing = this.mode === 'select', type = editing ? object?.type : this.mode;
@@ -1057,18 +1121,7 @@ class ChatBoard extends BoardScene {
       return;
     }
     if (this.mode === 'text') {
-      this.labelId = null;
-      this.noteInput.maxLength = 1000;
-      this.note =
-        m?.type === 'text'
-          ? {...m}
-          : {type: 'text', id: markId(), x, y, text: '', appearance: this.appearance};
-      this.appearance = this.note.appearance ?? 'clean';
-      this.status();
-      this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
-      this.noteInput.value = this.note.text;
-      this.noteForm.hidden = false;
-      this.noteInput.focus();
+      this.editNote(m?.type === 'text' ? m : {type: 'text', id: markId(), x, y, text: '', appearance: this.appearance});
       return;
     }
     if (geometryTools.has(this.mode)) {

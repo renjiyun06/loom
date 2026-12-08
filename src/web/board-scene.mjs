@@ -1,5 +1,6 @@
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {svg, renderShape, renderConnector} from './board-diagram.mjs';
+import {renderWriting, writingBounds} from './board-writing.mjs';
 
 export function geometryBounds(values) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -22,7 +23,7 @@ export class BoardScene extends HTMLElement {
     if (!doc || w < 1 || h < 1) return;
     const pts = [...geometryBounds(new Geometry().load(doc.geometry).evaluate()), ...motionBounds];
     for (const m of doc.marks)
-      if (m.type === 'text') pts.push([m.x, m.y]);
+      if (m.type === 'text') pts.push(...(m.writing ? writingBounds(m) : [[m.x, m.y]]));
       else if (m.type === 'stroke') for (const p of m.points) pts.push(p);
       else if (m.type === 'shape')
         pts.push([m.x - m.width / 2, m.y - m.height / 2], [m.x + m.width / 2, m.y + m.height / 2]);
@@ -181,6 +182,10 @@ export class BoardScene extends HTMLElement {
           mark,
         );
       } else if (mark.type === 'text') {
+        if (mark.writing) {
+          item(renderWriting(mark, project, this.scale), mark);
+          continue;
+        }
         const [x, y] = this.screen([mark.x, mark.y]);
         const t = svg('text', {x, y, class: 'board-annotation'});
         t.classList.toggle('board-handwriting', mark.appearance === 'sketch');

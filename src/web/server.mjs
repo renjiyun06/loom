@@ -40,6 +40,15 @@ const assets = new Map([
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
   ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],
   ['/board-scene.mjs', ['board-scene.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-writing.mjs', ['board-writing.mjs', 'text/javascript; charset=utf-8']],
+  ...Object.entries({
+    'liujianmaocao.woff2': 'font/woff2', 'mashanzheng.woff2': 'font/woff2',
+    'pen-paths.json': 'application/json', 'medians.json.gz': 'application/json',
+    'liujianmaocao-OFL.txt': 'text/plain', 'mashanzheng-OFL.txt': 'text/plain', 'ARPHICPL.txt': 'text/plain',
+  }).map(([name, type]) => {
+    const file = 'vendor/board-writing/' + name;
+    return ['/' + file, [file, type]];
+  }),
   ['/board-diagram.mjs', ['board-diagram.mjs', 'text/javascript; charset=utf-8']],
   ...['latin', 'common', 'extended'].map(part => {
     const file = 'vendor/xiaolai-3.126/' + part + '.woff2';
@@ -594,6 +603,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (publicRequest && name === 'index.html') {
         content = content.toString('utf8').replace('<html ', '<html data-public-session="true" ');
       }
+      if (name.endsWith('.json.gz')) response.setHeader('Content-Encoding', 'gzip');
       if (type === 'font/woff2') response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       response.writeHead(200, {'Content-Type': type}).end(content);
       return;

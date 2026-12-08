@@ -2093,6 +2093,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await assertExpandedAt(widerMic, '.composer-actions');
   await assertPhoneComposerGroups();
   const widerWaves = await waveWidths();
+  const widerChatStyle = await recorderStyle();
   await assertInlineWaves();
   assert.ok(widerWaves[0] > leftWave,
     'The waveform grows into the available space on the wider phone');
@@ -2116,6 +2117,68 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForFunction(() => document.querySelector('#inlineVoiceState').textContent === '录音中');
   await page.tap(inline + ' #cancelRecording');
   await page.waitForSelector('#recordingStrip', {hidden:true});
+
+  const grip = '#phoneActivityToggle', foldedRecorder = '#phoneActivityVoice #recordingStrip';
+  const normalHeight = await page.$eval(grip, node => node.offsetHeight);
+  await page.focus(grip);
+  await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(() => document.querySelector('#phoneComposerSlot').inert);
+  assert.ok(await page.$eval(grip, (node, normal) => node.offsetHeight >= 48 && node.offsetHeight > normal, normalHeight));
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('Enter');
+  await page.keyboard.up('Shift');
+  await page.waitForSelector(foldedRecorder + ' #toggleRecording:enabled', {visible:true});
+  for (const [width, height, style, wave] of [[320,700,phoneChatStyle,leftWave], [390,844,widerChatStyle,widerWaves[0]]]) {
+    await page.setViewport({width,height,isMobile:true,hasTouch:true});
+    await page.waitForFunction(expected => Math.abs(document.querySelector('#recordingStrip .recording-wave').getBoundingClientRect().width - expected) < 1,
+      {timeout:3000}, wave);
+    assert.deepEqual(await recorderStyle(), style, 'The folded and composer recorders should have identical controls at ' + width + 'px');
+  }
+  const confirmPoint = await page.$eval('#confirmRecording', node => {
+    const r = node.getBoundingClientRect();
+    return {x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2)};
+  });
+  await page.tap('#cancelRecording');
+  await page.waitForSelector('#phoneActivityVoice:empty');
+  await page.evaluate(() => {
+    window.foldedVoiceUploads = 0;
+    const fetch = window.fetch.bind(window);
+    window.fetch = (resource, options) => {
+      if (options?.body instanceof FormData && options.body.get('audio')) window.foldedVoiceUploads++;
+      return fetch(resource, options);
+    };
+  });
+  const touch = await page.createCDPSession();
+  const down = () => touch.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[confirmPoint]});
+  const lift = type => touch.send('Input.dispatchTouchEvent', {type, touchPoints:[]});
+  const capturesBefore = await page.evaluate(() => workspaceVoiceProbe.captures);
+  await down();
+  await lift('touchCancel');
+  await new Promise(resolve => setTimeout(resolve, 550));
+  assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), capturesBefore);
+  await down();
+  await page.waitForSelector(foldedRecorder + ' #toggleRecording[aria-label="暂停录音"]:enabled', {visible:true});
+  await waitForWaveSignal(page, foldedRecorder);
+  await lift('touchEnd');
+  await page.tap('#toggleRecording');
+  await page.waitForSelector(foldedRecorder + ' #toggleRecording[aria-label="继续录音"]', {visible:true});
+  assert.equal(await page.evaluate(() => foldedVoiceUploads), 0, 'Releasing the long press over Send must never upload the recording');
+  await page.tap('#confirmRecording');
+  await page.waitForFunction(() => window.foldedVoiceUploads === 1);
+  await page.waitForSelector('#phoneActivityVoice:empty');
+  assert.ok(await page.$eval('#phoneComposerSlot', node => node.inert), 'Sending should restore the folded activity summary');
+  await page.evaluate(() => { workspaceVoiceProbe.deny = true; });
+  await down();
+  await page.waitForSelector('#phoneActivityVoice #inlineVoiceNotice:not([hidden])', {visible:true});
+  await lift('touchEnd');
+  assert.ok(await page.$eval('#inlineVoiceNotice', node => {
+    const r = node.getBoundingClientRect();
+    return r.left >= 0 && r.right <= innerWidth && node.textContent.includes('允许访问麦克风');
+  }), 'The folded recorder should keep a microphone permission error on screen');
+  await page.tap('#dismissVoiceNotice');
+  await page.waitForSelector('#phoneActivityVoice:empty');
+  await page.evaluate(() => { workspaceVoiceProbe.deny = false; });
+  await touch.detach();
 }
 
 async function verifyCanvasSessionDetails(page, expectedActivity) {

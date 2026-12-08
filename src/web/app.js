@@ -376,6 +376,13 @@ function syncBusinessPage(visible) {
   }).finally(() => { businessLoad = undefined; });
 }
 const phoneActivityDrawer = $("phoneActivityDrawer");
+const phoneActivityVoice = $("phoneActivityVoice");
+function sizeFoldedRecorder() {
+  if (workspaceVoice.parentElement !== phoneActivityVoice) return;
+  const room = chatVoiceHost.getBoundingClientRect().right - $("attachButton").getBoundingClientRect().right;
+  phoneActivityVoice.style.setProperty("--composer-voice-room", Math.max(0, room) + "px");
+}
+if (phoneActivityVoice) new ResizeObserver(sizeFoldedRecorder).observe(chatVoiceHost);
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
   ...panelPreference("activity"),
   api, onUnauthorized: activityClient.onUnauthorized,
@@ -387,6 +394,10 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
   phone: phoneActivityDrawer && {
     drawer: phoneActivityDrawer, toggle: $("phoneActivityToggle"), label: $("phoneActivitySummary"),
     content: $("phoneActivityContent"), messages: messageScroll, composerSlot: $("phoneComposerSlot"), composer,
+    onFoldChange: syncVoiceSurface,
+    onVoiceHold() {
+      if (authenticated && !recordButton.disabled) showInlineRecorder(recordButton, "chat", chatId);
+    },
     activityTab: $("phoneActivityTab"), queueTab: $("phoneQueueTab"),
     onQueueToggle(open) {
       drawerQueueOpen = open;
@@ -2720,7 +2731,7 @@ function closeInlineVoice() {
   inlineVoice.removeAttribute("data-opening");
   showError("inlineVoiceNotice");
   syncVoiceSurface();
-  const button = inlineRecordButton();
+  const button = phoneActivityDrawer?.hasAttribute("data-folded") ? $("phoneActivityToggle") : inlineRecordButton();
   if (restore && button.getClientRects().length) button.focus({preventScroll:true});
 }
 
@@ -2806,7 +2817,10 @@ function syncVoiceSurface() {
   const toolbarChat = inComposer ? chatId : workspaceChat;
   const otherDraft = Boolean(recording && recording.chatId !== toolbarChat);
   const dock = $("workspaceVoiceDock");
-  const buttonHost = inComposer ? chatVoiceHost : board ? $("businessTools") : dock;
+  const inActivityBar = phoneActivityVoice && workspacePage === "chat" && !phoneActivityDrawer.hidden &&
+    phoneActivityDrawer.hasAttribute("data-folded") && !inlineVoice.hidden && !otherDraft;
+  composer.toggleAttribute("data-folded-voice", Boolean(inActivityBar && recording));
+  const buttonHost = inActivityBar ? phoneActivityVoice : inComposer ? chatVoiceHost : board ? $("businessTools") : dock;
   if (businessToolbarVoice) {
     // Keep an open workspace recorder on the canvas toolbar when its shared button moves into a card.
     if (standing && workspaceVoice.parentElement === $("businessTools") && !inlineVoice.hidden) businessToolbarVoice.append(inlineVoice);
@@ -2814,9 +2828,10 @@ function syncVoiceSurface() {
     businessToolbarVoice.hidden = !standing;
   }
   if (workspaceVoice.parentElement !== buttonHost) {
-    inlineVoice.removeAttribute("data-opening");
+    if (!inActivityBar) inlineVoice.removeAttribute("data-opening");
     if (buttonHost === chatVoiceHost) $("attachButton").after(workspaceVoice);
     else buttonHost.append(workspaceVoice);
+    if (inActivityBar) sizeFoldedRecorder();
   }
   dock.hidden = !authenticated || buttonHost !== dock;
   const trigger = inlineRecordButton();

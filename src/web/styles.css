@@ -1343,7 +1343,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .composer-actions { column-gap: 0; }
   .composer-actions :is(#attachButton, #sendButton) { width: 2rem; }
   .composer-actions :is(#conversationMode, #sessionPause) { padding-inline: .2rem; }
-  .composer-actions:has(.recording:not([hidden])) .mode-suffix { display: none; }
+  :is(.composer-actions:has(.recording:not([hidden])), [data-folded-voice] .composer-actions) .mode-suffix { display: none; }
 }
 @container chat-composer (max-width: 24rem) {
   .tool-buttons #inlineVoice:has(.recording:not([hidden])) #voiceDestination {
@@ -1637,7 +1637,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .tool-buttons .voice-strip-controls .recording .composer-icon { width: min(var(--voice-button-width), 20%); }
   .tool-buttons .voice-strip-controls .recording-wave span { max-width: 3%; }
   @container chat-composer (max-width: 21rem) {
-    .composer-actions:has(.recording:not([hidden])) :is(#conversationMode, #sessionPause) { padding-inline: .125rem; }
+    :is(.composer-actions:has(.recording:not([hidden])), [data-folded-voice] .composer-actions) :is(#conversationMode, #sessionPause) { padding-inline: .125rem; }
   }
 }
 #inlineVoiceNotice, #businessVoiceNotice {
@@ -1749,6 +1749,14 @@ button[aria-expanded="true"] > .activity-card-chevron {
     min-height: var(--preview-height);
     height: calc(var(--preview-height) + var(--phone-activity-height, 0px));
     margin-bottom: .2rem;
+  }
+  .phone-activity-drawer[data-folded] { --preview-height: 3rem; }
+  #phoneActivityVoice { grid-area: controls; z-index: 1; justify-content: center; pointer-events: none; }
+  #phoneActivityVoice:empty { display: none; }
+  #phoneActivityVoice > .workspace-voice { max-width: var(--composer-voice-room); min-width: 0; pointer-events: auto; }
+  #phoneActivityVoice #inlineVoiceNotice { inset-inline: 50% auto; transform: translateX(-50%); }
+  .phone-activity-drawer:has(#phoneActivityVoice > .workspace-voice) > .phone-activity-toggle > :is(.chat-activity-summary, .queue-chevron) {
+    visibility: hidden;
   }
   .phone-drawer-tabs {
     grid-area: controls;

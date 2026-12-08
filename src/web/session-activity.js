@@ -902,10 +902,11 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  function bindPhoneDrawer({drawer, toggle, content, messages, composerSlot, composer}, panel, setPanelOpen) {
+  function bindPhoneDrawer({drawer, toggle, content, messages, composerSlot, composer, onFoldChange, onVoiceHold}, panel, setPanelOpen) {
     // The shared grip rests at three positions: summary only, composer, and tabbed panel.
     const folded = 0, input = 1, tabs = 2;
     const summaryPrefix = toggle.querySelector(".sr-only");
+    const swipeDescription = toggle.getAttribute("aria-description");
     let level = input, panelOpen = false, closing = false, height = 0, maximum = 0, drag, skipClick = false;
 
     function present(open) {
@@ -966,7 +967,14 @@ globalThis.LoomSessionActivity = (() => {
     function settle(next) {
       level = Math.min(tabs, Math.max(folded, next));
       if (level === folded && composer.contains(document.activeElement)) toggle.focus({preventScroll: true});
-      composerSlot.inert = level === folded;
+      if (composerSlot.inert !== (level === folded)) {
+        composerSlot.inert = level === folded;
+        drawer.toggleAttribute("data-folded", composerSlot.inert);
+        toggle.setAttribute("aria-description", composerSlot.inert ? "长按活动条说话，也可以按 Shift 加回车录音。" + swipeDescription : swipeDescription);
+        if (composerSlot.inert) toggle.setAttribute("aria-keyshortcuts", "Shift+Enter");
+        else toggle.removeAttribute("aria-keyshortcuts");
+        onFoldChange();
+      }
       composerSlot.style.removeProperty("max-height");
       if (level !== tabs && panelOpen) closing = true;
       paint(level === tabs ? maximum : 0);
@@ -974,13 +982,14 @@ globalThis.LoomSessionActivity = (() => {
     function endDrag() {
       if (!drag) return;
       const {id, moved} = drag;
+      clearTimeout(drag.holdTimer);
+      if (moved || drag.held) skipClick = true;
       drag = undefined;
-      if (moved) skipClick = true;
       delete drawer.dataset.dragging;
       if (toggle.hasPointerCapture(id)) toggle.releasePointerCapture(id);
     }
     function start(event) {
-      if (!event.isPrimary || event.button !== 0 || drawer.hidden) return;
+      if (drag || !event.isPrimary || event.button !== 0 || drawer.hidden) return;
       // A tap can otherwise transfer focus after touchend and dismiss the
       // keyboard while the drawer is settling above the draft.
       if (document.activeElement?.matches("textarea")) event.preventDefault();
@@ -989,11 +998,21 @@ globalThis.LoomSessionActivity = (() => {
       drag = {id: event.pointerId, x: event.clientX, y: event.clientY, start: drawerTravel(),
         composerHeight: composer.getBoundingClientRect().height, moved: false};
       toggle.setPointerCapture(event.pointerId);
+      if (level === folded) {
+        drag.holdTimer = setTimeout(() => {
+          if (document.hidden || drawer.hidden || level !== folded) return;
+          drag.held = true;
+          onVoiceHold();
+        }, 500);
+      }
     }
     function move(event) {
-      if (drag?.id !== event.pointerId) return;
+      if (drag?.id !== event.pointerId || drag.held) return;
       const delta = drag.y - event.clientY;
-      if (!drag.moved && (Math.abs(delta) < 5 || Math.abs(delta) < Math.abs(event.clientX - drag.x))) return;
+      const horizontal = Math.abs(event.clientX - drag.x);
+      const slop = level === folded ? 10 : 5;
+      if (Math.max(Math.abs(delta), horizontal) >= slop) clearTimeout(drag.holdTimer);
+      if (!drag.moved && (Math.abs(delta) < slop || Math.abs(delta) < horizontal)) return;
       drag.moved = true;
       drawer.dataset.dragging = "true";
       if (level === folded || (level === input && delta < 0)) {
@@ -1007,6 +1026,9 @@ globalThis.LoomSessionActivity = (() => {
     }
     function release(event) {
       if (drag?.id !== event.pointerId) return;
+      // The original press belongs to the grip, even if a recording button
+      // has appeared under the finger. Sending needs its own press and release.
+      if (drag.held) { endDrag(); return; }
       move(event);
       const delta = drag.y - event.clientY;
       const throughComposer = level === folded || (level === input && delta < 0);
@@ -1028,6 +1050,9 @@ globalThis.LoomSessionActivity = (() => {
     toggle.addEventListener("pointerup", release);
     toggle.addEventListener("pointercancel", cancel);
     toggle.addEventListener("lostpointercapture", cancel);
+    toggle.addEventListener("contextmenu", event => {
+      if (level === folded) event.preventDefault();
+    });
     // Touch release already moved the grip. A synthesized click at its old
     // position could select a tab or focus the composer underneath it.
     toggle.addEventListener("touchend", event => event.preventDefault(), {passive: false});
@@ -1038,6 +1063,11 @@ globalThis.LoomSessionActivity = (() => {
       settle(level === tabs ? input : level + 1);
     });
     toggle.addEventListener("keydown", event => {
+      if (level === folded && event.key === "Enter" && event.shiftKey && !event.isComposing) {
+        event.preventDefault();
+        if (!event.repeat) onVoiceHold();
+        return;
+      }
       if (!["ArrowUp", "ArrowDown"].includes(event.key) || event.isComposing) return;
       event.preventDefault();
       endDrag();

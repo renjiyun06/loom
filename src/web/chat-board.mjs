@@ -334,6 +334,7 @@ class ChatBoard extends BoardScene {
     }
   }
   disconnectedCallback() {
+    this.spatialDialog?.close();
     this.phoneLayout?.removeEventListener('change', this.syncLayout);
     this.observer?.disconnect();
     firstViewObserver.unobserve(this);
@@ -377,6 +378,7 @@ class ChatBoard extends BoardScene {
       full.title = label;
       full.setAttribute('aria-label', label);
     });
+    this.spatialTool = iconButton('三维手绘', 'box', () => this.openSpatial());
     head.append(this.editBtn, full, ...extraControls);
     this.drawer = controlGroup('作图', 'board-tools');
     this.drawer.hidden = true;
@@ -595,10 +597,16 @@ class ChatBoard extends BoardScene {
     controls.setAttribute('data-collapsed', '');
     this.replayButton = iconButton('回放第一版', 'play', () => this.startReplay());
     this.replayButton.classList.add('board-replay-open');
-    items.append(zoom, this.editActions, this.replayButton, head);
+    items.append(zoom, this.editActions, this.replayButton, this.spatialTool, head);
     commands.append(toggle, items);
     controls.append(this.drawer, commands);
-    stage.append(this.surface, controls);
+    this.spatialCover = btn('', () => this.openSpatial());
+    this.spatialCover.className = 'board-spatial-cover';
+    this.spatialCover.hidden = true;
+    this.spatialImage = el('img');
+    this.spatialImage.alt = '';
+    this.spatialCover.append(this.spatialImage, el('span','打开三维手绘'));
+    stage.append(this.surface, this.spatialCover, controls);
     this.replaceChildren(stage, this.noteForm, foot);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
@@ -742,6 +750,57 @@ class ChatBoard extends BoardScene {
     } finally {
       this.replayButton.disabled = false;
     }
+  }
+  async openSpatial() {
+    const r = this.record;
+    if (!r.doc || this.spatialDialog || r.conflict) return;
+    this.stopReplay();
+    const openedSpatial = r.doc.spatial;
+    const baseSpatial = JSON.stringify(openedSpatial);
+    const dialog = el('dialog', null, 'board-spatial-dialog');
+    this.spatialDialog = dialog;
+    const frame = el('iframe');
+    frame.title = '三维手绘工作区';
+    const bar = el('div', null, 'board-spatial-bar'), status = el('span');
+    status.setAttribute('role', 'status');
+    const cancel = btn('取消', () => dialog.close());
+    const save = btn('保存到画板', async () => {
+      save.disabled = cancel.disabled = true;
+      try {
+        const {project,poster} = frame.contentWindow.loomSpatialStudio.save();
+        await flush(r);
+        const latest = await r.api(r.url + '?id=' + r.id);
+        if (JSON.stringify(latest.document.spatial) !== baseSpatial)
+          throw new Error('这块画板的三维场景已有更新。可先从作品菜单复制当前修改，再重新打开画板。');
+        const doc = {...latest.document, spatial: project, spatialPoster: poster};
+        const result = await r.api(r.url, {method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({id:r.id,baseRevision:latest.revision,document:doc})});
+        if (!r.dirty && result.revision >= r.revision) {
+          if (r.revision !== latest.revision) r.undo.length = 0;
+          r.undo.push({doc:latest.document, selection:[]});
+          if (r.undo.length > 50) r.undo.shift();
+          r.revision = result.revision; r.doc = doc; r.error = ''; notify(r);
+        }
+        window.dispatchEvent(new CustomEvent('loom-board-change',{detail:{chat:r.chat,id:r.id,revision:result.revision}}));
+        dialog.close();
+      } catch (error) { status.textContent = error.message; }
+      finally { save.disabled = cancel.disabled = false; }
+    });
+    save.disabled = true;
+    frame.onload = () => {
+      try {
+        const studio = frame.contentWindow.loomSpatialStudio;
+        if (!studio) throw new Error('三维工作区未能启动，请检查浏览器是否支持 WebGL。');
+        if (openedSpatial) studio.open(openedSpatial);
+        save.disabled = false;
+      } catch (error) { status.textContent = error.message; }
+    };
+    frame.src = '/spatial/index.html';
+    bar.append(status, cancel, save); dialog.append(frame, bar);
+    dialog.setAttribute('aria-label','三维手绘工作区');
+    dialog.addEventListener('cancel', event => { if (cancel.disabled) event.preventDefault(); });
+    dialog.onclose = () => { dialog.remove(); this.spatialDialog = null; };
+    this.append(dialog); dialog.showModal();
   }
   playSnapshot(snapshot, focusControls, allowNarration = true) {
     if (this.tip === '回放加载失败，请再试一次。') this.tip = '';
@@ -922,6 +981,13 @@ class ChatBoard extends BoardScene {
   }
   update() {
     const r = this.record;
+    this.spatialTool.disabled = !r.doc || Boolean(r.conflict);
+    this.spatialCover.hidden = !r.doc?.spatial || Boolean(r.doc.marks.length || r.doc.geometry.nodes.length);
+    if (!this.spatialCover.hidden) {
+      const poster = r.doc.spatialPoster;
+      this.spatialImage.hidden = !poster;
+      if (poster && this.spatialImage.getAttribute('src') !== poster) this.spatialImage.src = poster;
+    }
     this.replayButton.hidden = !r.replayId;
     playOnFirstView(r);
     if (r.doc) {

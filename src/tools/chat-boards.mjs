@@ -8,6 +8,7 @@ import {Geometry} from '../web/vendor/chord-geometry.mjs';
 import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 import {compileConstruction} from './board-construction.mjs';
+import spatialFormat from '../web/spatial/project-format.js';
 
 export class BoardError extends Error {
   constructor(status, message) {
@@ -138,12 +139,23 @@ function documentOf(doc, creating) {
         '连线两端需要指向画板上不同的节点。',
       );
   const result = {title: doc.title.trim(), geometry, marks};
-  check(Buffer.byteLength(JSON.stringify(result)) <= 800000, '画板内容超出容量。');
+  if (doc.spatial !== undefined) {
+    try { result.spatial = spatialFormat.validateSpatialProject(doc.spatial); }
+    catch { fail(400, '三维画板的场景、笔触或录制数据无效。'); }
+    if (doc.spatialPoster !== undefined) {
+      check(typeof doc.spatialPoster === 'string' && doc.spatialPoster.length < 180000 &&
+        /^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(doc.spatialPoster), '三维预览图无效。');
+      result.spatialPoster = doc.spatialPoster;
+    }
+  }
+  const capacity = result.spatial ? 8 * 1024 * 1024 : 800000;
+  check(Buffer.byteLength(JSON.stringify(result)) <= capacity, '画板内容超出容量。');
   return result;
 }
 
 function preset(name, title) {
   const g = new Geometry();
+  if (name === 'spatial') return {title:title ?? '三维手绘画板',geometry:g.snapshot(),marks:[],spatial:spatialFormat.blankSpatialProject()};
   if (name === 'altitudes') {
     const vertices = [
       [-0.45, 2.45],
@@ -535,7 +547,8 @@ function changes(base, doc) {
     else if (JSON.stringify(before.get(n.id)) !== JSON.stringify(n)) modified.push(n.id);
     before.delete(n.id);
   }
-  return {added, modified, removed: [...before.keys()]};
+  return {added, modified, removed: [...before.keys()],
+    ...(!isDeepStrictEqual(base.spatial, doc.spatial) ? {spatialChanged: true} : {})};
 }
 
 // Keep pending edits in the same transaction as their immutable revisions. A message

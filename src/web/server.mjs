@@ -33,6 +33,10 @@ const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.j
   .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
 
 const assets = new Map([
+  ...Object.entries({
+    'index.html':'text/html','studio.css':'text/css','replay.js':'text/javascript','studio.js':'text/javascript',
+    'handdrawn.js':'text/javascript','project-format.js':'text/javascript','vendor/three.min.js':'text/javascript','vendor/LICENSE.txt':'text/plain',
+  }).map(([file,type])=>['/spatial/'+file,['spatial/'+file,type+'; charset=utf-8']]),
   ['/reply-worker.js', ['reply-worker.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
@@ -604,6 +608,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
 
     if (method === 'GET' && assets.has(url.pathname)) {
       const [name, type] = assets.get(url.pathname);
+      if (name === 'spatial/index.html') response.setHeader('Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
       let content = await fs.readFile(path.join(import.meta.dirname, name));
       if (publicRequest && name === 'index.html') {
         content = content.toString('utf8').replace('<html ', '<html data-public-session="true" ');
@@ -682,7 +688,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         const revision = url.searchParams.has('revision') ? Number(url.searchParams.get('revision')) : undefined;
         respond(response,200,boardOperation(businessRoot,chatId,{operation:'read',id,revision},'user'));
       } else if (method === 'POST') {
-        const {id,baseRevision,document} = await jsonBody(request,900000,'画板');
+        const {id,baseRevision,document} = await jsonBody(request,8 * 1024 * 1024 + 65536,'画板');
         const saved = await checkedBoardOperation(businessRoot,chatId,{operation:'save',id,baseRevision,document},'user');
         stateCaches.delete(chatId);
         respond(response,200,saved);

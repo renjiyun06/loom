@@ -102,6 +102,9 @@ loom-chat-board:fullscreen .board-rail-expand { display: none; }
 polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; }
 .board-curve.construction { stroke: var(--board-color, var(--muted)); stroke-width: 1.3; stroke-dasharray: 6 5; }
 .board-curve .hit, .diagram-hit { fill: none; stroke: transparent; stroke-width: 12; stroke-dasharray: none; pointer-events: stroke; }
+.foot-perpendicular, .foot-extension, .foot-angle { fill: none; stroke: var(--foot-normal, var(--ink)); stroke-width: 2; pointer-events: none; }
+.foot-extension { stroke: var(--foot-extension, var(--ink)); stroke-width: 1.5; opacity: .7; }
+.foot-angle { stroke-width: 1.5; }
 .board-point { cursor: pointer; fill: var(--board-color, var(--ink)); stroke: var(--background); stroke-width: 2; }
 .board-point.derived { fill: var(--background); stroke: var(--board-color, var(--ink)); }
 .board-point.free, .board-annotation, .diagram-shape, .board-stroke { cursor: grab; }

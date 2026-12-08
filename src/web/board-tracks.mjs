@@ -1,5 +1,32 @@
 const presets = ['linear', 'ease-in', 'ease-out', 'ease-in-out'];
 
+export function motionFrame({id, from, to}, fraction, state) {
+  const value = {};
+  for (const key of Object.keys(to)) value[key] = from[key] * (1 - fraction) + to[key] * fraction;
+  state.set(id, value);
+}
+
+function actionProgress(action, elapsed, transition, reduced) {
+  const start = action.startMs ?? 0, end = action.endMs ?? transition;
+  if (elapsed < start) return 0;
+  if (reduced || elapsed >= end) return 1;
+  return pacedProgress((elapsed - start) / (end - start), action.pace);
+}
+
+export function applyGeometryFrame(changes, folds, elapsed, transition, state, reduced = false) {
+  const progress = action => actionProgress(action, elapsed, transition, reduced);
+  for (const change of changes) motionFrame(change, progress(change), state);
+  for (const [id, fold] of folds) state.set(id, {foldProgress: progress(fold)});
+}
+
+// Drawing and the save-time check use the same pen positions, including holds.
+export function footFrame(plan, time, outside) {
+  const extension = actionProgress(plan.extension, time);
+  const perpendicular = actionProgress(plan.perpendicular, time);
+  const ready = time >= (plan.inputsReadyMs ?? 0) && (!outside || extension === 1) && perpendicular === 1;
+  return {extension, perpendicular, showPoint: ready && time >= (plan.pointAtMs ?? 0)};
+}
+
 export function validPace(pace) {
   if (presets.includes(pace)) return true;
   return Array.isArray(pace) && pace.length >= 2 && pace.length <= 128 &&
@@ -36,8 +63,29 @@ export function onset(progress, pace) {
   return 0.5 - Math.sin(Math.asin(1 - 2 * progress) / 3);
 }
 
+// On a plateau the ink first touches its target at the beginning of the hold.
+export function trackContact(track, id, fraction) {
+  const progress = (track.objects.indexOf(id) + fraction) / track.objects.length;
+  let t = onset(progress, track.pace);
+  if (Array.isArray(track.pace)) {
+    const i = track.pace.findIndex(([, p]) => p >= progress);
+    if (i === 0) t = 0;
+    else {
+      const [a, p] = track.pace[i - 1], [b, q] = track.pace[i];
+      t = a + (b - a) * ((progress - p) / (q - p));
+    }
+  }
+  return track.startMs + (track.endMs - track.startMs) * t;
+}
+
 // Validation and playback use the same progress scale across the entire track.
 export function* trackIntervals(track) {
+  if (track.construction) {
+    const pens = [track.construction.extension, track.construction.perpendicular];
+    const startMs = Math.min(...pens.map(pen => pen.startMs + (pen.endMs - pen.startMs) * onset(0, pen.pace)));
+    yield {id: track.objects[0], startMs, endMs: track.endMs, fade: false};
+    return;
+  }
   const count = track.objects.length, span = track.endMs - track.startMs;
   const fade = track.reveal === 'fade';
   for (const [index, id] of track.objects.entries()) {

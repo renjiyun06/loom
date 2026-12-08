@@ -2,28 +2,9 @@ import {BoardScene, geometryBounds} from './board-scene.mjs';
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {svg} from './board-diagram.mjs';
 import {prepareWriting, paintWriting} from './board-writing.mjs';
-import {onset, pacedProgress} from './board-tracks.mjs';
+import {onset, pacedProgress, motionFrame, applyGeometryFrame, footFrame} from './board-tracks.mjs';
 
 const playbackRate = 1.25;
-
-function motionFrame({id, from, to}, fraction, state) {
-  const value = {};
-  for (const key of Object.keys(to)) value[key] = from[key] * (1 - fraction) + to[key] * fraction;
-  state.set(id, value);
-}
-
-function actionProgress(action, elapsed, transition, reduced) {
-  const start = action.startMs ?? 0, end = action.endMs ?? transition;
-  if (elapsed < start) return 0;
-  if (reduced || elapsed >= end) return 1;
-  return pacedProgress((elapsed - start) / (end - start), action.pace);
-}
-
-function applyGeometryFrame(changes, folds, elapsed, transition, state, reduced = false) {
-  const progress = action => actionProgress(action, elapsed, transition, reduced);
-  for (const change of changes) motionFrame(change, progress(change), state);
-  for (const [id, fold] of folds) state.set(id, {foldProgress: progress(fold)});
-}
 
 function motionSampleTimes(actions, transition) {
   const times = new Set([0]);
@@ -349,6 +330,7 @@ class BoardReplay extends BoardScene {
         node.style.removeProperty('opacity');
         node.removeAttribute('data-tracing');
         if (node.writing && index !== this.index) paintWriting(node, index < this.index ? 1 : 0, this.penData);
+        if (index < this.index && node.matches('.board-foot-construction')) this.paintFoot(node, {extension: 1, perpendicular: 1, showPoint: true});
       }
     });
     const focused = document.activeElement;
@@ -369,7 +351,12 @@ class BoardReplay extends BoardScene {
     }
     const timeline = this.timelines[this.index];
     if (timeline) {
-      for (const {nodes, startMs, endMs, pace, reveal} of timeline) {
+      for (const {nodes, startMs, endMs, pace, reveal, construction} of timeline) {
+        if (construction) {
+          const node = nodes[0];
+          if (node) this.paintFoot(node, footFrame(construction, this.elapsed, !!node.querySelector('.foot-extension')));
+          continue;
+        }
         const progress = pacedProgress((this.elapsed - startMs) / (endMs - startMs), pace);
         const fade = reveal === 'fade';
         nodes.forEach((node, i) => {
@@ -381,6 +368,21 @@ class BoardReplay extends BoardScene {
       const fraction = Math.min(1, this.elapsed / this.drawingDuration);
       group.forEach((node, order) => this.paintObject(node, fraction * group.length - order, false));
     }
+  }
+
+  paintFoot(node, frame) {
+    node.style.visibility = '';
+    for (const role of ['extension', 'perpendicular']) {
+      const line = node.querySelector('.foot-' + role);
+      if (!line) continue;
+      const progress = frame[role];
+      // In reduced motion each pen appears complete at contact, on the same clock as D.
+      line.style.display = (this.reducedMotion ? progress < 1 : progress === 0) ? 'none' : '';
+      line.style.strokeDasharray = progress < 1 ? '1 2' : '';
+      line.style.strokeDashoffset = progress < 1 ? String(1 - progress) : '';
+    }
+    const result = node.querySelector('.board-point');
+    if (result) result.style.display = frame.showPoint ? '' : 'none';
   }
 
   paintObject(node, progress, fade) {

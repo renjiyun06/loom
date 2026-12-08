@@ -193,6 +193,7 @@ const geometryTools = new Set([
   'midpoint',
   'circle',
   'perpendicular',
+  'foot',
   'parallel',
   'intersection', 'rotation', 'translation', 'reflection', 'dilation',
   'length', 'angle', 'ratio', 'ticks', 'arrows', 'rightAngle',
@@ -207,6 +208,7 @@ const tools = {
   midpoint: '中点',
   circle: '圆',
   perpendicular: '垂线',
+  foot: '作垂足',
   parallel: '平行线',
   intersection: '交点',
   rotation: '旋转', translation: '平移', reflection: '轴对称', dilation: '位似',
@@ -217,7 +219,7 @@ const tools = {
 const toolIcons = {
   select: 'mouse-pointer-2', rectangle: 'rectangle-horizontal', ellipse: 'ellipse', diamond: 'diamond',
   connector: 'move-up-right', point: 'dot', segment: 'segment', line: 'move-diagonal',
-  midpoint: 'git-commit-horizontal', circle: 'circle', perpendicular: 'perpendicular',
+  midpoint: 'git-commit-horizontal', circle: 'circle', perpendicular: 'perpendicular', foot: 'foot',
   parallel: 'equal', intersection: 'intersection', text: 'type', stroke: 'pen-line',
 };
 Object.assign(toolIcons, {
@@ -235,6 +237,7 @@ const constructionSymbols = {
   link: 'M9 15l6-6 M11 7l2-2a4 4 0 0 1 6 6l-2 2 M13 17l-2 2a4 4 0 0 1-6-6l2-2',
   segment: 'M5 19 19 5 M3 17l4 4 M17 3l4 4',
   perpendicular: 'M3 19h18 M9 19V3 M9 14h5v5',
+  foot: 'M3 18h18 M10 15V3 M10 13h5v5 M12 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   intersection: 'M4 4l6 6m4 4 6 6 M20 4l-6 6m-4 4-6 6 M14 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z',
 };
 function buttonIcon(name) {
@@ -274,6 +277,7 @@ const hints = {
   midpoint: '点一条线段或依次点两个点',
   circle: '依次点圆心和圆上一点',
   perpendicular: '先点一个点，再点一条线',
+  foot: '先点出发点，再点底边或直线；落在边外时自动延长',
   parallel: '先点一个点，再点一条线',
   intersection: '依次点两条线或圆',
   text: '点击放置文字，或点已有文字修改',

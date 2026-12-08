@@ -4,7 +4,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {Geometry} from '../web/vendor/chord-geometry.mjs';
-import {trackIntervals, validPace} from '../web/board-tracks.mjs';
+import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 
 export class BoardError extends Error {
@@ -161,11 +161,19 @@ function preset(name, title) {
 const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
 
 const geometryNames = {point: '点', midpoint: '中点', segment: '线段', line: '直线', circle: '圆',
-  parallel: '平行线', perpendicular: '垂线', intersection: '交点', rotation: '旋转像', translation: '平移像',
+  parallel: '平行线', perpendicular: '垂线', foot: '垂足', intersection: '交点', rotation: '旋转像', translation: '平移像',
   reflection: '对称像', dilation: '位似像', length: '长度', angle: '角度', ratio: '长度比',
   rightAngle: '直角标记', ticks: '等长刻痕', arrows: '平行箭头'};
 const shapeNames = {rectangle: '矩形', ellipse: '椭圆', diamond: '菱形'};
 const spokenLabel = text => Array.from(text || '').slice(0, 32).join('').trim();
+
+// Older authors expressed a projection as intersect(perpendicular(P, base), base).
+function isFootIntersection(node, nodes) {
+  return node.type === 'intersection' && node.parents.some((id, i) => {
+    const line = nodes.get(id);
+    return line?.type === 'perpendicular' && line.parents[1] === node.parents[1 - i];
+  });
+}
 
 function describeStep(ids, byId, strokeNumbers) {
   if (ids.length > 1 && ids.every(id => strokeNumbers.has(id)))
@@ -203,10 +211,12 @@ function automaticReplaySteps(document) {
   const strokeNumbers = new Map(document.marks.filter(m => m.type === 'stroke').map((m, i) => [m.id, i + 1]));
   for (let start = 0; start < ids.length; start += 3) {
     const group = ids.slice(start, start + 3);
-    const guides = group.filter(id => byId.get(id).auxiliary);
+    const inputs = group.filter(id => byId.get(id).type === 'foot' || isFootIntersection(byId.get(id), byId))
+      .flatMap(id => byId.get(id).parents);
+    const guides = [...new Set([...group, ...inputs].filter(id => byId.get(id).auxiliary))];
     steps.push({caption: describeStep(group, byId, strokeNumbers), objects: group, ...(guides.length ? {guides} : {})});
   }
-  return steps;
+  return document.geometry.nodes.some(n => n.type === 'foot') ? replaySteps(document, steps) : steps;
 }
 
 function replayEffects(effects, drawn) {
@@ -253,6 +263,134 @@ function motionTiming(action, step) {
   return timing;
 }
 
+function footSchedule(track, spec) {
+  const {startMs, endMs} = track;
+  check(spec && typeof spec === 'object' && !Array.isArray(spec), '作垂足需要有效的作图时间。');
+  check(Object.keys(spec).every(k => ['perpendicular', 'extension', 'pointAtMs', 'inputsReadyMs'].includes(k)),
+    '作垂足支持 perpendicular、extension 和 pointAtMs。');
+  function pen(name, defaultEnd) {
+    const stroke = spec[name] === undefined ? {} : spec[name];
+    check(stroke && typeof stroke === 'object' && !Array.isArray(stroke) &&
+      Object.keys(stroke).every(k => ['startMs', 'endMs', 'pace'].includes(k)), '作图笔迹需要有效的起止时间及节奏。');
+    const start = stroke.startMs ?? startMs, end = stroke.endMs ?? defaultEnd;
+    check(Number.isInteger(start) && Number.isInteger(end) &&
+      startMs <= start && start < end && end <= endMs, '延长线和垂线的起止时间须在本轨道内。');
+    return {startMs: start, endMs: end, ...paceOf(stroke.pace === undefined ? track : stroke)};
+  }
+  const schedule = {
+    extension: pen('extension', startMs + Math.ceil((endMs - startMs) / 2)),
+    perpendicular: pen('perpendicular', endMs),
+  };
+  if (spec.pointAtMs !== undefined) {
+    check(Number.isInteger(spec.pointAtMs) && startMs <= spec.pointAtMs && spec.pointAtMs <= endMs,
+      '垂足的出场时间须在本轨道内。');
+    schedule.pointAtMs = spec.pointAtMs;
+  }
+  return schedule;
+}
+
+function validateVisibleFootIntersections(document, steps) {
+  const nodes = new Map(document.geometry.nodes.map(n => [n.id, n]));
+  const unseen = new Set(document.geometry.nodes.filter(n => isFootIntersection(n, nodes)).map(n => n.id));
+  const drawn = new Set();
+  for (const [index, step] of steps.entries()) {
+    if (!unseen.size) break;
+    const times = new Map();
+    if (step.tracks) {
+      for (const track of step.tracks) for (const interval of trackIntervals(track)) times.set(interval.id, interval);
+    } else {
+      step.objects.forEach((id, i) => times.set(id, {startMs: i, endMs: i + 1}));
+    }
+    const visible = id => (!nodes.get(id).auxiliary || step.guides?.includes(id)) &&
+      !step.effects?.some(e => e.targets.includes(id) && e.opacity === 0);
+    const aligned = id => !step.effects?.some(e => e.targets.includes(id) && ((e.scale ?? 1) !== 1 || (e.rotate ?? 0) !== 0));
+    for (const id of unseen) {
+      if ((!drawn.has(id) && !times.has(id)) || !visible(id)) continue;
+      const node = nodes.get(id), start = times.get(id)?.startMs ?? 0;
+      check(aligned(id) && node.parents.every(p => visible(p) && aligned(p) && (times.get(p)?.endMs ?? 0) <= start),
+        `第 ${index + 1} 步，垂足 ${node.label || id} 出场时，求交的底线或垂线尚未画好或不可见。可改用 foot，按实际落笔进度出点。`);
+      unseen.delete(id);
+    }
+    for (const id of step.objects) drawn.add(id);
+  }
+}
+
+// An ordinary ordered object list also gets an executable construction, including
+// in automatically generated first replays. Explicit tracks can set either pen's clock.
+function withFootTracks(step, geometry) {
+  if (step.tracks !== undefined || !Array.isArray(step.objects) ||
+      !step.objects.some(id => geometry.get(id)?.type === 'foot')) return step;
+  const count = step.objects.length, durationMs = step.durationMs ?? Math.min(120000, Math.max(2200, count * 1200));
+  const tracks = step.objects.map((id, i) => ({objects: [id],
+    startMs: Math.floor(durationMs * i / count), endMs: Math.floor(durationMs * (i + 1) / count)}));
+  return {...step, durationMs, tracks};
+}
+
+function validateFootReplays(document, steps) {
+  const graph = new Geometry().load(document.geometry);
+  const nodes = new Map(objects(document).map(n => [n.id, n]));
+  const past = new Map();
+  for (const [index, step] of steps.entries()) {
+    const changes = (step.motion ?? []).map(({id, startMs, endMs, pace, ...to}) =>
+      ({id, startMs, endMs, pace, to, from: past.get(id) ?? nodes.get(id)}));
+    const folds = new Map();
+    for (const fold of step.folds ?? []) for (const id of fold.targets) folds.set(id, fold);
+    const transition = Math.min(step.transitionMs ?? 320, step.durationMs ?? Infinity);
+    const poses = new Map();
+    function poseAt(time) {
+      if (!poses.has(time)) {
+        const state = new Map(past);
+        applyGeometryFrame(changes, folds, time, transition, state);
+        poses.set(time, graph.evaluate(state));
+      }
+      return poses.get(time);
+    }
+    const tracks = step.tracks ?? [];
+    const intervals = new Map(), plans = new Map();
+    for (const track of tracks) {
+      for (const entry of trackIntervals(track)) intervals.set(entry.id, {...entry, track});
+      if (track.construction) plans.set(track.objects[0], track.construction);
+    }
+    function checkArrived(id, time, explicit) {
+      const point = poseAt(time).get(id), name = nodes.get(id).label || id;
+      if (!point && !explicit) return; // Its mathematical dependants are undefined as well.
+      check(point, '给定时刻无法构造垂足 ' + name + '。');
+      const plan = plans.get(id), frame = footFrame(plan, time, !!point.extensionFrom);
+      check(frame.showPoint, `第 ${index + 1} 步，${time} 毫秒时垂足 ${name} 尚不能出场：` +
+        (time < plan.inputsReadyMs ? '出发点或底线尚未画好。' : frame.perpendicular < 1 ? '垂线尚未到达落点。' :
+          point.extensionFrom && frame.extension < 1 ? '底边的延长线尚未到达落点。' : '尚未到指定的出点时间。'));
+    }
+    for (const id of step.objects) {
+      const node = nodes.get(id), plan = plans.get(id);
+      const interval = intervals.get(id);
+      for (const parent of replayParents(node))
+        if (plans.has(parent)) checkArrived(parent, interval.startMs, false);
+      if (!plan) continue;
+      const inputs = node.parents;
+      check(inputs.every(p => !nodes.get(p).auxiliary || step.guides?.includes(p)), '作垂足时，出发点和底线须可见；辅助对象请列入 guides。');
+      const visibleIds = new Set([...inputs, id]);
+      const effects = [...(step.effects ?? []), ...(interval.startMs < transition ? steps[index - 1]?.effects ?? [] : [])];
+      check(!effects.some(e => e.targets.some(t => visibleIds.has(t)) &&
+        (e.opacity === 0 || (e.scale ?? 1) !== 1 || (e.rotate ?? 0) !== 0)),
+        '作垂足期间须保留出发点、底线和垂足的实际几何位置与可见性。');
+      const [sourceId, baseId] = inputs, baseInterval = intervals.get(baseId);
+      let baseReady = baseInterval?.endMs ?? 0;
+      if (baseInterval && !baseInterval.fade && !changes.length && !folds.size) {
+        const pose = poseAt(0), base = pose.get(baseId), foot = pose.get(id);
+        if (base?.segment && foot) {
+          const dx = base.x2 - base.x1, dy = base.y2 - base.y1, len = Math.hypot(dx, dy);
+          const along = ((foot.x - base.x1) * (dx / len) + (foot.y - base.y1) * (dy / len)) / len;
+          baseReady = trackContact(baseInterval.track, baseId, Math.max(0, Math.min(1, along)));
+        }
+      }
+      const ready = Math.max(baseReady, intervals.get(sourceId)?.endMs ?? 0);
+      if (ready) plan.inputsReadyMs = ready;
+      if (plan.pointAtMs !== undefined) checkArrived(id, plan.pointAtMs, true);
+    }
+    for (const change of changes) past.set(change.id, change.to);
+  }
+}
+
 function parallelDrawing(step, remaining) {
   check(Array.isArray(step.tracks) && step.tracks.length > 0 && step.tracks.length <= remaining.size,
     '并行绘制需要包含本步新对象的轨道。');
@@ -265,6 +403,11 @@ function parallelDrawing(step, remaining) {
     const reveal = track.reveal ?? 'draw';
     check(reveal === 'draw' || reveal === 'fade', '未知轨道呈现方式。');
     const normalized = {objects: track.objects, startMs, endMs, reveal, ...paceOf(track)};
+    const hasFoot = track.objects.some(id => remaining.get(id)?.type === 'foot');
+    if (hasFoot) {
+      check(track.objects.length === 1 && reveal === 'draw', '作垂足使用独立的绘制轨道，垂足由两条线的实际进度生成。');
+      normalized.construction = footSchedule(normalized, track.construction === undefined ? {} : track.construction);
+    } else check(track.construction === undefined, '作垂足的时间须绑定 foot 几何节点。');
     for (const {id, startMs} of trackIntervals(normalized)) {
       check(remaining.has(id) && !starts.has(id), '轨道含有未知或重复的画板对象。');
       starts.set(id, startMs);
@@ -299,6 +442,7 @@ function replaySteps(document, steps) {
   check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size + 500, '请提供回放步骤。');
   const result = steps.map(step => {
     check(typeof step?.caption === 'string' && step.caption.trim() && step.caption.length <= 500, '每步需要讲解说明。');
+    step = withFootTracks(step, geometry);
     const parallel = step.tracks === undefined ? null : parallelDrawing(step, remaining);
     const ids = parallel?.objects ?? (step.objects === undefined ? [] : step.objects);
     check(Array.isArray(ids) && (ids.length || drawn.size), '请先绘制对象，再编排讲解。');
@@ -353,6 +497,7 @@ function replaySteps(document, steps) {
     return normalized;
   });
   check(!remaining.size, '回放的最后一步须包含完整的画板。');
+  if (document.geometry.nodes.some(n => n.type === 'foot')) validateFootReplays(document, result);
   return result;
 }
 function changes(base, doc) {
@@ -476,9 +621,11 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
     const firstReplay = ['create', 'replay', 'read'].includes(req.operation) &&
       db.prepare('SELECT id FROM board_replays WHERE chat=? AND board_id=? AND revision=1 ORDER BY rowid LIMIT 1').get(chat, id);
     if (req.operation === 'replay') {
-      const steps = JSON.stringify(replaySteps(document, req.steps));
+      const normalized = replaySteps(document, req.steps);
+      const steps = JSON.stringify(normalized);
       const replayId = createHash('sha256').update(JSON.stringify([chat, id, row.revision, steps])).digest('hex').slice(0, 24);
       if (firstReplay && firstReplay.id !== replayId) fail(409, '这块画板已有第一版的绘制过程。');
+      if (!firstReplay) validateVisibleFootIntersections(document, normalized);
       db.prepare('INSERT OR IGNORE INTO board_replays VALUES(?,?,?,?,?)').run(chat, replayId, id, row.revision, steps);
       db.exec('COMMIT');
       return {replayId, id, revision: row.revision};

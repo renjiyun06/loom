@@ -69,6 +69,7 @@ export class BoardScene extends HTMLElement {
       const label = svg('text', {x: x + 9, y: y - 8});
       label.textContent = node.label;
       group.append(label);
+      if (node.type === 'foot') return this.footShape(v, group);
       return group;
     } else {
       let attrs, tag;
@@ -113,6 +114,28 @@ export class BoardScene extends HTMLElement {
       if (selected) group.append(svg(tag, {...attrs, class: 'board-selected-path'}));
       return group;
     }
+  }
+
+  footShape(value, point) {
+    const group = svg('g', {class: 'board-foot-construction'}), [x, y] = this.screen([value.x, value.y]);
+    const line = (role, from) => {
+      const [x1, y1] = this.screen(from);
+      group.append(svg('line', {class: 'foot-' + role, x1, y1, x2: x, y2: y, pathLength: 1}));
+    };
+    if (value.extensionFrom) line('extension', value.extensionFrom);
+    line('perpendicular', value.normalFrom);
+    const [px, py] = this.screen(value.normalFrom), length = Math.hypot(px - x, py - y);
+    if (length > 0) {
+      const radius = Math.min(10, length / 2);
+      const nx = (px - x) / length * radius, ny = (py - y) / length * radius;
+      const [ux, uy] = value.baseDirection;
+      const flip = value.extensionFrom && (value.extensionFrom[0] - value.x) * ux +
+        (value.extensionFrom[1] - value.y) * uy < 0 ? -1 : 1;
+      const bx = ux * radius * flip, by = -uy * radius * flip;
+      point.prepend(svg('path', {class: 'foot-angle', d: `M${x+nx} ${y+ny}l${bx} ${by}l${-nx} ${-ny}`}));
+    }
+    group.append(point);
+    return group;
   }
 
   measureShape(node, value) {
@@ -168,11 +191,18 @@ export class BoardScene extends HTMLElement {
       if (point) points.push(shape);
       else fragment.append(shape);
     };
+    const geometryColors = new Map(doc.geometry.nodes.map(n => [n.id, n.color]));
     for (const node of doc.geometry.nodes) {
       const value = values.get(node.id);
       if (!showAuxiliary && node.auxiliary) continue;
       const group = this.geometryShape(node, value, isSelected(node.id));
-      if (group) item(group, node, value?.kind === 'point');
+      if (group) {
+        if (node.type === 'foot') {
+          group.style.setProperty('--foot-normal', geometryColors.get(node.parents[0]) ?? 'var(--ink)');
+          group.style.setProperty('--foot-extension', geometryColors.get(node.parents[1]) ?? 'var(--ink)');
+        }
+        item(group, node, value?.kind === 'point');
+      }
       else if (keepMissing) item(svg('g'), node, !['line', 'segment', 'circle', 'parallel', 'perpendicular'].includes(node.type));
     }
     const project = (p) => this.screen(p);

@@ -10,6 +10,7 @@ const CONSTRUCTIONS = new Map([
   ["midpoint", { kind: "point", parents: ["point", "point"] }],
   ["parallel", { kind: "line", parents: ["point", "line"] }],
   ["perpendicular", { kind: "line", parents: ["point", "line"] }],
+  ["foot", { kind: "point", parents: ["point", "line"] }],
   ["intersection", { kind: "point", parents: ["curve", "curve"] }],
   ["rotation", { kind: "image", parents: ["object", "point"] }],
   ["translation", { kind: "image", parents: ["object", "point", "point"] }],
@@ -361,6 +362,15 @@ function evaluateNode(node, parents) {
       return lineInDirection(first, second, false);
     case "perpendicular":
       return lineInDirection(first, second, true);
+    case "foot": {
+      const line = lineDetails(second);
+      const along = dot(first.x - line.x, first.y - line.y, line.ux, line.uy);
+      const foot = point(line.x + along * line.ux, line.y + along * line.uy);
+      if (!foot) return null;
+      const before = along < 0, outside = second.segment && !containsParameter(line, along);
+      return {...foot, normalFrom: [first.x, first.y], baseDirection: [line.ux, line.uy],
+        extensionFrom: outside ? (before ? [second.x1, second.y1] : [second.x2, second.y2]) : null};
+    }
     case "intersection":
       return intersections(first, second)[node.branch] ?? null;
   }

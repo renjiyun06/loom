@@ -1821,6 +1821,7 @@ if (railBoardList && railBoardsTitle) {
   });
 }
 const expandedBoardKey = () => "loom-chat-expanded-board:" + chatId;
+let expandedBoard;
 let followedBoardTop = null;
 function boardListAtBottom() {
   if (!railBoardList.clientHeight) return followedBoardTop !== null;
@@ -1833,6 +1834,12 @@ function showLatestBoard() {
 }
 // Keep the bottom in view while new cards mount and the sidebar settles.
 const boardListLayout = railBoardList && new ResizeObserver(showLatestBoard);
+function followBoardListBottom() {
+  followedBoardTop = 0;
+  boardListLayout.observe(railBoardList);
+  for (const card of railBoardList.children) boardListLayout.observe(card);
+  showLatestBoard();
+}
 function releaseBoardList() {
   boardListLayout.disconnect();
   followedBoardTop = null;
@@ -1858,6 +1865,21 @@ function labelBoardControl(button, label) {
   button.title = label;
   setButtonLabel(button, label);
 }
+function labelBoardExpansion(button, expanded) {
+  labelBoardControl(button, expanded ? "返回画板列表" : "在栏内展开");
+  button.setAttribute("aria-expanded", String(expanded));
+  button.replaceChildren(LoomIcons.create(expanded ? "shrink" : "panel-left"));
+}
+function setBoardExpanded(card, expanded) {
+  if (card.hasAttribute("data-expanded") === expanded) return;
+  card.toggleAttribute("data-expanded", expanded);
+  const button = card.querySelector(".board-rail-expand");
+  if (button) labelBoardExpansion(button, expanded);
+}
+function saveExpandedBoard(selection) {
+  expandedBoard = selection;
+  saveLayout(expandedBoardKey(), selection ? JSON.stringify(selection) : null);
+}
 function railBoardControls(card) {
   const jump = element("button", "board-icon board-source");
   jump.type = "button";
@@ -1869,21 +1891,21 @@ function railBoardControls(card) {
   const expand = element("button", "board-icon board-rail-expand");
   expand.type = "button";
   expand.setAttribute("aria-controls", "railBoardList");
-  let listPosition = Number(card.dataset.listPosition) || 0;
-  function labelExpand(expanded) {
-    labelBoardControl(expand, expanded ? "返回画板列表" : "在栏内展开");
-    expand.setAttribute("aria-expanded", String(expanded));
-    expand.replaceChildren(LoomIcons.create(expanded ? "shrink" : "panel-left"));
-  }
-  labelExpand(card.hasAttribute("data-expanded"));
+  labelBoardExpansion(expand, card.hasAttribute("data-expanded"));
   expand.onclick = () => {
     releaseBoardList();
-    const expanded = !card.hasAttribute("data-expanded");
-    if (expanded) listPosition = railBoardList.scrollTop;
-    card.toggleAttribute("data-expanded", expanded);
-    saveLayout(expandedBoardKey(), expanded ? JSON.stringify({id: card.dataset.boardId, top: listPosition}) : null);
-    railBoardList.scrollTop = expanded ? 0 : listPosition;
-    labelExpand(expanded);
+    const id = card.dataset.boardId;
+    if (card.hasAttribute("data-expanded")) {
+      const selection = expandedBoard;
+      saveExpandedBoard(null);
+      setBoardExpanded(card, false);
+      if (selection?.latest && selection.id !== id) followBoardListBottom();
+      else railBoardList.scrollTop = selection?.top || 0;
+    } else {
+      saveExpandedBoard({id, latest: card === railBoardList.lastElementChild, top: railBoardList.scrollTop});
+      setBoardExpanded(card, true);
+      railBoardList.scrollTop = 0;
+    }
   };
   return [jump, expand];
 }
@@ -1892,6 +1914,7 @@ function resetRailBoards(index) {
   if (!railBoardList) return;
   boardObserver.disconnect();
   releaseBoardList();
+  expandedBoard = undefined;
   railBoardList.replaceChildren();
   railBoardList.scrollTop = 0;
   // Keep the split until the first index arrives. On a return visit, restore
@@ -1902,11 +1925,17 @@ function resetRailBoards(index) {
 function syncRailBoards(index) {
   if (!railBoardList) return;
   const lastBoard = railBoardList.lastElementChild;
-  const followTail = !lastBoard || (lastBoard.dataset.boardId !== index.at(-1)?.id && boardListAtBottom());
-  let restore;
-  if (!lastBoard && index.length) {
-    try { restore = JSON.parse(readLayout(expandedBoardKey())); } catch {}
+  const latestId = index.at(-1)?.id;
+  // A resize can move the bottom while leaving scrollTop at the last followed position.
+  const stillAtFollowedTop = followedBoardTop !== null && Math.abs(railBoardList.scrollTop - followedBoardTop) <= 1;
+  const followTail = !lastBoard || (lastBoard.dataset.boardId !== latestId && (stillAtFollowedTop || boardListAtBottom()));
+  if (expandedBoard === undefined && index.length) {
+    try { expandedBoard = JSON.parse(readLayout(expandedBoardKey())); } catch { expandedBoard = null; }
+    // Older preferences only stored the board ID and the list scroll position.
+    if (expandedBoard?.id && expandedBoard.latest === undefined)
+      saveExpandedBoard({...expandedBoard, latest: expandedBoard.id === latestId});
   }
+  const expandedId = expandedBoard?.latest ? latestId : expandedBoard?.id;
   const existing = new Map(Array.from(railBoardList.children, card => [card.dataset.boardId, card]));
   let previous = null;
   for (const {id, messageId, sequence} of index) {
@@ -1914,16 +1943,13 @@ function syncRailBoards(index) {
     if (!card) {
       card = element("article", "rail-board-card");
       card.dataset.boardId = id;
-      if (restore?.id === id) {
-        card.setAttribute("data-expanded", "");
-        card.dataset.listPosition = Number.isFinite(restore.top) ? restore.top : 0;
-      }
       const slot = element("loom-chat-board");
       slot.dataset.boardId = id;
       slot.setAttribute("data-manual-replay", "");
       card.append(slot);
       boardObserver.observe(slot);
     }
+    setBoardExpanded(card, id === expandedId);
     existing.delete(id);
     card.dataset.messageId = messageId;
     card.dataset.sequence = sequence;
@@ -1938,12 +1964,7 @@ function syncRailBoards(index) {
   $("railBoards").hidden = !index.length;
   if (lastBoard !== previous) {
     releaseBoardList();
-    if (previous && followTail && !railBoardList.querySelector(":scope > [data-expanded]")) {
-      followedBoardTop = 0;
-      boardListLayout.observe(railBoardList);
-      for (const card of railBoardList.children) boardListLayout.observe(card);
-      showLatestBoard();
-    }
+    if (previous && followTail && !railBoardList.querySelector(":scope > [data-expanded]")) followBoardListBottom();
   }
 }
 

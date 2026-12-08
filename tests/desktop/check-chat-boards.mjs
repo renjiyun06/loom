@@ -1492,12 +1492,38 @@ try {
   assert.equal((await railView()).visibleCards, 4);
   await expandTools(lastBoard);
   await page.click(expandButton);
-  publishBoard(run({...spec, key: 'next-board', message: 'next-board'}), 14);
-  await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 5);
-  assert.equal(await page.$eval('#railBoardList > [data-expanded]', card => card.dataset.boardId), colored.id);
-  assert.equal(await page.$$eval('#railBoardList > article', cards => cards.filter(card => card.checkVisibility()).length), 1);
-  await page.click('#railBoardList > [data-expanded] .board-rail-expand');
+  const expandedCard = '#railBoardList > [data-expanded]';
+  async function expectExpandedBoard(id) {
+    await page.waitForFunction((selector, id) => {
+      const card = document.querySelector(selector);
+      return card?.dataset.boardId === id && card.querySelector('loom-chat-board')?.record?.doc
+        && card.querySelector('.board-rail-expand')?.ariaExpanded === 'true';
+    }, {}, expandedCard, id);
+    assert.equal(await page.$$eval('#railBoardList > article', cards => cards.filter(card => card.checkVisibility()).length), 1);
+  }
+  const nextBoard = run({...spec, key: 'next-board', message: 'next-board'});
+  publishBoard(nextBoard, 14);
+  await expectExpandedBoard(nextBoard.id);
+  await page.goto('about:blank');
+  const offlineBoard = run({...spec, key: 'offline-board', message: 'offline-board'});
+  publishBoard(offlineBoard, 15);
+  await page.goto(origin);
+  await expectExpandedBoard(offlineBoard.id);
+  await expandTools(lastBoard);
+  await page.click(expandButton);
+  await waitForBoardBottom();
   await checkBoardColumn();
+  const olderBoard = '#railBoardList loom-chat-board[data-board-id="' + nextBoard.id + '"]';
+  await page.$eval(olderBoard, el => el.scrollIntoView({block: 'center'}));
+  await expandTools(olderBoard);
+  await page.click(olderBoard + ' .board-rail-expand');
+  publishBoard(run({...spec, key: 'pinned-board-test', message: 'pinned-board-test'}), 16);
+  await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 7);
+  await expectExpandedBoard(nextBoard.id);
+  await page.reload();
+  await expectExpandedBoard(nextBoard.id);
+  await expandTools(olderBoard);
+  await page.click(olderBoard + ' .board-rail-expand');
   const oldFrame = run({operation: 'readReplay', id: geoReplay});
   assert.deepEqual(oldFrame.document, board.document);
   assert.notDeepEqual(oldFrame.document, run({operation: 'read', id}).document);
@@ -1579,8 +1605,8 @@ try {
     const list = document.getElementById('messageScroll');
     return list.scrollHeight - list.clientHeight - list.scrollTop > list.clientHeight;
   });
-  messages.push({id: 'legacy-plan', sequence: 15, role: 'assistant', text: replayFence(arrows.replayId)},
-    {id: 'retired-replay', sequence: 16, role: 'assistant', text: replayFence(obsoleteId)});
+  messages.push({id: 'legacy-plan', sequence: 17, role: 'assistant', text: replayFence(arrows.replayId)},
+    {id: 'retired-replay', sequence: 18, role: 'assistant', text: replayFence(obsoleteId)});
   await page.waitForFunction(sel => document.querySelector(sel)?.record?.replayId, {}, planBoard);
   assert.deepEqual(await page.$eval(planBoard, board => [
     board.getBoundingClientRect().top >= document.getElementById('messageScroll').getBoundingClientRect().bottom,

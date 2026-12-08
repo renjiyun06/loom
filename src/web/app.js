@@ -83,18 +83,19 @@ const voiceLabels = new Map(Object.entries({
 const activeVoiceStates = new Set(["preparing", "uploading", "processing", "transcribing", "correcting"]);
 const chatPicker = $("chatSession");
 const chatOptions = $("chatOptions");
-function readLayout(key) {
+function readLocalSetting(key) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
-function saveLayout(key, value) {
+function saveLocalSetting(key, value) {
   try {
     if (value === null) localStorage.removeItem(key);
     else localStorage.setItem(key, value);
-  } catch {}
+    return true;
+  } catch { return false; }
 }
 function panelPreference(name) {
   const key = "loom-chat-" + name + "-collapsed";
-  return {expanded: readLayout(key) !== "true", onToggle: open => saveLayout(key, String(!open))};
+  return {expanded: readLocalSetting(key) !== "true", onToggle: open => saveLocalSetting(key, String(!open))};
 }
 let registeredChats = ["main"];
 const chatDrafts = new Map();
@@ -1878,7 +1879,7 @@ function setBoardExpanded(card, expanded) {
 }
 function saveExpandedBoard(selection) {
   expandedBoard = selection;
-  saveLayout(expandedBoardKey(), selection ? JSON.stringify(selection) : null);
+  saveLocalSetting(expandedBoardKey(), selection ? JSON.stringify(selection) : null);
 }
 function railBoardControls(card) {
   const jump = element("button", "board-icon board-source");
@@ -1930,7 +1931,7 @@ function syncRailBoards(index) {
   const stillAtFollowedTop = followedBoardTop !== null && Math.abs(railBoardList.scrollTop - followedBoardTop) <= 1;
   const followTail = !lastBoard || (lastBoard.dataset.boardId !== latestId && (stillAtFollowedTop || boardListAtBottom()));
   if (expandedBoard === undefined && index.length) {
-    try { expandedBoard = JSON.parse(readLayout(expandedBoardKey())); } catch { expandedBoard = null; }
+    try { expandedBoard = JSON.parse(readLocalSetting(expandedBoardKey())); } catch { expandedBoard = null; }
     // Older preferences only stored the board ID and the list scroll position.
     if (expandedBoard?.id && expandedBoard.latest === undefined)
       saveExpandedBoard({...expandedBoard, latest: expandedBoard.id === latestId});
@@ -2283,10 +2284,7 @@ function renderBoardReferences(list, refs, owner, board, draft = false) {
         remove.setAttribute("aria-label", "移除画板引用");
         remove.disabled = Boolean(pendingSend()) || recording?.phase === "finishing";
         remove.onclick = () => {
-          if (ids.length <= 1) {
-            const key = omitBoardChangeKey(owner, ref.id);
-            if (ref.revision > Number(sessionStorage.getItem(key))) sessionStorage.setItem(key, String(ref.revision));
-          }
+          if (ids.length <= 1) dismissBoardChange(owner, ref);
           if (!ref.changed) board.removeReference(owner, ref.id, id);
           renderDraftBoardReferences();
         };
@@ -2303,10 +2301,23 @@ function renderBoardReferences(list, refs, owner, board, draft = false) {
   }
 }
 
-const omitBoardChangeKey = (owner, id) => "loom-board-omitted:" + owner + ":" + id;
+const omittedBoardPrefix = owner => "loom-board-omitted:" + owner + ":";
+function omittedBoardRevision(key) {
+  const stored = Number(readLocalSetting(key));
+  // Older pages kept dismissals in the tab. Preserve them when that tab first sees the board again.
+  const tab = Number(sessionStorage.getItem(key));
+  if (tab > stored) saveLocalSetting(key, String(tab));
+  return Math.max(stored, tab);
+}
+function dismissBoardChange(owner, ref) {
+  const key = omittedBoardPrefix(owner) + ref.id;
+  if (ref.revision <= omittedBoardRevision(key)) return;
+  const value = String(ref.revision);
+  if (!saveLocalSetting(key, value)) sessionStorage.setItem(key, value);
+}
 function visibleBoardChanges(owner) {
   return (chatDraft(owner).boardChanges ?? []).filter(ref =>
-    ref.revision > Number(sessionStorage.getItem(omitBoardChangeKey(owner, ref.id))));
+    ref.revision > omittedBoardRevision(omittedBoardPrefix(owner) + ref.id));
 }
 window.addEventListener("loom-board-change", ({detail: {chat, id, revision}}) => {
   const draft = chatDraft(chat);
@@ -3247,7 +3258,9 @@ messageInput.addEventListener("input", () => {
 });
 
 window.addEventListener("storage", event => {
-  if (!authenticated || (event.key !== null && event.key !== draftTextPrefix + chatId)) return;
+  if (!authenticated) return;
+  if (event.key === null || event.key.startsWith(omittedBoardPrefix(chatId))) renderDraftBoardReferences();
+  if (event.key !== null && event.key !== draftTextPrefix + chatId) return;
   const text = readDraftText(chatId);
   if (messageInput.value === text) return;
   messageInput.value = text;

@@ -605,6 +605,31 @@ try {
   assert.equal(await page.$(panel + ' [data-object].selected'), null);
   assert.equal(await page.$(gallery + ' [data-object].selected'), null);
   await waitForChip('画板改动');
+  const mobileContext = await browser.createBrowserContext();
+  async function openMobileChat() {
+    const tab = await mobileContext.newPage();
+    await tab.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
+    await tab.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
+    await tab.goto(origin);
+    await tab.waitForSelector('#draftBoardRefs[data-references]');
+    return tab;
+  }
+  const phoneTab = await openMobileChat();
+  const sibling = await openMobileChat();
+  await sibling.waitForSelector(draftChip + '[data-changed]', {visible: true});
+  await phoneTab.bringToFront();
+  await phoneTab.tap(draftChip + '[data-changed] button');
+  await phoneTab.waitForSelector(draftChip, {hidden: true});
+  await sibling.waitForSelector(draftChip, {hidden: true});
+  await sibling.close();
+  await phoneTab.close();
+  const reopened = await openMobileChat();
+  assert.equal(await reopened.$eval('#draftBoardContext', el => el.hidden), true, 'Closing and reopening the phone chat must keep a dismissed edit out of the composer');
+  await reopened.evaluate(() => postChatMessage('main', '手机重开后发送', []));
+  assert.equal(sent.pop().length, 3, 'A dismissed board revision must also stay out of the submitted message');
+  await reopened.close();
+  await page.bringToFront();
+  await waitForChip('画板改动');
   await page.click(draftChip + ' button');
   await page.evaluate(() => postChatMessage('main', '不带这次改动', []));
   assert.equal(sent.pop().length, 3);
@@ -625,6 +650,17 @@ try {
   // Pick B and C without clicking the overlapping altitude.
   for (const id of ['g2', 'g3']) await page.mouse.click(...(await position(node(id) + ' circle.hit')));
   await saved(3);
+  const updated = await openMobileChat();
+  assert.match(await updated.$eval(draftChip + '[data-changed]', el => el.innerText), /第 3 版/);
+  // A tab left open before the upgrade still has its last dismissal in session storage.
+  const omissionKey = 'loom-board-omitted:main:' + id;
+  await updated.evaluate(key => sessionStorage.setItem(key, '3'), omissionKey);
+  await updated.reload();
+  await updated.waitForSelector('#draftBoardRefs[data-references]');
+  assert.equal(await updated.$eval('#draftBoardContext', el => el.hidden), true);
+  assert.equal(await updated.evaluate(key => localStorage.getItem(key), omissionKey), '3');
+  await mobileContext.close();
+  await page.bringToFront();
   await page.click(panel + ' [data-tool="segment"]');
   for (const id of ['g1', 'g11']) await page.mouse.click(...(await position(node(id) + ' circle.hit')));
   await saved(4);

@@ -182,14 +182,26 @@ try {
       !document.querySelector('#globalSettingsDialog').open);
     const phoneContext = await browser.createBrowserContext();
     try {
+      await phoneContext.overridePermissions(origin, ['notifications']);
       const mobile = await phoneContext.newPage();
       await mobile.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
+      await mobile.evaluateOnNewDocument(() => {
+        localStorage.setItem('loom-web-reply-notifications', 'on');
+        navigator.serviceWorker.register = async () => { throw new Error('Push unavailable in fixture'); };
+      });
       await mobile.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
       await mobile.goto(origin);
       await mobile.waitForSelector('#phoneChatHeader .phone-nav-toggle', {visible: true});
       await mobile.tap('#phoneChatHeader .phone-nav-toggle');
       await mobile.tap('#phoneGlobalSettings');
       await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
+      await mobile.waitForFunction(() => document.querySelector('#notificationNote').textContent.includes('后台推送暂不可用'));
+      assert.ok(await mobile.$eval('#notificationToggle', toggle => {
+        const note = document.getElementById(toggle.getAttribute('aria-describedby')).getBoundingClientRect();
+        const label = toggle.labels[0].getBoundingClientRect(), control = toggle.getBoundingClientRect();
+        return toggle.checked && note.width <= 1 && note.height <= 1 &&
+          Math.abs(label.top + label.height / 2 - control.top - control.height / 2) <= 1;
+      }), 'A background push failure should leave the notification label and switch aligned on one row');
       assert.equal(await mobile.$eval('#boardDefaultSpeed', el => el.value), '1.5');
       assert.equal(await mobile.$eval('#boardAutoNarrate', el => el.checked), true);
       await mobile.tap('#boardDefaultSpeed ~ .picker-field');

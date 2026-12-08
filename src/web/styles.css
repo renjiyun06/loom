@@ -980,7 +980,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 .settings-note, .settings-error { margin: 0; font-size: var(--type-small); }
 .settings-note { color: var(--muted); }
-.notification-setting { display: grid; justify-items: start; gap: .25rem; }
 .settings-action { flex: none; min-width: 3.25rem; padding-inline: .75rem; border-color: var(--line); color: var(--ink); }
 .settings-actions { gap: .75rem; }
 .settings-feedback { flex: 1; min-width: 0; overflow-wrap: anywhere; }

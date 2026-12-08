@@ -499,11 +499,9 @@ SOFTWARE.</metadata>
           <label for="boardAutoNarrate">自动播放讲解</label>
           <input id="boardAutoNarrate" type="checkbox" role="switch">
           <label for="notificationToggle">桌面通知</label>
-          <div class="notification-setting">
-            <input id="notificationToggle" type="checkbox" role="switch" aria-describedby="notificationNote">
-            <p class="settings-note" id="notificationNote" role="status" hidden></p>
-          </div>
+          <input id="notificationToggle" type="checkbox" role="switch" aria-describedby="notificationNote">
         </fieldset>
+        <span class="sr-only" id="notificationNote" role="status" hidden></span>
         <div class="settings-actions">
           <div class="settings-feedback">
             <p class="error settings-error" id="globalSettingsError" role="alert" hidden></p>

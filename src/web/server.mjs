@@ -39,6 +39,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
   ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-tracks.mjs', ['board-tracks.mjs', 'text/javascript; charset=utf-8']],
   ['/board-scene.mjs', ['board-scene.mjs', 'text/javascript; charset=utf-8']],
   ['/board-writing.mjs', ['board-writing.mjs', 'text/javascript; charset=utf-8']],
   ...Object.entries({

@@ -7,6 +7,7 @@ import {createRequire} from 'node:module';
 import {DatabaseSync} from 'node:sqlite';
 import {testGeometryPlayback} from './geometry-playback.mjs';
 import {testBoardWriting} from './board-writing.mjs';
+import {testBoardTracks} from './board-tracks.mjs';
 import {root} from '../../src/tools/paths.mjs';
 import {boardOperation} from '../../src/tools/chat-boards.mjs';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
@@ -1558,6 +1559,7 @@ try {
   );
   await testGeometryPlayback(browser, origin, run, token);
   await testBoardWriting(browser, origin, run, token);
+  await testBoardTracks(browser, origin, run);
 } finally {
   await browser?.close();
   server.closeAllConnections();

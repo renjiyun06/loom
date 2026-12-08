@@ -4,6 +4,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {Geometry} from '../web/vendor/chord-geometry.mjs';
+import {trackIntervals} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 
 export class BoardError extends Error {
@@ -233,6 +234,47 @@ function replayEffects(effects, drawn) {
   });
 }
 
+const replayParents = object => object.type === 'connector' ? [object.from, object.to] : object.parents ?? object.references ?? [];
+
+function parallelDrawing(step, remaining) {
+  check(Array.isArray(step.tracks) && step.tracks.length > 0 && step.tracks.length <= remaining.size,
+    '并行绘制需要包含本步新对象的轨道。');
+  const starts = new Map();
+  const tracks = step.tracks.map(track => {
+    check(Array.isArray(track?.objects) && track.objects.length && track.objects.length <= remaining.size, '轨道需要新对象。');
+    const startMs = track.startMs ?? 0, endMs = track.endMs ?? step.durationMs;
+    check(Number.isInteger(startMs) && Number.isInteger(endMs) && startMs >= 0 && startMs < endMs &&
+      endMs <= (step.durationMs ?? 120000) && endMs <= 120000, '轨道起止时间须在本步范围内。');
+    const reveal = track.reveal ?? 'draw';
+    check(reveal === 'draw' || reveal === 'fade', '未知轨道呈现方式。');
+    const normalized = {objects: track.objects, startMs, endMs, reveal};
+    for (const {id, startMs} of trackIntervals(normalized)) {
+      check(remaining.has(id) && !starts.has(id), '轨道含有未知或重复的画板对象。');
+      starts.set(id, startMs);
+    }
+    return normalized;
+  });
+  if (step.objects !== undefined) {
+    const ids = step.objects;
+    check(Array.isArray(ids) && ids.length === starts.size && new Set(ids).size === starts.size &&
+      ids.every(id => starts.has(id)), '本步对象须与全部轨道中的对象一致。');
+  }
+  // Same-time dependencies may fade in together. Store a dependency-safe flat order as
+  // well so narration, effects, older readers and the existing snapshot format all work.
+  const ordered = new Set();
+  function add(id) {
+    if (ordered.has(id)) return;
+    for (const parent of replayParents(remaining.get(id))) {
+      if (!remaining.has(parent)) continue;
+      check(starts.has(parent) && starts.get(parent) <= starts.get(id), '请让依赖对象先出场或同时出场。');
+      add(parent);
+    }
+    ordered.add(id);
+  }
+  for (const id of [...starts.keys()].sort((a, b) => starts.get(a) - starts.get(b))) add(id);
+  return {objects: [...ordered], tracks, durationMs: step.durationMs ?? Math.max(100, ...tracks.map(t => t.endMs))};
+}
+
 function replaySteps(document, steps) {
   const remaining = new Map(objects(document).map(object => [object.id, object]));
   const geometry = new Map(document.geometry.nodes.map(node => [node.id, node]));
@@ -240,17 +282,18 @@ function replaySteps(document, steps) {
   check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size + 500, '请提供回放步骤。');
   const result = steps.map(step => {
     check(typeof step?.caption === 'string' && step.caption.trim() && step.caption.length <= 500, '每步需要讲解说明。');
-    const ids = step.objects === undefined ? [] : step.objects;
+    const parallel = step.tracks === undefined ? null : parallelDrawing(step, remaining);
+    const ids = parallel?.objects ?? (step.objects === undefined ? [] : step.objects);
     check(Array.isArray(ids) && (ids.length || drawn.size), '请先绘制对象，再编排讲解。');
     for (const id of ids) {
       const object = remaining.get(id);
       check(object, '步骤含有未知或重复的画板对象。');
-      const parents = object.type === 'connector' ? [object.from, object.to] : object.parents ?? object.references ?? [];
+      const parents = replayParents(object);
       check(parents.every(parent => !remaining.has(parent)), '请先绘制这一步依赖的对象。');
       remaining.delete(id);
       drawn.add(id);
     }
-    const normalized = {caption: step.caption.trim(), objects: ids};
+    const normalized = {caption: step.caption.trim(), ...(parallel ?? {objects: ids})};
     if (step.guides !== undefined) {
       check(Array.isArray(step.guides) && step.guides.length <= geometry.size &&
         step.guides.every(id => drawn.has(id) && geometry.get(id)?.auxiliary), '辅助对象须先出场并设置 auxiliary。');

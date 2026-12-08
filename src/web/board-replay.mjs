@@ -2,6 +2,7 @@ import {BoardScene, geometryBounds} from './board-scene.mjs';
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {svg} from './board-diagram.mjs';
 import {prepareWriting, paintWriting} from './board-writing.mjs';
+import {trackIntervals} from './board-tracks.mjs';
 
 const playbackRate = 1.25;
 
@@ -237,6 +238,9 @@ class BoardReplay extends BoardScene {
     const nodes = new Map([...this.surface.children].map(node => [node.dataset.object, node]));
     this.nodes = nodes;
     this.groups = this.snapshot.steps.map(step => step.objects.map(id => nodes.get(id)).filter(Boolean));
+    this.timelines = this.snapshot.steps.map(step => step.tracks?.flatMap(track =>
+      Array.from(trackIntervals(track), interval => ({...interval, node: nodes.get(interval.id)}))
+    ).filter(interval => interval.node));
     // The inner SVG keeps its drawing coordinates. Playback transforms act around its rendered centre.
     this.effectLayers = new Map();
     for (const id of new Set(this.effectSteps.flatMap(step => [...step.keys()]))) {
@@ -264,6 +268,8 @@ class BoardReplay extends BoardScene {
   }
 
   get drawingDuration() {
+    const tracks = this.snapshot.steps[this.index].tracks;
+    if (tracks) return Math.max(...tracks.map(track => track.endMs));
     return Math.max(this.duration / 2, this.duration - 700 / playbackRate);
   }
 
@@ -304,6 +310,7 @@ class BoardReplay extends BoardScene {
     this.groups.forEach((group, index) => {
       for (const node of group) {
         node.style.visibility = index > this.index ? 'hidden' : '';
+        node.style.removeProperty('opacity');
         node.removeAttribute('data-tracing');
         if (node.writing && index !== this.index) paintWriting(node, index < this.index ? 1 : 0, this.penData);
       }
@@ -324,20 +331,29 @@ class BoardReplay extends BoardScene {
         Math.min(this.elapsed, this.transitionDuration);
       if (animation.currentTime !== time) animation.currentTime = time;
     }
-    const group = this.groups[this.index];
-    const fraction = Math.min(1, this.elapsed / this.drawingDuration);
-    group.forEach((node, order) => {
-      let ink = Math.max(0, Math.min(1, fraction * group.length - order));
-      if (this.reducedMotion && ink > 0) ink = 1;
-      node.style.visibility = ink === 0 ? 'hidden' : '';
-      node.toggleAttribute('data-tracing', ink > 0 && ink < 1);
-      if (node.writing) paintWriting(node, ink, this.penData);
-      if (ink > 0 && ink < 1) {
-        node.style.setProperty('--remaining', 1 - ink);
-        node.style.setProperty('--point-opacity', Math.min(1, ink * 3));
-        node.style.setProperty('--detail-opacity', Math.max(0, (ink - 0.7) / 0.3));
-      }
-    });
+    const timeline = this.timelines[this.index];
+    if (timeline) {
+      for (const {node, startMs, endMs, fade} of timeline)
+        this.paintObject(node, (this.elapsed - startMs) / (endMs - startMs), fade);
+    } else {
+      const group = this.groups[this.index];
+      const fraction = Math.min(1, this.elapsed / this.drawingDuration);
+      group.forEach((node, order) => this.paintObject(node, fraction * group.length - order, false));
+    }
+  }
+
+  paintObject(node, progress, fade) {
+    const ink = this.reducedMotion && progress > 0 ? 1 : Math.max(0, Math.min(1, progress));
+    const partial = ink > 0 && ink < 1;
+    node.style.visibility = ink === 0 ? 'hidden' : '';
+    node.toggleAttribute('data-tracing', partial && !fade);
+    if (fade) node.style.opacity = partial ? String(ink) : '';
+    if (node.writing) paintWriting(node, fade && ink > 0 ? 1 : ink, this.penData);
+    if (partial && !fade) {
+      node.style.setProperty('--remaining', 1 - ink);
+      node.style.setProperty('--point-opacity', Math.min(1, ink * 3));
+      node.style.setProperty('--detail-opacity', Math.max(0, (ink - 0.7) / 0.3));
+    }
   }
 
   paintGeometry() {

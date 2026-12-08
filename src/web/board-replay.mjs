@@ -24,6 +24,15 @@ function effectFrame(effect = {}) {
   };
 }
 
+// Moving a label can change the SVG fill box. Keep decorative transforms centred on
+// the annotated geometry even when its name moves to a free spot or into the key.
+function anchorEffect(layer, shape) {
+  const label = shape?.querySelector('text[data-label-ax]');
+  if (!label) return;
+  layer.style.transformBox = 'view-box';
+  layer.style.transformOrigin = label.dataset.labelAx + 'px ' + label.dataset.labelAy + 'px';
+}
+
 function button(label, icon, action) {
   const control = document.createElement('button');
   control.type = 'button';
@@ -132,6 +141,8 @@ class BoardReplay extends BoardScene {
     this.surface = surface;
     this.snapshot = snapshot;
     this.geometry = new Geometry().load(snapshot.document.geometry);
+    this.measureKinds = new Map(snapshot.document.geometry.nodes.filter(n =>
+      ['angle','rightAngle','length','ratio','ticks','arrows'].includes(n.type)).map(n => [n.id,n.type]));
     this.inkBounds = snapshot.steps.some(s => s.ink) ? inkBounds(snapshot.document, snapshot.steps) : null;
     this.armRules = new Map(snapshot.steps.flatMap(s => Object.entries(s.ink?.rules ?? {}).filter(([, rule]) => rule.arms)));
     this.stillValues = this.geometry.evaluate();
@@ -182,6 +193,13 @@ class BoardReplay extends BoardScene {
       for (const [id, effect] of [...states]) if (effect.highlight)
         for (const target of terms.get(id) ?? [])
           states.set(target, {...states.get(target), highlight: true});
+      // Length and ratio values annotate segments that already have their own drawing layers.
+      for (const [id, effect] of [...states]) {
+        const measurement = geometryById.get(id);
+        if (!effect.highlight || effect.emphasis === 'value' || !['length','ratio'].includes(measurement?.type)) continue;
+        for (const segment of measurement.parents)
+          states.set(segment, {...states.get(segment), highlight: true});
+      }
       return states;
     });
     this.animations = [];
@@ -226,6 +244,8 @@ class BoardReplay extends BoardScene {
     this.redraw();
     this.observer = new ResizeObserver(() => this.redraw());
     this.observer.observe(this.surface);
+    this.fontsChanged = () => { this.labelFrame = null; this.paint(); };
+    document.fonts.addEventListener('loadingdone', this.fontsChanged);
     if (firstSound) this.narration.enable();
     else this.updateSound();
     this.schedule();
@@ -236,6 +256,8 @@ class BoardReplay extends BoardScene {
     cancelAnimationFrame(this.frame);
     for (const animation of this.animations) animation.cancel();
     this.observer?.disconnect();
+    document.fonts.removeEventListener('loadingdone', this.fontsChanged);
+    this.labelKey?.remove();
     this.narration?.close();
     this.playing = false;
   }
@@ -273,6 +295,7 @@ class BoardReplay extends BoardScene {
     this.fitDocument(this.snapshot.document, this.motionBounds);
     this.frameValues = this.stillValues;
     this.renderDocument(this.snapshot.document, undefined, null, true, !!this.movingNodes.length);
+    this.labelFrame = null;
     const nodes = new Map([...this.surface.children].map(node => [node.dataset.object, node]));
     this.nodes = nodes;
     this.groups = this.snapshot.steps.map(step => step.objects.map(id => nodes.get(id)).filter(Boolean));
@@ -325,15 +348,28 @@ class BoardReplay extends BoardScene {
   prepareEffects() {
     for (const animation of this.animations) animation.cancel();
     this.animations = [];
-    for (const layer of this.effectLayers.values()) layer.removeAttribute('style');
+    for (const layer of this.effectLayers.values()) {
+      layer.removeAttribute('style');
+      delete layer.dataset.measureEmphasis;
+    }
     const before = this.effectSteps[this.index - 1] ?? new Map();
     const after = this.effectSteps[this.index];
     for (const id of new Set([...before.keys(), ...after.keys()])) {
       const layer = this.effectLayers.get(id);
       if (!layer) continue;
-      const end = effectFrame(after.get(id));
+      const kind = this.measureKinds.get(id);
+      anchorEffect(layer, this.nodes.get(id));
+      const effect = state => {
+        const frame = effectFrame(state);
+        if (kind) frame.filter = 'none';
+        if (kind === 'angle' || kind === 'rightAngle') frame.transform = 'none';
+        return frame;
+      };
+      if (kind && after.get(id)?.highlight) layer.dataset.measureEmphasis = after.get(id).emphasis ?? 'geometry';
+      else delete layer.dataset.measureEmphasis;
+      const end = effect(after.get(id));
       if (after.has(id)) Object.assign(layer.style, end);
-      const animation = layer.animate([effectFrame(before.get(id)), end], {
+      const animation = layer.animate([effect(before.get(id)), end], {
         duration: Math.max(1, this.transitionDuration), easing: 'ease-in-out',
       });
       // Only the replay clock advances these animations, including after a pause, seek or resize.
@@ -352,6 +388,9 @@ class BoardReplay extends BoardScene {
     this.motionState = new Map();
     for (let n = 0; n < this.index && this.movingNodes.length; n++)
       for (const change of this.motionSteps[n]) motionFrame(change, 1, this.motionState);
+    this.labelFrame = null;
+    this.layoutTransition = [...(this.snapshot.steps[this.index-1]?.effects ?? []), ...(this.snapshot.steps[this.index].effects ?? [])]
+      .some(e => e.scale !== undefined || e.rotate !== undefined || e.opacity !== undefined);
     this.motionEnd = this.motionDuration;
     this.motionProgress = null;
     this.groups.forEach((group, index) => {
@@ -427,6 +466,17 @@ class BoardReplay extends BoardScene {
       });
       else group.forEach((node, i) => draw(node, t => t / duration * group.length - i, false));
     }
+    if (this.labelNodes.size) {
+      // Reserve each stroke as soon as it starts. On stationary holds the placement stays put.
+      const visible = this.groups[this.index].map(n => [n.style.visibility,n.style.opacity === '0',
+        n.getAttribute('data-apart'),n.querySelector('.board-point')?.style.display,
+        n.querySelector('.foot-extension')?.style.display, n.querySelector('.foot-perpendicular')?.style.display,
+        n.querySelector('.angle-support')?.style.visibility, n.querySelector('.angle-result')?.style.visibility].join('/')).join('|');
+      const guideVisibility = Object.values(step.ink?.guideAt ?? {}).map(at => this.elapsed >= at).join('/');
+      const stamp = [this.motionProgress, this.layoutTransition ? Math.min(this.elapsed,this.transitionDuration) : 0,
+        guideVisibility, visible].join(':');
+      if (this.labelFrame !== stamp) { this.layoutLabels(); this.labelFrame = stamp; }
+    }
   }
 
   paintArms(node, progress, finished) {
@@ -481,6 +531,7 @@ class BoardReplay extends BoardScene {
       const shape = this.geometryShape(node, values.get(node.id));
       layer.setAttribute('class', shape?.getAttribute('class') ?? '');
       layer.replaceChildren(...(shape ? [...shape.children] : []));
+      if (this.effectLayers.has(node.id)) anchorEffect(this.effectLayers.get(node.id), layer);
       const ink = layer.querySelector('.board-curve > :nth-child(2)');
       if (ink && layer.style.display !== 'none') ink.style.setProperty('--ink-length', ink.getTotalLength() + 'px');
     }
@@ -491,6 +542,7 @@ class BoardReplay extends BoardScene {
     this.playing = false;
     this.narration.setPlaying(false);
     this.narration.step(index);
+    this.labelPlacements?.clear();
     this.index = index;
     this.elapsed = Math.max(this.drawingDuration, this.motionDuration);
     this.showStep();

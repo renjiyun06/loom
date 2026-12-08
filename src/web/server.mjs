@@ -24,7 +24,7 @@ import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
 import {startBrowserAgent} from './browser-agent.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
-import {acknowledgeBoardChanges, boardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
+import {acknowledgeBoardChanges, boardOperation, checkedBoardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
 import {narrationAudio} from '../tools/board-narration.mjs';
 import {createArtifactPreview} from './artifact-content.mjs';
 import {createDescriptionPreview} from './material-description.mjs';
@@ -41,6 +41,8 @@ const assets = new Map([
   ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],
   ['/board-tracks.mjs', ['board-tracks.mjs', 'text/javascript; charset=utf-8']],
   ['/board-ink.mjs', ['board-ink.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-labels.mjs', ['board-labels.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-label-layout.mjs', ['board-label-layout.mjs', 'text/javascript; charset=utf-8']],
   ['/board-scene.mjs', ['board-scene.mjs', 'text/javascript; charset=utf-8']],
   ['/board-writing.mjs', ['board-writing.mjs', 'text/javascript; charset=utf-8']],
   ...Object.entries({
@@ -680,7 +682,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         respond(response,200,boardOperation(businessRoot,chatId,{operation:'read',id,revision},'user'));
       } else if (method === 'POST') {
         const {id,baseRevision,document} = await jsonBody(request,900000,'画板');
-        const saved = boardOperation(businessRoot,chatId,{operation:'save',id,baseRevision,document},'user');
+        const saved = await checkedBoardOperation(businessRoot,chatId,{operation:'save',id,baseRevision,document},'user');
         stateCaches.delete(chatId);
         respond(response,200,saved);
       } else throw new WebError(405, '不支持的画板操作。');

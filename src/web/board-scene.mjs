@@ -1,5 +1,6 @@
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {lineStroke} from './board-ink.mjs';
+import {layoutBoardLabels} from './board-labels.mjs';
 import {svg, renderShape, renderConnector} from './board-diagram.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 
@@ -68,7 +69,7 @@ export class BoardScene extends HTMLElement {
         group = svg('g', {class: 'board-point ' + (node.type === 'point' ? 'free' : 'derived')});
       group.append(svg('circle', {cx: x, cy: y, r: 13, class: 'hit'}), svg('circle', {cx: x, cy: y, r: 5}));
       if (selected) group.append(svg('circle', {cx: x, cy: y, r: 8, class: 'diagram-selection'}));
-      const label = svg('text', {x: x + 9, y: y - 8});
+      const label = svg('text', {x: x + 9, y: y - 8, 'data-label-ax': x, 'data-label-ay': y});
       label.textContent = node.label;
       group.append(label);
       if (node.type === 'foot') return this.footShape(v, group);
@@ -153,11 +154,12 @@ export class BoardScene extends HTMLElement {
   }
 
   measureShape(node, value) {
-    const group = svg('g', {class: 'board-measure'});
+    const group = svg('g', {class: 'board-measure', 'data-measure-kind': node.type});
     const [x, y] = this.screen([value.x, value.y]);
-    const path = d => group.append(svg('path', {d}));
-    const label = (at, suffix = '') => {
-      const t = svg('text', {x: at[0], y: at[1], class: 'board-annotation', 'text-anchor': 'middle'});
+    const path = d => group.append(svg('path', {d, class: 'measure-mark'}));
+    const label = (at, suffix = '', anchor = [x,y]) => {
+      const t = svg('text', {x: at[0], y: at[1], class: 'board-annotation', 'text-anchor': 'middle',
+        'data-label-ax': anchor[0], 'data-label-ay': anchor[1]});
       const number = Number(value.value.toFixed(2));
       t.textContent = (node.label ? node.label + ' = ' : '') + number + suffix;
       group.append(t);
@@ -165,11 +167,12 @@ export class BoardScene extends HTMLElement {
     if (node.type === 'angle' || node.type === 'rightAngle') {
       const at = (a, r) => [x + r * Math.cos(a), y - r * Math.sin(a)];
       const end = value.start + value.sweep;
-      const r = node.type === 'angle' ? 18 : 11;
+      const r = Math.min(node.type === 'angle' ? 18 : 11, value.armLength * this.scale * .45);
       const first = at(value.start, r), last = at(end, r);
       if (node.type === 'angle') {
         path('M' + first + ' A' + r + ' ' + r + ' 0 0 ' + (value.sweep > 0 ? 0 : 1) + ' ' + last);
-        label(at(value.start + value.sweep / 2, 34), '°');
+        const middle = value.start + value.sweep / 2;
+        label(at(middle, r + 16), '°', at(middle, r));
       } else {
         path('M' + first + ' L' + [first[0] + last[0] - x, first[1] + last[1] - y] + ' L' + last);
       }
@@ -192,6 +195,7 @@ export class BoardScene extends HTMLElement {
     const values = new Geometry().load(doc.geometry).evaluate(),
       fragment = document.createDocumentFragment(),
       points = [];
+    this.labelNodes = new Map(doc.geometry.nodes.map(n => [n.id,n]));
     const spacing = this.scale * 2 ** Math.ceil(Math.log2(14 / this.scale));
     const origin = this.screen([0, 0]);
     this.surface.style.backgroundSize = spacing + 'px ' + spacing + 'px';
@@ -258,5 +262,9 @@ export class BoardScene extends HTMLElement {
       }
     }
     this.surface.replaceChildren(fragment, ...points);
+  }
+
+  layoutLabels() {
+    if (this.labelNodes?.size || this.labelKey?.isConnected) layoutBoardLabels(this);
   }
 }

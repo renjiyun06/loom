@@ -83,6 +83,9 @@ function buildNode(id, type, parents, options, label) {
     if (typeof options.auxiliary !== "boolean") throw new TypeError("Invalid auxiliary flag.");
     if (options.auxiliary) node.auxiliary = true;
   }
+  if ((type === "angle" || type === "rightAngle") &&
+      ["sweep", "largeArc", "reflex", "value", "angle"].some(key => Object.hasOwn(options, key)))
+    throw new RangeError("三点角由两条射线确定，不能另行指定角度或绕行方向。");
   const parameter = type === "rotation" ? "angle" : type === "dilation" ? "factor" : null;
   if (parameter) {
     if (!Number.isFinite(options[parameter])) throw new TypeError("A finite transformation parameter is required.");
@@ -374,13 +377,21 @@ function evaluateNode(node, parents) {
     }
     case "angle":
     case "rightAngle": {
-      const a = Math.atan2(first.y - second.y, first.x - second.x);
-      const b = Math.atan2(third.y - second.y, third.x - second.x);
-      if ((first.x === second.x && first.y === second.y) || (third.x === second.x && third.y === second.y)) return null;
-      const sweep = Math.atan2(Math.sin(b - a), Math.cos(b - a));
+      const ax = first.x - second.x, ay = first.y - second.y, bx = third.x - second.x, by = third.y - second.y;
+      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+      if (!la || !lb) return null;
+      const ux = ax / la, uy = ay / la, vx = bx / lb, vy = by / lb;
+      const a = Math.atan2(ay, ax);
+      // The signed principal angle is also the SVG arc's traversal in world space.
+      // For exactly opposite rays choose the same half-plane after swapping their order.
+      const det = ux * vy - uy * vx, dot = ux * vx + uy * vy;
+      const horizontal = ux - vx, vertical = uy - vy;
+      const direction = Math.abs(horizontal) >= Math.abs(vertical) ? horizontal : vertical;
+      const sweep = dot < 0 && Math.abs(det) < 1e-15
+        ? Math.sign(direction) * Math.PI : Math.atan2(det, dot);
       const value = Math.abs(sweep * 180 / Math.PI);
       if (node.type === "rightAngle" && Math.abs(value - 90) > 1e-7) return null;
-      return {kind: "measure", x: second.x, y: second.y, start: a, sweep, value};
+      return {kind: "measure", x: second.x, y: second.y, start: a, sweep, value, armLength: Math.min(la, lb)};
     }
     case "line":
       return lineThrough(first, second);

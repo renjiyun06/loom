@@ -740,6 +740,7 @@ class ChatBoard extends BoardScene {
   }
   playSnapshot(snapshot, focusControls) {
     if (this.tip === '回放加载失败，请再试一次。') this.tip = '';
+    this.labelKey?.remove();
     this.replay = document.createElement('loom-board-replay');
     this.toggleAttribute('data-replaying', true);
     this.surface.setAttribute('tabindex', '-1');
@@ -1040,6 +1041,7 @@ class ChatBoard extends BoardScene {
       (this.mode === 'select' && selectedIds.includes(id)) || id === this.selected || this.parents.includes(id);
     const resizeId = !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
     this.renderDocument(doc, isSelected, resizeId, !this.drawer.hidden);
+    this.layoutLabels();
     if (this.drag?.box) this.surface.append(this.drag.box);
   }
   selectInBox(box, extend) {

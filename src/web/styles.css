@@ -112,7 +112,15 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-point.free, .board-annotation, .diagram-shape, .board-stroke { cursor: grab; }
 .board-point .hit { fill: transparent; stroke: none; }
 .board-point text, .board-annotation { font: var(--weight-semibold) 15px var(--font-ui); fill: var(--board-color, var(--ink)); paint-order: stroke; stroke: var(--background); stroke-width: 3px; }
-.board-annotation { font-weight: 450; }
+.board-point text { font-size: .9375rem; }
+.board-measure .board-annotation { font-size: .8125rem; font-weight: 450; stroke-width: 1.5px; }
+[data-measure-emphasis="geometry"] .measure-mark { stroke-width: 2.6px; }
+[data-measure-emphasis="value"] .board-annotation { font-size: .9375rem; font-weight: 650; }
+.board-label-leaders { fill: none; stroke: var(--muted); stroke-width: 1px; stroke-dasharray: 2 2; pointer-events: none; }
+[data-label-in-key], [data-label-outside] { visibility: hidden; }
+.board-label-key { display:flex; flex-wrap:wrap; gap:.2rem 1rem; list-style:none; padding:.25rem .6rem; margin:0; font-size:.8125rem; overflow-wrap:anywhere; }
+.board-label-key li { min-width:0; max-width:100%; }
+.board-key-focus { filter: drop-shadow(0 0 2px var(--focus-line)); }
 @font-face { font-family: LoomLiuJian; src: url('/vendor/board-writing/liujianmaocao.woff2') format('woff2'); font-display: swap; }
 @font-face { font-family: LoomMaShan; src: url('/vendor/board-writing/mashanzheng.woff2') format('woff2'); font-display: swap; }
 .board-writing { fill: var(--board-color, var(--ink)); cursor: grab; }

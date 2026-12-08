@@ -45,7 +45,8 @@ function documentOf(doc, creating) {
   let geometry;
   try {
     geometry = new Geometry().load(sourceGeometry).snapshot();
-  } catch {
+  } catch (error) {
+    if (error.message.startsWith('三点角')) fail(400, error.message);
     fail(400, '几何对象的类型、坐标或依赖关系有误。');
   }
   check(
@@ -223,7 +224,7 @@ function automaticReplaySteps(document) {
   return result;
 }
 
-function replayEffects(effects, drawn) {
+function replayEffects(effects, drawn, geometry) {
   check(Array.isArray(effects) && effects.length <= drawn.size, '请为已出场的对象指定强调效果。');
   const used = new Set();
   return effects.map(effect => {
@@ -243,6 +244,18 @@ function replayEffects(effects, drawn) {
       check(typeof effect.highlight === 'boolean', 'highlight 须为布尔值。');
       result.highlight = effect.highlight;
     }
+    if (effect.emphasis !== undefined) {
+      check(['geometry', 'value'].includes(effect.emphasis) && effect.highlight !== false &&
+        effect.targets.every(id => ['angle', 'rightAngle', 'length', 'ratio', 'ticks', 'arrows'].includes(geometry.get(id)?.type)),
+        '测量强调使用 geometry 或 value，并指定测量对象。');
+      check(effect.emphasis !== 'value' || effect.targets.every(id => ['angle', 'length', 'ratio'].includes(geometry.get(id).type)),
+        '只有角度、长度和比值含有可强调的读数。');
+      result.emphasis = effect.emphasis;
+      result.highlight = true;
+    }
+    if ((effect.rotate ?? 0) % 360 !== 0 || (effect.scale ?? 1) !== 1)
+      check(!effect.targets.some(id => ['angle', 'rightAngle'].includes(geometry.get(id)?.type)),
+        '角标必须与两条实际角边对齐，请用 emphasis 强调角弧或读数。');
     check(Object.keys(result).length > 1, '请指定缩放、旋转、透明度或高亮。');
     return result;
   });
@@ -499,7 +512,7 @@ function replaySteps(document, steps) {
       });
     }
     const ends = [...(normalized.motion ?? []), ...(normalized.folds ?? [])].filter(action => action.endMs !== undefined);
-    if (step.effects !== undefined) normalized.effects = replayEffects(step.effects, drawn);
+    if (step.effects !== undefined) normalized.effects = replayEffects(step.effects, drawn, geometry);
     if (step.durationMs === undefined && ends.length)
       normalized.durationMs = Math.max(100, normalized.durationMs ?? 0, ...ends.map(action => action.endMs));
     for (const [field, low, high] of [['durationMs', 100, 120000], ['transitionMs', 0, 120000]]) {
@@ -557,7 +570,23 @@ export function acknowledgeBoardChanges(directory, chat, changes) {
   }
 }
 
-export function boardOperation(directory, chat, req, author = 'assistant') {
+function needsLabelCheck(doc) {
+  return doc.geometry.nodes.some(n => n.label || ['length','ratio','angle'].includes(n.type));
+}
+
+export async function checkedBoardOperation(directory, chat, req, author = 'assistant') {
+  if (!['create','save','replay'].includes(req.operation)) return boardOperation(directory,chat,req,author);
+  const prepared=boardOperation(directory,chat,req,author,true);
+  if (!prepared.preview) return prepared;
+  const {checkBoardLabels}=await import('./board-label-check.mjs');
+  let labelLayout;
+  try { labelLayout=await checkBoardLabels(prepared.preview); }
+  catch (error) { fail(400,'画板标注检查未通过。'+error.message); }
+  // Recheck the base revision/immutable replay after the asynchronous preflight.
+  return {...boardOperation(directory,chat,req,author),labelLayout};
+}
+
+export function boardOperation(directory, chat, req, author = 'assistant', prepare = false) {
   const location = path.join(directory, 'state', 'chat-boards');
   fs.mkdirSync(location, {recursive: true});
   const db = new DatabaseSync(path.join(location, 'boards.sqlite'));
@@ -612,6 +641,13 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       );
       if (head?.doc !== doc) {
         if (!create && head.revision !== req.baseRevision) fail(409, '画板已有新修改，请载入最新版后重试。');
+        if (prepare) {
+          const document=JSON.parse(doc);
+          if (needsLabelCheck(document)) {
+            db.exec('ROLLBACK');
+            return {preview: create ? {document, steps: automaticReplaySteps(document)} : {document}};
+          }
+        }
         row = {revision: (head?.revision ?? 0) + 1, author, doc};
         db.prepare('INSERT INTO boards VALUES(?,?,?,?,?)').run(chat, id, row.revision, author, doc);
         if (author === 'user') {
@@ -653,6 +689,10 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
       const steps = JSON.stringify(normalized);
       const replayId = createHash('sha256').update(JSON.stringify([chat, id, row.revision, steps])).digest('hex').slice(0, 24);
       if (firstReplay && firstReplay.id !== replayId) fail(409, '这块画板已有第一版的绘制过程。');
+      if (prepare && !firstReplay && needsLabelCheck(document)) {
+        db.exec('ROLLBACK');
+        return {preview:{document,steps:normalized}};
+      }
       db.prepare('INSERT OR IGNORE INTO board_replays VALUES(?,?,?,?,?)').run(chat, replayId, id, row.revision, steps);
       db.exec('COMMIT');
       return {replayId, id, revision: row.revision};
@@ -701,7 +741,7 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   try {
     const req = JSON.parse(fs.readFileSync(0, 'utf8'));
-    console.log(JSON.stringify(boardOperation(root, req.chat, req)));
+    console.log(JSON.stringify(await checkedBoardOperation(root, req.chat, req)));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

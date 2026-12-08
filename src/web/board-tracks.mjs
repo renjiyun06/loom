@@ -1,4 +1,8 @@
 const presets = ['linear', 'ease-in', 'ease-out', 'ease-in-out'];
+export const playbackRate = 1.25;
+export const defaultStepDuration = step =>
+  Math.max(2200, Math.min(6500, step.caption.length * 90), step.objects.length * 550 + 1000) / playbackRate;
+export const orderedDrawingDuration = duration => Math.max(duration / 2, duration - 700 / playbackRate);
 
 export function motionFrame({id, from, to}, fraction, state) {
   const value = {};
@@ -65,7 +69,11 @@ export function onset(progress, pace) {
 
 // On a plateau the ink first touches its target at the beginning of the hold.
 export function trackContact(track, id, fraction) {
-  const progress = (track.objects.indexOf(id) + fraction) / track.objects.length;
+  let progress = (track.objects.indexOf(id) + fraction) / track.objects.length;
+  if (Array.isArray(track.pace)) {
+    const knot = track.pace.find(([, p]) => Math.abs(p - progress) < 1e-12);
+    if (knot) progress = knot[1];
+  }
   let t = onset(progress, track.pace);
   if (Array.isArray(track.pace)) {
     const i = track.pace.findIndex(([, p]) => p >= progress);
@@ -75,7 +83,8 @@ export function trackContact(track, id, fraction) {
       t = a + (b - a) * ((progress - p) / (q - p));
     }
   }
-  return track.startMs + (track.endMs - track.startMs) * t;
+  const ms = track.startMs + (track.endMs - track.startMs) * t;
+  return Math.abs(ms - Math.round(ms)) < 1e-8 ? Math.round(ms) : ms;
 }
 
 // Validation and playback use the same progress scale across the entire track.

@@ -1,10 +1,9 @@
 import {BoardScene, geometryBounds} from './board-scene.mjs';
 import {Geometry} from './vendor/chord-geometry.mjs';
+import {inkBounds, coincide} from './board-ink.mjs';
 import {svg} from './board-diagram.mjs';
 import {prepareWriting, paintWriting} from './board-writing.mjs';
-import {onset, pacedProgress, motionFrame, applyGeometryFrame, footFrame} from './board-tracks.mjs';
-
-const playbackRate = 1.25;
+import {onset, pacedProgress, motionFrame, applyGeometryFrame, footFrame, defaultStepDuration, orderedDrawingDuration} from './board-tracks.mjs';
 
 function motionSampleTimes(actions, transition) {
   const times = new Set([0]);
@@ -133,6 +132,19 @@ class BoardReplay extends BoardScene {
     this.surface = surface;
     this.snapshot = snapshot;
     this.geometry = new Geometry().load(snapshot.document.geometry);
+    this.inkBounds = snapshot.steps.some(s => s.ink) ? inkBounds(snapshot.document, snapshot.steps) : null;
+    this.armRules = new Map(snapshot.steps.flatMap(s => Object.entries(s.ink?.rules ?? {}).filter(([, rule]) => rule.arms)));
+    this.stillValues = this.geometry.evaluate();
+    this.coincidences = new Map(snapshot.steps.flatMap(s => Object.entries(s.coincidences ?? {})));
+    const geometricIds = new Set(snapshot.document.geometry.nodes.map(n => n.id));
+    this.requiredGeometry = new Map();
+    if (this.inkBounds) {
+      for (const mark of snapshot.document.marks) if (mark.references?.length) this.requiredGeometry.set(mark.id, mark.references);
+      for (const step of snapshot.steps) for (const [id, items] of Object.entries(step.requires ?? {})) {
+        const required = items.map(item => item.contact ?? item).filter(key => geometricIds.has(key));
+        this.requiredGeometry.set(id, [...(this.requiredGeometry.get(id) ?? []), ...required]);
+      }
+    }
     const geometryById = new Map(snapshot.document.geometry.nodes.map(node => [node.id, node]));
     const terms = new Map(snapshot.document.marks.filter(m => m.references).map(m => [m.id, m.references]));
     this.guideIds = snapshot.document.geometry.nodes.filter(n => n.auxiliary).map(n => n.id);
@@ -241,9 +253,25 @@ class BoardReplay extends BoardScene {
     this.soundPrompt.setAttribute('aria-label', this.soundPrompt.title);
   }
 
+  geometryShape(node, value, selected) {
+    const shape = super.geometryShape(node, value, selected), rule = this.armRules.get(node.id);
+    if (!shape || !rule) return shape;
+    const result = svg('g', {class: 'angle-result'});
+    result.append(...shape.children);
+    for (const [a, b] of rule.arms) {
+      const values = this.frameValues ?? this.stillValues, start = values.get(a), tip = values.get(b);
+      if (!start || !tip) continue;
+      const [x1, y1] = this.screen([start.x, start.y]), [x2, y2] = this.screen([tip.x, tip.y]);
+      shape.append(svg('line', {class: 'angle-support', x1, y1, x2, y2, pathLength: 1}));
+    }
+    shape.append(result);
+    return shape;
+  }
+
   redraw() {
     if (!this.isConnected || !this.surface.clientWidth || !this.surface.clientHeight) return;
     this.fitDocument(this.snapshot.document, this.motionBounds);
+    this.frameValues = this.stillValues;
     this.renderDocument(this.snapshot.document, undefined, null, true, !!this.movingNodes.length);
     const nodes = new Map([...this.surface.children].map(node => [node.dataset.object, node]));
     this.nodes = nodes;
@@ -273,13 +301,15 @@ class BoardReplay extends BoardScene {
       const longest = Math.max(...written.map(node => node.writing.count));
       return Math.max(2200, Math.min(120000, longest * step.objects.length * 1150 + 700));
     }
-    return step.durationMs ?? Math.max(2200, Math.min(6500, step.caption.length * 90), step.objects.length * 550 + 1000) / playbackRate;
+    return step.durationMs ?? defaultStepDuration(step);
   }
 
   get drawingDuration() {
-    const tracks = this.snapshot.steps[this.index].tracks;
+    const step = this.snapshot.steps[this.index];
+    if (step.ink) return step.ink.endMs;
+    const tracks = step.tracks;
     if (tracks) return Math.max(...tracks.map(track => track.endMs));
-    return Math.max(this.duration / 2, this.duration - 700 / playbackRate);
+    return orderedDrawingDuration(this.duration);
   }
 
   get transitionDuration() {
@@ -330,6 +360,7 @@ class BoardReplay extends BoardScene {
         node.style.removeProperty('opacity');
         node.removeAttribute('data-tracing');
         if (node.writing && index !== this.index) paintWriting(node, index < this.index ? 1 : 0, this.penData);
+        if (index < this.index && this.armRules.has(node.dataset.object)) this.paintArms(node, 1, true);
         if (index < this.index && node.matches('.board-foot-construction')) this.paintFoot(node, {extension: 1, perpendicular: 1, showPoint: true});
       }
     });
@@ -344,11 +375,33 @@ class BoardReplay extends BoardScene {
 
   paint() {
     if (this.movingNodes.length) this.paintGeometry();
+    const frame = this.frameValues ?? this.stillValues;
+    for (const [id, deps] of this.requiredGeometry) this.nodes.get(id)?.toggleAttribute('data-missing-geometry', deps.some(key => !frame.get(key)));
+    for (const [id, [a, b]] of this.coincidences) {
+      const layer = this.nodes.get(id);
+      if (!layer) continue;
+      const show = coincide(frame.get(a), frame.get(b), this.inkBounds);
+      layer.toggleAttribute('data-apart', !show);
+    }
     for (const animation of this.animations) {
       const time = this.reducedMotion || !this.transitionDuration ? Math.max(1, this.transitionDuration) :
         Math.min(this.elapsed, this.transitionDuration);
       if (animation.currentTime !== time) animation.currentTime = time;
     }
+    const step = this.snapshot.steps[this.index];
+    for (const [id, at] of Object.entries(step.ink?.guideAt ?? {})) {
+      const node = this.nodes.get(id);
+      if (node) node.style.visibility = this.elapsed >= at ? '' : 'hidden';
+    }
+    const draw = (node, progressAt, fade) => {
+      const rule = step.ink?.rules[node.dataset.object];
+      if (rule?.arms) {
+        const p = Math.max(0, Math.min(1, (this.elapsed - rule.startMs) / (rule.atMs - rule.startMs)));
+        node.style.visibility = this.elapsed < rule.startMs ? 'hidden' : '';
+        this.paintArms(node, p, this.elapsed >= rule.atMs);
+      } else if (rule?.atMs !== undefined) this.paintObject(node, this.elapsed >= rule.atMs ? 1 : 0, false);
+      else this.paintObject(node, progressAt(this.elapsed - (rule?.delayMs ?? 0)), fade);
+    };
     const timeline = this.timelines[this.index];
     if (timeline) {
       for (const {nodes, startMs, endMs, pace, reveal, construction} of timeline) {
@@ -357,17 +410,33 @@ class BoardReplay extends BoardScene {
           if (node) this.paintFoot(node, footFrame(construction, this.elapsed, !!node.querySelector('.foot-extension')));
           continue;
         }
-        const progress = pacedProgress((this.elapsed - startMs) / (endMs - startMs), pace);
         const fade = reveal === 'fade';
         nodes.forEach((node, i) => {
-          if (node) this.paintObject(node, fade ? progress : progress * nodes.length - i, fade);
+          if (node) draw(node, time => {
+            const progress = pacedProgress((time - startMs) / (endMs - startMs), pace);
+            return fade ? progress : progress * nodes.length - i;
+          }, fade);
         });
       }
     } else {
       const group = this.groups[this.index];
-      const fraction = Math.min(1, this.elapsed / this.drawingDuration);
-      group.forEach((node, order) => this.paintObject(node, fraction * group.length - order, false));
+      const duration = step.ink?.drawingMs ?? this.drawingDuration;
+      if (step.ink) step.objects.forEach((id, i) => {
+        const node = this.nodes.get(id);
+        if (node) draw(node, t => t / duration * step.objects.length - i, false);
+      });
+      else group.forEach((node, i) => draw(node, t => t / duration * group.length - i, false));
     }
+  }
+
+  paintArms(node, progress, finished) {
+    for (const line of node.querySelectorAll('.angle-support')) {
+      line.style.visibility = progress === 0 ? 'hidden' : '';
+      line.style.strokeDasharray = progress < 1 ? '1 2' : '';
+      line.style.strokeDashoffset = progress < 1 ? String(1 - progress) : '';
+    }
+    const result = node.querySelector('.angle-result');
+    if (result) result.style.visibility = finished ? '' : 'hidden';
   }
 
   paintFoot(node, frame) {
@@ -406,7 +475,7 @@ class BoardReplay extends BoardScene {
     if (time === this.motionProgress) return;
     this.motionProgress = time;
     applyGeometryFrame(changes, folds, time, this.transitionDuration, this.motionState, this.reducedMotion);
-    const values = this.geometry.evaluate(this.motionState);
+    const values = this.frameValues = this.geometry.evaluate(this.motionState);
     for (const node of this.movingNodes) {
       const layer = this.nodes.get(node.id);
       const shape = this.geometryShape(node, values.get(node.id));

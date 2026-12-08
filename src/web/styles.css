@@ -90,6 +90,8 @@ loom-chat-board [hidden] { display: none; }
   display: block; width: 100%; height: var(--board-preview-height); touch-action: none; user-select: none;
   background-color: var(--background); background-image: radial-gradient(var(--line) .75px, transparent .9px);
 }
+[data-replaying] :is([data-apart], [data-missing-geometry]) { display: none !important; }
+.board-measure .angle-support { stroke: var(--board-color, var(--ink)); stroke-width: 1.5; pointer-events: none; }
 .board-marquee {
   fill: var(--focus-line); fill-opacity: .09; stroke: var(--focus-line); stroke-width: 1px;
   vector-effect: non-scaling-stroke; pointer-events: none;

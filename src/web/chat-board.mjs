@@ -1,4 +1,4 @@
-import {Geometry, parentCount} from './vendor/chord-geometry.mjs';
+import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene} from './board-scene.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
@@ -191,7 +191,7 @@ const geometryTools = new Set([
   'segment',
   'line',
   'midpoint',
-  'circle',
+  'circle', 'arc', 'extension',
   'perpendicular',
   'foot',
   'parallel',
@@ -206,7 +206,7 @@ const tools = {
   segment: '线段',
   line: '直线',
   midpoint: '中点',
-  circle: '圆',
+  circle: '圆', arc: '圆弧', compass: '截取半径作圆', extension: '延长线段',
   perpendicular: '垂线',
   foot: '作垂足',
   parallel: '平行线',
@@ -219,14 +219,15 @@ const tools = {
 const toolIcons = {
   select: 'mouse-pointer-2', rectangle: 'rectangle-horizontal', ellipse: 'ellipse', diamond: 'diamond',
   connector: 'move-up-right', point: 'dot', segment: 'segment', line: 'move-diagonal',
-  midpoint: 'git-commit-horizontal', circle: 'circle', perpendicular: 'perpendicular', foot: 'foot',
+  midpoint: 'git-commit-horizontal', circle: 'circle', extension: 'move-up-right', perpendicular: 'perpendicular', foot: 'foot',
   parallel: 'equal', intersection: 'intersection', text: 'type', stroke: 'pen-line',
 };
 Object.assign(toolIcons, {
-  rotation: 'rotate-ccw', translation: 'move-up-right', reflection: 'reflection', dilation: 'maximize-2',
+  arc: 'arc', rotation: 'rotate-ccw', translation: 'move-up-right', reflection: 'reflection', dilation: 'maximize-2',
   length: 'length', angle: 'angle', ratio: 'ratio', ticks: 'ticks', arrows: 'arrows', rightAngle: 'rightAngle',
 });
 const constructionSymbols = {
+  arc: 'M4 18a10 10 0 0 1 16-10',
   reflection: 'M12 2v20 M3 16l5-9v9z M21 16l-5-9v9z',
   length: 'M3 15h18 M3 11v8 M21 11v8',
   angle: 'M21 19H3L17 4 M10 19a7 7 0 0 0-2-5',
@@ -275,11 +276,12 @@ const hints = {
   segment: '依次点两个点',
   line: '依次点两个点',
   midpoint: '点一条线段或依次点两个点',
-  circle: '依次点圆心和圆上一点',
+  circle: '先点圆心，再点圆上一点或用作半径的线段', arc: '先点圆心，再点起笔点；正角逆时针，负角顺时针',
+  extension: '先点线段，再点要向外延长的端点',
   perpendicular: '先点一个点，再点一条线',
   foot: '先点出发点，再点底边或直线；落在边外时自动延长',
   parallel: '先点一个点，再点一条线',
-  intersection: '依次点两条线或圆',
+  intersection: '依次点两条线、圆或圆弧；第二次点在所需交点附近',
   text: '点击放置文字，或点已有文字修改',
   stroke: '按住并拖动画线',
 };
@@ -405,7 +407,14 @@ class ChatBoard extends BoardScene {
       const doc = structuredClone(r.doc);
       const node = doc.geometry.nodes.find(n => n.id === this.selected);
       if (node && this.parameterKey) {
-        node[this.parameterKey] = this.parameterInput.valueAsNumber;
+        const value = this.parameterInput.valueAsNumber;
+        if (this.parameterKey === 'sweep' && (!value || Math.abs(value) >= 360)) {
+          this.parameterInput.value = node.sweep;
+          this.tip = '圆弧转角须大于 −360°、小于 360°，并且不等于 0°。';
+          this.status();
+          return;
+        }
+        node[this.parameterKey] = value;
         this.commit(doc, node.id);
       }
     };
@@ -949,7 +958,7 @@ class ChatBoard extends BoardScene {
     this.editActions.hidden = this.deleteBtn.hidden && this.undoBtn.hidden;
     const geometric = this.toolset === 'geometry';
     const editing = this.mode === 'select', type = editing ? object?.type : this.mode;
-    const param = {rotation: ['angle', '角度（°）', 60], dilation: ['factor', '位似比', 0.5],
+    const param = {arc: ['sweep', '圆弧转角（°）', 180], rotation: ['angle', '角度（°）', 60], dilation: ['factor', '位似比', 0.5],
       ticks: ['count', '刻痕数', 1], arrows: ['count', '箭头数', 1]}[type];
     this.parameter.hidden = !param;
     if (param) {
@@ -1149,7 +1158,16 @@ class ChatBoard extends BoardScene {
           if (!this.parameterInput.value || !this.parameterInput.validity.valid) throw Error();
           options[this.parameterKey] = this.parameterInput.valueAsNumber;
         }
-        const p = g.add(this.mode, this.parents, options);
+        if (this.mode === 'intersection') {
+          const values = g.evaluate();
+          const choices = intersections(...this.parents.map(id => values.get(id)));
+          const distances = choices.map(p => p ? Math.hypot(p.x - x, p.y - y) : Infinity);
+          if (!distances.some(Number.isFinite)) throw Error();
+          options.branch = distances.indexOf(Math.min(...distances));
+        }
+        const type = this.mode === 'circle' && g.evaluate().get(id)?.segment ? 'compass' : this.mode;
+        const p = g.add(type, this.parents, options);
+        if (type === 'extension' && !g.evaluate().get(p)) throw Error();
         d.geometry = g.snapshot();
         this.parents = [];
         this.commit(d, p);

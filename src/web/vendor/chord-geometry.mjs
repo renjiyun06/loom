@@ -7,6 +7,9 @@ const CONSTRUCTIONS = new Map([
   ["line", { kind: "line", parents: ["point", "point"] }],
   ["segment", { kind: "line", parents: ["point", "point"] }],
   ["circle", { kind: "circle", parents: ["point", "point"] }],
+  ["arc", { kind: "arc", parents: ["point", "point"] }],
+  ["compass", { kind: "circle", parents: ["point", "segment"] }],
+  ["extension", { kind: "line", parents: ["segment", "point"] }],
   ["midpoint", { kind: "point", parents: ["point", "point"] }],
   ["parallel", { kind: "line", parents: ["point", "line"] }],
   ["perpendicular", { kind: "line", parents: ["point", "line"] }],
@@ -64,7 +67,7 @@ function validateParents(type, parents, typeOf) {
   for (const [index, required] of construction.parents.entries()) {
     const parentType = typeOf(parents[index]);
     const actual = CONSTRUCTIONS.get(parentType)?.kind;
-    const curve = actual === "line" || actual === "circle";
+    const curve = actual === "line" || actual === "circle" || actual === "arc";
     const compatible = actual === required || parentType === required ||
       (required === "curve" && curve) || (required === "object" && (curve || actual === "point"));
     if (!compatible) {
@@ -95,6 +98,10 @@ function buildNode(id, type, parents, options, label) {
       throw new TypeError("A geometry color must use #RRGGBB.");
     }
     node.color = options.color.toLowerCase();
+  }
+  if (type === "arc") {
+    node.sweep = options.sweep ?? 180;
+    if (!Number.isFinite(node.sweep) || !node.sweep || Math.abs(node.sweep) >= 360) throw new RangeError("An arc needs a signed sweep below 360 degrees.");
   }
   if (type === "point") {
     storePointCoordinates(node, options.x, options.y);
@@ -141,13 +148,13 @@ function lineDetails(line) {
   const norm = Math.hypot(sx, sy);
   const length = scale * norm;
   if (!Number.isFinite(length)) return null;
-  return { x: line.x1, y: line.y1, ux: sx / norm, uy: sy / norm, length, segment: line.segment };
+  return { x: line.x1, y: line.y1, ux: sx / norm, uy: sy / norm, length, segment: line.segment, ray: !!line.ray };
 }
 
 function containsParameter(line, distance) {
   if (!Number.isFinite(distance)) return false;
-  if (!line.segment) return true;
   const tolerance = DISTANCE_TOLERANCE * line.length;
+  if (!line.segment) return !line.ray || distance >= -tolerance;
   return distance >= -tolerance && distance <= line.length + tolerance;
 }
 
@@ -158,13 +165,14 @@ function pointOnLine(line, distance) {
 
 function collinearIntersection(first, second, dx, dy) {
   // Infinite collinear lines and overlapping segments have no unique intersection.
-  if (!first.segment || !second.segment) return [];
+  if (!first.segment && !first.ray || !second.segment && !second.ray) return [];
   const tolerance = DISTANCE_TOLERANCE * Math.max(first.length, second.length);
   if (Math.abs(cross(dx, dy, first.ux, first.uy)) > tolerance) return [];
   const start = dot(dx, dy, first.ux, first.uy);
-  const end = start + second.length * dot(second.ux, second.uy, first.ux, first.uy);
+  const direction = dot(second.ux, second.uy, first.ux, first.uy);
+  const end = start + (second.ray ? Infinity : second.length) * direction;
   const low = Math.max(0, Math.min(start, end));
-  const high = Math.min(first.length, Math.max(start, end));
+  const high = Math.min(first.ray ? Infinity : first.length, Math.max(start, end));
   if (Math.abs(low - high) > tolerance) return [];
   const contact = pointOnLine(first, average(low, high));
   return contact ? [contact] : [];
@@ -253,7 +261,21 @@ function intersectCircles(first, second) {
  * A clipped branch is null if a later branch survives. Absent trailing
  * branches are omitted, so no intersection is [] and tangency is [point].
  */
+export function arcFraction(arc, target) {
+  const angle = Math.atan2(target.y - arc.y, target.x - arc.x);
+  const turn = 2 * Math.PI;
+  let distance = (Math.sign(arc.sweep) * (angle - arc.start) % turn + turn) % turn;
+  if (turn - distance < ANGLE_TOLERANCE) distance = 0;
+  return distance / Math.abs(arc.sweep);
+}
+
 export function intersections(first, second) {
+  if (!first || !second) return [];
+  if (first.kind === "arc" || second.kind === "arc") {
+    const circleOf = v => v.kind === "arc" ? {...v, kind: "circle"} : v;
+    return intersections(circleOf(first), circleOf(second)).map(p => p &&
+      [first, second].every(v => v.kind !== "arc" || arcFraction(v, p) <= 1 + ANGLE_TOLERANCE) ? p : null);
+  }
   const firstLine = first?.kind === "line" ? lineDetails(first) : null;
   const secondLine = second?.kind === "line" ? lineDetails(second) : null;
   if (firstLine && secondLine) return intersectLines(firstLine, secondLine);
@@ -309,6 +331,17 @@ function foldScale(node) {
 function transformObject(node, [object, reference, end]) {
   const transform = p => transformPoint(node, p, reference, end);
   if (object.kind === "point") return transform(object);
+  if (object.kind === "arc") {
+    const sample = t => transform({x: object.x + object.r * Math.cos(object.start + t * object.sweep),
+      y: object.y + object.r * Math.sin(object.start + t * object.sweep)});
+    if (node.type === "reflection" && node.foldProgress > 0 && node.foldProgress < 1)
+      return {kind: "polyline", points: Array.from({length: 65}, (_, i) => sample(i / 64))};
+    const center = transform(object), start = sample(0);
+    if (!center || !start) return null;
+    const r = Math.hypot(start.x - center.x, start.y - center.y);
+    return r ? {...center, kind: "arc", r, start: Math.atan2(start.y - center.y, start.x - center.x),
+      sweep: object.sweep * (node.type === "reflection" && node.foldProgress !== 0 ? -1 : 1)} : null;
+  }
   if (object.kind === "circle") {
     const center = transform(object);
     const radius = object.r * (node.type === "dilation" ? Math.abs(node.factor) : 1);
@@ -319,13 +352,14 @@ function transformObject(node, [object, reference, end]) {
     return center && Number.isFinite(radius) && radius > 0 ? {...center, kind: "circle", r: radius} : null;
   }
   const a = transform({x: object.x1, y: object.y1}), b = transform({x: object.x2, y: object.y2});
-  return a && b ? lineThrough(a, b, object.segment) : null;
+  const line = a && b ? lineThrough(a, b, object.segment) : null;
+  return line && object.ray ? {...line, ray: true} : line;
 }
 
 function evaluateNode(node, parents) {
   if (node.type === "point") return point(node.x, node.y);
   // Circle-based constructions are defined again when the projected outline becomes a circle.
-  if (parents.some(parent => !parent || parent.kind === "ellipse")) return null;
+  if (parents.some(parent => !parent || parent.kind === "ellipse" || parent.kind === "polyline")) return null;
   if (CONSTRUCTIONS.get(node.type).kind === "image") return transformObject(node, parents);
   const [first, second, third] = parents;
   switch (node.type) {
@@ -352,6 +386,22 @@ function evaluateNode(node, parents) {
       return lineThrough(first, second);
     case "segment":
       return lineThrough(first, second, true);
+    case "extension": {
+      const a = {x: first.x1, y: first.y1}, b = {x: first.x2, y: first.y2};
+      const other = second.x === a.x && second.y === a.y ? b : second.x === b.x && second.y === b.y ? a : null;
+      if (!other) return null;
+      const ray = lineThrough(second, {x: second.x + second.x - other.x, y: second.y + second.y - other.y});
+      return ray ? {...ray, ray: true} : null;
+    }
+    case "compass": {
+      const r = lineDetails(second)?.length;
+      return r ? {kind: "circle", x: first.x, y: first.y, r} : null;
+    }
+    case "arc": {
+      const r = Math.hypot(second.x - first.x, second.y - first.y);
+      return r > 0 && Number.isFinite(r) ? {kind: "arc", x: first.x, y: first.y, r,
+        start: Math.atan2(second.y - first.y, second.x - first.x), sweep: node.sweep * Math.PI / 180} : null;
+    }
     case "circle": {
       const r = Math.hypot(second.x - first.x, second.y - first.y);
       return Number.isFinite(r) && r > 0 ? { kind: "circle", x: first.x, y: first.y, r } : null;

@@ -1,4 +1,5 @@
 import {DatabaseSync} from 'node:sqlite';
+import {isDeepStrictEqual} from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -6,6 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {Geometry} from '../web/vendor/chord-geometry.mjs';
 import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
+import {compileConstruction} from './board-construction.mjs';
 
 export class BoardError extends Error {
   constructor(status, message) {
@@ -161,9 +163,9 @@ function preset(name, title) {
 const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
 
 const geometryNames = {point: '点', midpoint: '中点', segment: '线段', line: '直线', circle: '圆',
-  parallel: '平行线', perpendicular: '垂线', foot: '垂足', intersection: '交点', rotation: '旋转像', translation: '平移像',
+  parallel: '平行线', perpendicular: '垂线', foot: '垂足', arc: '圆弧', intersection: '交点', rotation: '旋转像', translation: '平移像',
   reflection: '对称像', dilation: '位似像', length: '长度', angle: '角度', ratio: '长度比',
-  rightAngle: '直角标记', ticks: '等长刻痕', arrows: '平行箭头'};
+  rightAngle: '直角标记', ticks: '等长刻痕', arrows: '平行箭头', extension: '延长线', compass: '圆'};
 const shapeNames = {rectangle: '矩形', ellipse: '椭圆', diamond: '菱形'};
 const spokenLabel = text => Array.from(text || '').slice(0, 32).join('').trim();
 
@@ -211,12 +213,14 @@ function automaticReplaySteps(document) {
   const strokeNumbers = new Map(document.marks.filter(m => m.type === 'stroke').map((m, i) => [m.id, i + 1]));
   for (let start = 0; start < ids.length; start += 3) {
     const group = ids.slice(start, start + 3);
-    const inputs = group.filter(id => byId.get(id).type === 'foot' || isFootIntersection(byId.get(id), byId))
-      .flatMap(id => byId.get(id).parents);
+    const inputs = group.flatMap(id => replayParents(byId.get(id)));
     const guides = [...new Set([...group, ...inputs].filter(id => byId.get(id).auxiliary))];
     steps.push({caption: describeStep(group, byId, strokeNumbers), objects: group, ...(guides.length ? {guides} : {})});
   }
-  return document.geometry.nodes.some(n => n.type === 'foot') ? replaySteps(document, steps) : steps;
+  if (!document.geometry.nodes.length) return steps;
+  const result = replaySteps(document, steps);
+  compileConstruction(document, result, steps, check);
+  return result;
 }
 
 function replayEffects(effects, drawn) {
@@ -305,9 +309,10 @@ function validateVisibleFootIntersections(document, steps) {
       !step.effects?.some(e => e.targets.includes(id) && e.opacity === 0);
     const aligned = id => !step.effects?.some(e => e.targets.includes(id) && ((e.scale ?? 1) !== 1 || (e.rotate ?? 0) !== 0));
     for (const id of unseen) {
+      if (step.given?.includes(id)) { unseen.delete(id); continue; }
       if ((!drawn.has(id) && !times.has(id)) || !visible(id)) continue;
-      const node = nodes.get(id), start = times.get(id)?.startMs ?? 0;
-      check(aligned(id) && node.parents.every(p => visible(p) && aligned(p) && (times.get(p)?.endMs ?? 0) <= start),
+      const node = nodes.get(id);
+      check(aligned(id) && node.parents.every(p => visible(p) && aligned(p)),
         `第 ${index + 1} 步，垂足 ${node.label || id} 出场时，求交的底线或垂线尚未画好或不可见。可改用 foot，按实际落笔进度出点。`);
       unseen.delete(id);
     }
@@ -319,14 +324,14 @@ function validateVisibleFootIntersections(document, steps) {
 // in automatically generated first replays. Explicit tracks can set either pen's clock.
 function withFootTracks(step, geometry) {
   if (step.tracks !== undefined || !Array.isArray(step.objects) ||
-      !step.objects.some(id => geometry.get(id)?.type === 'foot')) return step;
+      !step.objects.some(id => geometry.get(id)?.type === 'foot' && !step.given?.includes(id))) return step;
   const count = step.objects.length, durationMs = step.durationMs ?? Math.min(120000, Math.max(2200, count * 1200));
   const tracks = step.objects.map((id, i) => ({objects: [id],
     startMs: Math.floor(durationMs * i / count), endMs: Math.floor(durationMs * (i + 1) / count)}));
   return {...step, durationMs, tracks};
 }
 
-function validateFootReplays(document, steps) {
+function validateFootReplays(document, steps, originals) {
   const graph = new Geometry().load(document.geometry);
   const nodes = new Map(objects(document).map(n => [n.id, n]));
   const past = new Map();
@@ -364,7 +369,8 @@ function validateFootReplays(document, steps) {
       const node = nodes.get(id), plan = plans.get(id);
       const interval = intervals.get(id);
       for (const parent of replayParents(node))
-        if (plans.has(parent)) checkArrived(parent, interval.startMs, false);
+        if (plans.has(parent) && originals[index].tracks?.some(t => t.objects.includes(id) && t.startMs !== undefined))
+          checkArrived(parent, interval.startMs, false);
       if (!plan) continue;
       const inputs = node.parents;
       check(inputs.every(p => !nodes.get(p).auxiliary || step.guides?.includes(p)), '作垂足时，出发点和底线须可见；辅助对象请列入 guides。');
@@ -403,14 +409,14 @@ function parallelDrawing(step, remaining) {
     const reveal = track.reveal ?? 'draw';
     check(reveal === 'draw' || reveal === 'fade', '未知轨道呈现方式。');
     const normalized = {objects: track.objects, startMs, endMs, reveal, ...paceOf(track)};
-    const hasFoot = track.objects.some(id => remaining.get(id)?.type === 'foot');
+    const hasFoot = track.objects.some(id => remaining.get(id)?.type === 'foot' && !step.given?.includes(id));
     if (hasFoot) {
       check(track.objects.length === 1 && reveal === 'draw', '作垂足使用独立的绘制轨道，垂足由两条线的实际进度生成。');
       normalized.construction = footSchedule(normalized, track.construction === undefined ? {} : track.construction);
     } else check(track.construction === undefined, '作垂足的时间须绑定 foot 几何节点。');
     for (const {id, startMs} of trackIntervals(normalized)) {
       check(remaining.has(id) && !starts.has(id), '轨道含有未知或重复的画板对象。');
-      starts.set(id, startMs);
+      starts.set(id, step.given?.includes(id) ? 0 : startMs);
     }
     return normalized;
   });
@@ -424,9 +430,11 @@ function parallelDrawing(step, remaining) {
   const ordered = new Set();
   function add(id) {
     if (ordered.has(id)) return;
-    for (const parent of replayParents(remaining.get(id))) {
+    for (const parent of step.given?.includes(id) ? [] : replayParents(remaining.get(id))) {
       if (!remaining.has(parent)) continue;
-      check(starts.has(parent) && starts.get(parent) <= starts.get(id) + 1e-8, '请让依赖对象先出场或同时出场。');
+      const flexible = step.tracks.some(t => t.objects.includes(id) && t.startMs === undefined) &&
+        remaining.get(parent)?.parents?.length;
+      check(starts.has(parent) && (flexible || starts.get(parent) <= starts.get(id) + 1e-8), '请让依赖对象先出场或同时出场。');
       add(parent);
     }
     ordered.add(id);
@@ -442,6 +450,7 @@ function replaySteps(document, steps) {
   check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size + 500, '请提供回放步骤。');
   const result = steps.map(step => {
     check(typeof step?.caption === 'string' && step.caption.trim() && step.caption.length <= 500, '每步需要讲解说明。');
+    if (step.given !== undefined) check(Array.isArray(step.given), 'given 需要本步提供的几何对象。');
     step = withFootTracks(step, geometry);
     const parallel = step.tracks === undefined ? null : parallelDrawing(step, remaining);
     const ids = parallel?.objects ?? (step.objects === undefined ? [] : step.objects);
@@ -450,11 +459,15 @@ function replaySteps(document, steps) {
       const object = remaining.get(id);
       check(object, '步骤含有未知或重复的画板对象。');
       const parents = replayParents(object);
-      check(parents.every(parent => !remaining.has(parent)), '请先绘制这一步依赖的对象。');
+      check(step.given?.includes(id) || parents.every(parent => !remaining.has(parent)), '请先绘制这一步依赖的对象。');
       remaining.delete(id);
       drawn.add(id);
     }
     const normalized = {caption: step.caption.trim(), ...(parallel ?? {objects: ids})};
+    if (step.given !== undefined) {
+      check(Array.isArray(step.given) && step.given.every(id => ids.includes(id) && geometry.has(id)), 'given 需要本步提供的几何对象。');
+      normalized.given = [...new Set(step.given)];
+    }
     if (step.guides !== undefined) {
       check(Array.isArray(step.guides) && step.guides.length <= geometry.size &&
         step.guides.every(id => drawn.has(id) && geometry.get(id)?.auxiliary), '辅助对象须先出场并设置 auxiliary。');
@@ -497,7 +510,7 @@ function replaySteps(document, steps) {
     return normalized;
   });
   check(!remaining.size, '回放的最后一步须包含完整的画板。');
-  if (document.geometry.nodes.some(n => n.type === 'foot')) validateFootReplays(document, result);
+  if (document.geometry.nodes.some(n => n.type === 'foot')) validateFootReplays(document, result, steps);
   return result;
 }
 function changes(base, doc) {
@@ -621,11 +634,25 @@ export function boardOperation(directory, chat, req, author = 'assistant') {
     const firstReplay = ['create', 'replay', 'read'].includes(req.operation) &&
       db.prepare('SELECT id FROM board_replays WHERE chat=? AND board_id=? AND revision=1 ORDER BY rowid LIMIT 1').get(chat, id);
     if (req.operation === 'replay') {
+      // An immutable replay can be resubmitted verbatim, including older compiled formats.
+      const existing = firstReplay && db.prepare('SELECT steps FROM board_replays WHERE chat=? AND id=?').get(chat, firstReplay.id);
+      const finishExisting = () => {
+        db.exec('COMMIT');
+        return {replayId: firstReplay.id, id, revision: row.revision};
+      };
+      const previous = existing && JSON.parse(existing.steps);
+      if (previous && isDeepStrictEqual(previous, req.steps)) return finishExisting();
       const normalized = replaySteps(document, req.steps);
+      if (previous && isDeepStrictEqual(previous, normalized) &&
+          !req.steps.some(s => s.given || s.requires || s.coincidences)) return finishExisting();
+      if (!firstReplay) validateVisibleFootIntersections(document, normalized);
+      compileConstruction(document, normalized, req.steps, check);
+      // A compiler upgrade can improve inferred pen times without changing the author's plan.
+      const authored = plan => plan.map(({ink, ...step}) => step);
+      if (previous && isDeepStrictEqual(authored(previous), authored(normalized))) return finishExisting();
       const steps = JSON.stringify(normalized);
       const replayId = createHash('sha256').update(JSON.stringify([chat, id, row.revision, steps])).digest('hex').slice(0, 24);
       if (firstReplay && firstReplay.id !== replayId) fail(409, '这块画板已有第一版的绘制过程。');
-      if (!firstReplay) validateVisibleFootIntersections(document, normalized);
       db.prepare('INSERT OR IGNORE INTO board_replays VALUES(?,?,?,?,?)').run(chat, replayId, id, row.revision, steps);
       db.exec('COMMIT');
       return {replayId, id, revision: row.revision};

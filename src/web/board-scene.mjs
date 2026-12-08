@@ -1,4 +1,5 @@
 import {Geometry} from './vendor/chord-geometry.mjs';
+import {lineStroke} from './board-ink.mjs';
 import {svg, renderShape, renderConnector} from './board-diagram.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 
@@ -11,7 +12,8 @@ export function geometryBounds(values) {
   for (const v of values.values()) {
     if (v?.kind === 'point') add(v.x, v.y);
     if (v?.segment) { add(v.x1, v.y1); add(v.x2, v.y2); }
-    if (v?.kind === 'circle') { add(v.x - v.r, v.y - v.r); add(v.x + v.r, v.y + v.r); }
+    if (v?.kind === 'circle' || v?.kind === 'arc') { add(v.x - v.r, v.y - v.r); add(v.x + v.r, v.y + v.r); }
+    if (v?.kind === 'polyline') for (const p of v.points) add(p.x, p.y);
     if (v?.kind === 'ellipse') {
       const dx = Math.hypot(v.rx * v.ux, v.ry * v.uy), dy = Math.hypot(v.rx * v.uy, v.ry * v.ux);
       add(v.x - dx, v.y - dy); add(v.x + dx, v.y + dy);
@@ -76,7 +78,10 @@ export class BoardScene extends HTMLElement {
       if (v.kind === 'line') {
         let [x1, y1] = this.screen([v.x1, v.y1]),
           [x2, y2] = this.screen([v.x2, v.y2]);
-        if (!v.segment) {
+        if (!v.segment && this.inkBounds) {
+          const [ax, ay, bx, by] = lineStroke(v, this.inkBounds);
+          [x1, y1] = this.screen([ax, ay]); [x2, y2] = this.screen([bx, by]);
+        } else if (!v.segment) {
           const dx = v.x2 - v.x1,
             dy = v.y1 - v.y2,
             len = Math.hypot(dx, dy);
@@ -89,11 +94,20 @@ export class BoardScene extends HTMLElement {
           const extent = w + h;
           x2 = x1 + extent * ux;
           y2 = y1 + extent * uy;
-          x1 -= extent * ux;
-          y1 -= extent * uy;
+          if (v.ray) [x1, y1] = this.screen([v.x1, v.y1]);
+          else { x1 -= extent * ux; y1 -= extent * uy; }
         }
         tag = 'line';
         attrs = {x1, y1, x2, y2};
+      } else if (v.kind === 'arc') {
+        const at = a => this.screen([v.x + v.r * Math.cos(a), v.y + v.r * Math.sin(a)]);
+        const r = this.scale * v.r;
+        tag = 'path';
+        attrs = {d: 'M' + at(v.start) + ' A' + [r, r, 0, Math.abs(v.sweep) > Math.PI ? 1 : 0,
+          v.sweep < 0 ? 1 : 0, ...at(v.start + v.sweep)].join(' '), fill: 'none'};
+      } else if (v.kind === 'polyline') {
+        tag = 'polyline';
+        attrs = {points: v.points.map(p => this.screen([p.x, p.y]).join(',')).join(' '), fill: 'none'};
       } else {
         const [cx, cy] = this.screen([v.x, v.y]);
         if (v.kind === 'ellipse' && !v.ry) {

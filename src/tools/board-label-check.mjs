@@ -36,7 +36,7 @@ export async function checkBoardLabels(snapshot) {
       const {BoardScene}=await import('/board-scene.mjs');
       const {Geometry}=await import('/vendor/chord-geometry.mjs');
       const geometry=new Geometry().load(snapshot.document.geometry), stillValues=geometry.evaluate();
-      const angles=geometry.nodes.filter(n=>n.type==='angle');
+      const angles=geometry.nodes.filter(n=>n.type==='angle'||n.type==='equalAngles');
       await import('/board-replay.mjs');
       customElements.define('loom-layout-preview',class extends BoardScene {});
       const sizes=[[350,280],[690,420]], key=[];
@@ -67,24 +67,31 @@ export async function checkBoardLabels(snapshot) {
           const values=scene.frameValues??stillValues;
           for(const node of angles){
             const group=surface.querySelector('[data-object="'+node.id+'"]');
-            const path=group?.querySelector('.measure-mark');
-            if(!path||!shown(path))continue;
-            const [a,o,b]=node.parents.map(id=>values.get(id));
-            const arm=(p)=>{const dx=p.x-o.x,dy=p.y-o.y,length=Math.hypot(dx,dy);return [dx/length,dy/length];};
-            const [ux,uy]=arm(a),[vx,vy]=arm(b);
-            const expected=Math.acos(Math.max(-1,Math.min(1,ux*vx+uy*vy)));
-            const [x,y]=scene.screen([o.x,o.y]);
-            const start=path.getPointAtLength(0), length=path.getTotalLength();
-            const radius=Math.hypot(start.x-x,start.y-y), middle=path.getPointAtLength(length/2);
-            // The sum of the unit rays points into the interior angle. Check the
-            // actual SVG arc against it, independently of the signed sweep in the model.
-            const hx=ux+vx,hy=uy+vy,bisector=Math.hypot(hx,hy);
-            const wrongSide=radius>.5 && bisector>1e-6 &&
-              Math.hypot(middle.x-x-radius*hx/bisector,middle.y-y+radius*hy/bisector)>.12+radius*.01;
-            const degrees=Number(group.querySelector('text').textContent.match(/([\d.]+)°$/)?.[1]);
-            if(!Number.isFinite(degrees)||Math.abs(degrees-expected*180/Math.PI)>.00501||
-                Math.abs(length-radius*expected)>.12+radius*.005||wrongSide)
-              throw Error(where+'的角标 '+node.id+' 与两条角边确定的内角不符。');
+            const paths=[...(group?.querySelectorAll('.measure-mark') ?? [])].filter(shown);
+            if(!paths.length)continue;
+            const reading=group.querySelector('.board-annotation'), pair=node.type==='equalAngles';
+            if(pair && (reading || paths.length!==node.count*2 ||
+                paths.filter(p=>p.dataset.angleIndex==='0').length!==node.count))
+              throw Error(where+'的等角标记必须成对使用同样的弧数，且不附带度数。');
+            for(const path of paths){
+              const offset=Number(path.dataset.angleIndex)*3;
+              const [a,o,b]=node.parents.slice(offset,offset+3).map(id=>values.get(id));
+              const arm=(p)=>{const dx=p.x-o.x,dy=p.y-o.y,length=Math.hypot(dx,dy);return [dx/length,dy/length];};
+              const [ux,uy]=arm(a),[vx,vy]=arm(b);
+              const expected=Math.acos(Math.max(-1,Math.min(1,ux*vx+uy*vy)));
+              const [x,y]=scene.screen([o.x,o.y]);
+              const start=path.getPointAtLength(0), length=path.getTotalLength();
+              const radius=Math.hypot(start.x-x,start.y-y), middle=path.getPointAtLength(length/2);
+              // The sum of the unit rays points into the interior angle. Check the
+              // actual SVG arc against it, independently of the signed sweep in the model.
+              const hx=ux+vx,hy=uy+vy,bisector=Math.hypot(hx,hy);
+              const wrongSide=radius>.5 && bisector>1e-6 &&
+                Math.hypot(middle.x-x-radius*hx/bisector,middle.y-y+radius*hy/bisector)>.12+radius*.01;
+              const degrees=Number(reading?.textContent.match(/([\d.]+)°$/)?.[1]);
+              if((!pair && (!Number.isFinite(degrees)||Math.abs(degrees-expected*180/Math.PI)>.00501)) ||
+                  Math.abs(length-radius*expected)>.12+radius*.005||wrongSide)
+                throw Error(where+'的角标 '+node.id+' 与两条角边确定的内角不符。');
+            }
           }
           if(scene.labelKey?.isConnected){
             const labels=[...scene.labelKey.children];

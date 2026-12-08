@@ -1672,7 +1672,7 @@ try {
   await testBoardTracks(browser, origin, run);
   await testBoardConstruction(browser, origin, run, token);
   await testConstructionRules(browser, origin, run, token);
-  await testBoardLabels(browser, origin, run, fixture);
+  await testBoardLabels(browser, origin, run, fixture, token);
 } finally {
   await browser?.close();
   server.closeAllConnections();

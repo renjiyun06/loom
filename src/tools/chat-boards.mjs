@@ -46,7 +46,7 @@ function documentOf(doc, creating) {
   try {
     geometry = new Geometry().load(sourceGeometry).snapshot();
   } catch (error) {
-    if (error.message.startsWith('三点角')) fail(400, error.message);
+    if (/^(三点角|标等角)/.test(error.message)) fail(400, error.message);
     fail(400, '几何对象的类型、坐标或依赖关系有误。');
   }
   check(
@@ -166,7 +166,7 @@ const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
 const geometryNames = {point: '点', midpoint: '中点', segment: '线段', line: '直线', circle: '圆',
   parallel: '平行线', perpendicular: '垂线', foot: '垂足', arc: '圆弧', intersection: '交点', rotation: '旋转像', translation: '平移像',
   reflection: '对称像', dilation: '位似像', length: '长度', angle: '角度', ratio: '长度比',
-  rightAngle: '直角标记', ticks: '等长刻痕', arrows: '平行箭头', extension: '延长线', compass: '圆'};
+  equalAngles: '等角标记', rightAngle: '直角标记', ticks: '等长刻痕', arrows: '平行箭头', extension: '延长线', compass: '圆'};
 const shapeNames = {rectangle: '矩形', ellipse: '椭圆', diamond: '菱形'};
 const spokenLabel = text => Array.from(text || '').slice(0, 32).join('').trim();
 
@@ -246,7 +246,7 @@ function replayEffects(effects, drawn, geometry) {
     }
     if (effect.emphasis !== undefined) {
       check(['geometry', 'value'].includes(effect.emphasis) && effect.highlight !== false &&
-        effect.targets.every(id => ['angle', 'rightAngle', 'length', 'ratio', 'ticks', 'arrows'].includes(geometry.get(id)?.type)),
+        effect.targets.every(id => ['angle', 'rightAngle', 'equalAngles', 'length', 'ratio', 'ticks', 'arrows'].includes(geometry.get(id)?.type)),
         '测量强调使用 geometry 或 value，并指定测量对象。');
       check(effect.emphasis !== 'value' || effect.targets.every(id => ['angle', 'length', 'ratio'].includes(geometry.get(id).type)),
         '只有角度、长度和比值含有可强调的读数。');
@@ -254,7 +254,7 @@ function replayEffects(effects, drawn, geometry) {
       result.highlight = true;
     }
     if ((effect.rotate ?? 0) % 360 !== 0 || (effect.scale ?? 1) !== 1)
-      check(!effect.targets.some(id => ['angle', 'rightAngle'].includes(geometry.get(id)?.type)),
+      check(!effect.targets.some(id => ['angle', 'rightAngle', 'equalAngles'].includes(geometry.get(id)?.type)),
         '角标必须与两条实际角边对齐，请用 emphasis 强调角弧或读数。');
     check(Object.keys(result).length > 1, '请指定缩放、旋转、透明度或高亮。');
     return result;

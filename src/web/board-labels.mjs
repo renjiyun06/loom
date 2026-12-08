@@ -11,6 +11,10 @@ function bounds(element, matrix, pad = 0) {
 function addOutline(space, el, m) {
   const tag = el.localName, rect = bounds(el,m,2);
   if (rect.r < 0 || rect.b < 0 || rect.x > space.width || rect.y > space.height) return;
+  if (tag === 'circle' && el.closest('.board-point')) {
+    const p = m.transformPoint({x:el.cx.baseVal.value,y:el.cy.baseVal.value});
+    space.points.push({id:el.closest('[data-object]').dataset.object,x:p.x,y:p.y});
+  }
   if (tag === 'text' || el.closest('.board-point') && tag === 'circle' || tag === 'g' ||
       (getComputedStyle(el).fill !== 'none' && !el.closest('.board-curve') && tag !== 'line')) {
     space.add(rect); return;
@@ -119,7 +123,7 @@ export function layoutBoardLabels(scene) {
     const delta=inv.transformPoint({x:found.dx,y:found.dy}),zero=inv.transformPoint({x:0,y:0});
     if(found.dx||found.dy)el.setAttribute('transform','translate('+(delta.x-zero.x)+' '+(delta.y-zero.y)+')');
     else el.removeAttribute('transform');
-    if(Math.hypot(found.dx,found.dy)>6){
+    if(found.leader){
       const leader=svg('line',{x1:ax,y1:ay,x2:found.end.x,y2:found.end.y,'data-label-for':id});
       if(node.color)leader.style.stroke=node.color;
       fragment.append(leader);

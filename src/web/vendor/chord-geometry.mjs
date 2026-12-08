@@ -22,6 +22,7 @@ const CONSTRUCTIONS = new Map([
   ["length", { kind: "measure", parents: ["segment"] }],
   ["ratio", { kind: "measure", parents: ["segment", "segment"] }],
   ["angle", { kind: "measure", parents: ["point", "point", "point"] }],
+  ["equalAngles", { kind: "measure", parents: Array(6).fill("point") }],
   ["rightAngle", { kind: "measure", parents: ["point", "point", "point"] }],
   ["ticks", { kind: "measure", parents: ["segment"] }],
   ["arrows", { kind: "measure", parents: ["segment"] }],
@@ -76,14 +77,15 @@ function validateParents(type, parents, typeOf) {
   }
 }
 
-function buildNode(id, type, parents, options, label) {
+function buildNode(id, type, parents, options, label, existing) {
+  if (type === "equalAngles" && label === undefined) label = "";
   if (typeof label !== "string") throw new TypeError("A label must be a string.");
   const node = { id, type, parents: [...parents], label };
   if (options.auxiliary !== undefined) {
     if (typeof options.auxiliary !== "boolean") throw new TypeError("Invalid auxiliary flag.");
     if (options.auxiliary) node.auxiliary = true;
   }
-  if ((type === "angle" || type === "rightAngle") &&
+  if (["angle", "rightAngle", "equalAngles"].includes(type) &&
       ["sweep", "largeArc", "reflex", "value", "angle"].some(key => Object.hasOwn(options, key)))
     throw new RangeError("三点角由两条射线确定，不能另行指定角度或绕行方向。");
   const parameter = type === "rotation" ? "angle" : type === "dilation" ? "factor" : null;
@@ -91,10 +93,21 @@ function buildNode(id, type, parents, options, label) {
     if (!Number.isFinite(options[parameter])) throw new TypeError("A finite transformation parameter is required.");
     node[parameter] = options[parameter];
   }
-  if (type === "ticks" || type === "arrows") {
-    const count = options.count ?? 1;
+  if (type === "equalAngles") {
+    const [a,o,b,c,v,d] = parents;
+    if (new Set([a,o,b]).size < 3 || new Set([c,v,d]).size < 3 ||
+        (o === v && ((a === c && b === d) || (a === d && b === c))))
+      throw new RangeError("标等角需要两个不同的三点角，每组三点的第二点是顶点。");
+  }
+  if (type === "ticks" || type === "arrows" || type === "equalAngles") {
+    let count = options.count ?? 1;
+    if (type === "equalAngles" && options.count === undefined) {
+      const pairs = existing.filter(n => n.type === type);
+      count = [1,2,3].find(k => !pairs.some(n => n.count === k)) ?? (pairs.length % 3 + 1);
+    }
     if (![1, 2, 3].includes(count)) throw new RangeError("Expected one to three marks.");
     node.count = count;
+    if (type === "equalAngles") node.color = ["#197563","#75509a","#a85723"][count-1];
   }
   if (options.color !== undefined) {
     if (typeof options.color !== "string" || !/^#[0-9a-f]{6}$/i.test(options.color)) {
@@ -359,6 +372,20 @@ function transformObject(node, [object, reference, end]) {
   return line && object.ray ? {...line, ray: true} : line;
 }
 
+function interiorAngle(first, second, third) {
+  const ax = first.x - second.x, ay = first.y - second.y, bx = third.x - second.x, by = third.y - second.y;
+  const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
+  if (!la || !lb) return null;
+  const ux = ax / la, uy = ay / la, vx = bx / lb, vy = by / lb;
+  const det = ux * vy - uy * vx, dot = ux * vx + uy * vy;
+  // Opposite rays use the same half-plane even if the endpoints are swapped.
+  const horizontal = ux - vx, vertical = uy - vy;
+  const direction = Math.abs(horizontal) >= Math.abs(vertical) ? horizontal : vertical;
+  const sweep = dot < 0 && Math.abs(det) < 1e-15 ? Math.sign(direction) * Math.PI : Math.atan2(det, dot);
+  return {kind:"measure", x:second.x, y:second.y, start:Math.atan2(ay,ax), sweep,
+    value:Math.abs(sweep * 180 / Math.PI), armLength:Math.min(la,lb)};
+}
+
 function evaluateNode(node, parents) {
   if (node.type === "point") return point(node.x, node.y);
   // Circle-based constructions are defined again when the projected outline becomes a circle.
@@ -377,21 +404,14 @@ function evaluateNode(node, parents) {
     }
     case "angle":
     case "rightAngle": {
-      const ax = first.x - second.x, ay = first.y - second.y, bx = third.x - second.x, by = third.y - second.y;
-      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
-      if (!la || !lb) return null;
-      const ux = ax / la, uy = ay / la, vx = bx / lb, vy = by / lb;
-      const a = Math.atan2(ay, ax);
-      // The signed principal angle is also the SVG arc's traversal in world space.
-      // For exactly opposite rays choose the same half-plane after swapping their order.
-      const det = ux * vy - uy * vx, dot = ux * vx + uy * vy;
-      const horizontal = ux - vx, vertical = uy - vy;
-      const direction = Math.abs(horizontal) >= Math.abs(vertical) ? horizontal : vertical;
-      const sweep = dot < 0 && Math.abs(det) < 1e-15
-        ? Math.sign(direction) * Math.PI : Math.atan2(det, dot);
-      const value = Math.abs(sweep * 180 / Math.PI);
-      if (node.type === "rightAngle" && Math.abs(value - 90) > 1e-7) return null;
-      return {kind: "measure", x: second.x, y: second.y, start: a, sweep, value, armLength: Math.min(la, lb)};
+      const angle = interiorAngle(first, second, third);
+      return angle && (node.type !== "rightAngle" || Math.abs(angle.value-90) <= 1e-7) ? angle : null;
+    }
+    case "equalAngles": {
+      // Like equal-length ticks, the relation is authored. Dragging updates its
+      // two angle shapes without inferring new pairs from rounded readings.
+      const a = interiorAngle(first, second, third), b = interiorAngle(parents[3], parents[4], parents[5]);
+      return a && b ? {kind: "measure", x:a.x, y:a.y, angles:[a,b]} : null;
     }
     case "line":
       return lineThrough(first, second);
@@ -454,7 +474,7 @@ export class Geometry {
     const id = `g${this.#nextId}`;
     const defaultLabel = CONSTRUCTIONS.get(resultType).kind === "point" ? nextPointLabel(this.#nodes) : "";
     const label = options.label === undefined ? defaultLabel : options.label;
-    this.#nodes.push(buildNode(id, type, parents, options, label));
+    this.#nodes.push(buildNode(id, type, parents, options, label, this.#nodes));
     this.#types.set(id, resultType);
     this.#nextId += 1;
     return id;
@@ -510,7 +530,7 @@ export class Geometry {
         throw new TypeError("The snapshot has a duplicate or invalid node ID.");
       }
       validateParents(saved.type, saved.parents, id => types.get(id));
-      const node = buildNode(saved.id, saved.type, saved.parents, saved, saved.label);
+      const node = buildNode(saved.id, saved.type, saved.parents, saved, saved.label, nodes);
       nodes.push(node);
       types.set(node.id, CONSTRUCTIONS.get(node.type).kind === "image" ? types.get(node.parents[0]) : node.type);
       nextId = Math.max(nextId, number + 1);

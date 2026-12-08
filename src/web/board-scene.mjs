@@ -164,18 +164,29 @@ export class BoardScene extends HTMLElement {
       t.textContent = (node.label ? node.label + ' = ' : '') + number + suffix;
       group.append(t);
     };
-    if (node.type === 'angle' || node.type === 'rightAngle') {
-      const at = (a, r) => [x + r * Math.cos(a), y - r * Math.sin(a)];
-      const end = value.start + value.sweep;
-      const r = Math.min(node.type === 'angle' ? 18 : 11, value.armLength * this.scale * .45);
-      const first = at(value.start, r), last = at(end, r);
-      if (node.type === 'angle') {
-        path('M' + first + ' A' + r + ' ' + r + ' 0 0 ' + (value.sweep > 0 ? 0 : 1) + ' ' + last);
-        const middle = value.start + value.sweep / 2;
-        label(at(middle, r + 16), '°', at(middle, r));
-      } else {
-        path('M' + first + ' L' + [first[0] + last[0] - x, first[1] + last[1] - y] + ' L' + last);
-      }
+    if (['angle', 'rightAngle', 'equalAngles'].includes(node.type)) {
+      const angles = value.angles ?? [value];
+      const count = node.type === 'equalAngles' ? node.count : 1;
+      const base = node.type === 'rightAngle' ? 11 : 18;
+      angles.forEach((angle, index) => {
+        const [cx, cy] = this.screen([angle.x, angle.y]);
+        const at = (a, r) => [cx + r * Math.cos(a), cy - r * Math.sin(a)];
+        const end = angle.start + angle.sweep;
+        const scale = Math.min(1, angle.armLength * this.scale * .45 / (base + 4*(count-1)));
+        for (let i = 0; i < count; i++) {
+          const r = (base + 4*i)*scale, first = at(angle.start,r), last = at(end,r);
+          if (node.type === 'rightAngle') {
+            path('M' + first + ' L' + [first[0] + last[0] - cx, first[1] + last[1] - cy] + ' L' + last);
+          } else {
+            group.append(svg('path', {class:'measure-mark', 'data-angle-index':index,
+              d:'M' + first + ' A' + r + ' ' + r + ' 0 0 ' + (angle.sweep > 0 ? 0 : 1) + ' ' + last}));
+          }
+          if (node.type === 'angle') {
+            const middle = angle.start + angle.sweep / 2;
+            label(at(middle, r + 16), '°', at(middle, r));
+          }
+        }
+      });
     } else {
       const at = (along, normal) => [x + along * value.ux + normal * value.uy, y - along * value.uy + normal * value.ux];
       if (node.type === 'length' || node.type === 'ratio') {

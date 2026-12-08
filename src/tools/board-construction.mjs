@@ -3,9 +3,9 @@ import {inkBounds, contactFraction, coincide} from '../web/board-ink.mjs';
 import {trackContact, trackIntervals, defaultStepDuration, orderedDrawingDuration} from '../web/board-tracks.mjs';
 
 const pointOnCurve = new Set(['circle', 'arc', 'compass', 'line', 'extension', 'segment', 'parallel', 'perpendicular']);
-const angles = new Set(['angle', 'rightAngle']);
+const angles = new Set(['angle', 'rightAngle', 'equalAngles']);
 const transforms = new Set(['rotation', 'reflection', 'translation', 'dilation']);
-const annotations = new Set(['rightAngle', 'angle', 'ticks', 'arrows', 'ratio', 'length', 'text']);
+const annotations = new Set(['rightAngle', 'angle', 'equalAngles', 'ticks', 'arrows', 'ratio', 'length', 'text']);
 
 
 export function compileConstruction(document, steps, originals, check) {
@@ -139,14 +139,16 @@ export function compileConstruction(document, steps, originals, check) {
             need(parent, position, annotations.has(node.type));
           }
           if (angles.has(node.type) && v) {
-            const [a, o, b] = node.parents, vertex = values.get(o);
-            for (const tipId of [a, b]) {
-              const tip = values.get(tipId);
-              const sample = {x: vertex.x + (tip.x - vertex.x) * .1, y: vertex.y + (tip.y - vertex.y) * .1};
-              const side = [...nodes.values()].find(n => available(n.id) && n.id !== id && values.get(n.id)?.kind === 'line' &&
-                (!n.auxiliary || step.guides?.includes(n.id)) && [vertex, sample].every(p => contactFraction(values.get(n.id), p, bounds) !== null));
-              if (side) { need(side.id, vertex, true); need(side.id, sample, true); }
-              else (arms ??= []).push([o, tipId]);
+            for (let offset = 0; offset < node.parents.length; offset += 3) {
+              const [a, o, b] = node.parents.slice(offset, offset+3), vertex = values.get(o);
+              for (const tipId of [a, b]) {
+                const tip = values.get(tipId);
+                const sample = {x: vertex.x + (tip.x - vertex.x) * .1, y: vertex.y + (tip.y - vertex.y) * .1};
+                const side = [...nodes.values()].find(n => available(n.id) && n.id !== id && values.get(n.id)?.kind === 'line' &&
+                  (!n.auxiliary || step.guides?.includes(n.id)) && [vertex, sample].every(p => contactFraction(values.get(n.id), p, bounds) !== null));
+                if (side) { need(side.id, vertex, true); need(side.id, sample, true); }
+                else (arms ??= []).push([o, tipId]);
+              }
             }
           }
           for (const item of requirements.get(id) ?? []) {

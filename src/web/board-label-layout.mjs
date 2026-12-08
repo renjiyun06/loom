@@ -16,7 +16,7 @@ function crosses(x, y, u, v, box) {
 
 export class LabelSpace {
   constructor(width, height) {
-    this.width = width; this.height = height; this.cells = new Map(); this.labels = [];
+    this.width = width; this.height = height; this.cells = new Map(); this.labels = []; this.points = [];
     this.columns = Math.ceil(width/tile) + 1;
   }
   visit(box, fn) {
@@ -49,17 +49,37 @@ export class LabelSpace {
   }
   place(label, previous) {
     const {x,y,w,h,ax,ay,pad=3} = label;
-    const tryAt = (dx,dy) => {
+    const tryAt = (dx,dy,nearOnly = false) => {
       const box = {x:x+dx-pad,y:y+dy-pad,r:x+dx+w+pad,b:y+dy+h+pad};
       if (box.x < 1 || box.y < 1 || box.r > this.width-1 || box.b > this.height-1 || this.occupied(box)) return null;
       const end = {x:clamp(ax,box.x,box.r),y:clamp(ay,box.y,box.b)};
-      if (Math.hypot(dx,dy) > 6) {
+      // Judge attachment by the distance to the actual glyph, independently of
+      // which side of the point the original baseline happened to be on.
+      const distance = (px,py) => Math.hypot(px-clamp(px,box.x+pad,box.r-pad),py-clamp(py,box.y+pad,box.b-pad));
+      const own = distance(ax,ay);
+      const nearby = !label.measure && own <= 21 && !this.points.some(p =>
+        p.id !== label.id && distance(p.x,p.y) < own+4);
+      if (nearOnly && !nearby) return null;
+      const leader = label.measure ? Math.hypot(dx,dy) > 6 : !nearby;
+      if (leader) {
         if(this.labels.some(other=>crosses(ax,ay,end.x,end.y,other)))return null;
         this.line(ax,ay,end.x,end.y,0.8);
       }
       this.labels.push(box); this.add(box);
-      return {dx,dy,end};
+      return {dx,dy,end,leader};
     };
+    if (!label.measure) {
+      let near = previous && tryAt(previous.dx,previous.dy,true);
+      if (near) return near;
+      for (const gap of [8,12,16,20]) {
+        for (const [sx,sy] of [[1,-1],[-1,-1],[1,1],[-1,1],[1,0],[-1,0],[0,-1],[0,1]]) {
+          const dx = ax-x+(sx>0 ? gap : sx<0 ? -w-gap : -w/2);
+          const dy = ay-y+(sy>0 ? gap : sy<0 ? -h-gap : -h/2);
+          near = tryAt(dx,dy,true);
+          if (near) return near;
+        }
+      }
+    }
     let found = previous && tryAt(previous.dx,previous.dy);
     if (found) return found;
     found = tryAt(0,0);

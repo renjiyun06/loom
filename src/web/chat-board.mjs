@@ -197,7 +197,7 @@ const geometryTools = new Set([
   'foot',
   'parallel',
   'intersection', 'rotation', 'translation', 'reflection', 'dilation',
-  'length', 'angle', 'ratio', 'ticks', 'arrows', 'rightAngle',
+  'length', 'equalAngles', 'angle', 'ratio', 'ticks', 'arrows', 'rightAngle',
 ]);
 const tools = {
   select: '选择',
@@ -213,7 +213,7 @@ const tools = {
   parallel: '平行线',
   intersection: '交点',
   rotation: '旋转', translation: '平移', reflection: '轴对称', dilation: '位似',
-  length: '长度', angle: '角度', ratio: '长度比', ticks: '等长刻痕', arrows: '平行箭头', rightAngle: '直角标记',
+  length: '长度', equalAngles: '标等角', angle: '量角', ratio: '长度比', ticks: '等长刻痕', arrows: '平行箭头', rightAngle: '直角标记',
   text: '文字',
   stroke: '画笔',
 };
@@ -225,12 +225,13 @@ const toolIcons = {
 };
 Object.assign(toolIcons, {
   arc: 'arc', rotation: 'rotate-ccw', translation: 'move-up-right', reflection: 'reflection', dilation: 'maximize-2',
-  length: 'length', angle: 'angle', ratio: 'ratio', ticks: 'ticks', arrows: 'arrows', rightAngle: 'rightAngle',
+  length: 'length', equalAngles: 'equalAngles', angle: 'angle', ratio: 'ratio', ticks: 'ticks', arrows: 'arrows', rightAngle: 'rightAngle',
 });
 const constructionSymbols = {
   arc: 'M4 18a10 10 0 0 1 16-10',
   reflection: 'M12 2v20 M3 16l5-9v9z M21 16l-5-9v9z',
   length: 'M3 15h18 M3 11v8 M21 11v8',
+  equalAngles: 'M2 18h9L7 8 M5 18a5 5 0 0 1 4-4 M13 18h9L18 8 M16 18a5 5 0 0 1 4-4',
   angle: 'M21 19H3L17 4 M10 19a7 7 0 0 0-2-5',
   ratio: 'M3 7h10 M3 17h18 M3 5v4 M13 5v4 M3 15v4 M21 15v4',
   ticks: 'M2 16 22 8 M9 9l3 8 M13 7l3 8',
@@ -271,6 +272,7 @@ const hints = {
   reflection: '先点原像，再点对称轴（直线或线段所在直线）',
   dilation: '先点原像，再点位似中心',
   length: '点一条线段', ratio: '依次点分子和分母对应的线段',
+  equalAngles: '依次点第一个角的边上点、顶点、另一边上点，再用同样顺序选第二个角',
   angle: '依次点三个点，第二个点是顶点', rightAngle: '依次点三个点，成直角时显示方角',
   ticks: '点要标记的线段', arrows: '点要标记的线段',
   point: '点击空白处放点',
@@ -964,7 +966,7 @@ class ChatBoard extends BoardScene {
     const geometric = this.toolset === 'geometry';
     const editing = this.mode === 'select', type = editing ? object?.type : this.mode;
     const param = {arc: ['sweep', '圆弧转角（°）', 180], rotation: ['angle', '角度（°）', 60], dilation: ['factor', '位似比', 0.5],
-      ticks: ['count', '刻痕数', 1], arrows: ['count', '箭头数', 1]}[type];
+      equalAngles: editing && ['count', '等角弧数', 1], ticks: ['count', '刻痕数', 1], arrows: ['count', '箭头数', 1]}[type];
     this.parameter.hidden = !param;
     if (param) {
       const [key, label, initial] = param;
@@ -1152,7 +1154,10 @@ class ChatBoard extends BoardScene {
       if (this.mode === 'midpoint' && n.type === 'segment') this.parents = [...n.parents];
       else this.parents.push(id);
       if (this.parents.length < parentCount(this.mode)) {
-        this.tip = '已选 ' + this.parents.length + ' 个对象 · ' + hints[this.mode];
+        if (this.mode === 'equalAngles') {
+          const index = this.parents.length;
+          this.tip = '请选择第' + (index < 3 ? '一' : '二') + '个角的' + ['边上点','顶点','另一边上点'][index % 3];
+        } else this.tip = '已选 ' + this.parents.length + ' 个对象 · ' + hints[this.mode];
         this.update();
         return;
       }
@@ -1173,13 +1178,14 @@ class ChatBoard extends BoardScene {
         }
         const type = this.mode === 'circle' && g.evaluate().get(id)?.segment ? 'compass' : this.mode;
         const p = g.add(type, this.parents, options);
-        if (type === 'extension' && !g.evaluate().get(p)) throw Error();
+        if (['extension','equalAngles'].includes(type) && !g.evaluate().get(p)) throw Error();
         d.geometry = g.snapshot();
         this.parents = [];
         this.commit(d, p);
-      } catch {
+      } catch (error) {
         this.parents = [];
-        this.tip = '对象组合无效。' + hints[this.mode];
+        this.tip = this.mode === 'equalAngles' && error.message.startsWith('标等角')
+          ? error.message : '对象组合无效。' + hints[this.mode];
         this.update();
       }
       return;

@@ -162,7 +162,7 @@ class BoardReplay extends BoardScene {
     this.snapshot = snapshot;
     this.geometry = new Geometry().load(snapshot.document.geometry);
     this.measureKinds = new Map(snapshot.document.geometry.nodes.filter(n =>
-      ['angle','rightAngle','length','ratio','ticks','arrows'].includes(n.type)).map(n => [n.id,n.type]));
+      ['angle','rightAngle','equalAngles','length','ratio','ticks','arrows'].includes(n.type)).map(n => [n.id,n.type]));
     this.inkBounds = snapshot.steps.some(s => s.ink) ? inkBounds(snapshot.document, snapshot.steps) : null;
     this.armRules = new Map(snapshot.steps.flatMap(s => Object.entries(s.ink?.rules ?? {}).filter(([, rule]) => rule.arms)));
     this.stillValues = this.geometry.evaluate();
@@ -395,7 +395,7 @@ class BoardReplay extends BoardScene {
       const effect = state => {
         const frame = effectFrame(state);
         if (kind) frame.filter = 'none';
-        if (kind === 'angle' || kind === 'rightAngle') frame.transform = 'none';
+        if (['angle','rightAngle','equalAngles'].includes(kind)) frame.transform = 'none';
         return frame;
       };
       if (kind && after.get(id)?.highlight) layer.dataset.measureEmphasis = after.get(id).emphasis ?? 'geometry';

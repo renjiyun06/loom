@@ -79,7 +79,7 @@ try {
       '<div class="zh-reader"><article class="zh-story"><h3>阅读标题</h3></article></div>';
   });
   const phoneTitles = ['#messageList h2', '#phoneActivityView h3', '#phoneBusinessCanvas .bc-title',
-    '#phoneNav h2', '#phoneReaderTitle', '#phoneReaderFeed h3'];
+    '#phoneReaderTitle', '#phoneReaderFeed h3'];
   const phoneBodies = ['[data-role="user"] .message-text', '.message-progress .message-text',
     '[data-role="assistant"]:last-child .message-text', '#phoneActivityView .chat-turn-message', '#phoneReaderFeed .zh-reader'];
   const stylesOf = (selectors, properties) => page.evaluate((selectors, properties) => selectors.map(selector => {

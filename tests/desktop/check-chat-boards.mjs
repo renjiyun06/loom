@@ -193,8 +193,6 @@ try {
       await mobile.goto(origin);
       await mobile.waitForSelector('#phoneHeaderGrip', {visible: true});
       await mobile.tap('#phoneHeaderGrip');
-      await mobile.waitForSelector('#phoneChatHeader .phone-nav-toggle', {visible: true});
-      await mobile.tap('#phoneChatHeader .phone-nav-toggle');
       await mobile.tap('#phoneGlobalSettings');
       await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
       await mobile.waitForFunction(() => document.querySelector('#notificationNote').textContent.includes('后台推送暂不可用'));

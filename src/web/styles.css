@@ -1908,35 +1908,21 @@ button[aria-expanded="true"] > .activity-card-chevron {
   }
   .phone-header-grip::after { content: ""; position: absolute; inset: 0 0 -.75rem; }
   .phone-chat-tools {
-    --phone-logo-size: 1.75rem;
     display: grid;
-    grid-template: "logo actions" auto / auto minmax(0, 1fr);
+    grid-template: "links actions" auto / minmax(0, 1fr) auto;
     align-items: center;
     column-gap: .55rem;
     min-width: 0;
     padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));
   }
-  .phone-nav-toggle {
-    grid-area: logo;
-    position: relative; display: grid; place-items: center;
-    padding: 0; border: 0; border-radius: .375rem; background: transparent;
+  .phone-page-links { grid-area: links; display: flex; flex-wrap: wrap; align-items: center; gap: 0 .25rem; }
+  .phone-page-link {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 2.75rem; min-height: 2.75rem; padding: 0 .25rem;
+    border: 0; background: transparent; color: var(--ink); font: inherit;
+    font-size: var(--type-small); text-decoration: none; white-space: nowrap; cursor: pointer;
   }
-  .phone-nav-toggle::after { content: ""; position: absolute; inset: -.45rem; }
-  .phone-nav-toggle .app-logo { width: 1.75rem; height: 1.75rem; }
-  .phone-nav {
-    position: fixed; inset: 0 auto 0 0; margin: 0; width: min(18rem, 82vw);
-    height: 100%; max-height: none; max-width: none; overflow-y: auto;
-    padding: max(.75rem, env(safe-area-inset-top)) .75rem max(.75rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left));
-    color: var(--ink); background: var(--surface); border: 0; border-right: var(--border-width) solid var(--line);
-  }
-  .phone-nav::backdrop { background: rgb(0 0 0 / .28); }
-  .phone-nav header { display: flex; align-items: center; justify-content: space-between; padding-inline-start: .75rem; }
-  .phone-nav h2 { margin: 0; font-size: var(--type-section-title); font-weight: var(--weight-emphasis); }
-  .phone-nav header button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; color: var(--muted); background: transparent; border: 0; }
-  .phone-nav button svg { width: 1.1rem; fill: none; stroke: currentColor; stroke-width: 1.6; }
-  .phone-nav nav { display: grid; gap: .25rem; margin-top: .65rem; }
-  .phone-nav nav :is(a, button) { display: flex; align-items: center; min-height: 2.875rem; padding-inline: .8rem; border: 0; background: transparent; border-radius: var(--radius-control); color: var(--ink); font: inherit; text-decoration: none; }
-  .phone-nav a[aria-current="page"] { background: var(--active); font-weight: var(--weight-emphasis); }
+  #phoneReaderSettings { margin-inline-start: auto; }
   .phone-reader-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .phone-reader-header {
     display: flex; align-items: center; gap: .85rem; min-height: 3.15rem; flex: none;

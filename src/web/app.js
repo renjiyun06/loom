@@ -517,8 +517,6 @@ function restoreChatPosition(position) {
   $("jumpButton").hidden = false;
 }
 
-const phoneNav = $("phoneNav");
-if (phoneNav) bindPhoneNavigation();
 if (phoneHeaderGrip) bindPhoneHeader();
 
 function setPhoneHeaderExpanded(open) {
@@ -559,56 +557,6 @@ function bindPhoneHeader() {
   });
 }
 
-function syncPhoneNavigation(page, changed) {
-  if (!phoneNav) return;
-  if (phoneNav.open && (changed || !authenticated || !phoneNavigation.matches)) phoneNav.close();
-  for (const link of phoneNav.querySelectorAll("a")) {
-    if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
-  if (changed && authenticated && phoneNavigation.matches && !document.hidden) {
-    const toggle = page === "zhihu" ? $("phoneReaderPage")?.querySelector(".phone-nav-toggle") :
-      page === "chat" ? phoneHeaderGrip ?? phoneChatHeader?.querySelector(".phone-nav-toggle") : null;
-    toggle?.focus({preventScroll:true});
-  }
-}
-
-function bindPhoneNavigation() {
-  function open() {
-    if (!authenticated || !phoneNavigation.matches || document.querySelector("dialog[open]")) return;
-    phoneNav.showModal();
-    phoneNav.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
-  }
-  for (const button of document.querySelectorAll(".phone-nav-toggle")) button.addEventListener("click", open);
-  phoneNav.addEventListener("click", event => {
-    if (event.target.closest("a, button") ||
-        (event.target === phoneNav && event.clientX >= phoneNav.getBoundingClientRect().right)) phoneNav.close();
-  });
-
-  // Reserve only a rightward stroke from the left edge. Vertical scrolling and
-  // horizontal gestures inside content or the activity drawer keep their own handlers.
-  let start;
-  const shell = $("shell");
-  shell.addEventListener("touchstart", event => {
-    start = null;
-    const touch = event.touches[0];
-    if (!phoneNavigation.matches || event.touches.length !== 1 || touch.clientX > 40 ||
-        !["chat", "zhihu"].includes(workspacePage) || document.querySelector("dialog[open]") ||
-        event.target.closest("input, select, textarea, pre, .message-table, #zhTopics, #phoneActivityDrawer")) return;
-    start = {x:touch.clientX, y:touch.clientY};
-  }, {passive:true});
-  shell.addEventListener("touchmove", event => {
-    if (!start || event.touches.length !== 1) { start = null; return; }
-    const dx = event.touches[0].clientX - start.x;
-    const dy = Math.abs(event.touches[0].clientY - start.y);
-    if (dx < -8 || (dy > 8 && dy >= dx)) { start = null; return; }
-    if (dx < 12 || dx < dy * 1.5) return;
-    if (event.cancelable) event.preventDefault();
-    if (dx >= 48) { start = null; open(); }
-  }, {passive:false});
-  for (const type of ["touchend", "touchcancel"]) shell.addEventListener(type, () => { start = null; }, {passive:true});
-}
-
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
@@ -646,7 +594,7 @@ function syncWorkspacePage() {
   const chat = page === "chat";
   const workspaceChatId = chatBeforePanel ?? chatId;
   $("navChat")?.setAttribute("aria-label", workspaceChatId);
-  if ($("phoneNavChat")) setText($("phoneNavChat"), workspaceChatId);
+  $("phoneReaderBack")?.setAttribute("aria-label", `返回聊天（${workspaceChatId}）`);
   if (authenticated && history.state?.chatId !== workspaceChatId) {
     history.replaceState({...history.state, chatId: workspaceChatId}, "");
   }
@@ -664,7 +612,10 @@ function syncWorkspacePage() {
   readingSurface = nextReader;
   chatPane.hidden = readingSurface !== "chat";
   if ($("phoneReaderPage")) $("phoneReaderPage").hidden = !phoneReader;
-  syncPhoneNavigation(page, changed);
+  if (changed && authenticated && phoneNavigation.matches && !document.hidden) {
+    const focusTarget = phoneReader ? $("phoneReaderBack") : chat ? phoneHeaderGrip : null;
+    focusTarget?.focus({preventScroll:true});
+  }
   $("activityPage").hidden = !activity;
   if ($("businessPage")) $("businessPage").hidden = !business;
   if (changed) {
@@ -1181,7 +1132,6 @@ function applyPlaybackPreference(value) {
 }
 function showGlobalSettings() {
   if (!authenticated || globalSettingsDialog.open) return;
-  if (phoneNav?.open) phoneNav.close();
   globalDraft = {};
   boardDefaultSpeed.value = String(savedPlayback.rate);
   boardAutoNarrate.checked = savedPlayback.autoNarrate === true;
@@ -1198,6 +1148,7 @@ function setGlobalSaving(saving) {
 }
 $("openGlobalSettings").addEventListener("click", showGlobalSettings);
 $("phoneGlobalSettings").addEventListener("click", showGlobalSettings);
+$("phoneReaderSettings")?.addEventListener("click", showGlobalSettings);
 $("closeGlobalSettings").addEventListener("click", () => globalSettingsDialog.close());
 globalSettingsDialog.addEventListener("cancel", event => {
   if ($("saveGlobalSettings").disabled) event.preventDefault();

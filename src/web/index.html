@@ -199,9 +199,10 @@ SOFTWARE.</metadata>
         <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
           <button class="phone-header-grip" id="phoneHeaderGrip" type="button" aria-label="展开顶部工具栏" aria-expanded="false" aria-controls="phoneChatTools"></button>
           <div class="phone-chat-tools" id="phoneChatTools" hidden>
-            <button class="phone-nav-toggle" type="button" aria-label="打开页面导航" aria-haspopup="dialog" aria-controls="phoneNav">
-              <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
-            </button>
+            <nav class="phone-page-links" aria-label="手机页面">
+              <a class="phone-page-link" href="#zhihu">知乎推荐</a>
+              <button class="phone-page-link" type="button" id="phoneGlobalSettings" aria-haspopup="dialog" aria-controls="globalSettingsDialog">全局设置</button>
+            </nav>
           </div>
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="main活动、调用队列与画板" hidden>
@@ -394,24 +395,14 @@ SOFTWARE.</metadata>
       </template>
       <main class="phone-reader-page" id="phoneReaderPage" aria-labelledby="phoneReaderTitle" hidden>
         <header class="phone-reader-header">
-          <button class="phone-nav-toggle" type="button" aria-label="打开页面导航" aria-haspopup="dialog" aria-controls="phoneNav">
-            <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
-          </button>
+          <a class="phone-page-link" id="phoneReaderBack" href="#chat" aria-label="返回聊天">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-arrow-left"></use></svg>
+          </a>
           <h1 id="phoneReaderTitle">知乎推荐</h1>
+          <button class="phone-page-link" id="phoneReaderSettings" type="button" aria-haspopup="dialog" aria-controls="globalSettingsDialog">全局设置</button>
         </header>
         <div class="phone-reader-feed" id="phoneReaderFeed" tabindex="0" role="region" aria-label="推荐阅读流"></div>
       </main>
-      <dialog id="phoneNav" class="phone-nav" aria-labelledby="phoneNavTitle">
-        <header>
-          <h2 id="phoneNavTitle">页面</h2>
-          <button type="button" aria-label="关闭页面导航"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
-        </header>
-        <nav aria-label="手机页面">
-          <a id="phoneNavChat" href="#chat">main</a>
-          <a href="#zhihu">知乎推荐</a>
-          <button type="button" id="phoneGlobalSettings" aria-haspopup="dialog" aria-controls="globalSettingsDialog">全局设置</button>
-        </nav>
-      </dialog>
       <main class="activity-page" id="activityPage" aria-label="会话活动" hidden>
         <div class="activity-workspace" tabindex="-1" aria-label="会话卡片">
           <p id="activityConnection" class="activity-message" role="status" hidden></p>

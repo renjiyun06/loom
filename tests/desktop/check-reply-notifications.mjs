@@ -73,8 +73,8 @@ try {
     {data:{type:'open-reply',chat:'cedar',id:'first'}})));
   await page.waitForFunction(() => document.getElementById('chatSessionName').textContent === 'cedar');
   assert.deepEqual(await page.evaluate(() => [
-    document.title, document.getElementById('navChat').getAttribute('aria-label'), document.getElementById('phoneNavChat').textContent,
-  ]), ['Loom cedar', 'cedar', 'cedar']);
+    document.title, document.getElementById('navChat').getAttribute('aria-label'), document.getElementById('phoneReaderBack').getAttribute('aria-label'),
+  ]), ['Loom cedar', 'cedar', '返回聊天（cedar）']);
   const blank = await chrome.newPage();
   await blank.bringToFront();
   events.push({chat:'daily',id:'third',ok:true});

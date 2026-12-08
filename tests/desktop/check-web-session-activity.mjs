@@ -242,7 +242,7 @@ async function assertComposerLayout(page, phone = false) {
         inViewport: rect.left >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1,
         reachable: control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))};
     });
-    const logo = header.querySelector('img');
+    const pageLinks = Array.from(header.querySelectorAll('.phone-page-link'));
     const iconSize = id => {
       const {width, height} = document.querySelector('#' + id + ' > svg').getBoundingClientRect();
       return [width, height];
@@ -250,7 +250,10 @@ async function assertComposerLayout(page, phone = false) {
     return {compactControls, width: document.documentElement.scrollWidth, viewport: innerWidth, scrollTop: scroll.top,
       attachment: iconSize('attachButton'), microphone: iconSize('recordButton'),
       headerBottom: header.getBoundingClientRect().bottom,
-      headerHeight: header.getBoundingClientRect().height, logo: logo?.naturalWidth && logo.getBoundingClientRect().width,
+      headerHeight: header.getBoundingClientRect().height, links: pageLinks.filter(link => {
+        const r = link.getBoundingClientRect();
+        return r.height >= 44 && link.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+      }).map(link => link.textContent),
       bottomActions: ['sendButton', 'attachButton'].every(id => composer.contains(document.getElementById(id)))};
   }, controls);
   assert.ok(layout.width <= layout.viewport, 'The shell overflows horizontally');
@@ -258,7 +261,8 @@ async function assertComposerLayout(page, phone = false) {
   assert.ok(layout.attachment.every(size => size > 0));
   assert.deepEqual(layout.microphone, layout.attachment, 'Chat microphone and attachment icons should be the same size');
   if (phone) {
-    assert.ok(layout.logo > 0 && layout.headerHeight > 0 && layout.headerHeight <= 112, JSON.stringify(layout));
+    assert.deepEqual(layout.links, ['知乎推荐','全局设置']);
+    assert.ok(layout.headerHeight > 0 && layout.headerHeight <= 112, JSON.stringify(layout));
     assert.ok(Math.abs(layout.headerBottom - layout.scrollTop) <= 1,
       'Phone chat history should begin directly under the session header: ' + JSON.stringify(layout));
   } else {
@@ -3118,8 +3122,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.tap('#recordButton');
   await page.waitForSelector('#inlineVoice #recordingStrip #toggleRecording:enabled', {visible: true});
   await openPhoneHeader(page);
-  await page.tap('#phoneChatHeader .phone-nav-toggle');
-  await page.tap('#phoneNav [href="#zhihu"]');
+  await page.tap('#phoneChatTools [href="#zhihu"]');
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await page.goBack();
   await page.waitForSelector('#inlineVoice #toggleRecording[aria-label="暂停录音"]', {visible:true});
@@ -3606,9 +3609,7 @@ async function run() {
     assert.equal(new URL(shell.url()).hash, '#business');
     await shell.click('#navChat');
     await shell.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
-    const chatLogo = '#phoneChatHeader .phone-nav-toggle';
-    const readerLogo = '#phoneReaderPage .phone-nav-toggle';
-    const nav = '#phoneNav';
+    const readerLink = '#phoneChatTools [href="#zhihu"]';
     const feed = '#phoneReaderFeed';
     const touch = await shell.createCDPSession();
     const swipe = async (x, y, dx, dy) => {
@@ -3619,7 +3620,6 @@ async function run() {
       await point('touchMove', x + dx, y + dy);
       await point('touchEnd');
     };
-    const open = () => shell.waitForSelector(nav + '[open]', {visible:true});
     const grip = '#phoneHeaderGrip';
     await shell.waitForSelector(grip, {visible:true});
     const gripBounds = () => shell.$eval(grip, node => {
@@ -3630,36 +3630,31 @@ async function run() {
     const folded = await gripBounds();
     assert.ok(folded.top <= 16);
     await swipe(folded.x, folded.y, 1, 47);
-    await shell.waitForSelector(chatLogo, {visible:true});
+    await shell.waitForSelector(readerLink, {visible:true});
     const expanded = await gripBounds();
     assert.ok(expanded.top - folded.top >= 44);
     await swipe(expanded.x, expanded.y, 1, -34);
-    await shell.waitForSelector(chatLogo, {hidden:true});
+    await shell.waitForSelector(readerLink, {hidden:true});
     await swipe(110, 180, 0, 55);
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     await shell.focus(grip);
     await shell.keyboard.press('Enter');
-    await shell.waitForSelector(chatLogo, {visible:true});
+    await shell.waitForSelector(readerLink, {visible:true});
     await shell.keyboard.press('Escape');
-    await shell.waitForSelector(chatLogo, {hidden:true});
+    await shell.waitForSelector(readerLink, {hidden:true});
     await shell.type('#messageInput', '稍后继续');
     await shell.$eval('#messageInput', el => el.blur());
     await shell.tap(grip);
     await shell.tap('#messageInput');
-    await shell.waitForSelector(chatLogo, {hidden:true});
-    await shell.tap(grip);
-    await shell.tap(chatLogo);
-    await open();
-    assert.deepEqual(await shell.$$eval(nav + ' a', links => links.map(link => link.textContent)), ['main','知乎推荐']);
-    assert.equal(await shell.$eval(nav + ' [aria-current="page"]', link => link.hash), '#chat');
-    await shell.keyboard.press('Escape');
-    await shell.waitForSelector(nav, {hidden:true});
-    await swipe(12, 180, 2, 55);
-    await swipe(110, 180, 85, 4);
-    assert.equal(await shell.$eval(nav, el => el.open), false);
+    await shell.waitForSelector(readerLink, {hidden:true});
     await swipe(14, 180, 85, 4);
-    await open();
-    await shell.tap(nav + ' [href="#zhihu"]');
+    assert.equal(await shell.$('dialog[open]'), null);
+    assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
+    await shell.tap(grip);
+    await shell.tap('#phoneGlobalSettings');
+    await shell.waitForSelector('#globalSettingsDialog[open]', {visible:true});
+    await shell.tap('#closeGlobalSettings');
+    await shell.tap(readerLink);
     await shell.waitForSelector(feed + ' .zh-story a', {visible:true});
     assert.equal(new URL(shell.url()).hash, '#zhihu');
     assert.equal(await shell.title(), 'Loom 知乎推荐');
@@ -3693,13 +3688,12 @@ async function run() {
     await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
     const liveCommands = readerCommands.length;
     await swipe(14, 180, 85, 4);
-    await open();
-    assert.equal(await shell.$eval(nav + ' [aria-current="page"]', link => link.hash), '#zhihu');
-    await shell.tap(nav + ' button');
-    await shell.waitForSelector(nav, {hidden:true});
-    await shell.tap(readerLogo);
-    await open();
-    await shell.tap(nav + ' [href="#chat"]');
+    assert.equal(new URL(shell.url()).hash, '#zhihu');
+    assert.equal(await shell.$('dialog[open]'), null);
+    await shell.tap('#phoneReaderSettings');
+    await shell.waitForSelector('#globalSettingsDialog[open]', {visible:true});
+    await shell.tap('#closeGlobalSettings');
+    await shell.tap('#phoneReaderBack');
     await shell.waitForSelector(grip, {visible:true});
     await shell.goBack();
     await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
@@ -4177,7 +4171,7 @@ async function run() {
     firstState.resolve();
     await checkReader();
     assert.deepEqual(errors, []);
-    console.log('Continuous Zhihu filters, stable per-topic positions, live results, paging, mobile sidebar gestures, history navigation and reload recovery passed.');
+    console.log('Continuous Zhihu filters, stable per-topic positions, live results, paging, direct mobile navigation and reload recovery passed.');
     return;
   }
   async function checkBusiness() {

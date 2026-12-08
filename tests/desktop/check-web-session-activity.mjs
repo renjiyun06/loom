@@ -3931,7 +3931,7 @@ async function run() {
     const swipeChat = async (dx, dy, expected, cancel = false, previewId, fractions = [.25, .6, 1]) => {
       const original = await shell.$eval('#chatSessionName', el => el.textContent);
       const {x, y} = await shell.$eval('#messageScroll', (scroll, dx) => {
-        const r = scroll.getBoundingClientRect(), x = r.left + r.width * (dx < 0 ? .77 : .23);
+        const r = scroll.getBoundingClientRect(), x = Math.round(r.left + r.width * (dx < 0 ? .77 : .23));
         for (let y = r.top + r.height * .35; y < r.bottom - 70; y += 6) {
           const el = document.elementFromPoint(x, y);
           if (scroll.contains(el) && !el.closest('button, a, pre, .message-table, .message-voice, loom-chat-board')) return {x, y};
@@ -3964,23 +3964,28 @@ async function run() {
       await shell.waitForFunction(id => !document.querySelector('.chat-swipe-preview') &&
         document.querySelector('#chatSessionName').textContent === id, {timeout:3000}, expected);
     };
-    await swipeChat(100, 3, 'main');
+    await swipeChat(160, 3, 'main');
     await swipeChat(-160, 0, 'main', false, 'daily-note', [.45, 1, .25]);
-    await swipeChat(-100, 2, 'main', true, 'daily-note');
-    await swipeChat(-195, 3, 'daily', false, 'daily-note');
+    await swipeChat(-160, 2, 'main', true, 'daily-note');
+    await swipeChat(-129, 3, 'main', false, 'daily-note');
+    await swipeChat(-130, 3, 'daily', false, 'daily-note');
     await swipeChat(-120, 0, 'daily', true, ['cedar-reading-12', 'latest-main'], [.5, -.5]);
     await swipeChat(-160, 3, 'cedar', false, 'cedar-reading-12');
     await expectReading('cedar-reading-12', cedarOffset);
-    await swipeChat(-100, 3, 'cedar');
+    await swipeChat(-160, 3, 'cedar');
     await swipeChat(195, 3, 'daily', false, 'daily-note');
     assert.ok(await shell.evaluate(() => window.slideFinishes > 0), 'Release animates the pages into place');
     await shell.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'reduce'}]);
-    await swipeChat(100, 3, 'main');
+    await swipeChat(129, 3, 'daily');
+    await swipeChat(130, 3, 'main');
     await expectDraft(savedMainDraft);
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
-    await swipeChat(-100, 3, 'daily', false, 'daily-note');
-    await swipeChat(-100, 3, 'cedar');
+    await shell.setViewport({width: 480, height: 844});
+    await swipeChat(-159, 3, 'main', false, 'daily-note');
+    await swipeChat(-160, 3, 'daily', false, 'daily-note');
+    await shell.setViewport({width: 390, height: 844});
+    await swipeChat(-130, 3, 'cedar');
     await expectReading('cedar-reading-12', cedarOffset);
     await swipeChat(6, -75, 'cedar');
     await shell.emulateMediaFeatures([]);

@@ -306,7 +306,8 @@ function bindChatSwipe() {
     }
     const dx = touch.clientX - start.x, dy = touch.clientY - start.y;
     track(dx);
-    finish(Math.abs(dx) >= 56 && Math.abs(dx) >= Math.abs(dy) * 1.5);
+    const switchDistance = messageScroll.clientWidth / 3;
+    finish(Math.abs(dx) >= switchDistance && Math.abs(dx) >= Math.abs(dy) * 1.5);
   }, {passive:true});
 }
 

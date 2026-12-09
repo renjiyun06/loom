@@ -2953,6 +2953,34 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assertSamePosition(relativePosition(await positions(), target.id, referenceId), dragged,
     'Reloading must keep the manually positioned node');
 
+  const reloadedSession = '#businessCanvas [data-node-id="session:main"]';
+  const reloadedChat = reloadedSession + ' .bc-conversation-body';
+  await page.click('#businessFit');
+  await page.click(reloadedSession + ' .bc-activity-toggle');
+  await page.waitForSelector(reloadedChat + ' [data-id="canvas-live"]', {visible:true});
+  const alignment = await page.$eval(reloadedChat + ' .message-scroll', async scroll => {
+    const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const gap = () => scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+    await settle();
+    const initial = gap();
+    const image = document.createElement('img');
+    scroll.querySelector('.message-list li:last-child .message-text').append(image);
+    image.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="60" height="240"></svg>';
+    await image.decode();
+    await settle();
+    const afterImage = gap();
+    scroll.scrollTop -= 160;
+    await settle();
+    const readingTop = scroll.scrollTop;
+    image.style.height = '360px';
+    await settle();
+    return {initial, afterImage, readingDrift:Math.abs(scroll.scrollTop - readingTop)};
+  });
+  assert.ok(Math.abs(alignment.initial) <= 1 && Math.abs(alignment.afterImage) <= 1,
+    'An expanded conversation stays at its latest message after reload and delayed layout: ' + JSON.stringify(alignment));
+  assert.ok(alignment.readingDrift <= 1, 'Delayed content must preserve the position of a reader who scrolled up');
+  await page.click(reloadedSession + ' .bc-activity-toggle');
+
   await page.click('#businessFit');
   await page.click(jokeCard + ' .bc-reader-toggle');
   await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('测试笑话正文'), {}, jokeHistory);

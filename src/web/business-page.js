@@ -427,9 +427,18 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     scroll.append(history);
     body.append(scroll, jump);
     const messages = createCardMessages(id, list);
-    let latest, before, pending, registeredChat, loaded = false, following = true;
+    let latest, before, pending, registeredChat, pinnedTop, loaded = false, following = true;
     function status(text) { setText(notice, text); notice.hidden = !text; }
-    function bottom() { scroll.scrollTop = scroll.scrollHeight; following = true; jump.hidden = true; }
+    function bottom() {
+      if (!scroll.clientHeight) return;
+      scroll.scrollTop = scroll.scrollHeight;
+      pinnedTop = scroll.scrollTop;
+      following = true;
+      jump.hidden = true;
+    }
+    const layout = new ResizeObserver(() => {
+      if (following) bottom();
+    });
     async function earlier() {
       if (pending || before == null) return;
       const request = pending = new AbortController();
@@ -456,7 +465,9 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     more.addEventListener("click", earlier);
     jump.addEventListener("click", bottom);
     scroll.addEventListener("scroll", () => {
-      if (!scroll.clientHeight) return;
+      // A scroll event from our last pin can arrive after the content has grown.
+      if (!scroll.clientHeight || scroll.scrollTop === pinnedTop) return;
+      pinnedTop = undefined;
       following = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 48;
       jump.hidden = following;
       if (!following && scroll.scrollTop < 96) earlier();
@@ -488,6 +499,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       onError: status,
     });
     function stop() {
+      layout.disconnect();
       feed.stop();
       pending?.abort();
       pending = undefined;
@@ -498,11 +510,14 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       show(registered) {
         if (registered) {
           if (!loaded && !registeredChat) status("正在读取对话…");
+          layout.observe(scroll);
+          layout.observe(history);
           feed.start();
         } else if (registeredChat !== false) {
           stop();
           messages.dispose();
           latest = before = undefined;
+          pinnedTop = undefined;
           following = true;
           loaded = false;
           more.hidden = jump.hidden = true;

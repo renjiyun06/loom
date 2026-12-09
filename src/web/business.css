@@ -323,11 +323,17 @@
 }
 .bc-reminders textarea { display: block; box-sizing: border-box; width: 100%; margin: .35em 0 .5em; padding: .4em .55em; border: var(--border-width) solid var(--line); border-radius: .35em; background: var(--surface); color: var(--ink); font: inherit; resize: vertical; }
 .bc-reminders textarea:focus { outline-color: var(--focus-line); }
-.bc-reminder-actions { display: flex; flex-wrap: wrap; gap: .45em; }
-.bc-reminder-actions button { font: inherit; }
+.bc-reminder-heading, .bc-reminder-list li { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; gap: .6em; }
+.bc-reminder-heading { padding-block-end: .35em; }
+.bc-reminder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45em; }
+.bc-reminder-remove { margin-inline-start: auto; }
+.bc-reminders button { font: inherit; }
+.bc-reminder-form { padding: .4em 0 .65em; }
 .bc-reminder-notice { color: var(--muted); margin: .4em 0 0; }
 .bc-reminder-notice:empty { display: none; }
-.bc-reminders ul { margin: .35em 0; padding-inline-start: 1.4em; }
+.bc-reminder-empty { margin: .5em 0; color: var(--muted); }
+.bc-reminder-list { list-style: none; margin: 0; padding: 0; }
+.bc-reminder-list li { padding: .4em 0; border-top: var(--border-width) solid var(--line); }
 .bc-session-browsers > p { margin: 0 0 .5em; color: var(--muted); }
 .bc-session-browsers > p:empty { display: none; }
 .bc-session-browsers article { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .1em .6em; padding: .45em 0; }

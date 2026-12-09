@@ -722,44 +722,86 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     body.hidden = true;
     body.setAttribute("aria-label", node.title);
     const toggle = readerToggle(body, "展开全局提醒");
-    const label = element("label", "", "每行一条提醒");
+    const heading = element("div", "bc-reminder-heading");
+    const add = element("button", "quiet bc-reminder-add", "添加提醒");
+    const title = element("strong", "", "已保存的提醒");
+    heading.append(title, add);
+    const list = element("ul", "bc-reminder-list");
+    list.setAttribute("aria-label", "已保存的提醒");
+    const empty = element("p", "bc-reminder-empty", "暂无已保存的提醒");
+    const form = element("form", "bc-reminder-form");
+    const label = element("label");
     const editor = element("textarea");
     editor.id = body.id + "-editor";
     label.htmlFor = editor.id;
-    editor.rows = 4;
+    editor.rows = 2;
     editor.placeholder = "例如：知乎文章必须通过浏览器打开";
     const notice = element("p", "bc-reminder-notice");
     notice.setAttribute("role", "status");
-    const latest = element("ul");
-    latest.setAttribute("aria-label", "当前已保存的提醒");
     const actions = element("div", "bc-reminder-actions");
     const save = element("button", "primary", "保存");
-    const reset = element("button", "quiet", "撤销修改");
-    save.type = reset.type = "button";
-    actions.append(save, reset);
-    body.append(label, editor, actions, notice, latest);
+    const cancel = element("button", "quiet", "取消");
+    const remove = element("button", "quiet bc-reminder-remove", "删除此条");
+    save.type = "submit";
+    add.type = cancel.type = remove.type = "button";
+    actions.append(save, cancel, remove);
+    form.append(label, editor, actions);
+    body.append(heading, form, notice, empty, list);
     const route = "business/global-reminders";
-    let saved, request, conflict = false, message = "", readError = "", awaitingLatest = false;
+    let saved, draft, request, message = "", readError = "", awaitingLatest = false;
 
-    function dirty() { return saved && editor.value !== saved.items.join("\n"); }
+    function stale() { return draft && draft.revision !== saved.revision; }
+    function edit(index) {
+      if (!stale()) editor.value = index === null ? "" : saved.items[index];
+      draft = {index, revision:saved.revision};
+      message = "";
+      paint();
+      editor.focus();
+    }
+    function showRows(data) {
+      if (saved?.revision === data.revision) return;
+      saved = data;
+      list.replaceChildren(...saved.items.map((text, index) => {
+        const row = element("li");
+        const button = element("button", "quiet", "修改");
+        button.type = "button";
+        button.addEventListener("click", () => edit(index));
+        row.append(element("span", "", text), button);
+        return row;
+      }));
+    }
     function paint() {
-      editor.disabled = !saved || !!request;
-      save.disabled = !dirty() || !!request || awaitingLatest;
-      reset.disabled = !dirty() || !!request;
-      setText(save, conflict ? "保存我的版本" : "保存");
-      setText(notice, readError || message || (saved ? "" : "正在读取提醒…"));
-      latest.hidden = !conflict;
+      const conflict = stale();
+      const locked = !saved || !!request || awaitingLatest;
+      empty.hidden = !saved || saved.items.length > 0;
+      form.hidden = !draft;
+      editor.disabled = cancel.disabled = !!request;
+      const choosing = !draft || conflict;
+      add.disabled = locked || !choosing;
+      setText(add, conflict ? "将草稿另存为新提醒" : "添加提醒");
+      for (const [index, row] of Array.from(list.children).entries()) {
+        const button = row.lastElementChild;
+        button.disabled = locked || !choosing;
+        setText(button, conflict ? "选用此条" : "修改");
+        button.setAttribute("aria-label", (conflict ? "选用" : "修改") + "第 " + (index + 1) + " 条提醒");
+      }
+      if (draft) {
+        const adding = draft.index === null;
+        setText(label, adding ? "添加提醒（每行一条）" : "修改第 " + (draft.index + 1) + " 条提醒");
+        save.disabled = locked || conflict || !editor.value.trim() || (!adding && editor.value.trim() === saved.items[draft.index]);
+        remove.hidden = adding;
+        remove.disabled = locked || conflict;
+      }
+      setText(notice, readError || (conflict ? "列表已更新。草稿已保留，请重新选择要修改的提醒，或另存为新提醒。" : message) ||
+        (saved ? "" : "正在读取提醒…"));
     }
     function receive(data) {
       readError = "";
-      const keepDraft = dirty();
-      if (!saved || data.revision !== saved.revision || awaitingLatest) {
-        if (!keepDraft) editor.value = data.items.join("\n");
-        saved = data;
-        conflict = keepDraft && dirty();
-        if (conflict) latest.replaceChildren(...(data.items.length ? data.items : ["暂无提醒"]).map(text => element("li", "", text)));
-        message = conflict ? "其他窗口已更新。请核对下方的已保存版本，或点「撤销修改」采用它。" : "";
+      if (draft?.submitted && JSON.stringify(draft.submitted) === JSON.stringify(data.items)) {
+        draft = null;
+        message = "已保存";
       }
+      showRows(data);
       awaitingLatest = false;
       paint();
     }
@@ -776,33 +818,41 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       toggleDetails(node.id, !body.hidden);
       syncFeed();
     });
-    editor.addEventListener("input", () => {
-      if (!dirty()) conflict = false;
-      if (!conflict) message = "";
-      paint();
+    add.addEventListener("click", () => edit(null));
+    editor.addEventListener("input", () => { delete draft.submitted; message = ""; paint(); });
+    cancel.addEventListener("click", () => {
+      const index = draft.index;
+      draft = null; message = ""; paint();
+      (list.children[index]?.lastElementChild || add).focus();
     });
-    reset.addEventListener("click", () => {
-      editor.value = saved.items.join("\n");
-      conflict = false; message = ""; paint(); editor.focus();
-    });
-    save.addEventListener("click", async () => {
+    form.addEventListener("submit", event => { event.preventDefault(); if (!save.disabled) persist(false); });
+    remove.addEventListener("click", () => persist(true));
+    async function persist(deleting) {
+      const items = saved.items.slice();
+      const index = draft.index ?? items.length;
+      const lines = deleting ? [] : editor.value.split("\n").map(line => line.trim()).filter(Boolean);
+      items.splice(index, draft.index === null ? 0 : 1, ...lines);
+      draft.submitted = items;
       const controller = new AbortController();
       request = controller; syncFeed(); message = "正在保存…"; paint();
+      let succeeded = false;
       try {
-        const items = editor.value.split("\n").map(line => line.trim()).filter(Boolean);
         const next = await api(route, {method:"POST", signal:controller.signal,
-          headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision:saved.revision, items})});
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision:draft.revision, items})});
         if (controller.signal.aborted) return;
-        saved = next; editor.value = next.items.join("\n"); conflict = false; message = "已保存";
+        showRows(next); draft = null; succeeded = true; message = deleting ? "已删除" : "已保存";
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error.status === 401) onUnauthorized();
         awaitingLatest = error.status === 409;
         message = awaitingLatest ? "其他窗口已更新，正在读取…" : error.message || "保存结果未确认。";
       } finally {
-        if (!controller.signal.aborted) { request = null; paint(); syncFeed(); }
+        if (!controller.signal.aborted) {
+          request = null; paint(); syncFeed();
+          if (succeeded && !body.hidden) (list.children[index]?.lastElementChild || add).focus({preventScroll:true});
+        }
       }
-    });
+    }
     const view = {toggle, body, syncFeed, dispose() {
       request?.abort(); feed.stop(); sharedFeedViews.delete(view);
     }};

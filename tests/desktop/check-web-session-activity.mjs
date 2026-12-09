@@ -2687,19 +2687,43 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click('#businessFit');
   const catalog = '#businessCanvas [data-node-id="programs"]';
   const reminder = '#businessCanvas [data-node-id="global-reminders"]';
+  const reminderRows = reminder + ' .bc-reminder-list li';
+  const reminderTexts = () => page.$$eval(reminderRows + ' span', rows => rows.map(row => row.textContent));
+  const reminderCount = count => page.waitForFunction((sel, count) => document.querySelectorAll(sel).length === count,
+    {}, reminderRows, count);
   await page.click(reminder + ' .bc-reader-toggle');
-  await page.waitForSelector(reminder + ' textarea:enabled', {visible:true});
+  await reminderCount(1);
+  assert.deepEqual(await reminderTexts(), ['Previously saved']);
+  assert.equal(await page.$eval(reminder + ' form', el => el.hidden), true);
+  await page.click(reminder + ' .bc-reminder-add');
   await page.type(reminder + ' textarea', 'Open in browser\nKeep the original tab');
   await page.click(reminder + ' .primary');
-  await page.waitForFunction(sel => document.querySelector(sel + ' .bc-reminder-notice').textContent === '已保存', {}, reminder);
+  await reminderCount(3);
+  assert.deepEqual(await reminderTexts(), ['Previously saved', 'Open in browser', 'Keep the original tab']);
+  await page.click(reminderRows + ':nth-child(2) button');
+  assert.equal(await page.$eval(reminder + ' textarea', el => el.value), 'Open in browser');
+  await page.keyboard.press('End');
+  await page.type(reminder + ' textarea', ' first');
+  await page.click(reminder + ' .primary');
+  await page.waitForSelector(reminder + ' form', {hidden:true});
+  assert.deepEqual(await reminderTexts(), ['Previously saved', 'Open in browser first', 'Keep the original tab']);
+  await page.click(reminderRows + ':last-child button');
+  await page.click(reminder + ' .bc-reminder-remove');
+  await reminderCount(2);
+  assert.deepEqual(await reminderTexts(), ['Previously saved', 'Open in browser first']);
+  await page.click(reminderRows + ':first-child button');
+  await page.keyboard.press('End');
   await page.type(reminder + ' textarea', ' (draft)');
   await page.evaluate(() => fetch('/api/business/global-reminders', {method:'POST',
-    headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:1, items:['Updated elsewhere']})}));
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:4, items:['Updated elsewhere']})}));
   await page.click(reminder + ' .primary');
-  await page.waitForFunction(sel => document.querySelector(sel + ' ul').textContent === 'Updated elsewhere', {}, reminder);
+  await page.waitForFunction(sel => document.querySelector(sel + ' span').textContent === 'Updated elsewhere', {}, reminderRows);
   assert.ok((await page.$eval(reminder + ' textarea', el => el.value)).endsWith(' (draft)'));
-  await page.click(reminder + ' .quiet');
-  assert.equal(await page.$eval(reminder + ' textarea', el => el.value), 'Updated elsewhere');
+  assert.ok(await page.$eval(reminder + ' .primary', el => el.disabled));
+  await page.click(reminderRows + ' button');
+  assert.equal(await page.$eval(reminder + ' textarea', el => el.value), 'Previously saved (draft)');
+  await page.click(reminder + ' form .quiet');
+  assert.deepEqual(await reminderTexts(), ['Updated elsewhere']);
   await page.click(reminder + ' .bc-reader-toggle');
   const catalogPanel = catalog + ' .bc-program-catalog';
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="program:"]', rows =>
@@ -3012,8 +3036,12 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await assertCanvasGeometry(page, selector);
     const reminder = selector + ' [data-node-id="global-reminders"]';
     await page.tap(reminder + ' .bc-reader-toggle');
-    await page.waitForFunction(sel => document.querySelector(sel + ' textarea').value === 'Updated elsewhere', {}, reminder);
+    await page.waitForSelector(reminder + ' li button:enabled', {visible:true});
+    assert.equal(await page.$eval(reminder + ' li span', el => el.textContent), 'Updated elsewhere');
+    await page.tap(reminder + ' li button');
+    assert.equal(await page.$eval(reminder + ' textarea', el => el.value), 'Updated elsewhere');
     assert.ok(await page.$eval(reminder + ' textarea', el => el.getBoundingClientRect().width > 220));
+    await page.tap(reminder + ' form .quiet');
     await page.tap(reminder + ' .bc-reader-toggle');
     const catalogToggle = selector + ' [data-node-id="programs"] .bc-reader-toggle';
     const panel = selector + ' .bc-program-catalog';
@@ -3271,7 +3299,7 @@ async function run() {
     item(82, {title: 'runtime_eval', status: 'running', durationMs: 750}));
   let signedIn = true;
   const jokeRuns = [];
-  let reminderSettings = {revision:0, items:[]};
+  let reminderSettings = {revision:1, items:['Previously saved']};
   const sessionBrowsers = [
     {session:'main', profile:'profiles/main', port:29901, running:true, launchable:true},
     {session:'cedar', profile:null, port:null, running:false, launchable:true}

@@ -32,6 +32,7 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
   const list = all.querySelector('[role="group"]'), empty = all.querySelector('p');
   let current, rows = new Map(), order = [], limit = 6, timer, request, activityCursor;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const labelMeasure = document.createElement('canvas').getContext('2d');
   const indicators = new Map();
   const rollDuration = 320;
   const waiting = {iconName:'clock', label:'等待活动'};
@@ -113,6 +114,10 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
   function buttons(host, ids) {
     const focus = host.contains(document.activeElement) ? document.activeElement : null;
     const previous = new Map([...host.children].map(button => [button.dataset.id, button]));
+    const style = getComputedStyle(host);
+    // Measure at a larger size to avoid rounding each glyph to a whole UI pixel.
+    const measureSize = 128;
+    labelMeasure.font = style.fontStyle + ' ' + style.fontWeight + ' ' + measureSize + 'px ' + style.fontFamily;
     let next = host.firstElementChild;
     for (const id of ids) {
       const button = previous.get(id) || document.createElement('button');
@@ -125,8 +130,13 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
         slot.setAttribute('aria-hidden', 'true');
         button.append(slot, document.createElement('span'));
       }
-      const label = nameOf(id);
-      if (button.lastElementChild.textContent !== label) button.lastElementChild.textContent = label;
+      const label = button.lastElementChild, name = nameOf(id);
+      if (label.textContent !== name) label.textContent = name;
+      // Flex centers the line box. Shift the visible ink to that same center.
+      const metrics = labelMeasure.measureText(name);
+      const ink = metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent;
+      const line = metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent;
+      label.style.translate = '0 ' + ((ink - line) / (2 * measureSize)) + 'em';
       button.setAttribute('aria-pressed', String(id === current));
       setStatus(button);
       if (button !== next) host.insertBefore(button, next);

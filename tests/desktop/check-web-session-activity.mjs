@@ -2176,11 +2176,16 @@ async function verifyWorkspaceVoice(page, origin) {
     return r.bottom <= trigger.top && r.left >= 0 && r.right <= innerWidth &&
       option.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
   }), 'Mode options can be tapped above the open recorder');
+  const modeSaved = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/mode' && response.request().method() === 'POST');
   await page.tap(humor);
-  await page.waitForFunction(() => {
-    const trigger = document.querySelector('#conversationMode');
-    return trigger.value === 'humor' && !trigger.disabled && trigger.getAttribute('aria-expanded') === 'false';
-  });
+  assert.deepEqual((await (await modeSaved).json()).selectedIds, ['humor']);
+  await page.waitForSelector(humor + '[aria-selected="true"]', {visible:true});
+  assert.equal(await page.$eval('#conversationMode', trigger => trigger.getAttribute('aria-expanded')), 'true');
+  await page.tap('#conversationMode');
+  await page.waitForSelector('#modeOptions', {hidden:true});
+  assert.equal(await page.$eval('#conversationMode', trigger => trigger.value), 'humor');
+  await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(phoneChatMic, '.composer-actions');
   const phoneChatStyle = await recorderStyle();
   assert.deepEqual(phoneChatStyle.frame, chatStyle.frame);

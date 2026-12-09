@@ -1681,6 +1681,9 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   });
   await page.waitForSelector(slot('cedar') + ' use[href="#lucide-search"]');
   await page.waitForSelector(slot('main') + ' use[href="#lucide-search"]');
+  const stroke = selector => page.$eval(selector, icon => getComputedStyle(icon).stroke);
+  const activityStroke = await stroke(panel + ' #phoneActivitySummary .activity-icon svg');
+  for (const id of ['cedar','main']) assert.equal(await stroke(slot(id) + ' svg'), activityStroke);
   assert.deepEqual(await tabPaint('cedar'), idleTab);
   assert.deepEqual(await tabPaint('main'), selectedTab);
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);

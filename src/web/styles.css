@@ -866,6 +866,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
 button[aria-expanded="true"] > .activity-card-chevron {
   transform: rotate(180deg);
 }
+.activity-icon, .bc-chat-indicator { color: var(--muted); }
 .activity-icon {
   display: inline-flex;
   flex: none;
@@ -874,7 +875,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
   align-self: start;
   width: .97rem;
   height: 1.18rem;
-  color: var(--muted);
 }
 .activity-icon svg {
   width: .88rem;

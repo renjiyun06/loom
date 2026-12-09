@@ -1,6 +1,7 @@
 import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene} from './board-scene.mjs';
+import {bodyPose, worldToBody} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
 import './board-replay.mjs';
 
@@ -1044,6 +1045,17 @@ class ChatBoard extends BoardScene {
     for (const node of d.geometry.nodes) if (ids.has(node.id)) g.remove(node.id);
     d.geometry = g.snapshot();
     const surviving = new Set(d.geometry.nodes.map(node => node.id));
+    if (d.guideRims) d.guideRims = d.guideRims.filter(id => surviving.has(id));
+    if (d.bodies) d.bodies = d.bodies.filter(body => {
+      if (!surviving.has(body.origin) || !surviving.has(body.axis)) {
+        for (const id of body.marks) ids.add(id);
+        return false;
+      }
+      body.marks = body.marks.filter(id => !ids.has(id));
+      if (!surviving.has(body.rim)) delete body.rim;
+      if (!body.rim || !surviving.has(body.noSlip?.track)) delete body.noSlip;
+      return body.rim || body.marks.length;
+    });
     for (const mark of d.marks) if (mark.references) {
       mark.references = mark.references.filter(id => surviving.has(id));
       if (!mark.references.length) delete mark.references;
@@ -1347,8 +1359,10 @@ class ChatBoard extends BoardScene {
       this.appearance = m.appearance ?? 'clean';
     }
     if (stroke) d.marks.push({id: markId(), type: 'stroke', points: [[x, y]]});
+    const owner = d.bodies?.find(body => body.marks.includes(id));
     this.drag = {
       action,
+      pose: owner && bodyPose(owner,g.evaluate()),
       id,
       start: pt,
       origin: [...this.center],
@@ -1395,9 +1409,10 @@ class ChatBoard extends BoardScene {
       n.x = x;
       n.y = y;
     } else if (['create-shape', 'resize', 'move-shape', 'move-stroke'].includes(a.action)) {
-      const [ox, oy] = this.world(a.start),
-        dx = x - ox,
-        dy = y - oy;
+      const [ox,oy] = this.world(a.start);
+      const wx = x-ox, wy = y-oy;
+      const dx = a.pose ? a.pose.c*wx + a.pose.s*wy : wx;
+      const dy = a.pose ? a.pose.c*wy - a.pose.s*wx : wy;
       const original = a.original.marks.find((m) => m.id === a.id);
       if (a.action === 'create-shape') {
         Object.assign(a.doc.marks.at(-1), {
@@ -1424,8 +1439,7 @@ class ChatBoard extends BoardScene {
       }
     } else if (a.action === 'note') {
       const m = a.doc.marks.find((m) => m.id === a.id);
-      m.x = x;
-      m.y = y;
+      [m.x,m.y] = a.pose ? worldToBody(a.pose,[x,y]) : [x,y];
     } else {
       const p = a.doc.marks.at(-1).points;
       if (p.length < 2000) p.push([x, y]);

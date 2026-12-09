@@ -1,4 +1,5 @@
-import {BoardScene, geometryBounds} from './board-scene.mjs';
+import {BoardScene, geometryBounds, attachedExtent} from './board-scene.mjs';
+import {bodyPose, markOwners} from './board-bodies.mjs';
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {inkBounds, coincide} from './board-ink.mjs';
 import {svg} from './board-diagram.mjs';
@@ -286,6 +287,7 @@ class BoardReplay extends BoardScene {
   prepareMotionAndFraming(snapshot, geometryById) {
     this.frameBounds = [];
     const introduced = new Set(), framedMarks = new Set();
+    const owners = markOwners(snapshot.document.bodies);
     let frameValues = this.stillValues;
     const state = new Map();
     this.foldSteps = snapshot.steps.map(step => {
@@ -323,6 +325,10 @@ class BoardReplay extends BoardScene {
         };
         this.frameBounds.push(...geometryBounds(frameValues, visible));
         for (const mark of snapshot.document.marks) if (!framedMarks.has(mark.id) && visible(mark.id)) {
+          if (owners.has(mark.id)) {
+            this.frameBounds.push(...attachedExtent(mark, bodyPose(owners.get(mark.id), frameValues)));
+            continue;
+          }
           framedMarks.add(mark.id);
           if (mark.type === 'connector') { framedMarks.add(mark.from); framedMarks.add(mark.to); }
         }
@@ -629,6 +635,7 @@ class BoardReplay extends BoardScene {
       const ink = layer.querySelector('.board-curve > :nth-child(2)');
       if (ink && layer.style.display !== 'none') ink.style.setProperty('--ink-length', ink.getTotalLength() + 'px');
     }
+    this.poseBodies(this.snapshot.document, values);
   }
 
   seek(index) {

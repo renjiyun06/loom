@@ -46,6 +46,7 @@ const assets = new Map([
   ['/board-tracks.mjs', ['board-tracks.mjs', 'text/javascript; charset=utf-8']],
   ['/board-ink.mjs', ['board-ink.mjs', 'text/javascript; charset=utf-8']],
   ['/board-labels.mjs', ['board-labels.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-bodies.mjs', ['board-bodies.mjs', 'text/javascript; charset=utf-8']],
   ['/board-label-layout.mjs', ['board-label-layout.mjs', 'text/javascript; charset=utf-8']],
   ['/board-scene.mjs', ['board-scene.mjs', 'text/javascript; charset=utf-8']],
   ['/board-writing.mjs', ['board-writing.mjs', 'text/javascript; charset=utf-8']],

@@ -5,6 +5,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {Geometry} from '../web/vendor/chord-geometry.mjs';
+import {bodyPose} from '../web/board-bodies.mjs';
 import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 import {compileConstruction} from './board-construction.mjs';
@@ -34,6 +35,37 @@ function markColors(mark) {
     colors[key] = value.toLowerCase();
   }
   return colors;
+}
+
+function bodiesOf(bodies, geometry, marks) {
+  check(Array.isArray(bodies) && bodies.length <= geometry.nodes.length, '刚体列表无效。');
+  const values = new Geometry().load(geometry).evaluate(), used = new Set();
+  const decals = new Set(marks.filter(m => ['stroke','text'].includes(m.type)).map(m => m.id));
+  return bodies.map(body => {
+    const pose = body && bodyPose(body, values);
+    check(pose, '刚体需要两个不同位置的点作为原点和材料方向点。');
+    const {origin,axis,rim,noSlip} = body, members = body.marks ?? [];
+    check(Array.isArray(members) && members.every(id => decals.has(id)), '附着标记需要引用已有的笔迹或文字。');
+    check(rim !== undefined || members.length, '刚体需要指定轮缘或附着标记。');
+    const result = {origin, axis, marks:[...members]};
+    if (rim !== undefined) {
+      const circle = values.get(rim);
+      check(circle?.kind === 'circle' && circle.r > 0 &&
+        Math.hypot(circle.x-pose.x, circle.y-pose.y) <= circle.r*1e-7, '轮缘必须是以刚体原点为圆心的圆。');
+      result.rim = rim;
+    }
+    for (const id of [...members, ...(rim ? [rim] : [])]) {
+      check(!used.has(id), '对象 '+id+' 只能属于一个刚体。');
+      used.add(id);
+    }
+    if (noSlip !== undefined) {
+      const track = values.get(noSlip?.track), side = noSlip?.side;
+      check(rim && noSlip?.track !== rim && (side === 'line' ? track?.kind === 'line' && !track.segment && !track.ray :
+        ['inside','outside'].includes(side) && track?.kind === 'circle' && track.r > 0), '无滑动滚动需要轮缘和固定的直线或圆轨道，并指定接触侧。');
+      result.noSlip = {track:noSlip.track, side};
+    }
+    return result;
+  });
 }
 
 function documentOf(doc, creating) {
@@ -139,6 +171,17 @@ function documentOf(doc, creating) {
         '连线两端需要指向画板上不同的节点。',
       );
   const result = {title: doc.title.trim(), geometry, marks};
+  if (doc.bodies !== undefined) {
+    check(!doc.spatial, '刚体标记用于二维画板。');
+    result.bodies = bodiesOf(doc.bodies, geometry, marks);
+  }
+  if (doc.guideRims !== undefined) {
+    const values = new Geometry().load(geometry).evaluate();
+    const bound = new Set(result.bodies?.map(b => b.rim));
+    check(Array.isArray(doc.guideRims) && doc.guideRims.every(id => values.get(id)?.kind === 'circle' && !bound.has(id)),
+      '固定刻线方向的参考圆必须引用圆，且不能同时作为刚体轮缘。');
+    result.guideRims = [...new Set(doc.guideRims)];
+  }
   if (doc.spatial !== undefined) {
     try { result.spatial = spatialFormat.validateSpatialProject(doc.spatial); }
     catch { fail(400, '三维画板的场景、笔触或录制数据无效。'); }
@@ -584,7 +627,25 @@ export function acknowledgeBoardChanges(directory, chat, changes) {
 }
 
 function needsLabelCheck(doc) {
-  return doc.geometry.nodes.some(n => n.label || ['length','ratio','angle'].includes(n.type));
+  return doc.bodies?.length || doc.guideRims?.length || doc.geometry.nodes.some(n => n.label || ['length','ratio','angle'].includes(n.type));
+}
+
+function checkMovingRims(doc, steps) {
+  if (!steps.some(step => step.motion?.length || step.folds?.length)) return;
+  const values = new Geometry().load(doc.geometry).evaluate();
+  const declared = new Set([...(doc.guideRims ?? []), ...(doc.bodies ?? []).map(body => body.rim)]);
+  const introduced = new Set();
+  for (const [index,step] of steps.entries()) {
+    for (const id of step.objects) introduced.add(id);
+    const moving = new Set([...(step.motion ?? []).map(m => m.id), ...(step.folds ?? []).flatMap(f => f.targets)]);
+    for (const node of doc.geometry.nodes) {
+      if (!moving.has(node.id) && !node.parents.some(id => moving.has(id))) continue;
+      moving.add(node.id);
+      if (values.get(node.id)?.kind !== 'circle' || !introduced.has(node.id) ||
+          (node.auxiliary && !step.guides?.includes(node.id))) continue;
+      check(declared.has(node.id), '第 '+(index+1)+' 步的运动圆 '+node.id+' 未声明刻线归属。请指定 bodies 的轮缘和材料方向点，或在 guideRims 中声明为固定刻线方向的参考圆。');
+    }
+  }
 }
 
 export async function checkedBoardOperation(directory, chat, req, author = 'assistant') {
@@ -594,7 +655,7 @@ export async function checkedBoardOperation(directory, chat, req, author = 'assi
   const {checkBoardLabels}=await import('./board-label-check.mjs');
   let labelLayout;
   try { labelLayout=await checkBoardLabels(prepared.preview); }
-  catch (error) { fail(400,'画板标注检查未通过。'+error.message); }
+  catch (error) { fail(400,(prepared.preview.document.bodies?.length || prepared.preview.document.guideRims?.length ? '画板发布检查未通过。' : '画板标注检查未通过。')+error.message); }
   // Recheck the base revision/immutable replay after the asynchronous preflight.
   return {...boardOperation(directory,chat,req,author),labelLayout};
 }
@@ -723,6 +784,7 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
       const steps = JSON.stringify(normalized);
       const replayId = createHash('sha256').update(JSON.stringify([chat, id, row.revision, steps])).digest('hex').slice(0, 24);
       if (firstReplay && firstReplay.id !== replayId) fail(409, '这块画板已有第一版的绘制过程。');
+      checkMovingRims(document, normalized);
       if (prepare && !firstReplay && needsLabelCheck(document)) {
         db.exec('ROLLBACK');
         return {preview:{document,steps:normalized}};

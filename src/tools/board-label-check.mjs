@@ -5,7 +5,7 @@ import {root} from './paths.mjs';
 import {chromiumPath} from './chromium.mjs';
 
 const modules = new Set(['styles.css','session-activity.js','board-replay.mjs','board-scene.mjs','board-labels.mjs',
-  'board-label-layout.mjs','board-ink.mjs','board-tracks.mjs','board-diagram.mjs','board-writing.mjs',
+  'board-label-layout.mjs','board-ink.mjs','board-tracks.mjs','board-diagram.mjs','board-writing.mjs','board-bodies.mjs',
   'vendor/chord-geometry.mjs','vendor/rough-4.6.6.mjs','vendor/board-writing/medians.json.gz',
   'vendor/board-writing/pen-paths.json']);
 const origin = 'http://board-preview.invalid/';
@@ -15,8 +15,9 @@ async function respond(request) {
   const name = new URL(request.url()).pathname.slice(1);
   if (!name) return request.respond({contentType:'text/html; charset=utf-8',
     body:'<!doctype html><meta charset=utf-8><link rel=stylesheet href="/styles.css"><script src="/session-activity.js"></script>'});
-  if (!modules.has(name) && !/^vendor\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+\.woff2$/.test(name)) return request.abort();
-  if (!assets.has(name)) assets.set(name,fs.readFile(path.join(root,'src/web',name)));
+  const checker = name === 'board-motion-check.mjs';
+  if (!checker && !modules.has(name) && !/^vendor\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9._-]+\.woff2$/.test(name)) return request.abort();
+  if (!assets.has(name)) assets.set(name,fs.readFile(path.join(root,checker?'src/tools':'src/web',name)));
   const body = await assets.get(name);
   return request.respond({body, contentType:name.endsWith('.css')?'text/css':/\.m?js$/.test(name)?'text/javascript':
     name.endsWith('.woff2')?'font/woff2':'application/json',headers:name.endsWith('.gz')?{'Content-Encoding':'gzip'}:{}});
@@ -37,6 +38,7 @@ export async function checkBoardLabels(snapshot) {
       const {Geometry}=await import('/vendor/chord-geometry.mjs');
       const geometry=new Geometry().load(snapshot.document.geometry), stillValues=geometry.evaluate();
       const angles=geometry.nodes.filter(n=>n.type==='angle'||n.type==='equalAngles');
+      const motion=snapshot.document.bodies?.length || snapshot.document.guideRims?.length ? await import('/board-motion-check.mjs') : null;
       await import('/board-replay.mjs');
       customElements.define('loom-layout-preview',class extends BoardScene {});
       const sizes=[[350,280],[690,420]], key=[];
@@ -119,7 +121,8 @@ export async function checkBoardLabels(snapshot) {
             labels.push({id,box:b});
           }
         };
-        if(!replay){scene.layoutLabels();record(0);continue;}
+        const inspect = motion?.bodyInspector(scene,snapshot.document,stillValues);
+        if(!replay){scene.layoutLabels();record(0);inspect?.(0,0);continue;}
         for(const [index,step] of snapshot.steps.entries()){
           scene.seek(index);
           const times=new Set([0,scene.drawingDuration,scene.duration]);
@@ -132,7 +135,13 @@ export async function checkBoardLabels(snapshot) {
             const a=action.startMs??0,b=action.endMs??scene.transitionDuration;
             times.add(a);times.add((a+b)/2);times.add(b);
           }
-          for(const time of [...times].sort((a,b)=>a-b)){scene.elapsed=time;scene.paint();record(index+1);}
+          const labelTimes = new Set(times);
+          if(inspect) motion.sampleBodyMotion(scene,step,times);
+          for(const time of [...times].sort((a,b)=>a-b)){
+            scene.elapsed=time;scene.paint();
+            if(labelTimes.has(time))record(index+1);
+            inspect?.(index+1,time);
+          }
         }
       }
       document.body.replaceChildren();

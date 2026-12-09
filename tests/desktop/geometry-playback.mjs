@@ -30,7 +30,7 @@ export async function testGeometryPlayback(browser, origin, run, token) {
   assert.deepEqual(values.get(small), {kind: 'circle', x: 6, y: 0, r: 1});
   assert.equal(g.evaluate(new Map([[q, {angle: 30}]])).get(right), null);
   assert.throws(() => g.add('ratio', [axis, base]));
-  const document = {title: '旋转', geometry: g.snapshot(),
+  const document = {title: '旋转', geometry: g.snapshot(), guideRims:[small,mirrorCircle],
     marks: [{id: 'mterm', type: 'text', x: 1, y: -1, text: 'OP = OQ', references: [base, ray]}]};
   const {id} = run({operation: 'create', key: 'math', message: 'math', document});
   const steps = [{caption: '准备', objects: [...g.nodes.map(n => n.id), 'mterm']},

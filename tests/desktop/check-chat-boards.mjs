@@ -11,6 +11,7 @@ import {testBoardTracks} from './board-tracks.mjs';
 import {testBoardConstruction} from './board-construction.mjs';
 import {testConstructionRules} from './geometry-construction.mjs';
 import {testBoardLabels} from './board-labels.mjs';
+import {testBoardBodies} from './board-bodies.mjs';
 import {root} from '../../src/tools/paths.mjs';
 import {boardOperation} from '../../src/tools/chat-boards.mjs';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
@@ -1768,6 +1769,8 @@ try {
   await testBoardConstruction(browser, origin, run, token);
   await testConstructionRules(browser, origin, run, token);
   await testBoardLabels(browser, origin, run, fixture, token);
+  await testBoardBodies(fixture);
+  console.log('Passed material frames and rolling contact checks for straight tracks and both sides of a circular track.');
 } finally {
   await browser?.close();
   server.closeAllConnections();

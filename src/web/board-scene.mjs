@@ -3,6 +3,24 @@ import {lineStroke} from './board-ink.mjs';
 import {layoutBoardLabels} from './board-labels.mjs';
 import {svg, renderShape, renderConnector} from './board-diagram.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
+import {bodyPose, bodyToWorld, markOwners} from './board-bodies.mjs';
+
+function markExtent(m) {
+  if (m.type === 'stroke') return m.points;
+  if (m.type === 'text' && !m.writing) return [[m.x,m.y]];
+  if (m.type === 'connector') return [];
+  const [[x0,y0],[x1,y1]] = m.writing ? writingBounds(m) :
+    [[m.x-m.width/2,m.y-m.height/2],[m.x+m.width/2,m.y+m.height/2]];
+  return [[x0,y0],[x0,y1],[x1,y0],[x1,y1]];
+}
+
+export function attachedExtent(mark, pose) {
+  if (!pose) return [];
+  // The transformed local bounding box also bounds large freehand strokes.
+  const points = markExtent(mark), xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  return [Math.min(...xs),Math.max(...xs)].flatMap(x =>
+    [Math.min(...ys),Math.max(...ys)].map(y => bodyToWorld(pose,[x,y])));
+}
 
 export function geometryBounds(values, include) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
@@ -29,12 +47,12 @@ export class BoardScene extends HTMLElement {
     const w = this.surface.clientWidth,
       h = this.surface.clientHeight;
     if (!doc || w < 1 || h < 1) return;
-    const pts = geometryExtent ? [...geometryExtent] : geometryBounds(new Geometry().load(doc.geometry).evaluate());
-    for (const m of marks)
-      if (m.type === 'text') pts.push(...(m.writing ? writingBounds(m) : [[m.x, m.y]]));
-      else if (m.type === 'stroke') for (const p of m.points) pts.push(p);
-      else if (m.type === 'shape')
-        pts.push([m.x - m.width / 2, m.y - m.height / 2], [m.x + m.width / 2, m.y + m.height / 2]);
+    const values = (!geometryExtent || doc.bodies?.length) && new Geometry().load(doc.geometry).evaluate();
+    const pts = geometryExtent ? [...geometryExtent] : geometryBounds(values), owners = markOwners(doc.bodies);
+    for (const m of marks) {
+      const body = owners.get(m.id);
+      pts.push(...(body ? attachedExtent(m,bodyPose(body,values)) : markExtent(m)));
+    }
     // A scene made solely of infinite lines can still be located by its construction points.
     if (!pts.length && geometryExtent) pts.push(...geometryBounds(new Geometry().load(doc.geometry).evaluate()));
     if (!pts.length) pts.push([-2, -1], [2, 1]);
@@ -215,8 +233,14 @@ export class BoardScene extends HTMLElement {
     this.surface.style.backgroundSize = spacing + 'px ' + spacing + 'px';
     this.surface.style.backgroundPosition =
       (origin[0] % spacing) - spacing / 2 + 'px ' + ((origin[1] % spacing) - spacing / 2) + 'px';
+    this.bodyObjects = new Map();
+    const bound = new Set((doc.bodies ?? []).flatMap(body => [...body.marks, body.rim]));
     const item = (shape, object, point = false) => {
       shape.dataset.object = object.id;
+      if (bound.has(object.id)) {
+        this.bodyObjects.set(object.id, shape);
+        shape.intrinsicTransform = shape.getAttribute('transform') ?? '';
+      }
       if (object.color) shape.style.setProperty('--board-color', object.color);
       if (object.fill) shape.style.setProperty('--board-fill', object.fill);
       if (isSelected(object.id)) shape.classList.add('selected');
@@ -276,6 +300,24 @@ export class BoardScene extends HTMLElement {
       }
     }
     this.surface.replaceChildren(fragment, ...points);
+    this.poseBodies(doc, values);
+  }
+
+  poseBodies(doc, values) {
+    for (const body of doc.bodies ?? []) {
+      const pose = bodyPose(body, values);
+      if (!pose) continue;
+      const [x,y] = this.screen([pose.x,pose.y]), [zeroX,zeroY] = this.screen([0,0]);
+      const rim = this.bodyObjects.get(body.rim);
+      if (rim) for (const circle of rim.querySelectorAll('circle'))
+        circle.setAttribute('transform', 'rotate('+(-Math.atan2(pose.s,pose.c)*180/Math.PI)+' '+x+' '+y+')');
+      const {c,s} = pose;
+      const matrix = 'matrix('+[c,-s,s,c,x-c*zeroX-s*zeroY,y+s*zeroX-c*zeroY].join(' ')+')';
+      for (const id of body.marks) {
+        const node = this.bodyObjects.get(id);
+        if (node) node.setAttribute('transform', matrix+' '+node.intrinsicTransform);
+      }
+    }
   }
 
   layoutLabels() {

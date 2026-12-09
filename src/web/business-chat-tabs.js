@@ -184,6 +184,22 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
       }
     }
   }
+  function stopUpdates() {
+    activity.stop();
+    clearTimeout(timer);
+    request?.abort();
+    request = null;
+    for (const state of indicators.values()) {
+      clearTimeout(state.step);
+      clearTimeout(state.linger);
+    }
+    indicators.clear();
+    activityCursor = undefined;
+  }
+  function syncVisibility() {
+    stopUpdates();
+    if (!document.hidden) { refresh(); activity.start(); }
+  }
   for (const host of [tabs, list]) host.addEventListener('click', event => {
     const id = event.target.closest('button')?.dataset.id;
     if (!id || !select(id)) return;
@@ -211,28 +227,23 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
       for (const button of tabs.children) setStatus(button);
       if (all.open) for (const button of list.children) setStatus(button);
     },
-    show(id) {
+    show(id, visit = true) {
       const opening = !current;
       current = id;
       if (rows.size || !opening) renderTabs();
-      chat.visit(id);
-      if (opening) { refresh(); activity.start(); }
+      if (visit) chat.visit(id);
+      if (opening) {
+        document.addEventListener('visibilitychange', syncVisibility);
+        syncVisibility();
+      }
     },
     hide() {
       current = null;
-      activity.stop();
-      for (const state of indicators.values()) {
-        clearTimeout(state.step);
-        clearTimeout(state.linger);
-      }
-      indicators.clear();
-      activityCursor = undefined;
+      document.removeEventListener('visibilitychange', syncVisibility);
+      stopUpdates();
       order = [];
       tabs.replaceChildren();
       list.replaceChildren();
-      clearTimeout(timer);
-      request?.abort();
-      request = null;
       all.open = false;
     },
   };

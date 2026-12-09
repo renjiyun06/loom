@@ -1742,6 +1742,20 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   await page.click('#businessAllChats button[data-id="cedar"]');
   await page.waitForSelector(tab('cedar') + '[aria-pressed="true"]');
   assert.equal(await page.$$eval('#businessChatTabs button', rows => rows.length), 1);
+  const cedarDraft = await page.$eval(field, input => input.value);
+  await page.$eval(field, input => { window.panelInput = input; input.setSelectionRange(1, 2); });
+  const otherTab = await page.browser().newPage();
+  try {
+    await otherTab.bringToFront();
+    await page.waitForFunction(() => document.hidden, {polling:100, timeout:5000});
+    assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert));
+    await page.bringToFront();
+    await page.waitForFunction(() => !document.hidden);
+    assert.deepEqual(await page.$eval(field, input =>
+      [window.panelInput === input, input.value, input.selectionStart, input.selectionEnd]),
+      [true, cedarDraft, Math.min(1,cedarDraft.length), Math.min(2,cedarDraft.length)]);
+  } finally { await otherTab.close(); }
+  assert.equal(await page.$eval(button('cedar'), el => el.getAttribute('aria-expanded')), 'true');
   await closeSession('cedar');
   await page.click('#openGlobalSettings');
   await page.waitForFunction(() => {
@@ -3183,6 +3197,26 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
   assertSamePosition(relativePosition(await positions(), target.id, referenceId), dragged,
     'Reloading must keep the manually positioned node');
 
+  await page.click('#businessFit');
+  await page.click('#businessKeyboardButton');
+  await page.waitForFunction(() => document.activeElement === document.querySelector('#businessSessionChat textarea'));
+  const cedarTab = '#businessChatTabs button[data-id="cedar"]';
+  await page.waitForSelector(cedarTab, {visible:true});
+  await page.click(cedarTab);
+  await page.waitForSelector(cedarTab + '[aria-pressed="true"]');
+  const panelField = '#businessSessionChat textarea';
+  const cedarDraft = await page.$eval(panelField, input => input.value);
+  await page.reload();
+  await page.waitForSelector(cedarTab + '[aria-pressed="true"]', {visible:true});
+  await page.waitForSelector('.bc-keyboard-button[data-session="cedar"][aria-expanded="true"]');
+  assert.equal(await page.$eval(panelField, input => input.value), cedarDraft);
+  // Reload during the closing animation: the close intent takes effect immediately.
+  await page.click('#businessCloseChat');
+  await page.reload();
+  await waitForCanvas();
+  await page.waitForSelector('.bc-keyboard-button[data-session="cedar"]', {visible:true});
+  assert.ok(await page.$eval('#businessSessionChat', el => el.hidden));
+
   const reloadedSession = '#businessCanvas [data-node-id="session:main"]';
   const reloadedChat = reloadedSession + ' .bc-conversation-body';
   await page.click('#businessFit');
@@ -4443,6 +4477,10 @@ async function run() {
     await shell.keyboard.press('End');
     await shell.type('#messageInput', '稿');
     await shell.reload();
+    await shell.waitForSelector(mainKeyboard + '[aria-expanded="true"]');
+    await expectDraft('主会话草稿');
+    await shell.click('#businessCloseChat');
+    await shell.waitForSelector('#businessSessionChat', {hidden:true});
     await shell.waitForSelector(toolbarMic, {visible: true});
     assert.equal(await shell.$eval(toolbarMic, el => el.getAttribute('aria-label')), '选择语音接收会话');
     await shell.click(toolbarMic);

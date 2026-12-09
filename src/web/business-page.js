@@ -244,10 +244,10 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     dataFeed.start();
     handoffs.start();
   }
-  function hide() {
+  function pause() {
+    // A background browser tab keeps its mounted panel, editor and camera.
+    if (!visible) return;
     visible = false;
-    desktopCanvas.leaveDepth();
-    readerRequested = false;
     requests.stop();
     overview.stop();
     details.hide();
@@ -257,6 +257,11 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     playback.reset();
     cancelAnimationFrame(frame);
     frame = 0;
+  }
+  function hide() {
+    pause();
+    desktopCanvas.leaveDepth();
+    readerRequested = false;
   }
   function reset() {
     hide();
@@ -271,7 +276,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   function openReader() {
     readerRequested = !details.openReader();
   }
-  return {show, hide, reset, openReader, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
+  return {show, hide, pause, reset, openReader, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
 function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {

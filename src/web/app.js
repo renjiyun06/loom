@@ -107,6 +107,13 @@ const draftTextPrefix = "loom-chat-draft:";
 const savedChatId = reloaded && history.state?.chatId;
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
+let restoreBusinessChat = reloaded && location.hash === "#business" ? history.state?.businessChatId : null;
+function rememberBusinessChat(id) {
+  restoreBusinessChat = null;
+  if ((history.state?.businessChatId ?? null) !== id) {
+    history.replaceState({...history.state, businessChatId:id}, "");
+  }
+}
 let cancelChatSwipe;
 let chatEntriesRequest, nextChatEntriesRead = 0;
 let session = 0;
@@ -123,6 +130,7 @@ async function refreshChatEntries() {
     const data = await api("chat-entries", {signal: request.signal});
     if (chatEntriesRequest !== request || !Array.isArray(data?.sessions) || !data.sessions.includes("main")) return;
     registeredChats = data.sessions;
+    if (history.state?.businessChatId && !registeredChats.includes(history.state.businessChatId)) rememberBusinessChat(null);
     warmSwipeNeighbors();
     businessPage?.refreshChatEntries();
     chatOptions.replaceChildren(...registeredChats.map(id => LoomPickers.option(id, id)));
@@ -397,6 +405,8 @@ function businessSessionChat() {
   const panel = $("businessSessionChat");
   return {
     element: panel, input: messageInput, close: $("businessCloseChat") ?? panel.querySelector("header button"),
+    restoreId: () => restoreBusinessChat,
+    onClose: () => rememberBusinessChat(null),
     ids: () => registeredChats,
     openActivity: (signal, cursor) => fetchApi("chat-activity/events?view=tabs", {signal,
       headers:cursor ? {Accept:"text/event-stream", "Last-Event-ID":cursor} : {Accept:"text/event-stream"}}),
@@ -416,6 +426,7 @@ function businessSessionChat() {
       return false;
     },
     show({sessionId, title}) {
+      rememberBusinessChat(sessionId);
       const position = rememberChatPosition();
       chatBeforePanel ??= chatId;
       $("businessSessionChatTitle").textContent = title;
@@ -425,6 +436,7 @@ function businessSessionChat() {
       resizeComposer();
     },
     hide() {
+      rememberBusinessChat(null);
       const previous = chatBeforePanel;
       chatReadingPosition = rememberChatPosition();
       chatBeforePanel = undefined;
@@ -542,12 +554,16 @@ function syncCanvasSurface() {
   const visible = authenticated && (workspacePage === "business" || inDrawer);
   const host = workspacePage === "business" && phoneNavigation.matches ? $("businessPage") : $("phoneBusinessPanel");
   if (phoneBusinessStage && phoneBusinessStage.parentElement !== host) host.append(phoneBusinessStage);
-  syncBusinessPage(visible && !document.hidden);
+  syncBusinessPage(visible);
   syncVoiceSurface();
 }
 function syncBusinessPage(visible) {
   if (!visible) {
     businessPage?.hide();
+    return;
+  }
+  if (document.hidden) {
+    businessPage?.pause();
     return;
   }
   if (businessPage) {
@@ -798,6 +814,9 @@ function syncWorkspacePage() {
   const phoneReader = authenticated && phoneNavigation.matches && location.hash === "#zhihu";
   if (location.hash !== "#business") openLinkedReader = false;
   const page = phoneReader ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
+  if (authenticated && (!business || phoneNavigation.matches || (!chatBeforePanel && !restoreBusinessChat))) {
+    rememberBusinessChat(null);
+  }
   const chat = page === "chat";
   const workspaceChatId = chatBeforePanel ?? chatId;
   $("navChat")?.setAttribute("aria-label", workspaceChatId);
@@ -1566,6 +1585,7 @@ function resetChatView(switching = false) {
 }
 
 function leaveChat(message = "") {
+  rememberBusinessChat(null);
   stopReplyNotifications();
   if ($("artifactViewer")?.open) $("artifactViewer").close();
   setPublicToken();
@@ -3605,7 +3625,7 @@ window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", () => { closeInlineVoice(); clearRecording(); });
-window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.hide(); chatActivity?.hide(); callQueue?.hide();});
+window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.pause(); chatActivity?.hide(); callQueue?.hide();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);
 

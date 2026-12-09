@@ -65,7 +65,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
       panel.style.visibility = "";
     }
   }
-  function enter(nodeId) {
+  function enter(nodeId, restoring) {
     if (nodeId) {
       const node = scene().nodes.get(nodeId);
       if (!node?.keyboard) return;
@@ -78,20 +78,19 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
       sessionChat.element.hidden = false;
       sessionChat.element.inert = false;
       sessionChat.show(node);
-      tabs?.show(node.sessionId);
+      tabs?.show(node.sessionId, !restoring);
     }
-    setMode(true);
+    setMode(true, restoring);
   }
-  async function open(nodeId) {
-    if (space) { enter(nodeId); return; }
-    if (loading) return;
+  async function open(nodeId, restoring = false) {
+    if (space) { enter(nodeId, restoring); return; }
     const pending=import("./business-scene.js");
     loading=pending; render();
     try {
       const {createBusinessScene}=await pending;
       if (disposed || loading!==pending || !scene().bounds) return;
       space=createBusinessScene(svg,world);
-      enter(nodeId);
+      enter(nodeId, restoring);
     } catch (error) {
       if (disposed || loading!==pending) return;
       console.error("Business scene failed to open",error);
@@ -151,6 +150,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
   }
   function back() {
     const fromChat = !!chatNodeId;
+    if (fromChat) sessionChat.onClose?.();
     const faceOn=camera.tilt<=3;
     resetAfterDock=!fromChat && faceOn;
     if (fromChat) input.focus({preventScroll:true});
@@ -203,7 +203,14 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     else return;
     e.preventDefault();
   });
-  return {get active(){return active;}, render, openChat:id=>open("session:" + id), syncChatStatus:() => tabs?.syncStatus(),
+  function syncChatStatus() {
+    tabs?.syncStatus();
+    const restore = sessionChat?.restoreId?.();
+    if (!active && !chatNodeId && !loading && restore && scene().nodes.get("session:" + restore)?.keyboard) {
+      open("session:" + restore, true);
+    }
+  }
+  return {get active(){return active;}, render, openChat:id=>open("session:" + id), syncChatStatus,
     leave(){loading=null; if(active||frame)setMode(false,true); else render();},
     destroy(){disposed=true; loading=null; cancelAnimationFrame(frame); listeners.abort(); finishDrag();
       space?.destroy(); cleanup();}};

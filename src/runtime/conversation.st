@@ -136,6 +136,7 @@ conversation compile: 'submitMessage: message
   request := message copy at: ''id'' put: UUID new asString;
    at: ''createdAt'' put: DateAndTime now asUTC asString; yourself.
   LoomChatBoardInput value ifNotNil: [ :ref | request at: ''board'' put: ref ].
+  LoomChatModeInput value ifNotNil: [ :ids | request at: ''modes'' put: ids ].
   (request at: ''priority'' ifAbsent: [ false ]) ifTrue: [
    request at: ''priorityParentId'' put: self currentMessageId ].
   self storage: ''submit'' options: request ].
@@ -167,7 +168,7 @@ conversation compile: 'prioritizeCall: call
  "A deliberate promotion can deliver already-corrected speech in the active parent thread.
  Ordinary recovery still runs with the thread that published the transcript."
  ^ client callQueue prioritize: call allowingDifferentThread:
-  ((#(replyTo:usingContext:mode: replyTo:usingContext:) includes: call message selector) and: [
+  ((#(replyTo:usingContext:modes: replyTo:usingContext:mode: replyTo:usingContext:) includes: call message selector) and: [
    (call message arguments first at: ''kind'' ifAbsent: [ nil ]) = ''audio'' ])'.
 conversation compile: 'cancelMessage: id
  ^ [
@@ -192,7 +193,7 @@ conversation compile: 'messageIdForInvocation: invocation
  message := invocation message.
  (#(recover:after: continue:after:) includes: message selector) ifTrue: [
   ^ self messageIdForInvocation: message arguments first ].
- (#(replyTo:usingContext:mode: correctAndReplyTo:usingContext:publishCorrection:mode: replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: message selector)
+ (#(replyTo:usingContext:modes: correctAndReplyTo:usingContext:publishCorrection:modes: replyTo:usingContext:mode: correctAndReplyTo:usingContext:publishCorrection:mode: replyTo:usingContext: correctAndReplyTo:usingContext:publishCorrection:) includes: message selector)
   ifFalse: [ ^ nil ].
  context := message arguments second.
  ^ ((context isKindOf: LMReplyContext) and: [

@@ -1356,7 +1356,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .tool-buttons { display: flex; align-items: center; min-width: 0; }
 .tool-buttons > #attachButton { flex: none; }
 #conversationMode { min-height: 2.75rem; white-space: nowrap; }
-#modeOptions { inset-inline: auto 0; }
 @container chat-composer (max-width: 21rem) {
   .composer-actions { column-gap: 0; }
   .composer-actions :is(#attachButton, #sendButton) { width: 2rem; }
@@ -1414,6 +1413,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .chat-options button[aria-selected="false"] svg { visibility: hidden; }
 .chat-options button { width: 100%; min-width: 0; justify-content: space-between; padding-inline: .55rem; overflow-wrap: anywhere; }
 .chat-options button:disabled { opacity: .55; }
+#modeOptions:has(:disabled) { width: min(18rem, calc(100vw - 1rem)); }
+#modeOptions small { display: block; font-weight: normal; white-space: normal; }
 .chat-options button[aria-selected="true"] { font-weight: var(--weight-semibold); }
 .composer-model, .composer-usage {
   display: flex;

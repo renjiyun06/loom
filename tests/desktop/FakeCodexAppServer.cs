@@ -49,13 +49,13 @@ public static class FakeCodexAppServer {
 | selector input prompt action staged gate deadline result attempts previous original entries tool context activities |
 selector := loomMessage selector.
 input := loomMessage arguments first.
-(#(replyTo:usingContext:mode: correctAndReplyTo:usingContext:publishCorrection:mode:) includes: selector) ifTrue: [
-  ((loomMessage arguments last class = LMConversationMode) and: [
-    loomMessage arguments last id = (input at: 'mode' ifAbsent: ['default']) ])
-    ifFalse: [self error: 'missing or incorrect live chat mode'].
+(#(replyTo:usingContext:modes: correctAndReplyTo:usingContext:publishCorrection:modes:) includes: selector) ifTrue: [
+  ((loomMessage arguments last allSatisfy: [:m | m class = LMConversationMode]) and: [
+    (loomMessage arguments last collect: #id) = (input at: 'modes') ])
+    ifFalse: [self error: 'missing or incorrect live chat modes'].
   (#('Cedar text' 'Cedar speech') includes: (input at: 'text')) ifTrue: [
-    loomMessage arguments last id = 'humor' ifFalse: [self error: 'lost named-chat humor mode'] ] ].
-(selector = #replyTo:usingContext:mode: and: [ #('priority parent fixture' 'cancel chat fixture') includes: (input at: 'text') ])
+    (loomMessage arguments last collect: #id) = #('humor' 'inquiry') ifFalse: [self error: 'lost named-chat modes'] ] ].
+(selector = #replyTo:usingContext:modes: and: [ #('priority parent fixture' 'cancel chat fixture') includes: (input at: 'text') ])
  ifTrue: [ (input at: 'text') = 'cancel chat fixture' ifTrue: [ 'hold-for-cancel' ] ifFalse: [ 'hold-for-priority' ] ] ifFalse: [
  selector = #replyToSessionMessage:usingConversation: ifTrue: [
   loomSessionId = 'isolation-check' ifFalse: [ self error: 'wrong internal conversation recipient' ].
@@ -149,7 +149,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
       result at: 'ok' put: false; at: 'error' put: 'fixture could not close browser' ].
     loomReturn value: result
 ] ifFalse: [
-    selector = #correctAndReplyTo:usingContext:publishCorrection:mode: ifTrue: [
+    selector = #correctAndReplyTo:usingContext:publishCorrection:modes: ifTrue: [
       context := loomMessage arguments second.
       prompt := input at: 'text'.
       ((input at: 'kind') = 'audio' and: [ context conversation chatId = loomSessionId and: [ context prompt = prompt ] ]) ifFalse: [ self error: 'missing raw transcript' ].
@@ -166,7 +166,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
       gate exists ifFalse: [ self error: 'speech reply gate timed out' ].
       loomReturn value: (Dictionary new at: 'text' put: prompt, ' reply'; at: 'browserAction' put: 'none'; yourself)
     ] ifFalse: [
-      selector = #replyTo:usingContext:mode: ifTrue: [
+      selector = #replyTo:usingContext:modes: ifTrue: [
         context := loomMessage arguments second.
         (context source = 'conversation' and: [ context messageId = (input at: 'id') and: [
          context conversation chatId = loomSessionId and: [ context activities == LoomNativeCodexHost registry ] ] ])
@@ -246,7 +246,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
           prompt = 'first priority message' ifTrue: [
             LMPlatformTools writeJSON: (input at: 'id') to: ExperimentRoot / 'priority-child-active.json'.
             " + PriorityGate + @" value: 'priority-child-release' ].
-          request message selector = #correctAndReplyTo:usingContext:publishCorrection:mode: ifTrue: [
+          request message selector = #correctAndReplyTo:usingContext:publishCorrection:modes: ifTrue: [
             prompt := request message arguments third value: (prompt, ' corrected').
             " + PriorityGate + @" value: 'priority-voice-release' ].
           receipt := Dictionary new at: 'text' put: prompt, ' reply'; at: 'browserAction' put: 'none'; yourself.
@@ -308,7 +308,7 @@ selector = #closeBrowserUsedFor: ifTrue: [
         if (toolId.StartsWith("priority-")) {
             if (Object.Equals(value["kind"],"subrequest")) {
                 var selector=(string)value["selector"];
-                if (selector!="replyTo:usingContext:mode:" && selector!="correctAndReplyTo:usingContext:publishCorrection:mode:")
+                if (selector!="replyTo:usingContext:modes:" && selector!="correctAndReplyTo:usingContext:publishCorrection:modes:")
                     throw new InvalidOperationException("Unexpected priority subrequest: "+selector);
                 AnswerPriority(Guid.Parse((string)value["requestId"]).ToString());
             } else if (!Object.Equals(value["kind"],"completed")) {

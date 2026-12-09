@@ -799,7 +799,7 @@ async function run() {
     await gt("LoomCodex paused: true", 'hold-main');
     const mainId = await gt("LMWebConversation submitText: 'Main text' files: #()", 'main-queue-message');
     const reference = "(Dictionary new at: 'id' put: '0123456789abcdef01234567'; at: 'revision' put: 2; at: 'selected' put: 'g4'; yourself)";
-    const cedarId = await gt(`LMChatEntries in: 'cedar' do: [LMWebConversation selectMode: 'humor'.
+    const cedarId = await gt(`LMChatEntries in: 'cedar' do: [LMWebConversation selectModes: #('humor' 'inquiry').
       LoomChatBoardInput value: ${reference} during: [LMWebConversation submitText: 'Cedar text' files: #()]]`, 'cedar-queue-message');
     const reply = (chat, id) => {
       const dir = chat === 'main' ? 'conversation' : 'chat-sessions/cedar';
@@ -1704,7 +1704,7 @@ async function run() {
       const queue = await callQueue();
       return queue.waiting.length === 3 && queue;
     });
-    assert.deepEqual(admitted.waiting.map(item => item.selector), ['replyTo:usingContext:mode:', 'fixtureQueueProbe:', 'ask:']);
+    assert.deepEqual(admitted.waiting.map(item => item.selector), ['replyTo:usingContext:modes:', 'fixtureQueueProbe:', 'ask:']);
     assert.ok(!JSON.stringify(admitted.waiting[1]).includes('private-queue-argument'));
     const mailDone = [];
     for (const subject of ['Travel dates', 'Invoice July']) {

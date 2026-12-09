@@ -81,12 +81,13 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     activityDetail: (id, seq) => id === 'sample' && seq === 7 ? {seq, text: '正在读取榜单'} : null,
     audio: () => ({name: 'recording.wav', path: file}),
     attachment: id => attachmentFiles.get(id),
-    submit: async (text, files, priority) => {
-      submissions.push({text, files: await Promise.all(files.map(readUpload)), priority});
+    submit: async (text, files, priority, board, modes) => {
+      if (modes?.includes('sq') && modes.includes('eli5')) return {error:'模式冲突'};
+      submissions.push({text, files: await Promise.all(files.map(readUpload)), priority, modes});
       return 'text-message';
     },
-    submitAudio: async (audio, text, files, priority) => {
-      submissions.push({audio: await readUpload(audio), text, files: await Promise.all(files.map(readUpload)), priority});
+    submitAudio: async (audio, text, files, priority, board, modes) => {
+      submissions.push({audio: await readUpload(audio), text, files: await Promise.all(files.map(readUpload)), priority, modes});
       return 'voice-message';
     },
     prioritizeMessage: messageId => {
@@ -164,29 +165,38 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
   await t.test('chat mode changes apply to the named chat and reject unknown choices', async () => {
-    const modes = [{id:'default',label:'默认模式'},{id:'humor',label:'搞笑模式'}];
+    const modes = [{id:'default',label:'默认模式'},{id:'humor',label:'搞笑模式'},{id:'inquiry',label:'探究'}];
     const selections = new Map();
     function modeBridge(id) {
       return {
-        modeSettings: () => ({modes,selected:selections.get(id) ?? 'default'}),
+        modeSettings: () => ({modes,selectedIds:selections.get(id) ?? []}),
         selectMode: choice => {
           if (!modes.some(mode => mode.id === choice)) return null;
-          selections.set(id,choice);
+          selections.set(id,[choice]);
           return {selected:choice};
+        },
+        selectModes: choices => {
+          if (choices.includes('sq') && choices.includes('eli5')) return {error:'模式冲突'};
+          selections.set(id, choices);
+          return {selectedIds:choices};
         },
       };
     }
     Object.assign(bridge,modeBridge('main'));
     bridge.forChat = modeBridge;
     const cedar = '/api/chat/cedar/mode';
-    const change = mode => request(publicOrigin,cedar,{method:'POST',
-      headers:{Authorization,Origin:publicOrigin,'Content-Type':'application/json'}, body:JSON.stringify({mode})});
+    const change = body => request(publicOrigin,cedar,{method:'POST',
+      headers:{Authorization,Origin:publicOrigin,'Content-Type':'application/json'}, body:JSON.stringify(body)});
     try {
       assert.equal((await request(publicOrigin,cedar)).status,401);
-      assert.deepEqual(JSON.parse((await change('humor')).body),{selected:'humor'});
-      assert.equal((await change('unknown')).status,400);
-      assert.deepEqual(JSON.parse((await request(publicOrigin,cedar,{headers:{Authorization}})).body),{modes,selected:'humor'});
-      assert.deepEqual(JSON.parse((await request(publicOrigin,'/api/mode',{headers:{Authorization}})).body),{modes,selected:'default'});
+      assert.deepEqual(JSON.parse((await change({mode:'humor'})).body),{selected:'humor'});
+      assert.equal((await change({mode:'unknown'})).status,400);
+      assert.deepEqual(JSON.parse((await change({modes:['humor','inquiry']})).body),{selectedIds:['humor','inquiry']});
+      assert.equal((await change({modes:['eli5','sq']})).status,400);
+      assert.equal((await change({modes:'humor'})).status,400);
+      assert.equal((await change({modes:[], mode:'humor'})).status,400);
+      assert.deepEqual(JSON.parse((await request(publicOrigin,cedar,{headers:{Authorization}})).body),{modes,selectedIds:['humor','inquiry']});
+      assert.deepEqual(JSON.parse((await request(publicOrigin,'/api/mode',{headers:{Authorization}})).body),{modes,selectedIds:[]});
     } finally { delete bridge.forChat; }
   });
   await t.test('registered material descriptions open by project and material, with live files and scoped relative links', async () => {
@@ -346,6 +356,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     ];
     const form = new FormData();
     form.append('text', 'caption');
+    const modes = ['inquiry','board-interaction'];
+    form.set('modes', JSON.stringify(modes));
     form.append('priority', '1');
     for (const {name, content} of files) form.append('files', new Blob([content]), name);
     form.append('audio', new Blob([audio.content]), audio.name);
@@ -361,7 +373,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     const combined = await send();
     assert.equal(combined.status, 201);
     assert.deepEqual(JSON.parse(combined.body), {id: 'voice-message'});
-    assert.deepEqual(submissions, [{audio, text: 'caption', files, priority: true}]);
+    assert.deepEqual(submissions, [{audio, text: 'caption', files, priority: true, modes}]);
 
     form.append('audio', new Blob(['second recording']), 'second.webm');
     assert.equal((await send()).status, 400);
@@ -372,7 +384,12 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     const text = await send();
     assert.equal(text.status, 201);
     assert.deepEqual(JSON.parse(text.body), {id: 'text-message'});
-    assert.deepEqual(submissions[1], {text: 'caption', files, priority: false});
+    assert.deepEqual(submissions[1], {text: 'caption', files, priority: false, modes});
+    form.set('modes', '["sq","eli5"]');
+    assert.equal((await send()).status, 400);
+    form.set('modes', '"inquiry"');
+    assert.equal((await send()).status, 400);
+    form.delete('modes');
 
     form.delete('files');
     form.delete('text');
@@ -380,13 +397,13 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     const voice = await send();
     assert.equal(voice.status, 201);
     assert.deepEqual(JSON.parse(voice.body), {id: 'voice-message'});
-    assert.deepEqual(submissions[2], {audio, text: '', files: [], priority: false});
+    assert.deepEqual(submissions[2], {audio, text: '', files: [], priority: false, modes:undefined});
 
     form.delete('audio');
     form.append('text', 'prioritized text');
     form.append('priority', '1');
     assert.equal((await send()).status, 201);
-    assert.deepEqual(submissions[3], {text: 'prioritized text', files: [], priority: true});
+    assert.deepEqual(submissions[3], {text: 'prioritized text', files: [], priority: true, modes:undefined});
     form.append('priority', '1');
     assert.equal((await send()).status, 400);
     form.set('priority', new Blob(['1']), 'priority.txt');

@@ -418,7 +418,7 @@ function updateChatLabels() {
 }
 
 const showChatOptions = chatPicker && LoomPickers.bind(chatPicker, chatOptions, selectChat);
-const showModeOptions = LoomPickers.bind(conversationMode, modeOptions, selectMode);
+const showModeOptions = LoomPickers.bind(conversationMode, modeOptions, selectMode, {floating:true});
 let authenticated = false;
 let workspacePage = "chat";
 let drawerBusinessOpen = false;
@@ -449,6 +449,7 @@ let toolbarNoticeTimer;
 let settingsOptions;
 let settingsRead;
 let modeRead, nextModeRead = 0;
+let selectedModeIds, modeConflicts = [];
 let publicToken;
 let notificationsEnabled = false;
 let notificationProblem = "";
@@ -1131,7 +1132,7 @@ function revealReply() {
 }
 
 function updateToolbarControls() {
-  conversationMode.disabled = !authenticated || Boolean(modeRead || chatDrafts.get(chatId)?.modeSave) || !conversationMode.value;
+  conversationMode.disabled = !authenticated || Boolean(modeRead) || !selectedModeIds;
   openSettingsButton.disabled = !authenticated || Boolean(toolbarAction);
   newConversationButton.disabled = !toolbarStatus || stateFailures > 0 || busy || !canSendMessage() || toolbarStatus.canRotate === false;
   setButtonLabel(newConversationButton, toolbarAction === "new" ? "正在重置模型上下文…" : "重置模型上下文");
@@ -1143,16 +1144,34 @@ function updateToolbarControls() {
   window.LoomLoading.setText(saveSettingsButton, saving ? "正在保存…" : "保存设置", saving);
 }
 
-function displayMode(id, modes) {
-  if (modes) modeOptions.replaceChildren(...modes.map(mode => LoomPickers.option(mode.id, mode.label)));
-  let label = "对话模式";
-  for (const option of modeOptions.children) {
-    const selected = option.dataset.id === id;
-    option.setAttribute("aria-selected", String(selected));
-    if (selected) label = option.textContent;
+function displayMode(ids, modes, conflicts) {
+  selectedModeIds = ids;
+  if (modes) {
+    modeConflicts = conflicts ?? [];
+    modeOptions.replaceChildren(...modes.map(mode => {
+      const row = LoomPickers.option(mode.id, mode.label);
+      const name = element("span", "", mode.label);
+      name.append(element("small"));
+      row.firstChild.replaceWith(name);
+      row.dataset.label = mode.label;
+      return row;
+    }));
   }
-  conversationMode.value = id;
-  conversationMode.setAttribute("aria-label", id ? "切换对话模式，当前为" + label : "切换对话模式");
+  const labels = [];
+  for (const option of modeOptions.children) {
+    const id = option.dataset.id;
+    const selected = id === "default" ? !ids?.length : ids?.includes(id);
+    const conflict = !selected && modeConflicts.find(rule => rule.ids.includes(id) &&
+      rule.ids.some(other => other !== id && ids?.includes(other)));
+    option.disabled = Boolean(conflict);
+    setText(option.querySelector("small"), conflict?.reason ?? "");
+    option.setAttribute("aria-selected", String(selected));
+    if (selected) labels.push(option.dataset.label);
+  }
+  const label = labels.length > 1 ? labels.length + " 个模式" : labels[0] ?? "对话模式";
+  conversationMode.value = ids ? ids.join(",") || "default" : "";
+  conversationMode.title = labels.join("、");
+  conversationMode.setAttribute("aria-label", labels.length ? "选择对话模式，当前为" + conversationMode.title : "选择对话模式");
   const name = $("modeName");
   if (label.length > 2 && label.endsWith("模式")) name.replaceChildren(label.slice(0, -2), element("span", "mode-suffix", "模式"));
   else name.textContent = label;
@@ -1167,7 +1186,7 @@ async function readModeSettings(notice = "") {
   try {
     const data = await api(chatPath("mode"), {signal:request.signal});
     if (modeRead !== request) return;
-    displayMode(data.selected, data.modes);
+    displayMode(data.selectedIds ?? (data.selected && data.selected !== "default" ? [data.selected] : []), data.modes, data.conflicts);
     nextModeRead = Infinity;
     showError("conversationModeStatus", notice);
   } catch (error) {
@@ -1175,7 +1194,7 @@ async function readModeSettings(notice = "") {
     if (error.status === 401) leaveChat(signInExpired);
     else {
       nextModeRead = Date.now() + 10000;
-      displayMode("", []);
+      displayMode(null, []);
       showError("conversationModeStatus", "暂时无法读取对话模式，稍后会重试。");
     }
   } finally {
@@ -1185,28 +1204,38 @@ async function readModeSettings(notice = "") {
 }
 
 async function selectMode(id) {
-  if (conversationMode.disabled || conversationMode.value === id) return;
-  const draft = chatDraft();
+  if (conversationMode.disabled) return;
+  const owner = chatId, draft = chatDraft(owner);
+  const ids = id === "default" ? [] : selectedModeIds.includes(id)
+    ? selectedModeIds.filter(selected => selected !== id) : [...selectedModeIds, id];
+  draft.desiredModes = ids;
+  displayMode(ids);
+  if (draft.modeSave) return;
   const request = draft.modeSave = new AbortController();
-  const timeout = window.setTimeout(() => request.abort(), 15000);
   let notice = "";
-  displayMode(id);
   showError("conversationModeStatus");
   updateComposer();
   try {
-    const result = await api(chatPath("mode"), {method:"POST", signal:request.signal,
-      headers:{"Content-Type":"application/json"}, body:JSON.stringify({mode:id})});
-    if (draft === chatDrafts.get(chatId)) displayMode(result.selected);
+    // Serialize writes per chat. A second tap while saving updates the next snapshot.
+    let sent;
+    do {
+      sent = draft.desiredModes;
+      const timeout = window.setTimeout(() => request.abort(), 15000);
+      try {
+        await api(chatPath("mode", owner), {method:"POST", signal:request.signal,
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify({modes:sent})});
+      } finally { window.clearTimeout(timeout); }
+    } while (sent !== draft.desiredModes);
   } catch (error) {
     if (draft !== chatDrafts.get(chatId)) return;
     if (error.status === 401) leaveChat(signInExpired);
     else {
       nextModeRead = 0;
-      notice = "切换未确认，请核对当前模式。";
+      notice = error.status === 400 ? error.message : "切换未确认，请核对当前模式。";
     }
   } finally {
-    window.clearTimeout(timeout);
     delete draft.modeSave;
+    delete draft.desiredModes;
     if (draft === chatDrafts.get(chatId)) readModeSettings(notice);
     if (authenticated) updateComposer();
   }
@@ -1452,7 +1481,7 @@ function resetChatView(switching = false) {
   modeRead = undefined;
   nextModeRead = 0;
   showModeOptions(false);
-  displayMode("", []);
+  displayMode(null, []);
   showError("conversationModeStatus");
   resetMessageHistory();
   stopToolbarRead();
@@ -3325,6 +3354,7 @@ function confirmRecording() {
 async function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
   const body = new FormData();
   body.set("text", text);
+  if (destination === chatId && selectedModeIds) body.set("modes", JSON.stringify(selectedModeIds));
   const ref = (boardLoad || sessionStorage.getItem("loom-board:" + destination))
     ? await (await boardModule()).messageReference(destination) : null;
   if (ref) body.set("board", JSON.stringify(ref));

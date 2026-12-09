@@ -200,7 +200,8 @@ const liveActions = {
   activityDetail: (session, seq) => gt(`LMWebConversation activityDetailFor: ${smalltalkString(session)} sequence: ${seq}`),
 };
 
-function withBoard(board, expression) {
+function withChatSelection(board, modes, expression) {
+  if (modes !== undefined) expression = `LMConversationMode withSelection: ${smalltalkJson(modes)} during: [${expression}]`;
   return board ? `LoomChatBoardInput value: ${smalltalkJson(board)} during: [${expression}]` : expression;
 }
 
@@ -210,11 +211,12 @@ function chatActions(run) {
     toolbarStatus: () => run('LMWebConversation toolbarStatus'),
     modeSettings: () => run('LMWebConversation modeSettings'),
     selectMode: id => run(`LMWebConversation selectMode: ${smalltalkString(id)}`),
+    selectModes: ids => run(`LMWebConversation selectModes: ${smalltalkJson(ids)}`),
     settings: () => run('LMWebConversation settings'),
     saveSettings: values => run(`LMWebConversation saveSettings: ${smalltalkJson(values)}`),
     newConversation: () => run('LMWebConversation newConversation', 15_000),
-    submit: (text, files, priority = false, board) => run(withBoard(board, `LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`), 30_000),
-    submitAudio: (file, text, files, priority = false, board) => run(withBoard(board, `LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`), 90_000),
+    submit: (text, files, priority = false, board, modes) => run(withChatSelection(board, modes, `LMWebConversation submitText: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`), 30_000),
+    submitAudio: (file, text, files, priority = false, board, modes) => run(withChatSelection(board, modes, `LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`), 90_000),
     prioritizeMessage: id => run(`LMWebConversation prioritizeMessage: ${smalltalkJson(id)}`),
     cancelMessage: id => run(`LMWebConversation cancelMessage: ${smalltalkJson(id)}`),
     attachment: id => run(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
@@ -367,7 +369,16 @@ async function stageMessage(request, origin, bridge, resolveBoards) {
     } catch { throw new WebError(400, '待发送的画板改动无效。'); }
   }
   const board = resolveBoards(ref, shownChanges);
-  const context = board ? [board] : [];
+  let context = board ? [board] : [];
+  if (form.has('modes')) {
+    const values = form.getAll('modes');
+    let ids;
+    if (values.length === 1 && typeof values[0] === 'string' && values[0].length <= 512) {
+      try { ids = JSON.parse(values[0]); } catch {}
+    }
+    if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) throw new WebError(400, '消息的对话模式无效。');
+    context = [board, ids];
+  }
   if (!uploads.length) return bridge.submit(text, [], priority, ...context);
 
   await fs.mkdir(uploadRoot, {recursive: true});
@@ -1001,9 +1012,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, await chat.modeSettings());
     } else if (method === 'POST' && url.pathname === '/api/mode') {
       const choice = await jsonBody(request, 512, '对话模式');
-      if (typeof choice?.mode !== 'string' || choice.mode.length > 64) throw new WebError(400, '请选择有效的对话模式。');
-      const result = await chat.selectMode(choice.mode);
+      let result;
+      if (Array.isArray(choice?.modes) && choice.mode === undefined && choice.modes.every(id => typeof id === 'string' && id.length <= 64)) {
+        result = await chat.selectModes(choice.modes);
+      } else if (choice?.modes === undefined && typeof choice?.mode === 'string' && choice.mode.length <= 64) {
+        result = await chat.selectMode(choice.mode);
+      } else throw new WebError(400, '请选择有效的对话模式。');
       if (!result) throw new WebError(400, '未知对话模式。');
+      if (result.error) throw new WebError(400, result.error);
       respond(response, 200, result);
     } else if (method === 'GET' && url.pathname === '/api/toolbar') {
       respond(response, 200, await chat.toolbarStatus());
@@ -1060,6 +1076,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         const alsoSelected = [...selections.values()].filter(other => other.id !== primary.id);
         return {...primary, ...(alsoSelected.length ? {alsoSelected} : {}), ...(alsoChanged.length ? {alsoChanged} : {})};
       });
+      if (id?.error) throw new WebError(400, id.error);
       try { acknowledgeBoardChanges(businessRoot, chatId, pending); }
       catch (error) { console.error('Could not acknowledge submitted board changes:', error.message); }
       stateCaches.delete(chatId);

@@ -1,5 +1,6 @@
 "Live reply-mode arguments for named chats."
 | mode |
+(DynamicVariable << #LoomChatModeInput slots: #(); package: 'Loom-Conversation') install.
 mode := (Object << #LMConversationMode slots: #(id label instructions); package: 'Loom-Conversation') install.
 mode class compile: 'all
  ^ { self new id: ''default'' label: ''默认模式'' instructions: ''''.
@@ -13,6 +14,32 @@ mode class compile: 'all
 写代码时照常实现、测试和交付，用图上的具体例子沟通需求、数据流、分支或本次改动。让用户能指着一个节点继续谈。适合分步呈现时为首版编排回放，每步配一句自然的语音说明。正文简短，保留必要的结论、准确的代码、命令、路径或提问。简单确认可直接用文字，按用户明确要求的形式交付。'' }'.
 mode class compile: 'withId: identifier
  ^ self all detect: [ :each | each id = identifier ] ifNone: [ self error: ''未知对话模式'' ]'.
+mode class compile: 'conflicts
+ ^ {
+  Dictionary new at: ''ids'' put: #(''eli5'' ''sq''); at: ''reason'' put: ''ELI5 先讲解，SQ 先提问并等待回答。''; yourself.
+  Dictionary new at: ''ids'' put: #(''sq'' ''grill-me''); at: ''reason'' put: ''SQ 每轮只问一个问题，Grill Me 会一起提出本轮的问题并给出建议。''; yourself }'.
+mode class compile: 'selectionErrorFor: ids
+ | available |
+ ids isArray ifFalse: [ ^ ''请选择有效的对话模式。'' ].
+ available := self all collect: #id.
+ (ids allSatisfy: [ :id | (available includes: id) and: [ id ~= ''default'' ] ])
+  ifFalse: [ ^ ''未知对话模式或无效的默认模式组合。'' ].
+ ids asSet size = ids size ifFalse: [ ^ ''同一模式只能选择一次。'' ].
+ self conflicts do: [ :rule |
+  ((rule at: ''ids'') allSatisfy: [ :id | ids includes: id ]) ifTrue: [ ^ rule at: ''reason'' ] ].
+ ^ nil'.
+mode class compile: 'idsForLegacyMode: id
+ ^ id = ''default'' ifTrue: [ #() ] ifFalse: [ {id} ]'.
+mode class compile: 'withSelection: ids during: submit
+ (self selectionErrorFor: ids) ifNotNil: [ :reason | ^ Dictionary new at: ''error'' put: reason; yourself ].
+ ^ LoomChatModeInput value: ids during: submit'.
+mode class compile: 'legacyIdFor: ids
+ ids ifEmpty: [ ^ ''default'' ].
+ ^ ids size = 1 ifTrue: [ ids first ]'.
+mode class compile: 'forMessage: message
+ | ids |
+ ids := message at: ''modes'' ifAbsent: [ self idsForLegacyMode: (message at: ''mode'' ifAbsent: [ ''default'' ]) ].
+ ^ ids collect: [ :id | self withId: id ]'.
 mode compile: 'id: identifier label: aLabel instructions: aString
  id := identifier. label := aLabel. instructions := aString'.
 mode compile: 'id ^ id'.

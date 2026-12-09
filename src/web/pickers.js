@@ -79,8 +79,9 @@ globalThis.LoomPickers = (() => {
     list.addEventListener("click", e => {
       const row = e.target.closest('[role="option"]');
       if (!row || row.disabled) return;
-      show(false, true);
+      if (list.getAttribute("aria-multiselectable") !== "true") show(false, true);
       choose(row.dataset.id);
+      if (events && floating) position();
     });
     list.addEventListener("keydown", e => {
       if (e.key === "Escape" || e.key === "Tab") {

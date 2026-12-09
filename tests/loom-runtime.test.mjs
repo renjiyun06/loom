@@ -113,39 +113,44 @@ test('GT sends one tagged transcript message with its original ID and keeps audi
  assert.deepEqual(result,{ok:true,value:[true,true,true,'recognizer error','message-1','audio','synthetic result',true,true]});
 });
 
-test('queued chats keep the live mode selected at submission and legacy messages use an empty default', async () => {
-  const result = await evaluate(`| base store other submit modes conversation sessionClass saved reopened |
+test('queued chats keep their selected mode objects across switches, retries and legacy records', async () => {
+  const result = await evaluate(`| base store other submit modes conversation sessionClass saved reopened rejected |
     base := FileLocator temp / ('loom-chat-mode-' , UUID new asString).
     store := LMConversationStore new directory: base / 'alpha'; yourself.
     other := LMConversationStore new directory: base / 'beta'; yourself.
     [ store initializeStorage. other initializeStorage.
       submit := [:id | store submit: (Dictionary new at: 'id' put: id; at: 'text' put: 'Hello';
         at: 'createdAt' put: DateAndTime now asUTC asString; yourself)].
-      submit value: 'first'. store selectMode: 'humor'. submit value: 'second'.
+      submit value: 'first'. store selectMode: 'humor'.
+      store database: [:db | db execute: 'UPDATE conversation_mode SET mode=?' values: #('humor')].
+      submit value: 'second'.
       store selectMode: 'eli5'. submit value: 'third'.
       store selectMode: 'sq'. submit value: 'fourth'.
       store selectMode: 'grill-me'. submit value: 'fifth'.
       store selectMode: 'inquiry'. submit value: 'sixth'.
-      store selectMode: 'board-interaction'. submit value: 'seventh'.
+      store selectModes: #('inquiry' 'board-interaction'). submit value: 'seventh'.
+      rejected := [store selectModes: #('sq' 'eli5'). false] on: Error do: [:e | e messageText].
+      store submit: (Dictionary new at: 'id' put: 'explicit'; at: 'text' put: 'Hello';
+        at: 'createdAt' put: DateAndTime now asUTC asString; at: 'modes' put: #('humor' 'eli5'); yourself).
       reopened := LMConversationStore new directory: base / 'alpha'; yourself.
-      saved := reopened modeId.
+      saved := reopened modeIds.
       store selectMode: 'default'. submit value: 'second'.
       sessionClass := Object newAnonymousSubclass.
-      sessionClass compile: 'replyTo: input usingContext: context mode: mode
-        ^ {mode class name asString. mode id. mode instructions isEmpty. context prompt}'.
+      sessionClass compile: 'replyTo: input usingContext: context modes: selected
+        (selected isArray and: [selected allSatisfy: [:m | m class = LMConversationMode and: [m instructions isNotEmpty]]])
+          ifFalse: [self error: ''Expected live modes''].
+        ^ selected collect: #id'.
       conversation := LMConversation new.
       conversation instVarNamed: #client put: sessionClass new.
       modes := store pending collect: [:m | conversation answer: m].
-      {saved. other modeId. reopened modeId. modes.
-        conversation answer: (Dictionary new at: 'id' put: 'old'; at: 'text' put: 'Old'; yourself)}
+      {saved. other modeIds. reopened modeIds. modes. rejected.
+        conversation answer: (Dictionary new at: 'id' put: 'old'; at: 'text' put: 'Old'; yourself).
+        conversation answer: (Dictionary new at: 'id' put: 'old-mode'; at: 'text' put: 'Old'; at: 'mode' put: 'humor'; yourself)}
     ] ensure: [base ensureDeleteAll]`, 'chat-mode-submission');
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual(result.value, ['board-interaction','default','default',[
-    ['LMConversationMode','default',true,'Hello'], ['LMConversationMode','humor',false,'Hello'],
-    ['LMConversationMode','eli5',false,'Hello'], ['LMConversationMode','sq',false,'Hello'],
-    ['LMConversationMode','grill-me',false,'Hello'], ['LMConversationMode','inquiry',false,'Hello'],
-    ['LMConversationMode','board-interaction',false,'Hello']
-  ], ['LMConversationMode','default',true,'Old']]);
+  assert.deepEqual(result.value, [['inquiry','board-interaction'],[],[],[
+    [], ['humor'], ['eli5'], ['sq'], ['grill-me'], ['inquiry'], ['inquiry','board-interaction'], ['humor','eli5']
+  ], 'ELI5 先讲解，SQ 先提问并等待回答。', [], ['humor']]);
 });
 
 test('GT publishes a speech correction inside the reply turn and reuses its receipt on recovery',async()=>{
@@ -162,9 +167,9 @@ test('GT publishes a speech correction inside the reply turn and reuses its rece
    expected = ''same-thread'' ifFalse: [ self error: ''Thread mismatch'' ].
    ^ aMessage sendTo: self'.
   sessionClass compile: 'threadId ^ ''same-thread'''.
-  sessionClass compile: 'correctAndReplyTo: message usingContext: context publishCorrection: publish mode: mode
-   (mode class = LMConversationMode and: [mode id = ''humor'' and: [mode instructions isNotEmpty]])
-    ifFalse: [ self error: ''Expected the live humor mode'' ].
+  sessionClass compile: 'correctAndReplyTo: message usingContext: context publishCorrection: publish modes: modes
+   ((modes collect: #id) = #(''humor'' ''eli5'') and: [modes allSatisfy: [:m | m instructions isNotEmpty]])
+    ifFalse: [ self error: ''Expected both live modes'' ].
    ((message at: ''text'') = ''ROM'' and: [ context prompt = ''ROM'' ])
     ifFalse: [ self error: ''Expected original speech'' ].
    (message at: ''id'') = ''missing'' ifTrue: [ ^ ''premature reply'' ].
@@ -174,14 +179,14 @@ test('GT publishes a speech correction inside the reply turn and reuses its rece
    ((message at: ''text'') = ''Loom'' and: [ context prompt = ''Loom'' ])
     ifFalse: [ self error: ''Correction unavailable in the same turn'' ].
    ^ ''same-turn reply'''.
-  sessionClass compile: 'replyTo: message usingContext: context mode: mode
-   mode id = ''humor'' ifFalse: [self error: ''Recovery lost the selected mode''].
+  sessionClass compile: 'replyTo: message usingContext: context modes: modes
+   (modes collect: #id) = #(''humor'' ''eli5'') ifFalse: [self error: ''Recovery lost the selected modes''].
    ((message at: ''kind'') = ''audio'' and: [ (message at: ''text'') = ''Loom'' and: [ context prompt = ''Loom'' ] ])
     ifFalse: [ self error: ''Corrected audio message was not delivered'' ].
    ^ ''saved reply'''.
   conversation := conversationClass new.
   conversation instVarNamed: #client put: sessionClass new.
-  input := Dictionary new at: 'id' put: 'fixture'; at: 'kind' put: 'audio'; at: 'text' put: 'ROM'; at: 'mode' put: 'humor'; yourself.
+  input := Dictionary new at: 'id' put: 'fixture'; at: 'kind' put: 'audio'; at: 'text' put: 'ROM'; at: 'modes' put: #('humor' 'eli5'); yourself.
   first := conversation answer: input.
   replay := conversation answer: input.
   input at: 'id' put: 'missing'.

@@ -3278,7 +3278,7 @@ async function run() {
   const sessionListReads = [];
   const chatEntryIds = chatOnly ? ['main', 'daily', 'cedar'] : ['main', 'cedar'];
   const scopedActivityReads = [];
-  const chatModes = {main:'default', cedar:'default'};
+  const chatModes = {main:[], cedar:[]};
   let modeWriteGate;
   let requestsFixture = createSessionRequestsFixture();
   const signedOutRequestReads = [];
@@ -3332,9 +3332,11 @@ async function run() {
       const owner = pathname.includes('/cedar/') ? 'cedar' : 'main';
       if (request.method() === 'POST') {
         if (modeWriteGate) await modeWriteGate.promise;
-        chatModes[owner] = JSON.parse(request.postData()).mode;
+        chatModes[owner] = JSON.parse(request.postData()).modes;
       }
-      return request.respond({contentType:'application/json', body:JSON.stringify({selected:chatModes[owner],
+      return request.respond({contentType:'application/json', body:JSON.stringify({selectedIds:chatModes[owner],
+        conflicts:[{ids:['eli5','sq'], reason:'ELI5 先讲解，SQ 先提问并等待回答。'},
+          {ids:['sq','grill-me'], reason:'SQ 每轮只问一个问题，Grill Me 一轮可以问多个。'}],
         modes:[{id:'default', label:'默认模式'}, {id:'humor', label:'搞笑模式'}, {id:'eli5', label:'ELI5'},
           {id:'sq', label:'SQ'}, {id:'grill-me', label:'Grill Me'}, {id:'inquiry', label:'探究'},
           {id:'board-interaction', label:'画板交互'}]})});
@@ -4003,10 +4005,10 @@ async function run() {
     await shell.waitForSelector(row('desktop-user'));
     assert.equal(await shell.evaluate(() => history.state.chatId), 'main');
     const chooseMode = async id => {
-      await shell.click('#conversationMode');
+      if (await shell.$eval('#modeOptions', list => list.hidden)) await shell.click('#conversationMode');
       await shell.click('#modeOptions [data-id="' + id + '"]');
     };
-    const checkMode = async (current, change) => {
+    const checkMode = async (current, change, expected = change) => {
       await shell.waitForSelector('#composer #conversationMode:enabled', {visible:true});
       assert.equal(await shell.$('#settingsDialog #conversationMode'), null);
       assert.ok(await shell.$eval('#conversationMode', field => {
@@ -4021,7 +4023,7 @@ async function run() {
         await shell.waitForFunction(id => {
           const field = document.querySelector('#conversationMode');
           return !field.disabled && field.value === id;
-        }, {}, change);
+        }, {}, expected);
       }
     };
     await checkMode('default');
@@ -4035,18 +4037,21 @@ async function run() {
     modeWriteGate = Promise.withResolvers();
     await shell.type('#messageInput', '草稿');
     await chooseMode('humor');
+    await chooseMode('inquiry');
+    assert.deepEqual(await shell.$$eval('#modeOptions [aria-selected="true"]', rows => rows.map(r => r.dataset.id)), ['humor','inquiry']);
     assert.ok(await shell.$eval('#sendButton', button => button.disabled));
     await chooseChat('cedar');
     await checkMode('default');
     modeWriteGate.resolve();
     modeWriteGate = undefined;
     await chooseChat('main');
-    await checkMode('humor');
+    await checkMode('humor,inquiry');
     await shell.$eval('#messageInput', input => { input.value = ''; input.dispatchEvent(new Event('input', {bubbles:true})); });
     await chooseChat('cedar');
     await checkMode('default');
     await chooseChat('main');
-    await checkMode('humor', 'default');
+    await checkMode('humor,inquiry', 'default');
+    await shell.keyboard.press('Escape');
     assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', opts => opts.map(o => o.dataset.id)), ['main', 'daily', 'cedar']);
     await shell.focus('#chatSession');
     await shell.keyboard.press('ArrowDown');
@@ -4147,15 +4152,27 @@ async function run() {
     assert.equal(await shell.evaluate(() => document.activeElement.dataset.id), 'daily');
     await shell.keyboard.press('Escape');
     assert.equal(await shell.$eval('#modeName', label => label.innerText), 'ELI5');
-    await checkMode('eli5', 'sq');
+    await shell.click('#conversationMode');
+    assert.ok(await shell.$eval('#modeOptions [data-id="sq"]', option => option.disabled && option.innerText.includes('先讲解')));
+    assert.ok(await shell.$eval('#modeOptions', list => {
+      const rect = list.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight;
+    }), 'The conflict explanation fits on a narrow phone');
+    await checkMode('eli5', 'eli5', 'default');
+    await checkMode('default', 'sq');
     assert.equal(await shell.$eval('#modeName', label => label.innerText), 'SQ');
-    await checkMode('sq', 'grill-me');
+    assert.ok(await shell.$eval('#modeOptions [data-id="grill-me"]', option => option.disabled));
+    assert.ok(await shell.$eval('#modeOptions [data-id="eli5"]', option => option.disabled));
+    await checkMode('sq', 'default');
+    await checkMode('default', 'grill-me');
     await checkMode('grill-me');
     assert.equal(await shell.$eval('#modeName', label => label.innerText), 'Grill Me');
-    await checkMode('grill-me', 'inquiry');
+    await checkMode('grill-me', 'default');
+    await checkMode('default', 'inquiry');
     assert.equal(await shell.$eval('#modeName', label => label.innerText), '探究');
-    await checkMode('inquiry', 'board-interaction');
-    assert.equal(await shell.$eval('#modeName', label => label.innerText), '画板交互');
+    await checkMode('inquiry', 'board-interaction', 'inquiry,board-interaction');
+    assert.equal(await shell.$eval('#modeName', label => label.innerText), '2 个模式');
+    await shell.keyboard.press('Escape');
     await shell.setViewport({width:390, height:844});
     await chooseChat('cedar');
     assert.equal(await shell.$eval('#messageInput', el => el.value), 'Cedar 草稿');

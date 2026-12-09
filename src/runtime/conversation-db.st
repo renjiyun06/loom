@@ -59,18 +59,23 @@ store compile: 'insertMessage: message on: db
 store compile: 'nextSequenceOn: db
  "Allocate only inside the same IMMEDIATE transaction that inserts the message."
  ^ (db execute: ''SELECT coalesce(max(sequence),0)+1 FROM messages'') first asInteger'.
-store compile: 'modeIdOn: db
- "Older conversation databases have the default mode until the first selection."
- (db execute: ''SELECT 1 FROM sqlite_master WHERE type=''''table'''' AND name=''''conversation_mode'''''') ifEmpty: [ ^ ''default'' ].
- ^ (db execute: ''SELECT mode FROM conversation_mode WHERE id=1'') ifEmpty: [ ''default'' ] ifNotEmpty: #first'.
-store compile: 'modeId ^ self database: [ :db | self modeIdOn: db ]'.
-store compile: 'selectMode: identifier
- | mode |
- mode := LMConversationMode withId: identifier.
+store compile: 'modeIdsOn: db
+ | raw |
+ (db execute: ''SELECT 1 FROM sqlite_master WHERE type=''''table'''' AND name=''''conversation_mode'''''') ifEmpty: [ ^ #() ].
+ raw := (db execute: ''SELECT mode FROM conversation_mode WHERE id=1'') ifEmpty: [ ^ #() ] ifNotEmpty: #first.
+ ^ (raw beginsWith: ''['') ifTrue: [ STONJSON fromString: raw ] ifFalse: [ LMConversationMode idsForLegacyMode: raw ]'.
+store compile: 'modeIds ^ self database: [ :db | self modeIdsOn: db ]'.
+store compile: 'modeIdOn: db ^ LMConversationMode legacyIdFor: (self modeIdsOn: db)'.
+store compile: 'modeId ^ LMConversationMode legacyIdFor: self modeIds'.
+store compile: 'selectModes: ids
+ (LMConversationMode selectionErrorFor: ids) ifNotNil: [ :reason | self error: reason ].
  self database: [ :db | db transaction: [
   db execute: ''CREATE TABLE IF NOT EXISTS conversation_mode (id INTEGER PRIMARY KEY CHECK(id=1), mode TEXT NOT NULL)''.
-  db execute: ''INSERT INTO conversation_mode VALUES (1,?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode'' values: {mode id} ] ].
- ^ mode id'.
+  db execute: ''INSERT INTO conversation_mode VALUES (1,?) ON CONFLICT(id) DO UPDATE SET mode=excluded.mode'' values: {STONJSON toString: ids} ] ].
+ ^ ids'.
+store compile: 'selectMode: identifier
+ self selectModes: (LMConversationMode idsForLegacyMode: identifier).
+ ^ identifier'.
 store compile: 'publishAssistant: text id: id projectIds: ids
  ^ self publishAssistant: text id: id projectIds: ids inReplyTo: nil'.
 store compile: 'publishAssistant: text id: id projectIds: ids inReplyTo: parentId
@@ -312,6 +317,8 @@ text := request at: ''text''.
  ifFalse: [ self error: ''消息内容或附件无效'' ].
 existing := self database: [ :db | self existingMessage: id audio: audioId on: db ].
 existing ifNotNil: [ ^ existing ].
+request at: ''modes'' ifPresent: [ :ids |
+ (LMConversationMode selectionErrorFor: ids) ifNotNil: [ :reason | self error: reason ] ].
 (request at: ''recordedMessageId'' ifAbsent: [ nil ]) ifNotNil: [ self error: ''此音频已发送'' ].
 attachments := OrderedCollection new.
 committed := false.
@@ -329,7 +336,7 @@ committed := false.
     sequence := self nextSequenceOn: db.
     message := Dictionary new at: ''id'' put: id; at: ''sequence'' put: sequence;
      at: ''text'' put: text; at: ''createdAt'' put: (request at: ''createdAt'');
-     at: ''mode'' put: (self modeIdOn: db); yourself.
+     at: ''modes'' put: (request at: ''modes'' ifAbsent: [ self modeIdsOn: db ]); yourself.
     (request at: ''priority'' ifAbsent: [ false ]) == true ifTrue: [ message at: ''priority'' put: true ].
     request at: ''priorityParentId'' ifPresent: [ :parentId | message at: ''priorityParentId'' put: parentId ].
     request at: ''board'' ifPresent: [ :ref | message at: ''board'' put: ref ].

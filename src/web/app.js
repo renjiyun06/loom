@@ -398,6 +398,9 @@ function businessSessionChat() {
   return {
     element: panel, input: messageInput, close: $("businessCloseChat") ?? panel.querySelector("header button"),
     ids: () => registeredChats,
+    openActivity: (signal, cursor) => fetchApi("chat-activity/events?view=tabs", {signal,
+      headers:cursor ? {Accept:"text/event-stream", "Last-Event-ID":cursor} : {Accept:"text/event-stream"}}),
+    onUnauthorized: activityClient.onUnauthorized,
     async recent(signal) {
       const snapshot = await api("business/recent-chats", {signal});
       const eligible = new Set(snapshot.sessions.map(row => row.id));

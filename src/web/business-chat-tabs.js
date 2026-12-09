@@ -26,11 +26,49 @@ export function visibleChatIds(ids, rows, current, limit, previous = [], priorRo
   return slots;
 }
 
-export function createChatTabs(chat, nameOf, select) {
+export function createChatTabs(chat, nameOf, select, isWorking) {
   const panel = chat.element, tabs = panel.querySelector('#businessChatTabs');
   const all = panel.querySelector('#businessAllChats'), search = all.querySelector('input');
   const list = all.querySelector('[role="group"]'), empty = all.querySelector('p');
-  let current, rows = new Map(), order = [], limit = 6, timer, request;
+  let current, rows = new Map(), order = [], limit = 6, timer, request, activityCursor;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const pulses = new WeakMap();
+  function pulse(button) {
+    const pending = pulses.get(button) || 0;
+    pulses.set(button, pending + 1);
+    if (pending) return;
+    function play() {
+      if (!current || !button.checkVisibility() || reducedMotion.matches) {
+        pulses.delete(button);
+        return;
+      }
+      const animation = button.animate([{}, {backgroundColor:'var(--chat-tab-pulse)', offset:.32}, {}],
+        {duration:360, easing:'ease-in-out', id:'chat-activity-pulse'});
+      animation.onfinish = () => {
+        const remaining = pulses.get(button) - 1;
+        if (remaining) { pulses.set(button, remaining); play(); }
+        else pulses.delete(button);
+      };
+      animation.oncancel = () => pulses.delete(button);
+    }
+    play();
+  }
+  const activity = LoomSessionActivity.createEventFeed({
+    openStream:signal => chat.openActivity(signal, activityCursor), types:['ready','pulse'], onUnauthorized:chat.onUnauthorized, onStatus() {},
+    onFrame(type, {id}, reconnected, cursor) {
+      activityCursor = cursor;
+      if (type !== 'pulse') return;
+      for (const host of all.open ? [tabs, list] : [tabs]) {
+        for (const button of host.children) if (button.dataset.id === id) pulse(button);
+      }
+    },
+  });
+  function setStatus(button) {
+    const working = isWorking(button.dataset.id);
+    button.toggleAttribute('data-working', working);
+    if (working) button.setAttribute('aria-description', '工作中');
+    else button.removeAttribute('aria-description');
+  }
 
   function buttons(host, ids) {
     const focus = host.contains(document.activeElement) ? document.activeElement : null;
@@ -44,6 +82,7 @@ export function createChatTabs(chat, nameOf, select) {
       const label = nameOf(id);
       if (button.textContent !== label) button.textContent = label;
       button.setAttribute('aria-pressed', String(id === current));
+      setStatus(button);
       if (button !== next) host.insertBefore(button, next);
       next = button.nextElementSibling;
     }
@@ -110,17 +149,25 @@ export function createChatTabs(chat, nameOf, select) {
     if (all.open && !all.contains(event.target)) all.open = false;
   });
   return {
+    syncStatus() {
+      if (!current) return;
+      for (const button of tabs.children) setStatus(button);
+      if (all.open) for (const button of list.children) setStatus(button);
+    },
     show(id) {
       const opening = !current;
       current = id;
       if (rows.size || !opening) renderTabs();
       chat.visit(id);
-      if (opening) refresh();
+      if (opening) { refresh(); activity.start(); }
     },
     hide() {
       current = null;
+      activity.stop();
+      activityCursor = undefined;
       order = [];
       tabs.replaceChildren();
+      list.replaceChildren();
       clearTimeout(timer);
       request?.abort();
       request = null;

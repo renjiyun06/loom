@@ -12,7 +12,7 @@ import {sessionBrowser} from '../tools/session-browser.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
 import {createOverviewStream, readSessionIds} from './overview-stream.mjs';
-import {createChatActivityStream, parseChatActivityCursor} from './chat-activity-stream.mjs';
+import {chatTabsScope, createChatActivityStream, parseChatActivityCursor} from './chat-activity-stream.mjs';
 import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
 import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from './session-requests-reader.mjs';
@@ -501,7 +501,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
   const overview = createOverviewStream(overviewDatabase);
-  const chatActivity = createChatActivityStream(overviewDatabase);
+  const chatActivity = createChatActivityStream(overviewDatabase, {tabIds:chatEntryIds});
   const stateCaches = new Map();
   const queueCaches = new Map();
   function cacheFor(map, id) {
@@ -773,7 +773,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       const stream = url.pathname === '/api/overview/events' ? overview : chatActivity;
       let resume, scope;
       if (stream === chatActivity) {
-        scope = activitySessionId(url.searchParams.get('session') ?? 'main');
+        scope = url.searchParams.get('view') === 'tabs' ? chatTabsScope : activitySessionId(url.searchParams.get('session') ?? 'main');
         const rawCursor = request.headers['last-event-id'] ?? url.searchParams.get('after');
         if (rawCursor != null) {
           resume = parseChatActivityCursor(rawCursor);

@@ -142,6 +142,11 @@ export function createChatActivityReader(db) {
   const delta = db.prepare(`SELECT ${columns} FROM loom_activities a ${joinCall}
     WHERE (a.change_revision,a.seq) > (?,?) AND ${owned} AND ${visible}
     ORDER BY a.change_revision, a.seq LIMIT ?`);
+  const tabDelta = db.prepare(`SELECT a.change_revision AS revision, a.seq, s.id
+    FROM loom_activities a CROSS JOIN loom_sessions s CROSS JOIN loom_web_activity_owner o
+    ON o.seq=a.seq AND o.client_key=s.client_key ${joinCall}
+    WHERE (a.change_revision,a.seq) > (?,?) AND s.id IN (SELECT value FROM json_each(?)) AND ${visible}
+    ORDER BY a.change_revision,a.seq LIMIT ?`);
   const turn = db.prepare(`SELECT c.request_id AS id, json_extract(c.request_json,'$.prompt') AS prompt,
     ${turnStatus} AS status FROM calls c WHERE c.request_id=?`);
   const legacyInput = db.prepare(`SELECT json_extract(c.request_json,'$.prompt') AS prompt FROM calls c
@@ -177,6 +182,9 @@ export function createChatActivityReader(db) {
       } finally { db.exec('ROLLBACK'); }
     },
     highWater,
+    tabChanges({revision, seq}, limit, ids) {
+      return tabDelta.all(revision, seq, JSON.stringify(ids), limit);
+    },
     changes({revision, seq}, limit = 64, sessionId = 'main') {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new RangeError('Invalid Codex activity batch size');
       const items = delta.all({sessionId}, revision, seq, limit).map(publicItem);

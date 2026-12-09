@@ -1659,6 +1659,25 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   await checkAnchor('main');
   const moved = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
   assert.ok(Math.abs(fixed.x - moved.x) < 2 && Math.abs(fixed.y - moved.y) < 2);
+  await page.evaluate(() => activityFeed.session({id:'cedar',state:'running',recent:[]}));
+  await page.waitForSelector(tab('cedar') + '[data-working]');
+  const workingColor = await page.$eval(tab('cedar'), b => getComputedStyle(b).backgroundColor);
+  assert.notEqual(workingColor, 'rgba(0, 0, 0, 0)');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
+  await page.$eval(tab('cedar'), button => {
+    const animate = button.animate.bind(button);
+    window.tabPulses = 0;
+    button.animate = (...args) => { window.tabPulses++; return animate(...args); };
+    activityFeed.pulse('cedar');
+    activityFeed.pulse('cedar');
+  });
+  await page.waitForFunction((sel, base) => getComputedStyle(document.querySelector(sel)).backgroundColor !== base, {}, tab('cedar'), workingColor);
+  await page.waitForFunction(() => window.tabPulses === 2);
+  await page.waitForFunction(sel => !document.querySelector(sel).getAnimations().length, {}, tab('cedar'));
+  assert.equal(await page.$eval(tab('cedar'), b => getComputedStyle(b).backgroundColor), workingColor);
+  await page.evaluate(() => activityFeed.session({id:'cedar',state:'idle',recent:[]}));
+  await page.waitForSelector(tab('cedar') + ':not([data-working])');
+  assert.equal(await page.$eval(tab('main'), b => b.getAttribute('aria-pressed')), 'true');
   // An arriving chat may enter the strip once the user's pointer leaves.
   const nextSnapshot = page.waitForResponse(r => r.url().endsWith('/business/recent-chats') && r.request().method() === 'GET');
   publishChatActivity('daily');
@@ -3384,7 +3403,7 @@ async function run() {
   await shell.setRequestInterception(true);
   // Request interception can return a finite response, but live updates need an open stream.
   await shell.evaluateOnNewDocument(() => {
-    const clients = new Set(), overviewClients = new Set();
+    const clients = new Set(), overviewClients = new Set(), tabClients = new Set();
     const log = [];
     const frame = (event, data, id) => new TextEncoder().encode((id ? 'id: ' + id + '\n' : '') + 'event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
     function replay(client, cursor) {
@@ -3401,6 +3420,8 @@ async function run() {
       if (!this.holdReady) for (const client of clients) client.enqueue(frame('activity', item, item.revision + '-' + item.seq));
     }, session(item) {
       for (const client of overviewClients) client.enqueue(frame('session', item));
+    }, pulse(id) {
+      for (const client of tabClients) client.enqueue(frame('pulse', {id}));
     }, ready() {
       this.holdReady = false;
       for (const client of clients) replay(client, client.cursor);
@@ -3412,6 +3433,12 @@ async function run() {
     window.fetch = (resource, options) => {
       const url = new URL(resource, location.href);
       const chat = url.pathname === '/api/chat-activity/events';
+      if (chat && url.searchParams.get('view') === 'tabs') {
+        return Promise.resolve(new Response(new ReadableStream({start(controller) {
+          tabClients.add(controller);
+          options.signal.addEventListener('abort', () => { tabClients.delete(controller); controller.close(); }, {once:true});
+        }})));
+      }
       if (!chat && url.pathname !== '/api/overview/events') return fetch(resource, options);
       if (chat) {
         feed.opens++;

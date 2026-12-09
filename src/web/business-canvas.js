@@ -1198,6 +1198,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       }
     }
     nodes = next;
+    depth?.syncChatStatus();
     const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.data.width,n.data.height]));
     const signature = JSON.stringify([geometry, exampleLayer, edges.map(e =>
       [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,e.branchOffset,!!e.active])]);

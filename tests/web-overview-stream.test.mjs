@@ -180,6 +180,8 @@ test('overview uses authenticated snapshots and sends session changes in increas
     }
     const cedar = await stream(publicOrigin, chatToken, url + '/events?session=cedar');
     assert.equal((await cedar()).seq, '1-1');
+    const tabs = await stream(publicOrigin, chatToken, url + '/events?view=tabs');
+    assert.deepEqual(await tabs(), {type:'ready',seq:'1-1',data:{}});
     const first = await stream(publicOrigin, chatToken, url + '/events');
     assert.deepEqual(await first(), {type: 'ready', seq: '1-1', data: {}});
     store(2, 2, item);
@@ -197,6 +199,12 @@ test('overview uses authenticated snapshots and sends session changes in increas
     store(2, 3, {...item, arguments: {code: 'changed private body'}});
     store(3, 4, item, 'cedar-client');
     store(4, 5, {type: 'contextCompaction', status: 'completed'});
+    for (const [seq,id] of [['2-2','main'],['3-2','main'],['4-3','cedar'],['5-4','main']]) {
+      assert.deepEqual(await tabs(), {type:'pulse',seq,data:{id}});
+    }
+    const resumedTabs = await stream(publicOrigin, {...chatToken,'Last-Event-ID':'4-3'}, url + '/events?view=tabs');
+    assert.deepEqual(await resumedTabs(), {type:'ready',seq:'4-3',data:{}});
+    assert.deepEqual(await resumedTabs(), {type:'pulse',seq:'5-4',data:{id:'main'}});
     const cedarEvent = await cedar();
     assert.equal(cedarEvent.seq, '4-3');
     assert.equal(cedarEvent.data.prompt, 'Cedar input');

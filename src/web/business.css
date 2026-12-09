@@ -48,8 +48,20 @@
 #businessChatTabs button[aria-pressed="true"], #businessAllChats button[aria-pressed="true"] {
   background:var(--active);
 }
+:is(#businessChatTabs, #businessAllChats) button {
+  --chat-tab-pulse:#9ed4b1;
+}
+:is(#businessChatTabs, #businessAllChats) button[data-working] {
+  background:#dff1e5; color:var(--working-ink);
+}
+:is(#businessChatTabs, #businessAllChats) button[data-working][aria-pressed="true"] {
+  background:#c4e5cf; color:var(--ink);
+}
 @media (forced-colors: active) {
-  #businessChatTabs button[aria-pressed="true"], #businessAllChats button[aria-pressed="true"] {
+  :is(#businessChatTabs, #businessAllChats) button { --chat-tab-pulse:ButtonFace; }
+  :is(#businessChatTabs, #businessAllChats) button[data-working] { color:LinkText; }
+  :is(#businessChatTabs, #businessAllChats) button[aria-pressed="true"],
+  :is(#businessChatTabs, #businessAllChats) button[data-working][aria-pressed="true"] {
     background:Highlight; color:HighlightText; forced-color-adjust:none;
   }
 }

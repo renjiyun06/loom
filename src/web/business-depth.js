@@ -17,7 +17,8 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
   let space, loading, disposed=false, chatNodeId, chatTrigger, savedCamera;
   let travel, travelFrame;
   const tabs = sessionChat?.ids && sessionChat.element.querySelector("#businessChatTabs") && createChatTabs(sessionChat,
-    id => scene().nodes.get("project:" + id)?.title || id, switchChat);
+    id => scene().nodes.get("project:" + id)?.title || id, switchChat,
+    id => scene().nodes.get("session:" + id)?.state === "running");
 
   function attachment(node) {
     if (!travel) return node;
@@ -202,7 +203,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     else return;
     e.preventDefault();
   });
-  return {get active(){return active;}, render, openChat:id=>open("session:" + id),
+  return {get active(){return active;}, render, openChat:id=>open("session:" + id), syncChatStatus:() => tabs?.syncStatus(),
     leave(){loading=null; if(active||frame)setMode(false,true); else render();},
     destroy(){disposed=true; loading=null; cancelAnimationFrame(frame); listeners.abort(); finishDrag();
       space?.destroy(); cleanup();}};

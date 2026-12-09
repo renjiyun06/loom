@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>口袋琴键</title>
+<style>
+* { box-sizing:border-box; }
+body { margin:0; background:#f7f4eb; color:#203b39; font:16px/1.6 system-ui,sans-serif; }
+main { max-width:34rem; margin:auto; padding:clamp(1.2rem,5vw,2.5rem); }
+h1 { margin:0; font-size:clamp(2rem,8vw,3.4rem); line-height:1.2; }
+p { margin:.65rem 0 1.5rem; }
+output { margin-block:1rem .65rem; display:flex; align-items:baseline; justify-content:space-between; border-bottom:1px solid #b1bfb4; }
+output strong { font:normal 3.5rem Georgia,serif; }
+.keys { display:grid; grid-template-columns:repeat(5,1fr); gap:.35rem; }
+button { min-width:0; height:clamp(6rem,26vw,9rem); padding:.4rem .1rem; border:1px solid #afbbad; border-radius:.4rem; background:#fffdf5; color:inherit; font-size:1rem; cursor:pointer; }
+button[aria-pressed="true"] { color:white; background:#15675e; border-color:#15675e; }
+button:focus-visible { outline:3px solid #a3511c; outline-offset:2px; }
+</style>
+<main>
+  <h1>口袋琴键</h1>
+  <p>轻点一个音，听听它的音高。</p>
+  <output aria-live="polite"><strong id="pitch">C4</strong><span id="frequency">261.63 Hz</span></output>
+  <div class="keys" role="group" aria-label="五声音阶"></div>
+</main>
+<script type="module" src="./keys.js"></script>
+</html>

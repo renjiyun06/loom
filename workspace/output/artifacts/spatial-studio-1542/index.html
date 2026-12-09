@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f4ec"><title>空间工坊 · 三维庭院</title><link rel="stylesheet" href="./studio.css"></head>
+<body>
+<header><div class="brand"><span aria-hidden="true">◈</span><h1>空间工坊</h1></div>
+<nav aria-label="工作区"><button id="sceneTab" aria-pressed="true">场景搭建</button><button id="lessonTab" aria-pressed="false">立体几何</button></nav>
+<button id="resetView" class="quiet">复位视角</button></header>
+<main><div class="stage"><section class="viewport" aria-label="三维视窗"><canvas id="view" tabindex="0" aria-label="可旋转、绘制和漫游的三维庭院"></canvas>
+<div class="place"><span id="placeName">拱廊庭院</span><small id="placeDetail">自由观察</small></div>
+<div class="viewmode" id="viewmode"><button id="orbit" aria-pressed="true">环绕</button><button id="walk" aria-pressed="false">漫游</button></div>
+<div id="pad" hidden aria-label="漫游移动"><button data-key="w" aria-label="前进">↑</button><button data-key="a" aria-label="左移">←</button><button data-key="s" aria-label="后退">↓</button><button data-key="d" aria-label="右移">→</button></div>
+<div class="hint" id="hint">拖动旋转 · 滚轮或双指缩放 · 点选物体</div><p id="renderError" hidden role="alert"></p></section>
+<section class="transport" aria-label="过程回放"><div class="transport-head"><strong id="chapter">庭院搭建与截面演示</strong><output id="clock">0:00 / 0:00</output></div>
+<input id="scrub" type="range" min="0" max="1" value="0" step=".01" aria-label="回放进度">
+<div class="transport-actions"><button id="play">播放</button><select id="film" aria-label="选择过程"><option value="demo">庭院演示</option><option id="ownFilm" value="own" disabled>我的录制</option></select><button id="record" class="quiet">开始录制</button><button id="leave" class="quiet" hidden>返回编辑</button></div></section></div>
+<aside><section class="tools"><h2>画面与笔触</h2><label class="selectrow">场景风格<select id="style"><option value="natural">自然光</option><option value="blueprint">蓝图线框</option><option value="clay">陶土模型</option></select></label>
+<div class="ink-tools"><button class="quiet" id="pen" aria-pressed="false">空间画笔</button><input type="color" id="penColor" aria-label="笔触颜色" value="#dc6537"><button class="quiet" id="undoInk" disabled>撤回一笔</button></div></section>
+<section id="sceneControls"><div class="heading"><h2>场景编辑</h2></div>
+<label class="slider">庭院搭建进度 <output id="buildOut">100%</output><input type="range" id="build" min="0" max="100" step=".1" value="100"></label>
+<h3>添加物体</h3><div class="palette" id="palette"></div>
+<div class="section-title"><h3>物体属性</h3><span id="count"></span></div>
+<label class="selectrow">当前物体<select id="selected"></select></label>
+<div id="properties"><div class="fields" id="objectFields"></div>
+<div class="colorrow"><label for="color">表面颜色</label><input id="color" type="color"></div>
+<button id="remove" class="quiet">移除所选物体</button></div>
+</section>
+<section id="lessonControls" hidden><div class="heading"><h2>正方体的截面</h2></div>
+<p class="intro">移动切平面，再转到侧面，观察截面顶点落在哪些棱上。</p>
+<label class="selectrow">切面方向<select id="direction"><option value="diagonal">垂直于体对角线</option><option value="horizontal">平行于底面</option><option value="vertical">平行于侧面</option></select></label>
+<label class="slider">棱长 <output id="edgeOut"></output><input id="edge" type="range" min="1" max="4" step=".1" value="2"></label>
+<label class="slider">切面位置 <output id="offsetOut"></output><input id="offset" type="range" min="-95" max="95" step="1" value="0"></label>
+<div class="readout"><small>当前截面</small><strong id="polygon"></strong><dl><dt>顶点数</dt><dd id="vertices"></dd><dt>截面面积</dt><dd id="area"></dd></dl></div>
+<button class="quiet" id="centerCut">让切面经过中心</button></section><button id="dataBtn" class="data">保存或载入作品</button></aside></main>
+<dialog id="dataDialog"><form method="dialog"><h2>场景数据</h2><button class="quiet" aria-label="关闭">关闭</button></form>
+<p>复制数据可保存场景、笔触和自己的过程录制。也可粘贴上次保存的数据继续编辑或播放。</p><textarea id="sceneData" aria-label="场景 JSON" spellcheck="false"></textarea>
+<div class="dialogActions"><button class="quiet" id="copy">复制数据</button><button id="load">载入场景</button></div><p role="status" id="dataStatus"></p></dialog>
+<script src="./vendor/three.min.js"></script><script src="./replay.js"></script><script src="./studio.js"></script></body></html>

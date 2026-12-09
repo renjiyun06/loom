@@ -1662,37 +1662,63 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   const tabPaint = id => page.$eval(tab(id), button => {
     const {width, height, x, y} = button.getBoundingClientRect();
     const style = getComputedStyle(button);
-    return {box:[width,height,x,y], fill:style.backgroundColor, line:style.borderTopColor, thickness:style.borderTopWidth};
+    return {box:[width,height,x,y], fill:style.backgroundColor, border:style.borderTopWidth};
   });
+  const slot = id => tab(id) + ' .bc-chat-indicator';
   const idleTab = await tabPaint('cedar'), selectedTab = await tabPaint('main');
-  await page.evaluate(() => {
-    for (const id of ['main','cedar']) activityFeed.session({id,state:'running',recent:[]});
-  });
-  await page.waitForSelector(tab('cedar') + '[data-working]');
-  await page.waitForSelector(tab('main') + '[data-working]');
-  const working = await tabPaint('cedar');
-  assert.equal(working.thickness, '1px');
-  assert.equal(working.line, 'rgb(118, 174, 138)');
-  assert.deepEqual(working, {...idleTab, line:working.line});
-  assert.deepEqual(await tabPaint('main'), {...selectedTab, line:working.line});
+  assert.equal(idleTab.border, '0px');
   assert.notEqual(selectedTab.fill, idleTab.fill);
+  await page.waitForSelector(slot('cedar') + '[data-icon="idle"] .bc-chat-idle');
+  assert.ok(await page.$eval(tab('cedar'), button => {
+    const slot = button.firstElementChild, dot = slot.querySelector('.bc-chat-idle');
+    const style = getComputedStyle(dot);
+    return slot.getBoundingClientRect().right < button.lastElementChild.getBoundingClientRect().left &&
+      dot.offsetWidth === 5 && style.backgroundColor !== 'transparent' && getComputedStyle(slot).overflow === 'hidden';
+  }));
+  await page.evaluate(() => {
+    for (const id of ['main','cedar']) activityFeed.session({id,state:'running',recent:[],
+      latestActivity:{seq:1,kind:'search',title:'检索',status:'running'}});
+  });
+  await page.waitForSelector(slot('cedar') + ' use[href="#lucide-search"]');
+  await page.waitForSelector(slot('main') + ' use[href="#lucide-search"]');
+  assert.deepEqual(await tabPaint('cedar'), idleTab);
+  assert.deepEqual(await tabPaint('main'), selectedTab);
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
   await page.$eval(tab('cedar'), button => {
-    const animate = button.animate.bind(button);
-    window.tabPulses = 0;
-    button.animate = (...args) => { window.tabPulses++; return animate(...args); };
-    activityFeed.pulse('cedar');
-    activityFeed.pulse('cedar');
+    const animate = Element.prototype.animate;
+    window.tabRolls = [];
+    window.restoreTabAnimation = () => { Element.prototype.animate = animate; };
+    Element.prototype.animate = function(frames, options) {
+      if (button.contains(this) && options?.id === 'chat-activity-roll') {
+        const incoming = this.lastElementChild.querySelector('use');
+        window.tabRolls.push([incoming?.getAttribute('href'), this.children.length, frames.at(-1).transform]);
+      }
+      return animate.call(this, frames, options);
+    };
+    for (const item of [{kind:'command'}, {kind:'tool',tool:'functions.exec_command'}, {kind:'message'}]) {
+      activityFeed.pulse('cedar', item);
+    }
   });
-  await page.waitForFunction((sel, base) => getComputedStyle(document.querySelector(sel)).borderTopColor !== base, {}, tab('cedar'), working.line);
-  assert.equal((await tabPaint('cedar')).fill, idleTab.fill);
-  await page.waitForFunction(() => window.tabPulses === 2);
-  await page.waitForFunction(sel => !document.querySelector(sel).getAnimations().length, {}, tab('cedar'));
-  assert.deepEqual(await tabPaint('cedar'), working);
+  await page.waitForFunction(() => window.tabRolls.length === 3);
+  assert.deepEqual(await page.evaluate(() => window.tabRolls), ['terminal','terminal','message-square'].map(name =>
+    ['#lucide-' + name, 2, 'translateY(-50%)']));
+  await page.waitForFunction(sel => !document.querySelector(sel).getAnimations({subtree:true}).length, {}, slot('cedar'));
+  assert.deepEqual(await tabPaint('cedar'), idleTab);
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'reduce'}]);
+  await page.evaluate(() => activityFeed.pulse('cedar', {kind:'tool',tool:'apply_patch'}));
+  await page.waitForSelector(slot('cedar') + ' use[href="#lucide-file-pen-line"]');
+  assert.equal(await page.evaluate(() => window.tabRolls.length), 3);
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
   await page.evaluate(() => {
+    window.restoreTabAnimation();
     for (const id of ['main','cedar']) activityFeed.session({id,state:'idle',recent:[]});
   });
-  await page.waitForFunction((sel, idle) => getComputedStyle(document.querySelector(sel)).borderTopColor === idle, {}, tab('cedar'), idleTab.line);
+  await page.waitForFunction(sel => !document.querySelector(sel).hasAttribute('aria-description') ||
+    !document.querySelector(sel).getAttribute('aria-description').includes('工作中'), {}, tab('cedar'));
+  assert.equal(await page.$eval(slot('cedar'), el => el.dataset.icon), 'file-pen-line');
+  await page.waitForSelector(slot('cedar') + '[data-icon="idle"] .bc-chat-idle');
+  assert.equal(await page.$eval(tab('cedar'), button => button.getAttribute('aria-description')), '空闲');
+  assert.deepEqual(await tabPaint('cedar'), idleTab);
   assert.equal(await page.$eval(tab('main'), b => b.getAttribute('aria-pressed')), 'true');
   // An arriving chat may enter the strip once the user's pointer leaves.
   const nextSnapshot = page.waitForResponse(r => r.url().endsWith('/business/recent-chats') && r.request().method() === 'GET');
@@ -1708,6 +1734,8 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   await page.waitForSelector('#businessAllChats', {visible:true});
   await page.click('#businessAllChats summary');
   await page.type('#businessAllChats input', 'ced');
+  await page.evaluate(() => activityFeed.pulse('cedar', {kind:'command'}));
+  await page.waitForSelector('#businessAllChats button[data-id="cedar"] use[href="#lucide-terminal"]');
   await page.click('#businessAllChats button[data-id="cedar"]');
   await page.waitForSelector(tab('cedar') + '[aria-pressed="true"]');
   assert.equal(await page.$$eval('#businessChatTabs button', rows => rows.length), 1);
@@ -3436,8 +3464,8 @@ async function run() {
       if (!this.holdReady) for (const client of clients) client.enqueue(frame('activity', item, item.revision + '-' + item.seq));
     }, session(item) {
       for (const client of overviewClients) client.enqueue(frame('session', item));
-    }, pulse(id) {
-      for (const client of tabClients) client.enqueue(frame('pulse', {id}));
+    }, pulse(id, item) {
+      for (const client of tabClients) client.enqueue(frame('pulse', {id,...item}));
     }, ready() {
       this.holdReady = false;
       for (const client of clients) replay(client, client.cursor);

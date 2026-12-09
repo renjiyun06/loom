@@ -37,7 +37,8 @@ function chatFeed(db, tabIds) {
   function next(cursor, limit, sessionId) {
     const {items, position, more} = batch(cursor, limit, sessionId);
     const events = items.map(row => ({position: {revision: row.revision, seq: row.seq},
-      frame: sessionId === chatTabsScope ? eventFrame('pulse', cursorId(row), {id:row.id}) : eventFrame('activity', cursorId(row), row)}));
+      frame: sessionId === chatTabsScope ? eventFrame('pulse', cursorId(row), {id:row.id, kind:row.kind, tool:row.tool}) :
+        eventFrame('activity', cursorId(row), row)}));
     return {position, events, more};
   }
 

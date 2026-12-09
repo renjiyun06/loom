@@ -49,27 +49,24 @@
   background:var(--active);
 }
 :is(#businessChatTabs, #businessAllChats) button {
-  --chat-tab-pulse:var(--working-pulse);
-  border:var(--border-width) solid transparent;
-  padding:calc(.38rem - var(--border-width)) calc(.55rem - var(--border-width));
+  display:inline-flex; align-items:center; gap:.3rem;
 }
-:is(#businessChatTabs, #businessAllChats) button[data-working] {
-  border-color:var(--working-line);
+.bc-chat-indicator {
+  display:block; flex:0 0 16px; width:16px; height:16px; overflow:hidden; pointer-events:none;
+  color:color-mix(in srgb, var(--working-ink) 70%, var(--muted));
 }
-@media (prefers-reduced-motion: no-preference) {
-  :is(#businessChatTabs, #businessAllChats) button:not([data-working]) { transition:border-color .2s ease-out; }
-}
+.bc-chat-reel { display:grid; grid-auto-rows:16px; place-items:center; }
+.bc-chat-indicator .ui-icon { width:14px; height:14px; }
+.bc-chat-idle { width:5px; height:5px; border-radius:50%; background:var(--muted); }
 @media (forced-colors: active) {
   :is(#businessChatTabs, #businessAllChats) button {
-    --chat-tab-pulse:Highlight; background:Canvas; color:ButtonText; forced-color-adjust:none;
+    background:Canvas; color:ButtonText; forced-color-adjust:none;
   }
-  :is(#businessChatTabs, #businessAllChats) button[data-working] { border-color:LinkText; }
   :is(#businessChatTabs, #businessAllChats) button[aria-pressed="true"] {
-    --chat-tab-pulse:HighlightText; background:Highlight; color:HighlightText;
+    background:Highlight; color:HighlightText;
   }
-  :is(#businessChatTabs, #businessAllChats) button[data-working][aria-pressed="true"] {
-    border-color:HighlightText;
-  }
+  .bc-chat-indicator { color:inherit; }
+  .bc-chat-idle { background:currentColor; }
 }
 #businessAllChats summary { list-style:none; }
 #businessAllChats summary::-webkit-details-marker { display:none; }

@@ -78,7 +78,10 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     svg: byId("businessCanvas"),
     minimap: byId("businessMinimap"),
     details,
-    sessionChat,
+    sessionChat: sessionChat && {...sessionChat, latestActivity:id => {
+      const row = sessions.get(id);
+      return row?.latestActivity ?? row?.activity;
+    }},
     mountArtifact,
     onVoiceInput: voicePanel && onVoiceInput,
     isInteractiveChat,

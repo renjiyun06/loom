@@ -63,20 +63,26 @@ globalThis.LoomSessionActivity = (() => {
     exec_command: "command", write_stdin: "command", apply_patch: "file", web__run: "search", runtime_eval: "runtime",
   }));
 
-  function setActivityIcon(node, item) {
-    let kind = item.kind;
+  function activityGlyph(item) {
+    let kind = item.kind === "compaction" ? "context" : typeKinds.get(item.kind) || item.kind;
     if (!glyphs.has(kind)) {
       if (item.role === "request" || item.role === "response") kind = item.role;
       else if (["error", "failed"].includes(item.status)) kind = "error";
       else kind = typeKinds.get(item.type) || "status";
     }
-    if (kind === "tool" && typeof item.tool === "string") {
-      const operation = item.tool.replace(/^(?:functions\.|tools\.)/, "");
+    const tool = item.tool ?? item.title;
+    if (kind === "tool" && typeof tool === "string") {
+      const operation = tool.replace(/^(?:functions\.|tools\.)/, "");
       kind = toolKinds.get(operation) || kind;
     }
+    const [label, iconName] = glyphs.get(kind);
+    return {kind, label, iconName};
+  }
+
+  function setActivityIcon(node, item) {
+    const {kind, label, iconName} = activityGlyph(item);
     if (node.dataset.icon === kind) return;
     node.dataset.icon = kind;
-    const [label, iconName] = glyphs.get(kind);
     const alt = element("span", "sr-only");
     text(alt, label);
     node.replaceChildren(alt, LoomIcons.create(iconName));
@@ -421,8 +427,7 @@ globalThis.LoomSessionActivity = (() => {
       line.append(icon, element("span", "chat-summary-title"), meta);
     }
     const [icon, title, meta] = line.children;
-    const kind = item.kind === "compaction" ? "context" : typeKinds.get(item.kind) || item.kind;
-    setActivityIcon(icon, {kind, tool: item.title});
+    setActivityIcon(icon, item);
     text(title, item.title);
     const state = meta.firstElementChild;
     const status = item.status || "unknown";
@@ -1343,5 +1348,5 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  return {create, createChat, createEventFeed, createRollingSummary, createTranscript, stateLabel};
+  return {create, createChat, createEventFeed, createRollingSummary, createTranscript, stateLabel, activityGlyph};
 })();

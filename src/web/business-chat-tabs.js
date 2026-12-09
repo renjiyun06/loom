@@ -32,43 +32,83 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
   const list = all.querySelector('[role="group"]'), empty = all.querySelector('p');
   let current, rows = new Map(), order = [], limit = 6, timer, request, activityCursor;
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const pulses = new WeakMap();
-  function pulse(button) {
-    const pending = pulses.get(button) || 0;
-    pulses.set(button, pending + 1);
-    if (pending) return;
-    function play() {
-      if (!current || !button.checkVisibility() || reducedMotion.matches) {
-        pulses.delete(button);
-        return;
-      }
-      const animation = button.animate([{}, {borderColor:'var(--chat-tab-pulse)', offset:.4}, {}],
-        {duration:400, easing:'ease-in-out', id:'chat-activity-pulse'});
-      animation.onfinish = () => {
-        const remaining = pulses.get(button) - 1;
-        if (remaining) { pulses.set(button, remaining); play(); }
-        else pulses.delete(button);
-      };
-      animation.oncancel = () => pulses.delete(button);
+  const indicators = new Map();
+  const rollDuration = 320;
+  const waiting = {iconName:'clock', label:'等待活动'};
+  function indicator(id) {
+    if (!indicators.has(id)) indicators.set(id, {queue:[], step:0, linger:0});
+    return indicators.get(id);
+  }
+  function targets(id) {
+    return [...tabs.children, ...(all.open ? list.children : [])].filter(button => button.dataset.id === id);
+  }
+  function paintIcon(button, glyph, roll) {
+    const slot = button.firstElementChild;
+    const name = glyph?.iconName || 'idle';
+    if (!roll && slot.dataset.icon === name) return;
+    const previous = slot.lastElementChild?.lastElementChild;
+    slot.dataset.icon = name;
+    const reel = document.createElement('span');
+    reel.className = 'bc-chat-reel';
+    const icon = glyph ? LoomIcons.create(name) : document.createElement('span');
+    if (!glyph) icon.className = 'bc-chat-idle';
+    const moving = previous && !reducedMotion.matches && slot.checkVisibility();
+    if (moving) reel.append(previous);
+    reel.append(icon);
+    slot.replaceChildren(reel);
+    if (moving) {
+      const animation = reel.animate([{transform:'translateY(0)'}, {transform:'translateY(-50%)'}],
+        {duration:rollDuration, easing:'cubic-bezier(.35,0,.2,1)', id:'chat-activity-roll'});
+      animation.onfinish = () => { if (previous.parentNode === reel) previous.remove(); };
     }
-    play();
+  }
+  function retire(id, state) {
+    if (state.step || state.linger || isWorking(id)) return;
+    state.linger = setTimeout(() => {
+      state.linger = 0;
+      if (isWorking(id)) return;
+      indicators.delete(id);
+      for (const button of targets(id)) setStatus(button);
+    }, 1000);
+  }
+  function setStatus(button, roll = false) {
+    const id = button.dataset.id, working = isWorking(id);
+    const state = working ? indicator(id) : indicators.get(id);
+    if (working) {
+      clearTimeout(state.linger);
+      state.linger = 0;
+      const item = chat.latestActivity(id);
+      state.baseline = item ? LoomSessionActivity.activityGlyph(item) : waiting;
+    } else if (state) retire(id, state);
+    const glyph = state?.glyph ?? state?.baseline;
+    button.setAttribute('aria-description', glyph ? (working ? '工作中，' : '') + glyph.label : '空闲');
+    paintIcon(button, glyph, roll);
+  }
+  function play(id, state) {
+    const buttons = targets(id);
+    state.glyph = state.queue.shift();
+    const roll = buttons.length > 0 && !reducedMotion.matches;
+    if (roll) state.step = setTimeout(() => {
+      state.step = 0;
+      if (state.queue.length) play(id, state);
+      else retire(id, state);
+    }, rollDuration);
+    else if (state.queue.length) state.glyph = state.queue.splice(0).at(-1);
+    for (const button of buttons) setStatus(button, roll);
+    retire(id, state);
   }
   const activity = LoomSessionActivity.createEventFeed({
     openStream:signal => chat.openActivity(signal, activityCursor), types:['ready','pulse'], onUnauthorized:chat.onUnauthorized, onStatus() {},
-    onFrame(type, {id}, reconnected, cursor) {
+    onFrame(type, item, reconnected, cursor) {
       activityCursor = cursor;
       if (type !== 'pulse') return;
-      for (const host of all.open ? [tabs, list] : [tabs]) {
-        for (const button of host.children) if (button.dataset.id === id) pulse(button);
-      }
+      const state = indicator(item.id);
+      clearTimeout(state.linger);
+      state.linger = 0;
+      state.queue.push(LoomSessionActivity.activityGlyph(item));
+      if (!state.step) play(item.id, state);
     },
   });
-  function setStatus(button) {
-    const working = isWorking(button.dataset.id);
-    button.toggleAttribute('data-working', working);
-    if (working) button.setAttribute('aria-description', '工作中');
-    else button.removeAttribute('aria-description');
-  }
 
   function buttons(host, ids) {
     const focus = host.contains(document.activeElement) ? document.activeElement : null;
@@ -79,8 +119,14 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
       previous.delete(id);
       button.type = 'button';
       button.dataset.id = id;
+      if (!button.firstElementChild) {
+        const slot = document.createElement('span');
+        slot.className = 'bc-chat-indicator';
+        slot.setAttribute('aria-hidden', 'true');
+        button.append(slot, document.createElement('span'));
+      }
       const label = nameOf(id);
-      if (button.textContent !== label) button.textContent = label;
+      if (button.lastElementChild.textContent !== label) button.lastElementChild.textContent = label;
       button.setAttribute('aria-pressed', String(id === current));
       setStatus(button);
       if (button !== next) host.insertBefore(button, next);
@@ -151,6 +197,7 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
   return {
     syncStatus() {
       if (!current) return;
+      for (const [id, state] of indicators) retire(id, state);
       for (const button of tabs.children) setStatus(button);
       if (all.open) for (const button of list.children) setStatus(button);
     },
@@ -164,6 +211,11 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
     hide() {
       current = null;
       activity.stop();
+      for (const state of indicators.values()) {
+        clearTimeout(state.step);
+        clearTimeout(state.linger);
+      }
+      indicators.clear();
       activityCursor = undefined;
       order = [];
       tabs.replaceChildren();

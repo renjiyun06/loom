@@ -73,7 +73,7 @@ const columns = `a.seq, a.change_revision AS revision,
       OR (${phase}='final_answer' AND json_extract(a.data,'$.status')='completed') OR ${legacyFinal})
     THEN json_extract(a.data,'$.text') END AS text, ${summaryColumns}`;
 
-function publicItem(row) {
+function activityCategory(row) {
   const [kind, category] = row.isRequest ? ['request', '调用消息'] : (types.get(row.type) ?? ['activity', 'Codex 活动']);
   let title = category;
   if (kind === 'tool' && row.tool && toolName.test(row.tool)) {
@@ -82,6 +82,11 @@ function publicItem(row) {
     if (row.phase === 'commentary' || row.phase === 'partial_answer') title = '更新进度';
     if (row.phase === 'final_answer' || (row.phase == null && row.text != null)) title = '生成回复';
   }
+  return {kind, title};
+}
+
+function publicItem(row) {
+  const {kind, title} = activityCategory(row);
   const states = [statuses.get(row.itemStatus), statuses.get(row.executionStatus)];
   let status = states[0] ?? states[1] ?? 'unknown';
   if (states.includes('interrupted')) status = 'interrupted';
@@ -142,7 +147,9 @@ export function createChatActivityReader(db) {
   const delta = db.prepare(`SELECT ${columns} FROM loom_activities a ${joinCall}
     WHERE (a.change_revision,a.seq) > (?,?) AND ${owned} AND ${visible}
     ORDER BY a.change_revision, a.seq LIMIT ?`);
-  const tabDelta = db.prepare(`SELECT a.change_revision AS revision, a.seq, s.id
+  const tabDelta = db.prepare(`SELECT a.change_revision AS revision, a.seq, s.id, (${isRequest}) AS isRequest,
+    json_extract(a.data,'$.type') AS type, substr(json_extract(a.data,'$.tool'),1,129) AS tool,
+    substr(json_extract(a.data,'$.server'),1,129) AS server
     FROM loom_activities a CROSS JOIN loom_sessions s CROSS JOIN loom_web_activity_owner o
     ON o.seq=a.seq AND o.client_key=s.client_key ${joinCall}
     WHERE (a.change_revision,a.seq) > (?,?) AND s.id IN (SELECT value FROM json_each(?)) AND ${visible}
@@ -183,7 +190,10 @@ export function createChatActivityReader(db) {
     },
     highWater,
     tabChanges({revision, seq}, limit, ids) {
-      return tabDelta.all(revision, seq, JSON.stringify(ids), limit);
+      return tabDelta.all(revision, seq, JSON.stringify(ids), limit).map(row => {
+        const {kind, title} = activityCategory(row);
+        return {revision:row.revision, seq:row.seq, id:row.id, kind, tool:kind === 'tool' ? title : undefined};
+      });
     },
     changes({revision, seq}, limit = 64, sessionId = 'main') {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) throw new RangeError('Invalid Codex activity batch size');

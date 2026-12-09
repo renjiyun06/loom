@@ -199,12 +199,14 @@ test('overview uses authenticated snapshots and sends session changes in increas
     store(2, 3, {...item, arguments: {code: 'changed private body'}});
     store(3, 4, item, 'cedar-client');
     store(4, 5, {type: 'contextCompaction', status: 'completed'});
-    for (const [seq,id] of [['2-2','main'],['3-2','main'],['4-3','cedar'],['5-4','main']]) {
-      assert.deepEqual(await tabs(), {type:'pulse',seq,data:{id}});
+    for (const [seq,id] of [['2-2','main'],['3-2','main'],['4-3','cedar']]) {
+      assert.deepEqual(await tabs(), {type:'pulse',seq,data:{id,kind:'tool',tool:'runtime_eval'}});
     }
+    const compactedTab = {type:'pulse',seq:'5-4',data:{id:'main',kind:'compaction'}};
+    assert.deepEqual(await tabs(), compactedTab);
     const resumedTabs = await stream(publicOrigin, {...chatToken,'Last-Event-ID':'4-3'}, url + '/events?view=tabs');
     assert.deepEqual(await resumedTabs(), {type:'ready',seq:'4-3',data:{}});
-    assert.deepEqual(await resumedTabs(), {type:'pulse',seq:'5-4',data:{id:'main'}});
+    assert.deepEqual(await resumedTabs(), compactedTab);
     const cedarEvent = await cedar();
     assert.equal(cedarEvent.seq, '4-3');
     assert.equal(cedarEvent.data.prompt, 'Cedar input');

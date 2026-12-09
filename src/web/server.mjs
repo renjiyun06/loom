@@ -21,8 +21,6 @@ import {readReplyCompletions} from './reply-completions.mjs';
 import {createReplyPush, validPushSubscription} from './reply-push.mjs';
 import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
-import {BrowserError, createBrowserWorkspace} from './browser-workspace.mjs';
-import {startBrowserAgent} from './browser-agent.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {acknowledgeBoardChanges, boardOperation, checkedBoardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
 import {narrationAudio} from '../tools/board-narration.mjs';
@@ -78,8 +76,6 @@ const assets = new Map([
   ['/business-depth.js', ['business-depth.js', 'text/javascript; charset=utf-8']],
   ['/business-scene.js', ['business-scene.js', 'text/javascript; charset=utf-8']],
   ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'text/javascript; charset=utf-8']],
-  ['/browser-card.js', ['browser-card.js', 'text/javascript; charset=utf-8']],
-  ['/browser-peer.js', ['browser-peer.js', 'text/javascript; charset=utf-8']],
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
@@ -471,7 +467,7 @@ async function readSnapshot(cache, read, maxAge = 700) {
 }
 
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic, replyPush,
-  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, businessRoot = root, mermaid, browserWorkspace}, bridge = createLiveBridge()) {
+  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, businessRoot = root, mermaid}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
       typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
@@ -707,37 +703,6 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         stateCaches.delete(chatId);
         respond(response,200,saved);
       } else throw new WebError(405, '不支持的画板操作。');
-    } else if (url.pathname.startsWith('/api/business/browser/')) {
-      if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
-        throw new WebError(403, '请求来源不匹配。');
-      if (!browserWorkspace) throw new WebError(503, '浏览器组件尚未就绪。');
-      const action = url.pathname.slice('/api/business/browser/'.length);
-      try {
-        if (method === 'GET' && action === 'state') respond(response, 200, await browserWorkspace.refreshState());
-        else if (method === 'POST' && action === 'action') respond(response, 200, await browserWorkspace.change(await jsonBody(request, 16000, '浏览器')));
-        else if (method === 'POST' && action === 'input') {
-          await browserWorkspace.input(await jsonBody(request, 96000, '浏览器输入'));
-          respond(response, 200, {ok:true});
-        } else if ((method === 'GET' && action === 'stream') || (method === 'POST' && action === 'peer')) {
-          let id = url.searchParams.get('id'), offer;
-          if (action === 'peer') {
-            const data = await jsonBody(request, 64000, 'WebRTC');
-            // The viewer dials the host candidates in the answer. Do not accept client destination candidates.
-            if (typeof data?.sdp !== 'string' || !data.sdp.startsWith('v=0') || /^a=(candidate:|remote-candidates:)/im.test(data.sdp))
-              throw new WebError(400, 'WebRTC 连接信息无效。');
-            id = data.id;
-            offer = data.sdp;
-          }
-          const check = setInterval(() => { if (!loginSessions.expiry(session.token, requestOrigin)) response.destroy(); }, 5000);
-          response.once('close', () => clearInterval(check));
-          await browserWorkspace.stream(id, response, offer);
-        } else throw new WebError(404, '找不到这个浏览器操作。');
-      } catch (error) {
-        if (error instanceof BrowserError) throw new WebError(error.status, error.message);
-        if (error instanceof WebError) throw error;
-        console.error('Business browser:', error.name, String(error.message).slice(0,240));
-        throw new WebError(503, '专用 Chrome 暂时无法连接，请重试。');
-      }
     } else if (method === 'POST' && url.pathname === '/api/logout') {
       loginSessions.revoke(session.token, requestOrigin);
       previews.revoke(session.token);
@@ -1137,24 +1102,19 @@ export async function start(config) {
   await fs.mkdir(path.dirname(sessionDatabase), {recursive: true});
   const bridge = createLiveBridge();
   const mermaid = createMermaidRenderer();
-  const browserDirectory = path.join(root, 'state', 'web', 'browser');
-  const browserWorkspace = createBrowserWorkspace(browserDirectory);
   const loginSessions = new LoginSessions(sessionDatabase);
   const replyPush = createReplyPush(loginSessions.db, root, chatEntryIds, config.publicOrigin || origin);
-  let server, agent;
+  let server;
   try {
     server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
-      createHandler({...config, origin, loginSessions, replyPush, mermaid, browserWorkspace, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
+      createHandler({...config, origin, loginSessions, replyPush, mermaid, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
     server.once('close', () => {
       replyPush.close();
-      agent?.close();
       bridge.close();
       loginSessions.close();
       mermaid.close().catch(() => {});
-      browserWorkspace.close().catch(() => {});
     });
     await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
-    agent = await startBrowserAgent(browserDirectory, browserWorkspace);
     replyPush.start();
     return server;
   } catch (error) {

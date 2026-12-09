@@ -122,8 +122,6 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
   const conversation = node("conversation", "records", "对话", web?.ready ? web.total + " 条用户消息" : "网页消息与答复", left, projectY, recordsWidth, recordsHeight,
     "主对话保存网页消息和答复。相关消息可以关联到一个或多个项目。");
   const inventory = sources?.inventory;
-  node("browser", "component", "浏览器", "", left, projectY + recordsHeight + 158, 264, 62,
-    "打开网页、切换标签页和播放媒体。");
   const reader = showZhihuReader && inventory?.zhihu && node("zhihu", "component", "知乎推荐", "推荐阅读流", left, projectY + recordsHeight + 48, recordsWidth, 76,
     "按主题阅读入选内容，查看命中理由和知乎原文。");
   const projects = inventory?.projects;
@@ -252,6 +250,6 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
     });
   }
   return {nodes, edges, exampleLayer: {
-    source: "browser", title: "示例层", nodeTitle: "示例节点", relation: "跨层示例",
+    source: "conversation", title: "示例层", nodeTitle: "示例节点", relation: "跨层示例",
   }};
 }

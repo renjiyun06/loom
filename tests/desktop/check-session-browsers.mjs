@@ -7,6 +7,7 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
 import {sessionBrowser} from '../../src/tools/session-browser.mjs';
+import {runLoomBrowser} from '../../src/tools/loom-browser.mjs';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
@@ -47,6 +48,7 @@ async function checkBusinessLaunch() {
   const launch = session => fetch(url, {method:'POST', headers, body:JSON.stringify({session})});
   try {
     assert.equal((await fetch(url)).status, 401);
+    assert.equal((await fetch(origin + '/api/business/browser/state', {headers})).status, 404);
     assert.equal((await launch('unknown')).status, 400);
     const response = await launch('beta');
     assert.equal(response.status, 200);
@@ -85,6 +87,18 @@ try {
   const restarted = await checkBusinessLaunch();
   assert.equal(restarted.port, b.port);
   assert.notEqual(restarted.endpoint, b.endpoint);
+  if (process.argv.includes('--agent')) {
+    const client = await puppeteer.connect({browserWSEndpoint:restarted.endpoint});
+    try {
+      const [page] = await client.pages();
+      await page.goto('data:text/html,<title>Loom session fixture</title>');
+      const inspect = 'tab = next(t for t in list_tabs() if t.get("title") == "Loom session fixture")\n' +
+        'switch_tab(tab["target_id"])\nassert js("document.title") == "Loom session fixture"';
+      await runLoomBrowser('beta', inspect, {existingOnly:true, stateDirectory:directory});
+      assert.equal(await page.title(), 'Loom session fixture');
+      console.log('Browser Harness attached to the registered session and read its existing tab.');
+    } finally { await client.disconnect(); }
+  }
 
   await closeBrowser(a.endpoint);
   await delay(700);

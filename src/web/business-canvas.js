@@ -434,7 +434,7 @@ function sharedDetailKind(node) {
   if (node?.project) return "project";
 }
 
-export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, sessionChat, details, sharedDetails = details?.get, readOnly = false, onBrowser, mountArtifact }) {
+export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput, isInteractiveChat, voicePanel, sessionChat, details, sharedDetails = details?.get, readOnly = false, mountArtifact }) {
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
@@ -488,7 +488,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    const preferred = slot.kind === "browser" ? Math.min(1024, width * .84) : slot.kind === "materialIndex" || phoneReader(slot) ? Math.min(600, width * .92) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
+    const preferred = slot.kind === "materialIndex" || phoneReader(slot) ? Math.min(600, width * .92) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
       slot.headerToggle ? Math.min(380, width * .425) : 356;
     return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
@@ -592,8 +592,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = slot.kind === "browser" ? Math.min(height * .65, ((w - 16) / unit - 44) * 9 / 16 + 44) :
-        slot.kind === "materialIndex" || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
+      const panelHeight = slot.kind === "materialIndex" || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
         slot.kind === "zhihu" ? Math.min(430, Math.max(140, height * .54)) :
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
@@ -1148,22 +1147,11 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       }
       if (!group) {
         group = element("g", { class: "bc-node", "data-node-id": n.id, role: "group" });
-        if (onBrowser && n.id === "browser") {
-          group.setAttribute("role","button");
-          group.setAttribute("tabindex","0");
-          group.addEventListener("click", onBrowser);
-          group.addEventListener("keydown", event => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              onBrowser();
-            }
-          });
-        }
         if (!readOnly) group.setAttribute("tabindex", "0");
         group.append(element("g"));
         const sharedKind = sharedDetailKind(n);
         const kind = sharedKind ?? (n.jokeReady !== undefined ? "joke" : n.sessionId ? "activity" :
-          n.id === "zhihu" ? "zhihu" : n.id === "browser" ? "browser" : n.id === "call-queue" ? "queue" : null);
+          n.id === "zhihu" ? "zhihu" : n.id === "call-queue" ? "queue" : null);
         const getDetail = sharedKind ? sharedDetails : details?.get;
         if (getDetail && kind) {
           const view = getDetail(kind, n, {openArtifact, toggleDetails, readOnly});
@@ -1173,7 +1161,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
           summary.append(view.controls ?? toggle);
           panel.append(body);
           group.append(summary, panel);
-          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: !!sharedKind || ["joke", "zhihu", "browser"].includes(kind), unit: 1});
+          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: !!sharedKind || ["joke", "zhihu"].includes(kind), unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
         nodeGroups.set(n.id, group);

@@ -1,7 +1,6 @@
 import {businessComponents, stateNames} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
-import {createBrowserCard} from "./browser-card.js";
 import {createMaterialIndexCard} from "./material-index-card.js";
 import {factList, stateLabel} from "./metadata-row.js";
 
@@ -51,7 +50,7 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, fetchApi, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, sessionChat, onReaderHost}) {
+export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, sessionChat, onReaderHost}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
@@ -68,9 +67,8 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     }
   }
 
-  const details = createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, isInteractiveChat, createCardMessages, onReaderHost,
+  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, isInteractiveChat, createCardMessages, onReaderHost,
     onToggle(id, open) {
-      if (id === "browser" && open) phoneBrowser?.releaseMedia();
       desktopCanvas.toggleDetails(id, open);
     },
     onQueueChange() { if (canvas === phoneCanvas) schedulePaint(); },
@@ -87,30 +85,7 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     onZoomChange(scale) { byId("businessZoomValue").textContent = Math.round(scale * 100) + "%"; },
   });
 
-  let phoneBrowser, phoneDialog;
-  function openPhoneBrowser() {
-    details.releaseBrowserMedia();
-    if (!phoneDialog) {
-      phoneDialog = document.createElement("dialog");
-      phoneDialog.className = "phone-browser-dialog";
-      phoneDialog.setAttribute("aria-label", "浏览器");
-      const close = document.createElement("button");
-      close.type = "button";
-      close.textContent = "收起浏览器";
-      close.addEventListener("click", () => phoneDialog.close());
-      phoneBrowser = createBrowserCard({api, fetchApi, onUnauthorized, phone: true, onToggle() {}});
-      phoneDialog.append(close, phoneBrowser.body);
-      document.body.append(phoneDialog);
-      phoneDialog.addEventListener("close", () => {
-        phoneBrowser?.setOpen(false);
-        phoneBrowser?.setVisible(false);
-      });
-    }
-    if (!phoneDialog.open) phoneDialog.showModal();
-    phoneBrowser.setVisible(true);
-    phoneBrowser.setOpen(true);
-  }
-  const phoneCanvas = createBusinessCanvas({svg: byId("phoneBusinessCanvas"), readOnly: true, onBrowser: openPhoneBrowser,
+  const phoneCanvas = createBusinessCanvas({svg: byId("phoneBusinessCanvas"), readOnly: true,
     sharedDetails: details.get, mountArtifact});
   function mountArtifact(body, revision) {
     const request = new AbortController();
@@ -252,7 +227,6 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
     if (visible && canvas === next) return;
     if (canvas !== next) {
       hide();
-      if (!phone) phoneBrowser?.releaseMedia();
       canvas = next;
       playback = createBusinessPlayback({canvas});
     }
@@ -269,7 +243,6 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
   function hide() {
     visible = false;
     desktopCanvas.leaveDepth();
-    if (phoneDialog?.open) phoneDialog.close();
     readerRequested = false;
     requests.stop();
     overview.stop();
@@ -283,9 +256,6 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
   }
   function reset() {
     hide();
-    phoneBrowser?.dispose();
-    phoneDialog?.remove();
-    phoneBrowser = phoneDialog = undefined;
     details.reset();
     sessions.clear();
     topology = topologyKey = undefined;
@@ -300,14 +270,14 @@ export function createBusinessPage({api, fetchApi, openOverview, openSummaries, 
   return {show, hide, reset, openReader, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
-function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {
+function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {
   const activities = new Map();
   const sharedFeedViews = new Set();
   let phoneCanvasVisible = false;
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueKey, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
-  let readerView, browserView;
+  let readerView;
 
   function syncReader() {
     onReaderHost(visible && readerView && !readerView.body.hidden ? readerView.body : null);
@@ -1064,11 +1034,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
       watchFeed, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});
     if (kind === "programCatalog") return createProgramCatalog(node, actions);
     if (kind === "sessionBrowsers") return createSessionBrowsers(node, actions);
-    if (kind === "browser") {
-      browserView ??= createBrowserCard({api,fetchApi,onUnauthorized,onToggle:open => onToggle("browser",open)});
-      browserView.setVisible(visible);
-      return browserView;
-    }
     if (kind === "zhihu") return readerView = createReaderView();
     if (kind === "joke") return jokeView = createJoke(node);
     if (kind === "project") return createProject(node, actions);
@@ -1102,7 +1067,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     visible = !phone;
     phoneCanvasVisible = phone;
     for (const view of sharedFeedViews) view.syncFeed();
-    browserView?.setVisible(visible);
     syncReader();
     jokeView?.syncFeed();
     queueFeed.show();
@@ -1112,7 +1076,6 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
     visible = false;
     phoneCanvasVisible = false;
     for (const view of sharedFeedViews) view.syncFeed();
-    browserView?.setVisible(false);
     syncReader();
     jokeView?.syncFeed();
     queueFeed.hide();
@@ -1120,14 +1083,11 @@ function createBusinessSessionDetails({api, fetchApi, sessions, renderReply, ope
   }
   function reset() {
     hide();
-    browserView?.dispose();
-    browserView = undefined;
     queueView = undefined;
     reconcile([]);
     queueData = queueKey = undefined;
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader,
-    releaseBrowserMedia() { browserView?.releaseMedia(); }};
+  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader};
 }

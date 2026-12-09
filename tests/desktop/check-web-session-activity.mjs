@@ -2993,7 +2993,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.querySelectorAll(
         '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: ['browser', 'project:chord', 'project:new-project', 'programs', 'program:session-browser', 'program:material-index']});
+    assert.deepEqual(stage, {outside: [], controls: ['project:chord', 'project:new-project', 'programs', 'program:session-browser', 'program:material-index']});
     await assertCanvasGeometry(page, selector);
     const catalogToggle = selector + ' [data-node-id="programs"] .bc-reader-toggle';
     const panel = selector + ' .bc-program-catalog';
@@ -3045,16 +3045,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' .bc-session-browsers')].some(
       el => !el.hidden && [...el.querySelectorAll('dd')].some(value => value.textContent === '29901')), {}, selector);
     await page.tap(registryToggle);
-    await page.tap(selector + ' [data-node-id="browser"]');
-    await page.waitForSelector('.phone-browser-dialog[open] .bc-browser-bar', {visible:true});
-    const rail = '.phone-browser-dialog[open] .bc-browser-rail';
-    await page.tap(rail + ' [aria-expanded="false"]');
-    await page.waitForFunction(sel => document.querySelector(sel).getBoundingClientRect().width > 100, {}, rail);
-    await page.tap(rail + ' [aria-expanded="true"]');
-    await page.waitForFunction(sel => document.querySelector(sel).getBoundingClientRect().width < 50, {}, rail);
-    assert.ok(await page.$eval('.phone-browser-dialog .bc-browser-body', el => el.scrollWidth <= el.clientWidth));
-    await page.tap('.phone-browser-dialog > button');
-    await page.waitForSelector('.phone-browser-dialog', {hidden:true});
+    assert.equal(await page.$(selector + ' [data-node-id="browser"]'), null);
     const geometry = () => page.$eval(selector, svg => [svg.querySelector('.bc-world').getAttribute('transform'),
       ...[...svg.querySelectorAll('.bc-node')].map(n => n.getAttribute('transform'))]);
     const before = await geometry();
@@ -3196,8 +3187,6 @@ async function run() {
     ['/business-page.js', ['business-page.js', 'application/javascript']],
     ['/material-index-card.js', ['material-index-card.js', 'application/javascript']],
     ['/metadata-row.js', ['metadata-row.js', 'application/javascript']],
-    ['/browser-card.js', ['browser-card.js', 'application/javascript']],
-    ['/browser-peer.js', ['browser-peer.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
     ['/business-depth.js', ['business-depth.js', 'application/javascript']],

@@ -252,8 +252,21 @@ try {
     await listPage.click(gallery + ' .board-replay-surface');
     const speedControl = gallery + ' [aria-label="本次回放速度"]';
     assert.equal(await listPage.$eval(speedControl, el => el.value), '1.5');
-    assert.equal(await listPage.$eval(speedControl + " ~ .picker-field", el => Boolean(el.closest('.settings-select')?.querySelector('svg')) &&
-      getComputedStyle(el).appearance === 'none' && getComputedStyle(el).borderTopStyle === 'solid'), true);
+    for (const rate of ['1', '1.25', '1.5', '2']) {
+      await listPage.select(speedControl, rate);
+      assert.ok(await listPage.$eval(speedControl + ' ~ .picker-field', field => {
+        const rect = field.getBoundingClientRect();
+        const adjacent = field.closest('loom-board-replay').querySelector('.board-sound-toggle').getBoundingClientRect();
+        const arrow = field.nextElementSibling.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(field);
+        const label = range.getBoundingClientRect();
+        return getComputedStyle(field).borderTopWidth === '0px' && rect.height === adjacent.height &&
+          rect.width >= adjacent.width && rect.width < adjacent.width * (field.textContent === '1×' ? 1.3 : 1.8) &&
+          label.right <= arrow.left && arrow.right <= rect.right;
+      }), rate + '× fits beside the playback buttons with its label and chevron visible');
+    }
+    await listPage.select(speedControl, '1.5');
     await listPage.click(speedControl + ' ~ .picker-field');
     await listPage.keyboard.press('End');
     await listPage.keyboard.press('Enter');

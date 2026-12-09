@@ -1778,6 +1778,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   @media (prefers-reduced-motion: no-preference) {
     .chat-swipe-settling > :is(#messageScroll, .chat-swipe-preview) { transition: transform 180ms ease-out; }
   }
+}
+:where(.chat, .bc-standing-chat) {
   .phone-composer-slot[inert] { max-height: 0; visibility: hidden; overflow: clip; }
   .phone-activity-drawer[data-dragging] + .phone-composer-slot { visibility: visible; overflow: clip; }
   .phone-activity-drawer {
@@ -1902,6 +1904,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-artifacts-panel .artifact-status { margin: .45rem .6rem; font-size: var(--type-small); }
   .phone-queue-panel .queue-resize-edge { display: none; }
   .phone-activity-view .chat-turn-message { font-size: var(--type-body); line-height: var(--reading-leading); }
+}
+@media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .phone-chat-header {
     display: flex;
     flex-direction: column;

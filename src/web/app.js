@@ -401,6 +401,7 @@ function businessSessionChat() {
       $("chat").append(messageScroll, chatBottom);
       readingSurface = authenticated && workspacePage === "chat" ? "chat" : null;
       if (authenticated && previous) bindChat(previous, chatReadingPosition);
+      syncChatPanels();
       syncVoiceSurface();
     },
   };
@@ -567,7 +568,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
     activityTab: $("phoneActivityTab"), queueTab: $("phoneQueueTab"),
     onQueueToggle(open) {
       drawerQueueOpen = open;
-      if (phoneNavigation.matches) {
+      if (phoneNavigation.matches || readingSurface === "business") {
         if (open && !document.hidden) callQueue?.show(); else callQueue?.hide();
       }
     }, businessTab: $("phoneBusinessTab"), artifactsTab: $("phoneArtifactsTab"), openArtifact: openArtifactViewer,
@@ -794,18 +795,7 @@ function syncWorkspacePage() {
   if (changed) {
     setBusinessVoiceNotice("");
   }
-  const showRail = readingSurface === "chat" && !phoneNavigation.matches && Boolean(chatActivity || callQueue);
-  if (chatRail) chatRail.hidden = !showRail;
-  const showPhoneActivity = readingSurface === "chat" && phoneNavigation.matches &&
-    Boolean(phoneActivityDrawer && chatActivity?.setPhoneMode);
-  if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showPhoneActivity;
-  const queueElement = $("callQueue");
-  const queueHost = phoneNavigation.matches ? $("phoneQueuePanel") : $("railMonitor");
-  if (queueHost && queueElement && queueElement.parentElement !== queueHost) {
-    queueHost.append(queueElement);
-  }
-  callQueue?.setPhoneMode?.(phoneNavigation.matches);
-  chatActivity?.setPhoneMode?.(phoneNavigation.matches);
+  syncChatPanels();
   if (authenticated && restoreZhihu) {
     restoreZhihu = null;
     if (business) openLinkedReader = true;
@@ -822,18 +812,31 @@ function syncWorkspacePage() {
     notice.hidden = false;
   } else if (activity && !document.hidden) sessionActivity.show();
   else sessionActivity?.hide();
-  if ((showRail || showPhoneActivity) && !document.hidden) chatActivity?.show();
-  else chatActivity?.hide({keepDrawer: showPhoneActivity});
   syncCanvasSurface();
   syncZhihuReader();
-  if ((showRail || (showPhoneActivity && drawerQueueOpen)) && !document.hidden) callQueue?.show();
-  else callQueue?.hide();
   if (readerChanged && readingSurface) {
     stopToolbarRead();
     refreshToolbar(true);
     if (chat) resizeComposer();
     restoreChatPosition(chatReadingPosition);
   }
+}
+
+function syncChatPanels() {
+  const compact = phoneNavigation.matches || readingSurface === "business";
+  const showRail = readingSurface === "chat" && !compact && Boolean(chatActivity || callQueue);
+  const showDrawer = Boolean(readingSurface && compact && phoneActivityDrawer && chatActivity?.setPhoneMode);
+  if (chatRail) chatRail.hidden = !showRail;
+  if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showDrawer;
+  const queue = $("callQueue");
+  const host = compact ? $("phoneQueuePanel") : $("railMonitor");
+  if (host && queue && queue.parentElement !== host) host.append(queue);
+  callQueue?.setPhoneMode?.(compact);
+  chatActivity?.setPhoneMode?.(compact);
+  if ((showRail || showDrawer) && !document.hidden) chatActivity?.show();
+  else chatActivity?.hide({keepDrawer: showDrawer});
+  if ((showRail || (showDrawer && drawerQueueOpen)) && !document.hidden) callQueue?.show();
+  else callQueue?.hide();
 }
 
 function setPublicToken(token) {
@@ -3005,7 +3008,7 @@ function syncVoiceSurface() {
   const toolbarChat = inComposer ? chatId : workspaceChat;
   const otherDraft = Boolean(recording && recording.chatId !== toolbarChat);
   const dock = $("workspaceVoiceDock");
-  const inActivityBar = phoneActivityVoice && workspacePage === "chat" && !phoneActivityDrawer.hidden &&
+  const inActivityBar = phoneActivityVoice && inComposer && !phoneActivityDrawer.hidden &&
     phoneActivityDrawer.hasAttribute("data-folded") && !inlineVoice.hidden && !otherDraft;
   const buttonHost = inActivityBar ? phoneActivityVoice : inComposer ? chatVoiceHost : board ? $("businessTools") : dock;
   if (businessToolbarVoice) {

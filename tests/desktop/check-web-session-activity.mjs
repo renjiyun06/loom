@@ -1388,8 +1388,37 @@ async function verifyCanvasKeyboard(page) {
   async function closeSession(id) {
     await page.keyboard.press('Escape');
     await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, button(id));
+    assert.ok(await page.$('#railMonitor > #chatActivityPanel'));
+    assert.ok(await page.$('#railMonitor > #callQueue'));
   }
   await checkAnchor('main');
+  const grip = panel + ' #phoneActivityToggle';
+  await page.waitForSelector(grip, {visible:true});
+  const messageHeight = () => page.$eval(panel + ' #messageScroll', el => el.clientHeight);
+  const initialHeight = await messageHeight();
+  await page.click(grip);
+  await page.waitForSelector(panel + ' #phoneActivityView [data-turn-id="canvas-task"]', {visible:true});
+  await page.waitForFunction(initial => {
+    const h = document.getElementById('messageScroll').clientHeight;
+    return h > 0 && h < initial;
+  }, {}, initialHeight);
+  await page.click(panel + ' #phoneQueueTab');
+  await page.waitForSelector(panel + ' #phoneQueuePanel .queue-list li', {visible:true});
+  await page.click(grip);
+  await page.waitForSelector(panel + ' #phoneActivityContent', {hidden:true});
+  const handle = await page.$eval(grip, el => {
+    const r = el.getBoundingClientRect();
+    return {x:r.left + r.width/2, y:r.top + r.height/2};
+  });
+  await page.mouse.move(handle.x, handle.y);
+  await page.mouse.down();
+  await page.mouse.move(handle.x, handle.y + 72, {steps:8});
+  await page.mouse.up();
+  await page.waitForSelector(panel + ' #phoneComposerSlot[inert]');
+  assert.ok(await messageHeight() > initialHeight);
+  await page.click(grip);
+  await page.waitForSelector(field, {visible:true});
+  assert.equal(await page.$eval(panel + ' #phoneComposerSlot', el => el.inert), false);
   assert.ok(await page.$eval(panel, el => window.originalChatControls.every(node => el.contains(node))));
   assert.equal(await page.$eval(panel + ' #chatSession', button => button.checkVisibility()), false);
   assert.equal(await page.$(panel + ' #chatActivityRail'), null);
@@ -1425,6 +1454,15 @@ async function verifyCanvasKeyboard(page) {
   assert.deepEqual(await flatPosition(), beforeOpen, 'Clicking outside returns to the same flat card position');
   await openSession('cedar');
   await checkAnchor('cedar');
+  await page.waitForFunction(() => document.querySelector('#phoneActivitySummary').innerText.includes('cedar 工作'));
+  await page.click(grip);
+  await page.waitForFunction(() => document.querySelector('#phoneActivityView').innerText.includes('cedar 工作'));
+  assert.equal(await page.$(panel + ' #phoneActivityView [data-turn-id="canvas-task"]'), null);
+  await page.click(panel + ' #phoneArtifactsTab');
+  await page.waitForFunction(() => document.querySelector('#phoneArtifactsPanel').innerText.includes('还没有交付制品'));
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(panel + ' #phoneActivityContent', {hidden:true});
+  assert.ok(await page.$eval(panel, el => el.checkVisibility()));
   const settingsRead = page.waitForRequest(req => new URL(req.url()).pathname === '/api/chat/cedar/settings');
   await page.click(panel + ' #openSettings');
   await settingsRead;
@@ -3311,7 +3349,7 @@ async function run() {
     ['/session-activity.js', ['session-activity.js', 'application/javascript']], ['/pickers.js', ['pickers.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   for (const name of ['chat-board', 'board-diagram', 'board-scene', 'board-writing', 'board-replay',
-    'board-tracks', 'board-ink', 'board-labels', 'board-label-layout', 'vendor/rough-4.6.6', 'vendor/chord-geometry']) {
+    'board-tracks', 'board-ink', 'board-labels', 'board-label-layout', 'board-bodies', 'vendor/rough-4.6.6', 'vendor/chord-geometry']) {
     assets.set('/' + name + '.mjs', [name + '.mjs', 'application/javascript']);
   }
   const messages = Array.from({length: 64}, (_, i) => ({id: 'fixture-' + i, sequence: i + 1,

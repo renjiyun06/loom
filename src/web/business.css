@@ -31,6 +31,7 @@
 #businessOrbit.dragging { cursor: grabbing; }
 #businessOrbit:focus:not(:focus-visible) { outline: none; }
 .bc-standing-chat {
+  --summary-height:var(--rail-summary-height);
   position:absolute; z-index:1; transform-origin:center bottom;
   width:min(48rem, calc(100% - 2rem)); height:min(39rem, 76%);
   display:grid; grid-template:auto minmax(0,1fr) auto / minmax(0,1fr); overflow:hidden;
@@ -39,7 +40,7 @@
 .bc-standing-chat > header { display:flex; align-items:center; justify-content:space-between; padding:.35rem .6rem .35rem 1rem; border-bottom:var(--border-width) solid var(--line); }
 .bc-standing-chat > header h2 { margin:0; font-size:var(--type-subheading); }
 .bc-standing-chat > header button { width:2rem; }
-.bc-standing-chat #chatPicker { display:none; }
+.bc-standing-chat :is(#chatPicker, #phoneBusinessTab) { display:none; }
 .bc-standing-chat .draft-files { max-height:6rem; overflow-y:auto; }
 #businessDepth[aria-pressed="true"] { background: var(--active); }
 .desktop-business-stage[data-depth] #businessMinimap,

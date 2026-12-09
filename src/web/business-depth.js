@@ -166,7 +166,10 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
   },{passive:false});
   listen(stage,"keydown",e=>{
     if(!active || e.isComposing || e.keyCode === 229 || e.defaultPrevented)return;
-    if(e.key==="Escape"){e.preventDefault();back();return;}
+    if(e.key==="Escape"){
+      if (chatNodeId && sessionChat.element.querySelector("#phoneActivityToggle[aria-expanded='true']")) return;
+      e.preventDefault();back();return;
+    }
     if(e.target!==input)return;
     const dir={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
     if(dir){

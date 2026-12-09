@@ -1659,10 +1659,23 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   await checkAnchor('main');
   const moved = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
   assert.ok(Math.abs(fixed.x - moved.x) < 2 && Math.abs(fixed.y - moved.y) < 2);
-  await page.evaluate(() => activityFeed.session({id:'cedar',state:'running',recent:[]}));
+  const tabPaint = id => page.$eval(tab(id), button => {
+    const {width, height, x, y} = button.getBoundingClientRect();
+    const style = getComputedStyle(button);
+    return {box:[width,height,x,y], fill:style.backgroundColor, line:style.borderTopColor, thickness:style.borderTopWidth};
+  });
+  const idleTab = await tabPaint('cedar'), selectedTab = await tabPaint('main');
+  await page.evaluate(() => {
+    for (const id of ['main','cedar']) activityFeed.session({id,state:'running',recent:[]});
+  });
   await page.waitForSelector(tab('cedar') + '[data-working]');
-  const workingColor = await page.$eval(tab('cedar'), b => getComputedStyle(b).backgroundColor);
-  assert.notEqual(workingColor, 'rgba(0, 0, 0, 0)');
+  await page.waitForSelector(tab('main') + '[data-working]');
+  const working = await tabPaint('cedar');
+  assert.equal(working.thickness, '1px');
+  assert.equal(working.line, 'rgb(118, 174, 138)');
+  assert.deepEqual(working, {...idleTab, line:working.line});
+  assert.deepEqual(await tabPaint('main'), {...selectedTab, line:working.line});
+  assert.notEqual(selectedTab.fill, idleTab.fill);
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
   await page.$eval(tab('cedar'), button => {
     const animate = button.animate.bind(button);
@@ -1671,12 +1684,15 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
     activityFeed.pulse('cedar');
     activityFeed.pulse('cedar');
   });
-  await page.waitForFunction((sel, base) => getComputedStyle(document.querySelector(sel)).backgroundColor !== base, {}, tab('cedar'), workingColor);
+  await page.waitForFunction((sel, base) => getComputedStyle(document.querySelector(sel)).borderTopColor !== base, {}, tab('cedar'), working.line);
+  assert.equal((await tabPaint('cedar')).fill, idleTab.fill);
   await page.waitForFunction(() => window.tabPulses === 2);
   await page.waitForFunction(sel => !document.querySelector(sel).getAnimations().length, {}, tab('cedar'));
-  assert.equal(await page.$eval(tab('cedar'), b => getComputedStyle(b).backgroundColor), workingColor);
-  await page.evaluate(() => activityFeed.session({id:'cedar',state:'idle',recent:[]}));
-  await page.waitForSelector(tab('cedar') + ':not([data-working])');
+  assert.deepEqual(await tabPaint('cedar'), working);
+  await page.evaluate(() => {
+    for (const id of ['main','cedar']) activityFeed.session({id,state:'idle',recent:[]});
+  });
+  await page.waitForFunction((sel, idle) => getComputedStyle(document.querySelector(sel)).borderTopColor === idle, {}, tab('cedar'), idleTab.line);
   assert.equal(await page.$eval(tab('main'), b => b.getAttribute('aria-pressed')), 'true');
   // An arriving chat may enter the strip once the user's pointer leaves.
   const nextSnapshot = page.waitForResponse(r => r.url().endsWith('/business/recent-chats') && r.request().method() === 'GET');

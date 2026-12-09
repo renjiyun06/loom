@@ -42,8 +42,8 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
         pulses.delete(button);
         return;
       }
-      const animation = button.animate([{}, {backgroundColor:'var(--chat-tab-pulse)', offset:.32}, {}],
-        {duration:360, easing:'ease-in-out', id:'chat-activity-pulse'});
+      const animation = button.animate([{}, {borderColor:'var(--chat-tab-pulse)', offset:.4}, {}],
+        {duration:400, easing:'ease-in-out', id:'chat-activity-pulse'});
       animation.onfinish = () => {
         const remaining = pulses.get(button) - 1;
         if (remaining) { pulses.set(button, remaining); play(); }

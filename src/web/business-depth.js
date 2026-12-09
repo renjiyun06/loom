@@ -50,7 +50,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
 
   function render() {
     const state=scene();
-    toggle.disabled=(!state.bounds && !active) || !!loading;
+    toggle.disabled=!!chatNodeId || (!state.bounds && !active) || !!loading;
     if (!progress) { space?.flat(); return; }
     const node = chatNodeId && state.nodes.get(chatNodeId);
     if (chatNodeId && !node?.keyboard) { setMode(false, true); return; }
@@ -115,6 +115,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     }
     if (resetAfterDock) {camera=initial(); resetAfterDock=false;}
     drawing.inert=false; delete stage.dataset.depth; input.hidden=true;
+    toggle.disabled=!scene().bounds || !!loading;
     onMode();
   }
   function finishDrag() {
@@ -127,7 +128,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     cancelAnimationFrame(frame); frame=0; finishDrag();
     active=next; const target=next?1:0, start=progress, begin=performance.now();
     toggle.setAttribute("aria-pressed",String(next));
-    toggle.title=next?"返回平面":"多层视图";
+    toggle.title=next?(chatNodeId?"请先关闭会话面板":"返回平面"):"多层视图";
     if (next) { stage.dataset.depth="true"; drawing.inert=true; input.hidden=false; input.focus({preventScroll:true}); onMode(); }
     if (chatNodeId) sessionChat.element.inert = !next;
     const duration=instant||reduced.matches?0:(chatNodeId?460:340)*Math.abs(target-start);
@@ -155,25 +156,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     setMode(false);
     if (!fromChat) toggle.focus({preventScroll:true});
   }
-  if (sessionChat) {
-    listen(sessionChat.close,"click",back);
-    let outsidePress;
-    const outside = event => !event.composedPath().some(node => node === sessionChat.element || node.localName === "dialog");
-    listen(document,"pointerdown",event=>{
-      outsidePress = active && chatNodeId && event.isPrimary && event.button === 0 && outside(event)
-        ? {id:event.pointerId, x:event.clientX, y:event.clientY} : null;
-    },{capture:true});
-    listen(document,"pointermove",event=>{
-      if (outsidePress?.id === event.pointerId &&
-          Math.hypot(event.clientX-outsidePress.x, event.clientY-outsidePress.y) > 5) outsidePress = null;
-    },{capture:true});
-    listen(document,"pointercancel",()=>{ outsidePress = null; },{capture:true});
-    listen(document,"click",event=>{
-      const press = outsidePress;
-      outsidePress = null;
-      if (press && active && chatNodeId && event.detail > 0 && outside(event)) back();
-    });
-  }
+  if (sessionChat) listen(sessionChat.close,"click",back);
   listen(toggle,"click",()=>active?back():open());
   listen(input,"pointerdown",e=>{
     if(!active || drag || (e.button!==0 && e.button!==1)) return;
@@ -191,7 +174,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
   for (const name of ["pointerup","pointercancel","lostpointercapture"])
     listen(input,name,e=>{if(drag?.id!==e.pointerId)return;
       const faceOn=name==="pointerup" && !drag.pan && camera.tilt<=3;
-      finishDrag(); if(faceOn) back();});
+      finishDrag(); if(faceOn && !chatNodeId) back();});
   function zoom(factor, dx=0, dy=0) {
     const old=camera.zoom; camera.zoom=clamp(old*factor,.45,5);
     const ratio=camera.zoom/old;
@@ -205,7 +188,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
   listen(stage,"keydown",e=>{
     if(!active || e.isComposing || e.keyCode === 229 || e.defaultPrevented)return;
     if(e.key==="Escape"){
-      if (chatNodeId && sessionChat.element.querySelector("#phoneActivityToggle[aria-expanded='true']")) return;
+      if (chatNodeId) return;
       e.preventDefault();back();return;
     }
     if(e.target!==input)return;
@@ -213,7 +196,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     if(dir){
       if(e.shiftKey){camera.panX+=dir[0]*32;camera.panY+=dir[1]*32;}
       else {camera.roll=angle(camera.roll+dir[0]*6);camera.tilt=clamp(camera.tilt-dir[1]*6,0,170);
-        if(dir[1]>0 && camera.tilt<=3) {back();e.preventDefault();return;}}
+        if(!chatNodeId && dir[1]>0 && camera.tilt<=3) {back();e.preventDefault();return;}}
       render();
     } else if (["+", "=", "-"].includes(e.key)) zoom(e.key==="-"?1/1.2:1.2);
     else return;

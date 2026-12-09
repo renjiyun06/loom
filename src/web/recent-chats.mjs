@@ -34,8 +34,8 @@ export function recentChats(root, overviewDatabase, ids, preferences, username) 
     const row = readDatabase(path.join(root, 'state', ...dir, 'conversation.sqlite'), db => db.prepare(`
       SELECT (SELECT json_extract(data,'$.createdAt') FROM messages ORDER BY sequence DESC LIMIT 1) AS message,
              (SELECT json_extract(data,'$.completedAt') FROM replies ORDER BY rowid DESC LIMIT 1) AS reply`).get());
-    return {id, at:Math.max(opened.get(id) || 0, tasks.get(id) || 0,
-      Date.parse(row?.message) || 0, Date.parse(row?.reply) || 0)};
+    const activityAt = Math.max(tasks.get(id) || 0, Date.parse(row?.message) || 0, Date.parse(row?.reply) || 0);
+    return {id, activityAt, at:Math.max(opened.get(id) || 0, activityAt)};
   });
   return {sessions:sessions.sort((a,b) => b.at-a.at), limit:chatTabLimit(preferences, username)};
 }

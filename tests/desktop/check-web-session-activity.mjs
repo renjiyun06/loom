@@ -1321,7 +1321,7 @@ async function verifyDepthView(page) {
   await page.click('#businessFit');
 }
 
-async function verifyCanvasKeyboard(page) {
+async function verifyCanvasKeyboard(page, publishChatActivity) {
   const panel = '#businessSessionChat', field = panel + ' textarea';
   const draftNames = () => page.$$eval(panel + ' .draft-files .attachment-name', nodes => nodes.map(el => el.textContent));
   const pasteFile = (name, content) => page.$eval(field, (el, name, content) => {
@@ -1386,7 +1386,8 @@ async function verifyCanvasKeyboard(page) {
     assert.equal(await page.$eval(panel + ' h2', el => el.textContent), id);
   }
   async function closeSession(id) {
-    await page.keyboard.press('Escape');
+    await page.focus('#businessCloseChat');
+    await page.keyboard.press('Enter');
     await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, button(id));
     assert.ok(await page.$('#railMonitor > #chatActivityPanel'));
     assert.ok(await page.$('#railMonitor > #callQueue'));
@@ -1450,8 +1451,15 @@ async function verifyCanvasKeyboard(page) {
   await page.mouse.up();
   assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert), 'Dragging the background can rotate the open panel');
   await page.mouse.click(corner.x, corner.y);
-  await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, button('main'));
-  assert.deepEqual(await flatPosition(), beforeOpen, 'Clicking outside returns to the same flat card position');
+  assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert), 'Clicking the canvas keeps the chat open');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert), 'Escape on the canvas keeps the chat open');
+  assert.equal(await page.$eval('#businessDepth', el => el.disabled), true);
+  await page.focus(field);
+  await page.keyboard.press('Escape');
+  assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert), 'Escape in the composer keeps the chat open');
+  await closeSession('main');
+  assert.deepEqual(await flatPosition(), beforeOpen, 'Closing returns to the same flat card position');
   await openSession('cedar');
   await checkAnchor('cedar');
   await page.waitForFunction(() => document.querySelector('#phoneActivitySummary').innerText.includes('cedar 工作'));
@@ -1537,7 +1545,7 @@ async function verifyCanvasKeyboard(page) {
   ]) {
     await page.click(trigger);
     if (host !== panel) {
-      await page.waitForSelector(panel, {hidden:true});
+      assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert));
       await page.click('#voiceRecipientList [data-id="main"]');
     }
     const toggle = host + ' #toggleRecording';
@@ -1559,7 +1567,7 @@ async function verifyCanvasKeyboard(page) {
     if (host === panel) await page.waitForSelector(trigger + ':enabled', {visible:true});
     else {
       await page.waitForSelector('#recordingStrip', {hidden:true});
-      await openSession('cedar');
+      assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert));
     }
     assert.equal(await page.$eval(field, el => el.value), '保留语音旁的文字草稿');
   }
@@ -1595,8 +1603,12 @@ async function verifyCanvasKeyboard(page) {
   await page.waitForSelector(panel + ' #newConversation:enabled');
   const tab = id => '#businessChatTabs button[data-id="' + id + '"]';
   const fixed = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
+  const order = () => page.$$eval('#businessChatTabs button', buttons => buttons.map(b => b.dataset.id));
+  assert.deepEqual(await order(), ['cedar','main']);
   await page.click(tab('main'));
   await page.waitForSelector(tab('main') + '[aria-pressed="true"]');
+  assert.deepEqual(await order(), ['cedar','main']);
+  assert.equal(await page.$eval(tab('main'), b => getComputedStyle(b).boxShadow), 'none');
   await page.waitForFunction(() => document.querySelector('#businessSessionChatTitle').textContent === 'main');
   await page.waitForFunction(() => document.querySelector('#businessSessionChat textarea').value === '从画布继续的草稿');
   // Wait until the destination card reaches the standing panel.
@@ -1609,9 +1621,14 @@ async function verifyCanvasKeyboard(page) {
   await checkAnchor('main');
   const moved = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
   assert.ok(Math.abs(fixed.x - moved.x) < 2 && Math.abs(fixed.y - moved.y) < 2);
-  // Simulate activity arriving from another client without moving the user's camera.
-  await page.evaluate(() => fetch('/api/business/recent-chats',{method:'POST',body:JSON.stringify({id:'cedar'})}));
-  await page.waitForFunction(() => document.querySelector('#businessChatTabs button').dataset.id === 'cedar');
+  // An arriving chat may enter the strip once the user's pointer leaves.
+  const nextSnapshot = page.waitForResponse(r => r.url().endsWith('/business/recent-chats') && r.request().method() === 'GET');
+  publishChatActivity('daily');
+  await nextSnapshot;
+  assert.deepEqual(await order(), ['cedar','main']);
+  await page.click(field);
+  await page.waitForFunction(() => document.querySelector('#businessChatTabs button').dataset.id === 'daily');
+  assert.deepEqual(await order(), ['daily','main','cedar']);
   assert.equal(await page.$eval(tab('main'), b => b.getAttribute('aria-pressed')), 'true');
   await checkAnchor('main');
   await page.evaluate(() => fetch('/api/preferences/chat-tabs', {method:'POST', body:JSON.stringify({limit:1})}));
@@ -2466,7 +2483,7 @@ async function verifyCanvasSessionDetails(page, expectedActivity) {
   await page.waitForSelector(sharedQueue + '[aria-expanded="false"]');
 }
 
-async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
+async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishChatActivity) {
   const nodes = '#businessCanvas .bc-node[data-node-id]';
   const zoom = () => page.$eval('#businessZoomValue', element => Number.parseFloat(element.textContent));
   async function checkConversation() {
@@ -2696,7 +2713,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(await page.$eval('[data-node-id="session:main"] .bc-title', el => el.textContent), 'main');
   assert.equal(await page.$eval('[data-node-id="session:cedar"] .bc-title', el => el.textContent), 'cedar');
   await verifyDepthView(page);
-  await verifyCanvasKeyboard(page);
+  await verifyCanvasKeyboard(page, publishChatActivity);
   const canvasRecorder = await verifyCanvasVoice(page);
   await verifyBusinessSessionStatus(page);
   await verifyCanvasSessionDetails(page, chatSnapshot);
@@ -3460,6 +3477,7 @@ async function run() {
   const scopedActivityReads = [];
   let chatTabLimit = 6;
   const visits = new Map();
+  const chatActivity = new Map([['cedar',Date.now()-1000]]);
   const chatModes = {main:[], cedar:[]};
   let modeWriteGate;
   let requestsFixture = createSessionRequestsFixture();
@@ -3516,7 +3534,8 @@ async function run() {
         else visits.set(data.id, Date.now());
       }
       return request.respond({contentType:'application/json',body:JSON.stringify({limit:chatTabLimit,
-        sessions:chatEntryIds.map(id => ({id,at:visits.get(id) || 0}))})});
+        sessions:chatEntryIds.map(id => ({id,activityAt:chatActivity.get(id) || 0,
+          at:Math.max(visits.get(id) || 0,chatActivity.get(id) || 0)}))})});
     }
     if (pathname === '/api/chat-entries') return request.respond({contentType: 'application/json',
       body: JSON.stringify({sessions: chatEntryIds})});
@@ -4479,7 +4498,11 @@ async function run() {
     try {
       await verifyBusinessPage(shell, origin, () => canvasConversation.messages.push({
         id: 'canvas-live', sequence: 65, role: 'assistant', text: '# 回复标题\n\n**画布里的新回复**',
-        attachments: [{id: 'handout', name: '讲义.pdf'}]}), jokeRuns);
+        attachments: [{id: 'handout', name: '讲义.pdf'}]}), jokeRuns, id => {
+          if (!chatEntryIds.includes(id)) chatEntryIds.push(id);
+          chatActivity.set(id,Date.now());
+        });
+      chatEntryIds.splice(chatEntryIds.indexOf('daily'),1);
       await verifyWorkspaceVoice(shell, origin);
     } finally { canvasConversation = undefined; }
   }

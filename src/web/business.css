@@ -46,7 +46,12 @@
   padding:.38rem .55rem; border-radius:var(--radius-sm); white-space:nowrap; cursor:pointer;
 }
 #businessChatTabs button[aria-pressed="true"], #businessAllChats button[aria-pressed="true"] {
-  background:var(--active); font-weight:var(--weight-emphasis); box-shadow:inset 0 -2px var(--ink);
+  background:var(--active);
+}
+@media (forced-colors: active) {
+  #businessChatTabs button[aria-pressed="true"], #businessAllChats button[aria-pressed="true"] {
+    background:Highlight; color:HighlightText; forced-color-adjust:none;
+  }
 }
 #businessAllChats summary { list-style:none; }
 #businessAllChats summary::-webkit-details-marker { display:none; }

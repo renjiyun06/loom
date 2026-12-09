@@ -1,19 +1,36 @@
 const week = 7 * 24 * 60 * 60 * 1000;
 
-export function visibleChatIds(ids, times, current, limit, now = Date.now()) {
-  const sorted = [...ids].sort((a,b) => (times.get(b) || 0) - (times.get(a) || 0));
-  if (sorted.length <= limit) return sorted;
-  const recent = sorted.filter(id => id === current || (times.get(id) || 0) >= now - week);
-  const selected = recent.slice(0, limit);
-  if (recent.includes(current) && !selected.includes(current)) selected[selected.length - 1] = current;
-  return selected;
+export function visibleChatIds(ids, rows, current, limit, previous = [], priorRows = rows, now = Date.now()) {
+  const activity = id => rows.get(id)?.activityAt || 0;
+  const eligible = ids.filter(id => ids.length <= limit || id === current || rows.get(id)?.at >= now - week);
+  const ranked = eligible.sort((a, b) => activity(b) - activity(a));
+  const showCurrent = ranked.includes(current);
+  const others = ranked.filter(id => id !== current);
+
+  // Keep untouched neighbors in order. A visit can fill a vacancy; only new
+  // messages, replies or task activity can displace a visible neighbor.
+  const ordered = previous.filter(id => others.includes(id));
+  for (const id of others) {
+    if (activity(id) <= (priorRows.get(id)?.activityAt || 0)) continue;
+    const old = ordered.indexOf(id);
+    if (old !== -1) ordered.splice(old, 1);
+    const before = ordered.findIndex(other => activity(other) < activity(id));
+    ordered.splice(before === -1 ? ordered.length : before, 0, id);
+  }
+  const slots = ordered.concat(others.filter(id => !ordered.includes(id))).slice(0, limit - Number(showCurrent));
+  if (showCurrent) {
+    const old = previous.indexOf(current);
+    const index = old >= 0 ? old : previous.length ? slots.length : ranked.indexOf(current);
+    slots.splice(Math.min(index, slots.length), 0, current);
+  }
+  return slots;
 }
 
 export function createChatTabs(chat, nameOf, select) {
   const panel = chat.element, tabs = panel.querySelector('#businessChatTabs');
   const all = panel.querySelector('#businessAllChats'), search = all.querySelector('input');
   const list = all.querySelector('[role="group"]'), empty = all.querySelector('p');
-  let current, times = new Map(), limit = 6, timer, request;
+  let current, rows = new Map(), order = [], limit = 6, timer, request;
 
   function buttons(host, ids) {
     const focus = host.contains(document.activeElement) ? document.activeElement : null;
@@ -33,15 +50,18 @@ export function createChatTabs(chat, nameOf, select) {
     for (const button of previous.values()) button.remove();
     if (focus?.isConnected && focus !== document.activeElement) focus.focus({preventScroll:true});
   }
-  function render() {
-    if (!current) return;
+  function renderTabs(nextRows = rows) {
     const ids = chat.ids();
-    buttons(tabs, visibleChatIds(ids, times, current, limit));
+    order = visibleChatIds(ids, nextRows, current, limit, order, rows);
+    rows = nextRows;
+    buttons(tabs, order);
     all.hidden = ids.length <= limit;
     if (all.hidden) all.open = false;
+  }
+  function renderList() {
     if (all.open) {
       const term = search.value.trim().toLocaleLowerCase();
-      const matches = ids.filter(id => (id + ' ' + nameOf(id)).toLocaleLowerCase().includes(term));
+      const matches = chat.ids().filter(id => (id + ' ' + nameOf(id)).toLocaleLowerCase().includes(term));
       buttons(list, matches);
       empty.hidden = matches.length > 0;
     }
@@ -54,10 +74,14 @@ export function createChatTabs(chat, nameOf, select) {
     try {
       const result = await chat.recent(AbortSignal.any([active.signal, AbortSignal.timeout(8000)]));
       if (request !== active) return;
-      times = new Map(result.sessions.map(row => [row.id, row.at]));
-      limit = result.limit;
-      if (!tabs.matches(':active') && !list.matches(':active')) render();
-    } catch { /* Keep the last snapshot and retry while this panel is visible. */ }
+      // Hold the hit targets still while the user points at or navigates the tabs.
+      if (!order.length || !(all.open || tabs.matches(':hover, :active') || tabs.querySelector(':focus-visible'))) {
+        limit = result.limit;
+        renderTabs(new Map(result.sessions.map(row => [row.id, row])));
+      }
+    } catch {
+      if (request === active && !order.length) renderTabs();
+    }
     finally {
       if (request === active) {
         request = null;
@@ -73,9 +97,9 @@ export function createChatTabs(chat, nameOf, select) {
   });
   all.addEventListener('toggle', () => {
     search.value = '';
-    if (all.open) { render(); search.focus({preventScroll:true}); }
+    if (all.open) { renderList(); search.focus({preventScroll:true}); }
   });
-  search.addEventListener('input', render);
+  search.addEventListener('input', renderList);
   panel.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !all.open) return;
     event.preventDefault();
@@ -87,17 +111,16 @@ export function createChatTabs(chat, nameOf, select) {
   });
   return {
     show(id) {
-      clearTimeout(timer);
-      request?.abort();
-      request = null;
+      const opening = !current;
       current = id;
-      times.set(id, Date.now());
-      render();
-      const written = chat.visit(id);
-      written.then(() => { if (current === id) refresh(); });
+      if (rows.size || !opening) renderTabs();
+      chat.visit(id);
+      if (opening) refresh();
     },
     hide() {
       current = null;
+      order = [];
+      tabs.replaceChildren();
       clearTimeout(timer);
       request?.abort();
       request = null;

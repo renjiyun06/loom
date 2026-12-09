@@ -11,13 +11,34 @@ import {recentChats} from '../src/web/recent-chats.mjs';
 test('the active chat occupies one slot even when quiet, and old or empty chats stay in the full list', () => {
   const now = Date.now(), week = 7 * 86400000;
   const ids = ['open','today','last-week','eight-days','new',...Array.from({length:25}, (_,i) => 'other'+i)];
-  const times = new Map([['today',now],['last-week',now-week],['eight-days',now-week-1]]);
-  assert.deepEqual(visibleChatIds(ids,times,'open',6,now), ['today','last-week','open']);
-  assert.deepEqual(visibleChatIds(ids,times,'open',2,now), ['today','open']);
-  assert.deepEqual(visibleChatIds(ids,times,'open',1,now), ['open']);
-  assert.deepEqual(visibleChatIds(['open','new'],times,'open',2,now), ['open','new']);
-  times.set('other4',now+1);
-  assert.deepEqual(visibleChatIds(ids,times,'open',3,now+1), ['other4','today','open']);
+  const rows = new Map([['today',now],['last-week',now-week],['eight-days',now-week-1]]
+    .map(([id,at]) => [id,{at,activityAt:at}]));
+  const visible = (ids,limit) => visibleChatIds(ids,rows,'open',limit,[],rows,now);
+  assert.deepEqual(visible(ids,6), ['today','last-week','open']);
+  assert.deepEqual(visible(ids,2), ['today','open']);
+  assert.deepEqual(visible(ids,1), ['open']);
+  assert.deepEqual(visible(['open','new'],2), ['open','new']);
+  rows.set('other4',{at:now+1,activityAt:now+1});
+  assert.deepEqual(visible(ids,3), ['other4','today','open']);
+});
+
+test('selection holds its slot, visits leave neighbors still and fresh work can enter from overflow', () => {
+  const now = Date.now(), ids = ['main','cedar','daily','alder','quiet'];
+  let rows = new Map(ids.map((id,i) => [id,{at:now-i,activityAt:now-i}]));
+  let order = visibleChatIds(ids,rows,'main',4);
+  const update = (current, changes = [], limit = 4) => {
+    const next = new Map([...rows, ...changes]);
+    order = visibleChatIds(ids,next,current,limit,order,rows);
+    rows = next;
+    return order;
+  };
+  assert.deepEqual(update('daily',[['daily',{at:now+10,activityAt:now-2}]]), ['main','cedar','daily','alder']);
+  assert.deepEqual(update('daily',[['quiet',{at:now+20,activityAt:now+20}]]), ['quiet','main','daily','cedar']);
+  assert.deepEqual(update('daily',[['daily',{at:now+30,activityAt:now+30}]]), ['quiet','main','daily','cedar']);
+  assert.deepEqual(update('cedar'), ['quiet','main','daily','cedar']);
+  assert.deepEqual(update('alder'), ['quiet','main','daily','alder']);
+  assert.deepEqual(update('alder',[],2), ['quiet','alder']);
+  assert.deepEqual(update('alder',[],1), ['alder']);
 });
 
 test('recent activity uses durable opens, messages, replies and task starts and completions', t => {
@@ -46,4 +67,6 @@ test('recent activity uses durable opens, messages, replies and task starts and 
   assert.equal(read().sessions[0].id,'main');
   prefs.db.prepare('INSERT INTO chat_visits VALUES (?,?,?)').run('owner','new',Date.parse('2026-12-10T00:00:00Z'));
   assert.deepEqual(read().sessions.map(x => x.id), ['new','main','done','working']);
+  assert.equal(read().sessions[0].activityAt,0);
+  assert.equal(read().sessions[1].activityAt,Date.parse('2026-12-09T10:00:00Z'));
 });

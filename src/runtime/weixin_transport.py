@@ -3,8 +3,6 @@
 import argparse
 import base64
 from contextlib import closing, contextmanager
-import ctypes
-from ctypes import wintypes
 import json
 from pathlib import Path
 import re
@@ -19,6 +17,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 import weixin_media as media
+import windows_dpapi
 
 
 BASE = "https://ilinkai.weixin.qq.com"
@@ -91,29 +90,11 @@ def request(operation, *, origin=BASE, params=None, data=None, token=None, timeo
     return result
 
 
-class DataBlob(ctypes.Structure):
-    _fields_ = [("size", wintypes.DWORD), ("data", ctypes.c_void_p)]
-
-
 def dpapi(value, protect):
-    """Encrypt credentials for the Windows account running Loom."""
-    crypt = ctypes.WinDLL("crypt32", use_last_error=True)
-    free = ctypes.WinDLL("kernel32").LocalFree
-    free.argtypes = [ctypes.c_void_p]
-    free.restype = ctypes.c_void_p
-    buffer = ctypes.create_string_buffer(value)
-    source = DataBlob(len(value), ctypes.addressof(buffer))
-    output = DataBlob()
-    transform = crypt.CryptProtectData if protect else crypt.CryptUnprotectData
-    transform.argtypes = [ctypes.POINTER(DataBlob), ctypes.c_void_p, ctypes.c_void_p,
-                          ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(DataBlob)]
-    transform.restype = wintypes.BOOL
-    if not transform(ctypes.byref(source), None, None, None, None, 1, ctypes.byref(output)):
-        raise TransportError("Windows could not access the Weixin binding credential")
     try:
-        return ctypes.string_at(output.data, output.size)
-    finally:
-        free(output.data)
+        return windows_dpapi.dpapi(value, protect)
+    except OSError as error:
+        raise TransportError("Windows could not access the Weixin binding credential") from error
 
 
 def database_file(root):

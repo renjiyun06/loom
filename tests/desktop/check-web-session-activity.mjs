@@ -989,8 +989,9 @@ function businessFixture(pathname, params) {
     return {entry:{name:'README.md',previewable:true,url:'/description-fixture'}};
   }
   if (pathname === '/api/business/project-snapshot') {
-    return {snapshot: params.get('project') === 'chord' ? {generatedAt: createdAt, firstSequence: 1,
-      lastSequence: 3, turnCount: 3, text: '# 教学目标\n\n准备**平面几何**讲义。\n\n' + '备课记录。\n\n'.repeat(55)} : null};
+    return {snapshot: params.get('project') === 'chord' ? {generatedAt: createdAt, turnCount: 3,
+      coverageByChat:{main:{turnCount:2,firstSequence:1,lastSequence:3},cedar:{turnCount:1,firstSequence:1,lastSequence:1}},
+      text: '# 教学目标\n\n准备**平面几何**讲义。\n\n' + '备课记录。\n\n'.repeat(55)} : null};
   }
   if (pathname === '/api/business/handoffs') {
     const id = 'fixture-card', from = 'main', to = 'cedar';
@@ -3093,7 +3094,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
   await page.keyboard.press('ArrowRight');
   await page.waitForSelector(reader + ' strong', {visible: true});
   assert.equal(await page.$eval(reader + ' strong', el => el.textContent), '平面几何');
-  assert.deepEqual(await page.$$eval(reader + ' .bc-snapshot-meta dd', nodes => nodes.slice(0,2).map(el => el.textContent)), ['3 条归属对话','1–3']);
+  assert.deepEqual(await page.$$eval(reader + ' .bc-snapshot-meta dd', nodes => nodes.slice(0,2).map(el => el.textContent)),
+    ['3 条归属对话','cedar #1–1（1 条）、main #1–3（2 条）']);
   await checkCardTheme('strong', 'h2', '.bc-snapshot-meta');
   await page.click('#businessZoomIn');
   await checkCardTheme('strong', 'h2', '.bc-snapshot-meta');

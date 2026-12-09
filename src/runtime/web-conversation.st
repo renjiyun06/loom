@@ -4,23 +4,35 @@ web := (Object << #LMWebConversation slots: #(); package: 'Loom-Conversation') i
 web class compile: 'conversation
  ^ LMWebChatScope value ifNil: [Smalltalk globals at: #LoomConversation]'.
 web class compile: 'businessInventory
- | projects scheduler |
+ | projects scheduler counts |
  projects := Smalltalk globals at: #LoomProjects ifAbsent: [ nil ].
  scheduler := Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ].
+ counts := self projectMessageCounts.
  ^ Dictionary new
-  at: ''projects'' put: (projects ifNotNil: [ projects list collect: [ :p | self canvasProject: p ] ]);
+  at: ''projects'' put: (projects ifNotNil: [ projects list collect: [ :p | self canvasProject: p messageCounts: counts ] ]);
   at: ''programs'' put: (LoomBusinessPrograms list collect: [ :entry | self canvasProgram: entry ]);
   at: ''zhihu'' put: (Smalltalk globals includesKey: #LoomZhihuReader);
   at: ''schedules'' put: (scheduler ifNotNil: [ scheduler tasks ]);
   yourself'.
 web class compile: 'canvasProject: project
+ ^ self canvasProject: project messageCounts: self projectMessageCounts'.
+web class compile: 'projectMessageCounts
+ | counts |
+ counts := Dictionary new.
+ [ LMChatEntries conversations do: [ :chat |
+  chat store database: [ :db |
+   (db execute: ''SELECT json_array(project_id,count(*)) FROM message_projects GROUP BY project_id'') do: [ :json |
+    | row |
+    row := STONJSON fromString: json.
+    counts at: row first put: (counts at: row first ifAbsent: [ 0 ]) + row second ] ] ] ]
+  on: Error do: [ :error | ^ nil ].
+ ^ counts'.
+web class compile: 'canvasProject: project messageCounts: counts
  "Only describe the registered project supplied by the inventory. Publish file names and snapshot coverage."
  | materials snapshot messageCount |
  materials := [ project materials ] on: Error do: [ :error | nil ].
  snapshot := [ project snapshot ] on: Error do: [ :error | nil ].
- messageCount := [ self store database: [ :db |
-  (db execute: ''SELECT count(*) FROM message_projects WHERE project_id=?'' values: { project id }) first asInteger ] ]
-  on: Error do: [ :error | nil ].
+ messageCount := counts ifNotNil: [ counts at: project id ifAbsent: [ 0 ] ].
  ^ Dictionary new at: ''id'' put: project id; at: ''name'' put: project name; at: ''sessionIds'' put: project sessionIds;
   at: ''messageCount'' put: messageCount; at: ''materialCount'' put: (materials ifNotNil: #size);
   at: ''materialNames'' put: (materials ifNil: [ #() ] ifNotNil: [
@@ -29,7 +41,7 @@ web class compile: 'canvasProject: project
    materials collect: [ :each | Dictionary new at: ''id'' put: each id; at: ''name'' put: each name; yourself ] ]);
   at: ''snapshot'' put: (snapshot ifNotNil: [ | summary |
    summary := Dictionary new.
-   #(''generatedAt'' ''turnCount'' ''firstSequence'' ''lastSequence'') do: [ :key |
+   #(''generatedAt'' ''turnCount'' ''firstSequence'' ''lastSequence'' ''coverageByChat'') do: [ :key |
     snapshot at: key ifPresent: [ :value | summary at: key put: value ] ].
    summary ]);
   yourself'.
@@ -47,7 +59,7 @@ web class compile: 'snapshotForProject: id
  ^ Dictionary new at: ''snapshot'' put: (project snapshot ifNotNil: [ :snapshot |
   | reading |
   reading := Dictionary new.
-  #(''text'' ''generatedAt'' ''turnCount'' ''firstSequence'' ''lastSequence'') do: [ :key |
+  #(''text'' ''generatedAt'' ''turnCount'' ''firstSequence'' ''lastSequence'' ''coverageByChat'') do: [ :key |
    snapshot at: key ifPresent: [ :value | reading at: key put: value ] ].
   reading ]); yourself'.
 web class compile: 'canvasProgram: entry

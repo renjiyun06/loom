@@ -40,9 +40,6 @@ Smalltalk globals at: #LoomBusinessPrograms ifAbsentPut: [ | catalog |
  catalog register: 'github-trending' name: 'GitHub Trending' description: '汇总 GitHub 热门仓库，并保存逐个仓库的分析。'
   receiver: #LoomGitHubTrending selector: #runIn:limit: application: 'github-trending'
   instructions: '「跑一下 Trending」时用 LoomGitHubTrending runIn: loomRun limit: 3。日、周、月榜按仓库去重。默认最多 3 个，指定数量传正整数，全部传 nil。逐项答复 analyzeTrendingRepository:，结果存入 repositories.sqlite 并在当前对话展示。只问具体链接时分析该仓库。定时配置看 LoomScheduler tasks。'.
- catalog register: 'project-snapshot' name: '生成项目快照' description: '根据项目的归属对话生成并保存最新快照。'
-  receiver: #LoomProjectSnapshots selector: #refresh:in: application: 'project-snapshot'
-  instructions: '「刷新项目快照」用 LoomProjectSnapshots refresh: projectId in: loomRun，传已登记项目 ID，答复 synthesizeProjectSnapshot:。最多 4000 字的快照涵盖目标、现状、决策和待办，和引用一起存入 snapshots.sqlite。「看上次快照」用 LoomProjectSnapshots latestFor: projectId。'.
  catalog register: 'session-requests' name: '跨会话交办' description: '把请求交给指定会话办理，并将结果送回发起会话。'
   receiver: #LoomSessionRequests selector: #submit:to:in: application: 'session-requests'
   instructions: '「交给另一个会话办理」用 LoomSessionRequests submit: request to: target in: loomRun。target 为已登记会话，提交后得到委托编号，可用 LoomSessionRequests at: id 查询。完成后回送发起会话。'.
@@ -50,6 +47,9 @@ Smalltalk globals at: #LoomBusinessPrograms ifAbsentPut: [ | catalog |
   receiver: #LoomGtVoice selector: #submit:message: application: 'voice'
   instructions: '用户在主对话提交录音后自动进入转录队列。录音识别完成后交给主会话发布纠正稿，并在同一次调用答复。'.
  catalog ].
+(Smalltalk globals at: #LoomBusinessPrograms) register: 'project-snapshot' name: '生成项目快照' description: '汇总所有已登记聊天入口中归属于该项目的对话，生成最新快照。'
+ receiver: #LoomProjectSnapshots selector: #refresh:in: application: 'project-snapshot'
+ instructions: '「刷新项目快照」用 LoomProjectSnapshots refresh: projectId in: loomRun。答复 synthesizeProjectSnapshot:，通读按时间合并的归属消息，用每条记录的 sourceRef（如 cedar#42）引用，返回 text 和 sourceRefs。快照最多 4000 字。「看上次快照」用 LoomProjectSnapshots latestFor: projectId。'.
 (Smalltalk globals at: #LoomBusinessPrograms) register: 'post-message' name: '主动发送网页消息' description: '在原问题下发布进度或后续结果，也可发送独立通知。'
  receiver: #LoomConversation selector: #postAssistantMessage:inReplyTo: application: 'conversation'
  instructions: '处理网页提问时用 context postAssistantMessage: text，自动绑定本次原问题。异步回报用原会话 postAssistantMessage: text id: stableId projectIds: ids inReplyTo: originalId。独立通知仍可用 conversation postAssistantMessage: text。'.

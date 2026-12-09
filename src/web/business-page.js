@@ -1159,8 +1159,10 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
           if (!snapshot) { panel.textContent = "尚未生成项目快照。"; return; }
           const when = snapshot.generatedAt && new Date(snapshot.generatedAt).toLocaleString("zh-CN", {hour12: false});
           const count = snapshot.turnCount == null ? "" : snapshot.turnCount + " 条归属对话";
-          const range = snapshot.firstSequence != null && snapshot.lastSequence != null ?
-            snapshot.firstSequence + "–" + snapshot.lastSequence : "";
+          const ranges = Object.entries(snapshot.coverageByChat ?? {}).sort(([a],[b]) => a.localeCompare(b));
+          const range = ranges.length ? ranges.map(([id, part]) =>
+            id + " #" + part.firstSequence + "–" + part.lastSequence + "（" + part.turnCount + " 条）").join("、") :
+            snapshot.firstSequence != null && snapshot.lastSequence != null ? "main #" + snapshot.firstSequence + "–" + snapshot.lastSequence : "";
           const content = element("div", "message-text");
           const provenance = factList(["覆盖对话", count], ["对话序号", range], ["生成时间", when]);
           provenance.classList.add("bc-snapshot-meta");

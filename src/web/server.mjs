@@ -18,6 +18,7 @@ import {createConversationReader} from './conversation-reader.mjs';
 import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from './session-requests-reader.mjs';
 import {readBusinessSources} from './business-sources.mjs';
 import {readReplyCompletions} from './reply-completions.mjs';
+import {chatTabLimit, recentChats} from './recent-chats.mjs';
 import {createReplyPush, validPushSubscription} from './reply-push.mjs';
 import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
@@ -75,6 +76,7 @@ const assets = new Map([
   ['/metadata-row.js', ['metadata-row.js', 'text/javascript; charset=utf-8']],
   ['/business-canvas.js', ['business-canvas.js', 'text/javascript; charset=utf-8']],
   ['/business-depth.js', ['business-depth.js', 'text/javascript; charset=utf-8']],
+  ['/business-chat-tabs.js', ['business-chat-tabs.js', 'text/javascript; charset=utf-8']],
   ['/business-scene.js', ['business-scene.js', 'text/javascript; charset=utf-8']],
   ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'text/javascript; charset=utf-8']],
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],
@@ -686,7 +688,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
-      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
+      '/api/business/sources', '/api/business/recent-chats', '/api/preferences/chat-tabs', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
       '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -728,6 +730,23 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && url.pathname === '/api/chat-entries') {
       respond(response, 200, {sessions: chatEntryIds});
+    } else if (url.pathname === '/api/business/recent-chats' && method === 'GET') {
+      respond(response, 200, recentChats(businessRoot, overviewDatabase, chatEntryIds, loginSessions.db, username));
+    } else if (url.pathname === '/api/business/recent-chats' && method === 'POST') {
+      const {id} = await jsonBody(request, 512, '最近会话') ?? {};
+      if (!chatEntryIds.includes(id)) throw new WebError(400, '请选择已登记的聊天会话。');
+      const at = Date.now();
+      loginSessions.db.prepare(`INSERT INTO chat_visits VALUES (?,?,?) ON CONFLICT(username,chat)
+        DO UPDATE SET opened_at=max(opened_at,excluded.opened_at)`).run(username,id,at);
+      respond(response, 200, {id,at});
+    } else if (url.pathname === '/api/preferences/chat-tabs' && ['GET','POST'].includes(method)) {
+      if (method === 'POST') {
+        const {limit} = await jsonBody(request, 128, '会话标签设置') ?? {};
+        if (!Number.isInteger(limit) || limit < 1 || limit > 99) throw new WebError(400, '请输入 1 至 99 的整数。');
+        loginSessions.db.prepare(`INSERT INTO chat_tab_preferences VALUES (?,?) ON CONFLICT(username)
+          DO UPDATE SET tab_limit=excluded.tab_limit`).run(username, limit);
+      }
+      respond(response, 200, {limit: chatTabLimit(loginSessions.db, username)});
     } else if (replyPush && method === 'GET' && url.pathname === '/api/reply-push/key') {
       respond(response, 200, {key:(await replyPush.keys()).publicKey});
     } else if (replyPush && method === 'POST' && url.pathname === '/api/reply-push') {

@@ -1564,7 +1564,7 @@ async function verifyCanvasKeyboard(page) {
     assert.equal(await page.$eval(field, el => el.value), '保留语音旁的文字草稿');
   }
   assert.deepEqual(await draftNames(), []);
-  await page.click(panel + ' header button');
+  await page.click('#businessCloseChat');
   await page.waitForFunction(() => !document.querySelector('.desktop-business-stage').hasAttribute('data-depth'));
   assert.ok(await page.$eval('#chat', el => window.originalChatControls.every(node => el.contains(node))));
   assert.equal(await page.$eval('#chat #messageInput', el => el.value), '从画布继续的草稿');
@@ -1593,7 +1593,46 @@ async function verifyCanvasKeyboard(page) {
   assert.equal(await page.$eval(panel + ' #openSettings', el => el.disabled), true);
   await page.evaluate(() => window.finishCedarReset());
   await page.waitForSelector(panel + ' #newConversation:enabled');
+  const tab = id => '#businessChatTabs button[data-id="' + id + '"]';
+  const fixed = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
+  await page.click(tab('main'));
+  await page.waitForSelector(tab('main') + '[aria-pressed="true"]');
+  await page.waitForFunction(() => document.querySelector('#businessSessionChatTitle').textContent === 'main');
+  await page.waitForFunction(() => document.querySelector('#businessSessionChat textarea').value === '从画布继续的草稿');
+  // Wait until the destination card reaches the standing panel.
+  await page.waitForFunction(() => {
+    const shape = document.querySelector('#businessCanvas [data-node-id="session:main"] .bc-shape');
+    const point = new DOMPoint(shape.getBBox().width/2, 2).matrixTransform(shape.getScreenCTM());
+    const box = document.querySelector('#businessSessionChat').getBoundingClientRect();
+    return Math.hypot(point.x - box.x - box.width/2, point.y - box.bottom) < 2;
+  });
+  await checkAnchor('main');
+  const moved = await page.$eval(panel, el => el.getBoundingClientRect().toJSON());
+  assert.ok(Math.abs(fixed.x - moved.x) < 2 && Math.abs(fixed.y - moved.y) < 2);
+  // Simulate activity arriving from another client without moving the user's camera.
+  await page.evaluate(() => fetch('/api/business/recent-chats',{method:'POST',body:JSON.stringify({id:'cedar'})}));
+  await page.waitForFunction(() => document.querySelector('#businessChatTabs button').dataset.id === 'cedar');
+  assert.equal(await page.$eval(tab('main'), b => b.getAttribute('aria-pressed')), 'true');
+  await checkAnchor('main');
+  await page.evaluate(() => fetch('/api/preferences/chat-tabs', {method:'POST', body:JSON.stringify({limit:1})}));
+  await page.waitForSelector('#businessAllChats', {visible:true});
+  await page.click('#businessAllChats summary');
+  await page.type('#businessAllChats input', 'ced');
+  await page.click('#businessAllChats button[data-id="cedar"]');
+  await page.waitForSelector(tab('cedar') + '[aria-pressed="true"]');
+  assert.equal(await page.$$eval('#businessChatTabs button', rows => rows.length), 1);
   await closeSession('cedar');
+  await page.click('#openGlobalSettings');
+  await page.waitForFunction(() => {
+    const field = document.querySelector('#businessChatLimit');
+    return !field.disabled && field.value === '1';
+  });
+  await page.$eval('#businessChatLimit', field => { field.value = '6'; field.dispatchEvent(new Event('input')); });
+  const savedLimit = page.waitForResponse(response => response.url().endsWith('/preferences/chat-tabs') && response.request().method() === 'POST');
+  await page.click('#saveGlobalSettings');
+  assert.equal((await (await savedLimit).json()).limit, 6);
+  await page.waitForSelector('#globalSettingsDialog', {hidden:true});
+  await page.click('#businessFit');
 }
 
 async function verifyCanvasVoice(page) {
@@ -3340,6 +3379,7 @@ async function run() {
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],
     ['/business-depth.js', ['business-depth.js', 'application/javascript']],
+    ['/business-chat-tabs.js', ['business-chat-tabs.js', 'application/javascript']],
     ['/business-scene.js', ['business-scene.js', 'application/javascript']],
     ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'application/javascript']],
     ['/vendor/katex.min.js', ['node_modules/katex/dist/katex.min.js', 'application/javascript']],
@@ -3418,6 +3458,8 @@ async function run() {
   const sessionListReads = [];
   const chatEntryIds = chatOnly ? ['main', 'daily', 'cedar'] : ['main', 'cedar'];
   const scopedActivityReads = [];
+  let chatTabLimit = 6;
+  const visits = new Map();
   const chatModes = {main:[], cedar:[]};
   let modeWriteGate;
   let requestsFixture = createSessionRequestsFixture();
@@ -3465,6 +3507,16 @@ async function run() {
       const headers = {'accept-ranges': 'bytes'};
       if (range) headers['content-range'] = `bytes ${start}-${end}/${wav.length}`;
       return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
+    }
+    if (pathname === '/api/business/recent-chats' || pathname === '/api/preferences/chat-tabs') {
+      if (!signedIn) return request.respond({status:401});
+      if (request.method() === 'POST') {
+        const data = JSON.parse(request.postData());
+        if (pathname.endsWith('chat-tabs')) chatTabLimit = data.limit;
+        else visits.set(data.id, Date.now());
+      }
+      return request.respond({contentType:'application/json',body:JSON.stringify({limit:chatTabLimit,
+        sessions:chatEntryIds.map(id => ({id,at:visits.get(id) || 0}))})});
     }
     if (pathname === '/api/chat-entries') return request.respond({contentType: 'application/json',
       body: JSON.stringify({sessions: chatEntryIds})});

@@ -643,6 +643,23 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(publicOrigin, message.audio.url, {headers: {Origin: otherPort}})).status, 401);
   assert.equal((await request(lan, message.audio.url)).status, 401);
 
+  await t.test('recent chat visits and tab limits are persistent across logged-in origins', async () => {
+    const change = (route, data, origin=publicOrigin) => request(publicOrigin,route,{
+      method:'POST',headers:{Origin:origin, Authorization,'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const recents = '/api/business/recent-chats', preference = '/api/preferences/chat-tabs';
+    assert.equal((await request(publicOrigin,recents)).status,401);
+    assert.equal((await change(recents,{id:'main'},otherPort)).status,403);
+    assert.equal((await change(recents,{id:'unknown'})).status,400);
+    assert.equal((await change(preference,{limit:0})).status,400);
+    assert.equal((await change(preference,{limit:3})).status,200);
+    const touch = await change(recents,{id:'cedar'});
+    assert.equal(touch.status,200);
+    const saved = JSON.parse((await request(lan,recents,{headers:{Cookie}})).body);
+    assert.equal(saved.limit,3);
+    assert.ok(saved.sessions.find(row => row.id==='cedar').at >= JSON.parse(touch.body).at);
+    assert.equal(saved.sessions.some(row => row.id==='zhihu'),false);
+  });
+
   await t.test('the account playback rate is shared across origins and rejects unsupported speeds', async () => {
     const save = (rate, headers) => request(publicOrigin, '/api/preferences/playback', {
       method: 'POST', headers: {Origin: publicOrigin, 'Content-Type': 'application/json', ...headers},

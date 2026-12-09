@@ -37,9 +37,24 @@
   display:grid; grid-template:auto minmax(0,1fr) auto / minmax(0,1fr); overflow:hidden;
   border:var(--border-width) solid var(--focus-line); border-radius:var(--radius-md); background:var(--background); color:var(--ink);
 }
-.bc-standing-chat > header { display:flex; align-items:center; justify-content:space-between; padding:.35rem .6rem .35rem 1rem; border-bottom:var(--border-width) solid var(--line); }
+.bc-standing-chat > header { position:relative; z-index:2; display:flex; align-items:center; gap:.45rem; padding:.35rem .6rem; border-bottom:var(--border-width) solid var(--line); }
 .bc-standing-chat > header h2 { margin:0; font-size:var(--type-subheading); }
-.bc-standing-chat > header button { width:2rem; }
+#businessCloseChat { flex:none; width:2rem; }
+#businessChatTabs { display:flex; flex:1; flex-wrap:wrap; min-width:0; max-height:5.5rem; gap:.18rem; overflow:auto; }
+#businessChatTabs button, #businessAllChats button, #businessAllChats summary {
+  color:var(--ink); font:inherit; font-size:var(--type-small); background:transparent; border:0;
+  padding:.38rem .55rem; border-radius:var(--radius-sm); white-space:nowrap; cursor:pointer;
+}
+#businessChatTabs button[aria-pressed="true"], #businessAllChats button[aria-pressed="true"] {
+  background:var(--active); font-weight:var(--weight-emphasis); box-shadow:inset 0 -2px var(--ink);
+}
+#businessAllChats summary { list-style:none; }
+#businessAllChats summary::-webkit-details-marker { display:none; }
+.bc-chat-list { position:absolute; right:.6rem; top:100%; width:min(18rem,95%); padding:.5rem; border:var(--border-width) solid var(--line); background:var(--surface); border-radius:var(--radius-md); }
+.bc-chat-list input { width:100%; font:inherit; }
+.bc-chat-list [role="group"] { display:grid; max-height:min(28vh,15rem); overflow-y:auto; margin-top:.35rem; }
+.bc-chat-list button { text-align:start; }
+.bc-chat-list p { margin:.4rem; color:var(--muted); font-size:var(--type-small); }
 .bc-standing-chat :is(#chatPicker, #phoneBusinessTab) { display:none; }
 .bc-standing-chat .draft-files { max-height:6rem; overflow-y:auto; }
 #businessDepth[aria-pressed="true"] { background: var(--active); }

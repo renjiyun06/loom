@@ -149,6 +149,7 @@ async function refreshChatEntries() {
 function selectChat(id) {
   if (!authenticated || !registeredChats.includes(id) || pendingSend() || recording || toolbarAction) return;
   bindChat(id);
+  recordChatVisit(id);
   syncWorkspacePage();
 }
 
@@ -381,15 +382,39 @@ function bindChat(id, leavingPosition) {
   refreshState();
 }
 
+// Preserve the order of rapid deliberate selections, including across surfaces.
+let visitWrite = Promise.resolve();
+function recordChatVisit(id) {
+  visitWrite = visitWrite.then(() => api("business/recent-chats", {method:"POST",
+    headers:{"Content-Type":"application/json"}, body:JSON.stringify({id}), signal:AbortSignal.timeout(5000)}))
+    .catch(error => { if (error.status === 401) leaveChat(signInExpired); });
+  return visitWrite;
+}
+
 function businessSessionChat() {
   const panel = $("businessSessionChat");
   return {
-    element: panel, input: messageInput, close: panel.querySelector("header button"),
+    element: panel, input: messageInput, close: $("businessCloseChat") ?? panel.querySelector("header button"),
+    ids: () => registeredChats,
+    async recent(signal) {
+      const snapshot = await api("business/recent-chats", {signal});
+      const eligible = new Set(snapshot.sessions.map(row => row.id));
+      if (eligible.size !== registeredChats.length || registeredChats.some(id => !eligible.has(id))) {
+        nextChatEntriesRead = 0;
+        await refreshChatEntries();
+      }
+      return snapshot;
+    },
+    visit: recordChatVisit, canSwitch() {
+      if (!recording && !toolbarAction) return true;
+      showToolbarNotice(recording ? "请先完成或取消录音，再切换会话。" : "会话操作完成后即可切换。", 3000);
+      return false;
+    },
     show({sessionId, title}) {
       const position = rememberChatPosition();
-      chatBeforePanel = chatId;
+      chatBeforePanel ??= chatId;
       $("businessSessionChatTitle").textContent = title;
-      panel.append(messageScroll, chatBottom);
+      if (chatBottom.parentElement !== panel) panel.append(messageScroll, chatBottom);
       bindChat(sessionId, position);
       syncWorkspacePage();
       resizeComposer();
@@ -1121,9 +1146,10 @@ navigator.serviceWorker?.addEventListener("message", event => {
 });
 
 function openReplyChat(chat, id) {
-  if (chatBeforePanel) $("businessSessionChat").querySelector("header button").click();
+  if (chatBeforePanel) ($("businessCloseChat") ?? $("businessSessionChat").querySelector("header button")).click();
   location.hash = "chat";
   bindChat(chat);
+  recordChatVisit(chat);
   syncWorkspacePage();
   replyTarget = id + "-assistant";
   revealReply();
@@ -1337,6 +1363,13 @@ function applyPlaybackPreference(value) {
 function showGlobalSettings() {
   if (!authenticated || globalSettingsDialog.open) return;
   globalDraft = {};
+  const draft = globalDraft, limitField = $("businessChatLimit");
+  if (limitField) {
+    limitField.disabled = true;
+    api("preferences/chat-tabs").then(({limit}) => {
+      if (globalDraft === draft) { limitField.value = limit; limitField.disabled = false; }
+    }).catch(error => { if (globalDraft === draft) showError("globalSettingsError", error.message); });
+  }
   boardDefaultSpeed.value = String(savedPlayback.rate);
   boardAutoNarrate.checked = savedPlayback.autoNarrate === true;
   showError("globalSettingsError");
@@ -1362,6 +1395,9 @@ boardDefaultSpeed.addEventListener("change", () => {
   const rate = Number(boardDefaultSpeed.value);
   globalDraft.rate = rate === savedPlayback.rate ? undefined : rate;
   showError("globalSettingsError");
+});
+$("businessChatLimit")?.addEventListener("input", event => {
+  if (globalDraft) globalDraft.chatTabLimit = event.target.valueAsNumber;
 });
 boardAutoNarrate.addEventListener("change", () => {
   globalDraft.autoNarrate = boardAutoNarrate.checked === savedPlayback.autoNarrate ? undefined : boardAutoNarrate.checked;
@@ -1389,6 +1425,10 @@ $("globalSettingsForm").addEventListener("submit", async event => {
       }
     }
     if (draft !== globalDraft || !globalSettingsDialog.open) return;
+    if (draft.chatTabLimit !== undefined) {
+      await api("preferences/chat-tabs", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({limit:draft.chatTabLimit})});
+    }
     if (draft.rate !== undefined || draft.autoNarrate !== undefined) {
       applyPlaybackPreference(await api("preferences/playback", {method:"POST",
         headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate: draft.rate, autoNarrate: draft.autoNarrate})}));

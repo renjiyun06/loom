@@ -413,8 +413,17 @@ SOFTWARE.</metadata>
           <div id="businessOrbit" tabindex="0" role="group" aria-label="多层视图，上方是业务层，下方是示例层。方向键旋转，按住 Shift 平移，加减键缩放，Esc 返回平面" hidden></div>
           <section id="businessSessionChat" class="bc-standing-chat" aria-labelledby="businessSessionChatTitle" hidden>
             <header>
-              <h2 id="businessSessionChatTitle"></h2>
-              <button class="quiet" type="button" aria-label="收起对话"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
+              <h2 id="businessSessionChatTitle" class="sr-only"></h2>
+              <nav id="businessChatTabs" aria-label="最近会话"></nav>
+              <details id="businessAllChats" hidden>
+                <summary>全部会话</summary>
+                <div class="bc-chat-list">
+                  <input type="search" aria-label="查找会话" placeholder="查找会话">
+                  <div role="group" aria-label="全部聊天会话"></div>
+                  <p hidden>没有匹配的会话</p>
+                </div>
+              </details>
+              <button id="businessCloseChat" class="quiet" type="button" aria-label="收起对话"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
             </header>
           </section>
           <svg id="businessMinimap" class="business-minimap" role="group" tabindex="0" aria-label="画布小地图" aria-describedby="businessMinimapHelp" aria-controls="businessCanvas" hidden>
@@ -486,6 +495,8 @@ SOFTWARE.</metadata>
               <option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
             </select>
           </loom-select>
+          <label for="businessChatLimit">Business 顶部会话数上限</label>
+          <input id="businessChatLimit" type="number" min="1" max="99" step="1" value="6" required>
           <label for="boardAutoNarrate">自动播放讲解</label>
           <input id="boardAutoNarrate" type="checkbox" role="switch">
           <label for="notificationToggle">桌面通知</label>

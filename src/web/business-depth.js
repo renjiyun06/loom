@@ -1,8 +1,10 @@
+import {createChatTabs} from "./business-chat-tabs.js";
+
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const angle = n => ((n+180)%360+360)%360-180;
 const mix = (a,b,t) => a + (b-a)*t;
 
-export function createDepthView(svg, world, scene, onMode, sessionChat) {
+export function createDepthView(svg, world, scene, onMode, sessionChat, centerView) {
   const stage = svg.closest(".desktop-business-stage"), find = s => stage?.querySelector(s);
   const toggle = find("#businessDepth"), input = find("#businessOrbit");
   if (!toggle || !input) return null;
@@ -13,6 +15,38 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
   const initial = () => ({roll:0, tilt:48, zoom:1, panX:0, panY:0});
   let camera=initial(), active=false, progress=0, frame=0, drag;
   let space, loading, disposed=false, chatNodeId, chatTrigger, savedCamera;
+  let travel, travelFrame;
+  const tabs = sessionChat?.ids && sessionChat.element.querySelector("#businessChatTabs") && createChatTabs(sessionChat,
+    id => scene().nodes.get("project:" + id)?.title || id, switchChat);
+
+  function attachment(node) {
+    if (!travel) return node;
+    const t = clamp((performance.now() - travel.start) / 300, 0, 1);
+    if (t === 1) { travel = null; return node; }
+    const eased = t * t * (3 - 2*t);
+    return {x:mix(travel.x,node.x,eased), y:mix(travel.y,node.y,eased), width:mix(travel.width,node.width,eased)};
+  }
+  function animateTravel() {
+    render();
+    if (travel) travelFrame = requestAnimationFrame(animateTravel);
+  }
+  function switchChat(id) {
+    const state = scene(), node = state.nodes.get("session:" + id);
+    if (!active || !chatNodeId || !node?.keyboard || !sessionChat.canSwitch()) return false;
+    if (chatNodeId === node.id) return true;
+    const from = attachment(state.nodes.get(chatNodeId));
+    cancelAnimationFrame(travelFrame);
+    travel = reduced.matches ? null : {x:from.x, y:from.y, width:from.width, start:performance.now()};
+    chatTrigger.setAttribute("aria-expanded","false");
+    chatNodeId = node.id;
+    chatTrigger = node.keyboard.firstElementChild;
+    chatTrigger.setAttribute("aria-expanded","true");
+    sessionChat.show(node);
+    tabs.show(id);
+    centerView(node.x + node.width/2, node.y + 22);
+    animateTravel();
+    return true;
+  }
 
   function render() {
     const state=scene();
@@ -22,7 +56,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
     if (chatNodeId && !node?.keyboard) { setMode(false, true); return; }
     const panel = sessionChat?.element;
     const anchor = space?.draw(state,camera,1,progress,
-      node ? {node, height:panel.offsetHeight} : null);
+      node ? {node:attachment(node), height:panel.offsetHeight} : null);
     if (anchor) {
       panel.style.left = anchor.x + "px";
       panel.style.top = anchor.y + "px";
@@ -43,6 +77,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
       sessionChat.element.hidden = false;
       sessionChat.element.inert = false;
       sessionChat.show(node);
+      tabs?.show(node.sessionId);
     }
     setMode(true);
   }
@@ -69,6 +104,9 @@ export function createDepthView(svg, world, scene, onMode, sessionChat) {
   let resetAfterDock=false;
   function cleanup() {
     if (chatNodeId) {
+      tabs?.hide();
+      travel = null;
+      cancelAnimationFrame(travelFrame);
       sessionChat.element.hidden = true;
       sessionChat.hide();
       chatNodeId = undefined;

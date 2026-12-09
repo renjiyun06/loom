@@ -13,7 +13,9 @@ export class LoginSessions {
     this.db.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE');
     try {
       this.db.exec(`CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, origin TEXT NOT NULL, expires INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS playback_preferences (username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL, auto_narrate INTEGER NOT NULL DEFAULT 0);`);
+        CREATE TABLE IF NOT EXISTS playback_preferences (username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL, auto_narrate INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS chat_visits (username TEXT NOT NULL, chat TEXT NOT NULL, opened_at INTEGER NOT NULL, PRIMARY KEY(username, chat));
+        CREATE TABLE IF NOT EXISTS chat_tab_preferences (username TEXT PRIMARY KEY, tab_limit INTEGER NOT NULL);`);
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('playback_preferences') WHERE name = 'auto_narrate'").get())
         this.db.exec('ALTER TABLE playback_preferences ADD COLUMN auto_narrate INTEGER NOT NULL DEFAULT 0');
       this.db.exec('COMMIT');

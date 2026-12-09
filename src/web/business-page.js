@@ -2,6 +2,7 @@ import {businessComponents, stateNames} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 import {createMaterialIndexCard} from "./material-index-card.js";
+import {createMobiusCard} from "./mobius-card.js";
 import {factList, stateLabel} from "./metadata-row.js";
 
 function watchFeed({fetchPage, onUnauthorized, onData, onError, interval = 2500, failureMessage}) {
@@ -736,17 +737,6 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     return {toggle, body, update};
   }
 
-  function createMobiusReader(node, actions) {
-    const panel = programPanel(node, actions, "mobius-reader", node.title);
-    panel.body.append(factList(
-      ["账号", "Klein（klein）、任吉运（renjiyun）"],
-      ["可查内容", "项目、文档、问题、日志、凭据目录"],
-      ["查询示例", "用任吉运账号查纽瑞优的文档目录"],
-      ["会话入口", [node.program.receiver, node.program.selector].join(" ")],
-    ));
-    return panel;
-  }
-
   function createGlobalReminders(node, {toggleDetails, readOnly}) {
     const body = element("section", "bc-detail-body bc-reminders");
     body.id = "global-reminders-" + (readOnly ? "phone" : "desktop");
@@ -1210,7 +1200,8 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     if (kind === "materialIndex") return createMaterialIndexCard(node, actions, {api, element, headerTabs,
       watchFeed, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});
     if (kind === "programCatalog") return createProgramCatalog(node, actions);
-    if (kind === "mobiusReader") return createMobiusReader(node, actions);
+    if (kind === "mobiusReader") return createMobiusCard(programPanel(node, actions, "mobius-reader", node.title),
+      {api, element, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});
     if (kind === "sessionBrowsers") return createSessionBrowsers(node, actions);
     if (kind === "zhihu") return readerView = createReaderView();
     if (kind === "joke") return jokeView = createJoke(node);

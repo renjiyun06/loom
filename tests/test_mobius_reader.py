@@ -10,6 +10,21 @@ import mobius_reader as reader
 
 
 class MobiusReaderTest(unittest.TestCase):
+    def test_publications_expose_only_readable_service_metadata(self):
+        entry = {"id": "portal", "name": "Portal", "publicEndpoint": "https://example.org",
+                 "runtime": {"lifecycle": "active", "backendPort": 8080}}
+        page = reader.present("publications", {"publications": [entry]}, {})
+        self.assertEqual(page["items"], [{"id": "portal", "name": "Portal", "publicEndpoint": "https://example.org",
+                                         "lifecycle": "active"}])
+
+    def test_credential_permission_error_omits_private_paths(self):
+        with patch.object(reader.http.client, "HTTPSConnection") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 500
+            response.read.return_value = b'{"code":"EACCES: permission denied, scandir /private-path"}'
+            with self.assertRaisesRegex(reader.ReaderError, "^Möbius 服务端没有权限读取该凭据目录。$"):
+                reader.request("/api/projects/nry/credentials", "fixture")
+
     def test_invalid_operations_never_open_a_binding(self):
         for spec in [
             {"operation": "pair"}, {"operation": "POST"},

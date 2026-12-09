@@ -65,6 +65,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   let reminders = {revision:0, items:[]};
   const readerCalls = [];
   const bridge = {
+    mobiusRead: async spec => ({account:spec.account, project:spec.project, limit:spec.limit}),
     zhihuView: (before, after) => { readerCalls.push(['view', before, after]); return {topic:'ai', items:[]}; },
     zhihuSelect: (topic, revision) => { readerCalls.push(['select', topic, revision]); return {topic}; },
     zhihuRun: (enabled, topic, revision) => { readerCalls.push(['run', enabled, topic, revision]); return {topic}; },
@@ -168,6 +169,16 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('Möbius project reads require a same-origin login and a fixed read operation', async () => {
+    const route = '/api/business/mobius?account=renjiyun&operation=docs&project=nry&limit=20';
+    assert.equal((await request(lan, route)).status, 401);
+    assert.equal((await request(lan, route, {headers:{Cookie, Origin:otherPort}})).status, 403);
+    assert.equal((await request(lan, route + '&operation=pair', {headers:{Cookie}})).status, 400);
+    assert.equal((await request(lan, route.replace('docs','pair'), {headers:{Cookie}})).status, 400);
+    assert.equal((await request(lan, route + '&url=somewhere', {headers:{Cookie}})).status, 400);
+    assert.deepEqual(JSON.parse((await request(publicOrigin, route, {headers:{Authorization}})).body),
+      {account:'renjiyun', project:'nry', limit:20});
+  });
   await t.test('chat mode changes apply to the named chat and reject unknown choices', async () => {
     const modes = [{id:'default',label:'默认模式'},{id:'humor',label:'搞笑模式'},{id:'inquiry',label:'探究'}];
     const selections = new Map();

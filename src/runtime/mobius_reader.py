@@ -30,6 +30,7 @@ LISTS = {
     "issues": ("issues", "id title kind status priority updatedAt"),
     "journal": ("entries", "id title type occurredAt"),
     "credentials": ("entries", "path name kind byteSize updatedAt"),
+    "publications": ("publications", "id name protocol publicEndpoint updatedAt"),
 }
 
 
@@ -64,6 +65,13 @@ def request(path, cookie=None, code=None):
         resp = conn.getresponse()
         if resp.status == 401:
             raise ReaderError("设备码无效或已使用。" if code is not None else "登录已失效，需要为该账号重新配对。")
+        if resp.status == 500 and path.endswith("/credentials"):
+            try:
+                reason = json.loads(resp.read(8192)).get("code", "")
+            except (ValueError, AttributeError):
+                reason = ""
+            if isinstance(reason, str) and reason.startswith("EACCES:"):
+                raise ReaderError("Möbius 服务端没有权限读取该凭据目录。")
         if resp.status != 200:
             raise ReaderError(f"Möbius 返回 HTTP {resp.status}。")
         data = resp.read(SIZE_LIMIT + 1)
@@ -200,6 +208,8 @@ def present(op, doc, spec):
     rows = []
     for item in doc[key]:
         row = {k: item[k] for k in fields.split() if k in item}
+        if op == "publications":
+            row["lifecycle"] = (item.get("runtime") or {}).get("lifecycle")
         if not query or query in json.dumps(row, ensure_ascii=False).casefold():
             rows.append(row)
     if op == "journal":

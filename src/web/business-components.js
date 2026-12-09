@@ -235,7 +235,6 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
     standalone.forEach((p, i) => {
       const n = node("program:" + p.id, "component", p.name, p.status, instancesX + 315, 18 + i*104, 228, 76, p.description);
       if (p.id === "mobius-reader") {
-        n.program = p;
         n.subtitle = "只读 · " + p.status;
       }
       if (p.id === "joke" && p.action === "joke") n.jokeReady = p.phase === "ready";

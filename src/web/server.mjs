@@ -71,6 +71,7 @@ const assets = new Map([
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
   ['/material-index-card.js', ['material-index-card.js', 'text/javascript; charset=utf-8']],
+  ['/mobius-card.js', ['mobius-card.js', 'text/javascript; charset=utf-8']],
   ['/metadata-row.js', ['metadata-row.js', 'text/javascript; charset=utf-8']],
   ['/business-canvas.js', ['business-canvas.js', 'text/javascript; charset=utf-8']],
   ['/business-depth.js', ['business-depth.js', 'text/javascript; charset=utf-8']],
@@ -180,6 +181,17 @@ async function readConversation(read) {
 }
 
 const liveActions = {
+  async mobiusRead(spec, signal) {
+    const child = runFile('python', ['-B', '-X', 'utf8', path.join(root, 'src', 'runtime', 'mobius_reader.py')],
+      {windowsHide:true, timeout:45000, maxBuffer:8 * 1024 * 1024, signal});
+    child.child.stdin.on('error', () => {}); // A cancelled child may close its pipe first.
+    child.child.stdin.end(JSON.stringify(spec));
+    try { return JSON.parse((await child).stdout).data; }
+    catch (error) {
+      if (signal.aborted) throw error;
+      throw new WebError(502, error.code === 1 && error.stderr?.trim() ? error.stderr.trim().slice(0, 200) : '暂时无法读取 Möbius。');
+    }
+  },
   zhihuFeed: (topic, cursor) => gt(`LoomZhihuReader feed: ${smalltalkString(topic)} before: ${cursor}`),
   zhihuView: (before, after) => gt(`LoomZhihuReader viewBefore: ${before} after: ${after}`),
   zhihuSelect: (topic, revision) => gt(`LoomZhihuReader selectTopic: ${smalltalkString(topic)} revision: ${revision}`),
@@ -675,7 +687,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
       '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
-      '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/reply-completions'].includes(url.pathname) &&
+      '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -808,6 +820,26 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         typeof rule.prompt !== 'string' || !rule.prompt.trim() || rule.prompt.length > 4000 ||
         typeof rule.enabled !== 'boolean' || !Number.isSafeInteger(rule.version) || rule.version < 0) throw new WebError(400, '请检查规则名称与筛选条件。');
       respond(response, 200, {ok: await bridge.zhihuRule(rule)});
+    } else if (method === 'GET' && url.pathname === '/api/business/mobius') {
+      const params = url.searchParams;
+      const spec = Object.fromEntries(params);
+      const ops = ['projects','project','docs','issues','journal','credentials','publications','document','issue','event'];
+      const projectRead = spec.operation !== 'projects';
+      const itemRead = ['document','issue','event'].includes(spec.operation);
+      if (Object.keys(spec).length !== params.size || !ops.includes(spec.operation) ||
+          !['klein','renjiyun'].includes(spec.account) || projectRead !== params.has('project') ||
+          itemRead !== params.has('id') || [spec.project,spec.id].some(id => id && (/[/\\?#%\x00-\x1f\x7f]/.test(id) || id === '.' || id === '..')) ||
+          [...params].some(([key,value]) => !['operation','account','project','id','offset','limit'].includes(key) || !value || value.length > 255))
+        throw new WebError(400, 'Möbius 查询参数无效。');
+      for (const key of ['offset','limit']) if (key in spec) {
+        if (['project','issue','event'].includes(spec.operation) || !/^\d{1,9}$/.test(spec[key])) throw new WebError(400, '分页参数无效。');
+        spec[key] = Number(spec[key]);
+        if (key === 'limit' && (!spec.limit || spec.limit > (spec.operation === 'document' ? 32000 : 100))) throw new WebError(400, '分页大小无效。');
+      }
+      const controller = new AbortController();
+      response.once('close', () => controller.abort());
+      const data = await bridge.mobiusRead(spec, controller.signal);
+      if (!response.destroyed) respond(response, 200, data);
     } else if (method === 'GET' && url.pathname === '/api/business/sources') {
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
       const [inventory, indexActivity] = await Promise.all([

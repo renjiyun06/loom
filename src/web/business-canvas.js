@@ -490,7 +490,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    const preferred = slot.kind === "materialIndex" || phoneReader(slot) ? Math.min(600, width * .92) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
+    const preferred = ["materialIndex", "mobiusReader"].includes(slot.kind) || phoneReader(slot) ? Math.min(600, width * .92) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
       slot.headerToggle ? Math.min(380, width * .425) : 356;
     return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
@@ -594,7 +594,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = slot.kind === "materialIndex" || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
+      const panelHeight = ["materialIndex", "mobiusReader"].includes(slot.kind) || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
         slot.kind === "zhihu" ? Math.min(430, Math.max(140, height * .54)) :
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));

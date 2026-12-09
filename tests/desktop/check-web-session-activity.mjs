@@ -959,8 +959,19 @@ function businessFixture(pathname, params) {
         {id:'session-browser', name:'会话浏览器', phase:'ready', description:'登记并启动会话浏览器。'},
         ...['material-index', 'github-trending', 'project-artifact', 'project-snapshot', 'post-message', 'session-requests']
           .map(id => ({id, name:id, phase:'ready'})),
-        {id:'mobius-reader', name:'Möbius 工作区查询', phase:'ready', receiver:'LoomMobiusReader', selector:'read:'},
+        {id:'mobius-reader', name:'Möbius 工作环境', phase:'ready', receiver:'LoomMobiusReader', selector:'read:'},
       ], schedules: []}};
+  }
+  if (pathname === '/api/business/mobius') {
+    const owner = params.get('account'), op = params.get('operation');
+    const id = owner === 'klein' ? 'mobius' : 'nry';
+    const name = owner === 'klein' ? 'Möbius' : '纽瑞优';
+    if (op === 'projects') return {items:[{id,name}],total:1};
+    if (params.get('project') !== id) throw new Error('Project does not belong to the selected account');
+    if (op === 'project') return {id,name,defaultAreaId:'docs',areas:[{id:'docs',label:'文档'},{id:'issues',label:'问题'}]};
+    if (op === 'docs') return {items:[{id:'notes',title:name + '说明'}],total:1};
+    if (op === 'document') return {id:'notes',text:name + '正文',length:5};
+    if (op === 'issues') return {items:[],total:0};
   }
   if (pathname === '/api/business/material-index') {
     if (params.get('view') === 'quota') return {status:'ready', pagesLeft:0, pagesUsed:1000,
@@ -2732,14 +2743,22 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   const mobius = '#businessCanvas [data-node-id="program:mobius-reader"]';
   await page.click(mobius + ' .bc-reader-toggle');
   await page.waitForSelector(mobius + ' .bc-mobius-reader', {visible:true});
-  assert.ok(await page.$eval(mobius, node => node.textContent.includes('LoomMobiusReader read:') && node.textContent.includes('只读 · 已就绪')));
+  await page.waitForSelector(mobius + ' .mb-list button');
+  await page.click(mobius + ' .mb-list button');
+  await page.waitForFunction(s => document.querySelector(s).textContent.includes('纽瑞优正文'), {}, mobius);
+  await page.select(mobius + ' select', 'klein');
+  await page.waitForFunction(s => document.querySelector(s + ' .mb-list button')?.textContent === 'Möbius说明', {}, mobius);
+  assert.ok(await page.$eval(mobius, node => node.textContent.includes('只读 · 已就绪') && !node.textContent.includes('纽瑞优正文')));
+  await page.select(mobius + ' label:last-child select', 'issues');
+  await page.waitForFunction(s => document.querySelector(s).textContent.includes('该区域暂无记录'), {}, mobius);
+  await page.focus(mobius + ' .bc-mobius-reader');
   await page.keyboard.press('Escape');
   await page.waitForSelector(mobius + ' .bc-mobius-reader', {hidden:true});
   await page.click(catalog + ' .bc-title');
   await page.waitForSelector(catalogPanel, {visible:true});
   assert.deepEqual(await page.$$eval(catalogPanel + ' li strong', rows => rows.map(row => row.textContent)),
     ['LoomJoke 讲个笑话', '录音转录', '会话浏览器', 'material-index', 'github-trending',
-     'project-artifact', 'project-snapshot', 'post-message', 'session-requests', 'Möbius 工作区查询']);
+     'project-artifact', 'project-snapshot', 'post-message', 'session-requests', 'Möbius 工作环境']);
   await assertCanvasGeometry(page);
   const catalogZoom = await zoom();
   await page.hover(catalogPanel);
@@ -3072,6 +3091,9 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
     const mobius = selector + ' [data-node-id="program:mobius-reader"]';
     await page.tap(mobius + ' .bc-reader-toggle');
     await page.waitForSelector(mobius + ' .bc-mobius-reader', {visible:true});
+    await page.waitForSelector(mobius + ' .mb-list button');
+    await page.tap(mobius + ' .mb-list button');
+    await page.waitForFunction(s => document.querySelector(s).textContent.includes('纽瑞优正文'), {}, mobius);
     assert.ok(await page.$eval(mobius + ' .bc-mobius-reader', el => el.textContent.includes('renjiyun') && el.scrollWidth <= el.clientWidth + 1));
     await page.tap(mobius + ' .bc-reader-toggle');
     await page.waitForSelector(mobius + ' .bc-mobius-reader', {hidden:true});
@@ -3275,6 +3297,7 @@ async function run() {
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
     ['/material-index-card.js', ['material-index-card.js', 'application/javascript']],
+    ['/mobius-card.js', ['mobius-card.js', 'application/javascript']],
     ['/metadata-row.js', ['metadata-row.js', 'application/javascript']],
     ['/business-components.js', ['business-components.js', 'application/javascript']],
     ['/business-canvas.js', ['business-canvas.js', 'application/javascript']],

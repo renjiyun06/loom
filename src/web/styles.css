@@ -1654,6 +1654,9 @@ button[aria-expanded="true"] > .activity-card-chevron {
   gap: 0;
 }
 .voice-strip-controls .recording-wave span { max-width: 6%; }
+@media (pointer: fine) {
+  #phoneActivityVoice .recording-wave span { background: var(--muted); }
+}
 @media (pointer: coarse) and (max-width: 40rem), (pointer: coarse) and (max-height: 32rem) {
   .composer-actions { column-gap: .2rem; padding-inline: 0; }
   .composer-actions :is(#attachButton, #recordButton, #sessionPause, #sendButton) { width: 2rem; }

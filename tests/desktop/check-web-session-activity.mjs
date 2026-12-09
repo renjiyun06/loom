@@ -1417,6 +1417,44 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   await page.mouse.up();
   await page.waitForSelector(panel + ' #phoneComposerSlot[inert]');
   assert.ok(await messageHeight() > initialHeight);
+  await page.evaluate(() => {
+    const devices = navigator.mediaDevices, original = devices.getUserMedia;
+    devices.getUserMedia = async () => {
+      devices.getUserMedia = original;
+      const context = new AudioContext(), tone = context.createOscillator();
+      const gain = context.createGain(), output = context.createMediaStreamDestination();
+      gain.gain.value = 0;
+      tone.connect(gain).connect(output);
+      tone.start();
+      await context.resume();
+      window.testWaveInput = {gain:gain.gain, close:() => context.close()};
+      return output.stream;
+    };
+  });
+  const foldedStrip = panel + ' #phoneActivityVoice #recordingStrip';
+  const gripBox = await page.$eval(grip, el => el.getBoundingClientRect().toJSON());
+  await page.mouse.move(gripBox.x + gripBox.width/2, gripBox.y + gripBox.height/2);
+  await page.mouse.down();
+  await page.waitForSelector(foldedStrip + ' #toggleRecording[aria-label="暂停录音"]:enabled', {visible:true});
+  await page.mouse.up();
+  const wave = foldedStrip + ' .recording-wave';
+  const counts = await page.$$eval(wave, groups => groups.map(el => el.childElementCount));
+  assert.ok(counts[0] > 48 && counts[0] === counts[1], 'A wide desktop grip fills both sides with a denser waveform');
+  await page.evaluate(() => { window.testWaveInput.gain.value = .02; });
+  await page.waitForFunction(selector => [...document.querySelectorAll(selector + ' span')]
+    .filter(el => new DOMMatrixReadOnly(el.style.transform).d * el.offsetHeight >= 6).length > 24, {}, wave);
+  await page.$eval(panel, el => { el.style.width = '32rem'; });
+  await page.waitForFunction((selector, before) => {
+    const n = document.querySelector(selector).childElementCount;
+    return n > 24 && n < before;
+  }, {}, wave, counts[0]);
+  await page.evaluate(() => { window.testWaveInput.gain.value = 0; });
+  await page.waitForFunction(selector => [...document.querySelectorAll(selector + ' span')]
+    .every(el => new DOMMatrixReadOnly(el.style.transform).d * el.offsetHeight <= 3.1), {}, wave);
+  await page.click(foldedStrip + ' #cancelRecording');
+  await page.waitForSelector('#phoneActivityVoice:empty');
+  await page.evaluate(() => window.testWaveInput.close());
+  await page.$eval(panel, el => el.style.removeProperty('width'));
   await page.click(grip);
   await page.waitForSelector(field, {visible:true});
   assert.equal(await page.$eval(panel + ' #phoneComposerSlot', el => el.inert), false);
@@ -2247,6 +2285,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector(foldedRecorder + ' #toggleRecording:enabled', {visible:true});
   for (const [width, height] of [[320,700], [844,390], [390,844]]) {
     await page.setViewport({width,height,isMobile:true,hasTouch:true});
+    await assertWaveformBars(page, foldedRecorder, 24);
     const boxes = await page.$eval(foldedRecorder, strip => {
       const rect = node => node.getBoundingClientRect().toJSON();
       return [rect(strip.closest('#phoneActivityDrawer')), rect(strip.closest('#inlineVoice')), ...Array.from(strip.children, rect)];

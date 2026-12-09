@@ -57,8 +57,10 @@ const diagramZoomControls = $("diagramZoom");
 const diagramZoomIn = $("diagramZoomIn");
 const diagramZoomOut = $("diagramZoomOut");
 const diagramFit = $("diagramFit");
-const waveBars = [...recordingStrip.querySelectorAll(".recording-wave")].flatMap((wave) =>
-  Array.from({ length: 24 }, () => wave.appendChild(document.createElement("span"))));
+const waveGroups = [...recordingStrip.querySelectorAll(".recording-wave")];
+const desktopPointer = matchMedia("(pointer: fine)");
+const waveHistory = new Uint8Array(48); // One level every 25 ms, covering the last 1.2 seconds.
+let waveBars = [];
 const composerStatus = $("composerStatus");
 const mobileLayout = window.matchMedia("(max-width: 52rem)");
 const phoneNavigation = window.matchMedia("(max-width: 52rem), (pointer: coarse) and (max-height: 32rem)");
@@ -575,6 +577,11 @@ function syncBusinessPage(visible) {
 }
 const phoneActivityDrawer = $("phoneActivityDrawer");
 const phoneActivityVoice = $("phoneActivityVoice");
+const waveSizeObserver = new ResizeObserver(sizeWaveform);
+waveSizeObserver.observe(waveGroups[0]);
+if (phoneActivityVoice) waveSizeObserver.observe(phoneActivityVoice);
+desktopPointer.addEventListener("change", sizeWaveform);
+sizeWaveform();
 const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.createChat?.({
   ...panelPreference("activity"),
   api, onUnauthorized: activityClient.onUnauthorized,
@@ -3239,11 +3246,28 @@ function clearRecording() {
   if (restoreFocus) (inlineVoice.hidden ? currentRecordButton() : inlineVoice)?.focus({ preventScroll: true });
 }
 
-function drawWaveform(levels) {
-  const offset = waveBars.length - levels.length;
+function sizeWaveform() {
+  const width = desktopPointer.matches && phoneActivityVoice?.contains(recordingStrip) ? waveGroups[0].clientWidth : 0;
+  const perSide = Math.max(24, Math.min(192, Math.floor(width / 4)));
+  if (waveBars.length === perSide * 2) return;
+  waveBars = waveGroups.flatMap(wave => {
+    const bars = Array.from({length:perSide}, () => document.createElement("span"));
+    wave.replaceChildren(...bars);
+    return bars;
+  });
+  drawWaveform();
+}
+
+function drawWaveform() {
+  const dense = waveBars.length > waveHistory.length;
   for (const [index, bar] of waveBars.entries()) {
-    const height = Math.round(3 + (levels[index - offset] ?? 0) * .17);
-    bar.style.transform = `scaleY(${height / 20})`;
+    // Interpolate the same volume history across the available desktop columns.
+    const position = index * (waveHistory.length - 1) / (waveBars.length - 1);
+    const left = Math.floor(position), right = Math.ceil(position);
+    const level = waveHistory[left] + (waveHistory[right] - waveHistory[left]) * (position - left);
+    const height = Math.round(3 + (dense ? 1.7 * Math.sqrt(level) : .17 * level));
+    const transform = `scaleY(${height / 20})`;
+    if (bar.style.transform !== transform) bar.style.transform = transform;
   }
 }
 
@@ -3254,16 +3278,15 @@ function startMeter(draft) {
     const analyser = context.createAnalyser();
     context.createMediaStreamSource(draft.stream).connect(analyser);
     const samples = new Float32Array(analyser.fftSize);
-    const levels = [];
     draft.meterTimer = window.setInterval(() => {
       if (draft.phase !== "recording" || context.state !== "running") return;
       analyser.getFloatTimeDomainData(samples);
       let energy = 0;
       for (const sample of samples) energy += sample * sample;
-      levels.push(Math.min(100, Math.round(300 * Math.sqrt(energy / samples.length))));
-      if (levels.length > waveBars.length) levels.shift();
-      drawWaveform(levels);
-      }, 25); // 48 samples show the most recent 1.2 seconds of audio.
+      waveHistory.copyWithin(0, 1);
+      waveHistory[waveHistory.length - 1] = Math.min(100, Math.round(300 * Math.sqrt(energy / samples.length)));
+      drawWaveform();
+    }, 25);
   } catch {
     context.close().catch(() => {});
     draft.audioContext = undefined;
@@ -3305,7 +3328,8 @@ async function startRecording(source, targetChat) {
   const restoreFocus = document.activeElement === currentRecordButton();
   const draft = { phase: "starting", restoreFocus, source, chatId: targetChat };
   recording = draft;
-  drawWaveform([]);
+  waveHistory.fill(0);
+  drawWaveform();
   showVoiceError();
   updateComposer();
   // Resume Web Audio while the click can still grant permission to use it on iOS.
@@ -3532,7 +3556,8 @@ $("audioInput").addEventListener("change", (event) => {
     return;
   }
   recording = { phase: "draft", file, source, chatId: targetChat, restoreFocus: document.activeElement === currentRecordButton() };
-  drawWaveform([]);
+  waveHistory.fill(0);
+  drawWaveform();
   showVoiceError();
   updateComposer();
   if (!confirmRecordingButton.disabled && document.activeElement === document.body) confirmRecordingButton.focus({ preventScroll: true });

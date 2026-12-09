@@ -110,7 +110,9 @@ writeMutex critical: [ child stdin nextPutAll: (STONJSON toString: message), Str
 transport compile: 'rpc: method params: arguments
  ^ self rpc: method params: arguments timeout: 30'.
 transport compile: 'rpc: method params: arguments timeout: seconds
- | id deadline result steer |
+ | id deadline result steer params |
+params := (#(''turn/start'' ''turn/steer'') includes: method)
+ ifTrue: [ registry turnParamsWithGlobalReminders: arguments ] ifFalse: [ arguments ].
 self turnsLock critical: [ serial := serial + 1. id := serial. pending at: id put: nil ].
 method = ''turn/start'' ifTrue: [
  (self activeForThread: (arguments at: ''threadId'')) at: ''startRpcId'' put: id; at: ''earlyTurnEvents'' put: OrderedCollection new ].
@@ -119,7 +121,7 @@ method = ''turn/steer'' ifTrue: [
  steer ifNotNil: [ self turnsLock critical: [
   (steer at: ''steerPrompts'' ifAbsentPut: [ Dictionary new ]) at: id put: (arguments at: ''input'') first ] ] ].
 [
- self send: (Dictionary new at: ''id'' put: id; at: ''method'' put: method; at: ''params'' put: arguments; yourself).
+ self send: (Dictionary new at: ''id'' put: id; at: ''method'' put: method; at: ''params'' put: params; yourself).
  deadline := DateAndTime now + (Duration seconds: seconds).
  [ (result := self turnsLock critical: [ pending at: id ]) isNil ] whileTrue: [
   self checkAlive.
@@ -390,7 +392,10 @@ event := scope evaluate: [ :run |
    invocation evaluate: block sessionId: sessionId returning: [ :object |
     scope assertCanReturnFrom: run. self saveObject: object from: invocation during: current.
     run returned: object. true ] ] ].
-(event at: ''kind'') = ''subrequest'' ifTrue: [ event at: ''value'' put: event copy ].
+(event at: ''kind'') = ''subrequest'' ifTrue: [ | snapshot |
+ snapshot := registry globalReminders.
+ (snapshot at: ''revision'') > 0 ifTrue: [ event at: ''globalReminders'' put: (snapshot at: ''items'') ].
+ event at: ''value'' put: event copy ].
 ^ event at: ''ok'' put: (event at: ''kind'') ~= ''failed''; yourself'.
 transport compile: 'objectReturnLockDuring: current
  ^ self turnsLock critical: [ current at: ''objectReturnLock'' ifAbsentPut: [ Mutex new ] ]'.

@@ -428,6 +428,7 @@ function renderNode(group, node, voiceControl, detail) {
 }
 
 function sharedDetailKind(node) {
+  if (node?.id === "global-reminders") return "globalReminders";
   if (node?.id === "programs") return "programCatalog";
   if (node?.materialProjects) return "materialIndex";
   if (node?.sessionBrowserRegistry) return "sessionBrowsers";
@@ -484,7 +485,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function phoneReader(slot) {
-    return readOnly && (slot.kind === "materialIndex" || slot.kind === "project");
+    return readOnly && ["materialIndex", "project", "globalReminders"].includes(slot.kind);
   }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;

@@ -2686,6 +2686,21 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   assert.equal(await zoom(), 45);
   await page.click('#businessFit');
   const catalog = '#businessCanvas [data-node-id="programs"]';
+  const reminder = '#businessCanvas [data-node-id="global-reminders"]';
+  await page.click(reminder + ' .bc-reader-toggle');
+  await page.waitForSelector(reminder + ' textarea:enabled', {visible:true});
+  await page.type(reminder + ' textarea', 'Open in browser\nKeep the original tab');
+  await page.click(reminder + ' .primary');
+  await page.waitForFunction(sel => document.querySelector(sel + ' .bc-reminder-notice').textContent === '已保存', {}, reminder);
+  await page.type(reminder + ' textarea', ' (draft)');
+  await page.evaluate(() => fetch('/api/business/global-reminders', {method:'POST',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:1, items:['Updated elsewhere']})}));
+  await page.click(reminder + ' .primary');
+  await page.waitForFunction(sel => document.querySelector(sel + ' ul').textContent === 'Updated elsewhere', {}, reminder);
+  assert.ok((await page.$eval(reminder + ' textarea', el => el.value)).endsWith(' (draft)'));
+  await page.click(reminder + ' .quiet');
+  assert.equal(await page.$eval(reminder + ' textarea', el => el.value), 'Updated elsewhere');
+  await page.click(reminder + ' .bc-reader-toggle');
   const catalogPanel = catalog + ' .bc-program-catalog';
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="program:"]', rows =>
     rows.map(row => row.dataset.nodeId).sort()), ['program:joke', 'program:material-index', 'program:session-browser']);
@@ -2993,8 +3008,13 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.querySelectorAll(
         '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: ['project:chord', 'project:new-project', 'programs', 'program:session-browser', 'program:material-index']});
+    assert.deepEqual(stage, {outside: [], controls: ['global-reminders', 'project:chord', 'project:new-project', 'programs', 'program:session-browser', 'program:material-index']});
     await assertCanvasGeometry(page, selector);
+    const reminder = selector + ' [data-node-id="global-reminders"]';
+    await page.tap(reminder + ' .bc-reader-toggle');
+    await page.waitForFunction(sel => document.querySelector(sel + ' textarea').value === 'Updated elsewhere', {}, reminder);
+    assert.ok(await page.$eval(reminder + ' textarea', el => el.getBoundingClientRect().width > 220));
+    await page.tap(reminder + ' .bc-reader-toggle');
     const catalogToggle = selector + ' [data-node-id="programs"] .bc-reader-toggle';
     const panel = selector + ' .bc-program-catalog';
     await page.tap(catalogToggle);
@@ -3251,6 +3271,7 @@ async function run() {
     item(82, {title: 'runtime_eval', status: 'running', durationMs: 750}));
   let signedIn = true;
   const jokeRuns = [];
+  let reminderSettings = {revision:0, items:[]};
   const sessionBrowsers = [
     {session:'main', profile:'profiles/main', port:29901, running:true, launchable:true},
     {session:'cedar', profile:null, port:null, running:false, launchable:true}
@@ -3438,6 +3459,15 @@ async function run() {
       } else return request.respond({status: 404});
       return request.respond({contentType:'application/json',
         body:JSON.stringify({...readerState(), items:rows.slice(0, 20), more:rows.length > 20})});
+    }
+    if (pathname === '/api/business/global-reminders') {
+      if (request.method() === 'POST') {
+        const {revision, items} = JSON.parse(request.postData());
+        if (revision !== reminderSettings.revision) return request.respond({status:409,
+          contentType:'application/json', body:JSON.stringify({error:'提醒已在其他窗口更新。'})});
+        reminderSettings = {revision:revision + 1, items};
+      }
+      return request.respond({contentType:'application/json', body:JSON.stringify(reminderSettings)});
     }
     if (pathname === '/api/business/session-browsers') {
       if (request.method() === 'POST') {

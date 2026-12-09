@@ -62,6 +62,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
   const jokeRuns = [];
+  let reminders = {revision:0, items:[]};
   const readerCalls = [];
   const bridge = {
     zhihuView: (before, after) => { readerCalls.push(['view', before, after]); return {topic:'ai', items:[]}; },
@@ -69,6 +70,9 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     zhihuRun: (enabled, topic, revision) => { readerCalls.push(['run', enabled, topic, revision]); return {topic}; },
     startJoke: id => { const run = {id, status: 'running'}; jokeRuns.push(run); return run; },
     jokeRuns: () => jokeRuns,
+    globalReminders: () => reminders,
+    saveGlobalReminders: (items, revision) => revision === reminders.revision ?
+      (reminders = {revision:revision + 1, items}) : null,
     state: () => {
       if (stateFailure) throw stateFailure;
       return state;
@@ -278,6 +282,20 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal(response.status, 202);
     assert.deepEqual(JSON.parse(response.body), {run: {id, status: 'running'}});
     assert.deepEqual(JSON.parse((await request(lan, route, {headers: {Cookie}})).body), {runs: jokeRuns});
+  });
+  await t.test('global reminders support authenticated editing and reject stale revisions', async () => {
+    const route = '/api/business/global-reminders';
+    const post = (revision, items) => ({method:'POST', headers:{Cookie, Origin:lan, 'Content-Type':'application/json'},
+      body:JSON.stringify({revision, items})});
+    assert.equal((await request(lan, route)).status, 401);
+    assert.equal((await request(lan, route, {headers:{Cookie, Origin:publicOrigin}})).status, 403);
+    assert.equal((await request(lan, route, post(0, ['one\ntwo']))).status, 400);
+    const saved = await request(lan, route, post(0, [' first ', 'second']));
+    assert.equal(saved.status, 200);
+    assert.deepEqual(JSON.parse(saved.body), {revision:1, items:['first', 'second']});
+    assert.equal((await request(lan, route, post(0, ['stale']))).status, 409);
+    assert.deepEqual(JSON.parse((await request(lan, route, {headers:{Cookie}})).body), JSON.parse(saved.body));
+    assert.deepEqual(JSON.parse((await request(lan, route, post(1, []))).body), {revision:2, items:[]});
   });
   await t.test('only authenticated same-origin reads share the main call queue snapshot', async () => {
     const queues = '/api/session-call-queues';

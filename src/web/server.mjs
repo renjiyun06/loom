@@ -187,6 +187,8 @@ const liveActions = {
   zhihuRun: (enabled, topic, revision) => gt(`LoomZhihuReader running: ${enabled === true} topic: ${smalltalkString(topic)} revision: ${revision}`),
   zhihuRule: rule => gt(`LoomZhihuReader saveRule: ${smalltalkJson(rule)}`),
   businessInventory: () => gt('LMWebConversation businessInventory'),
+  globalReminders: () => gt('LoomNativeCodexHost registry globalReminders'),
+  saveGlobalReminders: (items, revision) => gt(`LoomNativeCodexHost registry saveGlobalReminders: ${smalltalkJson(items)} revision: ${revision}`),
   projectSnapshot: id => gt(`LMWebConversation snapshotForProject: ${smalltalkString(id)}`),
   materialDescription: (project, material) => gt(`LMWebConversation descriptionForMaterial: ${smalltalkString(material)} inProject: ${smalltalkString(project)}`),
   jokeRuns: () => gt('LoomCanvasJokeRuns recent'),
@@ -672,7 +674,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
-      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index',
+      '/api/business/sources', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
       '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -854,6 +856,17 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         mode === 'quota' ? await readSnapshot(indexQuotaCache, read, 25000) : await read();
       if (data === null) throw new WebError(404, '找不到这个索引条目。');
       respond(response, 200, data);
+    } else if (url.pathname === '/api/business/global-reminders' && ['GET','POST'].includes(method)) {
+      if (url.searchParams.size) throw new WebError(400, '全局提醒不接受查询参数。');
+      if (method === 'GET') return respond(response, 200, await bridge.globalReminders());
+      const body = await jsonBody(request, 32 * 1024, '全局提醒');
+      if (!Number.isSafeInteger(body?.revision) || body.revision < 0 || !Array.isArray(body.items) ||
+          !body.items.every(item => typeof item === 'string' && item.trim() && !/[\r\n\0]/.test(item))) {
+        throw new WebError(400, '请将每条提醒单独写在一行。');
+      }
+      const saved = await bridge.saveGlobalReminders(body.items.map(item => item.trim()), body.revision);
+      if (!saved) throw new WebError(409, '提醒已在其他窗口更新。');
+      respond(response, 200, saved);
     } else if (url.pathname === '/api/business/session-browsers' && ['GET','POST'].includes(method)) {
       const ids = readSessionIds(overviewDatabase);
       const stateDirectory = path.join(businessRoot, 'state');

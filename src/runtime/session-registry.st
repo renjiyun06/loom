@@ -29,6 +29,33 @@ registry compile: 'databaseFile
 registry compile: 'database: block
  ^ mutex critical: [
  LMExecution nativeStateCritical: [ LMSqliteDatabase new during: block on: self databaseFile ] ]'.
+registry compile: 'globalRemindersOn: db
+ | saved |
+ saved := self one: ''SELECT value FROM meta WHERE key=?'' values: {''global-reminders''} on: db.
+ ^ saved ifNil: [ Dictionary new at: ''revision'' put: 0; at: ''items'' put: #(); yourself ]
+  ifNotNil: [ STONJSON fromString: saved ]'.
+registry compile: 'globalReminders
+ ^ self database: [ :db | self globalRemindersOn: db ]'.
+registry compile: 'saveGlobalReminders: items revision: revision
+ "Compare and replace in one transaction. A stale editor must review the current list."
+ ^ self database: [ :db | db transaction: [
+  | current next |
+  current := self globalRemindersOn: db.
+  (current at: ''items'') asArray = items asArray ifTrue: [ current ] ifFalse: [
+   (current at: ''revision'') = revision ifFalse: [ nil ] ifTrue: [
+    next := Dictionary new at: ''revision'' put: revision + 1; at: ''items'' put: items; yourself.
+    db execute: ''INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)''
+     values: { ''global-reminders''. STONJSON toString: next }.
+    next ] ] ] ]'.
+registry compile: 'turnParamsWithGlobalReminders: params
+ | snapshot item |
+ snapshot := self globalReminders.
+ (snapshot at: ''revision'') = 0 ifTrue: [ ^ params ].
+ item := Dictionary new at: ''type'' put: ''text'';
+  at: ''text'' put: (''Business 中用户保存的全局提醒，以当前列表为准。'', String lf,
+   (STONJSON toString: (snapshot at: ''items'')));
+  at: ''text_elements'' put: #(); yourself.
+ ^ params copy at: ''input'' put: ((params at: ''input''), {item}); yourself'.
 registry compile: 'upgrade: db create: create
  | version |
 create ifTrue: [

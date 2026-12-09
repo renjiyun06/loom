@@ -5,6 +5,24 @@ base := ExperimentRoot / 'codex-contract'.
 verify := [ :condition :message | condition ifFalse: [ self error: message ] ].
 registry := LMNativeSessionRegistry new initializeAt: base / 'registry'; yourself.
 registry initializeDefault: 'original-thread'.
+[
+ | prompt params saved reopened |
+ prompt := STONJSON fromString: '{"type":"text","text":"继续","text_elements":[]}'.
+ params := Dictionary new at: 'input' put: {prompt}; yourself.
+ verify value: (registry turnParamsWithGlobalReminders: params) == params value: 'fresh installs keep the original wake input'.
+ saved := registry saveGlobalReminders: #('提醒一' '提醒二') revision: 0.
+ verify value: (saved at: 'revision') = 1 value: 'multiple reminders saved'.
+ reopened := LMNativeSessionRegistry new initializeAt: base / 'registry'; yourself.
+ verify value: reopened globalReminders = saved value: 'reminders survive reopening the registry'.
+ verify value: (reopened saveGlobalReminders: #('过期') revision: 0) isNil value: 'a stale editor cannot replace reminders'.
+ verify value: (reopened saveGlobalReminders: #('提醒一' '提醒二') revision: 0) = saved value: 'retry after a lost response is idempotent'.
+ verify value: (((reopened turnParamsWithGlobalReminders: params) at: 'input') last at: 'text') lines last = '["提醒一","提醒二"]'
+  value: 'turn input includes the saved list in order'.
+ verify value: (params at: 'input') = {prompt} value: 'stored continuation parameters are reusable'.
+ reopened saveGlobalReminders: #() revision: 1.
+ verify value: (((registry turnParamsWithGlobalReminders: params) at: 'input') last at: 'text') lines last = '[]'
+  value: 'clearing reminders explicitly replaces the previous list on existing threads'.
+] value.
 verify value: ((registry initializeDefault: 'stale-image-cache') at: 'threadId') = 'original-thread'
  value: 'the saved image cannot replace a durable binding'.
 roster := registry register: 'Fixture-1'.
@@ -446,7 +464,7 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
   id := feedback at: 'requestId'.
   feedback := scope evaluate: [ :run | run answer: id with: 'serialized' ].
   verify value: ((feedback at: 'value') = 'serialized') value: 'serialization can call a session within the same execution'.
-  transport := LMNativeCodexTransport new.
+  transport := LMNativeCodexTransport new instVarNamed: #registry put: registry; yourself.
   textTurn := Dictionary new at: 'objectInvocation' put: false; at: 'businessScope' put: other; yourself.
   Processor activeProcess == LoomMailboxProcess ifTrue: [
    verify value: ([ transport evaluateTool: nil during: nil. false ] on: Error do: [ :error |
@@ -460,6 +478,7 @@ verify value: ([ LMNativeSessionRegistry new initializeAt: protected. false ] on
    answer first ifFalse: [ Error signal: answer second ].
    answer second ].
   feedback := evaluateTool value: '(LMCodexClient new clientKey: ''fixture''; yourself) fixtureOpinion: 20'.
+  verify value: (feedback at: 'globalReminders') isEmpty value: 'same-turn subrequests receive the current reminder list'.
   id := feedback at: 'requestId'.
   feedback := evaluateTool value: ('loomRun answer: ''', id, ''' with: 22').
   verify value: ((feedback at: 'ok') and: [ (feedback at: 'value') = 22 ]) value: 'plain text turns can suspend and resume'.

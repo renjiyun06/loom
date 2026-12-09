@@ -110,6 +110,8 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
   const record = node("record", "records", "交办记录", recentCount == null ? "" :
     "最近 " + recentCount + " 笔委托", 760, 18, 194, recordsHeight,
     "同一笔委托按编号保存发起方、办理方、原请求、办理结果和签收状态。");
+  node("global-reminders", "component", "全局提醒", "各会话共用", 518, 18, 192, 76,
+    "维护各业务调用都会收到的简短提醒。");
   const relay = node("delegation", "component", "会话交办",
     Array.isArray(topology?.active) ? (requests.length ? requests.length + " 笔委托未结束" : "当前无在办委托") : "协调会话之间的委托",
     center, firstSessionY, 192, relayHeight, requestDetail(requests) || "受理委托、派发请求，并把办理结果送回发起会话。");

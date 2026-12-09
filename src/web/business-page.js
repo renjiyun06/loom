@@ -716,6 +716,101 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     return {toggle, body, update};
   }
 
+  function createGlobalReminders(node, {toggleDetails, readOnly}) {
+    const body = element("section", "bc-detail-body bc-reminders");
+    body.id = "global-reminders-" + (readOnly ? "phone" : "desktop");
+    body.hidden = true;
+    body.setAttribute("aria-label", node.title);
+    const toggle = readerToggle(body, "展开全局提醒");
+    const label = element("label", "", "每行一条提醒");
+    const editor = element("textarea");
+    editor.id = body.id + "-editor";
+    label.htmlFor = editor.id;
+    editor.rows = 4;
+    editor.placeholder = "例如：知乎文章必须通过浏览器打开";
+    const notice = element("p", "bc-reminder-notice");
+    notice.setAttribute("role", "status");
+    const latest = element("ul");
+    latest.setAttribute("aria-label", "当前已保存的提醒");
+    const actions = element("div", "bc-reminder-actions");
+    const save = element("button", "primary", "保存");
+    const reset = element("button", "quiet", "撤销修改");
+    save.type = reset.type = "button";
+    actions.append(save, reset);
+    body.append(label, editor, actions, notice, latest);
+    const route = "business/global-reminders";
+    let saved, request, conflict = false, message = "", readError = "", awaitingLatest = false;
+
+    function dirty() { return saved && editor.value !== saved.items.join("\n"); }
+    function paint() {
+      editor.disabled = !saved || !!request;
+      save.disabled = !dirty() || !!request || awaitingLatest;
+      reset.disabled = !dirty() || !!request;
+      setText(save, conflict ? "保存我的版本" : "保存");
+      setText(notice, readError || message || (saved ? "" : "正在读取提醒…"));
+      latest.hidden = !conflict;
+    }
+    function receive(data) {
+      readError = "";
+      const keepDraft = dirty();
+      if (!saved || data.revision !== saved.revision || awaitingLatest) {
+        if (!keepDraft) editor.value = data.items.join("\n");
+        saved = data;
+        conflict = keepDraft && dirty();
+        if (conflict) latest.replaceChildren(...(data.items.length ? data.items : ["暂无提醒"]).map(text => element("li", "", text)));
+        message = conflict ? "其他窗口已更新。请核对下方的已保存版本，或点「撤销修改」采用它。" : "";
+      }
+      awaitingLatest = false;
+      paint();
+    }
+    const feed = watchFeed({fetchPage: signal => api(route, {signal}), onUnauthorized, interval:15000,
+      failureMessage:"暂时无法读取全局提醒。", onData:receive, onError(text) { readError = text; paint(); }});
+    function syncFeed() {
+      if (!body.hidden && !request && (readOnly ? phoneCanvasVisible : visible)) feed.start();
+      else feed.stop();
+    }
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + node.title);
+      toggleDetails(node.id, !body.hidden);
+      syncFeed();
+    });
+    editor.addEventListener("input", () => {
+      if (!dirty()) conflict = false;
+      if (!conflict) message = "";
+      paint();
+    });
+    reset.addEventListener("click", () => {
+      editor.value = saved.items.join("\n");
+      conflict = false; message = ""; paint(); editor.focus();
+    });
+    save.addEventListener("click", async () => {
+      const controller = new AbortController();
+      request = controller; syncFeed(); message = "正在保存…"; paint();
+      try {
+        const items = editor.value.split("\n").map(line => line.trim()).filter(Boolean);
+        const next = await api(route, {method:"POST", signal:controller.signal,
+          headers:{"Content-Type":"application/json"}, body:JSON.stringify({revision:saved.revision, items})});
+        if (controller.signal.aborted) return;
+        saved = next; editor.value = next.items.join("\n"); conflict = false; message = "已保存";
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error.status === 401) onUnauthorized();
+        awaitingLatest = error.status === 409;
+        message = awaitingLatest ? "其他窗口已更新，正在读取…" : error.message || "保存结果未确认。";
+      } finally {
+        if (!controller.signal.aborted) { request = null; paint(); syncFeed(); }
+      }
+    });
+    const view = {toggle, body, syncFeed, dispose() {
+      request?.abort(); feed.stop(); sharedFeedViews.delete(view);
+    }};
+    sharedFeedViews.add(view);
+    paint();
+    return view;
+  }
+
   function createSessionBrowsers(node, {toggleDetails, readOnly}) {
     const body = element("section", "bc-detail-body bc-session-browsers");
     body.id = "session-browsers-" + (readOnly ? "phone" : "desktop");
@@ -1030,6 +1125,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
 
   function get(kind, node, actions) {
+    if (kind === "globalReminders") return createGlobalReminders(node, actions);
     if (kind === "materialIndex") return createMaterialIndexCard(node, actions, {api, element, headerTabs,
       watchFeed, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});
     if (kind === "programCatalog") return createProgramCatalog(node, actions);

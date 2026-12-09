@@ -430,6 +430,7 @@ function renderNode(group, node, voiceControl, detail) {
 function sharedDetailKind(node) {
   if (node?.id === "global-reminders") return "globalReminders";
   if (node?.id === "programs") return "programCatalog";
+  if (node?.id === "program:mobius-reader") return "mobiusReader";
   if (node?.materialProjects) return "materialIndex";
   if (node?.sessionBrowserRegistry) return "sessionBrowsers";
   if (node?.project) return "project";
@@ -485,7 +486,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function phoneReader(slot) {
-    return readOnly && ["materialIndex", "project", "globalReminders"].includes(slot.kind);
+    return readOnly && ["materialIndex", "project", "globalReminders", "mobiusReader"].includes(slot.kind);
   }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;

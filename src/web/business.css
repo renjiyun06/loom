@@ -83,8 +83,8 @@
 }
 .phone-business-stage { display: none; }
 .phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }
-.phone-business-stage :is([data-node-id^="project:"], [data-node-id="programs"], [data-node-id="program:material-index"], [data-node-id="program:session-browser"], [data-node-id="global-reminders"]) { pointer-events: auto; cursor: pointer; }
-.phone-business-stage .business-canvas:has(.bc-project-body:not([hidden]), .bc-program-catalog:not([hidden]), .bc-material-index:not([hidden]), .bc-session-browsers:not([hidden]), .bc-reminders:not([hidden]), .bc-preview) { pointer-events: auto; touch-action: none; }
+.phone-business-stage :is([data-node-id^="project:"], [data-node-id="programs"], [data-node-id="program:material-index"], [data-node-id="program:session-browser"], [data-node-id="program:mobius-reader"], [data-node-id="global-reminders"]) { pointer-events: auto; cursor: pointer; }
+.phone-business-stage .business-canvas:has(.bc-project-body:not([hidden]), .bc-program-panel:not([hidden]), .bc-material-index:not([hidden]), .bc-session-browsers:not([hidden]), .bc-reminders:not([hidden]), .bc-preview) { pointer-events: auto; touch-action: none; }
 .phone-artifact-projects { display:flex; gap:.4rem; flex:none; overflow-x:auto; padding:.3rem .5rem; }
 .phone-artifact-projects button { flex:none; font-size:var(--type-body); }
 .bc-edge-line, .bc-arrow { fill: none; stroke: #a4a4a4; stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; }
@@ -310,7 +310,7 @@
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   min-height: 0; --inner-width: 100%;
 }
-:is(.bc-joke-body, .bc-zhihu-body, .bc-session-browsers, .bc-program-catalog, .bc-reminders) {
+:is(.bc-joke-body, .bc-zhihu-body, .bc-session-browsers, .bc-program-panel, .bc-reminders) {
   overflow: auto; overscroll-behavior: contain; padding: .5em .65em;
   border-block-start: var(--border-width) solid var(--line); line-height: 1.55; overflow-wrap: anywhere;
 }
@@ -318,7 +318,7 @@
 .bc-snapshot-body > p:empty { display: none; }
 .bc-snapshot-meta, .bc-snapshot-status { color: var(--muted); }
 .bc-snapshot-meta { padding: .45em .7em; border-inline-start: .2em solid var(--line); background: var(--subtle); }
-:is(.bc-session-body, .bc-activity-body, .bc-conversation-body, .bc-project-body, .bc-joke-body, .bc-zhihu-body, .bc-session-browsers, .bc-program-catalog, .bc-reminders) {
+:is(.bc-session-body, .bc-activity-body, .bc-conversation-body, .bc-project-body, .bc-joke-body, .bc-zhihu-body, .bc-session-browsers, .bc-program-panel, .bc-reminders) {
   font-size: var(--bc-panel-text);
 }
 .bc-reminders textarea { display: block; box-sizing: border-box; width: 100%; margin: .35em 0 .5em; padding: .4em .55em; border: var(--border-width) solid var(--line); border-radius: .35em; background: var(--surface); color: var(--ink); font: inherit; resize: vertical; }
@@ -484,7 +484,7 @@ details[open] > .mi-disclosure > .ui-icon { transform: rotate(90deg); }
   line-height: var(--leading-body);
 }
 .business-stage :is(.bc-project-content, .bc-snapshot-body, .bc-joke-body, .bc-zhihu-body,
-    .bc-session-browsers, .bc-program-catalog, .bc-material-index, .bc-reminders, .message-text) {
+    .bc-session-browsers, .bc-program-panel, .bc-material-index, .bc-reminders, .message-text) {
   line-height: var(--reading-leading);
 }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {

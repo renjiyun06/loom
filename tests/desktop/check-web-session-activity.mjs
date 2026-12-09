@@ -959,6 +959,7 @@ function businessFixture(pathname, params) {
         {id:'session-browser', name:'会话浏览器', phase:'ready', description:'登记并启动会话浏览器。'},
         ...['material-index', 'github-trending', 'project-artifact', 'project-snapshot', 'post-message', 'session-requests']
           .map(id => ({id, name:id, phase:'ready'})),
+        {id:'mobius-reader', name:'Möbius 工作区查询', phase:'ready', receiver:'LoomMobiusReader', selector:'read:'},
       ], schedules: []}};
   }
   if (pathname === '/api/business/material-index') {
@@ -2727,12 +2728,18 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
   await page.click(reminder + ' .bc-reader-toggle');
   const catalogPanel = catalog + ' .bc-program-catalog';
   assert.deepEqual(await page.$$eval('#businessCanvas [data-node-id^="program:"]', rows =>
-    rows.map(row => row.dataset.nodeId).sort()), ['program:joke', 'program:material-index', 'program:session-browser']);
+    rows.map(row => row.dataset.nodeId).sort()), ['program:joke', 'program:material-index', 'program:mobius-reader', 'program:session-browser']);
+  const mobius = '#businessCanvas [data-node-id="program:mobius-reader"]';
+  await page.click(mobius + ' .bc-reader-toggle');
+  await page.waitForSelector(mobius + ' .bc-mobius-reader', {visible:true});
+  assert.ok(await page.$eval(mobius, node => node.textContent.includes('LoomMobiusReader read:') && node.textContent.includes('只读 · 已就绪')));
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(mobius + ' .bc-mobius-reader', {hidden:true});
   await page.click(catalog + ' .bc-title');
   await page.waitForSelector(catalogPanel, {visible:true});
   assert.deepEqual(await page.$$eval(catalogPanel + ' li strong', rows => rows.map(row => row.textContent)),
     ['LoomJoke 讲个笑话', '录音转录', '会话浏览器', 'material-index', 'github-trending',
-     'project-artifact', 'project-snapshot', 'post-message', 'session-requests']);
+     'project-artifact', 'project-snapshot', 'post-message', 'session-requests', 'Möbius 工作区查询']);
   await assertCanvasGeometry(page);
   const catalogZoom = await zoom();
   await page.hover(catalogPanel);
@@ -3060,8 +3067,14 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns) {
       return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.querySelectorAll(
         '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
-    assert.deepEqual(stage, {outside: [], controls: ['global-reminders', 'project:chord', 'project:new-project', 'programs', 'program:session-browser', 'program:material-index']});
+    assert.deepEqual(stage, {outside: [], controls: ['global-reminders', 'project:chord', 'project:new-project', 'programs', 'program:session-browser', 'program:material-index', 'program:mobius-reader']});
     await assertCanvasGeometry(page, selector);
+    const mobius = selector + ' [data-node-id="program:mobius-reader"]';
+    await page.tap(mobius + ' .bc-reader-toggle');
+    await page.waitForSelector(mobius + ' .bc-mobius-reader', {visible:true});
+    assert.ok(await page.$eval(mobius + ' .bc-mobius-reader', el => el.textContent.includes('renjiyun') && el.scrollWidth <= el.clientWidth + 1));
+    await page.tap(mobius + ' .bc-reader-toggle');
+    await page.waitForSelector(mobius + ' .bc-mobius-reader', {hidden:true});
     const reminder = selector + ' [data-node-id="global-reminders"]';
     await page.tap(reminder + ' .bc-reader-toggle');
     await page.waitForSelector(reminder + ' li button:enabled', {visible:true});

@@ -699,13 +699,24 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     return toggle;
   }
 
-  function createProgramCatalog(node, {toggleDetails, readOnly}) {
-    const body = element("section", "bc-detail-body bc-program-catalog");
-    body.id = "program-catalog-" + (readOnly ? "phone" : "desktop");
+  function programPanel(node, {toggleDetails, readOnly}, name, label) {
+    const body = element("section", "bc-detail-body bc-program-panel bc-" + name);
+    body.id = name + "-" + (readOnly ? "phone" : "desktop");
     body.hidden = true;
     body.tabIndex = 0;
-    body.setAttribute("aria-label", "业务程序名册");
-    const toggle = readerToggle(body, "展开业务程序名册");
+    body.setAttribute("aria-label", label);
+    const toggle = readerToggle(body, "展开" + label);
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + label);
+      toggleDetails(node.id, !body.hidden);
+    });
+    return {toggle, body};
+  }
+
+  function createProgramCatalog(node, actions) {
+    const {body, toggle} = programPanel(node, actions, "program-catalog", "业务程序名册");
     const list = element("ul");
     const empty = element("p", "", "暂无已接入的业务程序。");
     body.append(list, empty);
@@ -722,13 +733,18 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       }));
       empty.hidden = next.programs.length > 0;
     }
-    toggle.addEventListener("click", () => {
-      body.hidden = !body.hidden;
-      toggle.setAttribute("aria-expanded", String(!body.hidden));
-      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + "业务程序名册");
-      toggleDetails(node.id, !body.hidden);
-    });
     return {toggle, body, update};
+  }
+
+  function createMobiusReader(node, actions) {
+    const panel = programPanel(node, actions, "mobius-reader", node.title);
+    panel.body.append(factList(
+      ["账号", "Klein（klein）、任吉运（renjiyun）"],
+      ["可查内容", "项目、文档、问题、日志、凭据目录"],
+      ["查询示例", "用任吉运账号查纽瑞优的文档目录"],
+      ["会话入口", [node.program.receiver, node.program.selector].join(" ")],
+    ));
+    return panel;
   }
 
   function createGlobalReminders(node, {toggleDetails, readOnly}) {
@@ -1194,6 +1210,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     if (kind === "materialIndex") return createMaterialIndexCard(node, actions, {api, element, headerTabs,
       watchFeed, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});
     if (kind === "programCatalog") return createProgramCatalog(node, actions);
+    if (kind === "mobiusReader") return createMobiusReader(node, actions);
     if (kind === "sessionBrowsers") return createSessionBrowsers(node, actions);
     if (kind === "zhihu") return readerView = createReaderView();
     if (kind === "joke") return jokeView = createJoke(node);

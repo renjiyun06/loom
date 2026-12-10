@@ -42,9 +42,12 @@
 .bc-standing-chat[data-floating] {
   inset: .5rem max(.5rem, env(safe-area-inset-right)) calc(var(--business-tool-size) + 1rem + env(safe-area-inset-bottom)) auto;
   width: clamp(22rem, 38%, 32rem); max-width: calc(100% - 1rem); height: auto;
+  grid-template-rows: minmax(0, 1fr) auto;
+  border: 0; border-radius: 0; background: transparent;
 }
-.bc-standing-chat[data-floating] > header h2 { flex: 1; }
-.bc-standing-chat[data-floating] :is(#businessChatTabs, #businessAllChats) { display: none; }
+.bc-standing-chat[data-floating] > header { display: none; }
+.bc-standing-chat[data-floating] > .chat-bottom { background: transparent; }
+.bc-standing-chat[data-floating] :is(.message[data-role="assistant"] .message-body, .message-meta, .empty-chat) { background: var(--background); }
 @media (any-hover: hover) and (forced-colors: none) {
   .bc-standing-chat[data-floating]:not(:hover, :focus-within) { opacity: .64; }
 }

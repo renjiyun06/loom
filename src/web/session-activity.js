@@ -1106,7 +1106,7 @@ globalThis.LoomSessionActivity = (() => {
     window.visualViewport?.addEventListener("resize", measure);
 
     function settle(next) {
-      level = Math.min(tabs, Math.max(folded, next));
+      level = Math.min(tabs, Math.max(composerSlot.hidden ? input : folded, next));
       if (level === folded && composer.contains(document.activeElement)) toggle.focus({preventScroll: true});
       if (composerSlot.inert !== (level === folded)) {
         composerSlot.inert = level === folded;

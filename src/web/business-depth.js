@@ -48,7 +48,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
       loading = null;
       if (chatNodeId) setMode(false, true);
       showFloating();
-      if (!event.detail) sessionChat.input.focus({preventScroll:true});
+      if (!event.detail) sessionChat.messages.focus({preventScroll:true});
     } else {
       hideFloating();
       floatingToggle.focus({preventScroll:true});
@@ -202,7 +202,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
   }
   if (sessionChat) {
     if (floatingToggle) listen(floatingToggle,"click",toggleFloating);
-    listen(sessionChat.close,"click",event => floatingOpen() ? toggleFloating(event) : back());
+    listen(sessionChat.close,"click",back);
   }
   listen(toggle,"click",()=>active?back():open());
   listen(input,"pointerdown",e=>{

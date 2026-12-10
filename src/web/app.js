@@ -15,6 +15,7 @@ const usernameInput = $("username");
 const passwordInput = $("password");
 const passwordToggle = $("passwordToggle");
 const composer = $("composer");
+const composerSlot = $("phoneComposerSlot");
 const phoneChatHeader = $("phoneChatHeader");
 const phoneChatTools = $("phoneChatTools");
 const phoneHeaderGrip = $("phoneHeaderGrip");
@@ -421,7 +422,7 @@ function businessSessionChat() {
   const panel = $("businessSessionChat");
   const floatingKey = "loom-business-main-chat-open";
   return {
-    element: panel, input: messageInput, close: $("businessCloseChat") ?? panel.querySelector("header button"),
+    element: panel, input: messageInput, messages: messageScroll, close: $("businessCloseChat") ?? panel.querySelector("header button"),
     preferFloating: readLocalSetting(floatingKey) === "true",
     rememberFloating: open => saveLocalSetting(floatingKey, String(open)),
     restoreId: () => restoreBusinessChat,
@@ -441,7 +442,7 @@ function businessSessionChat() {
       const position = rememberChatPosition();
       chatBeforePanel ??= chatId;
       $("businessSessionChatTitle").textContent = title;
-      $("businessSessionChatTitle").classList.toggle("sr-only", !floating);
+      composerSlot.hidden = floating;
       if (chatBottom.parentElement !== panel) panel.append(messageScroll, chatBottom);
       bindChat(sessionId, position);
       syncWorkspacePage();
@@ -452,6 +453,7 @@ function businessSessionChat() {
       const previous = chatBeforePanel;
       chatReadingPosition = rememberChatPosition();
       chatBeforePanel = undefined;
+      composerSlot.hidden = false;
       $("chat").append(messageScroll, chatBottom);
       readingSurface = authenticated && workspacePage === "chat" ? "chat" : null;
       if (authenticated && previous) bindChat(previous, chatReadingPosition);
@@ -623,7 +625,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
   body: $("chatActivityPanel"),
   phone: phoneActivityDrawer && {
     drawer: phoneActivityDrawer, toggle: $("phoneActivityToggle"), label: $("phoneActivitySummary"),
-    content: $("phoneActivityContent"), messages: messageScroll, composerSlot: $("phoneComposerSlot"), composer,
+    content: $("phoneActivityContent"), messages: messageScroll, composerSlot, composer,
     onFoldChange: syncVoiceSurface,
     onVoiceHold() {
       if (authenticated && !recordButton.disabled) showInlineRecorder(recordButton, "chat", chatId);
@@ -3116,7 +3118,7 @@ function currentRecordButton() {
 }
 
 function voiceInComposer() {
-  return workspacePage === "chat" || (interactiveBusinessPage() && chatBeforePanel !== undefined);
+  return workspacePage === "chat" || (interactiveBusinessPage() && chatBeforePanel !== undefined && !composerSlot.hidden);
 }
 
 function inlineRecordButton() {

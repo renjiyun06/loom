@@ -17,6 +17,7 @@ import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
 import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from './session-requests-reader.mjs';
 import {readBusinessSources} from './business-sources.mjs';
+import {readerView} from '../tools/world-monitor-reader.mjs';
 import {readReplyCompletions} from './reply-completions.mjs';
 import {chatTabLimit, recentChats} from './recent-chats.mjs';
 import {createReplyPush, validPushSubscription} from './reply-push.mjs';
@@ -81,6 +82,7 @@ const assets = new Map([
   ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'text/javascript; charset=utf-8']],
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
+  ['/world-monitor-reader.js', ['world-monitor-reader.js', 'text/javascript; charset=utf-8']],
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
   ['/pickers.js', ['pickers.js', 'text/javascript; charset=utf-8']],
   ['/voice-player.js', ['voice-player.js', 'text/javascript; charset=utf-8']],
@@ -697,7 +699,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
       '/api/business/sources', '/api/business/recent-chats', '/api/preferences/chat-tabs', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
-      '/api/world-monitor/status', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
+      '/api/world-monitor/status', '/api/world-monitor/reader', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -871,6 +873,12 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       response.once('close', () => controller.abort());
       const data = await bridge.mobiusRead(spec, controller.signal);
       if (!response.destroyed) respond(response, 200, data);
+    } else if (method === 'GET' && url.pathname === '/api/world-monitor/reader') {
+      const snapshot = await readJson(path.join(businessRoot, 'state', 'worldmonitor', 'reader.json')).catch(error => {
+        if (error.code === 'ENOENT') return {};
+        throw error;
+      });
+      respond(response, 200, readerView(snapshot));
     } else if (method === 'GET' && url.pathname === '/api/business/sources') {
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
       const [inventory, indexActivity, worldText] = await Promise.all([

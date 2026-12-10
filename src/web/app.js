@@ -636,7 +636,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
       if (phoneNavigation.matches || readingSurface === "business") {
         if (open && !document.hidden) callQueue?.show(); else callQueue?.hide();
       }
-    }, businessTab: $("phoneBusinessTab"), artifactsTab: $("phoneArtifactsTab"), openArtifact: openArtifactViewer,
+    }, businessTab: $("phoneBusinessTab"), worldTab: $("phoneWorldTab"), artifactsTab: $("phoneArtifactsTab"), openArtifact: openArtifactViewer,
     onBusinessToggle(open) {
       if (drawerBusinessOpen === open) return;
       drawerBusinessOpen = open;

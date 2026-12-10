@@ -3608,7 +3608,8 @@ async function run() {
   const zhihuOnly = process.argv.includes('--zhihu-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
-  if (!chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly) await verifyActivityCards(errors);
+  const readerOnly = process.argv.includes('--world-reader-only');
+  if (!chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly && !readerOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -3671,6 +3672,7 @@ async function run() {
     };
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
+    ['/world-monitor-reader.js', ['world-monitor-reader.js', 'application/javascript']],
     ['/zhihu-reader.js', ['zhihu-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
@@ -3783,13 +3785,25 @@ async function run() {
     const item = story(n);
     rounds.get(readerTopic).items.push(item);
   }
+  let worldReads = 0;
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
     if (!signedIn && pathname.startsWith('/api/session-requests')) signedOutRequestReads.push(pathname);
     if (pathname === '/description-fixture') return request.respond({contentType:'text/html; charset=utf-8',body:'<h1>已核对的原页</h1>'});
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
     const asset = assets.get(pathname);
-    if (asset) return request.respond({contentType: asset[1] + '; charset=utf-8', body: fs.readFileSync(path.join(root, 'src/web', asset[0]))});
+    if (pathname === '/api/world-monitor/reader') {
+      worldReads++;
+      const now = Date.now(), source = {source:'通讯社',title:'港口公告',url:'https://example.org/port',published:now};
+      return request.respond({contentType:'application/json',body:JSON.stringify({checkedAt:now,briefAt:now,
+        sources:{digest:{at:now,state:'partial'}},brief:[{title:'港口恢复部分作业',summary:'首班货轮已靠泊。',published:now,sources:[source]}],
+        items:[{...source,category:'asia',location:'上海',snippet:'首班货轮已靠泊。'}]})});
+    }
+    if (asset) {
+      const body = fs.readFileSync(path.join(root, 'src/web', asset[0]));
+      return request.respond({contentType: asset[1] + '; charset=utf-8',
+        body:asset[0] === 'index.html' ? body.toString().replace('<html ', '<html data-world-monitor ') : body});
+    }
     if (pathname === '/api/boards' || pathname === '/api/chat/cedar/boards') {
       return request.respond({contentType:'application/json', body:JSON.stringify({id:searchParams.get('id'), revision:1,
         document:{title:'测试画板', geometry:{version:1, nextId:1, nodes:[]}, marks:[]}})});
@@ -4873,6 +4887,38 @@ async function run() {
     console.log('Business canvas session activity, grouped call queue, voice input, saved layouts and read-only phone overview passed.');
     return;
   }
+  async function checkWorldReader() {
+    const reads = worldReads;
+    await shell.tap('#phoneWorldTab');
+    const panel = '#phoneWorldPanel ';
+    await shell.waitForSelector(panel + 'summary', {visible:true});
+    await shell.$eval('#phoneActivityDrawer', async el => {
+      await Promise.allSettled(el.getAnimations({subtree:true}).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished));
+    });
+    assert.equal(await shell.$eval(panel + 'strong', el => el.textContent),'港口恢复部分作业');
+    await shell.tap(panel + 'summary');
+    await shell.waitForSelector(panel + 'details[open] a', {visible:true});
+    assert.equal(await shell.$eval(panel + 'details[open] a', el => el.href),'https://example.org/port');
+    await shell.tap(panel + '[data-news-view="latest"]');
+    await shell.type(panel + 'input','上海');
+    assert.equal(await shell.$eval(panel + 'strong', el => el.textContent),'港口公告');
+    await shell.tap(panel + '[data-news-view="brief"]');
+    assert.match(await shell.$eval(panel + '[role="status"]', el => el.textContent),/来源覆盖不全/);
+    assert.equal(worldReads,reads+1,'switching between news tabs must reuse the same snapshot');
+  }
+  if (readerOnly) {
+    firstState.resolve();
+    await shell.setViewport({width:390,height:844,isMobile:true,hasTouch:true,deviceScaleFactor:1});
+    await shell.goto(origin + '#chat');
+    await shell.waitForSelector('#phoneActivityToggle',{visible:true});
+    await shell.focus('#phoneActivityToggle');
+    await shell.keyboard.press('ArrowUp');
+    await shell.waitForSelector('#phoneWorldTab',{visible:true});
+    await checkWorldReader();
+    assert.deepEqual(errors,[]);
+    console.log('Phone chat drawer, Chinese briefs, source links, filtered news and shared fetch passed.');
+    return;
+  }
   async function expectInitialPage(navigate) {
     expectedReads.push(initialRead);
     await navigate();
@@ -5897,6 +5943,7 @@ async function run() {
     await dragPhoneDrawer(true);
     await assertTabs('phoneActivityTab');
     await waitForPhoneTranscript('main');
+    await checkWorldReader();
     assert.equal(requestsFixture.reads.length, readsStart);
     await shell.tap('#phoneBusinessTab');
     await assertTabs('phoneBusinessTab');

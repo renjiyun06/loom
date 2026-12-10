@@ -77,7 +77,7 @@ async function checkPort(port) {
 const seedWrapper = path.join(root,'src/tools/world-monitor-seed.mjs');
 async function runCollector(name, entry, env, timeout, signal) {
   signal.throwIfAborted();
-  const job = launch(name, process.execPath, [seedWrapper, path.join(project, entry)], project, env,
+  const job = launch(name, process.execPath, [seedWrapper, path.resolve(project, entry)], project, env,
     path.join(logs, 'collect-' + name + '.log'));
   let stopping;
   const cancel = () => { stopping ??= terminate(job).catch(error => log(name + ' stop: ' + error.message)); };
@@ -90,6 +90,15 @@ async function runCollector(name, entry, env, timeout, signal) {
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', cancel);
+  }
+}
+async function collectReader(textEnv, signal) {
+  const entry = path.join(root, 'src/tools/world-monitor-reader.mjs');
+  while (!signal.aborted) {
+    const next = Date.now() + 5 * 60_000;
+    const result = await runCollector('reader', entry, {...process.env, ...textEnv}, 150_000, signal);
+    if (result !== 0 && !signal.aborted) log('news reader refresh: ' + result);
+    await delay(Math.max(1000, next - Date.now()), null, {signal});
   }
 }
 async function collect(env, textEnv, historyEnv, signal) {
@@ -198,7 +207,7 @@ async function run() {
     for (const job of jobs) fs.accessSync(path.join(project,job.entry));
     const workerEnv = {...env, ...textEnv, LOOM_WM_DATA_SCOPE:PUBLIC_DATA_SCOPE,
       LOOM_WM_SEED_WRAPPER:seedWrapper, API_BASE_URL:'http://127.0.0.1:3000'};
-    const loops = [collect(env, textEnv, {...historyWriter, ...embeddingEnv}, signal),
+    const loops = [collectReader(textEnv, signal), collect(env, textEnv, {...historyWriter, ...embeddingEnv}, signal),
       runSchedules(jobs, path.join(state,'schedules.json'),
         job => runCollector(job.name, job.entry, workerEnv, job.timeout, signal), signal, log)];
     try { await Promise.all(loops); }

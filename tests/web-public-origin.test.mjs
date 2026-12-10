@@ -186,6 +186,24 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal(result.status, 200);
     assert.deepEqual(JSON.parse(result.body), {group:'terra', desired:3});
   });
+  await t.test('the World Monitor reader serves a shared snapshot behind the existing login', async () => {
+    const route = '/api/world-monitor/reader';
+    assert.equal((await request(lan, route)).status,401);
+    assert.equal((await request(lan, route,{headers:{Cookie,Origin:otherPort}})).status,403);
+    assert.deepEqual(JSON.parse((await request(lan, route,{headers:{Cookie}})).body).items,[]);
+    const directory = path.join(fixture,'state','worldmonitor'), snapshot = path.join(directory,'reader.json');
+    await fs.mkdir(directory,{recursive:true});
+    try {
+      await fs.writeFile(snapshot,JSON.stringify({briefAt:100, brief:[{title:'港口恢复作业'}]}));
+      const result = await request(publicOrigin,route,{headers:{Authorization}});
+      assert.equal(result.status,200);
+      assert.equal(JSON.parse(result.body).brief[0].title,'港口恢复作业');
+    } finally {
+      await fs.unlink(snapshot);
+      await fs.rmdir(directory);
+      await fs.rmdir(path.dirname(directory)).catch(err => { if (err.code !== 'ENOTEMPTY') throw err; });
+    }
+  });
   await t.test('Möbius project reads require a same-origin login and a fixed read operation', async () => {
     const route = '/api/business/mobius?account=renjiyun&operation=docs&project=nry&limit=20';
     assert.equal((await request(lan, route)).status, 401);

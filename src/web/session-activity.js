@@ -1271,7 +1271,7 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", artifacts:"制品"};
+  const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", world:"全球资讯", artifacts:"制品"};
 
   function createPhoneArtifacts(panel, api, openArtifact, onUnauthorized) {
     const list = panel.querySelector("ul"), notice = panel.querySelector("[role=status]");
@@ -1347,6 +1347,19 @@ globalThis.LoomSessionActivity = (() => {
     let chatVisible = false, phonePanelOpen = false, activityOpened = false, phoneView = "activity";
     let currentChat = "main";
     const artifactPanel = phone?.content.querySelector("#phoneArtifactsPanel");
+    const worldPanel = phone?.content.querySelector("#phoneWorldPanel");
+    let world, worldLoading, worldOpen = false;
+    function showWorld(open) {
+      worldOpen = open;
+      if (world) { world.show(open); return; }
+      if (!open || !worldPanel || worldLoading) return;
+      worldLoading = import("./world-monitor-reader.js").then(({createWorldReader}) => {
+        world = createWorldReader(worldPanel, api, onUnauthorized);
+        world.show(worldOpen);
+      }).catch(() => {
+        worldPanel.querySelector('[role="status"]').textContent = "资讯面板暂时无法打开，请重新打开。";
+      }).finally(() => { worldLoading = null; });
+    }
     const artifacts = artifactPanel && createPhoneArtifacts(artifactPanel, api, phone.openArtifact, onUnauthorized);
     function syncArtifacts() {
       const owner = phoneMode && phonePanelOpen && phoneView === "artifacts" ? currentChat : null;
@@ -1378,6 +1391,7 @@ globalThis.LoomSessionActivity = (() => {
     const phoneActivityView = phone?.content.querySelector("#phoneActivityView");
     function syncPhonePanel() {
       const activity = phoneView === "activity";
+      showWorld(chatVisible && phoneMode && phonePanelOpen && phoneView === "world");
       syncArtifacts();
       phone.onBusinessToggle(phoneMode && phonePanelOpen && phoneView === "business");
       phone.onQueueToggle?.(chatVisible && phoneMode && phonePanelOpen && phoneView === "queue");
@@ -1398,6 +1412,8 @@ globalThis.LoomSessionActivity = (() => {
       phone.businessTab.setAttribute("aria-pressed", String(view === "business"));
       phone.queueTab?.setAttribute("aria-pressed", String(view === "queue"));
       phone.artifactsTab?.setAttribute("aria-pressed", String(view === "artifacts"));
+      phone.worldTab?.setAttribute("aria-pressed", String(view === "world"));
+      if (worldPanel) worldPanel.hidden = view !== "world";
       if (artifactPanel) artifactPanel.hidden = view !== "artifacts";
       phone.content.setAttribute("aria-label", phoneViewLabels[view]);
       phoneActivityView.hidden = !activity;
@@ -1411,7 +1427,7 @@ globalThis.LoomSessionActivity = (() => {
       if (!open) selectPhoneView("activity");
       syncPhonePanel();
     });
-    for (const [view, tab] of Object.entries({activity:phone?.activityTab, queue:phone?.queueTab, business:phone?.businessTab, artifacts:phone?.artifactsTab})) {
+    for (const [view, tab] of Object.entries({activity:phone?.activityTab, queue:phone?.queueTab, business:phone?.businessTab, world:phone?.worldTab, artifacts:phone?.artifactsTab})) {
       if (!tab) continue;
       tab.addEventListener("pointerdown", event => {
         if (document.activeElement?.matches("textarea")) event.preventDefault();
@@ -1469,12 +1485,15 @@ globalThis.LoomSessionActivity = (() => {
       }, show() {chatVisible = true; transcript.show(); if (phone) syncPhonePanel();},
       hide({keepDrawer = false} = {}) {
         chatVisible = false;
+        showWorld(false);
         syncArtifacts();
         if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();
       },
       reset() {
         chatVisible = false;
+        worldOpen = false;
+        world?.reset();
         artifacts?.sync(null, false);
         if (phoneMode) drawer.collapse();
         selectPhoneView("activity");

@@ -1291,6 +1291,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     gesture = { pointer: e.pointerId, id: n?.id, x, y, resize: !!resizeHandle, w: n?.width, h: n?.height, startX: n?.x ?? view.x,
       startY: n?.y ?? view.y, dragged: false };
     if (n) nodeGroups.get(id).focus({ preventScroll: true });
+    else if (sessionChat?.element.matches("[data-floating]:focus-within")) svg.focus({preventScroll:true});
     e.preventDefault();
   }
   function track(e) {

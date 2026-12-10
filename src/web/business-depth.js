@@ -16,6 +16,44 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
   let camera=initial(), active=false, progress=0, frame=0, drag;
   let space, loading, disposed=false, chatNodeId, chatTrigger, savedCamera;
   let travel, travelFrame;
+  const floatingToggle = find("#businessMainChatToggle");
+  let preferFloating = Boolean(floatingToggle && sessionChat?.preferFloating);
+  const floatingOpen = () => sessionChat?.element.hasAttribute("data-floating");
+
+  function showFloating() {
+    if (floatingOpen()) return;
+    const panel = sessionChat.element;
+    panel.style.removeProperty("left");
+    panel.style.removeProperty("top");
+    panel.style.removeProperty("transform");
+    panel.style.removeProperty("visibility");
+    panel.setAttribute("data-floating", "");
+    panel.hidden = false;
+    panel.inert = false;
+    floatingToggle.setAttribute("aria-pressed", "true");
+    sessionChat.show({sessionId:"main", title:"主会话"});
+  }
+  function hideFloating() {
+    if (!floatingOpen()) return;
+    sessionChat.element.removeAttribute("data-floating");
+    sessionChat.element.hidden = true;
+    floatingToggle.setAttribute("aria-pressed", "false");
+    sessionChat.hide();
+  }
+  function toggleFloating(event) {
+    if (!sessionChat.canSwitch()) return;
+    preferFloating = !floatingOpen();
+    sessionChat.rememberFloating(preferFloating);
+    if (preferFloating) {
+      loading = null;
+      if (chatNodeId) setMode(false, true);
+      showFloating();
+      if (!event.detail) sessionChat.input.focus({preventScroll:true});
+    } else {
+      hideFloating();
+      floatingToggle.focus({preventScroll:true});
+    }
+  }
   const tabs = sessionChat?.ids && sessionChat.element.querySelector("#businessChatTabs") && createChatTabs(sessionChat,
     id => scene().nodes.get("project:" + id)?.title || id, switchChat,
     id => scene().nodes.get("session:" + id)?.state === "running");
@@ -54,7 +92,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     toggle.disabled=!!chatNodeId || (!state.bounds && !active) || !!loading;
     if (!progress) { space?.flat(); return; }
     const node = chatNodeId && state.nodes.get(chatNodeId);
-    if (chatNodeId && !node?.keyboard) { setMode(false, true); return; }
+    if (chatNodeId && !node?.keyboard) { setMode(false, true, true); return; }
     const panel = sessionChat?.element;
     const anchor = space?.draw(state,camera,1,progress,
       node ? {node:attachment(node), height:panel.offsetHeight} : null);
@@ -69,6 +107,10 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     if (nodeId) {
       const node = scene().nodes.get(nodeId);
       if (!node?.keyboard) return;
+      if (floatingOpen()) {
+        if (!sessionChat.canSwitch()) return;
+        hideFloating();
+      }
       chatNodeId = nodeId;
       chatTrigger = node.keyboard.firstElementChild;
       chatTrigger.setAttribute("aria-expanded","true");
@@ -123,7 +165,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     const id=drag.id; drag=null; input.classList.remove("dragging");
     if (input.hasPointerCapture(id)) input.releasePointerCapture(id);
   }
-  function setMode(next, instant=false) {
+  function setMode(next, instant=false, resumeFloating=false) {
     if (next && !scene().bounds) return;
     cancelAnimationFrame(frame); frame=0; finishDrag();
     active=next; const target=next?1:0, start=progress, begin=performance.now();
@@ -142,6 +184,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
         if (!active) {
           const restore = !instant && chatNodeId && (document.activeElement === input || document.activeElement === document.body);
           cleanup();
+          if (resumeFloating && preferFloating) showFloating();
           if (restore) chatTrigger?.focus({preventScroll:true});
         } else if (chatNodeId && document.activeElement === input) sessionChat.input.focus({preventScroll:true});
       }
@@ -154,10 +197,13 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     const faceOn=camera.tilt<=3;
     resetAfterDock=!fromChat && faceOn;
     if (fromChat) input.focus({preventScroll:true});
-    setMode(false);
+    setMode(false, false, fromChat);
     if (!fromChat) toggle.focus({preventScroll:true});
   }
-  if (sessionChat) listen(sessionChat.close,"click",back);
+  if (sessionChat) {
+    if (floatingToggle) listen(floatingToggle,"click",toggleFloating);
+    listen(sessionChat.close,"click",event => floatingOpen() ? toggleFloating(event) : back());
+  }
   listen(toggle,"click",()=>active?back():open());
   listen(input,"pointerdown",e=>{
     if(!active || drag || (e.button!==0 && e.button!==1)) return;
@@ -188,6 +234,7 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
   },{passive:false});
   listen(stage,"keydown",e=>{
     if(!active || e.isComposing || e.keyCode === 229 || e.defaultPrevented)return;
+    if (floatingOpen() && sessionChat.element.contains(e.target)) return;
     if(e.key==="Escape"){
       if (chatNodeId) return;
       e.preventDefault();back();return;
@@ -208,10 +255,12 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     const restore = sessionChat?.restoreId?.();
     if (!active && !chatNodeId && !loading && restore && scene().nodes.get("session:" + restore)?.keyboard) {
       open("session:" + restore, true);
+    } else if (preferFloating && !restore && !chatNodeId && !loading && scene().bounds && stage.checkVisibility()) {
+      showFloating();
     }
   }
   return {get active(){return active;}, render, openChat:id=>open("session:" + id), syncChatStatus,
-    leave(){loading=null; if(active||frame)setMode(false,true); else render();},
+    leave(){loading=null; hideFloating(); if(active||frame)setMode(false,true); else render();},
     destroy(){disposed=true; loading=null; cancelAnimationFrame(frame); listeners.abort(); finishDrag();
-      space?.destroy(); cleanup();}};
+      hideFloating(); space?.destroy(); cleanup();}};
 }

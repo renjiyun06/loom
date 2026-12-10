@@ -419,8 +419,11 @@ async function readRecentChats(signal) {
 
 function businessSessionChat() {
   const panel = $("businessSessionChat");
+  const floatingKey = "loom-business-main-chat-open";
   return {
     element: panel, input: messageInput, close: $("businessCloseChat") ?? panel.querySelector("header button"),
+    preferFloating: readLocalSetting(floatingKey) === "true",
+    rememberFloating: open => saveLocalSetting(floatingKey, String(open)),
     restoreId: () => restoreBusinessChat,
     onClose: () => rememberBusinessChat(null),
     ids: () => registeredChats,
@@ -433,10 +436,12 @@ function businessSessionChat() {
       return false;
     },
     show({sessionId, title}) {
-      rememberBusinessChat(sessionId);
+      const floating = panel.hasAttribute("data-floating");
+      rememberBusinessChat(floating ? null : sessionId);
       const position = rememberChatPosition();
       chatBeforePanel ??= chatId;
       $("businessSessionChatTitle").textContent = title;
+      $("businessSessionChatTitle").classList.toggle("sr-only", !floating);
       if (chatBottom.parentElement !== panel) panel.append(messageScroll, chatBottom);
       bindChat(sessionId, position);
       syncWorkspacePage();
@@ -1307,7 +1312,7 @@ navigator.serviceWorker?.addEventListener("message", event => {
 });
 
 function openReplyChat(chat, id) {
-  if (chatBeforePanel) ($("businessCloseChat") ?? $("businessSessionChat").querySelector("header button")).click();
+  if (chatBeforePanel) businessPage.hide();
   location.hash = "chat";
   bindChat(chat);
   recordChatVisit(chat);

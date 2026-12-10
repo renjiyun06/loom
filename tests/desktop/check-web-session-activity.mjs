@@ -1352,10 +1352,7 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   const position = () => page.$eval(panel, el => el.getBoundingClientRect().toJSON());
   const rect = await position();
   assert.ok(rect.left > 600 && rect.right <= 1280);
-  const fade = () => page.waitForFunction(sel => {
-    const opacity = Number(getComputedStyle(document.querySelector(sel)).opacity);
-    return opacity >= .5 && opacity < .8;
-  }, {}, panel);
+  const fade = () => page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).opacity === '0.54', {}, panel);
   const opaque = () => page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).opacity === '1', {}, panel);
   await fade();
   await page.hover(reader);

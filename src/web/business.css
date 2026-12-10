@@ -49,7 +49,7 @@
 .bc-standing-chat[data-floating] > .chat-bottom { background: transparent; }
 .bc-standing-chat[data-floating] :is(.message[data-role="assistant"] .message-body, .message-meta, .empty-chat) { background: var(--background); }
 @media (any-hover: hover) and (forced-colors: none) {
-  .bc-standing-chat[data-floating]:not(:hover, :focus-within) { opacity: .64; }
+  .bc-standing-chat[data-floating]:not(:hover, :focus-within) { opacity: .54; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .bc-standing-chat[data-floating] { transition: opacity 160ms ease; }

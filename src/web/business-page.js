@@ -187,7 +187,6 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
         sources = value; sourcesKey = key;
         const nav = byId("phoneArtifactProjects");
         const projects = value.inventory?.projects ?? [];
-        byId("businessWorldText").hidden = !value.worldText;
         const links = projects.map(p => ({id:"project:" + p.id, name:p.name}));
         if (value.worldText) links.unshift({id:"world-text", name:"World Monitor"});
         const projectKey = JSON.stringify(links);
@@ -228,7 +227,6 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   byId("businessZoomIn").addEventListener("click", () => desktopCanvas.zoomBy(1.25));
   byId("businessZoomOut").addEventListener("click", () => desktopCanvas.zoomBy(1 / 1.25));
   byId("businessFit").addEventListener("click", () => desktopCanvas.fit());
-  byId("businessWorldText").addEventListener("click", () => desktopCanvas.openPanel("world-text"));
   byId("businessReset").addEventListener("click", () => desktopCanvas.reset());
 
   function show(phone) {

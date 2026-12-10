@@ -40,15 +40,16 @@
 .bc-standing-chat > header { position:relative; z-index:2; display:flex; align-items:center; gap:.45rem; padding:.35rem .6rem; border-bottom:var(--border-width) solid var(--line); }
 .bc-standing-chat > header h2 { margin:0; font-size:var(--type-subheading); }
 #businessCloseChat { flex:none; width:2rem; }
-#businessChatTabs { display:flex; flex:1; flex-wrap:wrap; min-width:0; max-height:5.5rem; gap:.18rem; overflow:auto; }
-#businessChatTabs button, #businessAllChats button, #businessAllChats summary {
+.chat-tabs { display:flex; flex-wrap:wrap; min-width:0; max-height:5.5rem; gap:.18rem; overflow:auto; }
+#businessChatTabs { flex:1; }
+.chat-tabs button, #businessAllChats button, #businessAllChats summary {
   color:var(--ink); font:inherit; font-size:var(--type-small); background:transparent; border:0;
   padding:.38rem .55rem; border-radius:var(--radius-sm); white-space:nowrap; cursor:pointer;
 }
-#businessChatTabs button[aria-pressed="true"], #businessAllChats button[aria-pressed="true"] {
+.chat-tabs button[aria-pressed="true"], #businessAllChats button[aria-pressed="true"] {
   background:var(--active);
 }
-:is(#businessChatTabs, #businessAllChats) button {
+:is(.chat-tabs, #businessAllChats) button {
   display:inline-flex; align-items:center; gap:.3rem;
 }
 .bc-chat-indicator {
@@ -58,10 +59,10 @@
 .bc-chat-indicator .ui-icon { width:14px; height:14px; }
 .bc-chat-idle { width:5px; height:5px; border-radius:50%; background:var(--muted); }
 @media (forced-colors: active) {
-  :is(#businessChatTabs, #businessAllChats) button {
+  :is(.chat-tabs, #businessAllChats) button {
     background:Canvas; color:ButtonText; forced-color-adjust:none;
   }
-  :is(#businessChatTabs, #businessAllChats) button[aria-pressed="true"] {
+  :is(.chat-tabs, #businessAllChats) button[aria-pressed="true"] {
     background:Highlight; color:HighlightText;
   }
   .bc-chat-indicator { color:inherit; }

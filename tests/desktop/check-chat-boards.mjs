@@ -380,7 +380,8 @@ try {
       rect('chatActivityToggle').right <= rect('queueToggle').left + 1];
   });
   assert.deepEqual(railLayout, [true, true, true]);
-  assert.equal(await page.$('#railChatList'), null);
+  assert.ok(await page.$eval('#railSessions', panel =>
+    panel.parentElement.id === 'chatActivityRail' && panel.nextElementSibling.id === 'railMonitor'));
   async function chooseChat(id) {
     await page.click('#chatSession');
     await page.click('#chatOptions [data-id="' + id + '"]');
@@ -398,7 +399,7 @@ try {
     const text = range.getBoundingClientRect(), box = bar.getBoundingClientRect();
     return {height: box.height, inset: text.left - box.left, center: (text.top + text.bottom - box.top - box.bottom) / 2};
   }));
-  assert.equal(titleBars.length, 3);
+  assert.equal(titleBars.length, 4);
   assert.ok(titleBars.every(bar => bar.height === titleBars[0].height &&
     Math.abs(bar.inset - titleBars[0].inset) <= 1 && Math.abs(bar.center) <= 1.5), JSON.stringify(titleBars));
   const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
@@ -1405,6 +1406,11 @@ try {
   await page.waitForFunction(() => document.getElementById('railBoardList').scrollTop === 0);
   await page.$eval('#railBoardList', list => { list.scrollTop = list.scrollHeight; });
   await waitForBoardBottom();
+  for (const expanded of ['false', 'true']) {
+    await page.click('#railSessionsTitle');
+    await page.waitForSelector('#railSessionsTitle[aria-expanded="' + expanded + '"]');
+    await waitForBoardBottom();
+  }
   await page.setViewport({width: 1100, height: 460});
   publishBoard(lettering, 11);
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 3);

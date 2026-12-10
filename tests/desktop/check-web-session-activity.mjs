@@ -4110,6 +4110,8 @@ async function run() {
       assert.deepEqual(result, {formulas:['A、B、C','HQ=HR','x^2','\\frac{1}{2}\n- \\sqrt{x}','a=b'],
         fraction:true, root:true, power:true, literals:['\\(raw\\)','\\(原图\\)'], ordinaryText:true});
     };
+    const desktopChats = [...chatEntryIds, 'alder', 'ruichong', 'ruxiayuan'];
+    chatEntryIds.push(...desktopChats.slice(chatEntryIds.length));
     firstState.resolve();
     await shell.goto(origin + '#chat');
     await shell.waitForSelector('#composer #chatSession', {visible: true});
@@ -4132,7 +4134,29 @@ async function run() {
       assert.ok(Object.values(placement).every(Boolean), JSON.stringify(placement));
     };
     await verifyPickerPosition();
-    assert.equal(await shell.$('#railChatList'), null);
+    const railTabs = '#railChatList';
+    const railTab = id => railTabs + ' button[data-id="' + id + '"]';
+    await shell.waitForSelector(railTab('main') + '[aria-pressed="true"]', {visible:true});
+    const railOrder = () => shell.$$eval(railTabs + ' button', buttons => buttons.map(b => b.dataset.id));
+    assert.deepEqual(await railOrder(), desktopChats);
+    await shell.setViewport({width:880, height:760});
+    assert.ok(await shell.$eval(railTabs, list => {
+      const tops = [...list.children].map(button => button.offsetTop);
+      return tops.at(-1) > tops[0] && list.scrollWidth <= list.clientWidth + 1;
+    }), 'A narrow desktop rail should wrap its session buttons');
+    await shell.setViewport({width:1280, height:760});
+    assert.ok(await shell.$eval('#railSessions', panel =>
+      panel.getBoundingClientRect().bottom <= document.querySelector('#railMonitor').getBoundingClientRect().top + 1));
+    await shell.evaluate(() => activityFeed.pulse('cedar', {kind:'command'}));
+    await shell.waitForSelector(railTab('cedar') + ' [data-icon="terminal"]', {visible:true});
+    assert.deepEqual(await railOrder(), desktopChats);
+    await shell.click('#railSessionsTitle');
+    await shell.waitForSelector(railTabs, {hidden:true});
+    chatEntryIds.splice(-3);
+    await shell.reload();
+    await shell.waitForSelector('#railSessionsTitle[aria-expanded="false"]', {visible:true});
+    await shell.click('#railSessionsTitle');
+    await shell.waitForSelector(railTab('main'), {visible:true});
     await shell.click('#chatSession');
     assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', options =>
       options.map(option => option.textContent)), ['main', 'daily', 'cedar']);
@@ -4148,7 +4172,9 @@ async function run() {
     const railHeight = () => shell.$eval('#railMonitor', el => el.clientHeight);
     const monitorHeight = await railHeight();
     cedarStateGate = Promise.withResolvers();
-    await chooseChat('cedar');
+    await shell.click(railTab('cedar'));
+    await shell.waitForSelector(railTab('cedar') + '[aria-pressed="true"]');
+    assert.equal(await shell.$eval('#chatSessionName', el => el.textContent), 'cedar');
     const railTranscript = '#chatActivityPanel .activity-transcript';
     await shell.waitForSelector(railTranscript + '[aria-label^="cedar"] [data-seq="25"]');
     assert.equal(await railHeight(), monitorHeight);
@@ -4170,6 +4196,7 @@ async function run() {
     assert.equal(await shell.$eval(railTranscript, el => el.scrollTop), readingTop);
 
     await chooseChat('main');
+    await shell.waitForSelector(railTab('main') + '[aria-pressed="true"]');
     await shell.waitForSelector('#railBoardList [data-board-id^="aaaa"]');
     cedarStateGate = Promise.withResolvers();
     await chooseChat('cedar');

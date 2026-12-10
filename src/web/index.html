@@ -204,6 +204,13 @@ SOFTWARE.</metadata>
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="main活动、调用队列与画板" hidden>
           <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>
+          <section class="rail-sessions" id="railSessions" aria-labelledby="railSessionsTitle" hidden>
+            <button class="rail-header chat-activity-toggle" id="railSessionsTitle" type="button" aria-expanded="true" aria-controls="railChatList">
+              <span class="rail-panel-title">会话切换</span>
+              <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
+            </button>
+            <fieldset class="chat-tabs" id="railChatList" aria-labelledby="railSessionsTitle"></fieldset>
+          </section>
           <div class="rail-monitor" id="railMonitor">
             <button class="rail-header chat-activity-toggle" id="chatActivityToggle" type="button" aria-expanded="true" aria-controls="chatActivityPanel">
               <span class="rail-panel-title">活动记录</span>
@@ -414,7 +421,7 @@ SOFTWARE.</metadata>
           <section id="businessSessionChat" class="bc-standing-chat" aria-labelledby="businessSessionChatTitle" hidden>
             <header>
               <h2 id="businessSessionChatTitle" class="sr-only"></h2>
-              <nav id="businessChatTabs" aria-label="最近会话"></nav>
+              <nav class="chat-tabs" id="businessChatTabs" aria-label="最近会话"></nav>
               <details id="businessAllChats" hidden>
                 <summary>全部会话</summary>
                 <div class="bc-chat-list">

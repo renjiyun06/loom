@@ -135,6 +135,7 @@ async function refreshChatEntries() {
     businessPage?.refreshChatEntries();
     chatOptions.replaceChildren(...registeredChats.map(id => LoomPickers.option(id, id)));
     updateChatLabels();
+    syncRailSessions();
     $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
     const url = new URL(location.href);
@@ -401,6 +402,11 @@ function recordChatVisit(id) {
   return visitWrite;
 }
 
+function openTabActivity(signal, cursor) {
+  return fetchApi("chat-activity/events?view=tabs", {signal,
+    headers:cursor ? {Accept:"text/event-stream", "Last-Event-ID":cursor} : {Accept:"text/event-stream"}});
+}
+
 function businessSessionChat() {
   const panel = $("businessSessionChat");
   return {
@@ -408,8 +414,7 @@ function businessSessionChat() {
     restoreId: () => restoreBusinessChat,
     onClose: () => rememberBusinessChat(null),
     ids: () => registeredChats,
-    openActivity: (signal, cursor) => fetchApi("chat-activity/events?view=tabs", {signal,
-      headers:cursor ? {Accept:"text/event-stream", "Last-Event-ID":cursor} : {Accept:"text/event-stream"}}),
+    openActivity: openTabActivity,
     onUnauthorized: activityClient.onUnauthorized,
     async recent(signal) {
       const snapshot = await api("business/recent-chats", {signal});
@@ -640,6 +645,49 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
   reload() { stopToolbarRead(); refreshToolbar(true); callQueue?.reload(); },
 });
 const chatRail = $("chatActivityRail");
+const railSessionPanel = $("railSessions");
+const railSessionList = $("railChatList");
+const railSessionToggle = $("railSessionsTitle");
+const railSessionButtons = railSessionList && window.LoomSessionActivity?.createTabButtons?.({
+  hosts: () => [railSessionList], nameOf: id => id, openActivity: openTabActivity,
+  onUnauthorized: activityClient.onUnauthorized, idleLabel: "暂无新活动",
+});
+let railSessionFeedOpen = false;
+if (railSessionButtons) {
+  const preference = panelPreference("sessions");
+  railSessionList.hidden = !preference.expanded;
+  railSessionToggle.setAttribute("aria-expanded", String(preference.expanded));
+  railSessionToggle.addEventListener("click", () => {
+    railSessionList.hidden = !railSessionList.hidden;
+    railSessionToggle.setAttribute("aria-expanded", String(!railSessionList.hidden));
+    preference.onToggle(!railSessionList.hidden);
+    syncRailSessions();
+  });
+  railSessionList.addEventListener("click", event => {
+    const id = event.target.closest("button")?.dataset.id;
+    if (id && id !== chatId) selectChat(id);
+  });
+}
+
+function syncRailSessions() {
+  if (!railSessionButtons) return;
+  railSessionPanel.hidden = !authenticated || chatRail.hidden || registeredChats.length < 2;
+  if (railSessionPanel.hidden || railSessionList.hidden || document.hidden) {
+    stopRailSessionFeed();
+    return;
+  }
+  railSessionButtons.render(railSessionList, registeredChats, chatId);
+  if (!railSessionFeedOpen) {
+    railSessionButtons.start();
+    railSessionFeedOpen = true;
+  }
+}
+
+function stopRailSessionFeed() {
+  if (railSessionFeedOpen) railSessionButtons.stop();
+  railSessionFeedOpen = false;
+}
+
 bindWidthSeparator($("chatWidthSeparator"), {
   layout: $("chat"), property: "--chat-width-share", preferenceKey: "loom-chat-width-share",
   valueText: share => `聊天区 ${share}%，右栏 ${100 - share}%`,
@@ -881,6 +929,7 @@ function syncChatPanels() {
   const showRail = readingSurface === "chat" && !compact && Boolean(chatActivity || callQueue);
   const showDrawer = Boolean(readingSurface && compact && phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (chatRail) chatRail.hidden = !showRail;
+  syncRailSessions();
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showDrawer;
   const queue = $("callQueue");
   const host = compact ? $("phoneQueuePanel") : $("railMonitor");
@@ -2122,8 +2171,11 @@ if (railBoardList) {
   railBoardList.addEventListener("keydown", releaseBoardList);
   railBoardList.addEventListener("scroll", () => {
     if (!railBoardList.clientHeight) return;
-    if (boardListAtBottom()) followedBoardTop = railBoardList.scrollTop;
-    else if (followedBoardTop !== null && railBoardList.scrollTop < followedBoardTop - 1) releaseBoardList();
+    if (boardListAtBottom()) {
+      // Follow the tail across rail resizes once the reader scrolls back to it.
+      if (followedBoardTop === null && !expandedBoard) followBoardListBottom();
+      else followedBoardTop = railBoardList.scrollTop;
+    } else if (followedBoardTop !== null && railBoardList.scrollTop < followedBoardTop - 1) releaseBoardList();
   }, {passive: true});
 }
 const boardObserver = railBoardList && new IntersectionObserver(entries => {
@@ -3149,6 +3201,7 @@ function showVoiceError(message = "") {
 function updateComposer() {
   const sending = pendingSend();
   if (chatPicker) chatPicker.disabled = !authenticated || Boolean(sending || recording || toolbarAction);
+  if (railSessionList) railSessionList.disabled = chatPicker.disabled;
   const phase = recording?.phase;
   const textLocked = sending === "message";
   const attachmentsLocked = Boolean(sending) || phase === "finishing";
@@ -3625,7 +3678,7 @@ window.addEventListener("online", () => {
   if (authenticated && stateFailures) refreshState();
 });
 window.addEventListener("pagehide", () => { closeInlineVoice(); clearRecording(); });
-window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.pause(); chatActivity?.hide(); callQueue?.hide();});
+window.addEventListener("pagehide", () => {sessionActivity?.hide(); businessPage?.pause(); chatActivity?.hide(); callQueue?.hide(); stopRailSessionFeed();});
 window.addEventListener("hashchange", syncWorkspacePage);
 window.addEventListener("pageshow", syncWorkspacePage);
 

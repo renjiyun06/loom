@@ -549,6 +549,9 @@ a { color: var(--accent); text-underline-offset: .15em; }
   flex: 0 0 var(--summary-height);
 }
 .rail-boards { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; border-block-start: var(--border-width) solid var(--line); }
+.rail-sessions { flex: none; border-block-end: var(--border-width) solid var(--line); }
+.rail-sessions .rail-panel-title { display: block; }
+.rail-sessions fieldset { margin: 0; border: 0; padding: 0 .55rem .35rem; }
 .chat-activity-rail .rail-header {
   display: flex; align-items: center; justify-content: flex-start;
   height: var(--summary-height); padding: 0 .85rem; text-align: start;

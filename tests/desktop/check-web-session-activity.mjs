@@ -1585,7 +1585,7 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
     await page.click(trigger);
     if (host !== panel) {
       assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert));
-      await page.click('#voiceRecipientList [data-id="main"]');
+      assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
     }
     const toggle = host + ' #toggleRecording';
     await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible:true});
@@ -2143,6 +2143,13 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
   await openVoice();
+  await page.evaluate(() => { location.hash = 'business'; });
+  await page.waitForSelector('#businessTools #recordButton', {visible:true});
+  assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
+  assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
+  await page.click('#navActivity');
+  await page.waitForSelector('#workspaceVoiceDock #recordButton', {visible:true});
+  await openVoice();
   await chooseRecipient('cedar');
   await page.waitForSelector(active, {visible:true});
   await assertExpandedAt(dockMic, '#workspaceVoiceDock');
@@ -2200,9 +2207,10 @@ async function verifyWorkspaceVoice(page, origin) {
   }
   const canvasMic = await micRect();
   await openVoice();
-  await chooseRecipient('main');
+  assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
   await page.waitForSelector(active, {visible:true});
-  assert.equal(await page.$eval('#voiceDestination', el=>el.innerText), 'main');
+  assert.equal(await page.$eval(inline, el => el.getAttribute('aria-label')), 'main语音输入');
+  assert.ok(await page.$eval('#voiceDestination', el => el.hidden));
   await assertExpandedAt(canvasMic, '#businessTools');
   const toolbarStyle = await recorderStyle();
   const desktopStripWidth = await page.$eval('#recordingStrip', strip => strip.getBoundingClientRect().width);
@@ -2224,6 +2232,14 @@ async function verifyWorkspaceVoice(page, origin) {
 
   await page.setViewport({width:320,height:700,isMobile:true,hasTouch:true});
   await installProbe();
+  await page.waitForSelector('#workspaceVoiceDock #recordButton', {visible:true});
+  await page.tap('#recordButton');
+  await page.waitForSelector(active, {visible:true});
+  assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
+  assert.equal(await page.$eval(inline, el => el.getAttribute('aria-label')), 'main语音输入');
+  await page.$eval('#inlineVoiceControls', controls => Promise.all(controls.getAnimations().map(animation => animation.finished)));
+  await page.tap(inline + ' #cancelRecording');
+  await page.waitForSelector(inline, {hidden:true});
   await page.evaluate(() => { location.hash = 'zhihu'; workspaceVoiceProbe.deny = true; });
   await page.waitForSelector('#phoneReaderPage', {visible:true});
   await openVoice();
@@ -4548,9 +4564,9 @@ async function run() {
     await shell.click('#businessCloseChat');
     await shell.waitForSelector('#businessSessionChat', {hidden:true});
     await shell.waitForSelector(toolbarMic, {visible: true});
-    assert.equal(await shell.$eval(toolbarMic, el => el.getAttribute('aria-label')), '选择语音接收会话');
+    assert.equal(await shell.$eval(toolbarMic, el => el.getAttribute('aria-label')), '开始main录音');
     await shell.click(toolbarMic);
-    await shell.click('#voiceRecipientList [data-id="main"]');
+    assert.ok(await shell.$eval('#voiceRecipientList', el => el.hidden));
     await waitForWaveSignal(shell, '#inlineVoice');
     const mainAudio = shell.waitForRequest(req => new URL(req.url()).pathname === '/api/messages' &&
       req.method() === 'POST' && req.headers()['content-type']?.startsWith('multipart/form-data'));

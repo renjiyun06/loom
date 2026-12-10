@@ -978,6 +978,7 @@ function syncWorkspacePage() {
   if ($("businessPage")) $("businessPage").hidden = !business;
   if (changed) {
     setBusinessVoiceNotice("");
+    if (business && !voiceRecipients.hidden) closeInlineVoice();
   }
   syncChatPanels();
   if (authenticated && restoreZhihu) {
@@ -3172,7 +3173,7 @@ function openInlineVoice(event) {
   const button = event.currentTarget;
   if (button.disabled || !authenticated) return;
   const inChat = button === recordButton && voiceInComposer();
-  if (!recording && !inChat) {
+  if (!recording && !inChat && workspacePage !== "business") {
     expandInlineVoice(button);
     voiceRecipients.hidden = false;
     refreshChatEntries();
@@ -3181,7 +3182,7 @@ function openInlineVoice(event) {
     (voiceRecipients.querySelector("button") ?? inlineVoice).focus({preventScroll:true});
     return;
   }
-  showInlineRecorder(button, inChat ? "chat" : "workspace", recording?.chatId ?? chatId);
+  showInlineRecorder(button, inChat ? "chat" : "workspace", recording?.chatId ?? (inChat ? chatId : "main"));
 }
 
 function expandInlineVoice(button) {
@@ -3208,7 +3209,7 @@ function syncVoiceSurface() {
   const board = interactiveBusinessPage();
   const inComposer = voiceInComposer();
   const standing = board && inComposer;
-  const workspaceChat = recording?.source === "workspace" ? recording.chatId : "main";
+  const workspaceChat = workspacePage !== "business" && recording?.source === "workspace" ? recording.chatId : "main";
   const toolbarChat = inComposer ? chatId : workspaceChat;
   const otherDraft = Boolean(recording && recording.chatId !== toolbarChat);
   const dock = $("workspaceVoiceDock");
@@ -3233,7 +3234,7 @@ function syncVoiceSurface() {
   const expanded = !inlineVoice.hidden;
   inlineVoice.setAttribute("aria-label", voiceRecipients.hidden ? inlineChat + "语音输入" : "选择语音接收会话");
   const destination = $("voiceDestination");
-  destination.hidden = !expanded || !inlineVoice.dataset.recipient;
+  destination.hidden = !expanded || !inlineVoice.dataset.recipient || (workspacePage === "business" && inlineChat === "main");
   if (!destination.hidden) setText(destination, inlineChat);
   function updateTrigger(button, id, global) {
     button.disabled = Boolean(recording && recording.chatId !== id);
@@ -3242,8 +3243,8 @@ function syncVoiceSurface() {
     button.hidden = expanded && button === trigger;
     button.setAttribute("aria-expanded", String(button.hidden));
   }
-  updateTrigger(recordButton, toolbarChat, !inComposer);
-  if (businessToolbarRecord) updateTrigger(businessToolbarRecord, workspaceChat, true);
+  updateTrigger(recordButton, toolbarChat, !inComposer && workspacePage !== "business");
+  if (businessToolbarRecord) updateTrigger(businessToolbarRecord, "main", false);
   const onCanvas = panel && !expanded && authenticated && board;
   recordingStrip.hidden = !recording || (otherDraft && !expanded && !onCanvas);
   const host = expanded ? $("inlineVoiceControls") : onCanvas ? $("businessVoiceControls") : chatVoiceHost;

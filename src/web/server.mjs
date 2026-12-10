@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {createReadStream} from 'node:fs';
+import {createReadStream, existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
 import https from 'node:https';
 import {isIPv4} from 'node:net';
@@ -515,6 +515,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const indexQuotaCache = {};
   const artifactDatabase = artifactFile(businessRoot);
   const previews = createArtifactPreview(artifactDatabase, loginSessions);
+  const hasWorldMonitor = existsSync(path.join(businessRoot, 'runtime/worldmonitor/dependencies.ready'));
   const descriptions = createDescriptionPreview(loginSessions);
 
   async function readIndex(mode, project = '', value = '', offset = '0') {
@@ -635,6 +636,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (name === 'spatial/index.html') response.setHeader('Content-Security-Policy',
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
       let content = await fs.readFile(path.join(import.meta.dirname, name));
+      if (name === 'index.html' && hasWorldMonitor) {
+        content = content.toString('utf8').replace('<html ', '<html data-world-monitor ');
+        response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy') + "; frame-src 'self' http://127.0.0.1:3000");
+      }
       if (name === 'spatial/index.html' && url.searchParams.get('view') === 'board')
         content = content.toString('utf8').replace('<html ', '<html class="inline-board" ');
       if (publicRequest && name === 'index.html') {
@@ -689,7 +694,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
       '/api/business/sources', '/api/business/recent-chats', '/api/preferences/chat-tabs', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
-      '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
+      '/api/world-monitor/status', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -728,6 +733,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       assetSessions.delete(session.assetId);
       if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
+    } else if (method === 'GET' && url.pathname === '/api/world-monitor/status' && hasWorldMonitor) {
+      const service = await fetch('http://127.0.0.1:3000/', {method:'HEAD', redirect:'error',
+        signal:AbortSignal.timeout(1500)}).catch(() => null);
+      respond(response, 200, {ready: Boolean(service?.ok && service.headers.get('content-type')?.includes('text/html'))});
     } else if (method === 'GET' && url.pathname === '/api/chat-entries') {
       respond(response, 200, {sessions: chatEntryIds});
     } else if (url.pathname === '/api/business/recent-chats' && method === 'GET') {

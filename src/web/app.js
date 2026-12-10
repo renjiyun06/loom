@@ -647,6 +647,35 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
   reload() { stopToolbarRead(); refreshToolbar(true); callQueue?.reload(); },
 });
 const chatRail = $("chatActivityRail");
+const worldMonitorDialog = $("worldMonitorDialog");
+let worldMonitorRequest, worldMonitorRetry;
+async function loadWorldMonitor(signal) {
+  let ready = false;
+  try { ready = (await api("world-monitor/status", {signal})).ready; }
+  catch (err) { if (err.status === 401) { leaveChat(signInExpired); return; } }
+  if (signal.aborted || !worldMonitorDialog.open) return;
+  if (!ready) {
+    worldMonitorRetry = setTimeout(() => loadWorldMonitor(signal), 2000);
+    return;
+  }
+  $("worldMonitorStatus").hidden = true;
+  $("worldMonitorFrame").hidden = false;
+  $("worldMonitorFrame").src = $("worldMonitorLink").href;
+}
+$("openWorldMonitor")?.addEventListener("click", () => {
+  if (!authenticated || phoneNavigation.matches) return;
+  worldMonitorDialog.showModal();
+  $("worldMonitorStatus").hidden = false;
+  worldMonitorRequest = new AbortController();
+  loadWorldMonitor(worldMonitorRequest.signal);
+});
+$("closeWorldMonitor")?.addEventListener("click", () => worldMonitorDialog.close());
+worldMonitorDialog?.addEventListener("close", () => {
+  worldMonitorRequest?.abort();
+  clearTimeout(worldMonitorRetry);
+  $("worldMonitorFrame").hidden = true;
+  $("worldMonitorFrame").removeAttribute("src");
+});
 const railSessionPanel = $("railSessions");
 const railSessionList = $("railChatList");
 const railSessionToggle = $("railSessionsTitle");
@@ -979,6 +1008,7 @@ function syncChatPanels() {
   const showRail = readingSurface === "chat" && !compact && Boolean(chatActivity || callQueue);
   const showDrawer = Boolean(readingSurface && compact && phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (chatRail) chatRail.hidden = !showRail;
+  if (!showRail && worldMonitorDialog?.open) worldMonitorDialog.close();
   syncRailSessions();
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showDrawer;
   const queue = $("callQueue");
@@ -1684,6 +1714,7 @@ function resetChatView(switching = false) {
 }
 
 function leaveChat(message = "") {
+  if (worldMonitorDialog?.open) worldMonitorDialog.close();
   rememberBusinessChat(null);
   stopReplyNotifications();
   if ($("artifactViewer")?.open) $("artifactViewer").close();

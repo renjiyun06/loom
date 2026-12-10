@@ -96,6 +96,7 @@ applications class compile: 'resetAfterRuntimeRestart
  (Smalltalk globals removeKey: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #retire.
  (Smalltalk globals removeKey: #LoomWebTunnel ifAbsent: [ nil ]) ifNotNil: #retire.
  Smalltalk globals removeKey: #LoomWebProcess ifAbsent: [ ].
+ Smalltalk globals removeKey: #LoomWorldMonitorProcess ifAbsent: [ ].
  #(LoomConversationWindow LoomActivityDashboardWindow) do: [ :key |
   (Smalltalk globals at: key ifAbsent: [ nil ]) ifNotNil: [ :view | self stopRetiredViewUpdates: view ] ].
  Smalltalk globals removeKey: #LoomDesktopTrayState ifAbsent: [ ].
@@ -112,7 +113,8 @@ applications class compile: 'prepareShutdown
  (Smalltalk globals at: #LoomScheduler ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtMail ifAbsent: [ nil ]) ifNotNil: #close.
  (Smalltalk globals at: #LoomGtWeixin ifAbsent: [ nil ]) ifNotNil: #close.
- (Smalltalk globals at: #LoomGtVoice ifAbsent: [ nil ]) ifNotNil: #close'.
+ (Smalltalk globals at: #LoomGtVoice ifAbsent: [ nil ]) ifNotNil: #close.
+ self stopWorldMonitor'.
 applications class compile: 'start
  | mutex gui |
  ((Smalltalk globals at: #LoomApplicationSession ifAbsent: [ nil ]) = LoomRuntimeSessionId)
@@ -154,6 +156,7 @@ applications class compile: 'install
    self attempt: ''web-conversation'' during: [ self load: ''web-conversation.st'' ].
    ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LMChatEntries conversations do: #start ] ]
   ifFalse: [ self statuses at: ''conversation'' put: (self statusFor: ''conversation-model'') ].
+ self initializeWorldMonitor.
  self initializeWeb.
  self initializeWebTunnel.
  self initializeMail.
@@ -170,6 +173,34 @@ applications class compile: 'initializeSessionRequests
  self load: ''session-request-store.st''.
  self load: ''session-requests.st''.
  ^ LoomSessionRequests start'.
+applications class compile: 'initializeWorldMonitor
+ | mutex |
+ (ExperimentRoot / ''runtime'' / ''worldmonitor'' / ''dependencies.ready'') isFile ifFalse: [
+  ^ self statuses at: ''world-monitor'' put: (Dictionary new at: ''phase'' put: ''disabled''; yourself) ].
+ mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].
+ ^ mutex critical: [ self attempt: ''world-monitor'' during: [ | child runtime node script |
+  child := Smalltalk globals at: #LoomWorldMonitorProcess ifAbsent: [ nil ].
+  (child isNil or: [ child isTerminated ]) ifTrue: [
+   runtime := STONJSON fromString: (ExperimentRoot / ''config'' / ''runtime.json'') contents.
+   node := ExperimentRoot resolve: ((runtime at: ''paths'') at: ''nodeExecutable'').
+   script := ExperimentRoot / ''src'' / ''tools'' / ''world-monitor.mjs''.
+   child := (LMPlatformTools builderFor: node arguments: {script fullName})
+    workingDirectory: ExperimentRoot fullName; pipeStdin; nullStdout; nullStderr; spawn.
+   child terminateOnShutdown.
+   Smalltalk globals at: #LoomWorldMonitorProcess put: child ] ] ]'.
+applications class compile: 'stopWorldMonitor
+ | mutex |
+ mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].
+ mutex critical: [ | child deadline |
+  child := Smalltalk globals at: #LoomWorldMonitorProcess ifAbsent: [ nil ].
+  child ifNotNil: [
+   child isTerminated ifFalse: [
+    child stdin close.
+    deadline := DateAndTime now + 25 seconds.
+    [ child isTerminated or: [ DateAndTime now >= deadline ] ]
+     whileFalse: [ (Delay forMilliseconds: 100) wait ].
+    child isTerminated ifFalse: [ self error: ''World Monitor 服务组退出超时'' ] ].
+   Smalltalk globals removeKey: #LoomWorldMonitorProcess ifAbsent: [] ] ]'.
 applications class compile: 'initializeWeb
  | config mutex |
  config := ExperimentRoot / ''config'' / ''web.local.json''.

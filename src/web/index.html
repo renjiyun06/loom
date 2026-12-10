@@ -204,6 +204,10 @@ SOFTWARE.</metadata>
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="main活动、调用队列与画板" hidden>
           <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>
+          <button type="button" class="world-monitor-launch" id="openWorldMonitor" aria-haspopup="dialog" aria-controls="worldMonitorDialog">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-globe"></use></svg>
+            <span class="rail-panel-title">World Monitor</span>
+          </button>
           <section class="rail-sessions" id="railSessions" aria-labelledby="railSessionsTitle" hidden>
             <button class="rail-header chat-activity-toggle" id="railSessionsTitle" type="button" aria-expanded="true" aria-controls="railChatList">
               <span class="rail-panel-title">会话切换</span>
@@ -458,6 +462,17 @@ SOFTWARE.</metadata>
       </main>
       <div class="canvas-toolbar business-tools workspace-voice-dock" id="workspaceVoiceDock" hidden></div>
     </div>
+    <dialog class="world-monitor-dialog" id="worldMonitorDialog" aria-labelledby="worldMonitorTitle">
+      <div class="settings-heading">
+        <h2 id="worldMonitorTitle">World Monitor</h2>
+        <a id="worldMonitorLink" href="http://127.0.0.1:3000/" target="_blank" rel="noopener noreferrer">在新标签页打开</a>
+        <button class="quiet toolbar-icon" type="button" id="closeWorldMonitor" aria-label="关闭 World Monitor" autofocus>
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg>
+        </button>
+      </div>
+      <p id="worldMonitorStatus" role="status" hidden>正在等待本机 World Monitor 就绪…</p>
+      <iframe id="worldMonitorFrame" title="World Monitor 原版界面" referrerpolicy="no-referrer" allow="fullscreen" hidden></iframe>
+    </dialog>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
       <form id="settingsForm" method="post">
         <div class="settings-heading">

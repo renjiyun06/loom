@@ -2,6 +2,7 @@ import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
+import {openWorldMonitorEmbeddings} from './world-monitor-embeddings.mjs';
 
 const tiers = new Map(Object.entries({classify: 'luna', translate: 'terra', summarize: 'terra', synthesize: 'sol'}));
 const roles = new Set(['system', 'user', 'assistant']);
@@ -82,9 +83,12 @@ function send(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-export async function startWorldMonitorText(filename) {
+export async function startWorldMonitorText(filename, {embeddingKey, embeddingFetch} = {}) {
   const token = randomBytes(32).toString('base64url');
   const expected = Buffer.from('Bearer ' + token);
+  const embeddingToken = randomBytes(32).toString('base64url');
+  const embeddingAuth = Buffer.from('Bearer ' + embeddingToken);
+  let embeddings;
   let db, get, insert, rejectResult;
   function connect() {
     if (db) return;
@@ -108,8 +112,19 @@ export async function startWorldMonitorText(filename) {
       if (request.headers.host !== '127.0.0.1:' + server.address()?.port || request.headers.origin !== undefined ||
           request.headers['sec-fetch-site'] !== undefined) throw new RequestError(403, 'Server requests only');
       const supplied = Buffer.from(request.headers.authorization ?? '');
-      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+      const embed = request.url === '/embeddings' && request.method === 'POST';
+      const auth = embed ? embeddingAuth : expected;
+      if (supplied.length !== auth.length || !timingSafeEqual(supplied, auth))
         throw new RequestError(401, 'Unauthorized');
+      if (embed) {
+        if (!embeddings) throw new RequestError(503, 'Embedding relay unavailable');
+        const cancelled = new AbortController();
+        response.once('close', () => cancelled.abort());
+        const payload = await readJson(request, 2*1024*1024);
+        const result = await embeddings.request(payload, cancelled.signal);
+        if (!response.destroyed) send(response, 200, result);
+        return;
+      }
       let id;
       if (request.method === 'POST' && (request.url === '/jobs' || request.url === '/jobs/lookup')) {
         const {operation, payload} = await readJob(request);
@@ -143,19 +158,23 @@ export async function startWorldMonitorText(filename) {
       if (row.error && ['failed', 'interrupted'].includes(row.state)) data.error = row.error;
       send(response, ['queued', 'running'].includes(row.state) ? 202 : 200, data);
     } catch (error) {
-      send(response, error.status || 503, {error: error instanceof RequestError ? error.message : 'Text queue unavailable'});
+      if (!response.destroyed) send(response, error.status || 503, {error: error instanceof RequestError ? error.message : 'Model service unavailable'});
     }
   });
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
+  try { if (embeddingKey !== undefined) embeddings = openWorldMonitorEmbeddings(filename,embeddingKey,embeddingFetch); }
+  catch (error) { server.close(); throw error; }
   return {
     url: 'http://127.0.0.1:' + server.address().port,
     token,
+    embeddingToken,
     async close() {
       const closed = new Promise(resolve => server.close(resolve));
       server.closeAllConnections();
+      await embeddings?.close();
       await closed;
       db?.close();
       db = null;

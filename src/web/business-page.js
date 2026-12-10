@@ -753,7 +753,33 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
 
   function createWorldTextPool(node, actions) {
-    const {toggle, body} = programPanel(node, actions, "world-text", "文字会话数量");
+    const {toggle, body} = programPanel(node, actions, "world-text", "World Monitor 模型调用");
+    const duration = ms => ms < 1000 ? Math.round(ms) + " 毫秒" : (ms/1000).toLocaleString("zh-CN",{maximumFractionDigits:1}) + " 秒";
+    function metrics(title, unit) {
+      const section = element("section","bc-model-metrics");
+      section.append(element("h4","",title));
+      const dl = element("dl");
+      const values = ["累计调用","成功返回","平均返回耗时","平均每次返回"].map(label => {
+        const cell = element("div"), value = element("dd");
+        cell.append(element("dt","",label),value);
+        dl.append(cell);
+        return value;
+      });
+      const status = element("p","bc-model-status");
+      section.append(dl,status);
+      body.append(section);
+      return (data, summary) => {
+        const avg = data?.succeeded > 0;
+        const results = [data?.calls, data?.succeeded, avg ? duration(data.elapsedMs/data.succeeded) : null,
+          avg ? (data.output/data.succeeded).toLocaleString("zh-CN",{maximumFractionDigits:1}) + " " + unit : null];
+        results.forEach((v,i) => setText(values[i],v == null ? "—" : String(v)));
+        setText(status, data ? summary + " · " + data.failed + " 失败 · " + data.interrupted + " 中断" : "统计暂不可用");
+      };
+    }
+    const textMetrics = metrics("Loom 文字会话","字符");
+    const embeddingMetrics = metrics("OpenRouter 向量","条向量");
+    body.append(element("p","bc-model-note","平均值按成功结果计算，耗时包含排队。文字统计含已有任务，向量统计从接入 Loom 起累计。"));
+    body.append(element("h4","bc-pool-heading","文字会话并发设置"));
     const notice = element("p", "bc-pool-notice");
     notice.setAttribute("role", "status");
     body.append(notice);
@@ -811,12 +837,20 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
         if (!editing && !saving) count.value = String(desired);
         const idle = next.workers.filter(worker => worker.state === "idle").length;
         const draining = next.workers.filter(worker => worker.state === "draining").length;
-        setText(stats, idle + " 空闲 · " + next.running + " 在办 · " + next.queued + " 排队" +
+        setText(stats, (Number.isFinite(next.calls) ? next.calls + " 次调用 · " : "") +
+          idle + " 空闲 · " + next.running + " 在办 · " + next.queued + " 排队" +
           (draining ? " · " + draining + " 完成后退场" : ""));
         save.disabled = saving || !changed();
       }};
     }
     return {toggle, body, dispose() { controller.abort(); }, update(next) {
+      const groups = next.poolGroups;
+      const totals = groups.length && groups.every(g => Number.isFinite(g.calls))
+        ? Object.fromEntries(["calls","succeeded","failed","interrupted","elapsedMs","characters","running","queued","desired"]
+          .map(k => [k,groups.reduce((sum,g) => sum+g[k],0)])) : null;
+      textMetrics(totals && {...totals,output:totals.characters}, totals && totals.running + "/" + totals.desired + " 在办 · " + totals.queued + " 排队");
+      const emb = next.embeddings;
+      embeddingMetrics(emb && {...emb,output:emb.vectors}, emb && emb.running + "/" + emb.capacity + " 在办 · " + emb.queued + " 排队");
       if (!next.poolGroups.length) setText(notice, "暂时无法读取会话数量。");
       else if (notice.textContent === "暂时无法读取会话数量。") setText(notice, "");
       const present = new Set();

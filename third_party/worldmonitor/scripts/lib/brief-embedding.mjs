@@ -27,6 +27,7 @@ import {
   EMBED_DIMS,
   EMBED_MODEL,
   OPENROUTER_EMBEDDINGS_URL,
+  loomEmbeddingRoute,
 } from './brief-dedup-consts.mjs';
 import { stripSourceSuffix } from './brief-dedup-jaccard.mjs';
 import { defaultRedisPipeline } from './_upstash-pipeline.mjs';
@@ -143,7 +144,7 @@ async function cacheGetBatched(uniqueKeys, pipelineImpl, deadline = Infinity, no
  * EmbeddingTimeoutError on abort/timeout, EmbeddingProviderError on
  * any other upstream failure. NEVER returns a partial result.
  */
-async function callEmbeddingsApi({ fetchImpl, apiKey, missingTitles, timeoutMs, usage }) {
+async function callEmbeddingsApi({ fetchImpl, apiKey, route, missingTitles, timeoutMs, usage }) {
   // Negative / zero remaining-budget means the deadline is already past.
   // Bail to the orchestrator's all-or-nothing fallback rather than open a
   // doomed HTTP connection that blows the wall-clock cap by the floor.
@@ -156,8 +157,9 @@ async function callEmbeddingsApi({ fetchImpl, apiKey, missingTitles, timeoutMs, 
   usage.unknownCostRequests += 1;
   usage.unknownTokenRequests += 1;
   try {
-    resp = await fetchImpl(OPENROUTER_EMBEDDINGS_URL, {
+    resp = await fetchImpl(route?.url ?? OPENROUTER_EMBEDDINGS_URL, {
       method: 'POST',
+      ...(route && {redirect:'error'}),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
@@ -231,6 +233,7 @@ async function callEmbeddingsApi({ fetchImpl, apiKey, missingTitles, timeoutMs, 
  *
  * @param {string[]} normalizedTitles  output of normalizeForEmbedding for each title
  * @param {object} [deps]
+ * @param {Record<string,string|undefined>} [deps.env]
  * @param {typeof fetch} [deps.fetch]
  * @param {(commands: Array<unknown[]>) => Promise<Array<{result: unknown}> | null>} [deps.redisPipeline]
  * @param {() => number} [deps.now]
@@ -282,7 +285,8 @@ async function embedBatchWithUsage(normalizedTitles, deps, usage) {
   const pipelineImpl = deps.redisPipeline ?? defaultRedisPipeline;
   const nowImpl = deps.now ?? (() => Date.now());
   const wallClockMs = deps.wallClockMs ?? 45_000;
-  const apiKey = deps._apiKey ?? process.env.OPENROUTER_API_KEY ?? '';
+  const route = loomEmbeddingRoute(deps.env ?? process.env);
+  const apiKey = route?.token ?? deps._apiKey ?? process.env.OPENROUTER_API_KEY ?? '';
 
   if (!apiKey) {
     // Provider failure so the orchestrator falls back to Jaccard rather
@@ -315,6 +319,7 @@ async function embedBatchWithUsage(normalizedTitles, deps, usage) {
     const freshVectors = await callEmbeddingsApi({
       fetchImpl,
       apiKey,
+      route,
       missingTitles,
       timeoutMs: deadline - nowImpl(),
       usage,

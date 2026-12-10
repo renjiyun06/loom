@@ -96,6 +96,18 @@ test('World Monitor routes through groups and keeps a draining worker until its 
   assert.ok(!graph().nodes.some(n => n.sessionId === 'wm-luna-02'));
 });
 
+test('World Monitor shows measured text and vector calls in its shared model component', () => {
+  const group = {id:'sol',model:'gpt-6.2-sol',desired:2,calls:10,running:1,queued:0,workers:[]};
+  const embeddings = {calls:8,running:3,capacity:4};
+  const graph = businessComponents({sessions:[],sources:{worldText:{groups:[group],embeddings}}});
+  const nodes = new Map(graph.nodes.map(n => [n.id,n]));
+  const {edges} = graph;
+  assert.equal(nodes.get('world-text').subtitle,'18 次调用 · 4 在办');
+  assert.equal(nodes.get('world-text').embeddings,embeddings);
+  assert.match(nodes.get('world-embeddings').subtitle,/3\/4 在办/);
+  assert.ok(edges.some(e => e.source === 'world-text' && e.target === 'world-embeddings' && e.active));
+});
+
 test('one shared call queue represents every session including an empty registry', () => {
   for (const ids of [[], ['main'], ['main', 'cedar', 'team:voice'], Array.from({length: 12}, (_, i) => 'team:' + i)]) {
     const {nodes, edges} = businessComponents({

@@ -22,6 +22,7 @@ import {
   EMBED_DIMS,
   EMBED_MODEL,
   OPENROUTER_EMBEDDINGS_URL,
+  loomEmbeddingRoute,
 } from '../../scripts/lib/brief-dedup-consts.mjs';
 import { stripSourceSuffix } from '../../scripts/lib/brief-dedup-jaccard.mjs';
 import { getCachedJson, setCachedJson } from './redis';
@@ -130,7 +131,8 @@ export function queryEmbeddingDenial(decision: AiRoutingDecision): { status: num
  * fatal: a miss or a write error just means the provider is asked again.
  */
 export async function embedQueryText(text: string): Promise<number[] | null> {
-  const apiKey = process.env.OPENROUTER_EMBEDDINGS_API_KEY || process.env.OPENROUTER_API_KEY || '';
+  const route = loomEmbeddingRoute();
+  const apiKey = route?.token || process.env.OPENROUTER_EMBEDDINGS_API_KEY || process.env.OPENROUTER_API_KEY || '';
   if (!apiKey) {
     if (!_didWarnMissingOpenRouterKey) {
       _didWarnMissingOpenRouterKey = true;
@@ -147,8 +149,9 @@ export async function embedQueryText(text: string): Promise<number[] | null> {
   if (isUsableVector(cached)) return cached;
 
   try {
-    const resp = await fetch(OPENROUTER_EMBEDDINGS_URL, {
+    const resp = await fetch(route?.url ?? OPENROUTER_EMBEDDINGS_URL, {
       method: 'POST',
+      ...(route && {redirect:'error'}),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',

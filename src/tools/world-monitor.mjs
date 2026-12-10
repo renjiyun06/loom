@@ -127,10 +127,8 @@ async function run() {
   const history = fs.existsSync(historyFile) ? readJSON(historyFile) : null;
   const embeddingKey = fs.existsSync(embeddingFile) ? fs.readFileSync(embeddingFile, 'utf8').trim() : '';
   const historySite = 'http://127.0.0.1:3211';
-  const historyWriter = history ? {CONVEX_SITE_URL:historySite, RELAY_SHARED_SECRET:history.ingest,
-    OPENROUTER_EMBEDDINGS_API_KEY:embeddingKey} : {};
+  const historyWriter = history ? {CONVEX_SITE_URL:historySite, RELAY_SHARED_SECRET:history.ingest} : {};
   const historyReader = history ? {LOOM_WM_HISTORY_SITE_URL:historySite, LOOM_WM_HISTORY_READ_SECRET:history.read,
-    OPENROUTER_EMBEDDINGS_API_KEY:embeddingKey,
     WORLDMONITOR_VALID_KEYS:[process.env.WORLDMONITOR_VALID_KEYS, history.operator].filter(Boolean).join(',')} : {};
   const {instanceName, instanceSecret} = readJSON(path.join(convexDir, 'private/instance.json'));
   const dbDir = path.join(convexDir,'data');
@@ -184,11 +182,13 @@ async function run() {
       path.join(dbDir,'convex.sqlite3')], dbDir, process.env, path.join(root,'logs/convex/backend.log'));
     await waitUntil('convex', async () => (await (await fetch('http://127.0.0.1:3210/instance_name',
       {signal:AbortSignal.timeout(2000)})).text()).trim() === instanceName, signal);
-    textBridge = await startWorldMonitorText(path.join(state, 'text.sqlite'));
+    textBridge = await startWorldMonitorText(path.join(state, 'text.sqlite'), {embeddingKey});
+    const embeddingEnv = history ? {LOOM_WM_EMBED_URL:textBridge.url + '/embeddings',
+      LOOM_WM_EMBED_TOKEN:textBridge.embeddingToken} : {};
     const textEnv = {LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token,
       LOOM_WM_DIGEST_WARM_TOKEN:randomBytes(32).toString('hex')};
     service('dashboard', process.execPath, [vite,'--host','127.0.0.1','--port','3000','--strictPort'], project,
-      {...env, ...textEnv, ...historyReader, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
+      {...env, ...textEnv, ...historyReader, ...embeddingEnv, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
     await waitUntil('dashboard', async () => {
       const r = await fetch('http://127.0.0.1:3000/', {method:'HEAD', signal:AbortSignal.timeout(2000)});
       return r.ok && r.headers.get('content-type')?.includes('text/html');
@@ -198,7 +198,7 @@ async function run() {
     for (const job of jobs) fs.accessSync(path.join(project,job.entry));
     const workerEnv = {...env, ...textEnv, LOOM_WM_DATA_SCOPE:PUBLIC_DATA_SCOPE,
       LOOM_WM_SEED_WRAPPER:seedWrapper, API_BASE_URL:'http://127.0.0.1:3000'};
-    const loops = [collect(env, textEnv, historyWriter, signal),
+    const loops = [collect(env, textEnv, {...historyWriter, ...embeddingEnv}, signal),
       runSchedules(jobs, path.join(state,'schedules.json'),
         job => runCollector(job.name, job.entry, workerEnv, job.timeout, signal), signal, log)];
     try { await Promise.all(loops); }

@@ -140,11 +140,17 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
   if (sources?.worldText) {
     const otherPrograms = (inventory?.programs ?? []).filter(p => standalonePrograms.has(p.id)).length;
     const poolY = Math.max(366, 178 + otherPrograms * 104 + (inventory?.schedules?.length ?? 0) * 104);
-    const monitor = node("world-monitor", "component", "World Monitor", "新闻文字任务", instancesX, poolY, 205, 76,
-      "将任务和原始消息一起交给 Loom，按任务编号取回结果。");
-    const dispatcher = node("world-text", "component", "文字任务调度", groups.length ? "会话数量与任务队列" : "暂时无法读取会话组",
-      instancesX + 316, poolY, 230, 76, "按任务选择模型组，将排队任务交给空闲会话。展开可调整各组数量。");
+    const embedding = sources.worldText.embeddings;
+    const measured = groups.length > 0 && groups.every(g => Number.isFinite(g.calls));
+    const calls = measured ? groups.reduce((sum,g) => sum+g.calls, embedding?.calls ?? 0) : null;
+    const running = groups.reduce((sum,g) => sum+g.running, embedding?.running ?? 0);
+    const monitor = node("world-monitor", "component", "World Monitor", "文字生成与语义检索", instancesX, poolY, 205, 76,
+      "从 Loom 取回生成文本和检索向量。");
+    const dispatcher = node("world-text", "component", "模型调用", calls === null ? "调用统计待读取" : calls + " 次调用 · " + running + " 在办",
+      instancesX + 316, poolY, 230, 76, "查看调用量、平均耗时和输出量，调整文字会话并发数。");
     dispatcher.poolGroups = groups;
+    dispatcher.embeddings = embedding;
+    if (running > 0) dispatcher.state = "running";
     edge("world-text-submit", monitor, dispatcher, "提交任务", "right", "left", .25, .25);
     edge("world-text-result", dispatcher, monitor, "取回结果", "left", "right", .78, .78);
     let rowY = poolY;
@@ -163,6 +169,11 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
       }
       rowY += rowGap * Math.max(1, group.workers.length);
     });
+    const vector = node("world-embeddings", "component", "OpenRouter 向量",
+      embedding ? embedding.calls + " 次调用 · " + embedding.running + "/" + embedding.capacity + " 在办" : "统计待读取",
+      instancesX + 670, rowY, 235, 76, "历史入库和语义搜索共用的向量服务。");
+    if (embedding?.running) vector.state = "running";
+    edge("world-embeddings-route", dispatcher, vector, "向量", "right", "left", .94, .5, [], !!embedding?.running);
   }
   // Keep a session in the same place as its work changes. Direction and activity
   // come from its own requests, so the left and right columns do not assign roles.

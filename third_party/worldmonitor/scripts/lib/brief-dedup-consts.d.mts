@@ -14,3 +14,4 @@ export const CACHE_KEY_PREFIX: string;
 export const CACHE_TTL_SECONDS: number;
 
 export const OPENROUTER_EMBEDDINGS_URL: string;
+export function loomEmbeddingRoute(env?: Record<string,string | undefined>): {url:string;token:string} | null;

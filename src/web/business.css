@@ -398,6 +398,12 @@
 .bc-pool-row button { grid-area:1 / 3 / 3; }
 .bc-pool-notice { margin:.4em 0 0; color:var(--muted); }
 .bc-pool-notice:empty { display:none; }
+.bc-model-metrics { padding:.4em 0; border-bottom:var(--border-width) solid var(--line); }
+.bc-model-metrics h4, .bc-pool-heading { margin:.25em 0; font-size:var(--type-body); }
+.bc-model-metrics dl { display:grid; grid-template-columns:1fr 1fr; gap:.25em .75em; margin:.4em 0; }
+.bc-model-metrics dt, .bc-model-status, .bc-model-note { color:var(--muted); font-size:var(--bc-panel-caption); }
+.bc-model-metrics dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+.bc-model-status, .bc-model-note { margin:.3em 0; }
 .bc-session-browsers article { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .1em .6em; padding: .45em 0; }
 .bc-session-browsers article + article { border-top: var(--border-width) solid var(--line); }
 .bc-browser-registration { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2em .75em; }

@@ -34,7 +34,7 @@
 
 import { httpRetryError, resolveConvexSiteUrl } from './_seed-utils.mjs';
 import { embedBatch, normalizeForEmbedding } from './lib/brief-embedding.mjs';
-import { EMBED_MODEL } from './lib/brief-dedup-consts.mjs';
+import { EMBED_MODEL, loomEmbeddingRoute } from './lib/brief-dedup-consts.mjs';
 import { HISTORY_COST_TIMEOUT_MS, recordHistoryCost } from './lib/intel-history-cost.mjs';
 
 // Per-run cap. A seed tick that suddenly emits thousands of "historic"
@@ -238,7 +238,7 @@ async function readErrorSnippet(response) {
 function resolveRelayConfig(env) {
   const siteUrl = resolveConvexSiteUrl(env);
   const secret = env.RELAY_SHARED_SECRET ?? '';
-  const openrouterKey = env.OPENROUTER_EMBEDDINGS_API_KEY || env.OPENROUTER_API_KEY || '';
+  const openrouterKey = loomEmbeddingRoute(env)?.token || env.OPENROUTER_EMBEDDINGS_API_KEY || env.OPENROUTER_API_KEY || '';
 
   const missing = [];
   if (!siteUrl) missing.push('CONVEX_SITE_URL (or CONVEX_URL)');
@@ -922,6 +922,7 @@ async function appendHistoryWithCost({ domain, resource, runId, records }, deps,
     ((texts, options) =>
       embedBatch(texts, {
         _apiKey: config.openrouterKey,
+        env,
         now,
         wallClockMs: options.wallClockMs,
         onUsage: options.onUsage,

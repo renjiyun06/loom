@@ -28,6 +28,15 @@ export const CACHE_TTL_SECONDS = 14 * 24 * 60 * 60; // 14 days
 // OpenRouter embeddings endpoint (OpenAI-compatible passthrough).
 export const OPENROUTER_EMBEDDINGS_URL = 'https://openrouter.ai/api/v1/embeddings';
 
+export function loomEmbeddingRoute(env = process.env) {
+  if (!env.LOOM_WM_EMBED_URL && !env.LOOM_WM_EMBED_TOKEN) return null;
+  const url = new URL(env.LOOM_WM_EMBED_URL);
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port ||
+      url.pathname !== '/embeddings' || url.username || url.password || url.search || url.hash || !env.LOOM_WM_EMBED_TOKEN)
+    throw new Error('Invalid local embedding relay configuration');
+  return {url:url.href, token:env.LOOM_WM_EMBED_TOKEN};
+}
+
 // Env-driven runtime knobs live in brief-dedup.mjs:readOrchestratorConfig
 // — a single source of truth, read at call entry so Railway env flips
 // take effect on the next tick. An earlier version exported getter

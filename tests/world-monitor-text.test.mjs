@@ -5,8 +5,74 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {startWorldMonitorText} from '../src/tools/world-monitor-text.mjs';
+import {setTimeout as delay} from 'node:timers/promises';
+import {EMBED_MODEL, EMBED_DIMS, loomEmbeddingRoute} from '../third_party/worldmonitor/scripts/lib/brief-dedup-consts.mjs';
+import {embedBatch} from '../third_party/worldmonitor/scripts/lib/brief-embedding.mjs';
 
 const messages = [{role:'system',content:'Keep the labels.\n只返回 JSON。'}, {role:'user',content:'  News 标题  '}];
+
+test('embedding relay bounds concurrent provider calls and persists successful output statistics', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(),'loom-wm-embed-'));
+  const file = path.join(dir,'text.sqlite');
+  const credential = 'test-provider-key';
+  const gate = Promise.withResolvers();
+  let peak = 0, running = 0, malformed = false;
+  const embeddingFetch = async (url,init) => {
+    assert.equal(url,'https://openrouter.ai/api/v1/embeddings');
+    assert.equal(init.headers.Authorization,'Bearer ' + credential);
+    peak = Math.max(peak,++running);
+    await gate.promise;
+    running--;
+    const {input} = JSON.parse(init.body);
+    return Response.json({data:input.map((_,index) => ({index,embedding:Array(malformed ? 1 : EMBED_DIMS).fill(.5)}))});
+  };
+  let bridge = await startWorldMonitorText(file,{embeddingKey:credential,embeddingFetch});
+  const db = new DatabaseSync(file,{readOnly:true});
+  t.after(async () => { gate.resolve(); await bridge.close(); db.close(); rmSync(dir,{recursive:true,force:true}); });
+  const stats = () => db.prepare('SELECT * FROM embedding_totals').get();
+  const post = (input,token = bridge.embeddingToken,signal) => fetch(bridge.url+'/embeddings',{method:'POST',signal,
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({model:EMBED_MODEL,dimensions:EMBED_DIMS,input})});
+  assert.equal((await post(['item'],bridge.token)).status,401);
+  assert.equal((await post([])).status,400);
+  assert.throws(() => loomEmbeddingRoute({LOOM_WM_EMBED_URL:'https://example.org/embeddings',LOOM_WM_EMBED_TOKEN:'unused'}));
+  const requests = Array.from({length:6},(_,i)=>post(['first '+i,'second '+i]));
+  const cancelled = new AbortController();
+  for (let i=0; i<100 && stats().queued !== 2; i++) await delay(10);
+  assert.equal(stats().running,4);
+  assert.equal(stats().queued,2);
+  const extra = post(['cancelled'],bridge.embeddingToken,cancelled.signal);
+  for (let i=0; i<100 && stats().queued !== 3; i++) await delay(10);
+  assert.equal(stats().queued,3);
+  cancelled.abort();
+  await assert.rejects(extra);
+  for (let i=0; i<100 && stats().queued !== 2; i++) await delay(10);
+  gate.resolve();
+  for (const r of await Promise.all(requests)) { assert.equal(r.status,200); assert.equal((await r.json()).data.length,2); }
+  malformed = true;
+  assert.equal((await post(['invalid response'])).status,502);
+  const row = stats();
+  assert.deepEqual([peak,row.calls,row.succeeded,row.failed,row.vectors,row.running,row.queued],[4,7,6,1,12,0,0]);
+  assert.ok(row.elapsed_ms > 0);
+  await bridge.close();
+  bridge = await startWorldMonitorText(file,{embeddingKey:credential,embeddingFetch});
+  assert.equal(stats().since,row.since);
+  assert.equal(stats().calls,7);
+  malformed = false;
+  const route = bridge.url+'/embeddings';
+  const output = await embedBatch(['public weather bulletin'],{
+    env:{LOOM_WM_EMBED_URL:route,LOOM_WM_EMBED_TOKEN:bridge.embeddingToken},
+    redisPipeline:async commands => commands.map(()=>({result:null})),
+    fetch:(url,init) => {
+      assert.equal(url,route);
+      assert.equal(init.headers.Authorization,'Bearer ' + bridge.embeddingToken);
+      assert.equal(init.redirect,'error');
+      return fetch(url,init);
+    },
+  });
+  assert.equal(output[0].length,EMBED_DIMS);
+  assert.equal(stats().calls,8);
+});
 
 test('job identity, restart recovery and tier selection preserve the original messages', async t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'loom-world-text-'));

@@ -783,7 +783,9 @@ function sebufApiPlugin(): Plugin {
       ...investigationsServerMod.createInvestigationsServiceRoutes(investigationsHandlerMod.investigationsHandler, serverOptions),
     ];
     cachedCorsMod = corsMod;
-    return routerMod.createRouter(allRoutes);
+    // Local history reads go through the production gateway, including its
+    // entitlement, routing-policy and rate-limit checks.
+    return routerMod.createRouter(allRoutes.filter(route => !isLoomHistoryRoute(route.path)));
   }
 
   return {
@@ -957,6 +959,12 @@ function isLocalDashboardRequest(req: IncomingMessage): boolean {
     (!origin || origin === 'http://' + host) && req.headers['sec-fetch-site'] !== 'cross-site';
 }
 
+const historyPaths = new Set(['get-intel-timeline', 'search-intel-history', 'get-similar-events']
+  .map(name => '/api/intelligence/v1/' + name));
+function isLoomHistoryRoute(path: string): boolean {
+  return Boolean(process.env.LOOM_WM_HISTORY_SITE_URL) && historyPaths.has(path.replace(/\/$/, ''));
+}
+
 function loomBootstrapPlugin(): Plugin {
   return {
     name: 'loom-dashboard-bootstrap',
@@ -964,18 +972,21 @@ function loomBootstrapPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const route = req.url?.split('?')[0];
-        if (route !== '/api/bootstrap' && route !== '/api/wm-session') return next();
+        const history = isLoomHistoryRoute(route ?? '');
+        if (!history && route !== '/api/bootstrap' && route !== '/api/wm-session') return next();
         if (!isLocalDashboardRequest(req)) {
           res.statusCode = 403;
           return res.end();
         }
         if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? '') &&
-            !(route === '/api/wm-session' && req.method === 'POST')) {
+            !((history || route === '/api/wm-session') && req.method === 'POST')) {
           res.statusCode = 405;
           return res.end();
         }
         try {
-          const { default: handler } = await server.ssrLoadModule(route + '.js');
+          const { default: handler } = history
+            ? await import('./api/intelligence/v1/[rpc]')
+            : await server.ssrLoadModule(route + '.js');
           const headers = new Headers();
           for (const key of ['origin', 'cookie', 'authorization', 'x-api-key', 'x-worldmonitor-key', 'content-type']) {
             const value = req.headers[key];
@@ -1296,7 +1307,7 @@ export default defineConfig(({ mode, command }) => {
       polymarketPlugin(),
       rssProxyPlugin(),
       miitNewsPlugin(),
-      loomTextConfigured() && loomBootstrapPlugin(),
+      (loomTextConfigured() || Boolean(process.env.LOOM_WM_HISTORY_SITE_URL)) && loomBootstrapPlugin(),
       gpsjamDevPlugin(),
       sebufApiPlugin(),
       // Must stay after every plugin that serves /api/* in dev.

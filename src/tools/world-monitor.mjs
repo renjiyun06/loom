@@ -71,7 +71,7 @@ async function checkPort(port) {
     server.listen(port, '127.0.0.1', () => server.close(resolve));
   });
 }
-async function collect(env, textEnv, signal) {
+async function collect(env, textEnv, historyEnv, signal) {
   const file = path.join(state,'collection.json');
   while (!signal.aborted) {
     const now = Date.now();
@@ -84,7 +84,9 @@ async function collect(env, textEnv, signal) {
     for (const name of collectors) {
       signal.throwIfAborted();
       const insights = name === 'insights';
-      const workerEnv = insights ? {...env, ...textEnv, API_BASE_URL:'http://127.0.0.1:3000'} : env;
+      let workerEnv = env;
+      if (insights) workerEnv = {...env, ...textEnv, API_BASE_URL:'http://127.0.0.1:3000'};
+      if (name === 'earthquakes' || name === 'natural-events') workerEnv = {...env, ...historyEnv};
       const job = launch(name, process.execPath, [path.join(root,'src/tools/world-monitor-seed.mjs'),
         path.join(project, 'scripts/seed-' + name + '.mjs')], project, workerEnv,
         path.join(logs, 'collect-' + name + '.log'));
@@ -105,6 +107,16 @@ async function collect(env, textEnv, signal) {
 
 async function run() {
   const keys = readJSON(path.join(state, 'private/access.json'));
+  const historyFile = path.join(state, 'private/history.json');
+  const embeddingFile = path.join(state, 'private/openrouter-embeddings.key');
+  const history = fs.existsSync(historyFile) ? readJSON(historyFile) : null;
+  const embeddingKey = fs.existsSync(embeddingFile) ? fs.readFileSync(embeddingFile, 'utf8').trim() : '';
+  const historySite = 'http://127.0.0.1:3211';
+  const historyWriter = history ? {CONVEX_SITE_URL:historySite, RELAY_SHARED_SECRET:history.ingest,
+    OPENROUTER_EMBEDDINGS_API_KEY:embeddingKey} : {};
+  const historyReader = history ? {LOOM_WM_HISTORY_SITE_URL:historySite, LOOM_WM_HISTORY_READ_SECRET:history.read,
+    OPENROUTER_EMBEDDINGS_API_KEY:embeddingKey,
+    WORLDMONITOR_VALID_KEYS:[process.env.WORLDMONITOR_VALID_KEYS, history.operator].filter(Boolean).join(',')} : {};
   const {instanceName, instanceSecret} = readJSON(path.join(convexDir, 'private/instance.json'));
   const dbDir = path.join(convexDir,'data');
   const redisData = path.join(state,'redis');
@@ -154,12 +166,12 @@ async function run() {
     textBridge = await startWorldMonitorText(path.join(state, 'text.sqlite'));
     const textEnv = {LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token};
     service('dashboard', process.execPath, [vite,'--host','127.0.0.1','--port','3000','--strictPort'], project,
-      {...env, ...textEnv, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
+      {...env, ...textEnv, ...historyReader, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
     await waitUntil('dashboard', async () => {
       const r = await fetch('http://127.0.0.1:3000/', {method:'HEAD', signal:AbortSignal.timeout(2000)});
       return r.ok && r.headers.get('content-type')?.includes('text/html');
     }, signal);
-    await collect(env, textEnv, signal);
+    await collect(env, textEnv, historyWriter, signal);
   } finally {
     await textBridge?.close();
     for (const entry of services.reverse()) {

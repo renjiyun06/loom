@@ -130,7 +130,7 @@ export function queryEmbeddingDenial(decision: AiRoutingDecision): { status: num
  * fatal: a miss or a write error just means the provider is asked again.
  */
 export async function embedQueryText(text: string): Promise<number[] | null> {
-  const apiKey = process.env.OPENROUTER_API_KEY ?? '';
+  const apiKey = process.env.OPENROUTER_EMBEDDINGS_API_KEY || process.env.OPENROUTER_API_KEY || '';
   if (!apiKey) {
     if (!_didWarnMissingOpenRouterKey) {
       _didWarnMissingOpenRouterKey = true;

@@ -238,7 +238,7 @@ async function readErrorSnippet(response) {
 function resolveRelayConfig(env) {
   const siteUrl = resolveConvexSiteUrl(env);
   const secret = env.RELAY_SHARED_SECRET ?? '';
-  const openrouterKey = env.OPENROUTER_API_KEY ?? '';
+  const openrouterKey = env.OPENROUTER_EMBEDDINGS_API_KEY || env.OPENROUTER_API_KEY || '';
 
   const missing = [];
   if (!siteUrl) missing.push('CONVEX_SITE_URL (or CONVEX_URL)');

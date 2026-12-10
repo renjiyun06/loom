@@ -35,7 +35,7 @@ let _didWarnMissingConvexSharedSecret = false;
  * would otherwise disable these routes with no signal in the logs.
  */
 function getConvexSiteUrl(): string {
-  const siteUrl = process.env.CONVEX_SITE_URL ?? '';
+  const siteUrl = process.env.LOOM_WM_HISTORY_SITE_URL || process.env.CONVEX_SITE_URL || '';
   if (!siteUrl && !_didWarnMissingConvexSiteUrl) {
     _didWarnMissingConvexSiteUrl = true;
     console.warn('[intel-history] CONVEX_SITE_URL not set; history reads disabled');
@@ -44,7 +44,7 @@ function getConvexSiteUrl(): string {
 }
 
 function getConvexSharedSecret(): string {
-  const secret = process.env.CONVEX_SERVER_SHARED_SECRET ?? '';
+  const secret = process.env.LOOM_WM_HISTORY_READ_SECRET || process.env.CONVEX_SERVER_SHARED_SECRET || '';
   if (!secret && !_didWarnMissingConvexSharedSecret) {
     _didWarnMissingConvexSharedSecret = true;
     console.warn('[intel-history] CONVEX_SERVER_SHARED_SECRET not set; history reads disabled');

@@ -329,6 +329,10 @@ export function parseNarrativeJson(text, validEvidenceIds) {
  */
 export async function callLlmDefault({ systemPrompt, userPrompt }, opts = {}) {
   const validate = opts.validate;
+  if (process.env.LOOM_WM_TEXT_URL || process.env.LOOM_WM_TEXT_TOKEN) {
+    const { callRegionalText } = await import('../_loom-public-data.mjs');
+    return callRegionalText({ systemPrompt, userPrompt }, NARRATIVE_MAX_TOKENS, NARRATIVE_TEMPERATURE, validate);
+  }
   const narrativeFetch = narrativeFetchForTests || ((...args) => globalThis.fetch(...args));
   const callBudgetMs = Number.isFinite(opts.callBudgetMs)
     ? Math.max(0, Math.floor(opts.callBudgetMs))

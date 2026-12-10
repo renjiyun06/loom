@@ -54,6 +54,7 @@ export function buildTransitionEntry(region, snapshot, diff) {
 
   return {
     region_id: region.id,
+    ...(snapshot.meta?.input_scope ? {input_scope: snapshot.meta.input_scope} : {}),
     label: String(rc.to),
     previous_label: String(rc.from ?? ''),
     // Prefer the seed's transitioned_at (built by buildRegimeState) so

@@ -2949,8 +2949,10 @@ async function listWholeFeedDigest(
   const digestCacheKey = `news:digest:v1:${variant}:${lang}`;
   const fallbackKey = `${variant}:${lang}`;
   const requestStart = Date.now();
+  const warmToken = process.env.LOOM_WM_DIGEST_WARM_TOKEN;
+  const historyHeadroom = warmToken && ctx.request?.headers?.get('X-Loom-Digest-Warm') === warmToken ? 12_000 : 0;
   const attemptedAt = new Date(requestStart).toISOString();
-  const responseDeadlineAt = requestStart + RESPONSE_DEADLINE_MS;
+  const responseDeadlineAt = requestStart + RESPONSE_DEADLINE_MS + historyHeadroom;
   // Wall-clock budget for optional tail work. The build alone can consume
   // ~19s worst case (14s fetcher timeout + a 5s sentinel write inside the
   // cache wrapper); every awaited Redis op after it must fit inside the 25s
@@ -3136,7 +3138,7 @@ async function listWholeFeedDigest(
         async () => {
           leaderSlot = beginDigestAttempt(variant, lang, attemptedAt);
           try {
-            const result = await buildDigest(variant, lang, (await revokedPromise).urls);
+            const result = await buildDigest(variant, lang, (await revokedPromise).urls, historyHeadroom);
             const totalItems = Object.values(result.categories).reduce((sum, b) => sum + b.items.length, 0);
             if (totalItems > 0) {
               leaderSlot = finishSuccessfulDigestAttempt(variant, lang, leaderSlot);
@@ -3169,13 +3171,13 @@ async function listWholeFeedDigest(
         },
         120,
         {
-          timeoutMs: DIGEST_RESPONSE_TIMEOUT_MS,
+          timeoutMs: DIGEST_RESPONSE_TIMEOUT_MS + historyHeadroom,
           // The fetcher publishes attempt + sentinel atomically. Letting the
           // generic wrapper write its own sentinel first would detach identity.
           cacheFailures: false,
           cachePositiveResult: false,
           onPositiveResult: async (result) => {
-            if (Date.now() - requestStart <= PUBLISH_DEADLINE_CUTOFF_MS) {
+            if (Date.now() - requestStart <= PUBLISH_DEADLINE_CUTOFF_MS + historyHeadroom) {
               const publication = await settleBeforeDeadline(
                 publishAcceptedSnapshot(variant, lang, result, digestCacheKey, digestGateProfile(variant)),
                 responseDeadlineAt,
@@ -4397,6 +4399,7 @@ async function buildDigest(
   // so the category shipped 19 items and the 21st-ranked one was never
   // promoted, while droppedCategoryCap still counted the item it displaced.
   revokedUrls: ReadonlySet<string> = new Set(),
+  historyHeadroom = 0,
 ): Promise<ListFeedDigestResponse> {
   const feedStatuses: Record<string, string> = {};
   // #4920 coverage ledger: count every silent drop gate so "how much did
@@ -4723,7 +4726,7 @@ async function buildDigest(
     const titleHashes = allSliced.map(i => i.titleHash!);
     // Leave the response guard intact for final assembly and cache writes.
     // All optional Redis work after feed fetches shares this absolute boundary.
-    const storyTrackingDeadlineAt = digestStartedAt + ADOPTION_DEADLINE_MS;
+    const storyTrackingDeadlineAt = digestStartedAt + ADOPTION_DEADLINE_MS + historyHeadroom;
 
     const now = Date.now();
     // Served headlines only, with families from accepted sightings below the
@@ -4847,7 +4850,7 @@ async function buildDigest(
       await writeCoverageLedger(
         `news:coverage-ledger:v1:${variant}:${lang}`,
         ledger,
-        digestStartedAt + DIGEST_RESPONSE_TIMEOUT_MS - LEDGER_WRITE_GUARD_MS,
+        digestStartedAt + DIGEST_RESPONSE_TIMEOUT_MS + historyHeadroom - LEDGER_WRITE_GUARD_MS,
       );
     }
 

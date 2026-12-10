@@ -9,10 +9,13 @@
  */
 
 import { loadEnvFile, CHROME_UA, getRedisCredentials, logSeedResult, extendExistingTtl } from './_seed-utils.mjs';
+import { publicDataMode } from './_loom-public-data.mjs';
 
 loadEnvFile(import.meta.url);
 
-const RPC_URL = 'https://api.worldmonitor.app/api/infrastructure/v1/list-service-statuses';
+const local = publicDataMode();
+const RPC_URL = (local ? 'http://127.0.0.1:3000' : 'https://api.worldmonitor.app')
+  + '/api/infrastructure/v1/list-service-statuses';
 const CANONICAL_KEY = 'infra:service-statuses:v1';
 
 // Defense-in-depth auth — see seed-infra.mjs for the same pattern + rationale.
@@ -39,9 +42,10 @@ async function warmPing() {
   let data;
   try {
     const resp = await fetch(RPC_URL, {
-      method: 'POST',
+      method: local ? 'GET' : 'POST',
       headers: warmPingHeaders(),
-      body: '{}',
+      body: local ? undefined : '{}',
+      redirect: local ? 'error' : 'follow',
       signal: AbortSignal.timeout(60_000),
     });
 
@@ -53,6 +57,7 @@ async function warmPing() {
   } catch (err) {
     console.error(`  FETCH FAILED: ${err.message || err}`);
     await extendExistingTtl([CANONICAL_KEY, 'seed-meta:infra:service-statuses'], 7200);
+    if (local) throw err;
     console.log(`\n=== Failed gracefully (${Math.round(Date.now() - startMs)}ms) ===`);
     process.exit(0);
   }

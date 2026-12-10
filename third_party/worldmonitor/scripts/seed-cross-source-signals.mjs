@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { pathToFileURL } from 'node:url';
+import { PUBLIC_DATA_SCOPE, checkPublicRead, publicDataMode, publicSignalKeys } from './_loom-public-data.mjs';
 import { calendarIsoDate } from './_calendar-date.mjs';
 import { loadEnvFile, runSeed, getRedisCredentials } from './_seed-utils.mjs';
 import { unwrapEnvelope } from './_seed-envelope-source.mjs';
@@ -281,7 +282,8 @@ function toEpochMs(value) {
 // ── Read all source keys in parallel via Upstash pipeline ─────────────────────
 async function readAllSourceKeys() {
   const { url, token } = getRedisCredentials();
-  const pipeline = SOURCE_KEYS.map(k => ['GET', k]);
+  const keys = publicDataMode() ? SOURCE_KEYS.filter(key => publicSignalKeys.has(key)) : SOURCE_KEYS;
+  const pipeline = keys.map(k => ['GET', k]);
   const resp = await fetch(`${url}/pipeline`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -290,8 +292,9 @@ async function readAllSourceKeys() {
   });
   if (!resp.ok) throw new Error(`Redis pipeline: HTTP ${resp.status}`);
   const results = await resp.json();
+  if (publicDataMode()) checkPublicRead(keys, results);
   const data = {};
-  for (let i = 0; i < SOURCE_KEYS.length; i++) {
+  for (let i = 0; i < keys.length; i++) {
     const raw = results[i]?.result;
     if (!raw) continue;
     try {
@@ -308,7 +311,7 @@ async function readAllSourceKeys() {
       // "Found N/M" line below. Parsing first preserves skip-malformed.
       const { _seed, data: payload } = unwrapEnvelope(JSON.parse(raw));
       if (payload == null) continue;
-      const key = SOURCE_KEYS[i];
+      const key = keys[i];
       const maxAgeMin = SOURCE_MAX_AGE_MIN[key];
       if (
         _seed &&
@@ -316,7 +319,9 @@ async function readAllSourceKeys() {
         Date.now() - _seed.fetchedAt > maxAgeMin * 60_000
       ) continue;
       data[key] = payload;
-    } catch { /* skip malformed */ }
+    } catch {
+      if (publicDataMode()) throw new Error('Invalid public data input: ' + keys[i]);
+    }
   }
   return data;
 }
@@ -1175,8 +1180,9 @@ async function aggregateCrossSourceSignals({ readSourceData = readAllSourceKeys 
   console.log('  Reading source keys...');
   const sourceData = await readSourceData();
   const foundKeys = Object.keys(sourceData);
-  const missingKeys = SOURCE_KEYS.filter(k => !foundKeys.includes(k));
-  console.log(`  Found ${foundKeys.length}/${SOURCE_KEYS.length} source keys populated`);
+  const enabledKeys = publicDataMode() ? [...publicSignalKeys] : SOURCE_KEYS;
+  const missingKeys = enabledKeys.filter(k => !foundKeys.includes(k));
+  console.log(`  Found ${foundKeys.length}/${enabledKeys.length} source keys populated`);
   if (missingKeys.length > 0) {
     console.log(`  Missing keys (${missingKeys.length}): ${missingKeys.join(', ')}`);
   }
@@ -1216,6 +1222,7 @@ async function aggregateCrossSourceSignals({ readSourceData = readAllSourceKeys 
 
   return {
     signals: finalSignals,
+    ...(publicDataMode() && { inputScope: PUBLIC_DATA_SCOPE }),
     evaluatedAt: Date.now(),
     compositeCount: composites.length,
   };

@@ -22,6 +22,7 @@
  */
 
 import { pathToFileURL } from 'node:url';
+import { PUBLIC_DATA_SCOPE, checkPublicRead, publicDataMode, publicSnapshotKeys } from './_loom-public-data.mjs';
 
 import { loadEnvFile, getRedisCredentials, writeExtraKeyWithMeta } from './_seed-utils.mjs';
 // Use scripts/shared mirror rather than the repo-root shared/ folder: the
@@ -61,7 +62,9 @@ const SEED_META_KEY = 'intelligence:regional-snapshots';
  */
 async function readAllInputs() {
   const { url, token } = getRedisCredentials();
-  const keys = [...ALL_INPUT_KEYS, ...ALL_META_KEYS];
+  const enabled = (key) => !publicDataMode() || publicSnapshotKeys.has(key);
+  const inputKeys = ALL_INPUT_KEYS.filter(enabled);
+  const keys = [...inputKeys, ...ALL_META_KEYS.filter(enabled)];
   const pipeline = keys.map((k) => ['GET', k]);
   const resp = await fetch(`${url}/pipeline`, {
     method: 'POST',
@@ -71,6 +74,7 @@ async function readAllInputs() {
   });
   if (!resp.ok) throw new Error(`Redis pipeline read: HTTP ${resp.status}`);
   const results = await resp.json();
+  if (publicDataMode()) checkPublicRead(keys, results);
 
   /** @type {Record<string, any>} */
   const sources = {};
@@ -78,7 +82,7 @@ async function readAllInputs() {
   const metaSources = {};
   for (let i = 0; i < keys.length; i += 1) {
     const key = keys[i];
-    const isInput = i < ALL_INPUT_KEYS.length;
+    const isInput = i < inputKeys.length;
     const target = isInput ? sources : metaSources;
     const raw = results[i]?.result;
     if (raw === null || raw === undefined) {
@@ -91,7 +95,10 @@ async function readAllInputs() {
       // must be unwrapped to their flat shape so compute modules read the right
       // fields. seed-meta:* payloads are always flat and pass through untouched.
       target[key] = isInput ? unwrapEnvelope(parsed) : parsed;
+      if (publicDataMode() && key === 'intelligence:cross-source-signals:v1' &&
+          target[key]?.inputScope !== PUBLIC_DATA_SCOPE) target[key] = null;
     } catch {
+      if (publicDataMode()) throw new Error('Invalid public data input: ' + key);
       target[key] = null;
     }
   }
@@ -193,6 +200,11 @@ async function computeSnapshot(regionId, sources, metaSources = {}) {
 
   // Step 5: triggers (before scenarios)
   const triggers = evaluateTriggers(regionId, sources, balance);
+  if (publicDataMode()) {
+    for (const group of ['active', 'watching', 'dormant']) {
+      triggers[group] = triggers[group].filter(t => t.threshold.metric === 'balance:europe:capital_stress');
+    }
+  }
 
   // Step 6: scenarios (normalized to 1.0 per horizon)
   const scenarioSets = buildScenarioSets(regionId, sources, triggers);
@@ -214,7 +226,8 @@ async function computeSnapshot(regionId, sources, metaSources = {}) {
 
   // Step 11: read previous + derive regime. Must happen before narrative
   // generation because the prompt consumes the regime label.
-  const previous = await readLatestSnapshot(regionId).catch(() => null);
+  const stored = await readLatestSnapshot(regionId).catch(() => null);
+  const previous = !publicDataMode() || stored?.meta?.input_scope === PUBLIC_DATA_SCOPE ? stored : null;
   const previousLabel = previous?.regime?.label ?? '';
   const regime = buildRegimeState(balance, previousLabel, '');
 
@@ -279,6 +292,7 @@ async function computeSnapshot(regionId, sources, metaSources = {}) {
   // Redis and break Phase 1 proto codegen consumers.
   /** @type {import('../shared/regions.types.js').RegionalSnapshot} */
   const snapshot = { ...tentativeSnapshot, meta: finalMeta };
+  if (publicDataMode()) snapshot.meta.input_scope = PUBLIC_DATA_SCOPE;
   return { snapshot, diff };
 }
 
@@ -296,9 +310,11 @@ async function main() {
     readRedisKeys,
     metaSources['seed-meta:resilience:static'],
   );
-  const presentKeys = Object.entries(sources).filter(([, v]) => v !== null).length;
-  const presentMetaKeys = Object.entries(metaSources).filter(([, v]) => v !== null).length;
-  console.log(`[regional-snapshots] Read inputs: ${presentKeys}/${ALL_INPUT_KEYS.length} keys present, ${presentMetaKeys}/${ALL_META_KEYS.length} meta keys present`);
+  const inputs = ALL_INPUT_KEYS.filter(key => !publicDataMode() || publicSnapshotKeys.has(key));
+  const metas = ALL_META_KEYS.filter(key => !publicDataMode() || publicSnapshotKeys.has(key));
+  const presentKeys = inputs.filter(key => sources[key] != null).length;
+  const presentMetaKeys = metas.filter(key => metaSources[key] != null).length;
+  console.log(`[regional-snapshots] Read inputs: ${presentKeys}/${inputs.length} keys present, ${presentMetaKeys}/${metas.length} meta keys present`);
 
   let persisted = 0;
   let skipped = 0;

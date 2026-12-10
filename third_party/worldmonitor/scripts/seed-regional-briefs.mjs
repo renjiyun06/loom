@@ -14,6 +14,7 @@
  */
 
 import { pathToFileURL } from 'node:url';
+import { PUBLIC_DATA_SCOPE, publicDataMode } from './_loom-public-data.mjs';
 
 import { loadEnvFile, getRedisCredentials, writeExtraKeyWithMeta } from './_seed-utils.mjs';
 import { unwrapEnvelope } from './_seed-envelope-source.mjs';
@@ -145,7 +146,7 @@ async function main() {
 
     try {
       const snapshot = await readLatestSnapshot(url, token, region.id);
-      if (!snapshot) {
+      if (!snapshot || (publicDataMode() && snapshot.meta?.input_scope !== PUBLIC_DATA_SCOPE)) {
         skipped += 1;
         console.log(`[${region.id}] skipped (no snapshot available)`);
         continue;
@@ -157,7 +158,9 @@ async function main() {
         console.log(`[${region.id}] skipped (regime-history Redis unavailable — cannot produce reliable brief)`);
         continue;
       }
-      const brief = await generateWeeklyBrief(region, snapshot, transitions);
+      const relevant = publicDataMode() ? transitions.filter(t => t.input_scope === PUBLIC_DATA_SCOPE) : transitions;
+      const brief = await generateWeeklyBrief(region, snapshot, relevant);
+      if (publicDataMode() && brief.situation_recap) brief.input_scope = PUBLIC_DATA_SCOPE;
 
       if (!brief.situation_recap) {
         skipped += 1;

@@ -242,6 +242,18 @@ export function parseFramingReply(text, count) {
  * `[{ item, framing, model }]` for the headlines the model labelled validly.
  */
 export async function classifyFramingBatch(subject, items, { llm = callLLM, deadlineAt } = {}) {
+  if (llm === callLLM && (process.env.LOOM_WM_TEXT_URL || process.env.LOOM_WM_TEXT_TOKEN)) {
+    const {callLoomText} = await import('../server/_shared/loom-text.ts');
+    const budget = Math.min(240_000, (deadlineAt ?? Infinity) - Date.now());
+    if (budget <= 0) return [];
+    const result = await callLoomText('classify', {
+      messages:[{role:'system',content:FRAMING_SYSTEM_PROMPT},{role:'user',content:buildFramingPrompt(subject, items)}],
+      maxTokens:200 + items.length * 40, temperature:0, responseFormat:FRAMING_RESPONSE_FORMAT,
+      validate:text => parseFramingReply(text, items.length).size > 0,
+    }, budget);
+    return result ? [...parseFramingReply(result.content, items.length)].map(([index, framing]) =>
+      ({item:items[index], framing, model:result.model})) : [];
+  }
   let answered = '';
   const text = await llm(FRAMING_SYSTEM_PROMPT, buildFramingPrompt(subject, items), {
     // ~14 tokens per label; the headroom covers a reasoning fallback.

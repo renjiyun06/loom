@@ -38,6 +38,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { publicDataMode, publicSections } from './_loom-public-data.mjs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -443,7 +444,9 @@ function spawnSeed(scriptPath, { timeoutMs, label, bundleStartedAtMs, completion
     // hard default instead of reading a stale peer key. See plan
     // 2026-04-24-003 §"Phase 2 — SWF seeder" bundle-freshness guard.
     const nodeArgs = useBundledCa === true ? ['--use-bundled-ca'] : [];
+    if (publicDataMode() && process.env.LOOM_WM_SEED_WRAPPER) nodeArgs.push(process.env.LOOM_WM_SEED_WRAPPER);
     const child = spawn(process.execPath, [...nodeArgs, scriptPath], {
+      windowsHide: true,
       env: {
         ...process.env,
         BUNDLE_RUN_STARTED_AT_MS: String(bundleStartedAtMs ?? Date.now()),
@@ -566,6 +569,7 @@ export function disabledMembersFromEnv(label, env = process.env) {
 }
 
 export async function runBundle(label, sections, opts = {}) {
+  if (publicDataMode()) sections = publicSections(label, sections);
   if (opts.onTerminalComplete != null && typeof opts.onTerminalComplete !== 'function') {
     throw new Error(`[Bundle:${label}] onTerminalComplete must be a function`);
   }
@@ -1036,5 +1040,7 @@ export async function runBundle(label, sections, opts = {}) {
       );
     }
   }
-  process.exit(exitsNonZero || terminalHookFailed ? 1 : 0);
+  const code = exitsNonZero || terminalHookFailed ? 1 : 0;
+  if (process.platform === 'win32') process.exitCode = code;
+  else process.exit(code);
 }

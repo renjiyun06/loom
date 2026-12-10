@@ -809,11 +809,14 @@ export async function warmDigestCache(language = 'en') {
     'User-Agent': CHROME_UA,
     Origin: 'https://worldmonitor.app',
   };
+  const localWarm = apiBase === 'http://127.0.0.1:3000' && process.env.LOOM_WM_DIGEST_WARM_TOKEN;
+  if (localWarm) headers['X-Loom-Digest-Warm'] = localWarm;
   if (RELAY_API_KEY) headers['X-WorldMonitor-Key'] = RELAY_API_KEY;
   try {
     const resp = await fetch(`${apiBase}/api/news/v1/list-feed-digest?variant=full&lang=${encodeURIComponent(language)}`, {
       headers,
-      signal: AbortSignal.timeout(30_000),
+      redirect: localWarm ? 'error' : 'follow',
+      signal: AbortSignal.timeout(localWarm ? 45_000 : 30_000),
     });
     if (resp.ok) {
       const fallbackLang = resp.headers?.get?.('X-Digest-Fallback-Lang');

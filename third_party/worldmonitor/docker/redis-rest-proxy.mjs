@@ -1090,7 +1090,30 @@ const MERGE_TRANSIT_WINDOW_SCRIPT = [
   "",
 ].join('\n');
 
+// Pinned copies of scripts/_bundle-turn.mjs for crash-safe bundle rotation.
+const BUNDLE_CLAIM_TURN_SCRIPT = [
+  '',
+  "local lease = redis.call('GET', KEYS[2])",
+  "if lease then return {0, ''} end",
+  "local turn = tonumber(redis.call('GET', KEYS[1]) or '0')",
+  "local leaseValue = ARGV[1] .. ':' .. tostring(turn)",
+  "local claimed = redis.call('SET', KEYS[2], leaseValue, 'NX', 'EX', ARGV[2])",
+  "if not claimed then return {0, ''} end",
+  'return {1, tostring(turn)}',
+  '',
+].join('\n');
+const BUNDLE_ACK_TURN_SCRIPT = [
+  '',
+  "local expected = ARGV[1] .. ':' .. ARGV[2]",
+  "if redis.call('GET', KEYS[2]) ~= expected then return 0 end",
+  "redis.call('SET', KEYS[1], tostring(tonumber(ARGV[2]) + 1))",
+  "redis.call('DEL', KEYS[2])",
+  'return 1',
+  '',
+].join('\n');
 const ALLOWED_EVAL_SCRIPTS = new Set([
+  BUNDLE_CLAIM_TURN_SCRIPT,
+  BUNDLE_ACK_TURN_SCRIPT,
   TENDER_RECEIPT_UPSERT_SCRIPT,
   HISTORY_COST_UPDATE_SCRIPT,
   CII_DAILY_HISTORY_WRITE_SCRIPT,

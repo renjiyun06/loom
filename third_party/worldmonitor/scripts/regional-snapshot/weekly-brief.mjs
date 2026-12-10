@@ -229,6 +229,10 @@ export function parseBriefJson(text) {
  */
 export async function callLlmDefault({ systemPrompt, userPrompt }, opts = {}) {
   const validate = opts.validate;
+  if (process.env.LOOM_WM_TEXT_URL || process.env.LOOM_WM_TEXT_TOKEN) {
+    const { callRegionalText } = await import('../_loom-public-data.mjs');
+    return callRegionalText({ systemPrompt, userPrompt }, BRIEF_MAX_TOKENS, BRIEF_TEMPERATURE, validate);
+  }
   const briefFetch = weeklyBriefFetchForTests || ((...args) => globalThis.fetch(...args));
   // llm_call telemetry (#4944 U5): one event per provider attempt, unified
   // with the Vercel-side stream via scripts/lib/llm-telemetry.cjs.

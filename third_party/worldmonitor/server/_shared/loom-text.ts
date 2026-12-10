@@ -16,6 +16,7 @@ interface NewsPrompt {
   maxTokens?: number;
   temperature?: number;
   topP?: number;
+  responseFormat?: string | Record<string, unknown>;
   authorizeMiss?: (serializedPrompt: string) => Promise<void>;
   timeoutMs?: number;
   validate?: (text: string) => boolean;
@@ -46,7 +47,7 @@ export async function callLoomText(operation: LoomNewsOperation, prompt: NewsPro
     }
   }
   const body = JSON.stringify({ operation, messages: prompt.messages,
-    maxTokens: prompt.maxTokens, temperature: prompt.temperature, topP: prompt.topP });
+    maxTokens: prompt.maxTokens, temperature: prompt.temperature, topP: prompt.topP, responseFormat: prompt.responseFormat });
   let job;
   if (prompt.authorizeMiss) {
     // Admission is caller-scoped even if a different reader already produced this job.

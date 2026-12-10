@@ -6,7 +6,10 @@ import {spawn, execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import net from 'node:net';
+import {randomBytes} from 'node:crypto';
 import {startWorldMonitorText} from './world-monitor-text.mjs';
+import {runSchedules, schedules} from './world-monitor-schedules.mjs';
+import {PUBLIC_DATA_SCOPE} from '../../third_party/worldmonitor/scripts/_loom-public-data.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const project = path.join(root, 'third_party/worldmonitor');
@@ -71,6 +74,24 @@ async function checkPort(port) {
     server.listen(port, '127.0.0.1', () => server.close(resolve));
   });
 }
+const seedWrapper = path.join(root,'src/tools/world-monitor-seed.mjs');
+async function runCollector(name, entry, env, timeout, signal) {
+  signal.throwIfAborted();
+  const job = launch(name, process.execPath, [seedWrapper, path.join(project, entry)], project, env,
+    path.join(logs, 'collect-' + name + '.log'));
+  let stopping;
+  const cancel = () => { stopping ??= terminate(job).catch(error => log(name + ' stop: ' + error.message)); };
+  const timer = setTimeout(cancel, timeout);
+  signal.addEventListener('abort', cancel, {once:true});
+  try {
+    const code = await job.done;
+    await stopping;
+    return stopping ? 'interrupted' : code;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', cancel);
+  }
+}
 async function collect(env, textEnv, historyEnv, signal) {
   const file = path.join(state,'collection.json');
   while (!signal.aborted) {
@@ -87,14 +108,8 @@ async function collect(env, textEnv, historyEnv, signal) {
       let workerEnv = env;
       if (insights) workerEnv = {...env, ...textEnv, API_BASE_URL:'http://127.0.0.1:3000'};
       if (name === 'earthquakes' || name === 'natural-events') workerEnv = {...env, ...historyEnv};
-      const job = launch(name, process.execPath, [path.join(root,'src/tools/world-monitor-seed.mjs'),
-        path.join(project, 'scripts/seed-' + name + '.mjs')], project, workerEnv,
-        path.join(logs, 'collect-' + name + '.log'));
-      const cancel = () => { void terminate(job).catch(error => log(name + ' stop: ' + error.message)); };
-      const timer = setTimeout(cancel, insights ? 360000 : 240000);
-      signal.addEventListener('abort', cancel, {once:true});
-      try { report.jobs[name] = await job.done; }
-      finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
+      report.jobs[name] = await runCollector(name, 'scripts/seed-' + name + '.mjs', workerEnv,
+        insights ? 360000 : 240000, signal);
       signal.throwIfAborted();
       save();
     }
@@ -121,9 +136,10 @@ async function run() {
   const dbDir = path.join(convexDir,'data');
   const redisData = path.join(state,'redis');
   const proxy = path.join(runtime, 'proxy/redis-rest-proxy.mjs');
+  const proxySource = path.join(project, 'docker/redis-rest-proxy.mjs');
   const vite = path.join(project, 'node_modules/vite/bin/vite.js');
   const redisConf = path.join(state,'private/redis.conf');
-  for (const required of [proxy, vite, convexExe, redisConf]) fs.accessSync(required);
+  for (const required of [proxySource, vite, convexExe, redisConf]) fs.accessSync(required);
   const redisEnv = {...process.env, REDISCLI_AUTH:keys.redis};
   const redisCommand = (...args) => execute(path.join(redisDir,'redis-cli.exe'), ['-h','127.0.0.1','-p','6379',...args],
     {env:redisEnv, windowsHide:true, timeout:10000});
@@ -146,6 +162,11 @@ async function run() {
   try {
     for (const port of [6379,8079,3210,3211,3000]) await checkPort(port);
     signal.throwIfAborted();
+    // The installed Redis client lives alongside the staged proxy.
+    if (!fs.existsSync(proxy) || !fs.readFileSync(proxy).equals(fs.readFileSync(proxySource))) {
+      fs.copyFileSync(proxySource, proxy + '.tmp');
+      fs.renameSync(proxy + '.tmp', proxy);
+    }
     // The MSYS build accepts POSIX-style relative paths from its data directory.
     service('redis', path.join(redisDir,'redis-server.exe'), ['../private/redis.conf'], redisData, process.env, path.join(logs,'redis/startup.log'));
     await waitUntil('redis', async () => (await redisCommand('PING')).stdout.trim() === 'PONG', signal);
@@ -164,14 +185,24 @@ async function run() {
     await waitUntil('convex', async () => (await (await fetch('http://127.0.0.1:3210/instance_name',
       {signal:AbortSignal.timeout(2000)})).text()).trim() === instanceName, signal);
     textBridge = await startWorldMonitorText(path.join(state, 'text.sqlite'));
-    const textEnv = {LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token};
+    const textEnv = {LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token,
+      LOOM_WM_DIGEST_WARM_TOKEN:randomBytes(32).toString('hex')};
     service('dashboard', process.execPath, [vite,'--host','127.0.0.1','--port','3000','--strictPort'], project,
       {...env, ...textEnv, ...historyReader, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
     await waitUntil('dashboard', async () => {
       const r = await fetch('http://127.0.0.1:3000/', {method:'HEAD', signal:AbortSignal.timeout(2000)});
       return r.ok && r.headers.get('content-type')?.includes('text/html');
     }, signal);
-    await collect(env, textEnv, historyWriter, signal);
+    const jobs = schedules(readJSON(path.join(project,'scripts/railway-services.json')),
+      readJSON(path.join(project,'scripts/railway-native-autodeploy-fleet.json')));
+    for (const job of jobs) fs.accessSync(path.join(project,job.entry));
+    const workerEnv = {...env, ...textEnv, LOOM_WM_DATA_SCOPE:PUBLIC_DATA_SCOPE,
+      LOOM_WM_SEED_WRAPPER:seedWrapper, API_BASE_URL:'http://127.0.0.1:3000'};
+    const loops = [collect(env, textEnv, historyWriter, signal),
+      runSchedules(jobs, path.join(state,'schedules.json'),
+        job => runCollector(job.name, job.entry, workerEnv, job.timeout, signal), signal, log)];
+    try { await Promise.all(loops); }
+    finally { failed.abort(); await Promise.allSettled(loops); }
   } finally {
     await textBridge?.close();
     for (const entry of services.reverse()) {

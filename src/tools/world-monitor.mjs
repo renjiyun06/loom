@@ -6,6 +6,7 @@ import {spawn, execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import net from 'node:net';
+import {startWorldMonitorText} from './world-monitor-text.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const project = path.join(root, 'third_party/worldmonitor');
@@ -127,6 +128,7 @@ async function run() {
     return entry;
   }
   let redisReady = false;
+  let textBridge;
   try {
     for (const port of [6379,8079,3210,3211,3000]) await checkPort(port);
     signal.throwIfAborted();
@@ -147,14 +149,17 @@ async function run() {
       path.join(dbDir,'convex.sqlite3')], dbDir, process.env, path.join(root,'logs/convex/backend.log'));
     await waitUntil('convex', async () => (await (await fetch('http://127.0.0.1:3210/instance_name',
       {signal:AbortSignal.timeout(2000)})).text()).trim() === instanceName, signal);
+    textBridge = await startWorldMonitorText(path.join(state, 'text.sqlite'));
     service('dashboard', process.execPath, [vite,'--host','127.0.0.1','--port','3000','--strictPort'], project,
-      {...env, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
+      {...env, BROWSER:'none', WM_SESSION_SECRET:keys.session,
+        LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token}, path.join(logs,'dashboard.log'));
     await waitUntil('dashboard', async () => {
       const r = await fetch('http://127.0.0.1:3000/', {method:'HEAD', signal:AbortSignal.timeout(2000)});
       return r.ok && r.headers.get('content-type')?.includes('text/html');
     }, signal);
     await collect(env, signal);
   } finally {
+    await textBridge?.close();
     for (const entry of services.reverse()) {
       if (entry.name === 'redis' && redisReady && entry.child.exitCode === null && entry.child.signalCode === null) {
         try {

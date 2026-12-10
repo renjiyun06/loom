@@ -1,0 +1,164 @@
+import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
+import {existsSync} from 'node:fs';
+import {createServer} from 'node:http';
+import {DatabaseSync} from 'node:sqlite';
+
+const tiers = new Map(Object.entries({classify: 'luna', translate: 'terra', summarize: 'terra', synthesize: 'sol'}));
+const roles = new Set(['system', 'user', 'assistant']);
+const fields = new Set(['operation', 'messages', 'maxTokens', 'temperature', 'topP', 'responseFormat']);
+const formats = new Set(['text', 'json_object', 'json_schema']);
+const maxBytes = 512 * 1024;
+
+class RequestError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+function record(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalize(input) {
+  if (!record(input) || Object.keys(input).some(key => !fields.has(key)) || !tiers.has(input.operation))
+    throw new RequestError(400, 'Invalid operation or fields');
+  if (!Array.isArray(input.messages) || !input.messages.length || input.messages.length > 128 ||
+      !input.messages.every(m => record(m) && roles.has(m.role) && typeof m.content === 'string' &&
+        Object.keys(m).every(key => key === 'role' || key === 'content')) ||
+      !input.messages.some(m => m.role === 'user' && m.content.trim()))
+    throw new RequestError(400, 'Invalid messages');
+  const payload = {operation: input.operation, messages: input.messages.map(({role, content}) => ({role, content}))};
+  if ('maxTokens' in input) {
+    if (!Number.isSafeInteger(input.maxTokens) || input.maxTokens < 1 || input.maxTokens > 131072)
+      throw new RequestError(400, 'Invalid maxTokens');
+    payload.maxTokens = input.maxTokens;
+  }
+  if ('temperature' in input) {
+    if (!Number.isFinite(input.temperature) || input.temperature < 0 || input.temperature > 2)
+      throw new RequestError(400, 'Invalid temperature');
+    payload.temperature = input.temperature;
+  }
+  if ('topP' in input) {
+    if (!Number.isFinite(input.topP) || input.topP < 0 || input.topP > 1)
+      throw new RequestError(400, 'Invalid topP');
+    payload.topP = input.topP;
+  }
+  if ('responseFormat' in input) {
+    const f = input.responseFormat;
+    if (!(formats.has(f) || (record(f) && formats.has(f.type))))
+      throw new RequestError(400, 'Invalid responseFormat');
+    payload.responseFormat = f;
+  }
+  return payload;
+}
+
+async function readJson(request, limit = maxBytes) {
+  if (request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json')
+    throw new RequestError(415, 'Expected application/json');
+  if (Number(request.headers['content-length']) > limit)
+    throw new RequestError(413, 'Job exceeds size limit');
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of request.iterator({destroyOnReturn: false})) {
+    bytes += chunk.length;
+    if (bytes > limit) throw new RequestError(413, 'Job exceeds size limit');
+    chunks.push(chunk);
+  }
+  try { return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(Buffer.concat(chunks))); }
+  catch { throw new RequestError(400, 'Invalid JSON'); }
+}
+
+async function readJob(request) {
+  const job = normalize(await readJson(request));
+  try { return {operation: job.operation, payload: JSON.stringify(job)}; }
+  catch (error) {
+    if (error instanceof RangeError) throw new RequestError(400, 'Job exceeds nesting limit');
+    throw error;
+  }
+}
+
+function send(response, status, data) {
+  if (status === 413) response.setHeader('Connection', 'close');
+  response.writeHead(status, {'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'});
+  response.end(JSON.stringify(data));
+}
+
+export async function startWorldMonitorText(filename) {
+  const token = randomBytes(32).toString('base64url');
+  const expected = Buffer.from('Bearer ' + token);
+  let db, get, insert, rejectResult;
+  function connect() {
+    if (db) return;
+    if (!existsSync(filename)) throw new RequestError(503, 'Text queue is not ready');
+    const connection = new DatabaseSync(filename);
+    try {
+      connection.exec('PRAGMA busy_timeout=1000');
+      get = connection.prepare('SELECT state,tier,content,error,rejections FROM jobs WHERE id=?');
+      insert = connection.prepare(`INSERT INTO jobs(id,tier,operation,payload,state,created,updated)
+        VALUES(?,?,?,?,'queued',?,?) ON CONFLICT(id) DO NOTHING`);
+      rejectResult = connection.prepare(`UPDATE jobs SET rejections=rejections+1,
+        state=CASE rejections WHEN 0 THEN 'queued' ELSE 'failed' END,
+        error=CASE rejections WHEN 0 THEN NULL ELSE 'Output rejected twice by caller' END,
+        worker=NULL,content=NULL,updated=?
+        WHERE id=? AND state='done' AND content=? AND rejections=?`);
+      db = connection;
+    } catch (error) { connection.close(); throw error; }
+  }
+  const server = createServer({headersTimeout: 5000, requestTimeout: 10000}, async (request, response) => {
+    try {
+      if (request.headers.host !== '127.0.0.1:' + server.address()?.port || request.headers.origin !== undefined ||
+          request.headers['sec-fetch-site'] !== undefined) throw new RequestError(403, 'Server requests only');
+      const supplied = Buffer.from(request.headers.authorization ?? '');
+      if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+        throw new RequestError(401, 'Unauthorized');
+      let id;
+      if (request.method === 'POST' && (request.url === '/jobs' || request.url === '/jobs/lookup')) {
+        const {operation, payload} = await readJob(request);
+        id = createHash('sha256').update('loom-world-text-v1\0').update(payload).digest('hex');
+        connect();
+        if (request.url === '/jobs') {
+          const now = Date.now();
+          insert.run(id, tiers.get(operation), operation, payload, now, now);
+        }
+      } else if (request.method === 'POST' && /^\/jobs\/[0-9a-f]{64}\/reject$/.test(request.url)) {
+        id = request.url.split('/')[2];
+        const version = /^"([01])"$/.exec(request.headers['if-match'] ?? '');
+        if (!version) throw new RequestError(428, 'Result version required');
+        // Up to 100,000 characters from GT, including six-byte JSON escapes.
+        const body = await readJson(request, 600 * 1024);
+        if (!record(body) || typeof body.content !== 'string' || Object.keys(body).length !== 1)
+          throw new RequestError(400, 'Expected the rejected content');
+        connect();
+        rejectResult.run(Date.now(), id, body.content, Number(version[1]));
+      } else if (request.method === 'GET' && /^\/jobs\/[0-9a-f]{64}$/.test(request.url)) {
+        id = request.url.slice('/jobs/'.length);
+        connect();
+      } else throw new RequestError(404, 'Unknown route');
+      const row = get.get(id);
+      if (!row) throw new RequestError(404, 'Unknown job');
+      const data = {id, tier: row.tier, state: row.state};
+      if (row.state === 'done') {
+        data.content = row.content;
+        data.resultVersion = row.rejections;
+      }
+      if (row.error && ['failed', 'interrupted'].includes(row.state)) data.error = row.error;
+      send(response, ['queued', 'running'].includes(row.state) ? 202 : 200, data);
+    } catch (error) {
+      send(response, error.status || 503, {error: error instanceof RequestError ? error.message : 'Text queue unavailable'});
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    url: 'http://127.0.0.1:' + server.address().port,
+    token,
+    async close() {
+      const closed = new Promise(resolve => server.close(resolve));
+      server.closeAllConnections();
+      await closed;
+      db?.close();
+      db = null;
+    },
+  };
+}

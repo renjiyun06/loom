@@ -201,6 +201,8 @@ const liveActions = {
   zhihuRun: (enabled, topic, revision) => gt(`LoomZhihuReader running: ${enabled === true} topic: ${smalltalkString(topic)} revision: ${revision}`),
   zhihuRule: rule => gt(`LoomZhihuReader saveRule: ${smalltalkJson(rule)}`),
   businessInventory: () => gt('LMWebConversation businessInventory'),
+  worldTextStatus: () => gt('LoomWorldText status'),
+  resizeWorldText: (group, desired) => gt(`LoomWorldText resize: ${smalltalkString(group)} to: ${desired}`, 30000),
   globalReminders: () => gt('LoomNativeCodexHost registry globalReminders'),
   saveGlobalReminders: (items, revision) => gt(`LoomNativeCodexHost registry saveGlobalReminders: ${smalltalkJson(items)} revision: ${revision}`),
   projectSnapshot: id => gt(`LMWebConversation snapshotForProject: ${smalltalkString(id)}`),
@@ -510,6 +512,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   }
   let sessionQueuesCache = {};
   const inventoryCache = {};
+  let worldTextCache = {};
   const indexOverviewCache = {};
   const indexActivityCache = {};
   const indexQuotaCache = {};
@@ -870,13 +873,25 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!response.destroyed) respond(response, 200, data);
     } else if (method === 'GET' && url.pathname === '/api/business/sources') {
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
-      const [inventory, indexActivity] = await Promise.all([
+      const [inventory, indexActivity, worldText] = await Promise.all([
         readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null),
         readSnapshot(indexActivityCache, () => readIndex('activity'), 4000).catch(() => null),
+        hasWorldMonitor && bridge.worldTextStatus
+          ? readSnapshot(worldTextCache, () => bridge.worldTextStatus(), 1200).catch(() => null) : null,
       ]);
       const counts = artifactCounts(artifactDatabase);
       const projects = inventory?.projects?.map(p=>({...p, artifactCount:counts.get(p.id) ?? 0}));
-      respond(response, 200, {...readBusinessSources(businessRoot), indexActivity, inventory:projects ? {...inventory,projects} : inventory});
+      respond(response, 200, {...readBusinessSources(businessRoot), indexActivity,
+        ...(hasWorldMonitor && {worldText: worldText ?? {unavailable:true}}),
+        inventory:projects ? {...inventory,projects} : inventory});
+    } else if (method === 'POST' && url.pathname === '/api/business/world-monitor/pool' && hasWorldMonitor) {
+      const {group, desired} = await jsonBody(request, 1024, '文字会话数量') ?? {};
+      if (!['luna', 'terra', 'sol'].includes(group) || !Number.isInteger(desired) || desired < 0 || desired > 10) {
+        throw new WebError(400, '请选择模型组并输入 0 到 10 的整数。');
+      }
+      await bridge.resizeWorldText(group, desired);
+      worldTextCache = {};
+      respond(response, 200, {group, desired});
     } else if (method === 'GET' && url.pathname === '/api/artifacts' && url.searchParams.has('session')) {
       const owner = activitySessionId(url.searchParams.get('session'));
       respond(response,200,sessionArtifacts(artifactDatabase,owner,chatEntryIds));

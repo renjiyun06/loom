@@ -23,6 +23,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const audioDir = path.join(root, 'state', 'audio');
   await fs.mkdir(audioDir, {recursive: true});
   const fixture = await fs.mkdtemp(path.join(audioDir, 'web-origin-test-'));
+  await fs.mkdir(path.join(fixture, 'runtime/worldmonitor'), {recursive:true});
+  await fs.writeFile(path.join(fixture, 'runtime/worldmonitor/dependencies.ready'), '');
   const file = path.join(fixture, 'recording.wav');
   const sessionFile = path.join(fixture, 'login-sessions.sqlite');
   const legacy = new DatabaseSync(sessionFile);
@@ -32,6 +34,9 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.deepEqual(loginSessions.playbackPreference('old-user'), {rate: 1.25, autoNarrate: false, revision: 7});
   t.after(async () => {
     loginSessions.close();
+    await fs.unlink(path.join(fixture, 'runtime/worldmonitor/dependencies.ready'));
+    await fs.rmdir(path.join(fixture, 'runtime/worldmonitor'));
+    await fs.rmdir(path.join(fixture, 'runtime'));
     for (const entry of [file, sessionFile]) await fs.unlink(entry).catch(error => { if (error.code !== 'ENOENT') throw error; });
     await fs.rmdir(fixture);
   });
@@ -72,6 +77,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     startJoke: id => { const run = {id, status: 'running'}; jokeRuns.push(run); return run; },
     jokeRuns: () => jokeRuns,
     globalReminders: () => reminders,
+    resizeWorldText: (group, desired) => { assert.equal(group, 'terra'); assert.equal(desired, 3); },
     saveGlobalReminders: (items, revision) => revision === reminders.revision ?
       (reminders = {revision:revision + 1, items}) : null,
     state: () => {
@@ -169,6 +175,17 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('World Monitor model groups accept same-origin authenticated, bounded changes', async () => {
+    const submit = (group, desired, headers) => request(lan, '/api/business/world-monitor/pool', {
+      method:'POST', headers:{'Content-Type':'application/json', ...headers}, body:JSON.stringify({group, desired})});
+    assert.equal((await submit('terra', 3, {})).status, 401);
+    assert.equal((await submit('terra', 3, {Cookie, Origin:otherPort})).status, 403);
+    assert.equal((await submit('main', 3, {Cookie})).status, 400);
+    for (const count of [-1, 11, 1.4, '3']) assert.equal((await submit('terra', count, {Cookie})).status, 400);
+    const result = await submit('terra', 3, {Cookie});
+    assert.equal(result.status, 200);
+    assert.deepEqual(JSON.parse(result.body), {group:'terra', desired:3});
+  });
   await t.test('Möbius project reads require a same-origin login and a fixed read operation', async () => {
     const route = '/api/business/mobius?account=renjiyun&operation=docs&project=nry&limit=20';
     assert.equal((await request(lan, route)).status, 401);

@@ -428,6 +428,7 @@ function renderNode(group, node, voiceControl, detail) {
 }
 
 function sharedDetailKind(node) {
+  if (node?.id === "world-text") return "worldText";
   if (node?.id === "global-reminders") return "globalReminders";
   if (node?.id === "programs") return "programCatalog";
   if (node?.id === "program:mobius-reader") return "mobiusReader";
@@ -486,7 +487,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function phoneReader(slot) {
-    return readOnly && ["materialIndex", "project", "globalReminders", "mobiusReader"].includes(slot.kind);
+    return readOnly && ["materialIndex", "project", "globalReminders", "mobiusReader", "worldText"].includes(slot.kind);
   }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
@@ -594,7 +595,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = ["materialIndex", "mobiusReader"].includes(slot.kind) || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
+      const panelHeight = slot.kind === "worldText" ? Math.min(350, Math.max(96, height * .58)) :
+        ["materialIndex", "mobiusReader"].includes(slot.kind) || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
         slot.kind === "zhihu" ? Math.min(430, Math.max(140, height * .54)) :
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
@@ -1001,11 +1003,16 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (nodes.size) drawEdges();
     if (viewMode !== "manual") fitView(); else transform();
   }
-  function openProject(id) {
+  function openPanel(id) {
     const slot = detailSlots.get(id);
-    if (!slot || slot.kind !== "project") return;
+    if (!slot) return;
+    if (slot.kind === "worldText" && view.scale < 1) zoomBy(1 / view.scale);
     if (slot.body.hidden) slot.toggle.click();
     else reveal(nodes.get(id));
+    if (slot.kind === "worldText") {
+      const node = nodes.get(id);
+      centerView(node.x + node.width / 2, node.y + node.height / 2);
+    }
   }
   function placePreview(item, project, occupied) {
     item.x = project.x + project.width + Math.max(120, Array.from(item.title).length * 15 + 40);
@@ -1466,5 +1473,5 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, destroy, openProject, leaveDepth: () => depth?.leave(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
+  return { update, fit, zoomBy, reset, resize, destroy, openPanel, leaveDepth: () => depth?.leave(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
 }

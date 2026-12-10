@@ -32,7 +32,8 @@ import {
   setResponseHeader,
 } from '../../../_shared/response-headers';
 import { callLlm, isDefaultChainProvider, isLengthLimitedCompletion, resolveProviderChain, stripThinkingTags } from '../../../_shared/llm';
-import { aiRoutingCacheSuffix, resolveAiRouting, toLlmRoutingPolicy } from '../../../_shared/ai-routing-policy';
+import { aiRoutingCacheSuffix, allowsProvider, resolveAiRouting, toLlmRoutingPolicy } from '../../../_shared/ai-routing-policy';
+import { callLoomText, loomTextConfigured, LoomTextPending } from '../../../_shared/loom-text';
 import { buildLlmCallEvent, deliverUsageEvents } from '../../../_shared/usage';
 import { isFreeAlertTranslation } from '../../../../src/utils/free-translation';
 
@@ -179,6 +180,21 @@ async function chargeAnonymousTranslateMiss(request: Request): Promise<Translate
   }
 }
 
+async function admitLoomTranslation(request: Request, prompt: string): Promise<void> {
+  if (checkIpScopedEdgeProof(request, {})) throw new TranslateBudgetRefusal('unavailable');
+  const identity = JSON.stringify([getClientRateLimitKey(request), prompt]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity));
+  const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  // The local Vite process coalesces concurrent misses. Redis remembers paid
+  // polling across restarts. Only this caller and exact prompt share admission.
+  const receipt = await cachedFetchJsonWithMeta('loom:translate-admission:' + hash, 86400, async () => {
+    const decision = await chargeAnonymousTranslateMiss(request);
+    if (decision !== 'allowed') throw new TranslateBudgetRefusal(decision);
+    return { paid: true };
+  }, undefined, { cacheFailures: false });
+  if (receipt.data?.paid !== true) throw new TranslateBudgetRefusal('unavailable');
+}
+
 function stripTranslateMarkers(text: string): string {
   return text.split(TRANSLATE_TEXT_OPEN).join('').split(TRANSLATE_TEXT_CLOSE).join('').trim();
 }
@@ -204,6 +220,7 @@ export async function summarizeArticle(
   // have resolved a Clerk session; the identity this handler resolved covers
   // that case.
   const aiRouting = await resolveAiRouting(ctx.request, premiumIdentity.userId);
+  const useLoom = loomTextConfigured();
   const routingPolicy = toLlmRoutingPolicy(aiRouting);
   const policyChain = routingPolicy ? resolveProviderChain({ routingPolicy }) : null;
   const provider = policyChain
@@ -325,7 +342,7 @@ export async function summarizeArticle(
     && !isPremium
     && routingPolicy === null
     && process.env.LOCAL_API_MODE !== 'tauri-sidecar'
-    && provider !== 'ollama';
+    && (useLoom || provider !== 'ollama');
 
   const MAX_HEADLINES = 10;
   const MAX_HEADLINE_LEN = 500;
@@ -375,7 +392,10 @@ export async function summarizeArticle(
     '': 'No AI provider is available for this request',
   };
 
-  const credentials = providerIsSelectable ? getProviderCredentials(provider) : null;
+  const credentials = useLoom
+    ? (providerIsSelectable && allowsProvider(aiRouting, 'loom')
+      ? { apiUrl: '', model: 'Loom', headers: {}, extraBody: undefined } : null)
+    : providerIsSelectable ? getProviderCredentials(provider) : null;
   if (!credentials) {
     return unserved({
       summary: '',
@@ -423,7 +443,7 @@ export async function summarizeArticle(
     : routingPolicy;
 
   try {
-    const cacheKey = `${await getCacheKey(headlines, mode, sanitizedGeoContext, variant, lang, systemAppend || undefined, bodies)}${aiRoutingCacheSuffix(aiRouting)}`;
+    const cacheKey = `${await getCacheKey(headlines, mode, sanitizedGeoContext, variant, lang, systemAppend || undefined, bodies)}${aiRoutingCacheSuffix(aiRouting)}${useLoom ? ':loom' : ''}`;
 
     // Single atomic call — source tracking happens inside cachedFetchJsonWithMeta,
     // eliminating the TOCTOU race between a separate getCachedJson and cachedFetchJson.
@@ -432,7 +452,7 @@ export async function summarizeArticle(
       CACHE_TTL_SECONDS,
       async () => {
         // callLlm runs its own reachability and model-health gates per provider.
-        if (!routingPolicy && !(await isProviderAvailable(apiUrl))) return null;
+        if (!useLoom && !routingPolicy && !(await isProviderAvailable(apiUrl))) return null;
         // Full injection sanitization applied at prompt-build time only.
         // Headlines are re-sanitized here (not at cache-key time) so that
         // the cache key stays aligned with the browser while the actual
@@ -521,11 +541,26 @@ export async function summarizeArticle(
 
         // Charged here, on the miss path right before the provider call, so
         // cache hits and requests rejected above never spend the budget.
-        if (chargesTranslateBudget) {
+        if (chargesTranslateBudget && !useLoom) {
           const decision = await chargeAnonymousTranslateMiss(ctx.request);
           if (decision !== 'allowed') throw new TranslateBudgetRefusal(decision);
         }
 
+        if (useLoom) {
+          const operation = mode === 'translate' ? 'translate' : mode === 'analysis' ||
+            (mode === 'brief' && uniqueHeadlines.length > 1) ? 'synthesize' : 'summarize';
+          const result = await callLoomText(operation, {
+            messages: [
+              { role: 'system', content: effectiveSystemPrompt },
+              { role: 'user', content: userPrompt },
+            ],
+            maxTokens: SUMMARY_MAX_TOKENS, temperature: 0.3, topP: 0.9,
+            authorizeMiss: chargesTranslateBudget ? prompt => admitLoomTranslation(ctx.request, prompt) : undefined,
+            onProviderAccepted: () => markLlmProviderAccepted(ctx.request),
+            validate: text => !rejectsSummary(cleanAnswer(text)),
+          });
+          return result ? { summary: cleanAnswer(result.content), model: result.model, tokens: result.tokens, provider: result.provider } : null;
+        }
         if (routingPolicy) {
           // callLlm walks the policy chain with fallback, speaks the Anthropic
           // Messages API, and owns telemetry and model health; the
@@ -625,9 +660,10 @@ export async function summarizeArticle(
         // This cache key is intentionally provider-independent so a successful
         // summary can be reused across the client fallback chain. Provider-
         // local failures and in-flight work must not suppress another provider.
-        shouldFetch: () => routingPolicy !== null || isModelUsable(apiUrl, model),
+        shouldFetch: () => useLoom || routingPolicy !== null || isModelUsable(apiUrl, model),
         cacheFailures: false,
-        inflightKey: `${cacheKey}:${provider}:${model}`,
+        inflightKey: `${cacheKey}:${useLoom ? 'loom' : provider}:${model}` +
+          (useLoom && chargesTranslateBudget ? ':' + getClientRateLimitKey(ctx.request) : ''),
         isCallerLocalError: (err) => err instanceof TranslateBudgetRefusal,
       },
     );
@@ -660,6 +696,12 @@ export async function summarizeArticle(
     });
 
   } catch (err: unknown) {
+    if (err instanceof LoomTextPending) {
+      markRetryableResponse(ctx.request);
+      setResponseHeader(ctx.request, 'X-Loom-Text-Pending', '1');
+      return unserved({ summary: '', model: 'Loom', provider: 'loom', tokens: 0, fallback: false,
+        error: '', errorType: '', status: 'SUMMARIZE_STATUS_UNSPECIFIED', statusDetail: 'processing' });
+    }
     if (err instanceof TranslateBudgetRefusal) {
       const exhausted = err.decision === 'exhausted';
       if (!exhausted) {

@@ -8,7 +8,7 @@
  */
 
 import { mlWorker } from './ml-worker';
-import { getRpcBaseUrl, getRpcErrorStatusCode } from '@/services/rpc-client';
+import { getRpcBaseUrl, getRpcErrorStatusCode, waitForLocalNews } from '@/services/rpc-client';
 import { SITE_VARIANT } from '@/config';
 import { BETA_MODE } from '@/config/beta';
 import { isFeatureAvailable, type RuntimeFeatureId } from './runtime-config';
@@ -40,7 +40,7 @@ import {
   type SummarizationAttemptState,
 } from './summarization-outcome';
 
-export type SummarizationProvider = AttemptedSummarizationProvider | 'cache';
+export type SummarizationProvider = AttemptedSummarizationProvider | 'cache' | 'loom';
 
 export interface SummarizationResult {
   summary: string;
@@ -70,7 +70,7 @@ export interface SummarizeOptions {
 const newsClient = new NewsServiceClient(getRpcBaseUrl(), { fetch: (...args) => globalThis.fetch(...args) });
 const premiumNewsClient = new NewsServiceClient(getRpcBaseUrl(), {
   fetch: async (input, init) => {
-    const response = await premiumFetch(input, { ...init, forcePremium: true });
+    const response = await waitForLocalNews(() => premiumFetch(input, { ...init, forcePremium: true }), init?.signal);
     if (response.status === 429) {
       const retryAfterMs = parseSummarizeRetryAfterMs(response.headers.get('Retry-After'));
       if (retryAfterMs === null) {
@@ -190,7 +190,7 @@ async function tryApiProvider(
     if (!summary) return null;
 
     const cached = resp.status === 'SUMMARIZE_STATUS_CACHED';
-    const resultProvider = cached ? 'cache' : providerDef.provider;
+    const resultProvider = cached ? 'cache' : resp.provider === 'loom' ? 'loom' : providerDef.provider;
     return {
       summary,
       provider: resultProvider as SummarizationProvider,

@@ -33,6 +33,8 @@ import {
 import { isAllowedDomain } from './api/_rss-allowed-domain-match.js';
 import { rssFetchHeadersForHost } from './api/_rss-fetch-headers.js';
 import { validateGeneratedRequest } from './server/request-validator';
+import { drainResponseHeaders } from './server/_shared/response-headers';
+import { loomTextConfigured } from './server/_shared/loom-text';
 import {
   getChunkSizeWarning,
   isExpectedEmptyRpcClientWarning,
@@ -816,6 +818,20 @@ function sebufApiPlugin(): Plugin {
 
         // Rewrite documented v1 URL → new sebuf path if this is an alias.
         const [pathOnly, queryOnly] = req.url.split('?', 2);
+        const localNews = loomTextConfigured() && (
+          pathOnly === '/api/intelligence/v1/classify-event' || pathOnly === '/api/news/v1/summarize-article' ||
+          pathOnly === '/api/news/v1/summarize-article-cache');
+        if (localNews) {
+          const host = req.headers.host ?? '';
+          const origin = req.headers.origin;
+          const remote = req.socket.remoteAddress;
+          if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote ?? '') ||
+              !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host) ||
+              (origin && origin !== 'http://' + host) || req.headers['sec-fetch-site'] === 'cross-site') {
+            res.statusCode = 403;
+            return res.end('Local news AI is available from the local dashboard only');
+          }
+        }
         const aliasTarget = pathOnly ? V1_ALIASES[pathOnly] : undefined;
         if (aliasTarget) {
           req.url = queryOnly ? `${aliasTarget}?${queryOnly}` : aliasTarget;
@@ -855,6 +871,7 @@ function sebufApiPlugin(): Plugin {
           delete headers['x-user-id'];
           delete headers['x-wm-mcp-internal-verified'];
           delete headers['x-wm-rl-principal'];
+          if (localNews) headers['x-real-ip'] = req.socket.remoteAddress!;
 
           const webRequest = new Request(url.toString(), {
             method: req.method,
@@ -906,7 +923,6 @@ function sebufApiPlugin(): Plugin {
 
           // Execute handler
           const response = await matchedHandler(webRequest);
-
           // Write response. HEAD is GET without a payload (#7275).
           res.statusCode = response.status;
           response.headers.forEach((value, key) => {
@@ -914,6 +930,10 @@ function sebufApiPlugin(): Plugin {
           });
           for (const [key, value] of Object.entries(corsHeaders)) {
             res.setHeader(key, value);
+          }
+          if (localNews && drainResponseHeaders(webRequest)?.['X-Loom-Text-Pending'] === '1') {
+            res.setHeader('X-Loom-Text-Pending', '1');
+            res.setHeader('Cache-Control', 'no-store');
           }
           if (req.method === 'HEAD') {
             if (response.body) {

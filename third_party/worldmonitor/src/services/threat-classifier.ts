@@ -2,7 +2,7 @@ export type { ThreatLevel, EventCategory, ThreatClassification } from '@/types';
 import type { ThreatLevel, EventCategory, ThreatClassification } from '@/types';
 
 import { getCSSColor } from '@/utils';
-import { getRpcBaseUrl, getRpcErrorStatusCode } from '@/services/rpc-client';
+import { getRpcBaseUrl, getRpcErrorStatusCode, waitForLocalNews } from '@/services/rpc-client';
 import { premiumFetch } from '@/services/premium-fetch';
 
 /** @deprecated Use getThreatColor() instead for runtime CSS variable reads */
@@ -75,7 +75,9 @@ import {
 } from '@/services/classify-gate';
 import { hasPremiumAccess } from '@/services/panel-gating';
 
-const classifyClient = new IntelligenceServiceClient(getRpcBaseUrl(), { fetch: premiumFetch });
+const classifyClient = new IntelligenceServiceClient(getRpcBaseUrl(), {
+  fetch: (input, init) => waitForLocalNews(() => premiumFetch(input, init), init?.signal),
+});
 
 // #4865: classify-event is premium-gated server-side (#4779). Gate every
 // enqueue on the client-side entitlement signal so anon/free principals fall

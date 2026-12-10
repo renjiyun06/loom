@@ -69,6 +69,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   }
 
   const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, isInteractiveChat, createCardMessages, onReaderHost,
+    onPoolChanged() { dataFeed.refresh(); },
     onToggle(id, open) {
       desktopCanvas.toggleDetails(id, open);
     },
@@ -186,17 +187,20 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
         sources = value; sourcesKey = key;
         const nav = byId("phoneArtifactProjects");
         const projects = value.inventory?.projects ?? [];
-        const projectKey = JSON.stringify(projects.map(p=>[p.id,p.name]));
+        byId("businessWorldText").hidden = !value.worldText;
+        const links = projects.map(p => ({id:"project:" + p.id, name:p.name}));
+        if (value.worldText) links.unshift({id:"world-text", name:"World Monitor"});
+        const projectKey = JSON.stringify(links);
         if (nav && nav.dataset.projects !== projectKey) {
           nav.dataset.projects = projectKey;
-          nav.replaceChildren(...projects.map(p=>{
+          nav.replaceChildren(...links.map(p=>{
             const button = document.createElement("button");
             button.type = "button"; button.className = "quiet";
             button.textContent = p.name;
-            button.addEventListener("click",()=>phoneCanvas.openProject("project:" + p.id));
+            button.addEventListener("click",()=>phoneCanvas.openPanel(p.id));
             return button;
           }));
-          nav.hidden = !projects.length;
+          nav.hidden = !links.length;
         }
         schedulePaint();
       }
@@ -224,6 +228,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   byId("businessZoomIn").addEventListener("click", () => desktopCanvas.zoomBy(1.25));
   byId("businessZoomOut").addEventListener("click", () => desktopCanvas.zoomBy(1 / 1.25));
   byId("businessFit").addEventListener("click", () => desktopCanvas.fit());
+  byId("businessWorldText").addEventListener("click", () => desktopCanvas.openPanel("world-text"));
   byId("businessReset").addEventListener("click", () => desktopCanvas.reset());
 
   function show(phone) {
@@ -279,7 +284,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   return {show, hide, pause, reset, openReader, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
-function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost}) {
+function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost, onPoolChanged}) {
   const activities = new Map();
   const sharedFeedViews = new Set();
   let phoneCanvasVisible = false;
@@ -329,9 +334,9 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
 
   function paintActivity(id, view, roll) {
     const row = sessions.get(id);
-    const state = row?.state;
-    const latest = !overviewNotice && state === "running" && row.latestActivity;
-    const fallback = overviewNotice ? "活动连接中断" : stateNames.get(state) || "状态未知";
+    const state = view.poolState || row?.state;
+    const latest = !overviewNotice && state === "running" && row?.latestActivity;
+    const fallback = state === "draining" ? "完成后退场" : overviewNotice && !view.poolState ? "活动连接中断" : stateNames.get(state) || "状态未知";
     view.toggle.title = view.body.hidden ? id + " 活动记录：" + (latest?.title || fallback) : "收起会话详情";
     view.summary.update(latest || null, fallback,
       roll && view.body.hidden, false);
@@ -579,7 +584,11 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     });
     controls.append(tabs, toggle);
     select(0);
-    const view = {controls, toggle, body, summary, history, sync, dispose() { history.reset(); reader?.dispose(); }};
+    const view = {controls, toggle, body, summary, history, sync, update(node) {
+      if (view.poolState === node.poolState) return;
+      view.poolState = node.poolState;
+      paintActivity(id, view, false);
+    }, dispose() { history.reset(); reader?.dispose(); }};
     toggle.addEventListener("click", () => {
       const open = body.hidden;
       body.hidden = !open;
@@ -743,6 +752,83 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       empty.hidden = next.programs.length > 0;
     }
     return {toggle, body, update};
+  }
+
+  function createWorldTextPool(node, actions) {
+    const {toggle, body} = programPanel(node, actions, "world-text", "文字会话数量");
+    const notice = element("p", "bc-pool-notice");
+    notice.setAttribute("role", "status");
+    body.append(notice);
+    const rows = new Map();
+    const controller = new AbortController();
+    function createRow(group) {
+      const form = element("form", "bc-pool-row");
+      const label = element("label", "", group.id.charAt(0).toUpperCase() + group.id.slice(1) + " Medium");
+      const model = element("small", "", group.model);
+      const stats = element("span");
+      const count = element("input");
+      count.type = "number"; count.min = "0"; count.max = "10"; count.required = true;
+      count.id = body.id + "-" + group.id;
+      label.htmlFor = count.id;
+      count.setAttribute("aria-label", label.textContent + " 会话数量");
+      const save = element("button", "quiet", "应用");
+      save.type = "submit";
+      form.append(label, model, stats, count, save);
+      body.insertBefore(form, notice);
+      let desired = group.desired, editing = false, saving = false;
+      function changed() {
+        return count.validity.valid && count.valueAsNumber !== desired;
+      }
+      count.addEventListener("input", () => {
+        editing = true;
+        save.disabled = !changed();
+      });
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (saving || !changed()) return;
+        saving = true;
+        count.disabled = save.disabled = true;
+        const quantity = count.valueAsNumber;
+        setText(notice, "正在调整 " + label.textContent + "…");
+        try {
+          await api("business/world-monitor/pool", {method:"POST", signal:controller.signal,
+            headers:{"Content-Type":"application/json"}, body:JSON.stringify({group:group.id, desired:quantity})});
+          if (controller.signal.aborted) return;
+          desired = quantity;
+          editing = false;
+          setText(notice, label.textContent + " 已设为 " + quantity + " 个会话。");
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          if (error.status === 401) onUnauthorized();
+          else setText(notice, error.fromLoom ? error.message : "调整结果未确认，请核对数量后重试。");
+        } finally {
+          saving = false;
+          count.disabled = false;
+          save.disabled = !changed();
+          if (!controller.signal.aborted) onPoolChanged();
+        }
+      });
+      return {form, update(next) {
+        desired = next.desired;
+        if (!editing && !saving) count.value = String(desired);
+        const idle = next.workers.filter(worker => worker.state === "idle").length;
+        const draining = next.workers.filter(worker => worker.state === "draining").length;
+        setText(stats, idle + " 空闲 · " + next.running + " 在办 · " + next.queued + " 排队" +
+          (draining ? " · " + draining + " 完成后退场" : ""));
+        save.disabled = saving || !changed();
+      }};
+    }
+    return {toggle, body, dispose() { controller.abort(); }, update(next) {
+      if (!next.poolGroups.length) setText(notice, "暂时无法读取会话数量。");
+      else if (notice.textContent === "暂时无法读取会话数量。") setText(notice, "");
+      const present = new Set();
+      for (const group of next.poolGroups) {
+        present.add(group.id);
+        if (!rows.has(group.id)) rows.set(group.id, createRow(group));
+        rows.get(group.id).update(group);
+      }
+      for (const [id, row] of rows) if (!present.has(id)) { row.form.remove(); rows.delete(id); }
+    }};
   }
 
   function createGlobalReminders(node, {toggleDetails, readOnly}) {
@@ -1206,6 +1292,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   }
 
   function get(kind, node, actions) {
+    if (kind === "worldText") return createWorldTextPool(node, actions);
     if (kind === "globalReminders") return createGlobalReminders(node, actions);
     if (kind === "materialIndex") return createMaterialIndexCard(node, actions, {api, element, headerTabs,
       watchFeed, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});

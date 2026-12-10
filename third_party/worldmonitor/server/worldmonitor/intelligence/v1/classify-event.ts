@@ -5,11 +5,12 @@ import type {
   SeverityLevel,
 } from '../../../../src/generated/server/worldmonitor/intelligence/v1/service_server';
 
-import { cachedFetchJson } from '../../../_shared/redis';
-import { markLlmProviderAccepted, markNoCacheResponse, markUnservedLlmResponse } from '../../../_shared/response-headers';
+import { cachedFetchJsonWithMeta } from '../../../_shared/redis';
+import { markLlmProviderAccepted, markNoCacheResponse, markUnservedLlmResponse, setResponseHeader } from '../../../_shared/response-headers';
 import { CLASSIFY_VALID_CATEGORIES, CLASSIFY_VALID_LEVELS, UPSTREAM_TIMEOUT_MS, buildClassifyCacheKey, isValidClassifyHit } from './_shared';
 import { callLlm } from '../../../_shared/llm';
-import { aiRoutingCacheSuffix, resolveAiRouting, toLlmRoutingPolicy } from '../../../_shared/ai-routing-policy';
+import { aiRoutingCacheSuffix, allowsProvider, resolveAiRouting, toLlmRoutingPolicy } from '../../../_shared/ai-routing-policy';
+import { callLoomText, loomTextConfigured, LoomTextPending } from '../../../_shared/loom-text';
 
 // ========================================================================
 // Constants
@@ -61,7 +62,13 @@ export async function classifyEvent(
     resolveAiRouting(ctx.request),
     buildClassifyCacheKey(title, { callerTitle: true }),
   ]);
-  const cacheKey = `${baseCacheKey}${aiRoutingCacheSuffix(aiRouting)}`;
+  const useLoom = loomTextConfigured();
+  if (useLoom && !allowsProvider(aiRouting, 'loom')) {
+    markNoCacheResponse(ctx.request);
+    markUnservedLlmResponse(ctx.request);
+    return { classification: undefined };
+  }
+  const cacheKey = `${baseCacheKey}${aiRoutingCacheSuffix(aiRouting)}${useLoom ? ':loom' : ''}`;
 
   const systemPrompt = `You classify news headlines into threat level and category. Return ONLY valid JSON, no other text.
 
@@ -101,13 +108,14 @@ Return: {"level":"...","category":"..."}`;
 
   let cached: { level: string; category: string; timestamp: number } | null = null;
   try {
-    cached = await cachedFetchJson<{ level: string; category: string; timestamp: number }>(
+    const hit = await cachedFetchJsonWithMeta<{ level: string; category: string; timestamp: number }>(
       cacheKey,
       CLASSIFY_CACHE_TTL,
       async () => {
         let validatedResult: { level: string; category: string } | null = null;
 
-        const result = await callLlm({
+        const classify = useLoom ? callLoomText.bind(null, 'classify') : callLlm;
+        const result = await classify({
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: title },
@@ -173,8 +181,11 @@ Return: {"level":"...","category":"..."}`;
         const vr = validatedResult as { level: string; category: string };
         return { level: vr.level, category: vr.category, timestamp: Date.now() };
       },
+      undefined, useLoom ? { cacheFailures: false } : undefined,
     );
-  } catch {
+    cached = hit.data;
+  } catch (error) {
+    if (error instanceof LoomTextPending) setResponseHeader(ctx.request, 'X-Loom-Text-Pending', '1');
     markNoCacheResponse(ctx.request);
     markUnservedLlmResponse(ctx.request);
     return { classification: undefined };

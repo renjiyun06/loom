@@ -63,7 +63,12 @@ function requestDetail(requests) {
 // All coordinates are in diagram space; node x and y are the top-left corner.
 // Ports run left to right on horizontal sides and top to bottom on vertical sides.
 export function businessComponents({sessions, topology, sources, recentCount, showZhihuReader = true} = {}) {
-  const registered = sessionsByName(sessions, topology);
+  const allSessions = new Map(sessionsByName(sessions, topology));
+  const groups = sources?.worldText?.groups ?? [];
+  const poolIds = new Set(groups.flatMap(g => g.workers.map(w => w.id)));
+  // Scaled-down workers keep their conversation history in the registry. Only
+  // the pool can say which ones are available or still finishing a job.
+  const registered = [...allSessions].filter(([name]) => !poolIds.has(name) && !/^wm-(luna|terra|sol)-\d{2}$/.test(name));
   const requests = recordedRequests(topology);
   const nodes = [];
   const edges = [];
@@ -130,18 +135,48 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
   const project = node("project", "project", "项目", Array.isArray(projects) ? "已登记 " + projects.length + " 项" : "登记待读取",
     center, projectY, 192, 76, "当前登记在 LoomProjects 名册里的项目。");
 
+  const instancesX = right + 270;
+  const poolSlots = new Map();
+  if (sources?.worldText) {
+    const otherPrograms = (inventory?.programs ?? []).filter(p => standalonePrograms.has(p.id)).length;
+    const poolY = Math.max(366, 178 + otherPrograms * 104 + (inventory?.schedules?.length ?? 0) * 104);
+    const monitor = node("world-monitor", "component", "World Monitor", "新闻文字任务", instancesX, poolY, 205, 76,
+      "将任务和原始消息一起交给 Loom，按任务编号取回结果。");
+    const dispatcher = node("world-text", "component", "文字任务调度", groups.length ? "会话数量与任务队列" : "暂时无法读取会话组",
+      instancesX + 316, poolY, 230, 76, "按任务选择模型组，将排队任务交给空闲会话。展开可调整各组数量。");
+    dispatcher.poolGroups = groups;
+    edge("world-text-submit", monitor, dispatcher, "提交任务", "right", "left", .25, .25);
+    edge("world-text-result", dispatcher, monitor, "取回结果", "left", "right", .78, .78);
+    let rowY = poolY;
+    groups.forEach((group, index) => {
+      const name = group.id.charAt(0).toUpperCase() + group.id.slice(1);
+      const tier = node("world-text:" + group.id, "component", name + " Medium",
+        group.desired + " 个会话 · " + group.running + " 在办 · " + group.queued + " 排队",
+        instancesX + 670, rowY, 235, 76, group.model);
+      if (group.running > 0) tier.state = "running";
+      edge("world-text-route:" + group.id, dispatcher, tier, name, "right", "left",
+        (index + 1) / (groups.length + 1), .5, [], group.running > 0);
+      for (const [i, worker] of group.workers.entries()) {
+        const active = worker.state === "running" || worker.state === "draining";
+        poolSlots.set(worker.id, {x:instancesX + 1030, y:rowY + i * rowGap, tier, active, draining:worker.state === "draining"});
+        registered.push([worker.id, {model:group.model, effort:"medium", ...allSessions.get(worker.id), state:worker.state}]);
+      }
+      rowY += rowGap * Math.max(1, group.workers.length);
+    });
+  }
   // Keep a session in the same place as its work changes. Direction and activity
   // come from its own requests, so the left and right columns do not assign roles.
   for (const [index, [name, row]] of registered.entries()) {
+    const pool = poolSlots.get(name);
     const {state, effort, fast, contextPercent} = row;
     const isLeft = index === 0;
     const peerIndex = index - 1;
     const y = isLeft ? firstSessionY : firstSessionY + peerIndex * rowGap;
     const own = requests.filter(row => row.from === name || row.to === name);
-    const working = own.some(row => row.to === name && row.phase.key === "working");
-    const status = working ? "办理中" : stateNames.get(state) ?? "";
+    const working = pool?.active || own.some(row => row.to === name && row.phase.key === "working");
+    const status = pool?.draining ? "完成后退场" : working ? "办理中" : stateNames.get(state) ?? "";
     const session = node("session:" + name, "session", name, status,
-      isLeft ? left : right, y, sessionWidth, sessionHeight,
+      pool?.x ?? (isLeft ? left : right), pool?.y ?? y, sessionWidth, sessionHeight,
       requestDetail(own) || "可以发起委托、办理其他会话的请求，并接收应答。");
     session.state = working ? "running" : state;
     session.sessionId = name;
@@ -152,6 +187,14 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
       fast: fast === true,
       context: Number.isFinite(contextPercent) && contextPercent >= 0 && contextPercent <= 100 ? Math.round(contextPercent) + "%" : "—",
     };
+
+    if (pool) {
+      const active = pool.active;
+      session.poolState = state;
+      session.detail = requestDetail(own) || "接收本组任务，完成后向调度组件交回结果。";
+      edge("world-text-worker:" + name, pool.tier, session, pool.draining ? "完成后退场" : active ? "办理中" : "", "right", "left", .5, .5, [], active);
+      if (!own.length) continue;
+    }
 
     const sent = own.filter(row => row.from === name);
     const received = own.filter(row => row.to === name);
@@ -202,7 +245,6 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
   edge("delegation-record", relay, record, "登记办理经过", "top", "bottom", .85, .5,
     [[relay.x + relay.width * .85, 150], [record.x + record.width / 2, 150]]);
   edge("conversation-project", conversation, project, "消息可归入", "right", "left");
-  const instancesX = right + 270;
   const sessionNodes = new Map(nodes.filter(n => n.kind === "session").map(n => [n.sessionId, n]));
   let projectRowY = projectY;
   for (const entry of projects ?? []) {

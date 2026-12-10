@@ -78,6 +78,24 @@ test('only registered projects and their own materials and snapshots appear on t
   assert.ok(!graph.edges.some(e => /^project-(material|snapshot|artifacts):/.test(e.id)));
 });
 
+test('World Monitor routes through groups and keeps a draining worker until its last task completes', () => {
+  const group = {id:'luna', model:'gpt-6-luna', desired:1, running:1, queued:2,
+    workers:[{id:'wm-luna-01',state:'paused'}, {id:'wm-luna-02',state:'draining'}]};
+  const sources = {worldText:{groups:[group]}, inventory:{programs:[], schedules:[], projects:[]}};
+  const sessions = ['main','wm-luna-01','wm-luna-02','wm-luna-03'].map(id => ({id,state:'idle'}));
+  const graph = () => businessComponents({sessions,sources});
+  const {nodes, edges} = graph();
+  assert.ok(edges.some(e => e.source === 'world-monitor' && e.target === 'world-text'));
+  assert.ok(edges.some(e => e.source === 'world-text' && e.target === 'world-text:luna'));
+  assert.ok(edges.some(e => e.source === 'world-text:luna' && e.target === 'session:wm-luna-02' && e.active && /退场/.test(e.label)));
+  assert.equal(nodes.find(n => n.sessionId === 'wm-luna-01').state, 'paused');
+  assert.equal(nodes.find(n => n.sessionId === 'wm-luna-02').subtitle, '完成后退场');
+  assert.ok(!edges.some(e => e.source === 'delegation' && e.target.startsWith('session:wm-')));
+  assert.ok(!nodes.some(n => n.sessionId === 'wm-luna-03'));
+  group.workers.pop();
+  assert.ok(!graph().nodes.some(n => n.sessionId === 'wm-luna-02'));
+});
+
 test('one shared call queue represents every session including an empty registry', () => {
   for (const ids of [[], ['main'], ['main', 'cedar', 'team:voice'], Array.from({length: 12}, (_, i) => 'team:' + i)]) {
     const {nodes, edges} = businessComponents({

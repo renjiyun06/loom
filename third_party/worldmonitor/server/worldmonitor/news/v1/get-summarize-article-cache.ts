@@ -8,7 +8,8 @@ import filterParamContracts from '../../../../shared/openapi-filter-param-contra
 import { CACHE_VERSION } from '../../../../src/utils/summary-cache-key';
 import { getCachedJson } from '../../../_shared/redis';
 import { markNoCacheResponse } from '../../../_shared/response-headers';
-import { aiRoutingCacheSuffix, resolveAiRouting } from '../../../_shared/ai-routing-policy';
+import { aiRoutingCacheSuffix, allowsProvider, resolveAiRouting } from '../../../_shared/ai-routing-policy';
+import { loomTextConfigured } from '../../../_shared/loom-text';
 
 const CACHE_KEY_PATTERN = new RegExp(filterParamContracts.newsSummarizeArticleCacheKeyPattern);
 // #5969: the shared pattern is version-agnostic (`summary:v\d+:`), so a stale
@@ -62,7 +63,13 @@ export async function getSummarizeArticleCache(
   try {
     // A restricted caller reads only summaries written under its own policy
     // namespace (summarize-article.ts appends the same suffix).
-    const cached = await getCachedJson(`${cacheKey}${aiRoutingCacheSuffix(await resolveAiRouting(ctx.request))}`);
+    const routing = await resolveAiRouting(ctx.request);
+    const useLoom = loomTextConfigured();
+    if (useLoom && !allowsProvider(routing, 'loom')) {
+      markNoCacheResponse(ctx.request);
+      return EMPTY_MISS;
+    }
+    const cached = await getCachedJson(`${cacheKey}${aiRoutingCacheSuffix(routing)}${useLoom ? ':loom' : ''}`);
 
     if (cached === NEG_SENTINEL || cached === null || cached === undefined) {
       markNoCacheResponse(ctx.request);

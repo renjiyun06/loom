@@ -177,6 +177,9 @@ applications class compile: 'initializeWorldMonitor
  | mutex |
  (ExperimentRoot / ''runtime'' / ''worldmonitor'' / ''dependencies.ready'') isFile ifFalse: [
   ^ self statuses at: ''world-monitor'' put: (Dictionary new at: ''phase'' put: ''disabled''; yourself) ].
+ self attempt: ''world-monitor-text'' during: [
+  self load: ''world-monitor-text.st''.
+  (Smalltalk globals at: #LoomWorldText) start ].
  mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].
  ^ mutex critical: [ self attempt: ''world-monitor'' during: [ | child runtime node script |
   child := Smalltalk globals at: #LoomWorldMonitorProcess ifAbsent: [ nil ].

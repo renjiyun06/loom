@@ -1008,7 +1008,7 @@ function syncChatPanels() {
   const showRail = readingSurface === "chat" && !compact && Boolean(chatActivity || callQueue);
   const showDrawer = Boolean(readingSurface && compact && phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (chatRail) chatRail.hidden = !showRail;
-  if (!showRail && worldMonitorDialog?.open) worldMonitorDialog.close();
+  if (phoneNavigation.matches && worldMonitorDialog?.open) worldMonitorDialog.close();
   syncRailSessions();
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showDrawer;
   const queue = $("callQueue");

@@ -211,17 +211,17 @@ globalThis.LoomSessionActivity = (() => {
     function targets(id) {
       return hosts().flatMap(host => [...host.children]).filter(button => button.dataset.id === id);
     }
-    function paintIcon(button, glyph, roll) {
+    function paintIcon(button, glyph, roll, fallback) {
       const slot = button.firstElementChild;
-      const name = glyph?.iconName || 'idle';
-      if (!roll && slot.dataset.icon === name) return;
+      const name = glyph?.iconName ?? fallback, oldName = slot.dataset.icon;
+      if (!roll && oldName === name) return;
       const previous = slot.lastElementChild?.lastElementChild;
       slot.dataset.icon = name;
       const reel = document.createElement('span');
       reel.className = 'bc-chat-reel';
       const icon = glyph ? LoomIcons.create(name) : document.createElement('span');
-      if (!glyph) icon.className = 'bc-chat-idle';
-      const moving = previous && !reducedMotion.matches && slot.checkVisibility();
+      if (name === 'idle') icon.className = 'bc-chat-idle';
+      const moving = previous && oldName !== 'unknown' && name !== 'unknown' && !reducedMotion.matches && slot.checkVisibility();
       if (moving) reel.append(previous);
       reel.append(icon);
       slot.replaceChildren(reel);
@@ -232,10 +232,10 @@ globalThis.LoomSessionActivity = (() => {
       }
     }
     function retire(id, state) {
-      if (state.step || state.linger || isWorking(id)) return;
+      if (state.step || state.linger || isWorking(id) !== false) return;
       state.linger = setTimeout(() => {
         state.linger = 0;
-        if (isWorking(id)) return;
+        if (isWorking(id) !== false) return;
         indicators.delete(id);
         for (const button of targets(id)) setStatus(button);
       }, 1000);
@@ -250,8 +250,10 @@ globalThis.LoomSessionActivity = (() => {
         state.baseline = item ? activityGlyph(item) : waiting;
       } else if (state) retire(id, state);
       const glyph = state?.glyph ?? state?.baseline;
-      button.setAttribute('aria-description', glyph ? (working ? '工作中，' : '') + glyph.label : idleLabel);
-      paintIcon(button, glyph, roll);
+      const idle = working === false;
+      const description = glyph ? (working ? '工作中，' : '') + glyph.label : (idle ? idleLabel : '正在同步会话状态');
+      button.setAttribute('aria-description', description);
+      paintIcon(button, glyph, roll, idle ? 'idle' : 'unknown');
     }
     function play(id, state) {
       const buttons = targets(id);

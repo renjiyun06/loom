@@ -3498,7 +3498,8 @@ async function run() {
         }
       }
     }
-    const feed = window.activityFeed = {clients, overviewClients, opens: 0, overviewOpens: 0, resumes: [], holdReady: false, send(item) {
+    const feed = window.activityFeed = {clients, overviewClients, initialSessions: [{id:'other', state:'idle', recent:[]}],
+      opens: 0, overviewOpens: 0, resumes: [], holdReady: false, send(item) {
       log.push(item);
       if (!this.holdReady) for (const client of clients) client.enqueue(frame('activity', item, item.revision + '-' + item.seq));
     }, session(item) {
@@ -3534,7 +3535,7 @@ async function run() {
           if (!feed.holdReady) replay(controller, controller.cursor);
         } else {
           overviewClients.add(controller);
-          controller.enqueue(frame('snapshot', {sessions: [{id: 'other', state: 'idle', recent: []}]}));
+          controller.enqueue(frame('snapshot', {sessions: feed.initialSessions}));
         }
         options.signal.addEventListener('abort', () => {if ((chat ? clients : overviewClients).delete(controller)) controller.close();}, {once: true});
       }}), {headers: {'Content-Type': 'text/event-stream'}}));
@@ -4147,20 +4148,40 @@ async function run() {
     await shell.setViewport({width:1280, height:760});
     assert.ok(await shell.$eval('#railSessions', panel =>
       panel.getBoundingClientRect().bottom <= document.querySelector('#railMonitor').getBoundingClientRect().top + 1));
+    const railHeaders = await shell.evaluate(() =>
+      [['railSessionsTitle','railChatList'], ['chatActivityToggle','chatActivityPanel'], ['queueToggle','queuePanel']].map(([title, body]) => {
+        const header = document.getElementById(title).getBoundingClientRect();
+        const content = document.getElementById(body);
+        return [header.height, content.getBoundingClientRect().top - header.bottom, getComputedStyle(content).borderBlockStart];
+      }));
+    assert.match(railHeaders[0][2], /^1px solid /);
+    assert.deepEqual(railHeaders[0], railHeaders[1]);
+    assert.deepEqual(railHeaders[0], railHeaders[2]);
+    await shell.evaluate(() => activityFeed.session({id:'cedar', state:'running', latestActivity:{kind:'thinking'}}));
+    await shell.waitForSelector(railTab('cedar') + ' [data-icon="brain"]', {visible:true});
+    await shell.evaluate(() => activityFeed.pulse('cedar', {kind:'thinking'}));
+    // Hold longer than both the icon roll and the idle grace period.
+    await new Promise(resolve => setTimeout(resolve, 1700));
+    assert.equal(await shell.$eval(railTab('cedar'), b => b.getAttribute('aria-description')), '工作中，思考');
+    assert.equal(await shell.$eval(railTab('cedar'), b => b.firstElementChild.dataset.icon), 'brain');
     await shell.evaluate(() => activityFeed.pulse('cedar', {kind:'command'}));
     await shell.waitForSelector(railTab('cedar') + ' [data-icon="terminal"]', {visible:true});
+    await shell.evaluate(() => activityFeed.session({id:'cedar', state:'idle'}));
+    await shell.waitForSelector(railTab('cedar') + ' [data-icon="idle"]', {visible:true});
     assert.deepEqual(await railOrder(), desktopChats);
     await shell.click('#railSessionsTitle');
     await shell.waitForSelector(railTabs, {hidden:true});
     chatEntryIds.splice(-3);
     await shell.reload();
     await shell.waitForSelector('#railSessionsTitle[aria-expanded="false"]', {visible:true});
+    assert.equal(await shell.evaluate(() => activityFeed.overviewClients.size), 0);
+    await shell.evaluate(() => activityFeed.initialSessions = [{id:'main', state:'running', latestActivity:{kind:'thinking'}}]);
     await shell.click('#railSessionsTitle');
-    await shell.waitForSelector(railTab('main'), {visible:true});
+    await shell.waitForSelector(railTab('main') + ' [data-icon="brain"]', {visible:true});
     await shell.click('#chatSession');
     assert.deepEqual(await shell.$$eval('#chatOptions [role="option"]', options =>
       options.map(option => option.textContent)), ['main', 'daily', 'cedar']);
-    assert.equal(await shell.evaluate(() => activityFeed.overviewOpens), 0);
+    assert.equal(await shell.evaluate(() => activityFeed.overviewOpens), 1);
     await shell.keyboard.press('Escape');
 
     // Let the activity page finish while the destination board index is still pending.

@@ -648,9 +648,29 @@ const chatRail = $("chatActivityRail");
 const railSessionPanel = $("railSessions");
 const railSessionList = $("railChatList");
 const railSessionToggle = $("railSessionsTitle");
+let railSessionStates;
 const railSessionButtons = railSessionList && window.LoomSessionActivity?.createTabButtons?.({
   hosts: () => [railSessionList], nameOf: id => id, openActivity: openTabActivity,
-  onUnauthorized: activityClient.onUnauthorized, idleLabel: "暂无新活动",
+  onUnauthorized: activityClient.onUnauthorized,
+  isWorking: id => railSessionStates && railSessionStates.get(id)?.state === "running",
+  latestActivity(id) {
+    const row = railSessionStates?.get(id);
+    return row?.latestActivity ?? row?.activity;
+  },
+});
+const railSessionOverview = railSessionButtons && LoomSessionActivity.createEventFeed({
+  openStream: activityClient.openOverview, types: ["snapshot", "session"], onUnauthorized: activityClient.onUnauthorized,
+  onFrame(type, payload) {
+    if (type === "snapshot") railSessionStates = new Map(payload.sessions.map(row => [row.id, row]));
+    else railSessionStates.set(payload.id, payload);
+    railSessionButtons.syncStatus();
+  },
+  onStatus(message) {
+    if (message) {
+      railSessionStates = undefined;
+      railSessionButtons.syncStatus();
+    }
+  },
 });
 let railSessionFeedOpen = false;
 if (railSessionButtons) {
@@ -678,13 +698,18 @@ function syncRailSessions() {
   }
   railSessionButtons.render(railSessionList, registeredChats, chatId);
   if (!railSessionFeedOpen) {
+    railSessionOverview.start();
     railSessionButtons.start();
     railSessionFeedOpen = true;
   }
 }
 
 function stopRailSessionFeed() {
-  if (railSessionFeedOpen) railSessionButtons.stop();
+  if (railSessionFeedOpen) {
+    railSessionButtons.stop();
+    railSessionOverview.stop();
+    railSessionStates = undefined;
+  }
   railSessionFeedOpen = false;
 }
 

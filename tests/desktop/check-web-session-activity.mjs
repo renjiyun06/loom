@@ -4139,7 +4139,8 @@ async function run() {
     const railTab = id => railTabs + ' button[data-id="' + id + '"]';
     await shell.waitForSelector(railTab('main') + '[aria-pressed="true"]', {visible:true});
     const railOrder = () => shell.$$eval(railTabs + ' button', buttons => buttons.map(b => b.dataset.id));
-    assert.deepEqual(await railOrder(), desktopChats);
+    const initialOrder = ['cedar', ...desktopChats.filter(id => id !== 'cedar')];
+    assert.deepEqual(await railOrder(), initialOrder);
     await shell.setViewport({width:880, height:760});
     assert.ok(await shell.$eval(railTabs, list => {
       const tops = [...list.children].map(button => button.offsetTop);
@@ -4168,7 +4169,22 @@ async function run() {
     await shell.waitForSelector(railTab('cedar') + ' [data-icon="terminal"]', {visible:true});
     await shell.evaluate(() => activityFeed.session({id:'cedar', state:'idle'}));
     await shell.waitForSelector(railTab('cedar') + ' [data-icon="idle"]', {visible:true});
-    assert.deepEqual(await railOrder(), desktopChats);
+    assert.deepEqual(await railOrder(), initialOrder);
+    await shell.hover(railTab('daily'));
+    const nextRanking = shell.waitForResponse(r => r.url().endsWith('/business/recent-chats') && r.request().method() === 'GET');
+    chatActivity.set('alder', Date.now());
+    visits.set('daily', Date.now());
+    await (await nextRanking).json();
+    await shell.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await railOrder(), initialOrder, 'Keep the hovered tabs still when activity changes');
+    await shell.click('#messageInput');
+    await shell.waitForFunction(selector => document.querySelector(selector)?.dataset.id === 'alder', {}, railTabs + ' button');
+    assert.deepEqual(await railOrder(), ['alder', 'main', 'cedar', 'daily', 'ruichong', 'ruxiayuan']);
+    chatTabLimit = 2;
+    chatActivity.set('ruichong', Date.now());
+    await shell.waitForFunction(selector => document.querySelector(selector)?.dataset.id === 'ruichong', {}, railTabs + ' button');
+    assert.deepEqual(await railOrder(), ['ruichong', 'main', 'daily', 'cedar', 'alder', 'ruxiayuan']);
+    chatTabLimit = 6;
     await shell.click('#railSessionsTitle');
     await shell.waitForSelector(railTabs, {hidden:true});
     chatEntryIds.splice(-3);

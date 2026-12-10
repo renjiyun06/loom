@@ -26,41 +26,23 @@ export function visibleChatIds(ids, rows, current, limit, previous = [], priorRo
   return slots;
 }
 
-export function createChatTabs(chat, nameOf, select, isWorking) {
-  const panel = chat.element, tabs = panel.querySelector('#businessChatTabs');
-  const all = panel.querySelector('#businessAllChats'), search = all.querySelector('input');
-  const list = all.querySelector('[role="group"]'), empty = all.querySelector('p');
-  let current, rows = new Map(), order = [], limit = 6, timer, request;
-  const buttons = LoomSessionActivity.createTabButtons({
-    hosts: () => all.open ? [tabs, list] : [tabs], nameOf, isWorking,
-    openActivity: chat.openActivity, latestActivity: chat.latestActivity, onUnauthorized: chat.onUnauthorized,
-  });
+export function createRecentChatOrder({tabs, ids, current, recent, render, menuOpen = () => false}) {
+  let rows = new Map(), order = [], limit = 6, timer, request;
   function renderTabs(nextRows = rows) {
-    const ids = chat.ids();
-    order = visibleChatIds(ids, nextRows, current, limit, order, rows);
+    const registered = ids();
+    order = visibleChatIds(registered, nextRows, current(), limit, order, rows);
     rows = nextRows;
-    buttons.render(tabs, order, current);
-    all.hidden = ids.length <= limit;
-    if (all.hidden) all.open = false;
-  }
-  function renderList() {
-    if (all.open) {
-      const term = search.value.trim().toLocaleLowerCase();
-      const matches = chat.ids().filter(id => (id + ' ' + nameOf(id)).toLocaleLowerCase().includes(term));
-      buttons.render(list, matches, current);
-      empty.hidden = matches.length > 0;
-    }
+    render(order, registered, limit);
   }
   async function refresh() {
-    if (!current) return;
     clearTimeout(timer);
     request?.abort();
     const active = request = new AbortController();
     try {
-      const result = await chat.recent(AbortSignal.any([active.signal, AbortSignal.timeout(8000)]));
+      const result = await recent(AbortSignal.any([active.signal, AbortSignal.timeout(8000)]));
       if (request !== active) return;
       // Hold the hit targets still while the user points at or navigates the tabs.
-      if (!order.length || !(all.open || tabs.matches(':hover, :active') || tabs.querySelector(':focus-visible'))) {
+      if (!order.length || !(menuOpen() || tabs.matches(':hover, :active') || tabs.querySelector(':focus-visible'))) {
         limit = result.limit;
         renderTabs(new Map(result.sessions.map(row => [row.id, row])));
       }
@@ -74,15 +56,46 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
       }
     }
   }
+  return {
+    refresh,
+    sync() { if (rows.size || order.length) renderTabs(); },
+    pause() { clearTimeout(timer); request?.abort(); request = null; },
+    reset() { order = []; },
+  };
+}
+
+export function createChatTabs(chat, nameOf, select, isWorking) {
+  const panel = chat.element, tabs = panel.querySelector('#businessChatTabs');
+  const all = panel.querySelector('#businessAllChats'), search = all.querySelector('input');
+  const list = all.querySelector('[role="group"]'), empty = all.querySelector('p');
+  let current;
+  const buttons = LoomSessionActivity.createTabButtons({
+    hosts: () => all.open ? [tabs, list] : [tabs], nameOf, isWorking,
+    openActivity: chat.openActivity, latestActivity: chat.latestActivity, onUnauthorized: chat.onUnauthorized,
+  });
+  const ranking = createRecentChatOrder({
+    tabs, ids:chat.ids, current:() => current, recent:chat.recent, menuOpen:() => all.open,
+    render(order, registered, limit) {
+      buttons.render(tabs, order, current);
+      all.hidden = registered.length <= limit;
+      if (all.hidden) all.open = false;
+    },
+  });
+  function renderList() {
+    if (all.open) {
+      const term = search.value.trim().toLocaleLowerCase();
+      const matches = chat.ids().filter(id => (id + ' ' + nameOf(id)).toLocaleLowerCase().includes(term));
+      buttons.render(list, matches, current);
+      empty.hidden = matches.length > 0;
+    }
+  }
   function stopUpdates() {
     buttons.stop();
-    clearTimeout(timer);
-    request?.abort();
-    request = null;
+    ranking.pause();
   }
   function syncVisibility() {
     stopUpdates();
-    if (!document.hidden) { refresh(); buttons.start(); }
+    if (!document.hidden) { ranking.refresh(); buttons.start(); }
   }
   for (const host of [tabs, list]) host.addEventListener('click', event => {
     const id = event.target.closest('button')?.dataset.id;
@@ -112,7 +125,7 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
     show(id, visit = true) {
       const opening = !current;
       current = id;
-      if (rows.size || !opening) renderTabs();
+      ranking.sync();
       if (visit) chat.visit(id);
       if (opening) {
         document.addEventListener('visibilitychange', syncVisibility);
@@ -123,7 +136,7 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
       current = null;
       document.removeEventListener('visibilitychange', syncVisibility);
       stopUpdates();
-      order = [];
+      ranking.reset();
       tabs.replaceChildren();
       list.replaceChildren();
       all.open = false;

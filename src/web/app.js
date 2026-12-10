@@ -407,6 +407,16 @@ function openTabActivity(signal, cursor) {
     headers:cursor ? {Accept:"text/event-stream", "Last-Event-ID":cursor} : {Accept:"text/event-stream"}});
 }
 
+async function readRecentChats(signal) {
+  const snapshot = await api("business/recent-chats", {signal});
+  const eligible = new Set(snapshot.sessions.map(row => row.id));
+  if (eligible.size !== registeredChats.length || registeredChats.some(id => !eligible.has(id))) {
+    nextChatEntriesRead = 0;
+    await refreshChatEntries();
+  }
+  return snapshot;
+}
+
 function businessSessionChat() {
   const panel = $("businessSessionChat");
   return {
@@ -416,15 +426,7 @@ function businessSessionChat() {
     ids: () => registeredChats,
     openActivity: openTabActivity,
     onUnauthorized: activityClient.onUnauthorized,
-    async recent(signal) {
-      const snapshot = await api("business/recent-chats", {signal});
-      const eligible = new Set(snapshot.sessions.map(row => row.id));
-      if (eligible.size !== registeredChats.length || registeredChats.some(id => !eligible.has(id))) {
-        nextChatEntriesRead = 0;
-        await refreshChatEntries();
-      }
-      return snapshot;
-    },
+    recent: readRecentChats,
     visit: recordChatVisit, canSwitch() {
       if (!recording && !toolbarAction) return true;
       showToolbarNotice(recording ? "请先完成或取消录音，再切换会话。" : "会话操作完成后即可切换。", 3000);
@@ -673,6 +675,28 @@ const railSessionOverview = railSessionButtons && LoomSessionActivity.createEven
   },
 });
 let railSessionFeedOpen = false;
+let railRanking, railRankingLoad;
+function syncRailRanking(opening) {
+  if (railRanking) {
+    railRanking.sync();
+    if (opening) railRanking.refresh();
+    return;
+  }
+  if (railSessionList.childElementCount) railSessionButtons.render(railSessionList, registeredChats, chatId);
+  railRankingLoad ??= import("./business-chat-tabs.js").then(({createRecentChatOrder}) => {
+    railRanking = createRecentChatOrder({
+      tabs: railSessionList, ids: () => registeredChats, current: () => chatId, recent: readRecentChats,
+      render(order, ids) {
+        const overflow = ids.filter(id => !order.includes(id));
+        railSessionButtons.render(railSessionList, order.concat(overflow), chatId);
+      },
+    });
+    if (railSessionFeedOpen) railRanking.refresh();
+  }).catch(() => {
+    railRankingLoad = undefined;
+    if (railSessionFeedOpen) railSessionButtons.render(railSessionList, registeredChats, chatId);
+  });
+}
 if (railSessionButtons) {
   const preference = panelPreference("sessions");
   railSessionList.hidden = !preference.expanded;
@@ -696,16 +720,17 @@ function syncRailSessions() {
     stopRailSessionFeed();
     return;
   }
-  railSessionButtons.render(railSessionList, registeredChats, chatId);
+  syncRailRanking(!railSessionFeedOpen);
   if (!railSessionFeedOpen) {
+    railSessionFeedOpen = true;
     railSessionOverview.start();
     railSessionButtons.start();
-    railSessionFeedOpen = true;
   }
 }
 
 function stopRailSessionFeed() {
   if (railSessionFeedOpen) {
+    railRanking?.pause();
     railSessionButtons.stop();
     railSessionOverview.stop();
     railSessionStates = undefined;

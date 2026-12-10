@@ -4898,10 +4898,13 @@ async function run() {
   assert.ok(await shell.$('::-p-aria(main[role="link"])'));
   assert.ok(await shell.$('::-p-aria(会话活动[role="link"])'));
   assert.ok(await shell.$('::-p-aria(业务组件[role="link"])'));
+  assert.equal(await shell.$eval('#navWorldMonitor', link => link.checkVisibility()), false,
+    'Hide the dashboard navigation on installations without World Monitor');
   assert.equal(await shell.$('#navSessionRequests, #sessionRequestsPage'), null);
   const rail = await shell.$eval('.workspace-nav', nav => ({width: nav.getBoundingClientRect().width, text: nav.innerText.trim(),
     logo: nav.querySelector('img')?.naturalWidth,
-    icons: [...nav.querySelectorAll('a')].map(link => link.querySelector('svg')?.getBoundingClientRect().width)}));
+    icons: [...nav.querySelectorAll('a')].filter(link => link.checkVisibility())
+      .map(link => link.querySelector('svg')?.getBoundingClientRect().width)}));
   assert.ok(rail.width > 0 && rail.width <= 64, JSON.stringify(rail));
   assert.equal(rail.text, '');
   assert.ok(rail.logo > 0);

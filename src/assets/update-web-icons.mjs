@@ -9,7 +9,7 @@ const names = [
   'circle', 'circle-alert', 'circle-question-mark', 'clock', 'code-xml', 'component', 'database',
   'ellipsis-vertical', 'eye', 'eye-off', 'file', 'file-pen-line', 'file-text', 'folder', 'globe', 'image', 'inbox', 'keyboard',
   'layers', 'list-checks', 'mail', 'message-square', 'message-square-reply', 'message-square-text', 'mic', 'minus',
-  'network', 'panel-left', 'paperclip', 'pause', 'play', 'plus', 'rotate-ccw', 'rotate-cw', 'scan', 'search', 'send', 'settings',
+  'network', 'panel-left', 'paperclip', 'pause', 'play', 'plus', 'radar', 'rotate-ccw', 'rotate-cw', 'scan', 'search', 'send', 'settings',
   'shrink', 'terminal', 'volume-2', 'volume-off', 'wrench', 'x',
   'diamond', 'dot', 'drafting-compass', 'ellipse', 'equal', 'git-commit-horizontal', 'line-squiggle',
   'maximize-2', 'minimize-2', 'mouse-pointer-2', 'move-diagonal', 'move-up-right', 'pen-line',

@@ -647,13 +647,13 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
   reload() { stopToolbarRead(); refreshToolbar(true); callQueue?.reload(); },
 });
 const chatRail = $("chatActivityRail");
-const worldMonitorDialog = $("worldMonitorDialog");
+const worldMonitorPage = $("worldMonitorPage");
 let worldMonitorRequest, worldMonitorRetry;
 async function loadWorldMonitor(signal) {
   let ready = false;
   try { ready = (await api("world-monitor/status", {signal})).ready; }
-  catch (err) { if (err.status === 401) { leaveChat(signInExpired); return; } }
-  if (signal.aborted || !worldMonitorDialog.open) return;
+  catch (err) { if (!signal.aborted && err.status === 401) { leaveChat(signInExpired); return; } }
+  if (signal.aborted) return;
   if (!ready) {
     worldMonitorRetry = setTimeout(() => loadWorldMonitor(signal), 2000);
     return;
@@ -662,20 +662,20 @@ async function loadWorldMonitor(signal) {
   $("worldMonitorFrame").hidden = false;
   $("worldMonitorFrame").src = $("worldMonitorLink").href;
 }
-$("openWorldMonitor")?.addEventListener("click", () => {
-  if (!authenticated || phoneNavigation.matches) return;
-  worldMonitorDialog.showModal();
-  $("worldMonitorStatus").hidden = false;
-  worldMonitorRequest = new AbortController();
-  loadWorldMonitor(worldMonitorRequest.signal);
-});
-$("closeWorldMonitor")?.addEventListener("click", () => worldMonitorDialog.close());
-worldMonitorDialog?.addEventListener("close", () => {
-  worldMonitorRequest?.abort();
-  clearTimeout(worldMonitorRetry);
-  $("worldMonitorFrame").hidden = true;
-  $("worldMonitorFrame").removeAttribute("src");
-});
+function showWorldMonitor(visible) {
+  if (!worldMonitorPage || worldMonitorPage.hidden === !visible) return;
+  worldMonitorPage.hidden = !visible;
+  if (visible) {
+    $("worldMonitorStatus").hidden = false;
+    worldMonitorRequest = new AbortController();
+    loadWorldMonitor(worldMonitorRequest.signal);
+  } else {
+    worldMonitorRequest?.abort();
+    clearTimeout(worldMonitorRetry);
+    $("worldMonitorFrame").hidden = true;
+    $("worldMonitorFrame").removeAttribute("src");
+  }
+}
 const railSessionPanel = $("railSessions");
 const railSessionList = $("railChatList");
 const railSessionToggle = $("railSessionsTitle");
@@ -933,14 +933,16 @@ function syncWorkspacePage() {
   if ((!phoneNavigation.matches && location.hash === "#zhihu") || location.hash === "#session-requests") {
     openLinkedReader = location.hash === "#zhihu";
     history.replaceState(history.state, "", location.pathname + location.search + "#business");
-  } else if (phoneNavigation.matches && location.hash === "#activity") {
+  } else if ((phoneNavigation.matches && location.hash === "#activity") ||
+      (location.hash === "#world-monitor" && (phoneNavigation.matches || !document.documentElement.hasAttribute("data-world-monitor")))) {
     history.replaceState(history.state, "", location.pathname + location.search + "#chat");
   }
   const activity = authenticated && !phoneNavigation.matches && location.hash === "#activity";
+  const worldMonitor = authenticated && location.hash === "#world-monitor" && Boolean(worldMonitorPage);
   const business = authenticated && location.hash === "#business" && Boolean($("businessPage"));
   const phoneReader = authenticated && phoneNavigation.matches && location.hash === "#zhihu";
   if (location.hash !== "#business") openLinkedReader = false;
-  const page = phoneReader ? "zhihu" : business ? "business" : activity ? "activity" : "chat";
+  const page = phoneReader ? "zhihu" : business ? "business" : activity ? "activity" : worldMonitor ? "world-monitor" : "chat";
   if (authenticated && (!business || phoneNavigation.matches || (!chatBeforePanel && !restoreBusinessChat))) {
     rememberBusinessChat(null);
   }
@@ -972,6 +974,7 @@ function syncWorkspacePage() {
     focusTarget?.focus({preventScroll:true});
   }
   $("activityPage").hidden = !activity;
+  showWorldMonitor(worldMonitor);
   if ($("businessPage")) $("businessPage").hidden = !business;
   if (changed) {
     setBusinessVoiceNotice("");
@@ -981,12 +984,12 @@ function syncWorkspacePage() {
     restoreZhihu = null;
     if (business) openLinkedReader = true;
   }
-  for (const link of [$("navChat"), $("navActivity"), $("navBusiness")]) {
+  for (const link of [$("navChat"), $("navActivity"), $("navBusiness"), $("navWorldMonitor")]) {
     if (!link) continue;
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = phoneReader ? "Loom 知乎推荐" : business ? "Loom 业务组件" : activity ? "Loom 会话活动" : "Loom " + workspaceChatId;
+  document.title = phoneReader ? "Loom 知乎推荐" : business ? "Loom 业务组件" : activity ? "Loom 会话活动" : worldMonitor ? "Loom World Monitor" : "Loom " + workspaceChatId;
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";
@@ -1008,7 +1011,6 @@ function syncChatPanels() {
   const showRail = readingSurface === "chat" && !compact && Boolean(chatActivity || callQueue);
   const showDrawer = Boolean(readingSurface && compact && phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (chatRail) chatRail.hidden = !showRail;
-  if (phoneNavigation.matches && worldMonitorDialog?.open) worldMonitorDialog.close();
   syncRailSessions();
   if (phoneActivityDrawer) phoneActivityDrawer.hidden = !showDrawer;
   const queue = $("callQueue");
@@ -1714,7 +1716,6 @@ function resetChatView(switching = false) {
 }
 
 function leaveChat(message = "") {
-  if (worldMonitorDialog?.open) worldMonitorDialog.close();
   rememberBusinessChat(null);
   stopReplyNotifications();
   if ($("artifactViewer")?.open) $("artifactViewer").close();

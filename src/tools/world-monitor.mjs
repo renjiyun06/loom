@@ -18,7 +18,7 @@ const convexDir = path.join(root, 'state/convex');
 const convexExe = path.join(root, 'runtime/convex/precompiled-2026-11-30-e48d3c8/backend/convex-local-backend.exe');
 const relay = 'http://127.0.0.1:8079';
 const interval = 30 * 60 * 1000;
-const collectors = ['earthquakes', 'natural-events', 'weather-alerts', 'ecb-fx-rates', 'climate-news'];
+const collectors = ['earthquakes', 'natural-events', 'weather-alerts', 'ecb-fx-rates', 'climate-news', 'insights'];
 const execute = promisify(execFile);
 const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const lifetime = new AbortController();
@@ -71,7 +71,7 @@ async function checkPort(port) {
     server.listen(port, '127.0.0.1', () => server.close(resolve));
   });
 }
-async function collect(env, signal) {
+async function collect(env, textEnv, signal) {
   const file = path.join(state,'collection.json');
   while (!signal.aborted) {
     const now = Date.now();
@@ -83,11 +83,13 @@ async function collect(env, signal) {
     save();
     for (const name of collectors) {
       signal.throwIfAborted();
+      const insights = name === 'insights';
+      const workerEnv = insights ? {...env, ...textEnv, API_BASE_URL:'http://127.0.0.1:3000'} : env;
       const job = launch(name, process.execPath, [path.join(root,'src/tools/world-monitor-seed.mjs'),
-        path.join(project, 'scripts/seed-' + name + '.mjs')], project, env,
+        path.join(project, 'scripts/seed-' + name + '.mjs')], project, workerEnv,
         path.join(logs, 'collect-' + name + '.log'));
       const cancel = () => { void terminate(job).catch(error => log(name + ' stop: ' + error.message)); };
-      const timer = setTimeout(cancel, 240000);
+      const timer = setTimeout(cancel, insights ? 360000 : 240000);
       signal.addEventListener('abort', cancel, {once:true});
       try { report.jobs[name] = await job.done; }
       finally { clearTimeout(timer); signal.removeEventListener('abort', cancel); }
@@ -150,14 +152,14 @@ async function run() {
     await waitUntil('convex', async () => (await (await fetch('http://127.0.0.1:3210/instance_name',
       {signal:AbortSignal.timeout(2000)})).text()).trim() === instanceName, signal);
     textBridge = await startWorldMonitorText(path.join(state, 'text.sqlite'));
+    const textEnv = {LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token};
     service('dashboard', process.execPath, [vite,'--host','127.0.0.1','--port','3000','--strictPort'], project,
-      {...env, BROWSER:'none', WM_SESSION_SECRET:keys.session,
-        LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token}, path.join(logs,'dashboard.log'));
+      {...env, ...textEnv, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
     await waitUntil('dashboard', async () => {
       const r = await fetch('http://127.0.0.1:3000/', {method:'HEAD', signal:AbortSignal.timeout(2000)});
       return r.ok && r.headers.get('content-type')?.includes('text/html');
     }, signal);
-    await collect(env, signal);
+    await collect(env, textEnv, signal);
   } finally {
     await textBridge?.close();
     for (const entry of services.reverse()) {

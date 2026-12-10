@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { callLLM } from '../scripts/seed-insights.mjs';
 import { classifyEvent } from '../server/worldmonitor/intelligence/v1/classify-event.ts';
 import { __setTranslateBudgetLimiterForTests, summarizeArticle } from '../server/worldmonitor/news/v1/summarize-article.ts';
 
@@ -96,6 +97,30 @@ describe('Loom news routing', () => {
     assert.equal((await classifyEvent(ctx(), input)).classification, undefined);
     assert.equal(sends[1]!.operation, 'classify');
     assert.deepEqual(sends[1]!.messages, sends[0]!.messages);
+  });
+  it('resamples an automatic brief through Loom with the original editorial correction', async () => {
+    connect();
+    const systemPrompt = 'Use the supplied sources. Return the specified JSON.';
+    const userPrompt = 'Group the supplied newspaper headlines.';
+    const feedback = 'Correct the cited source number.';
+    let attempts = 0;
+    const completion = await callLLM(null, {
+      systemPrompt, userPrompt, maxTokens: 900,
+      accept: () => ++attempts === 2,
+      rejectionFeedback: () => feedback,
+    });
+    assert.equal(completion?.provider, 'loom');
+    assert.equal(completion?.text, result);
+    assert.equal(sends.length, 2);
+    for (const [index, send] of sends.entries()) {
+      assert.equal(send.operation, 'synthesize');
+      assert.equal(send.maxTokens, 900);
+      assert.equal(send.temperature, index === 0 ? 0.1 : 0.7);
+      assert.deepEqual(send.messages, [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: index === 0 ? userPrompt : userPrompt + '\n\n' + feedback },
+      ]);
+    }
   });
   it('denies an anonymous premium summary before contacting Loom', async () => {
     connect();

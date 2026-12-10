@@ -6,6 +6,8 @@ import type { OutputBundle } from 'rollup';
 import { resolve, dirname, extname, basename, posix, relative, isAbsolute } from 'path';
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { statSync } from 'fs';
+import type { IncomingMessage } from 'node:http';
+import { Readable } from 'node:stream';
 import { brotliCompress } from 'zlib';
 import { promisify } from 'util';
 import pkg from './package.json';
@@ -821,16 +823,9 @@ function sebufApiPlugin(): Plugin {
         const localNews = loomTextConfigured() && (
           pathOnly === '/api/intelligence/v1/classify-event' || pathOnly === '/api/news/v1/summarize-article' ||
           pathOnly === '/api/news/v1/summarize-article-cache');
-        if (localNews) {
-          const host = req.headers.host ?? '';
-          const origin = req.headers.origin;
-          const remote = req.socket.remoteAddress;
-          if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remote ?? '') ||
-              !/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host) ||
-              (origin && origin !== 'http://' + host) || req.headers['sec-fetch-site'] === 'cross-site') {
-            res.statusCode = 403;
-            return res.end('Local news AI is available from the local dashboard only');
-          }
+        if (localNews && !isLocalDashboardRequest(req)) {
+          res.statusCode = 403;
+          return res.end('Local news AI is available from the local dashboard only');
         }
         const aliasTarget = pathOnly ? V1_ALIASES[pathOnly] : undefined;
         if (aliasTarget) {
@@ -948,6 +943,60 @@ function sebufApiPlugin(): Plugin {
           res.statusCode = 500;
           res.setHeader('Content-Type', 'application/json');
           res.end(JSON.stringify({ error: 'Internal server error' }));
+        }
+      });
+    },
+  };
+}
+
+function isLocalDashboardRequest(req: IncomingMessage): boolean {
+  const host = req.headers.host ?? '';
+  const origin = req.headers.origin;
+  return ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') &&
+    /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host) &&
+    (!origin || origin === 'http://' + host) && req.headers['sec-fetch-site'] !== 'cross-site';
+}
+
+function loomBootstrapPlugin(): Plugin {
+  return {
+    name: 'loom-dashboard-bootstrap',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const route = req.url?.split('?')[0];
+        if (route !== '/api/bootstrap' && route !== '/api/wm-session') return next();
+        if (!isLocalDashboardRequest(req)) {
+          res.statusCode = 403;
+          return res.end();
+        }
+        if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method ?? '') &&
+            !(route === '/api/wm-session' && req.method === 'POST')) {
+          res.statusCode = 405;
+          return res.end();
+        }
+        try {
+          const { default: handler } = await server.ssrLoadModule(route + '.js');
+          const headers = new Headers();
+          for (const key of ['origin', 'cookie', 'authorization', 'x-api-key', 'x-worldmonitor-key', 'content-type']) {
+            const value = req.headers[key];
+            if (typeof value === 'string') headers.set(key, value);
+          }
+          headers.set('x-real-ip', req.socket.remoteAddress!);
+          const init: RequestInit & { duplex?: 'half' } = { method: req.method, headers };
+          if (req.method === 'POST') {
+            init.body = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+            init.duplex = 'half';
+          }
+          const response: Response = await handler(new Request('http://' + req.headers.host + req.url, init));
+          res.statusCode = response.status;
+          response.headers.forEach((value, key) => {
+            if (key !== 'set-cookie') res.setHeader(key, value);
+          });
+          const cookies = response.headers.getSetCookie();
+          if (cookies.length) res.setHeader('Set-Cookie', cookies);
+          res.end(req.method === 'HEAD' ? undefined : await response.text());
+        } catch (error) {
+          next(error);
         }
       });
     },
@@ -1247,6 +1296,7 @@ export default defineConfig(({ mode, command }) => {
       polymarketPlugin(),
       rssProxyPlugin(),
       miitNewsPlugin(),
+      loomTextConfigured() && loomBootstrapPlugin(),
       gpsjamDevPlugin(),
       sebufApiPlugin(),
       // Must stay after every plugin that serves /api/* in dev.

@@ -88,6 +88,9 @@ const _isDirectRun = process.argv[1] && import.meta.url.endsWith(process.argv[1]
 
 if (_isDirectRun) loadEnvFile(import.meta.url);
 
+const loomConfigured = () => Boolean(process.env.LOOM_WM_TEXT_URL || process.env.LOOM_WM_TEXT_TOKEN);
+const loomProvider = { name: 'loom', envKey: 'LOOM_WM_TEXT_URL', model: 'Loom · Sol', timeout: 100_000 };
+
 const CANONICAL_KEY = 'news:insights:v1';
 const DIGEST_KEY = 'news:digest:v1:full:en';
 const CHINA_COVERAGE_KEY = 'news:insights:v1:CN';
@@ -507,7 +510,7 @@ const INSIGHTS_LLM_TEMPERATURE = 0.1;
 const INSIGHTS_LLM_RESAMPLE_TEMPERATURE = 0.7;
 const INSIGHTS_LLM_RETRY_BASE_MS = 1_000;
 const INSIGHTS_LLM_RETRY_AFTER_MAX_MS = 10_000;
-const INSIGHTS_LLM_CALL_BUDGET_MS = 60_000;
+const insightsLlmBudget = () => loomConfigured() ? 180_000 : 60_000;
 const INSIGHTS_LLM_CALL_BUDGET_GUARD_MS = 5_000;
 
 let insightsLlmFetchForTests = null;
@@ -527,7 +530,7 @@ async function callLLM(headline, options = {}) {
   const insightsFetch = insightsLlmFetchForTests || ((...args) => globalThis.fetch(...args));
   const callBudgetMs = Number.isFinite(options.callBudgetMs)
     ? Math.max(0, Math.floor(options.callBudgetMs))
-    : INSIGHTS_LLM_CALL_BUDGET_MS;
+    : insightsLlmBudget();
   const retryDelayMs = Number.isFinite(options.retryDelayMs)
     ? Math.max(0, Math.floor(options.retryDelayMs))
     : INSIGHTS_LLM_RETRY_BASE_MS;
@@ -586,7 +589,7 @@ async function callLLM(headline, options = {}) {
   // exactly as before. Transport failures still advance immediately — withRetry
   // already covers transient ones, and a provider that is genuinely down should
   // not be asked twice.
-  const queue = [...LLM_PROVIDERS];
+  const queue = loomConfigured() ? [loomProvider] : [...LLM_PROVIDERS];
   const resampled = new Set();
   while (queue.length > 0) {
     const provider = queue.shift();
@@ -617,20 +620,29 @@ async function callLLM(headline, options = {}) {
       const resp = await withRetry(async () => {
         const usable = usableBudgetMs();
         if (usable <= 0) throw createLlmBudgetError('insights llm budget exhausted');
+        const messages = [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: effectiveUserPrompt },
+        ];
+        const timeoutMs = Math.max(1, Math.min(provider.timeout, usable));
+        if (provider === loomProvider) {
+          const { callLoomText } = await import('../server/_shared/loom-text.ts');
+          const result = await callLoomText('synthesize', {
+            messages, maxTokens, temperature: samplingTemperature,
+          }, timeoutMs);
+          return Response.json({ model: result?.model, choices: [{ message: { content: result?.content } }] });
+        }
         const response = await insightsFetch(apiUrl, {
           method: 'POST',
           headers: provider.headers(envVal),
           body: JSON.stringify({
             model,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              { role: 'user', content: effectiveUserPrompt },
-            ],
+            messages,
             max_tokens: maxTokens,
             temperature: samplingTemperature,
             ...provider.extraBody,
           }),
-          signal: AbortSignal.timeout(Math.max(1, Math.min(provider.timeout, usable))),
+          signal: AbortSignal.timeout(timeoutMs),
         });
         if (!response.ok) {
           // #6110: `usableBudgetMs()` is a real remaining wall clock, so pass it
@@ -1493,7 +1505,7 @@ async function fetchInsights() {
       + 'falling back to single-headline brief',
     );
     const legacy = await generateLegacySingleHeadlineBrief(topStories, {
-      callBudgetMs: Math.max(0, INSIGHTS_LLM_CALL_BUDGET_MS - (Date.now() - llmRunStartedAtMs)),
+      callBudgetMs: Math.max(0, insightsLlmBudget() - (Date.now() - llmRunStartedAtMs)),
     });
     worldBrief = legacy.worldBrief;
     briefProvider = legacy.briefProvider;
@@ -1677,6 +1689,7 @@ export { callLLM, generateLegacySingleHeadlineBrief, __setInsightsLlmTransportFo
 
 if (_isDirectRun) {
   runSeed('news', 'insights', CANONICAL_KEY, fetchInsights, {
+    ...(loomConfigured() ? { lockTtlMs: 300_000 } : {}),
     validateFn: validateInsightsPayload,
     ttlSeconds: CACHE_TTL,
     sourceVersion: INSIGHTS_SOURCE_VERSION,

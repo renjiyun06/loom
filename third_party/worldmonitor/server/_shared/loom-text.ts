@@ -22,7 +22,7 @@ interface NewsPrompt {
   onProviderAccepted?: () => void;
 }
 
-export async function callLoomText(operation: LoomNewsOperation, prompt: NewsPrompt) {
+export async function callLoomText(operation: LoomNewsOperation, prompt: NewsPrompt, maxWaitMs = 12_000) {
   const base = new URL(process.env.LOOM_WM_TEXT_URL ?? '');
   const token = process.env.LOOM_WM_TEXT_TOKEN;
   if (base.protocol !== 'http:' || base.hostname !== '127.0.0.1' || base.username || base.password || !token) {
@@ -30,7 +30,7 @@ export async function callLoomText(operation: LoomNewsOperation, prompt: NewsPro
   }
   const jobs = new URL(base.pathname.replace(/\/$/, '') + '/jobs', base.origin);
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const deadline = Date.now() + Math.min(prompt.timeoutMs ?? 12_000, 12_000);
+  const deadline = Date.now() + Math.min(prompt.timeoutMs ?? maxWaitMs, maxWaitMs);
   // The bridge deduplicates this exact role-preserving envelope across HTTP
   // requests and restarts. Stop waiting locally without cancelling its work.
   const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));

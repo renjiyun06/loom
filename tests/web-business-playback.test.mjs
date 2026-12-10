@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createBusinessPlayback} from '../src/web/business-playback.js';
 import {businessComponents} from '../src/web/business-components.js';
+import {EMBED_MODEL} from '../third_party/worldmonitor/scripts/lib/brief-dedup-consts.mjs';
 
 test('only fresh stages animate in the architecture view, including across visits', async () => {
   const stage = (id, kind) => ({requestId:id, key:id + '/' + kind, kind, from:'main', to:'cedar'});
@@ -80,7 +81,8 @@ test('only registered projects and their own materials and snapshots appear on t
 
 test('World Monitor routes through groups and keeps a draining worker until its last task completes', () => {
   const group = {id:'luna', model:'gpt-6-luna', desired:1, running:1, queued:2,
-    workers:[{id:'wm-luna-01',state:'paused'}, {id:'wm-luna-02',state:'draining'}]};
+    workers:[{id:'wm-luna-01',state:'paused',calls:0,succeeded:0,failed:0,interrupted:0},
+      {id:'wm-luna-02',state:'draining',calls:7,succeeded:3,failed:2,interrupted:1}]};
   const sources = {worldText:{groups:[group]}, inventory:{programs:[], schedules:[], projects:[]}};
   const sessions = ['main','wm-luna-01','wm-luna-02','wm-luna-03'].map(id => ({id,state:'idle'}));
   const graph = () => businessComponents({sessions,sources});
@@ -90,6 +92,11 @@ test('World Monitor routes through groups and keeps a draining worker until its 
   assert.ok(edges.some(e => e.source === 'world-text:luna' && e.target === 'session:wm-luna-02' && e.active && /退场/.test(e.label)));
   assert.equal(nodes.find(n => n.sessionId === 'wm-luna-01').state, 'paused');
   assert.equal(nodes.find(n => n.sessionId === 'wm-luna-02').subtitle, '完成后退场');
+  assert.equal(nodes.find(n => n.sessionId === 'wm-luna-01').callSummary, '调用 0 · 成功 0 · 失败 0');
+  assert.equal(nodes.find(n => n.sessionId === 'wm-luna-02').callSummary, '调用 7 · 成功 3 · 失败 2 · 中断 1');
+  assert.equal(nodes.find(n => n.sessionId === 'main').callSummary, undefined);
+  delete group.workers[0].calls;
+  assert.equal(graph().nodes.find(n => n.sessionId === 'wm-luna-01').callSummary, '调用统计待读取');
   assert.ok(!edges.some(e => e.source === 'delegation' && e.target.startsWith('session:wm-')));
   assert.ok(!nodes.some(n => n.sessionId === 'wm-luna-03'));
   group.workers.pop();
@@ -104,6 +111,7 @@ test('World Monitor shows measured text and vector calls in its shared model com
   const {edges} = graph;
   assert.equal(nodes.get('world-text').subtitle,'18 次调用 · 4 在办');
   assert.equal(nodes.get('world-text').embeddings,embeddings);
+  assert.equal(nodes.get('world-embeddings').title, EMBED_MODEL.split('/').at(-1));
   assert.match(nodes.get('world-embeddings').subtitle,/3\/4 在办/);
   assert.ok(edges.some(e => e.source === 'world-text' && e.target === 'world-embeddings' && e.active));
 });

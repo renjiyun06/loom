@@ -4,6 +4,8 @@ export const stateNames = new Map(Object.entries({
 }));
 
 export const SESSION_ACTIVITY_TOP = 73;
+export const WORKER_METRICS_HEIGHT = 22;
+export const WORLD_VECTOR_NAME = "text-embedding-3-small";
 export const CARD_TAB_ROW_HEIGHT = 38;
 
 const standalonePrograms = new Set(["session-browser", "joke", "material-index", "mobius-reader"]);
@@ -154,6 +156,7 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
     edge("world-text-submit", monitor, dispatcher, "提交任务", "right", "left", .25, .25);
     edge("world-text-result", dispatcher, monitor, "取回结果", "left", "right", .78, .78);
     let rowY = poolY;
+    const workerGap = rowGap + WORKER_METRICS_HEIGHT;
     groups.forEach((group, index) => {
       const name = group.id.charAt(0).toUpperCase() + group.id.slice(1);
       const tier = node("world-text:" + group.id, "component", name + " Medium",
@@ -164,14 +167,14 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
         (index + 1) / (groups.length + 1), .5, [], group.running > 0);
       for (const [i, worker] of group.workers.entries()) {
         const active = worker.state === "running" || worker.state === "draining";
-        poolSlots.set(worker.id, {x:instancesX + 1030, y:rowY + i * rowGap, tier, active, draining:worker.state === "draining"});
+        poolSlots.set(worker.id, {x:instancesX + 1030, y:rowY + i * workerGap, tier, worker, active, draining:worker.state === "draining"});
         registered.push([worker.id, {model:group.model, effort:"medium", ...allSessions.get(worker.id), state:worker.state}]);
       }
-      rowY += rowGap * Math.max(1, group.workers.length);
+      rowY += workerGap * Math.max(1, group.workers.length);
     });
-    const vector = node("world-embeddings", "component", "OpenRouter 向量",
+    const vector = node("world-embeddings", "component", WORLD_VECTOR_NAME,
       embedding ? embedding.calls + " 次调用 · " + embedding.running + "/" + embedding.capacity + " 在办" : "统计待读取",
-      instancesX + 670, rowY, 235, 76, "历史入库和语义搜索共用的向量服务。");
+      instancesX + 670, rowY, 265, 76, "历史入库和语义搜索共用的向量服务。");
     if (embedding?.running) vector.state = "running";
     edge("world-embeddings-route", dispatcher, vector, "向量", "right", "left", .94, .5, [], !!embedding?.running);
   }
@@ -187,7 +190,7 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
     const working = pool?.active || own.some(row => row.to === name && row.phase.key === "working");
     const status = pool?.draining ? "完成后退场" : working ? "办理中" : stateNames.get(state) ?? "";
     const session = node("session:" + name, "session", name, status,
-      pool?.x ?? (isLeft ? left : right), pool?.y ?? y, sessionWidth, sessionHeight,
+      pool?.x ?? (isLeft ? left : right), pool?.y ?? y, pool ? 270 : sessionWidth, pool ? sessionHeight + WORKER_METRICS_HEIGHT : sessionHeight,
       requestDetail(own) || "可以发起委托、办理其他会话的请求，并接收应答。");
     session.state = working ? "running" : state;
     session.sessionId = name;
@@ -202,6 +205,10 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
     if (pool) {
       const active = pool.active;
       session.poolState = state;
+      const {calls, succeeded, failed, interrupted} = pool.worker;
+      session.callSummary = [calls, succeeded, failed].every(Number.isFinite)
+        ? "调用 " + calls + " · 成功 " + succeeded + " · 失败 " + failed + (interrupted ? " · 中断 " + interrupted : "")
+        : "调用统计待读取";
       session.detail = requestDetail(own) || "接收本组任务，完成后向调度组件交回结果。";
       edge("world-text-worker:" + name, pool.tier, session, pool.draining ? "完成后退场" : active ? "办理中" : "", "right", "left", .5, .5, [], active);
       if (!own.length) continue;

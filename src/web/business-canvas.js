@@ -1,6 +1,6 @@
 import { describeHandoff } from "./business-playback.js";
 import { createDepthView } from "./business-depth.js";
-import { CARD_TAB_ROW_HEIGHT, SESSION_ACTIVITY_TOP } from "./business-components.js";
+import { CARD_TAB_ROW_HEIGHT, SESSION_ACTIVITY_TOP, WORKER_METRICS_HEIGHT } from "./business-components.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CANVAS_BUTTON = ".bc-voice-button, .bc-keyboard-button, .bc-summary-slot button";
@@ -340,6 +340,15 @@ function drawSessionInfo(drawing, node) {
     modelWidth -= gap + value.getComputedTextLength();
   }
   fitText(name, modelWidth);
+  if (node.callSummary) {
+    const counts = element("text", {class: "bc-session-info", x: inset, y: SESSION_ACTIVITY_TOP + 14}, node.callSummary);
+    drawing.append(counts);
+    fitText(counts, node.data.width - 2 * inset);
+  }
+}
+
+function activityTop(node) {
+  return SESSION_ACTIVITY_TOP + (node.poolState ? WORKER_METRICS_HEIGHT : 0);
 }
 
 function renderNode(group, node, voiceControl, detail) {
@@ -349,7 +358,7 @@ function renderNode(group, node, voiceControl, detail) {
   else delete group.dataset.state;
   const info = node.sessionInfo;
   const config = info && ["模型 " + info.model, "思考强度 " + info.effort, info.fast && "Fast", "上下文 " + info.context].filter(Boolean).join("，");
-  group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.sideMetric, config].filter(Boolean).join("，"));
+  group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.callSummary, node.sideMetric, config].filter(Boolean).join("，"));
   const [shape, seams, bodyTop = 0, shapeBottom = node.height] = outline(node);
   const bodyBottom = shapeBottom - (node.height - node.data.height);
   const middle = (bodyTop + bodyBottom) / 2;
@@ -377,7 +386,7 @@ function renderNode(group, node, voiceControl, detail) {
     if (info) {
       drawSessionInfo(drawing, node);
       if (!detail && subtitle) {
-        const sub = element("text", {class: "bc-subtitle", x: 14, y: SESSION_ACTIVITY_TOP + 23}, subtitle);
+        const sub = element("text", {class: "bc-subtitle", x: 14, y: activityTop(node) + 23}, subtitle);
         drawing.append(sub);
         fitText(sub, node.data.width - 28);
       }
@@ -428,6 +437,7 @@ function renderNode(group, node, voiceControl, detail) {
 }
 
 function sharedDetailKind(node) {
+  if (node?.poolState) return "activity";
   if (node?.id === "world-text") return "worldText";
   if (node?.id === "global-reminders") return "globalReminders";
   if (node?.id === "programs") return "programCatalog";
@@ -487,7 +497,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function phoneReader(slot) {
-    return readOnly && ["materialIndex", "project", "globalReminders", "mobiusReader", "worldText"].includes(slot.kind);
+    return readOnly && ["materialIndex", "project", "globalReminders", "mobiusReader", "worldText", "activity"].includes(slot.kind);
   }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
@@ -564,7 +574,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const panelTop = summaryBottom + (headerTabs && open ? CARD_TAB_ROW_HEIGHT * tabScale : 0);
     const left = activity || headerToggle ? 1 : 12;
     const summaryTop = headerTabs ? headerTop : headerToggle && slot.kind !== "joke" ? 1 :
-      activity ? SESSION_ACTIVITY_TOP : summaryBottom / 2;
+      activity ? activityTop(node) : summaryBottom / 2;
     const controlsWidth = slot.controlsWidth ?? 44;
     const headerButton = headerToggle && !headerTabs;
     if (headerTabs) {
@@ -1125,10 +1135,10 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       const n = { ...data, x, y, data };
       next.set(n.id, n);
       const previous = nodes.get(n.id);
-      if (onVoiceInput && n.sessionId && isInteractiveChat(n.sessionId)) {
+      if (onVoiceInput && n.sessionId && !n.poolState && isInteractiveChat(n.sessionId)) {
         n.voice = previous?.voice ?? createSessionControl(n, false, onVoiceInput);
       } else previous?.voice?.remove();
-      if (depth && sessionChat && n.sessionId && isInteractiveChat(n.sessionId)) {
+      if (depth && sessionChat && n.sessionId && !n.poolState && isInteractiveChat(n.sessionId)) {
         n.keyboard = previous?.keyboard ?? createSessionControl(n, true, depth.openChat);
       } else previous?.keyboard?.remove();
       if (previous && previous.data.width === data.width && previous.data.height === data.height) {
@@ -1170,7 +1180,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
           summary.append(view.controls ?? toggle);
           panel.append(body);
           group.append(summary, panel);
-          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle: !!sharedKind || ["joke", "zhihu"].includes(kind), unit: 1});
+          const headerToggle = kind !== "activity" && (!!sharedKind || ["joke", "zhihu"].includes(kind));
+          detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle, unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }
         nodeGroups.set(n.id, group);
@@ -1182,7 +1193,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       // Descriptions follow the stored records even when visible counts stay stable.
       if (n.detail && group.getAttribute("aria-description") !== n.detail) group.setAttribute("aria-description", n.detail);
       else if (!n.detail) group.removeAttribute("aria-description");
-      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.sideMetric, n.needsAttention, n.sessionInfo, !!n.voice]);
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.callSummary, n.sideMetric, n.needsAttention, n.sessionInfo, !!n.voice]);
       if (signature !== group.dataset.appearance) {
         renderNode(group, n, n.voice, detailSlots.get(n.id));
         if (flight?.group === group && !flight.line) {

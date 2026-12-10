@@ -24,12 +24,26 @@ pool compile: 'now
  | instant |
  instant := DateAndTime now.
  ^ instant asUnixTime * 1000 + (instant nanoSecond // 1000000)'.
+pool compile: 'installWorkerMetricsIn: db
+ "Run inside the startup transaction so claims and caller rejections cannot cross the backfill."
+ (db execute: ''SELECT name FROM sqlite_master WHERE type=''''table'''' AND name=''''worker_attempts'''''') ifEmpty: [
+  db execute: ''CREATE TABLE worker_attempts(job TEXT NOT NULL,attempt INTEGER NOT NULL,worker TEXT NOT NULL,state TEXT NOT NULL,PRIMARY KEY(job,attempt)) WITHOUT ROWID''.
+  db execute: ''INSERT INTO worker_attempts SELECT id,rejections,worker,state FROM jobs WHERE worker IS NOT NULL''].
+ db execute: ''CREATE INDEX IF NOT EXISTS worker_attempts_status ON worker_attempts(worker,state)''.
+ db execute: ''CREATE TRIGGER IF NOT EXISTS worker_attempt_state AFTER UPDATE OF state ON jobs
+  WHEN NEW.worker IS NOT NULL AND NEW.state<>OLD.state BEGIN
+   INSERT INTO worker_attempts(job,attempt,worker,state) VALUES(NEW.id,NEW.rejections,NEW.worker,NEW.state)
+   ON CONFLICT(job,attempt) DO UPDATE SET state=excluded.state; END''.
+ db execute: ''CREATE TRIGGER IF NOT EXISTS worker_attempt_rejected AFTER UPDATE OF rejections ON jobs
+  WHEN OLD.worker IS NOT NULL AND NEW.rejections>OLD.rejections BEGIN
+   UPDATE worker_attempts SET state=''''failed'''' WHERE job=OLD.id AND attempt=OLD.rejections; END'''.
 pool compile: 'start
  mutex critical: [
   self database: [:db | db transaction: [
    (db execute: ''SELECT name FROM pragma_table_info(''''jobs'''') WHERE name=''''rejections'''''') ifEmpty: [
     db execute: ''ALTER TABLE jobs ADD COLUMN rejections INTEGER NOT NULL DEFAULT 0''].
-   db execute: ''CREATE INDEX IF NOT EXISTS jobs_metrics ON jobs(tier,state,rejections,(worker IS NOT NULL),(updated-created),length(content))'']].
+   db execute: ''CREATE INDEX IF NOT EXISTS jobs_metrics ON jobs(tier,state,rejections,(worker IS NOT NULL),(updated-created),length(content))''.
+   self installWorkerMetricsIn: db]].
   self reconcile.
   self tiers do: [:tier | self provision: tier count: (self desired: tier)].
   (dispatcher isNil or: [dispatcher isTerminated]) ifTrue: [
@@ -145,17 +159,22 @@ pool compile: 'status
    counts := STONJSON fromString: (db execute: ''SELECT json_object(
      ''''queued'''',count(*) FILTER (WHERE state=''''queued''''),''''running'''',count(*) FILTER (WHERE state=''''running''''),
      ''''calls'''',coalesce(sum(rejections+(worker IS NOT NULL)),0),
-     ''''succeeded'''',count(*) FILTER (WHERE state=''''done''''),''''failed'''',count(*) FILTER (WHERE state=''''failed''''),
+     ''''succeeded'''',count(*) FILTER (WHERE state=''''done''''),''''failed'''',coalesce(sum(rejections),0)+count(*) FILTER (WHERE state=''''failed'''' AND worker IS NOT NULL),
      ''''interrupted'''',count(*) FILTER (WHERE state=''''interrupted''''),
      ''''elapsedMs'''',coalesce(sum(max(0,updated-created)) FILTER (WHERE state=''''done''''),0),
      ''''characters'''',coalesce(sum(length(content)) FILTER (WHERE state=''''done''''),0))
      FROM jobs WHERE tier=?'' values: {tier}) first.
-   workers := (db execute: ''SELECT json_array(w.id,w.slot,j.id) FROM workers w LEFT JOIN jobs j ON j.worker=w.id AND j.state=''''running'''' WHERE w.tier=? AND (w.slot<=? OR j.id IS NOT NULL) ORDER BY w.slot'' values: {tier. desired})
+   workers := (db execute: ''SELECT json_array(w.id,w.slot,j.id,count(a.worker),
+     count(*) FILTER (WHERE a.state=''''done''''),count(*) FILTER (WHERE a.state=''''failed''''),count(*) FILTER (WHERE a.state=''''interrupted''''))
+     FROM workers w LEFT JOIN jobs j ON j.worker=w.id AND j.state=''''running''''
+     LEFT JOIN worker_attempts a ON a.worker=w.id WHERE w.tier=? AND (w.slot<=? OR j.id IS NOT NULL)
+     GROUP BY w.id,w.slot,j.id ORDER BY w.slot'' values: {tier. desired})
     collect: [:encoded | | row state |
      row := STONJSON fromString: encoded.
      state := row third ifNil: [(paused includes: row first) ifTrue: [''paused''] ifFalse: [''idle'']]
       ifNotNil: [row second > desired ifTrue: [''draining''] ifFalse: [''running'']].
-     Dictionary new at: ''id'' put: row first; at: ''state'' put: state; yourself].
+     Dictionary new at: ''id'' put: row first; at: ''state'' put: state; at: ''calls'' put: row fourth;
+      at: ''succeeded'' put: row fifth; at: ''failed'' put: (row at: 6); at: ''interrupted'' put: (row at: 7); yourself].
    counts at: ''id'' put: tier; at: ''model'' put: (self modelFor: tier); at: ''desired'' put: desired;
     at: ''workers'' put: workers; yourself ]].
   Dictionary new at: ''groups'' put: groups; at: ''embeddings'' put: embedding; at: ''error'' put: lastError; yourself ]'.
@@ -165,7 +184,7 @@ Smalltalk globals at: #LoomWorldText ifAbsentPut: [pool new initializeAt: Experi
  receiver: #LoomWorldText selector: #status application: 'world-monitor-text'
  instructions: '读取 LoomWorldText status 查看各档模型、会话数和任务数。用 LoomWorldText resize: 档名 to: 数量 调整一档，档名为 luna、terra 或 sol，数量为 0–10。缩容时在办任务继续到完成。'.
 (Smalltalk globals at: #LoomBusinessPrograms) register: 'world-monitor-embeddings' name: 'World Monitor 向量调用'
- description: '接收历史入库和语义查询的向量请求，并发调用 OpenRouter，累计成功返回的耗时与向量数。'
+ description: '接收历史入库和语义查询的向量请求，累计成功返回的耗时与向量数。'
  receiver: #LoomWorldText selector: #embeddingStatus application: 'world-monitor-text'
  instructions: '读取 LoomWorldText embeddingStatus 查看累计调用、成功、失败、中断、在办与排队，以及成功请求的总耗时和输出向量数。'.
 'Loom World Monitor text pool installed'

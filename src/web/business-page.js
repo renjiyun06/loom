@@ -1,4 +1,4 @@
-import {businessComponents, stateNames} from "./business-components.js";
+import {businessComponents, stateNames, WORLD_VECTOR_NAME} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 import {createMaterialIndexCard} from "./material-index-card.js";
@@ -283,7 +283,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
 }
 
 function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost, onPoolChanged}) {
-  const activities = new Map();
+  const activities = new Set();
   const sharedFeedViews = new Set();
   let phoneCanvasVisible = false;
   let registered = [], queueView, jokeView;
@@ -542,7 +542,9 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     };
   }
 
-  function createActivity(id) {
+  function createActivity(node, {toggleDetails, readOnly}) {
+    const id = node.sessionId;
+    const isVisible = () => readOnly ? phoneCanvasVisible : visible;
     const controls = element("div", "bc-session-controls bc-tab-row");
     const toggle = element("button", "bc-detail-toggle bc-activity-toggle");
     const body = element("div", "bc-detail-body bc-session-body");
@@ -557,21 +559,24 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     toggle.append(name, summary.element, arrow);
 
     const activity = element("div", "bc-activity-body chat-activity-panel");
-    const chat = element("div", "bc-conversation-body");
+    const chat = node.poolState ? null : element("div", "bc-conversation-body");
     const footer = element("div", "bc-session-footer");
     activity.id = body.id + "-activity";
-    chat.id = body.id + "-chat";
-    body.append(chat, activity, footer);
+    if (chat) {
+      chat.id = body.id + "-chat";
+      body.append(chat);
+    }
+    body.append(activity, footer);
     const history = window.LoomSessionActivity.createTranscript({api, renderReply, onUnauthorized, body: activity,
       sessionId: id, showToolFooter: false, openSummaries: id === "main" ? (signal, cursor) => openSummaries(signal, cursor, id) : undefined});
-    const views = [["对话", chat], ["活动", activity]];
+    const views = chat ? [["对话", chat], ["活动", activity]] : [["活动", activity]];
     let selected, reader;
     function sync() {
-      const open = visible && !body.hidden;
+      const open = isVisible() && !body.hidden;
       activity.hidden = selected !== activity;
-      chat.hidden = selected !== chat;
+      if (chat) chat.hidden = selected !== chat;
       if (open && !activity.hidden) history.show(); else history.hide();
-      if (open && !chat.hidden) {
+      if (open && chat && !chat.hidden) {
         reader ??= createConversation(id, chat);
         reader.show(isInteractiveChat(id));
       } else reader?.hide();
@@ -582,11 +587,12 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     });
     controls.append(tabs, toggle);
     select(0);
-    const view = {controls, toggle, body, summary, history, sync, update(node) {
+    const view = {id, controls, toggle, body, summary, history, sync, isVisible, update(node) {
       if (view.poolState === node.poolState) return;
       view.poolState = node.poolState;
       paintActivity(id, view, false);
-    }, dispose() { history.reset(); reader?.dispose(); }};
+    }, dispose() { activities.delete(view); history.reset(); reader?.dispose(); }};
+    activities.add(view);
     toggle.addEventListener("click", () => {
       const open = body.hidden;
       body.hidden = !open;
@@ -596,7 +602,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       if (open) footer.append(summary.element);
       else toggle.insertBefore(summary.element, arrow);
       paintActivity(id, view, false);
-      onToggle("session:" + id, open);
+      toggleDetails(node.id, open);
       history.disclosure(open);
       if (open) sync(); else select(0);
     });
@@ -777,7 +783,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       };
     }
     const textMetrics = metrics("Loom 文字会话","字符");
-    const embeddingMetrics = metrics("OpenRouter 向量","条向量");
+    const embeddingMetrics = metrics(WORLD_VECTOR_NAME,"条向量");
     body.append(element("p","bc-model-note","平均值按成功结果计算，耗时包含排队。文字统计含已有任务，向量统计从接入 Loom 起累计。"));
     body.append(element("h4","bc-pool-heading","文字会话并发设置"));
     const notice = element("p", "bc-pool-notice");
@@ -1336,28 +1342,23 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     if (kind === "joke") return jokeView = createJoke(node);
     if (kind === "project") return createProject(node, actions);
     if (kind === "queue") return queueView || createQueue();
-    const id = node.sessionId;
-    if (!activities.has(id)) activities.set(id, createActivity(id));
-    return activities.get(id);
+    return createActivity(node, actions);
   }
   function updateSession(row, live = true) {
-    const view = activities.get(row.id);
-    if (!view) return;
-    paintActivity(row.id, view, live);
-    if (visible && !view.body.hidden && !view.body.querySelector(".bc-activity-body").hidden) view.history.refresh();
+    for (const view of activities) {
+      if (view.id !== row.id) continue;
+      paintActivity(row.id, view, live);
+      if (view.isVisible() && !view.body.hidden && !view.body.querySelector(".bc-activity-body").hidden) view.history.refresh();
+    }
   }
   function setOverviewStatus(message) {
     if (overviewNotice === message) return;
     overviewNotice = message;
-    for (const [id, view] of activities) paintActivity(id, view, false);
+    for (const view of activities) paintActivity(view.id, view, false);
   }
   function reconcile(ids) {
     const present = new Set(ids);
-    for (const [id, view] of activities) if (!present.has(id)) {
-      view.dispose();
-      activities.delete(id);
-    }
-    for (const view of activities.values()) if (!view.body.hidden) view.sync();
+    for (const view of activities) if (!view.body.hidden) view.sync();
     registered = [...present];
     updateQueue();
   }

@@ -140,12 +140,32 @@ export async function openFollowLogin() {
 export const eventKey = row => JSON.stringify(Number.isFinite(row.operationTime)
   ? [row.actorKey, row.action, row.url, row.operationTime] : [row.actorKey, row.action, row.url]);
 
+export async function createHiddenReadingTarget(connection) {
+  const hiddenPage = () => connection.command('Target.createTarget', {url:'about:blank', hidden:true});
+  try {
+    return await hiddenPage();
+  } catch (error) {
+    if (error.message !== 'Hidden target can be created only when remote debugging is enabled') throw error;
+  }
+  // A --no-startup-window browser can have a live debugging socket but no frame.
+  // Supply a blank frame only for creation. The reading page uses the signed-in
+  // default profile, and disconnecting also disposes of the temporary window.
+  const context = await connection.command('Target.createBrowserContext', {disposeOnDetach:true});
+  try {
+    await connection.command('Target.createTarget', {url:'about:blank', browserContextId:context.browserContextId,
+      newWindow:true, background:true, focus:false, windowState:'minimized'});
+    return await hiddenPage();
+  } finally {
+    await connection.command('Target.disposeBrowserContext', context);
+  }
+}
+
 export async function collectFollowPage(previous, stopSignal, source = 'follow', boundProfile = null) {
   const signal = AbortSignal.any([stopSignal, AbortSignal.timeout(65_000)]);
   const connection = await connect('background', signal);
   // Closing this socket also releases its hidden target, even on timeout.
   try {
-    const {targetId} = await connection.command('Target.createTarget', {url:'about:blank', hidden:true});
+    const {targetId} = await createHiddenReadingTarget(connection);
     const {sessionId} = await connection.command('Target.attachToTarget', {targetId, flatten:true});
     const page = (method, params) => connection.command(method, params, sessionId);
     const evaluate = async expression => {

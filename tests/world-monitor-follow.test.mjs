@@ -1,7 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {openFollowStore} from '../src/tools/world-monitor-follow.mjs';
-import {eventKey} from '../src/tools/world-monitor-follow-browser.mjs';
+import {createHiddenReadingTarget, eventKey} from '../src/tools/world-monitor-follow-browser.mjs';
+
+test('a windowless browser uses a temporary blank frame, then reads in the original profile', async () => {
+  for (const retryFails of [false, true]) {
+    const calls = [];
+    const browser = {async command(method, params) {
+      calls.push([method, params]);
+      if (calls.length === 1) throw Error('Hidden target can be created only when remote debugging is enabled');
+      if (method === 'Target.createBrowserContext') return {browserContextId:'temporary'};
+      if (params.hidden && retryFails) throw Error('Reading page unavailable');
+      return {targetId:'reading'};
+    }};
+    if (retryFails) await assert.rejects(createHiddenReadingTarget(browser), /Reading page unavailable/);
+    else assert.deepEqual(await createHiddenReadingTarget(browser), {targetId:'reading'});
+    assert.deepEqual(calls, [
+      ['Target.createTarget',{url:'about:blank',hidden:true}],
+      ['Target.createBrowserContext',{disposeOnDetach:true}],
+      ['Target.createTarget',{url:'about:blank',browserContextId:'temporary',newWindow:true,background:true,focus:false,windowState:'minimized'}],
+      ['Target.createTarget',{url:'about:blank',hidden:true}],
+      ['Target.disposeBrowserContext',{browserContextId:'temporary'}],
+    ]);
+  }
+});
 
 test('own activity preserves operation times and rejects a switch of profile atomically', t => {
   const store = openFollowStore(':memory:');

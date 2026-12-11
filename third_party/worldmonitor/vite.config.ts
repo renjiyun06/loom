@@ -969,9 +969,44 @@ function loomBootstrapPlugin(): Plugin {
   return {
     name: 'loom-dashboard-bootstrap',
     apply: 'serve',
+    transformIndexHtml: {
+      order: 'pre',
+      handler(html) {
+        return process.env.LOOM_LAYOUT_SECRET
+          ? html.replace('src="/src/main.ts"', 'src="/src/loom-main.ts"')
+          : html;
+      },
+    },
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const route = req.url?.split('?')[0];
+        if (route === '/api/loom-layout' && process.env.LOOM_LAYOUT_SECRET) {
+          if (!isLocalDashboardRequest(req) || req.headers['x-loom-layout'] !== '1') {
+            res.writeHead(403).end();
+            return;
+          }
+          if (req.method !== 'GET' && req.method !== 'POST') {
+            res.writeHead(405).end();
+            return;
+          }
+          try {
+            const chunks: Buffer[] = [];
+            let size = 0;
+            for await (const chunk of req) {
+              size += chunk.length;
+              if (size > 2_000_000) { res.writeHead(413).end(); return; }
+              chunks.push(chunk);
+            }
+            const upstream = await fetch(process.env.LOOM_WM_HISTORY_SITE_URL + '/loom/layout', {
+              method: req.method, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(4500),
+              headers: { Authorization: 'Bearer ' + process.env.LOOM_LAYOUT_SECRET, 'Content-Type': 'application/json' },
+              body: req.method === 'POST' ? Buffer.concat(chunks).toString('utf8') : undefined,
+            });
+            res.writeHead(upstream.status, { 'Cache-Control': 'no-store', 'Content-Type': 'application/json' });
+            res.end(upstream.ok ? await upstream.text() : undefined);
+          } catch { res.writeHead(503).end(); }
+          return;
+        }
         const history = isLoomHistoryRoute(route ?? '');
         if (!history && route !== '/api/bootstrap' && route !== '/api/wm-session') return next();
         if (!isLocalDashboardRequest(req)) {

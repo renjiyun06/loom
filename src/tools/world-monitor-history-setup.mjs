@@ -1,7 +1,7 @@
 // One-time setup (or explicit upgrade) of the Loom-owned local history deployment.
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -24,6 +24,7 @@ if (!fs.existsSync(file)) {
   finally { fs.unlinkSync(temp); }
 }
 const secrets = JSON.parse(fs.readFileSync(file, 'utf8'));
+const layoutSecret = createHmac('sha256', instance.instanceSecret).update('loom-world-monitor-layout-v1').digest('hex');
 const env = { ...process.env, CONVEX_SELF_HOSTED_URL: url, CONVEX_SELF_HOSTED_ADMIN_KEY: instance.adminKey };
 delete env.CONVEX_DEPLOY_KEY;
 delete env.CONVEX_DEPLOYMENT;
@@ -33,7 +34,7 @@ function convex(args, input) {
   });
   if (result.status !== 0) {
     let reason = result.error?.message || result.stderr || 'Convex command failed';
-    for (const value of [instance.adminKey, instance.instanceSecret, ...Object.values(secrets)]) {
+    for (const value of [instance.adminKey, instance.instanceSecret, layoutSecret, ...Object.values(secrets)]) {
       reason = reason.replaceAll(value, '[redacted]');
     }
     throw new Error(reason);
@@ -42,5 +43,6 @@ function convex(args, input) {
 convex(['deploy', '--yes', '--codegen', 'disable', '--typecheck', 'disable']);
 convex(['env', 'set', 'RELAY_SHARED_SECRET'], secrets.ingest);
 convex(['env', 'set', 'CONVEX_SERVER_SHARED_SECRET'], secrets.read);
+convex(['env', 'set', 'LOOM_LAYOUT_SECRET'], layoutSecret);
 convex(['run', 'intelHistory:_seedAppendLock', '{}']);
 console.log('Local World Monitor history schema, routes and append lock are ready.');

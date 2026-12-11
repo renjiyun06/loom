@@ -6,7 +6,7 @@ import {spawn, execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {setTimeout as delay} from 'node:timers/promises';
 import net from 'node:net';
-import {randomBytes} from 'node:crypto';
+import {createHmac, randomBytes} from 'node:crypto';
 import {startWorldMonitorText} from './world-monitor-text.mjs';
 import {runSchedules, schedules} from './world-monitor-schedules.mjs';
 import {PUBLIC_DATA_SCOPE} from '../../third_party/worldmonitor/scripts/_loom-public-data.mjs';
@@ -58,8 +58,8 @@ async function terminate(service) {
   }
   await done;
 }
-async function waitUntil(name, probe, signal) {
-  const deadline = Date.now() + 90000;
+async function waitUntil(name, probe, signal, timeout = 90000) {
+  const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     signal.throwIfAborted();
     try { if (await probe()) { log(name + ' ready'); return; } } catch {}
@@ -140,6 +140,8 @@ async function run() {
   const historyReader = history ? {LOOM_WM_HISTORY_SITE_URL:historySite, LOOM_WM_HISTORY_READ_SECRET:history.read,
     WORLDMONITOR_VALID_KEYS:[process.env.WORLDMONITOR_VALID_KEYS, history.operator].filter(Boolean).join(',')} : {};
   const {instanceName, instanceSecret} = readJSON(path.join(convexDir, 'private/instance.json'));
+  const layoutEnv = history ? {LOOM_LAYOUT_SECRET: createHmac('sha256', instanceSecret)
+    .update('loom-world-monitor-layout-v1').digest('hex')} : {};
   const dbDir = path.join(convexDir,'data');
   const redisData = path.join(state,'redis');
   const proxy = path.join(runtime, 'proxy/redis-rest-proxy.mjs');
@@ -197,11 +199,12 @@ async function run() {
     const textEnv = {LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token,
       LOOM_WM_DIGEST_WARM_TOKEN:randomBytes(32).toString('hex')};
     service('dashboard', process.execPath, [vite,'--host','127.0.0.1','--port','3000','--strictPort'], project,
-      {...env, ...textEnv, ...historyReader, ...embeddingEnv, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
+      {...env, ...textEnv, ...historyReader, ...embeddingEnv, ...layoutEnv, BROWSER:'none', WM_SESSION_SECRET:keys.session}, path.join(logs,'dashboard.log'));
     await waitUntil('dashboard', async () => {
-      const r = await fetch('http://127.0.0.1:3000/', {method:'HEAD', signal:AbortSignal.timeout(2000)});
+      // A cold Vite entry graph can take longer than a minute to transform.
+      const r = await fetch('http://127.0.0.1:3000/', {method:'HEAD', signal:AbortSignal.timeout(30000)});
       return r.ok && r.headers.get('content-type')?.includes('text/html');
-    }, signal);
+    }, signal, 240000);
     const jobs = schedules(readJSON(path.join(project,'scripts/railway-services.json')),
       readJSON(path.join(project,'scripts/railway-native-autodeploy-fleet.json')));
     for (const job of jobs) fs.accessSync(path.join(project,job.entry));

@@ -108,7 +108,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     return () => { request.abort(); body.replaceChildren(); };
   }
   let canvas = desktopCanvas;
-  let playback = createBusinessPlayback({canvas});
+  const playback = createBusinessPlayback({canvas: desktopCanvas});
 
   function paint() {
     frame = 0;
@@ -117,11 +117,8 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       showZhihuReader: canvas !== phoneCanvas});
     details.reconcile(graph.nodes.filter(node => node.kind === "session").map(node => node.sessionId));
     if (canvas === phoneCanvas) {
-      for (const node of graph.nodes) {
-        if (node.id === "call-queue") node.subtitle = details.queueSummary().label;
-        const row = sessions.get(node.sessionId);
-        if (row?.state === "running" && row.latestActivity?.title) node.subtitle = row.latestActivity.title;
-      }
+      const queue = graph.nodes.find(node => node.id === "call-queue");
+      if (queue) queue.subtitle = details.queueSummary().label;
     }
     canvas.update(graph);
     if (readerRequested && details.openReader()) readerRequested = false;
@@ -152,7 +149,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
         sessions.set(id, row);
         details.updateSession(row, type === "session");
       }
-      if (changed || canvas === phoneCanvas) schedulePaint();
+      if (changed) schedulePaint();
     },
   });
   const requests = watchTopology({
@@ -185,22 +182,6 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       const key = JSON.stringify(value);
       if (key !== sourcesKey) {
         sources = value; sourcesKey = key;
-        const nav = byId("phoneArtifactProjects");
-        const projects = value.inventory?.projects ?? [];
-        const links = projects.map(p => ({id:"project:" + p.id, name:p.name}));
-        if (value.worldText) links.unshift({id:"world-text", name:"World Monitor"});
-        const projectKey = JSON.stringify(links);
-        if (nav && nav.dataset.projects !== projectKey) {
-          nav.dataset.projects = projectKey;
-          nav.replaceChildren(...links.map(p=>{
-            const button = document.createElement("button");
-            button.type = "button"; button.className = "quiet";
-            button.textContent = p.name;
-            button.addEventListener("click",()=>phoneCanvas.openPanel(p.id));
-            return button;
-          }));
-          nav.hidden = !links.length;
-        }
         schedulePaint();
       }
     },
@@ -214,7 +195,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       if (recentCount !== page.recent.length) { recentCount = page.recent.length; schedulePaint(); }
       handoffError = "";
       showNotice();
-      playback.update(page);
+      if (canvas === desktopCanvas) playback.update(page);
       return page.hasMore === true;
     },
     onError(message, error) {
@@ -235,7 +216,6 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     if (canvas !== next) {
       hide();
       canvas = next;
-      playback = createBusinessPlayback({canvas});
     }
     visible = true;
     canvas.resize();
@@ -333,7 +313,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
   function paintActivity(id, view, roll) {
     const row = sessions.get(id);
     const state = view.poolState || row?.state;
-    const latest = !overviewNotice && state === "running" && row?.latestActivity;
+    const latest = !view.readOnly && !overviewNotice && state === "running" && row?.latestActivity;
     const fallback = state === "draining" ? "完成后退场" : overviewNotice && !view.poolState ? "活动连接中断" : stateNames.get(state) || "状态未知";
     view.toggle.title = view.body.hidden ? id + " 活动记录：" + (latest?.title || fallback) : "收起会话详情";
     view.summary.update(latest || null, fallback,
@@ -587,7 +567,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     });
     controls.append(tabs, toggle);
     select(0);
-    const view = {id, controls, toggle, body, summary, history, sync, isVisible, update(node) {
+    const view = {id, readOnly, controls, toggle, body, summary, history, sync, isVisible, update(node) {
       if (view.poolState === node.poolState) return;
       view.poolState = node.poolState;
       paintActivity(id, view, false);

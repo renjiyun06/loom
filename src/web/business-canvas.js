@@ -1013,17 +1013,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (nodes.size) drawEdges();
     if (viewMode !== "manual") fitView(); else transform();
   }
-  function openPanel(id) {
-    const slot = detailSlots.get(id);
-    if (!slot) return;
-    if (slot.kind === "worldText" && view.scale < 1) zoomBy(1 / view.scale);
-    if (slot.body.hidden) slot.toggle.click();
-    else reveal(nodes.get(id));
-    if (slot.kind === "worldText") {
-      const node = nodes.get(id);
-      centerView(node.x + node.width / 2, node.y + node.height / 2);
-    }
-  }
   function placePreview(item, project, occupied) {
     item.x = project.x + project.width + Math.max(120, Array.from(item.title).length * 15 + 40);
     item.y = project.y;
@@ -1485,5 +1474,5 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, destroy, openPanel, leaveDepth: () => depth?.leave(), leaveChat: () => depth?.leaveChat(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
+  return { update, fit, zoomBy, reset, resize, destroy, leaveDepth: () => depth?.leave(), leaveChat: () => depth?.leaveChat(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
 }

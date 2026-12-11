@@ -190,9 +190,10 @@ try {
   assert.equal(await originalFrame.$eval('#counter',el=>el.textContent),'1');
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
   await page.goto(origin+'/#business');
-  await page.waitForSelector('#phoneArtifactProjects button',{visible:true});
-  await page.tap('#phoneArtifactProjects button');
   const phoneProject = '#phoneBusinessCanvas [data-node-id="project:demo"]';
+  const projectToggle = phoneProject + ' .bc-reader-toggle';
+  await page.waitForSelector(projectToggle,{visible:true});
+  await page.tap(projectToggle);
   const phonePreview = '#phoneBusinessCanvas ' + previewNode(second.id);
   const phoneScale = await canvasScale('#phoneBusinessCanvas');
   await pick(phoneProject,'几何课件');
@@ -203,10 +204,9 @@ try {
   const pdf = path.join(fixture,'讲义.pdf');
   await page.pdf({path:pdf});
   const handout = publishArtifact(db,{...spec,key:'notes',source:pdf,title:'课堂讲义',message:'notes'});
-  await page.tap('#phoneArtifactProjects button');
   await page.tap(phoneProject+' [role="tab"]');
   await page.waitForSelector(phoneProject+' .bc-project-body', {hidden:true});
-  await page.tap('#phoneArtifactProjects button');
+  await page.tap(projectToggle);
   await pick(phoneProject,'课堂讲义');
   const pdfFrame = await page.waitForSelector('#phoneBusinessCanvas iframe[title="课堂讲义"]');
   const pdfUrl = await pdfFrame.evaluate(el=>el.src);

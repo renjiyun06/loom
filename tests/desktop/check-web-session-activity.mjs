@@ -3474,22 +3474,23 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
   assert.equal(new URL(page.url()).hash, '#chat');
   assert.ok(await page.$('#chat > #messageScroll [data-id="canvas-live"]'));
   const sessionSummary = '#phoneBusinessCanvas [data-node-id="session:other"] .bc-subtitle';
-  for (const title of ['读取活动', '核对结果']) {
-    await page.evaluate(title => activityFeed.session({id: 'other', state: 'running', model:'phone-model', effort:'high',
-      fast:false, contextPercent:28, latestActivity: {title}, recent: []}), title);
-    await page.waitForFunction((selector, title) => document.querySelector(selector)?.textContent === title, {}, sessionSummary, title);
-    assert.deepEqual(await page.$$eval('#phoneBusinessCanvas [data-node-id="session:other"] .bc-session-info tspan',
-      nodes => nodes.map(node => node.textContent)), ['phone-model', 'High', '28%']);
+  for (const [title, contextPercent] of [['读取活动', 28], ['核对结果', 29]]) {
+    await page.evaluate((title, contextPercent) => activityFeed.session({id:'other', state:'running', model:'phone-model',
+      effort:'high', fast:false, contextPercent, latestActivity:{title}, recent:[]}), title, contextPercent);
+    const info = '#phoneBusinessCanvas [data-node-id="session:other"] .bc-session-info';
+    await page.waitForFunction((sel,percent) => document.querySelector(sel)?.textContent.includes(percent + '%'), {}, info, contextPercent);
+    assert.match(await page.$eval(sessionSummary, el => el.textContent), /^(运行中|办理中)$/);
+    assert.equal(await page.$eval('#phoneBusinessPanel', (el,title) => el.textContent.includes(title), title), false);
+    assert.deepEqual(await page.$$eval(info + ' tspan', nodes => nodes.map(node => node.textContent)), ['phone-model', 'High', contextPercent + '%']);
   }
   await page.tap('#phoneActivityTab');
   await page.waitForSelector('#phoneBusinessPanel', {hidden: true});
   await page.tap('#phoneActivityToggle');
   await page.evaluate(() => { location.hash = 'business'; });
   await checkPhoneOverview('#businessPage');
-  assert.deepEqual(await page.$$eval('#phoneArtifactProjects button', buttons => buttons.filter(b => b.checkVisibility())
-    .map(b => b.textContent)), ['几何课程', '新项目']);
-  await page.tap('#phoneArtifactProjects button');
+  assert.equal(await page.$('#phoneArtifactProjects'), null);
   const phoneProject = '#phoneBusinessCanvas [data-node-id="project:chord"]';
+  await page.tap(phoneProject + ' .bc-reader-toggle');
   await page.tap(phoneProject + ' [role="tab"]:nth-child(2)');
   await page.tap(phoneProject + ' [data-material="exercise"]');
   const phoneDescription = await page.waitForSelector(phoneProject + ' .bc-description-frame', {visible:true});
@@ -3533,8 +3534,8 @@ async function run() {
   const extensionOnly = process.argv.includes('--extension-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
-  const readerOnly = process.argv.includes('--world-reader-only');
-  if (!extensionOnly && !chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly && !readerOnly) await verifyActivityCards(errors);
+  const drawerOnly = process.argv.includes('--phone-drawer-only');
+  if (!extensionOnly && !chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly && !drawerOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -3723,15 +3724,12 @@ async function run() {
     }
     if (pathname === '/api/world-monitor/reader') {
       worldReads++;
-      const now = Date.now(), source = {source:'通讯社',title:'港口公告',url:'https://example.org/port',published:now};
-      return request.respond({contentType:'application/json',body:JSON.stringify({checkedAt:now,briefAt:now,
-        sources:{digest:{at:now,state:'partial'}},brief:[{title:'港口恢复部分作业',summary:'首班货轮已靠泊。',published:now,sources:[source]}],
-        items:[{...source,category:'asia',location:'上海',snippet:'首班货轮已靠泊。'}]})});
+      return request.respond({contentType:'application/json',body:'{}'});
     }
     if (asset) {
       const body = fs.readFileSync(path.join(root, 'src/web', asset[0]));
       return request.respond({contentType: asset[1] + '; charset=utf-8',
-        body:asset[0] === 'index.html' ? body.toString().replace('<html ', '<html data-world-monitor ').replace('http://127.0.0.1:3000/', 'https://wm.fixture.test/') : body});
+        body:drawerOnly && asset[0] === 'index.html' ? body.toString().replace('<html ', '<html data-world-monitor ').replace('http://127.0.0.1:3000/', 'https://wm.fixture.test/') : body});
     }
     if (pathname === '/api/boards' || pathname === '/api/chat/cedar/boards') {
       return request.respond({contentType:'application/json', body:JSON.stringify({id:searchParams.get('id'), revision:1,
@@ -4822,36 +4820,41 @@ async function run() {
     console.log('Business canvas session activity, grouped call queue, voice input, saved layouts and read-only phone overview passed.');
     return;
   }
-  async function checkWorldReader() {
-    const reads = worldReads;
-    await shell.tap('#phoneWorldTab');
-    const panel = '#phoneWorldPanel ';
-    await shell.waitForSelector(panel + 'summary', {visible:true});
-    await shell.$eval('#phoneActivityDrawer', async el => {
-      await Promise.allSettled(el.getAnimations({subtree:true}).filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished));
-    });
-    assert.equal(await shell.$eval(panel + 'strong', el => el.textContent),'港口恢复部分作业');
-    await shell.tap(panel + 'summary');
-    await shell.waitForSelector(panel + 'details[open] a', {visible:true});
-    assert.equal(await shell.$eval(panel + 'details[open] a', el => el.href),'https://example.org/port');
-    await shell.tap(panel + '[data-news-view="latest"]');
-    await shell.type(panel + 'input','上海');
-    assert.equal(await shell.$eval(panel + 'strong', el => el.textContent),'港口公告');
-    await shell.tap(panel + '[data-news-view="brief"]');
-    assert.match(await shell.$eval(panel + '[role="status"]', el => el.textContent),/来源覆盖不全/);
-    assert.equal(worldReads,reads+1,'switching between news tabs must reuse the same snapshot');
+  async function checkDrawerTabs() {
+    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneArtifactsTab'];
+    const tabs = await shell.$$eval('.phone-drawer-tabs button', buttons => buttons.map(button => {
+      const {x,width} = button.getBoundingClientRect();
+      return {id:button.id, x, width};
+    }));
+    assert.deepEqual(tabs.map(tab => tab.id), ids);
+    assert.equal(await shell.$('#phoneWorldPanel, #phoneArtifactProjects'), null);
+    assert.equal(worldReads, 0);
+    for (const [index, tab] of tabs.entries()) {
+      assert.ok(tab.width > 0 && Math.abs(tab.width - tabs[0].width) < 1);
+      assert.ok(Math.abs(tab.x - tabs[0].x - index * tabs[0].width) < 1);
+    }
   }
-  if (readerOnly) {
+  if (drawerOnly) {
     firstState.resolve();
-    await shell.setViewport({width:390,height:844,isMobile:true,hasTouch:true,deviceScaleFactor:1});
-    await shell.goto(origin + '#chat');
-    await shell.waitForSelector('#phoneActivityToggle',{visible:true});
-    await shell.focus('#phoneActivityToggle');
-    await shell.keyboard.press('ArrowUp');
-    await shell.waitForSelector('#phoneWorldTab',{visible:true});
-    await checkWorldReader();
+    for (const width of [320, 390, 414]) {
+      await shell.setViewport({width,height:844,isMobile:true,hasTouch:true,deviceScaleFactor:1});
+      await shell.goto(origin + '#chat');
+      await shell.waitForSelector('#phoneActivityToggle',{visible:true});
+      await shell.focus('#phoneActivityToggle');
+      await shell.keyboard.press('ArrowUp');
+      await shell.waitForSelector('#phoneBusinessTab',{visible:true});
+      await checkDrawerTabs();
+      for (const tab of ['phoneBusinessTab','phoneQueueTab','phoneArtifactsTab','phoneActivityTab']) {
+        await shell.tap('#' + tab);
+        await shell.waitForSelector('#' + tab + '[aria-pressed="true"]');
+        await shell.waitForFunction(active => activityFeed.clients.size === (active ? 1 : 0), {}, tab === 'phoneActivityTab');
+        assert.deepEqual(await shell.$$eval('#phoneActivityContent > :not([hidden])',els=>els.map(el=>el.id)),
+          [await shell.$eval('#' + tab, el=>el.getAttribute('aria-controls'))]);
+      }
+      assert.equal(worldReads, 0);
+    }
     assert.deepEqual(errors,[]);
-    console.log('Phone chat drawer, Chinese briefs, source links, filtered news and shared fetch passed.');
+    console.log('Four equal phone drawer tabs, isolated panels and no news requests passed at 320, 390 and 414 pixels.');
     return;
   }
   async function expectInitialPage(navigate) {
@@ -5878,7 +5881,7 @@ async function run() {
     await dragPhoneDrawer(true);
     await assertTabs('phoneActivityTab');
     await waitForPhoneTranscript('main');
-    await checkWorldReader();
+    await checkDrawerTabs();
     assert.equal(requestsFixture.reads.length, readsStart);
     await shell.tap('#phoneBusinessTab');
     await assertTabs('phoneBusinessTab');

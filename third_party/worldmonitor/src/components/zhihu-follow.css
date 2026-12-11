@@ -1,9 +1,9 @@
 /* News publisher labels are uppercase; Zhihu handles retain their spelling. */
-[data-panel="zhihu-follow"] .item-source bdi {
+:is([data-panel="zhihu-follow"], [data-panel="zhihu-self"]) .item-source bdi {
   text-transform: none;
   overflow-wrap: anywhere;
 }
 
-[data-panel="zhihu-follow"] .item-title {
+:is([data-panel="zhihu-follow"], [data-panel="zhihu-self"]) .item-title {
   overflow-wrap: anywhere;
 }

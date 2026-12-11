@@ -3,6 +3,24 @@ import test from 'node:test';
 import {openFollowStore} from '../src/tools/world-monitor-follow.mjs';
 import {eventKey} from '../src/tools/world-monitor-follow-browser.mjs';
 
+test('own activity preserves operation times and rejects a switch of profile atomically', t => {
+  const store = openFollowStore(':memory:');
+  t.after(() => store.close());
+  const profile = '/people/me';
+  const row = {actorKey:profile,actor:'我',action:'赞同了回答',kind:'回答',author:'原作者',
+    when:'2026-11-15 08:00',operationTime:Date.UTC(2026,10,15),url:'https://www.zhihu.com/question/1/answer/2'};
+  const later = {...row, operationTime:row.operationTime + 60_000};
+  store.record({profile, rows:[later,row]});
+  store.record({profile, rows:[later]});
+  assert.deepEqual(store.snapshot().activity.map(a => a.actionAt), [later.operationTime,row.operationTime]);
+  assert.equal(store.snapshot().originals[0].count, 2);
+  assert.throws(() => store.record({profile:'/people/another', rows:[{...row,actorKey:'/people/another'}]}), /account changed/);
+  store.record({profile, rows:[]});
+  assert.equal(store.get('profile'), profile);
+  assert.equal(store.snapshot().activity.length, 2);
+  assert.deepEqual(store.previous(), new Set([eventKey(later)]));
+});
+
 test('replayed or reordered cards preserve event times and distinct actors share one original', t => {
   const store = openFollowStore(':memory:');
   t.after(() => store.close());

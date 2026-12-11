@@ -980,20 +980,24 @@ function loomBootstrapPlugin(): Plugin {
     },
     async configureServer(server) {
       const moduleUrl = pathToFileURL(resolve(server.config.root, '../../src/tools/world-monitor-follow.mjs')).href;
-      const following = process.env.LOOM_LAYOUT_SECRET
-        ? (await import(/* @vite-ignore */ moduleUrl)).startFollowService(callLoomText, LoomTextPending) : null;
-      server.httpServer?.once('close', () => following?.close());
+      const activityModule = process.env.LOOM_LAYOUT_SECRET ? await import(/* @vite-ignore */ moduleUrl) : null;
+      const activityServices = new Map(['follow', 'self'].map(source =>
+        [source, activityModule?.startFollowService(callLoomText, LoomTextPending, source)] as const));
+      server.httpServer?.once('close', () => { for (const service of activityServices.values()) service?.close(); });
       server.middlewares.use(async (req, res, next) => {
         const route = req.url?.split('?')[0];
-        if (route === '/api/loom-zhihu-follow' || route?.startsWith('/api/loom-zhihu-follow/')) {
+        const activityRoute = route?.match(/^\/api\/loom-zhihu-(follow|self)(?:\/(.*))?$/);
+        if (activityRoute) {
           res.setHeader('Cache-Control', 'private, no-store');
-          if (!following) return void res.writeHead(404).end();
+          const service = activityServices.get(activityRoute[1]!);
+          if (!service) return void res.writeHead(404).end();
           if (!isLocalDashboardRequest(req) || req.headers['x-loom-follow'] !== '1') return void res.writeHead(403).end();
           try {
-            if (route === '/api/loom-zhihu-follow/refresh' && req.method === 'POST') following.refresh();
-            else if (route === '/api/loom-zhihu-follow/login' && req.method === 'POST') await following.openLogin();
-            else if (route !== '/api/loom-zhihu-follow' || req.method !== 'GET') return void res.writeHead(405).end();
-            res.writeHead(200, {'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(following.snapshot()));
+            const action = activityRoute[2];
+            if (action === 'refresh' && req.method === 'POST') service.refresh();
+            else if (action === 'login' && req.method === 'POST') await service.openLogin();
+            else if (action !== undefined || req.method !== 'GET') return void res.writeHead(405).end();
+            res.writeHead(200, {'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(service.snapshot()));
           } catch { res.writeHead(503).end(); }
           return;
         }

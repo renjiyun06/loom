@@ -11,10 +11,9 @@ type Snapshot = {
   briefState:string | null;
   activity:Activity[]; originals:Story[]; brief:{at:number; items:{url:string; title:string; note:string}[]} | null;
 };
-const endpoint = '/api/loom-zhihu-follow';
 const date = (value:number) => new Date(value).toLocaleString('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 function original(url:string, title:string) {
-  return /^https:\/\/(?:www\.zhihu\.com\/(?:question\/\d+(?:\/answer\/\d+)?|pin\/\d+)|zhuanlan\.zhihu\.com\/p\/\d+)$/.test(url)
+  return /^https:\/\/(?:www\.zhihu\.com\/(?:question\/\d+(?:\/answer\/\d+)?|(?:pin|zvideo)\/\d+)|zhuanlan\.zhihu\.com\/p\/\d+)$/.test(url)
     ? h('a', {className:'item-title', href:url, target:'_blank', rel:'noopener noreferrer', referrerpolicy:'no-referrer'}, title)
     : h('span', {className:'item-title'}, title);
 }
@@ -27,10 +26,15 @@ export class ZhihuFollowPanel extends Panel {
   private readonly briefButton: HTMLElement;
   private readonly refreshButton: HTMLElement;
 
-  constructor() {
-    super({id:'zhihu-follow', title:t('panels.zhihu-follow'), showCount:true});
+  private readonly endpoint: string;
+  private readonly feedName: string;
+
+  constructor(id: 'zhihu-follow' | 'zhihu-self' = 'zhihu-follow') {
+    super({id, title:t(id === 'zhihu-self' ? 'panels.zhihu-self' : 'panels.zhihu-follow'), showCount:true});
+    this.endpoint = '/api/loom-' + id;
+    this.feedName = id === 'zhihu-self' ? '我的动态' : '关注动态';
     this.refreshButton = h('button', {
-      type:'button', className:'icon-btn', title:'刷新关注动态', 'aria-label':'刷新关注动态',
+      type:'button', className:'icon-btn', title:'刷新' + this.feedName, 'aria-label':'刷新' + this.feedName,
       onclick:() => void this.load('refresh'),
     }, '↻');
     this.briefButton = h('button', {
@@ -50,7 +54,7 @@ export class ZhihuFollowPanel extends Panel {
   private showView(tab: 'feed' | 'brief') {
     this.tab = tab;
     this.briefButton.setAttribute('aria-expanded', String(tab === 'brief'));
-    this.briefButton.title = tab === 'brief' ? '返回关注动态' : '查看个人简报';
+    this.briefButton.title = tab === 'brief' ? '返回' + this.feedName : '查看个人简报';
     this.render();
     this.content.scrollTop = 0;
     this.briefButton.focus({preventScroll:true});
@@ -60,7 +64,7 @@ export class ZhihuFollowPanel extends Panel {
     if (this.busy || this.signal.aborted) return;
     this.busy = true;
     try {
-      const response = await fetchLocal(endpoint + (action ? '/' + action : ''), {
+      const response = await fetchLocal(this.endpoint + (action ? '/' + action : ''), {
         method:action ? 'POST' : 'GET', headers:{'X-Loom-Follow':'1'}, cache:'no-store', redirect:'error',
         signal:AbortSignal.any([this.signal, AbortSignal.timeout(25_000)]),
       });
@@ -79,11 +83,12 @@ export class ZhihuFollowPanel extends Panel {
   private render() {
     const data = this.current;
     const status = this.error || (data?.state === 'login' ? '知乎需要登录或验证，采集已暂停。' :
-      data?.state === 'unavailable' ? '这次未能读取关注页，将自动重试。' : '');
+      data?.state === 'accountChanged' ? '请切回原来的知乎账号，再点刷新。' :
+      data?.state === 'unavailable' ? '这次未能读取' + this.feedName + '，将自动重试。' : '');
     const collecting = !this.error && Boolean(data?.collecting);
     this.refreshButton.toggleAttribute('disabled', collecting);
     this.refreshButton.setAttribute('aria-busy', String(collecting));
-    this.refreshButton.title = collecting ? '正在采集关注动态' : '刷新关注动态';
+    this.refreshButton.title = collecting ? '正在采集' + this.feedName : '刷新' + this.feedName;
     this.refreshButton.setAttribute('aria-label', this.refreshButton.title);
     this.refreshButton.replaceChildren(collecting ? h('span', {className:'panel-summarize-spinner', 'aria-hidden':'true'}) : '↻');
     if (status) this.setDataBadge(data?.lastSuccess ? 'cached' : 'unavailable', undefined, status);
@@ -96,7 +101,7 @@ export class ZhihuFollowPanel extends Panel {
     }
     const body = h('div');
     if (status) body.append(h('div', {className:'item-snippet',role:'status'}, status));
-    if (data?.state === 'login') body.append(h('button', {type:'button', className:'panel-error-retry-btn',
+    if (data?.state === 'login' || data?.state === 'accountChanged') body.append(h('button', {type:'button', className:'panel-error-retry-btn',
       onclick:() => void this.load('login')}, '打开知乎登录'), h('span', {className:'item-time'}, ' 完成后点 ↻ 刷新'));
     if (data?.lastSuccess) body.append(h('div', {className:'item-time'}, '最近采集 ' + date(data.lastSuccess) +
       ' · ' + data.activity.length + ' 条动态，' + data.originals.length + ' 篇原文'));
@@ -105,7 +110,7 @@ export class ZhihuFollowPanel extends Panel {
       body.append(h('div', {className:'panel-summary'}, h('div', {className:'panel-summary-content'},
         h('div', {className:'panel-summary-text'}, '个人简报',
           data?.brief && h('div', {className:'item-time'}, '生成于 ' + date(data.brief.at))),
-        h('button', {type:'button', className:'panel-summary-close', title:'返回关注动态', 'aria-label':'返回关注动态',
+        h('button', {type:'button', className:'panel-summary-close', title:'返回' + this.feedName, 'aria-label':'返回' + this.feedName,
           onclick:() => this.showView('feed')}, '×'))));
       if (data?.briefState === 'unavailable') body.append(h('div', {className:'item-snippet'}, '本次简报暂未生成，将自动重试。'));
       if (data?.brief) {
@@ -125,7 +130,7 @@ export class ZhihuFollowPanel extends Panel {
           h('span', {className:'wm-badge wm-badge--neutral'}, row.kind)),
         original(row.url,row.title), h('div', {className:'item-time'}, details.join(' · '))));
     }
-    if (!data?.activity.length && !status) body.append(h('div', {className:'panel-empty'}, '等待首次采集…'));
+    if (!data?.activity.length && !status) body.append(h('div', {className:'panel-empty'}, data?.state === 'ready' ? '知乎当前没有可显示的动态。' : '等待首次采集…'));
     this.setContentNodes(body);
   }
 }

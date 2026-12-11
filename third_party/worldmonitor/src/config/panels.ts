@@ -330,7 +330,10 @@ const TECH_PANELS: Record<string, PanelConfig> = {
   dev: { name: 'Developer Community', enabled: true, priority: 2 },
   github: { name: 'GitHub Trending', enabled: true, priority: 1 },
   'zhihu-hot': { name: 'Zhihu Hot List', enabled: true, priority: 1 },
-  ...(isLoomDashboard ? { 'zhihu-follow': { name: '知乎关注', enabled: true, priority: 1 as const } } : {}),
+  ...(isLoomDashboard ? {
+    'zhihu-follow': { name: '知乎关注', enabled: true, priority: 1 as const },
+    'zhihu-self': { name: '知乎 · 我的动态', enabled: true, priority: 1 as const },
+  } : {}),
   ipo: { name: 'IPO & SPAC', enabled: true, priority: 2 },
   polymarket: { name: 'Tech Predictions', enabled: true, priority: 2 },
   funding: { name: 'Funding & VC', enabled: true, priority: 1 },

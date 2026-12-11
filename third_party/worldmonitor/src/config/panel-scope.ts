@@ -69,7 +69,7 @@ export const PANEL_SCOPE_BEHAVIOUR: Readonly<Record<string, PanelScopeBehaviour>
   crypto: 'global', // Crypto
   github: 'global', // GitHub Trending
   'zhihu-hot': 'global',
-  ...(isLoomDashboard ? { 'zhihu-follow': 'global' as const } : {}),
+  ...(isLoomDashboard ? { 'zhihu-follow': 'global' as const, 'zhihu-self': 'global' as const } : {}),
   ipo: 'global', // IPOs, Earnings & M&A
   funding: 'global', // Funding & VC
   producthunt: 'global', // Product Hunt

@@ -3937,16 +3937,19 @@ async function run() {
     await shell.waitForSelector(grip, {visible:true});
     const gripBounds = () => shell.$eval(grip, node => {
       const r = node.getBoundingClientRect();
-      return {x:r.x+r.width/2, y:r.y+r.height/2, top:document.querySelector('#messageScroll').getBoundingClientRect().top};
+      const history = document.querySelector('#messageScroll').getBoundingClientRect();
+      return {x:r.x+r.width/2, y:r.y+r.height/2, top:history.top, height:history.height};
     });
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     const folded = await gripBounds();
-    assert.ok(folded.top >= 44 && folded.top <= 50);
+    const logo = '#phoneChatHeader > .workspace-brand img';
+    assert.equal(await shell.$eval(logo, img => img.checkVisibility()), false);
+    assert.equal(folded.top, 24);
     await swipe(folded.x, folded.y, 1, 47);
     await shell.waitForSelector(sessionSettings, {visible:true});
     const expanded = await gripBounds();
-    assert.ok(expanded.top - folded.top >= 12);
-    const logo = '#phoneChatHeader > .workspace-brand img';
+    assert.ok(expanded.top - folded.top >= 32);
+    assert.equal(folded.height - expanded.height, expanded.top - folded.top);
     assert.ok(await shell.$eval(logo, img => {
       const button = img.parentElement.getBoundingClientRect(), box = img.getBoundingClientRect();
       return img.naturalWidth > 0 && box.width === 28 && button.width >= 44 && button.height >= 44 &&
@@ -3954,7 +3957,8 @@ async function run() {
     }), 'The phone header keeps the logo to the left of its tools');
     await swipe(expanded.x, expanded.y, 1, -34);
     await shell.waitForSelector(sessionSettings, {hidden:true});
-    await shell.waitForSelector(logo, {visible:true});
+    await shell.waitForSelector(logo, {hidden:true});
+    assert.deepEqual(await gripBounds(), folded);
     await swipe(110, 180, 0, 55);
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     await shell.focus(grip);

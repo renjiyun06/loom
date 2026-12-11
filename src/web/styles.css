@@ -1964,6 +1964,9 @@ button[aria-expanded="true"] > .activity-card-chevron {
     grid-area: 1 / 1;
     margin-inline-start: max(.15rem, env(safe-area-inset-left));
   }
+  .phone-chat-header:has(> .phone-header-grip[aria-expanded="false"]) > .workspace-brand {
+    display: none;
+  }
   #businessPage > .workspace-brand {
     align-self: flex-start;
     margin-inline-start: max(.15rem, env(safe-area-inset-left));
@@ -1976,7 +1979,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
     display: grid;
     place-items: center;
     width: 4.5rem;
-    height: .75rem;
+    height: 1.5rem;
     padding: 0;
     border: 0;
     background: transparent;
@@ -1990,8 +1993,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
     border-radius: 1rem;
     background: var(--scrollbar-thumb);
   }
-  .phone-header-grip::after { content: ""; position: absolute; inset: 0 0 -.75rem; }
-  .phone-chat-header:has(.phone-chat-tools:not([hidden])) .phone-header-grip { grid-row: 2; }
+  .phone-header-grip[aria-expanded="true"] { grid-row: 2; height: .75rem; }
+  .phone-header-grip[aria-expanded="true"]::after { content: ""; position: absolute; inset: 0 0 -.75rem; }
   .phone-chat-tools {
     grid-area: 1 / 2;
     display: flex;

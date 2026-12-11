@@ -179,7 +179,9 @@ SOFTWARE.</metadata>
 
     <div class="shell" id="shell" hidden>
       <nav class="workspace-nav" aria-label="主导航">
-        <img class="app-logo workspace-brand" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
+        <button id="mainChatToggle" class="workspace-brand" type="button" aria-label="Loom 主会话" aria-controls="mainChatFloat" aria-expanded="false">
+          <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
+        </button>
         <a class="workspace-link" id="navChat" href="#chat" aria-label="main" aria-current="page">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg>
         </a>
@@ -203,9 +205,7 @@ SOFTWARE.</metadata>
       <main class="chat" id="chat" aria-label="main">
         <header class="phone-chat-header" id="phoneChatHeader" aria-label="当前会话">
           <button class="phone-header-grip" id="phoneHeaderGrip" type="button" aria-label="展开顶部工具栏" aria-expanded="false" aria-controls="phoneChatTools"></button>
-          <div class="phone-chat-tools" id="phoneChatTools" hidden>
-            <img class="app-logo" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
-          </div>
+          <div class="phone-chat-tools" id="phoneChatTools" hidden></div>
         </header>
         <aside class="chat-activity-rail" id="chatActivityRail" aria-label="main活动、调用队列与画板" hidden>
           <div class="chat-resize-edge" id="chatWidthSeparator" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整聊天区与右栏的宽度" aria-controls="messageScroll chatActivityRail" aria-valuemin="40" aria-valuemax="70" aria-valuenow="55"></div>
@@ -484,10 +484,9 @@ SOFTWARE.</metadata>
         </div>
         <iframe id="worldMonitorFrame" title="World Monitor 原版界面" referrerpolicy="no-referrer" allow="fullscreen" hidden></iframe>
       </main>
-      <section id="mainChatFloat" class="bc-standing-chat" data-floating aria-labelledby="mainChatFloatTitle" aria-keyshortcuts="Alt+J" hidden>
+      <section id="mainChatFloat" class="bc-standing-chat" data-floating aria-labelledby="mainChatFloatTitle" hidden>
         <header id="mainChatGrip" tabindex="0" aria-label="移动主会话，拖动或使用方向键">
           <h2 id="mainChatFloatTitle">主会话</h2>
-          <kbd>Alt + J</kbd>
           <button id="mainChatClose" type="button" class="quiet" aria-label="收起主会话"><svg class="ui-icon" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
         </header>
       </section>

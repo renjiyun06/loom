@@ -490,9 +490,19 @@ a { color: var(--accent); text-underline-offset: .15em; }
   background: var(--background);
 }
 .workspace-brand {
-  margin-bottom: .8rem;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: 0;
+  border: 0;
   border-radius: .38rem;
+  background: transparent;
+  cursor: pointer;
 }
+.workspace-brand .app-logo { border-radius: inherit; }
+.workspace-nav > .workspace-brand { margin-block: -.5rem .3rem; }
 .workspace-link {
   display: grid;
   place-items: center;
@@ -1933,15 +1943,24 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .phone-chat-header {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
     background: var(--surface);
+  }
+  .phone-chat-header > .workspace-brand {
+    grid-area: 1 / 1;
+    margin-inline-start: max(.15rem, env(safe-area-inset-left));
+  }
+  #businessPage > .workspace-brand {
+    align-self: flex-start;
+    margin-inline-start: max(.15rem, env(safe-area-inset-left));
   }
   .phone-header-grip {
     position: relative;
     z-index: 1;
-    align-self: center;
-    order: 1;
+    grid-area: 1 / 1 / auto / -1;
+    justify-self: center;
     display: grid;
     place-items: center;
     width: 4.5rem;
@@ -1960,7 +1979,9 @@ button[aria-expanded="true"] > .activity-card-chevron {
     background: var(--scrollbar-thumb);
   }
   .phone-header-grip::after { content: ""; position: absolute; inset: 0 0 -.75rem; }
+  .phone-chat-header:has(.phone-chat-tools:not([hidden])) .phone-header-grip { grid-row: 2; }
   .phone-chat-tools {
+    grid-area: 1 / 2;
     display: flex;
     align-items: center;
     min-width: 0;

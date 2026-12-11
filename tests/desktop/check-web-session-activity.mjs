@@ -1324,14 +1324,19 @@ async function verifyDepthView(page) {
 
 async function verifyFloatingMainChat(page, origin, publishReply) {
   const panel = '#mainChatFloat', field = panel + ' #messageInput';
-  const shortcut = async () => {
-    await page.keyboard.down('Alt');
-    try { await page.keyboard.press('KeyJ'); } finally { await page.keyboard.up('Alt'); }
+  const logo = '#mainChatToggle';
+  const toggle = async (touch = false) => {
+    const expanded = await page.$eval(logo, el => el.ariaExpanded === 'true');
+    const hash = new URL(page.url()).hash;
+    if (touch) await page.tap(logo); else await page.click(logo);
+    await page.waitForSelector(logo + '[aria-expanded="' + !expanded + '"]');
+    await page.waitForSelector(panel, expanded ? {hidden:true} : {visible:true});
+    assert.equal(new URL(page.url()).hash, hash);
   };
   const position = () => page.$eval(panel, el => {
     const {x,y} = el.getBoundingClientRect(); return {x,y};
   });
-  const dragTo = async (x,y) => {
+  const dragTo = async (x,y,expected = {x,y}) => {
     const grip = await page.$eval('#mainChatGrip', el => {
       const box = el.getBoundingClientRect(); return {x:box.x+20, y:box.y+10};
     });
@@ -1339,7 +1344,7 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
     await page.mouse.down();
     await page.mouse.move(x+20,y+10,{steps:8});
     await page.mouse.up();
-    assert.deepEqual(await position(),{x,y});
+    assert.deepEqual(await position(),expected);
   };
   await page.setViewport({width:1280,height:760});
   await page.goto(origin + '#chat');
@@ -1351,10 +1356,16 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await page.click('#navBusiness');
   await page.waitForSelector('#businessKeyboardButton',{visible:true});
   assert.equal(await page.$('#businessMainChatToggle'),null);
-  await shortcut();
+  assert.equal(await page.$$eval('button[aria-controls="mainChatFloat"]', els => els.length), 1);
+  await page.keyboard.down('Alt');
+  try { await page.keyboard.press('KeyJ'); } finally { await page.keyboard.up('Alt'); }
+  assert.equal(await page.$eval(panel, el => el.hidden), true);
+  await toggle();
   await page.waitForSelector(field,{visible:true});
   assert.equal(await page.$eval(field,el=>el.value),draft);
   assert.ok(await page.$eval(panel,el=>getComputedStyle(el).borderWidth === '0px'));
+  const leftEdge = await page.$eval('.workspace-nav', el => el.getBoundingClientRect().right);
+  await dragTo(0,0,{x:leftEdge+8,y:8});
   await dragTo(128,92);
   await page.reload();
   await page.waitForSelector(field,{visible:true});
@@ -1371,7 +1382,7 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await page.waitForSelector(panel+' [data-id="floating-reply"]',{visible:true});
   await page.click('#navActivity');
   await page.waitForSelector(panel,{hidden:true});
-  await shortcut();
+  await toggle();
   await page.waitForSelector(field,{visible:true});
   await dragTo(510,50);
   await page.click('#navWorldMonitor');
@@ -1379,13 +1390,13 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   const frame = await (await page.$('#worldMonitorFrame')).contentFrame();
   await frame.waitForSelector('#map',{visible:true});
   await frame.click('#map');
-  await shortcut();
+  await toggle();
   await page.waitForSelector(field,{visible:true});
   await dragTo(310,115);
-  await shortcut();
+  await toggle();
   await page.waitForSelector(panel,{hidden:true});
   await frame.click('#map');
-  await shortcut();
+  await toggle();
   await page.waitForSelector(field,{visible:true});
   assert.deepEqual(await position(),{x:310,y:115});
   await page.reload();
@@ -1393,7 +1404,7 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   assert.deepEqual(await position(),{x:310,y:115});
   await page.click('#navActivity');
   await page.waitForFunction(()=>document.querySelector('#mainChatFloat').getBoundingClientRect().x===510);
-  await shortcut();
+  await toggle();
   await page.waitForSelector(panel,{hidden:true});
   await page.click('#navBusiness');
   await page.waitForSelector(field,{visible:true});
@@ -1404,21 +1415,37 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await page.waitForFunction(()=>document.querySelector('#mainChatFloat').getBoundingClientRect().x===128);
   await page.click('#mainChatClose');
   await page.waitForSelector(panel,{hidden:true});
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'mainChatToggle');
   await page.click('#navChat');
   await page.waitForFunction(()=>location.hash === '#chat' && workspacePage==='chat');
   await page.waitForSelector('#chat #messageInput',{visible:true});
   assert.equal(await page.$eval('#chatSessionName',el=>el.textContent),'cedar');
   const underlying = await page.$$eval('#messageList > li',rows=>rows.map(row=>row.dataset.id));
-  await shortcut();
+  await page.focus(logo);
+  await page.keyboard.press('Enter');
   await page.waitForSelector(field,{visible:true});
   assert.deepEqual(await page.$$eval('#chatBackdrop .message-list > li',rows=>rows.map(row=>row.dataset.id)), underlying);
   assert.equal(await page.$eval(field,el=>el.value),draft);
   const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/messages' && request.method() === 'POST');
   await page.click(panel + ' #sendButton');
   assert.ok((await (await sent).fetchPostData()).includes(draft));
-  await shortcut();
+  await toggle();
   await page.waitForSelector('#chat #messageInput',{visible:true});
   assert.equal(await page.$eval('#chatSessionName',el=>el.textContent),'cedar');
+  await page.setViewport({width:390,height:740,isMobile:true,hasTouch:true});
+  for (const [route, host] of [['chat','#phoneChatHeader'], ['business','#businessPage'], ['zhihu','.phone-reader-header']]) {
+    await page.evaluate(route => {location.hash = route;}, route);
+    await page.waitForSelector(host + ' > ' + logo, {visible:true});
+    await toggle(true);
+    await page.waitForFunction(() => {
+      const button = document.querySelector('#mainChatToggle').getBoundingClientRect();
+      const panel = document.querySelector('#mainChatFloat').getBoundingClientRect();
+      return button.bottom <= panel.top && panel.bottom <= innerHeight;
+    });
+    await toggle(true);
+  }
+  await page.setViewport({width:1280,height:760});
+  await page.goto(origin + '#chat');
 }
 
 async function verifyCanvasKeyboard(page, publishChatActivity) {
@@ -3782,10 +3809,7 @@ async function run() {
     const asset = assets.get(pathname);
     if (pathname === '/api/world-monitor/status') return request.respond({contentType:'application/json',body:'{"ready":true}'});
     if (new URL(request.url()).hostname === 'wm.fixture.test') {
-      if (pathname === '/') return request.respond({contentType:'text/html',body:'<button id="map">地图</button><script type="module" src="/loom-main.js"></script>'});
-      if (pathname === '/loom-main.js') return request.respond({contentType:'text/javascript',
-        body:fs.readFileSync(path.join(root,'third_party/worldmonitor/src/loom-main.ts'),'utf8')});
-      return request.respond({contentType:'text/javascript',body:'export const startLayoutSync = async () => {}'});
+      return request.respond({contentType:'text/html',body:'<button id="map">地图</button>'});
     }
     if (pathname === '/api/world-monitor/reader') {
       worldReads++;
@@ -4147,21 +4171,20 @@ async function run() {
     });
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     const folded = await gripBounds();
-    assert.ok(folded.top <= 16);
+    assert.ok(folded.top >= 44 && folded.top <= 50);
     await swipe(folded.x, folded.y, 1, 47);
     await shell.waitForSelector(sessionSettings, {visible:true});
     const expanded = await gripBounds();
-    assert.ok(expanded.top - folded.top >= 44);
-    const logo = '#phoneChatTools img[alt="Loom"]';
+    assert.ok(expanded.top - folded.top >= 12);
+    const logo = '#phoneChatHeader > #mainChatToggle img';
     assert.ok(await shell.$eval(logo, img => {
-      const tools = img.parentElement, box = img.getBoundingClientRect();
-      const left = tools.getBoundingClientRect().left + parseFloat(getComputedStyle(tools).paddingLeft);
-      return img.naturalWidth > 0 && box.width === 28 && Math.abs(box.left - left) < 1 &&
-        box.right <= tools.querySelector('.composer-session-actions').getBoundingClientRect().left;
-    }), 'The expanded phone toolbar shows the Loom logo at its left inset');
+      const button = img.parentElement.getBoundingClientRect(), box = img.getBoundingClientRect();
+      return img.naturalWidth > 0 && box.width === 28 && button.width >= 44 && button.height >= 44 &&
+        button.left < 16 && button.right <= document.querySelector('#phoneChatTools').getBoundingClientRect().left;
+    }), 'The phone header keeps the logo to the left of its tools');
     await swipe(expanded.x, expanded.y, 1, -34);
     await shell.waitForSelector(sessionSettings, {hidden:true});
-    await shell.waitForSelector(logo, {hidden:true});
+    await shell.waitForSelector(logo, {visible:true});
     await swipe(110, 180, 0, 55);
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     await shell.focus(grip);
@@ -4873,7 +4896,7 @@ async function run() {
     canvasConversation = {messages:messages.slice(48), nextBefore:49, busy:false};
     await verifyFloatingMainChat(shell,origin,() => canvasConversation.messages.push({id:'floating-reply',sequence:67,role:'assistant',text:'主会话收到回复。'}));
     assert.deepEqual(errors,[]);
-    console.log('Floating main chat shortcut, drag, per-page restoration and frame focus passed.');
+    console.log('Main chat logo, touch and keyboard activation, drag and per-page restoration passed.');
     return;
   }
   if (voiceToolsOnly) {

@@ -46,9 +46,11 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   border: 0; border-radius: 0; background: transparent;
 }
+@media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
+  .bc-standing-chat[data-floating] { max-height: calc(var(--visible-height, 100dvh) - env(safe-area-inset-top) - 4.5rem); }
+}
 #mainChatGrip { cursor: grab; touch-action: none; user-select: none; border: 0; background: var(--background); }
 #mainChatGrip h2 { flex: 1; }
-#mainChatGrip kbd { color: var(--muted); font: inherit; font-size: var(--type-small); }
 #mainChatClose { width: 2rem; }
 html[data-moving-main-chat] #mainChatGrip { cursor: grabbing; }
 html[data-moving-main-chat] iframe { pointer-events: none; }

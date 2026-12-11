@@ -1,9 +1,9 @@
 "use strict";
 
-window.createMainChatWindow = function ({panel, grip, close, frame, frameOrigin, currentPage, canToggle,
+window.createMainChatWindow = function ({panel, grip, close, trigger, currentPage, canToggle,
   prepareOpen, mount, unmount, focusInput, sync, read, save}) {
   const pages = new Map();
-  let openPage = null, drag = null, returnFocus = null;
+  let openPage = null, drag = null;
   function preference(page) {
     if (!pages.has(page)) {
       let value;
@@ -21,10 +21,13 @@ window.createMainChatWindow = function ({panel, grip, close, frame, frameOrigin,
   function place(x, y) {
     const shell = panel.parentElement.getBoundingClientRect();
     const margin = 8;
-    const right = Math.max(shell.left + margin, shell.right - panel.offsetWidth - margin);
-    const bottom = Math.max(shell.top + margin, shell.bottom - panel.offsetHeight - margin);
-    panel.style.left = Math.max(shell.left + margin, Math.min(right, x ?? right)) + "px";
-    panel.style.top = Math.max(shell.top + margin, Math.min(bottom, y ?? shell.top + margin)) + "px";
+    const nav = trigger.closest(".workspace-nav");
+    const left = (nav ? nav.getBoundingClientRect().right : shell.left) + margin;
+    const top = (nav ? shell.top : Math.max(shell.top, trigger.getBoundingClientRect().bottom)) + margin;
+    const right = Math.max(left, shell.right - panel.offsetWidth - margin);
+    const bottom = Math.max(top, shell.bottom - panel.offsetHeight - margin);
+    panel.style.left = Math.max(left, Math.min(right, x ?? right)) + "px";
+    panel.style.top = Math.max(top, Math.min(bottom, y ?? top)) + "px";
   }
   function restorePosition() {
     if (!openPage || drag) return;
@@ -50,52 +53,29 @@ window.createMainChatWindow = function ({panel, grip, close, frame, frameOrigin,
     finishDrag(true);
     const previous = openPage;
     openPage = next;
+    trigger.setAttribute("aria-expanded", String(Boolean(next)));
     if (next) {
       if (!previous) { panel.hidden = false; mount(); }
-      restorePosition();
+      if (trigger.offsetWidth) restorePosition(); else requestAnimationFrame(restorePosition);
     } else {
       unmount();
       panel.hidden = true;
     }
-    if (previous !== page) returnFocus = null;
   }
   function toggle() {
     if (!canToggle()) return;
     const page = currentPage(), opening = openPage !== page;
-    const trigger = document.activeElement;
     if (opening) prepareOpen();
     preference(page).open = opening;
     persist(page);
     sync();
     if (opening && openPage) {
-      returnFocus = trigger;
       focusInput();
-    } else if (returnFocus?.isConnected) {
-      returnFocus.focus({preventScroll:true});
-      returnFocus = null;
+    } else {
+      trigger.focus({preventScroll:true});
     }
   }
-  function shortcut(event) {
-    if (event.code !== "KeyJ" || !event.altKey || event.ctrlKey || event.shiftKey || event.metaKey ||
-        event.isComposing || event.keyCode === 229 || document.querySelector("dialog[open]")) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (!event.repeat) toggle();
-  }
-  window.addEventListener("keydown", shortcut, true);
-  if (frame) {
-    // Keyboard events stop at the dashboard's document boundary.
-    frame.addEventListener("load", () => {
-      if (frame.getAttribute("src") && !frame.hidden) {
-        frame.contentWindow.postMessage({type:"loom:enable-main-chat-shortcut"}, frameOrigin);
-      }
-    });
-    window.addEventListener("message", event => {
-      if (event.source === frame.contentWindow && event.origin === frameOrigin &&
-          currentPage() === "world-monitor" && !document.querySelector("dialog[open]") &&
-          event.data?.type === "loom:main-chat-toggle") toggle();
-    });
-  }
+  trigger.addEventListener("click", toggle);
   close.addEventListener("click", toggle);
   grip.addEventListener("pointerdown", event => {
     if (event.button !== 0 || !event.isPrimary || event.target.closest("button")) return;
@@ -120,7 +100,9 @@ window.createMainChatWindow = function ({panel, grip, close, frame, frameOrigin,
     place(rect.x + step[0] * 16, rect.y + step[1] * 16);
     rememberPosition();
   });
-  new ResizeObserver(restorePosition).observe(panel.parentElement);
+  const layoutObserver = new ResizeObserver(restorePosition);
+  layoutObserver.observe(panel.parentElement);
+  layoutObserver.observe(trigger);
   return {reconcile, get open() { return openPage !== null; },
     dismiss(destination) {
       if (preference(destination).open) {

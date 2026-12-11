@@ -690,9 +690,10 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
 });
 const chatRail = $("chatActivityRail");
 const worldMonitorPage = $("worldMonitorPage");
+const mainChatToggle = $("mainChatToggle");
 const mainChatWindow = window.createMainChatWindow({
   panel: $("mainChatFloat"), grip: $("mainChatGrip"), close: $("mainChatClose"),
-  frame: $("worldMonitorFrame"), frameOrigin: new URL($("worldMonitorLink").href).origin,
+  trigger: mainChatToggle,
   currentPage: () => workspacePage, canToggle: () => authenticated && canSwitchPanel(),
   prepareOpen: () => { businessPage?.leaveChat(); rememberBusinessChat(null); },
   mount: () => mountChatPanel($("mainChatFloat"), "main"), unmount: unmountChatPanel,
@@ -998,6 +999,13 @@ function syncWorkspacePage() {
     rememberBusinessChat(null);
   }
   const chat = page === "chat";
+  let brandHost = $("navChat").parentElement;
+  if (phoneNavigation.matches) {
+    if (phoneReader) brandHost = $("phoneReaderBack").parentElement;
+    else if (business) brandHost = $("businessPage");
+    else brandHost = phoneChatHeader;
+  }
+  if (mainChatToggle.parentElement !== brandHost) brandHost.prepend(mainChatToggle);
   if (!business && chatBeforePanel && !mainChatWindow.open) businessPage?.leaveChat();
   mainChatWindow.reconcile(page, authenticated && !restoreBusinessChat && $("businessSessionChat").hidden);
   const workspaceChatId = chatBeforePanel ?? chatId;

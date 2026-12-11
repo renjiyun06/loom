@@ -2,13 +2,10 @@
   "manifest_version": 3,
   "name": "织境会话",
   "description": "在浏览其他网站时打开 Loom 的多会话聊天浮窗。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "permissions": ["storage"],
   "incognito": "not_allowed",
   "icons": {"128": "loom.png"},
   "action": {"default_title": "打开或收起织境会话", "default_icon": "loom.png"},
-  "commands": {
-    "_execute_action": {"suggested_key": {"default": "Alt+Shift+L"}}
-  },
   "background": {"service_worker": "launcher.js"}
 }

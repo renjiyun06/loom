@@ -7,6 +7,7 @@ import { resolve, dirname, extname, basename, posix, relative, isAbsolute } from
 import { mkdir, readFile, writeFile } from 'fs/promises';
 import { statSync } from 'fs';
 import type { IncomingMessage } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { Readable } from 'node:stream';
 import { brotliCompress } from 'zlib';
 import { promisify } from 'util';
@@ -36,7 +37,7 @@ import { isAllowedDomain } from './api/_rss-allowed-domain-match.js';
 import { rssFetchHeadersForHost } from './api/_rss-fetch-headers.js';
 import { validateGeneratedRequest } from './server/request-validator';
 import { drainResponseHeaders } from './server/_shared/response-headers';
-import { loomTextConfigured } from './server/_shared/loom-text';
+import { callLoomText, loomTextConfigured, LoomTextPending } from './server/_shared/loom-text';
 import {
   getChunkSizeWarning,
   isExpectedEmptyRpcClientWarning,
@@ -977,9 +978,25 @@ function loomBootstrapPlugin(): Plugin {
           : html;
       },
     },
-    configureServer(server) {
+    async configureServer(server) {
+      const moduleUrl = pathToFileURL(resolve(server.config.root, '../../src/tools/world-monitor-follow.mjs')).href;
+      const following = process.env.LOOM_LAYOUT_SECRET
+        ? (await import(/* @vite-ignore */ moduleUrl)).startFollowService(callLoomText, LoomTextPending) : null;
+      server.httpServer?.once('close', () => following?.close());
       server.middlewares.use(async (req, res, next) => {
         const route = req.url?.split('?')[0];
+        if (route === '/api/loom-zhihu-follow' || route?.startsWith('/api/loom-zhihu-follow/')) {
+          res.setHeader('Cache-Control', 'private, no-store');
+          if (!following) return void res.writeHead(404).end();
+          if (!isLocalDashboardRequest(req) || req.headers['x-loom-follow'] !== '1') return void res.writeHead(403).end();
+          try {
+            if (route === '/api/loom-zhihu-follow/refresh' && req.method === 'POST') following.refresh();
+            else if (route === '/api/loom-zhihu-follow/login' && req.method === 'POST') await following.openLogin();
+            else if (route !== '/api/loom-zhihu-follow' || req.method !== 'GET') return void res.writeHead(405).end();
+            res.writeHead(200, {'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(following.snapshot()));
+          } catch { res.writeHead(503).end(); }
+          return;
+        }
         if (route === '/api/loom-layout' && process.env.LOOM_LAYOUT_SECRET) {
           if (!isLocalDashboardRequest(req) || req.headers['x-loom-layout'] !== '1') {
             res.writeHead(403).end();

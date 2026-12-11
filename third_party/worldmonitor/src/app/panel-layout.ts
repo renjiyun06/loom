@@ -4465,6 +4465,7 @@ export class PanelLayoutManager implements AppModule {
     this.createNewsPanel('dev', 'panels.dev');
     this.createNewsPanel('github', 'panels.github');
     this.createNewsPanel('zhihu-hot', 'panels.zhihu-hot');
+    this.lazyDefaultPanel('zhihu-follow', () => import('@/components/ZhihuFollowPanel'), 'ZhihuFollowPanel');
     this.createNewsPanel('ipo', 'panels.ipo');
     this.createNewsPanel('thinktanks', 'panels.thinktanks');
     this.createNewsPanel('science', 'panels.science');

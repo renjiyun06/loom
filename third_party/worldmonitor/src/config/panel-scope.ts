@@ -1,3 +1,5 @@
+import { isLoomDashboard } from './loom-dashboard';
+
 /**
  * How each panel follows a tab's focus (#10453). Issue rule: a panel never
  * silently ignores the focus. Either it filters to the focused countries, or
@@ -67,6 +69,7 @@ export const PANEL_SCOPE_BEHAVIOUR: Readonly<Record<string, PanelScopeBehaviour>
   crypto: 'global', // Crypto
   github: 'global', // GitHub Trending
   'zhihu-hot': 'global',
+  ...(isLoomDashboard ? { 'zhihu-follow': 'global' as const } : {}),
   ipo: 'global', // IPOs, Earnings & M&A
   funding: 'global', // Funding & VC
   producthunt: 'global', // Product Hunt

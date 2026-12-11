@@ -1,6 +1,7 @@
 import type { PanelConfig, MapLayers, DataSourceId } from '@/types';
 import type { PanelCategoryKey } from './panel-category-keys';
 import { SITE_VARIANT } from './variant';
+import { isLoomDashboard } from './loom-dashboard';
 // boundary-ignore: isDesktopRuntime is a pure env probe with no service dependencies
 import { isDesktopRuntime } from '@/services/runtime';
 // boundary-ignore: getSecretState is a pure env/keychain probe with no service dependencies
@@ -329,6 +330,7 @@ const TECH_PANELS: Record<string, PanelConfig> = {
   dev: { name: 'Developer Community', enabled: true, priority: 2 },
   github: { name: 'GitHub Trending', enabled: true, priority: 1 },
   'zhihu-hot': { name: 'Zhihu Hot List', enabled: true, priority: 1 },
+  ...(isLoomDashboard ? { 'zhihu-follow': { name: '知乎关注', enabled: true, priority: 1 as const } } : {}),
   ipo: { name: 'IPO & SPAC', enabled: true, priority: 2 },
   polymarket: { name: 'Tech Predictions', enabled: true, priority: 2 },
   funding: { name: 'Funding & VC', enabled: true, priority: 1 },

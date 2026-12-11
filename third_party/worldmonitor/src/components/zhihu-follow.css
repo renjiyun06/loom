@@ -1,0 +1,11 @@
+.zhihu-follow-body { padding: 4px 12px 12px; line-height: 1.5; }
+.zf-controls { display: flex; gap: 6px; align-items: center; }
+.zhihu-follow-body button { font: inherit; cursor: pointer; background: transparent; color: var(--text-dim); border: 1px solid var(--border); padding: 3px 8px; border-radius: 4px; }
+.zf-controls button[aria-pressed="true"] { color: var(--text); border-color: currentColor; }
+.zf-controls .zf-refresh { margin-inline-start: auto; }
+.zhihu-follow-body article { border-top: 1px solid var(--border); padding: 9px 0; }
+.zhihu-follow-body a { display: block; color: var(--text); overflow-wrap: anywhere; font-weight: 600; }
+.zhihu-follow-body a:hover { text-decoration: underline; }
+.zhihu-follow-body small, .zf-meta { display: block; color: var(--text-dim); font-size: 11px; }
+.zhihu-follow-body p { margin: 5px 0; }
+.zhihu-follow-body h3 { margin: 12px 0 5px; font: inherit; font-weight: 600; }

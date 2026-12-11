@@ -5,7 +5,7 @@ import { changesBetween, layoutKeys, type Layout, type LayoutRequest } from '../
 const marker = 'loom-layout-ack-v1';
 const endpoint = '/api/loom-layout';
 // main installs a fetch adapter for upstream APIs. This local route always belongs to this origin.
-const fetchLocal = window.fetch.bind(window);
+export const fetchLocal = window.fetch.bind(window);
 
 function snapshot(): Layout {
   const result: Layout = {};

@@ -87,7 +87,7 @@ async function selectPort(db, session, previous) {
 
 export async function sessionBrowser(action, session, directory = stateDirectory) {
   const listing = action === 'list' || action === 'status';
-  if (!listing && !['open', 'existing'].includes(action)) throw Error('未知的会话浏览器操作。');
+  if (!listing && !['open', 'existing', 'background'].includes(action)) throw Error('未知的会话浏览器操作。');
   if (!listing) checkBrowserSession(session);
   const db = new DatabaseSync(path.join(directory, 'session-browsers.sqlite'));
   try {
@@ -140,7 +140,8 @@ export async function sessionBrowser(action, session, directory = stateDirectory
       if (action === 'existing') throw Error('该会话当前没有可连接的浏览器。');
       port = await selectPort(db, session, previous?.port);
       const child = spawn(chromiumPath(), ['--user-data-dir=' + profile, '--remote-debugging-address=127.0.0.1',
-        '--remote-debugging-port=' + port, '--no-first-run', '--no-default-browser-check'], {detached:true, stdio:'ignore'});
+        '--remote-debugging-port=' + port, '--no-first-run', '--no-default-browser-check',
+        ...(action === 'background' ? ['--no-startup-window'] : [])], {detached:true, windowsHide:true, stdio:'ignore'});
       await new Promise((resolve, reject) => child.once('error', reject).once('spawn', resolve));
       child.unref();
       try {

@@ -279,7 +279,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   function openReader() {
     readerRequested = !details.openReader();
   }
-  return {show, hide, pause, reset, openReader, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
+  return {show, hide, pause, reset, openReader, leaveChat: desktopCanvas.leaveChat, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
 function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost, onPoolChanged}) {

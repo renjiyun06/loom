@@ -108,6 +108,7 @@ const draftTextPrefix = "loom-chat-draft:";
 const savedChatId = reloaded && history.state?.chatId;
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
+let backdropReader, panelOrigin;
 let restoreBusinessChat = reloaded && location.hash === "#business" ? history.state?.businessChatId : null;
 function rememberBusinessChat(id) {
   restoreBusinessChat = null;
@@ -347,6 +348,10 @@ function saveDraftText(id, text) {
   } catch { draft.storageWriteFailed = true; }
 }
 
+function loadedChatMessages() {
+  return Array.from(messageList.children, row => messageNodes.get(row.dataset.id).message);
+}
+
 function bindChat(id, leavingPosition) {
   if (id === chatId) return;
   const position = leavingPosition === undefined ? rememberChatPosition() : leavingPosition;
@@ -354,7 +359,7 @@ function bindChat(id, leavingPosition) {
     text: messageInput.value, files, error: $("composerError").textContent,
     history: position && {
       position, before: historyBefore, latest: latestSequence, activeMessageId, suspendedMessageId,
-      messages: Array.from(messageList.children, row => messageNodes.get(row.dataset.id).message),
+      messages: loadedChatMessages(),
     },
   });
   chatId = id;
@@ -418,47 +423,77 @@ async function readRecentChats(signal) {
   return snapshot;
 }
 
+// The full Chat page, a canvas session and the floating window share the same
+// reader and composer, including their draft, attachments and recording controls.
+function mountChatPanel(panel, id) {
+  const position = rememberChatPosition();
+  if (panel === $("mainChatFloat")) {
+    panelOrigin = {position, activeMessageId, suspendedMessageId, messages:loadedChatMessages()};
+  }
+  chatBeforePanel ??= chatId;
+  if (chatBottom.parentElement !== panel) panel.append(messageScroll, chatBottom);
+  bindChat(id, position);
+  resizeComposer();
+}
+function unmountChatPanel() {
+  const previous = chatBeforePanel;
+  panelOrigin = null;
+  chatReadingPosition = rememberChatPosition();
+  chatBeforePanel = undefined;
+  $("chat").append(messageScroll, chatBottom);
+  readingSurface = authenticated && workspacePage === "chat" ? "chat" : null;
+  if (authenticated && previous) bindChat(previous, chatReadingPosition);
+}
+// Keep the original conversation readable when its live composer is in the float.
+function syncChatBackdrop(visible) {
+  const host = $("chatBackdrop");
+  host.hidden = !visible;
+  if (!visible) {
+    backdropReader?.dispose();
+    backdropReader = null;
+    return;
+  }
+  if (backdropReader) return;
+  let rows = panelOrigin?.messages;
+  if (!rows?.length && chatBeforePanel === chatId) rows = loadedChatMessages();
+  if (!rows?.length) return;
+  backdropReader = createCardMessages(chatBeforePanel, host.querySelector("ol"));
+  backdropReader.render([rows], null, panelOrigin ?? {activeMessageId,suspendedMessageId});
+  host.scrollTop = panelOrigin?.position?.scrollTop ?? host.scrollHeight;
+}
+function canSwitchPanel() {
+  if (!recording && !toolbarAction) return true;
+  showToolbarNotice(recording ? "请先完成或取消录音，再切换会话。" : "会话操作完成后即可切换。", 3000);
+  return false;
+}
 function businessSessionChat() {
   const panel = $("businessSessionChat");
-  const floatingKey = "loom-business-main-chat-open";
   return {
-    element: panel, input: messageInput, messages: messageScroll, close: $("businessCloseChat") ?? panel.querySelector("header button"),
-    preferFloating: readLocalSetting(floatingKey) === "true",
-    rememberFloating: open => saveLocalSetting(floatingKey, String(open)),
+    element: panel, input: messageInput, messages: messageScroll, close: $("businessCloseChat"),
     restoreId: () => restoreBusinessChat,
     onClose: () => rememberBusinessChat(null),
     ids: () => registeredChats,
     openActivity: openTabActivity,
     onUnauthorized: activityClient.onUnauthorized,
-    recent: readRecentChats,
-    visit: recordChatVisit, canSwitch() {
-      if (!recording && !toolbarAction) return true;
-      showToolbarNotice(recording ? "请先完成或取消录音，再切换会话。" : "会话操作完成后即可切换。", 3000);
-      return false;
+    recent: readRecentChats, visit: recordChatVisit, canSwitch: canSwitchPanel,
+    prepareNode() {
+      if (!mainChatWindow.open) return true;
+      if (!canSwitchPanel()) return false;
+      mainChatWindow.reconcile(workspacePage, false);
+      return true;
     },
     show({sessionId, title}) {
-      const floating = panel.hasAttribute("data-floating");
-      rememberBusinessChat(floating ? null : sessionId);
-      const position = rememberChatPosition();
-      chatBeforePanel ??= chatId;
+      rememberBusinessChat(sessionId);
       $("businessSessionChatTitle").textContent = title;
-      composerSlot.hidden = floating;
-      if (chatBottom.parentElement !== panel) panel.append(messageScroll, chatBottom);
-      bindChat(sessionId, position);
+      mountChatPanel(panel, sessionId);
       syncWorkspacePage();
-      resizeComposer();
     },
     hide() {
       rememberBusinessChat(null);
-      const previous = chatBeforePanel;
-      chatReadingPosition = rememberChatPosition();
-      chatBeforePanel = undefined;
-      composerSlot.hidden = false;
-      $("chat").append(messageScroll, chatBottom);
-      readingSurface = authenticated && workspacePage === "chat" ? "chat" : null;
-      if (authenticated && previous) bindChat(previous, chatReadingPosition);
+      unmountChatPanel();
       syncChatPanels();
       syncVoiceSurface();
+      queueMicrotask(syncWorkspacePage);
     },
   };
 }
@@ -633,7 +668,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
     activityTab: $("phoneActivityTab"), queueTab: $("phoneQueueTab"),
     onQueueToggle(open) {
       drawerQueueOpen = open;
-      if (phoneNavigation.matches || readingSurface === "business") {
+      if (phoneNavigation.matches || readingSurface === "business" || readingSurface === "floating") {
         if (open && !document.hidden) callQueue?.show(); else callQueue?.hide();
       }
     }, businessTab: $("phoneBusinessTab"), worldTab: $("phoneWorldTab"), artifactsTab: $("phoneArtifactsTab"), openArtifact: openArtifactViewer,
@@ -655,6 +690,15 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
 });
 const chatRail = $("chatActivityRail");
 const worldMonitorPage = $("worldMonitorPage");
+const mainChatWindow = window.createMainChatWindow({
+  panel: $("mainChatFloat"), grip: $("mainChatGrip"), close: $("mainChatClose"),
+  frame: $("worldMonitorFrame"), frameOrigin: new URL($("worldMonitorLink").href).origin,
+  currentPage: () => workspacePage, canToggle: () => authenticated && canSwitchPanel(),
+  prepareOpen: () => { businessPage?.leaveChat(); rememberBusinessChat(null); },
+  mount: () => mountChatPanel($("mainChatFloat"), "main"), unmount: unmountChatPanel,
+  focusInput: () => messageInput.focus({preventScroll:true}), sync: syncWorkspacePage,
+  read: readLocalSetting, save: saveLocalSetting,
+});
 let worldMonitorRequest, worldMonitorRetry;
 async function loadWorldMonitor(signal) {
   let ready = false;
@@ -954,6 +998,8 @@ function syncWorkspacePage() {
     rememberBusinessChat(null);
   }
   const chat = page === "chat";
+  if (!business && chatBeforePanel && !mainChatWindow.open) businessPage?.leaveChat();
+  mainChatWindow.reconcile(page, authenticated && !restoreBusinessChat && $("businessSessionChat").hidden);
   const workspaceChatId = chatBeforePanel ?? chatId;
   $("navChat")?.setAttribute("aria-label", workspaceChatId);
   $("phoneReaderBack")?.setAttribute("aria-label", `返回聊天（${workspaceChatId}）`);
@@ -963,7 +1009,7 @@ function syncWorkspacePage() {
   const changed = workspacePage !== page;
   if (!chat || !authenticated || !phoneNavigation.matches) setPhoneHeaderExpanded(false);
   if (changed) zhihuReader?.hide();
-  const nextReader = authenticated && chat ? "chat" :
+  const nextReader = authenticated && mainChatWindow.open ? "floating" : authenticated && chat ? "chat" :
     business && chatBeforePanel && !phoneNavigation.matches ? "business" : null;
   const readerChanged = nextReader !== readingSurface;
   if (readerChanged) cancelChatSwipe?.();
@@ -974,7 +1020,8 @@ function syncWorkspacePage() {
   workspacePage = page;
   readingSurface = nextReader;
   warmSwipeNeighbors();
-  chatPane.hidden = readingSurface !== "chat";
+  chatPane.hidden = !chat;
+  syncChatBackdrop(chat && mainChatWindow.open);
   if ($("phoneReaderPage")) $("phoneReaderPage").hidden = !phoneReader;
   if (changed && authenticated && phoneNavigation.matches && !document.hidden) {
     const focusTarget = phoneReader ? $("phoneReaderBack") : chat ? phoneHeaderGrip : null;
@@ -1015,7 +1062,7 @@ function syncWorkspacePage() {
 }
 
 function syncChatPanels() {
-  const compact = phoneNavigation.matches || readingSurface === "business";
+  const compact = phoneNavigation.matches || readingSurface === "business" || readingSurface === "floating";
   const showRail = readingSurface === "chat" && !compact && Boolean(chatActivity || callQueue);
   const showDrawer = Boolean(readingSurface && compact && phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (chatRail) chatRail.hidden = !showRail;
@@ -1314,7 +1361,8 @@ navigator.serviceWorker?.addEventListener("message", event => {
 });
 
 function openReplyChat(chat, id) {
-  if (chatBeforePanel) businessPage.hide();
+  mainChatWindow.dismiss("chat");
+  if (chatBeforePanel) businessPage?.leaveChat();
   location.hash = "chat";
   bindChat(chat);
   recordChatVisit(chat);
@@ -1724,6 +1772,7 @@ function resetChatView(switching = false) {
 }
 
 function leaveChat(message = "") {
+  mainChatWindow.reconcile(workspacePage, false);
   rememberBusinessChat(null);
   stopReplyNotifications();
   if ($("artifactViewer")?.open) $("artifactViewer").close();
@@ -1818,14 +1867,18 @@ async function refreshState() {
     if (opening) {
       messageInput.value = readDraftText(chatId);
       showEntryStatus("");
-      syncWorkspacePage();
-      syncReplyNotifications();
     } else if (activeMessageId !== previousActiveId || suspendedMessageId !== previousSuspendedId || wasBusy !== busy) {
       callQueue?.refresh();
     }
     for (const messages of missing.reverse()) renderMessagePage(messages);
     for (const batch of stateMessageBatches(state)) renderMessagePage(batch);
     $("emptyChat").hidden = messageNodes.size > 0;
+    if (opening) {
+      syncWorkspacePage();
+      syncReplyNotifications();
+      if (request !== poll) return; // Restoring the floating main chat can switch the active reader.
+    }
+    if (workspacePage === "chat" && mainChatWindow.open && !backdropReader) syncChatBackdrop(true);
     draft.boardIndex = state.boardIndex ?? [];
     syncRailBoards(draft.boardIndex);
     if (previousActiveId && previousActiveId !== activeMessageId) {
@@ -3118,7 +3171,7 @@ function currentRecordButton() {
 }
 
 function voiceInComposer() {
-  return workspacePage === "chat" || (interactiveBusinessPage() && chatBeforePanel !== undefined && !composerSlot.hidden);
+  return mainChatWindow.open || workspacePage === "chat" || (interactiveBusinessPage() && chatBeforePanel !== undefined && !composerSlot.hidden);
 }
 
 function inlineRecordButton() {

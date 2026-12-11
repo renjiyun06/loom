@@ -17,6 +17,7 @@
     <script src="/call-queue.js" defer></script>
     <script src="/voice-player.js" defer></script>
     <script src="/vendor/katex.min.js" defer></script>
+    <script src="/main-chat-window.js" defer></script>
     <script src="/app.js" defer></script>
   </head>
   <body>
@@ -249,6 +250,9 @@ SOFTWARE.</metadata>
             <div id="railBoardList" class="rail-board-list" tabindex="0" aria-label="会话画板列表"></div>
           </section>
         </aside>
+        <div class="message-scroll" id="chatBackdrop" aria-label="原会话记录" hidden>
+          <div class="history"><ol class="message-list"></ol></div>
+        </div>
         <div class="message-scroll" id="messageScroll" tabindex="-1" aria-label="聊天记录">
           <div class="history">
             <button class="quiet load-history" type="button" id="loadHistory" hidden>加载更早的消息</button>
@@ -467,7 +471,6 @@ SOFTWARE.</metadata>
             <button type="button" id="businessFit" aria-label="适应画布"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-scan"></use></svg></button>
             <button type="button" id="businessReset" aria-label="还原布局"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-rotate-ccw"></use></svg></button>
             <button type="button" id="businessDepth" aria-label="多层视图" title="多层视图" aria-pressed="false" aria-controls="businessOrbit" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-layers"></use></svg></button>
-            <button type="button" id="businessMainChatToggle" aria-label="主会话浮窗" aria-pressed="false" aria-controls="businessSessionChat"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg></button>
             <div class="workspace-voice" id="businessToolbarVoice" hidden>
               <button class="quiet composer-icon" type="button" id="businessToolbarRecord" aria-label="开始main录音" aria-controls="inlineVoice" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-mic"></use></svg></button>
             </div>
@@ -481,6 +484,13 @@ SOFTWARE.</metadata>
         </div>
         <iframe id="worldMonitorFrame" title="World Monitor 原版界面" referrerpolicy="no-referrer" allow="fullscreen" hidden></iframe>
       </main>
+      <section id="mainChatFloat" class="bc-standing-chat" data-floating aria-labelledby="mainChatFloatTitle" aria-keyshortcuts="Alt+J" hidden>
+        <header id="mainChatGrip" tabindex="0" aria-label="移动主会话，拖动或使用方向键">
+          <h2 id="mainChatFloatTitle">主会话</h2>
+          <kbd>Alt + J</kbd>
+          <button id="mainChatClose" type="button" class="quiet" aria-label="收起主会话"><svg class="ui-icon" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
+        </header>
+      </section>
       <div class="canvas-toolbar business-tools workspace-voice-dock" id="workspaceVoiceDock" hidden></div>
     </div>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">

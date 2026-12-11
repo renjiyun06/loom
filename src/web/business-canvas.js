@@ -1485,5 +1485,5 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     svg.replaceChildren();
   }
   resize();
-  return { update, fit, zoomBy, reset, resize, destroy, openPanel, leaveDepth: () => depth?.leave(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
+  return { update, fit, zoomBy, reset, resize, destroy, openPanel, leaveDepth: () => depth?.leave(), leaveChat: () => depth?.leaveChat(), toggleDetails, positionVoicePanel, playHandoff, clearPlayback: () => finishFlight(false) };
 }

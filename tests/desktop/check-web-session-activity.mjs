@@ -1323,116 +1323,102 @@ async function verifyDepthView(page) {
 }
 
 async function verifyFloatingMainChat(page, origin, publishReply) {
-  const toggle = '#businessMainChatToggle';
-  const panel = '#businessSessionChat[data-floating]';
-  const reader = panel + ' #messageScroll';
-  const mic = '#businessTools #recordButton';
-  await page.setViewport({width:1280, height:760});
+  const panel = '#mainChatFloat', field = panel + ' #messageInput';
+  const shortcut = async () => {
+    await page.keyboard.down('Alt');
+    try { await page.keyboard.press('KeyJ'); } finally { await page.keyboard.up('Alt'); }
+  };
+  const position = () => page.$eval(panel, el => {
+    const {x,y} = el.getBoundingClientRect(); return {x,y};
+  });
+  const dragTo = async (x,y) => {
+    const grip = await page.$eval('#mainChatGrip', el => {
+      const box = el.getBoundingClientRect(); return {x:box.x+20, y:box.y+10};
+    });
+    await page.mouse.move(grip.x,grip.y);
+    await page.mouse.down();
+    await page.mouse.move(x+20,y+10,{steps:8});
+    await page.mouse.up();
+    assert.deepEqual(await position(),{x,y});
+  };
+  await page.setViewport({width:1280,height:760});
   await page.goto(origin + '#chat');
-  await page.waitForSelector('#chat textarea', {visible:true});
-  await page.type('#chat textarea', '主会话文字草稿');
-  const draft = await page.$eval('#chat textarea', el => el.value);
+  await page.waitForSelector('#chat #messageInput',{visible:true});
+  await page.type('#chat #messageInput','主会话文字草稿');
+  const draft = await page.$eval('#chat #messageInput',el=>el.value);
   await page.click('#chatSession');
   await page.click('#chatOptions [data-id="cedar"]');
   await page.click('#navBusiness');
-  await page.waitForSelector('#businessKeyboardButton', {visible:true});
-  const cardX = () => page.$eval('#businessKeyboardButton', el => el.getBoundingClientRect().x);
-  const initialX = await cardX();
-  await page.click(toggle);
-  await page.waitForSelector(reader, {visible:true});
-  assert.ok(await page.$eval(panel, el => {
-    const style = getComputedStyle(el);
-    return style.borderWidth === '0px' && style.borderRadius === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
-      ['header', 'h2#businessSessionChatTitle', '#businessCloseChat', '#composer', 'textarea', '#sendButton', '#sessionToolbar']
-        .every(selector => !el.querySelector(selector).checkVisibility());
-  }));
-  assert.equal(await cardX(), initialX);
-  assert.equal(await page.$eval(toggle, el => el.getAttribute('aria-pressed')), 'true');
-  await page.waitForSelector(panel + ' #phoneActivityToggle', {visible:true});
-  const position = () => page.$eval(panel, el => el.getBoundingClientRect().toJSON());
-  const rect = await position();
-  assert.ok(rect.left > 600 && rect.right <= 1280);
-  const fade = () => page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).opacity === '0.54', {}, panel);
-  const opaque = () => page.waitForFunction(sel => getComputedStyle(document.querySelector(sel)).opacity === '1', {}, panel);
-  await fade();
-  await page.hover(reader);
-  await opaque();
-  await page.focus(reader);
-  const blank = await page.$eval('#businessCanvas', svg => {
-    const r = svg.getBoundingClientRect();
-    for (let y = r.top + 12; y < r.bottom - 40; y += 24) {
-      for (let x = r.left + 12; x < r.left + r.width / 2; x += 24) {
-        if (document.elementFromPoint(x, y) === svg) return {x, y};
-      }
-    }
-  });
-  assert.ok(blank);
-  await page.mouse.move(blank.x, blank.y);
-  await opaque();
-  await page.mouse.down();
-  await page.mouse.move(blank.x + 75, blank.y + 35, {steps:6});
-  await page.mouse.up();
-  await fade();
-  assert.ok(Math.abs(await cardX() - initialX) > 60);
-  await page.click('#businessZoomIn');
-  assert.deepEqual(await position(), rect);
-  await page.click('#businessDepth');
-  await page.waitForFunction(() => document.querySelector('.bc-depth-decor')?.style.opacity === '1');
-  await page.focus('#businessOrbit');
-  await page.keyboard.press('ArrowRight');
-  assert.deepEqual(await position(), rect);
-  await page.click('#businessDepth');
-  await page.waitForSelector('#businessOrbit', {hidden:true});
-  await page.click(panel + ' #phoneActivityToggle');
-  await page.waitForSelector(panel + ' #phoneActivityContent', {visible:true});
-  await page.click(panel + ' #phoneActivityToggle');
-  await page.focus(panel + ' #phoneActivityToggle');
-  await page.keyboard.press('ArrowDown');
-  assert.equal(await page.$eval('#phoneActivityDrawer', el => el.hasAttribute('data-folded')), false);
-  await page.click(mic);
-  await page.waitForSelector('#businessTools #toggleRecording[aria-label="暂停录音"]:enabled', {visible:true});
-  assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
-  const sent = page.waitForRequest(req => new URL(req.url()).pathname === '/api/messages' && req.method() === 'POST');
-  await page.click('#businessTools #confirmRecording');
-  const body = await (await sent).fetchPostData();
-  assert.match(body, /name="audio"; filename=/);
-  assert.doesNotMatch(body, /主会话文字草稿/);
-  publishReply();
-  await page.waitForSelector(panel + ' [data-id="floating-reply"]', {visible:true});
-  await page.click('#navChat');
-  await page.waitForSelector('#chat textarea', {visible:true});
-  assert.equal(await page.$eval('#chatSessionName', el => el.textContent), 'cedar');
-  await page.click('#navBusiness');
-  await page.waitForSelector(reader, {visible:true});
+  await page.waitForSelector('#businessKeyboardButton',{visible:true});
+  assert.equal(await page.$('#businessMainChatToggle'),null);
+  await shortcut();
+  await page.waitForSelector(field,{visible:true});
+  assert.equal(await page.$eval(field,el=>el.value),draft);
+  assert.ok(await page.$eval(panel,el=>getComputedStyle(el).borderWidth === '0px'));
+  await dragTo(128,92);
   await page.reload();
-  await page.waitForSelector(reader, {visible:true});
-  await page.click('#businessFit');
-  await page.$eval('.bc-keyboard-button[data-session="cedar"]', el => el.click());
-  await page.waitForSelector('#businessChatTabs [data-id="cedar"][aria-pressed="true"]', {visible:true});
+  await page.waitForSelector(field,{visible:true});
+  assert.deepEqual(await position(),{x:128,y:92});
+  await page.waitForSelector('.bc-keyboard-button[data-session="cedar"]');
+  await page.$eval('.bc-keyboard-button[data-session="cedar"]',el=>el.click());
+  await page.waitForSelector('#businessChatTabs [data-id="cedar"][aria-pressed="true"]',{visible:true});
+  await page.waitForSelector(panel,{hidden:true});
   await page.waitForFunction(() => document.activeElement === document.querySelector('#businessSessionChat textarea'));
   await page.click('#businessCloseChat');
-  await page.waitForSelector(reader, {visible:true});
-  await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message',
-    {data:{type:'open-reply', chat:'main', id:'floating-reply'}})));
-  await page.waitForSelector('#chat textarea', {visible:true});
-  assert.equal(await page.$eval('#chatSessionName', el => el.textContent), 'main');
-  assert.equal(await page.$eval('#chat textarea', el => el.value), draft);
-  await page.click('#navBusiness');
-  await page.waitForSelector(reader, {visible:true});
-  await page.setViewport({width:390, height:844, hasTouch:true, isMobile:true});
-  await page.waitForSelector('#phoneBusinessCanvas', {visible:true});
-  await page.waitForSelector('#businessSessionChat', {hidden:true});
-  await page.setViewport({width:1280, height:760});
-  await page.waitForSelector(reader, {visible:true});
-  await page.click(toggle);
-  await page.focus(toggle);
-  await page.keyboard.press('Enter');
-  await page.waitForFunction(sel => document.activeElement === document.querySelector(sel), {}, reader);
-  await page.click(toggle);
-  await page.waitForSelector('#businessSessionChat', {hidden:true});
+  await page.waitForSelector(field,{visible:true});
+  assert.deepEqual(await position(),{x:128,y:92});
+  publishReply();
+  await page.waitForSelector(panel+' [data-id="floating-reply"]',{visible:true});
+  await page.click('#navActivity');
+  await page.waitForSelector(panel,{hidden:true});
+  await shortcut();
+  await page.waitForSelector(field,{visible:true});
+  await dragTo(510,50);
+  await page.click('#navWorldMonitor');
+  await page.waitForSelector('#worldMonitorFrame',{visible:true});
+  const frame = await (await page.$('#worldMonitorFrame')).contentFrame();
+  await frame.waitForSelector('#map',{visible:true});
+  await frame.click('#map');
+  await shortcut();
+  await page.waitForSelector(field,{visible:true});
+  await dragTo(310,115);
+  await shortcut();
+  await page.waitForSelector(panel,{hidden:true});
+  await frame.click('#map');
+  await shortcut();
+  await page.waitForSelector(field,{visible:true});
+  assert.deepEqual(await position(),{x:310,y:115});
   await page.reload();
-  await page.waitForSelector('#businessKeyboardButton', {visible:true});
-  assert.equal(await page.$eval(toggle, el => el.getAttribute('aria-pressed')), 'false');
+  await page.waitForSelector(field,{visible:true});
+  assert.deepEqual(await position(),{x:310,y:115});
+  await page.click('#navActivity');
+  await page.waitForFunction(()=>document.querySelector('#mainChatFloat').getBoundingClientRect().x===510);
+  await shortcut();
+  await page.waitForSelector(panel,{hidden:true});
+  await page.click('#navBusiness');
+  await page.waitForSelector(field,{visible:true});
+  assert.deepEqual(await position(),{x:128,y:92});
+  await page.setViewport({width:390,height:590});
+  await page.waitForFunction(()=>{const r=document.querySelector('#mainChatFloat').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight;});
+  await page.setViewport({width:1280,height:760});
+  await page.waitForFunction(()=>document.querySelector('#mainChatFloat').getBoundingClientRect().x===128);
+  await page.click('#mainChatClose');
+  await page.waitForSelector(panel,{hidden:true});
+  await page.click('#navChat');
+  await page.waitForFunction(()=>location.hash === '#chat' && workspacePage==='chat');
+  await page.waitForSelector('#chat #messageInput',{visible:true});
+  assert.equal(await page.$eval('#chatSessionName',el=>el.textContent),'cedar');
+  const underlying = await page.$$eval('#messageList > li',rows=>rows.map(row=>row.dataset.id));
+  await shortcut();
+  await page.waitForSelector(field,{visible:true});
+  assert.deepEqual(await page.$$eval('#chatBackdrop .message-list > li',rows=>rows.map(row=>row.dataset.id)), underlying);
+  assert.equal(await page.$eval(field,el=>el.value),draft);
+  const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/messages' && request.method() === 'POST');
+  await page.click(panel + ' #sendButton');
+  assert.ok((await (await sent).fetchPostData()).includes(draft));
+  await shortcut();
+  await page.waitForSelector('#chat #messageInput',{visible:true});
+  assert.equal(await page.$eval('#chatSessionName',el=>el.textContent),'cedar');
 }
 
 async function verifyCanvasKeyboard(page, publishChatActivity) {
@@ -2311,11 +2297,11 @@ async function verifyWorkspaceVoice(page, origin) {
   assert.ok(await page.$eval('#businessTools', tools => {
     const buttons = [...tools.querySelectorAll('button')].filter(b => b.checkVisibility());
     const rect = tools.getBoundingClientRect(), stage = tools.parentElement.getBoundingClientRect();
-    return buttons.length === 7 && buttons.at(-1).id === 'recordButton' &&
+    return buttons.length === 6 && buttons.at(-1).id === 'recordButton' &&
       buttons.every(b => b.offsetWidth <= 30 && b.offsetHeight <= 30) &&
       stage.right - rect.right < 12 && stage.bottom - rect.bottom < 12;
   }));
-  for (const id of ['businessZoomOut', 'businessZoomIn', 'businessFit', 'businessReset', 'businessDepth', 'businessMainChatToggle', 'recordButton']) {
+  for (const id of ['businessZoomOut', 'businessZoomIn', 'businessFit', 'businessReset', 'businessDepth', 'recordButton']) {
     await assertNoMouseFeedback(page, '#businessTools #' + id);
   }
   const canvasMic = await micRect();
@@ -2956,7 +2942,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
   assert.equal(await page.$eval('[data-node-id="project:chord"] .bc-subtitle', el => el.textContent), '1 份资料');
   assert.equal(await page.$('#businessPage .business-header, #businessHelp, #businessDetail, #businessHistory, #businessHistoryToggle'), null);
   assert.deepEqual(await page.$$eval('#businessPage .business-tools button', buttons => buttons.filter(b => b.checkVisibility()).map(b => b.id).sort()),
-    ['businessDepth', 'businessFit', 'businessMainChatToggle', 'businessReset', 'businessZoomIn', 'businessZoomOut', 'recordButton']);
+    ['businessDepth', 'businessFit', 'businessReset', 'businessZoomIn', 'businessZoomOut', 'recordButton']);
   const toolbar = await page.$eval('#businessReset', button => {
     const tools = button.closest('.business-tools').getBoundingClientRect();
     const stage = button.closest('.business-stage').getBoundingClientRect();
@@ -3606,10 +3592,11 @@ async function run() {
   const errors = [];
   const businessOnly = process.argv.includes('--business-only');
   const zhihuOnly = process.argv.includes('--zhihu-only');
+  const floatOnly = process.argv.includes('--floating-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
   const readerOnly = process.argv.includes('--world-reader-only');
-  if (!chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly && !readerOnly) await verifyActivityCards(errors);
+  if (!floatOnly && !chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly && !readerOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -3688,6 +3675,7 @@ async function run() {
     ['/vendor/katex.min.js', ['node_modules/katex/dist/katex.min.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
+    ['/main-chat-window.js', ['main-chat-window.js', 'application/javascript']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
     ['/session-activity.js', ['session-activity.js', 'application/javascript']], ['/pickers.js', ['pickers.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
@@ -3792,6 +3780,13 @@ async function run() {
     if (pathname === '/description-fixture') return request.respond({contentType:'text/html; charset=utf-8',body:'<h1>已核对的原页</h1>'});
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
     const asset = assets.get(pathname);
+    if (pathname === '/api/world-monitor/status') return request.respond({contentType:'application/json',body:'{"ready":true}'});
+    if (new URL(request.url()).hostname === 'wm.fixture.test') {
+      if (pathname === '/') return request.respond({contentType:'text/html',body:'<button id="map">地图</button><script type="module" src="/loom-main.js"></script>'});
+      if (pathname === '/loom-main.js') return request.respond({contentType:'text/javascript',
+        body:fs.readFileSync(path.join(root,'third_party/worldmonitor/src/loom-main.ts'),'utf8')});
+      return request.respond({contentType:'text/javascript',body:'export const startLayoutSync = async () => {}'});
+    }
     if (pathname === '/api/world-monitor/reader') {
       worldReads++;
       const now = Date.now(), source = {source:'通讯社',title:'港口公告',url:'https://example.org/port',published:now};
@@ -3802,7 +3797,7 @@ async function run() {
     if (asset) {
       const body = fs.readFileSync(path.join(root, 'src/web', asset[0]));
       return request.respond({contentType: asset[1] + '; charset=utf-8',
-        body:asset[0] === 'index.html' ? body.toString().replace('<html ', '<html data-world-monitor ') : body});
+        body:asset[0] === 'index.html' ? body.toString().replace('<html ', '<html data-world-monitor ').replace('http://127.0.0.1:3000/', 'https://wm.fixture.test/') : body});
     }
     if (pathname === '/api/boards' || pathname === '/api/chat/cedar/boards') {
       return request.respond({contentType:'application/json', body:JSON.stringify({id:searchParams.get('id'), revision:1,
@@ -4872,6 +4867,14 @@ async function run() {
       await verifyFloatingMainChat(shell, origin, () => canvasConversation.messages.push({
         id:'floating-reply', sequence:67, role:'assistant', text:'主会话收到语音。'}));
     } finally { canvasConversation = undefined; }
+  }
+  if (floatOnly) {
+    firstState.resolve();
+    canvasConversation = {messages:messages.slice(48), nextBefore:49, busy:false};
+    await verifyFloatingMainChat(shell,origin,() => canvasConversation.messages.push({id:'floating-reply',sequence:67,role:'assistant',text:'主会话收到回复。'}));
+    assert.deepEqual(errors,[]);
+    console.log('Floating main chat shortcut, drag, per-page restoration and frame focus passed.');
+    return;
   }
   if (voiceToolsOnly) {
     firstState.resolve();

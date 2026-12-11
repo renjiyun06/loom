@@ -51,13 +51,13 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, sessionChat, onReaderHost}) {
+export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, sessionChat}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
   const voicePanel = byId("businessVoicePanel");
   const sessions = new Map();
   let topology, topologyKey, sources, sourcesKey, cursor, recentCount;
-  let visible = false, frame = 0, readerRequested = false;
+  let visible = false, frame = 0;
   let topologyError = "", overviewError = "", sourceError = "", handoffError = "";
 
   function showNotice() {
@@ -68,7 +68,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     }
   }
 
-  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, isInteractiveChat, createCardMessages, onReaderHost,
+  const details = createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, isInteractiveChat, createCardMessages,
     onPoolChanged() { dataFeed.refresh(); },
     onToggle(id, open) {
       desktopCanvas.toggleDetails(id, open);
@@ -113,15 +113,13 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   function paint() {
     frame = 0;
     if (!visible) return;
-    const graph = businessComponents({sessions: Array.from(sessions.values()), topology, sources, recentCount,
-      showZhihuReader: canvas !== phoneCanvas});
+    const graph = businessComponents({sessions: Array.from(sessions.values()), topology, sources, recentCount});
     details.reconcile(graph.nodes.filter(node => node.kind === "session").map(node => node.sessionId));
     if (canvas === phoneCanvas) {
       const queue = graph.nodes.find(node => node.id === "call-queue");
       if (queue) queue.subtitle = details.queueSummary().label;
     }
     canvas.update(graph);
-    if (readerRequested && details.openReader()) readerRequested = false;
   }
   function schedulePaint() {
     if (visible && !frame) frame = requestAnimationFrame(paint);
@@ -244,7 +242,6 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   function hide() {
     pause();
     desktopCanvas.leaveDepth();
-    readerRequested = false;
   }
   function reset() {
     hide();
@@ -256,49 +253,16 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     desktopCanvas.update({nodes: [], edges: []});
     phoneCanvas.update({nodes: [], edges: []});
   }
-  function openReader() {
-    readerRequested = !details.openReader();
-  }
-  return {show, hide, pause, reset, openReader, leaveChat: desktopCanvas.leaveChat, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
+  return {show, hide, pause, reset, leaveChat: desktopCanvas.leaveChat, refreshChatEntries: schedulePaint, positionVoicePanel: desktopCanvas.positionVoicePanel};
 }
 
-function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onReaderHost, onPoolChanged}) {
+function createBusinessSessionDetails({api, sessions, renderReply, openSummaries, onUnauthorized, onToggle, isInteractiveChat, createCardMessages, onQueueChange, onPoolChanged}) {
   const activities = new Set();
   const sharedFeedViews = new Set();
   let phoneCanvasVisible = false;
   let registered = [], queueView, jokeView;
   let visible = false, nextId = 0, overviewNotice = "", queueData, queueKey, queueNotice = "正在读取队列…";
   const emptyQueue = {current: null, waiting: []};
-  let readerView;
-
-  function syncReader() {
-    onReaderHost(visible && readerView && !readerView.body.hidden ? readerView.body : null);
-  }
-  function createReaderView() {
-    const body = element("section", "bc-detail-body bc-zhihu-body");
-    body.id = "businessZhihu";
-    body.hidden = true;
-    body.tabIndex = 0;
-    body.setAttribute("aria-label", "知乎推荐阅读流");
-    const toggle = readerToggle(body, "展开知乎推荐");
-    toggle.addEventListener("click", () => {
-      const open = body.hidden;
-      body.hidden = !open;
-      toggle.setAttribute("aria-expanded", String(open));
-      toggle.setAttribute("aria-label", open ? "收起知乎推荐" : "展开知乎推荐");
-      history.replaceState({...history.state, zhihuOpen: open ? "business" : null}, "");
-      onToggle("zhihu", open);
-      syncReader();
-    });
-    return {toggle, body, dispose() { readerView = undefined; syncReader(); }};
-  }
-  function openReader() {
-    if (visible && readerView) {
-      if (readerView.body.hidden) readerView.toggle.click();
-      return true;
-    }
-    return false;
-  }
 
   function element(tag, className, value) {
     const el = document.createElement(tag);
@@ -1318,7 +1282,6 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     if (kind === "mobiusReader") return createMobiusCard(programPanel(node, actions, "mobius-reader", node.title),
       {api, element, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});
     if (kind === "sessionBrowsers") return createSessionBrowsers(node, actions);
-    if (kind === "zhihu") return readerView = createReaderView();
     if (kind === "joke") return jokeView = createJoke(node);
     if (kind === "project") return createProject(node, actions);
     if (kind === "queue") return queueView || createQueue();
@@ -1346,7 +1309,6 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     visible = !phone;
     phoneCanvasVisible = phone;
     for (const view of sharedFeedViews) view.syncFeed();
-    syncReader();
     jokeView?.syncFeed();
     queueFeed.show();
     for (const view of activities.values()) view.sync();
@@ -1355,7 +1317,6 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     visible = false;
     phoneCanvasVisible = false;
     for (const view of sharedFeedViews) view.syncFeed();
-    syncReader();
     jokeView?.syncFeed();
     queueFeed.hide();
     for (const view of activities.values()) view.sync();
@@ -1368,5 +1329,5 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     queueNotice = "正在读取队列…";
     overviewNotice = "";
   }
-  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset, openReader};
+  return {get, updateSession, setOverviewStatus, reconcile, queueSummary, show, hide, reset};
 }

@@ -11,7 +11,6 @@ web class compile: 'businessInventory
  ^ Dictionary new
   at: ''projects'' put: (projects ifNotNil: [ projects list collect: [ :p | self canvasProject: p messageCounts: counts ] ]);
   at: ''programs'' put: (LoomBusinessPrograms list collect: [ :entry | self canvasProgram: entry ]);
-  at: ''zhihu'' put: (Smalltalk globals includesKey: #LoomZhihuReader);
   at: ''schedules'' put: (scheduler ifNotNil: [ scheduler tasks ]);
   yourself'.
 web class compile: 'canvasProject: project

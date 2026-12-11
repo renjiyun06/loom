@@ -69,7 +69,6 @@ const assets = new Map([
   ['/vendor/chord-geometry.mjs', ['vendor/chord-geometry.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/katex.min.js', ['node_modules/katex/dist/katex.min.js', 'text/javascript; charset=utf-8']],
   ['/artifact-viewer.js', ['artifact-viewer.js', 'text/javascript; charset=utf-8']],
-  ['/zhihu-reader.js', ['zhihu-reader.js', 'text/javascript; charset=utf-8']],
   ['/business-page.js', ['business-page.js', 'text/javascript; charset=utf-8']],
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
@@ -197,12 +196,6 @@ const liveActions = {
       throw new WebError(502, error.code === 1 && error.stderr?.trim() ? error.stderr.trim().slice(0, 200) : '暂时无法读取 Möbius。');
     }
   },
-  zhihuFeed: (topic, cursor) => gt(`LoomZhihuReader feed: ${smalltalkString(topic)} before: ${cursor}`),
-  zhihuView: (before, after) => gt(`LoomZhihuReader viewBefore: ${before} after: ${after}`),
-  zhihuSelect: (topic, revision) => gt(`LoomZhihuReader selectTopic: ${smalltalkString(topic)} revision: ${revision}`),
-  zhihuItem: id => gt(`LoomZhihuReader contentAt: ${smalltalkString(id)}`),
-  zhihuRun: (enabled, topic, revision) => gt(`LoomZhihuReader running: ${enabled === true} topic: ${smalltalkString(topic)} revision: ${revision}`),
-  zhihuRule: rule => gt(`LoomZhihuReader saveRule: ${smalltalkJson(rule)}`),
   businessInventory: () => gt('LMWebConversation businessInventory'),
   worldTextStatus: () => gt('LoomWorldText status'),
   resizeWorldText: (group, desired) => gt(`LoomWorldText resize: ${smalltalkString(group)} to: ${desired}`, 30000),
@@ -698,7 +691,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
-      '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
+      '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
       '/api/business/sources', '/api/business/recent-chats', '/api/preferences/chat-tabs', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
       '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
@@ -825,37 +818,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
       if (!page) throw new WebError(404, '找不到这个会话。');
       respond(response, 200, page);
-    } else if (method === 'GET' && url.pathname === '/api/zhihu') {
-      const topic = url.searchParams.get('topic') ?? '';
-      const cursor = Number(url.searchParams.get('before') || 0);
-      const after = Number(url.searchParams.get('after') || 0);
-      if (!/^[a-zA-Z0-9-]{0,96}$/.test(topic) || !Number.isSafeInteger(cursor) || cursor < 0 ||
-          !Number.isSafeInteger(after) || after < 0 || (cursor && after)) throw new WebError(400, '阅读流参数无效。');
-      respond(response, 200, url.searchParams.has('topic') ? await bridge.zhihuFeed(topic, cursor) : await bridge.zhihuView(cursor, after));
     } else if (method === 'GET' && url.pathname === '/api/zhihu/brief') {
       respond(response, 200, await readZhihuBrief(hasWorldMonitor ? readFollow : null));
-    } else if (method === 'GET' && url.pathname === '/api/zhihu/item') {
-      const id = url.searchParams.get('id') ?? '';
-      if (!/^(article|answer)-\d+$/.test(id)) throw new WebError(400, '文章编号无效。');
-      const item = await bridge.zhihuItem(id);
-      if (!item) throw new WebError(404, '没有找到本地正文。');
-      respond(response, 200, item);
-    } else if (method === 'POST' && ['/api/zhihu/run', '/api/zhihu/select'].includes(url.pathname)) {
-      const body = await jsonBody(request, 1024, '运行状态');
-      if (typeof body?.topic !== 'string' || !/^[a-zA-Z0-9-]{1,96}$/.test(body.topic) ||
-          !Number.isSafeInteger(body.revision) || body.revision < 0) throw new WebError(400, '请选择主题并刷新运行状态。');
-      if (url.pathname.endsWith('/select')) respond(response, 200, await bridge.zhihuSelect(body.topic, body.revision));
-      else {
-        if (typeof body.enabled !== 'boolean') throw new WebError(400, '启动状态无效。');
-        respond(response, 200, await bridge.zhihuRun(body.enabled, body.topic, body.revision));
-      }
-    } else if (method === 'POST' && url.pathname === '/api/zhihu/rule') {
-      const rule = await jsonBody(request, 32000, '筛选规则');
-      if (typeof rule?.id !== 'string' || !/^[a-zA-Z0-9-]{1,96}$/.test(rule.id) ||
-        typeof rule.name !== 'string' || !rule.name.trim() || rule.name.length > 64 ||
-        typeof rule.prompt !== 'string' || !rule.prompt.trim() || rule.prompt.length > 4000 ||
-        typeof rule.enabled !== 'boolean' || !Number.isSafeInteger(rule.version) || rule.version < 0) throw new WebError(400, '请检查规则名称与筛选条件。');
-      respond(response, 200, {ok: await bridge.zhihuRule(rule)});
     } else if (method === 'GET' && url.pathname === '/api/business/mobius') {
       const params = url.searchParams;
       const spec = Object.fromEntries(params);

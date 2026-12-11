@@ -501,7 +501,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
-    const preferred = ["materialIndex", "mobiusReader"].includes(slot.kind) || phoneReader(slot) ? Math.min(600, width * .92) : slot.kind === "zhihu" ? Math.min(540, width * .54) :
+    const preferred = ["materialIndex", "mobiusReader"].includes(slot.kind) || phoneReader(slot) ? Math.min(600, width * .92) :
       slot.headerToggle ? Math.min(380, width * .425) : 356;
     return Math.max(node.data.width, Math.min(preferred, Math.max(120, width - 24)) * slot.unit);
   }
@@ -607,7 +607,6 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
       const panelHeight = slot.kind === "worldText" ? Math.min(350, Math.max(96, height * .58)) :
         ["materialIndex", "mobiusReader"].includes(slot.kind) || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
-        slot.kind === "zhihu" ? Math.min(430, Math.max(140, height * .54)) :
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
       slot.panel.setAttribute("height", panelHeight);
@@ -1159,7 +1158,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         group.append(element("g"));
         const sharedKind = sharedDetailKind(n);
         const kind = sharedKind ?? (n.jokeReady !== undefined ? "joke" : n.sessionId ? "activity" :
-          n.id === "zhihu" ? "zhihu" : n.id === "call-queue" ? "queue" : null);
+          n.id === "call-queue" ? "queue" : null);
         const getDetail = sharedKind ? sharedDetails : details?.get;
         if (getDetail && kind) {
           const view = getDetail(kind, n, {openArtifact, toggleDetails, readOnly});
@@ -1169,7 +1168,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
           summary.append(view.controls ?? toggle);
           panel.append(body);
           group.append(summary, panel);
-          const headerToggle = kind !== "activity" && (!!sharedKind || ["joke", "zhihu"].includes(kind));
+          const headerToggle = kind !== "activity" && (!!sharedKind || kind === "joke");
           detailSlots.set(n.id, {...view, kind, summary, panel, headerToggle, unit: 1});
           if (kind === "queue") for (const child of body.children) queueObserver.observe(child);
         }

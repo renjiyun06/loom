@@ -950,7 +950,7 @@ function businessFixture(pathname, params) {
   if (pathname === '/api/business/sources') {
     const channel = (total, pending) => ({ready: true, total, pending, latestAt: createdAt});
     return {indexActivity:{running:1}, channels: {web: channel(123456789, 9876543), mail: channel(24, 2), weixin: channel(13, 0)},
-      inventory: {zhihu: true, projects: [{id: 'chord', name: '几何课程', sessionIds: ['cedar'], messageCount: 3,
+      inventory: {projects: [{id: 'chord', name: '几何课程', sessionIds: ['cedar'], messageCount: 3,
         artifactCount: 1, materialCount: 1, materialNames: ['练习样稿.pdf'], materials:[{id:'exercise',name:'练习样稿.pdf'}],
         snapshot: {generatedAt: createdAt, firstSequence: 1, lastSequence: 3, turnCount: 3}},
         {id: 'new-project', name: '新项目', sessionIds: [], messageCount: 0, materialCount: 0, snapshot: null}], programs: [
@@ -2052,7 +2052,7 @@ async function snapshotActivity(page, selector) {
 
 async function verifyWorkspaceVoice(page, origin) {
   await page.setViewport({width:1280, height:760, isMobile:false, hasTouch:false});
-  await page.goto(origin + '#activity');
+  await page.goto(origin + '?world-monitor#activity');
   await page.waitForSelector('#navActivity[aria-current="page"]', {visible:true});
   const inline = '#inlineVoice';
   const active = inline + ' #toggleRecording[aria-label="暂停录音"]:enabled';
@@ -2284,9 +2284,7 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.$eval('#inlineVoiceControls', controls => Promise.all(controls.getAnimations().map(animation => animation.finished)));
   await page.tap(inline + ' #cancelRecording');
   await page.waitForSelector(inline, {hidden:true});
-  await page.evaluate(() => { location.hash = 'zhihu'; workspaceVoiceProbe.deny = true; });
-  await page.waitForSelector('#phoneReaderPage', {visible:true});
-  await assertNoCornerMic();
+  await page.evaluate(() => { workspaceVoiceProbe.deny = true; });
   await page.evaluate(() => { location.hash = 'business'; });
   await page.waitForSelector('#businessVoiceDock #recordButton', {visible:true});
   await openVoice();
@@ -2314,9 +2312,6 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.waitForSelector('.composer-actions #inlineVoice #toggleRecording:enabled', {visible:true});
   assert.equal(await page.$eval('#voiceDestination', el => el.innerText), 'main');
   await assertComposerRow();
-  await page.evaluate(() => { location.hash = 'zhihu'; });
-  await page.waitForSelector('#phoneReaderPage', {visible:true});
-  await assertNoCornerMic();
   await page.evaluate(() => { location.hash = 'business'; });
   await page.waitForSelector('#businessVoiceDock #inlineVoice #cancelRecording', {visible:true});
   await page.tap(inline + ' #cancelRecording');
@@ -3514,8 +3509,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
   assert.equal(new URL(page.url()).hash, '#chat');
   await page.tap('#recordButton');
   await page.waitForSelector('#inlineVoice #recordingStrip #toggleRecording:enabled', {visible: true});
-  await page.evaluate(() => { location.hash = 'zhihu'; });
-  await page.waitForSelector('#phoneReaderPage', {visible:true});
+  await page.evaluate(() => { location.hash = 'business'; });
+  await page.waitForSelector('#businessPage', {visible:true});
   await page.goBack();
   await page.waitForSelector('#inlineVoice #toggleRecording[aria-label="暂停录音"]', {visible:true});
   await assertWaveformBars(page, '#recordingStrip', 24);
@@ -3530,12 +3525,11 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
 async function run() {
   const errors = [];
   const businessOnly = process.argv.includes('--business-only');
-  const zhihuOnly = process.argv.includes('--zhihu-only');
   const extensionOnly = process.argv.includes('--extension-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
   const drawerOnly = process.argv.includes('--phone-drawer-only');
-  if (!extensionOnly && !chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly && !drawerOnly) await verifyActivityCards(errors);
+  if (!extensionOnly && !chatOnly && !businessOnly && !voiceToolsOnly && !drawerOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -3599,7 +3593,6 @@ async function run() {
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
     ['/world-monitor-reader.js', ['world-monitor-reader.js', 'application/javascript']],
-    ['/zhihu-reader.js', ['zhihu-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
     ['/material-index-card.js', ['material-index-card.js', 'application/javascript']],
@@ -3694,23 +3687,6 @@ async function run() {
   let modeWriteGate;
   let requestsFixture = createSessionRequestsFixture();
   const signedOutRequestReads = [];
-  const readerRules = [{id: 'ai', name: 'AI 实证', enabled: 1}, {id: 'math', name: '数学推导', enabled: 1}];
-  const story = n => ({id: 'answer-' + n, cursor: n, title: '一次对照实验 ' + n,
-    url: 'https://www.zhihu.com/question/1/answer/' + n, summary: '作者记录了实验结果。',
-    matches: [{name: 'AI 实证', reason: '列出了测量结果。'}]});
-  const readerRequests = [], readerCommands = [], rounds = new Map();
-  let readerTopic = 'ai', readerRevision = 0;
-  function readerState() {
-    const round = rounds.get(readerTopic);
-    const status = round?.status || 'idle';
-    return {topic: readerTopic, revision: readerRevision, running: status === 'running' ? 1 : 0,
-      runId: round?.token || null, status, rules: readerRules, notice: '',
-      phase: {idle:'待启动', running:'正在筛选', paused:'已暂停'}[status]};
-  }
-  function addMatch(n) {
-    const item = story(n);
-    rounds.get(readerTopic).items.push(item);
-  }
   let worldReads = 0;
   let briefReads = 0;
   shell.on('request', async request => {
@@ -3737,7 +3713,7 @@ async function run() {
     if (asset) {
       const body = fs.readFileSync(path.join(root, 'src/web', asset[0]));
       return request.respond({contentType: asset[1] + '; charset=utf-8',
-        body:drawerOnly && asset[0] === 'index.html' ? body.toString().replace('<html ', '<html data-world-monitor ').replace('http://127.0.0.1:3000/', 'https://wm.fixture.test/') : body});
+        body:(drawerOnly || searchParams.has('world-monitor')) && asset[0] === 'index.html' ? body.toString().replace('<html ', '<html data-world-monitor ').replace('http://127.0.0.1:3000/', 'https://wm.fixture.test/') : body});
     }
     if (pathname === '/api/boards' || pathname === '/api/chat/cedar/boards') {
       return request.respond({contentType:'application/json', body:JSON.stringify({id:searchParams.get('id'), revision:1,
@@ -3867,33 +3843,6 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
-    if (pathname.startsWith('/api/zhihu')) {
-      readerRequests.push(pathname + search);
-      let rows = [];
-      if (pathname === '/api/zhihu') {
-        const after = Number(searchParams.get('after'));
-        rows = (rounds.get(readerTopic)?.items || []).filter(row => row.cursor > after);
-      } else if (pathname === '/api/zhihu/select' || pathname === '/api/zhihu/run') {
-        const command = JSON.parse(request.postData());
-        readerCommands.push(command);
-        assert.equal(command.revision, readerRevision);
-        readerRevision++;
-        const round = rounds.get(readerTopic);
-        if (pathname.endsWith('/select')) {
-          readerTopic = command.topic;
-        } else {
-          assert.equal(command.topic, readerTopic);
-          assert.notEqual(readerTopic, 'history');
-          if (command.enabled) {
-            for (const previous of rounds.values()) previous.status = 'paused';
-            rounds.set(readerTopic, {token:'run-' + readerRevision, status:'running', items:round?.items || []});
-          }
-          else round.status = 'paused';
-        }
-      } else return request.respond({status: 404});
-      return request.respond({contentType:'application/json',
-        body:JSON.stringify({...readerState(), items:rows.slice(0, 20), more:rows.length > 20})});
-    }
     if (pathname === '/api/business/global-reminders') {
       if (request.method() === 'POST') {
         const {revision, items} = JSON.parse(request.postData());
@@ -3971,105 +3920,10 @@ async function run() {
     return request.respond(data ? {contentType: 'application/json', body: JSON.stringify(data)} : {status: 404});
   });
   const origin = 'https://loom.fixture.test/';
-  async function checkReader() {
-    await shell.setViewport({width: 1280, height: 760});
-    await shell.goto(origin + '#business');
-    const card = '#businessCanvas [data-node-id="zhihu"]';
-    const toggle = card + ' .bc-reader-toggle';
-    await shell.waitForSelector(toggle);
-    assert.equal(await shell.$('#navZhihu, #zhihuPage'), null);
-    assert.equal(await shell.$eval(toggle, el => el.getAttribute('aria-expanded')), 'false');
-    const locationBefore = shell.url();
-    await shell.$eval(card, node => node.focus());
-    await shell.keyboard.press('Enter');
-    const selected = id => shell.waitForSelector('#zhTopics [data-topic="' + id + '"][aria-pressed="true"]', {visible:true});
-    const clickTopic = async id => {
-      await shell.click('#zhTopics [data-topic="' + id + '"]');
-      await selected(id);
-    };
-    const waitCount = n => shell.waitForFunction(n => document.querySelectorAll('.zh-story').length === n, {}, n);
-    const runLabel = text => shell.waitForFunction(text => {
-      const button = document.querySelector('#zhRun');
-      return button?.textContent === text && !button.disabled && !button.parentElement.hidden;
-    }, {}, text);
-    const scrollPanel = (id, value) => shell.$eval(id, (node, top) => {
-      node.scrollTop = top < 0 ? node.scrollHeight : top;
-      return node.scrollTop;
-    }, value);
-    await selected('ai');
-    await waitCount(0);
-    assert.equal(shell.url(), locationBefore);
-    assert.equal(await shell.title(), 'Loom 业务组件');
-    assert.equal(await shell.$('#businessZhihu form, #businessZhihu details'), null);
-    await runLabel('开启筛选');
-    await shell.click('#zhRun');
-    await runLabel('暂停筛选');
-    addMatch(43);
-    await shell.waitForSelector('.zh-story[data-id="answer-43"]', {visible:true});
-    for (let n = 44; n <= 64; n++) addMatch(n);
-    await shell.waitForSelector('.zh-story[data-id="answer-63"]');
-    await scrollPanel('#businessZhihu', -1);
-    await waitCount(22);
-    const position = await scrollPanel('#businessZhihu', 500);
-    assert.ok(position > 0);
-    addMatch(65);
-    await waitCount(23);
-    assert.equal(await shell.$eval('#businessZhihu', p => p.scrollTop), position);
-    const ids = await shell.$$eval('.zh-story', nodes => nodes.map(row => row.dataset.id));
-    assert.deepEqual(ids, Array.from({length:23}, (_, i) => 'answer-' + (43 + i)));
-    await shell.reload({waitUntil:'domcontentloaded'});
-    await selected('ai');
-    await runLabel('暂停筛选');
-    await shell.waitForFunction(top => Math.abs(document.querySelector('#businessZhihu').scrollTop - top) <= 1, {}, position);
-    assert.equal(readerCommands.length, 1);
-    const mark = await shell.evaluate(() => JSON.parse(localStorage.getItem('loom.zhihu.position.ai')));
-    assert.notEqual(mark.id, 'answer-43');
-    await clickTopic('math');
-    assert.equal(rounds.get('ai').status, 'running');
-    await runLabel('开启筛选');
-    await waitCount(0);
-    await shell.click('#zhRun');
-    await runLabel('暂停筛选');
-    assert.equal(rounds.get('ai').status, 'paused');
-    addMatch(66);
-    await shell.waitForSelector('.zh-story[data-id="answer-66"]');
-    await shell.click('#zhRun');
-    await runLabel('继续筛选');
-    assert.equal(rounds.get('math').status, 'paused');
-    await shell.click('#zhRun');
-    await runLabel('暂停筛选');
-    await waitCount(1);
-    const link = await shell.$eval('.zh-story h3 a', a => [a.textContent, a.href, a.target]);
-    assert.deepEqual(link, ['一次对照实验 66', 'https://www.zhihu.com/question/1/answer/66', '_blank']);
-    assert.equal(await shell.$('#zhTopics [data-topic="history"]'), null);
-    // A changed height above the bookmark makes a saved scrollTop point at the wrong story.
-    await shell.addStyleTag({content:'.zh-story[data-id="answer-43"] {padding-bottom: 110px;}'});
-    await clickTopic('ai');
-    await runLabel('继续筛选');
-    assert.equal(rounds.get('math').status, 'running');
-    const atBookmark = () => shell.waitForFunction(mark => {
-      const port = document.querySelector('#businessZhihu');
-      const row = port.querySelector('[data-id="' + mark.id + '"]');
-      const scale = port.getBoundingClientRect().height / port.offsetHeight;
-      return row && Math.abs((port.querySelector('.zh-toolbar').getBoundingClientRect().bottom -
-        row.getBoundingClientRect().top) / scale - mark.offset) <= 1;
-    }, {}, mark);
-    await atBookmark();
-    assert.ok(readerRequests.some(path => path.includes('?after=')));
-    await shell.focus('#zhTopics button:last-child');
-    await shell.keyboard.press('Escape');
-    await shell.waitForSelector('#businessZhihu', {hidden: true});
-    await shell.click(toggle);
-    await shell.waitForSelector('#businessZhihu', {visible: true});
-    await atBookmark();
-    assert.equal(shell.url(), locationBefore);
-    await shell.goto(origin + '#zhihu');
-    await shell.waitForSelector(card + ' .zh-reader', {visible: true});
-    assert.equal(new URL(shell.url()).hash, '#business');
-    await shell.click('#navChat');
-    await shell.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
+  async function checkPhoneHeader() {
+    await shell.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
+    await shell.goto(origin + '#chat');
     const sessionSettings = '#phoneChatTools #openSettings';
-    const feed = '#phoneReaderFeed';
     const touch = await shell.createCDPSession();
     const swipe = async (x, y, dx, dy) => {
       const point = (type, x, y) => touch.send('Input.dispatchTouchEvent', {type,
@@ -4118,61 +3972,6 @@ async function run() {
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     await shell.tap(grip);
     assert.equal(await shell.$('#phoneChatTools :is([href="#zhihu"], [aria-controls="globalSettingsDialog"])'), null);
-    // An existing reader bookmark still opens and returns to the same chat.
-    await shell.evaluate(() => { location.hash = 'zhihu'; });
-    await shell.waitForSelector(feed + ' .zh-story a', {visible:true});
-    assert.equal(new URL(shell.url()).hash, '#zhihu');
-    assert.equal(await shell.title(), 'Loom 知乎推荐');
-    assert.ok(await shell.$eval(feed, e => e.scrollWidth <= e.clientWidth && e.clientHeight > innerHeight * .8));
-    await selected('ai');
-    await runLabel('继续筛选');
-    while (await shell.$eval(feed, e => e.querySelectorAll('.zh-story').length) < rounds.get('ai').items.length) {
-      const previous = await shell.$$eval(feed + ' .zh-story', rows => rows.length);
-      await scrollPanel(feed, -1);
-      await shell.waitForFunction(n => document.querySelectorAll('#phoneReaderFeed .zh-story').length > n, {}, previous);
-    }
-    const phonePosition = await scrollPanel(feed, -1);
-    await shell.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-    const commandCount = readerCommands.length;
-    await shell.goBack();
-    await shell.waitForSelector(grip, {visible:true});
-    assert.equal(await shell.$eval('#messageInput', el => el.value), '稍后继续');
-    await shell.goForward();
-    await shell.waitForSelector(feed + ' .zh-story a', {visible:true});
-    const positionRestored = () => shell.waitForFunction(top => Math.abs(document.querySelector('#phoneReaderFeed').scrollTop - top) <= 1, {}, phonePosition);
-    await positionRestored();
-    await shell.reload({waitUntil:'domcontentloaded'});
-    await shell.waitForSelector(feed + ' .zh-story a', {visible:true});
-    await positionRestored();
-    assert.equal(readerCommands.length, commandCount);
-    await clickTopic('ai');
-    await runLabel('继续筛选');
-    await shell.tap('#zhRun');
-    await runLabel('暂停筛选');
-    addMatch(67);
-    await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
-    const liveCommands = readerCommands.length;
-    await swipe(14, 180, 85, 4);
-    assert.equal(new URL(shell.url()).hash, '#zhihu');
-    assert.equal(await shell.$('dialog[open]'), null);
-    assert.equal(await shell.$('#phoneReaderPage [aria-controls="globalSettingsDialog"]'), null);
-    await shell.tap('#phoneReaderBack');
-    await shell.waitForSelector(grip, {visible:true});
-    await shell.goBack();
-    await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
-    await runLabel('暂停筛选');
-    assert.equal(readerCommands.length, liveCommands);
-    await shell.setViewport({width:1280, height:760, isMobile:true, hasTouch:true});
-    await shell.waitForSelector(card + ' [data-id="answer-67"]', {visible:true});
-    assert.equal(new URL(shell.url()).hash, '#business');
-    await shell.setViewport({width:390, height:844, isMobile:true, hasTouch:true});
-    await shell.waitForSelector(feed + ' [data-id="answer-67"]', {visible:true});
-    assert.equal(new URL(shell.url()).hash, '#zhihu');
-    await shell.goForward();
-    await shell.waitForSelector(grip, {visible:true});
-    await shell.tap('#phoneActivityToggle');
-    await shell.tap('#phoneBusinessTab');
-    await shell.waitForSelector('#phoneBusinessCanvas', {visible:true});
     await touch.detach();
   }
   if (chatOnly) {
@@ -4777,13 +4576,6 @@ async function run() {
     console.log('Composer switching, separate drafts and submission, activity streams and desktop/mobile queues passed.');
     return;
   }
-  if (zhihuOnly) {
-    firstState.resolve();
-    await checkReader();
-    assert.deepEqual(errors, []);
-    console.log('Continuous Zhihu filters, stable per-topic positions, live results, paging, mobile bookmarks and reload recovery passed.');
-    return;
-  }
   async function checkBusiness() {
     const turn = {turnId: 'canvas-task', turnStatus: 'running'};
     const commentary = range(2, 24).map(seq => item(seq, {...turn, kind: 'message', phase: 'commentary',
@@ -4844,6 +4636,7 @@ async function run() {
   }
   if (drawerOnly) {
     firstState.resolve();
+    await checkPhoneHeader();
     for (const width of [320, 390, 414]) {
       await shell.setViewport({width,height:844,isMobile:true,hasTouch:true,deviceScaleFactor:1});
       await shell.goto(origin + '#chat');

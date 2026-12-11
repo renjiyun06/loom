@@ -713,7 +713,7 @@ html:not([data-world-monitor]) #navWorldMonitor { display: none; }
   grid-area: 1 / 2 / 3 / 3; align-self: stretch; justify-self: start;
   position: relative; margin-inline-start: -.3125rem;
 }
-.phone-chat-header, .phone-activity-drawer, .phone-reader-page { display: none; }
+.phone-chat-header, .phone-activity-drawer { display: none; }
 :is(.history, .composer-wrap) {
   width: min(100%, var(--inner-width));
   margin-inline: auto;
@@ -1999,20 +1999,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
     min-width: 0;
     padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));
   }
-  #phoneReaderBack {
-    display: inline-flex; align-items: center; justify-content: center;
-    min-width: 2.75rem; min-height: 2.75rem; padding: 0 .25rem;
-    border: 0; background: transparent; color: var(--ink); font: inherit;
-    font-size: var(--type-small); text-decoration: none; white-space: nowrap; cursor: pointer;
-  }
-  .phone-reader-page { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-  .phone-reader-header {
-    display: flex; align-items: center; gap: .85rem; min-height: 3.15rem; flex: none;
-    padding-inline: max(.65rem, env(safe-area-inset-left)) max(.65rem, env(safe-area-inset-right));
-    border-bottom: var(--border-width) solid var(--line);
-  }
-  .phone-reader-header h1 { margin: 0; font-size: var(--type-section-title); font-weight: var(--weight-emphasis); }
-  .phone-reader-feed { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
   /* Adding another board reference must keep the canvas under the user's finger. */
   .draft-board-context .attachment-list { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; }
   .draft-board-context .board-reference { flex: none; }

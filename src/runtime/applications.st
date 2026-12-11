@@ -163,7 +163,6 @@ applications class compile: 'install
  self initializeWeixin.
  self initializeScheduler.
  self attempt: ''github-trending'' during: [ self installGitHubTrending ].
- self attempt: ''zhihu-recommendations'' during: [ self installZhihuRecommendations ].
  self attempt: ''project-snapshot'' during: [ self load: ''project-snapshot.st'' ].
  self attempt: ''project-context'' during: [ self load: ''project-context.st'' ].
  self attempt: ''material-index'' during: [ self load: ''material-index.st'' ].
@@ -263,10 +262,6 @@ applications class compile: 'stopWebTunnel
 applications class compile: 'installGitHubTrending
  self load: ''github-trending-source.st''.
  self load: ''github-trending.st'''.
-applications class compile: 'installZhihuRecommendations
- self load: ''zhihu-recommendations-source.st''.
- self load: ''zhihu-recommendations.st''.
- self load: ''zhihu-reader.st'''.
 applications class compile: 'initializeScheduler
  self attempt: ''scheduler'' during: [
   | scheduler |

@@ -28,7 +28,7 @@ globalThis.LoomSessionActivity = (() => {
     failed: "失败", error: "失败", interrupted: "已中断", cancelled: "已取消",
     canceled: "已取消", pending: "等待中", paused: "已暂停", unknown: "状态未知",
   }));
-  const names = new Map([["github-trending", "GitHub Trending"], ["zhihu-recommendations", "知乎推荐"]]);
+  const names = new Map([["github-trending", "GitHub Trending"]]);
   const liveWindowLimit = 120;
 
   function stateLabel(state) { return states.get(state) || state || "状态未知"; }

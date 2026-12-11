@@ -64,7 +64,7 @@ function requestDetail(requests) {
 
 // All coordinates are in diagram space; node x and y are the top-left corner.
 // Ports run left to right on horizontal sides and top to bottom on vertical sides.
-export function businessComponents({sessions, topology, sources, recentCount, showZhihuReader = true} = {}) {
+export function businessComponents({sessions, topology, sources, recentCount} = {}) {
   const allSessions = new Map(sessionsByName(sessions, topology));
   const groups = sources?.worldText?.groups ?? [];
   const poolIds = new Set(groups.flatMap(g => g.workers.map(w => w.id)));
@@ -131,8 +131,6 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
   const conversation = node("conversation", "records", "对话", web?.ready ? web.total + " 条用户消息" : "网页消息与答复", left, projectY, recordsWidth, recordsHeight,
     "主对话保存网页消息和答复。相关消息可以关联到一个或多个项目。");
   const inventory = sources?.inventory;
-  const reader = showZhihuReader && inventory?.zhihu && node("zhihu", "component", "知乎推荐", "推荐阅读流", left, projectY + recordsHeight + 48, recordsWidth, 76,
-    "按主题阅读入选内容，查看命中理由和知乎原文。");
   const projects = inventory?.projects;
   const project = node("project", "project", "项目", Array.isArray(projects) ? "已登记 " + projects.length + " 项" : "登记待读取",
     center, projectY, 192, 76, "当前登记在 LoomProjects 名册里的项目。");
@@ -194,7 +192,6 @@ export function businessComponents({sessions, topology, sources, recentCount, sh
       requestDetail(own) || "可以发起委托、办理其他会话的请求，并接收应答。");
     session.state = working ? "running" : state;
     session.sessionId = name;
-    if (reader && name === "zhihu") edge("zhihu-reader-session", reader, session, "筛选推荐", "right", "bottom");
     session.sessionInfo = {
       model: row.modelLabel || row.model || "—",
       effort: effort ? effort.charAt(0).toUpperCase() + effort.slice(1) : "—",

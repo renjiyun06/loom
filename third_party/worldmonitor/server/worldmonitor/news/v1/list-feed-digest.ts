@@ -1,3 +1,4 @@
+import { ZHIHU_HOT_LIMIT, ZHIHU_HOT_URL, zhihuSnapshotRss } from '../../../../shared/zhihu-hot-list';
 import type {
   ServerContext,
   ListFeedDigestRequest,
@@ -1185,6 +1186,9 @@ async function fetchRssText(
     // Defensive: upstream may return HTTP 200 with an HTML interstitial
     // (Cloudflare bot challenge, captcha page). Reject up front so the
     // caller's relay fallback fires instead of caching an empty parse.
+    if (url === ZHIHU_HOT_URL) {
+      return { text: zhihuSnapshotRss(text, resp.headers.get('date')), failure: null, validators: responseValidators(resp) };
+    }
     if (!looksLikeRssXml(text)) return { text: null, failure: 'direct-error' };
     return { text, failure: null, validators: responseValidators(resp) };
   } catch {
@@ -1219,7 +1223,8 @@ async function fetchViaRelay(url: string, signal: AbortSignal): Promise<RelayTex
     });
     status = resp.status;
     if (!resp.ok) return { text: null, attempted: true, status, failure: null, bodyShape: 'fetch-error' };
-    const relayText = await resp.text();
+    const body = await resp.text();
+    const relayText = url === ZHIHU_HOT_URL ? zhihuSnapshotRss(body, resp.headers.get('date')) : body;
     // Relay can also return CF-challenge HTML if the relay's IP is
     // challenged — apply the same sniff to keep the cache clean.
     return looksLikeRssXml(relayText)
@@ -1725,14 +1730,15 @@ function parseRssXml(xml: string, feed: ServerFeed, variant: string): ParseResul
 
   // #4920 coverage ledger: items beyond the per-feed cap were previously
   // dropped with no counter anywhere — fully invisible.
-  const droppedFeedCap = Math.max(0, matches.length - ITEMS_PER_FEED);
+  const itemLimit = feed.url === ZHIHU_HOT_URL ? ZHIHU_HOT_LIMIT : ITEMS_PER_FEED;
+  const droppedFeedCap = Math.max(0, matches.length - itemLimit);
 
-  const parseLimit = retainCountryItems || retainAlertOverflow ? COUNTRY_ITEMS_PER_FEED : ITEMS_PER_FEED;
+  const parseLimit = retainCountryItems || retainAlertOverflow ? COUNTRY_ITEMS_PER_FEED : itemLimit;
   // One log line per feed for gated pool links: a deep pool can drop dozens.
   const poolLinkDrops = new Map<string, number>();
   for (const [index, block] of matches.slice(0, parseLimit).entries()) {
     const blockLower = asciiLower(block);
-    const forDigest = index < ITEMS_PER_FEED;
+    const forDigest = index < itemLimit;
 
     const title = extractTitleTag(block, sitemap ? 'news:title' : 'title', blockLower);
     if (!title) continue;
@@ -1853,7 +1859,7 @@ function parseRssXml(xml: string, feed: ServerFeed, variant: string): ParseResul
 
     const threat = classifyByKeyword(title, variant);
     const isAlert = threat.level === 'critical' || threat.level === 'high';
-    const description = extractDescription(block, isAtom, title, blockLower);
+    const description = extractDescription(block, isAtom, title, blockLower, feed.url === ZHIHU_HOT_URL ? 1 : MIN_DESCRIPTION_LEN);
 
     // #8398: digest branch — same ingest gate as the country-pool branch
     // above (this is the last feed-scoped point before items lose their feed;
@@ -1991,6 +1997,7 @@ function extractDescription(
   isAtom: boolean,
   title: string,
   lower = asciiLower(block),
+  minLength = MIN_DESCRIPTION_LEN,
 ): string {
   const tags = isAtom ? DESCRIPTION_TAG_PRIORITY.atom : DESCRIPTION_TAG_PRIORITY.rss;
 
@@ -2011,7 +2018,7 @@ function extractDescription(
   }
 
   if (best.length === 0) return '';
-  if (best.length < MIN_DESCRIPTION_LEN) return '';
+  if (best.length < minLength) return '';
   if (normalizeForDescriptionEquality(best) === normalizeForDescriptionEquality(title)) return '';
 
   return best.slice(0, MAX_DESCRIPTION_LEN);
@@ -4717,8 +4724,9 @@ async function buildDigest(
         ? items
         : items.filter((item) => typeof item.link !== 'string' || !revokedUrls.has(item.link));
       servableItems.push(...servable);
-      ledgerDrops.perCategoryCap += Math.max(0, servable.length - MAX_ITEMS_PER_CATEGORY);
-      slicedByCategory.set(category, servable.slice(0, MAX_ITEMS_PER_CATEGORY));
+      const categoryLimit = category === 'zhihu-hot' ? ZHIHU_HOT_LIMIT : MAX_ITEMS_PER_CATEGORY;
+      ledgerDrops.perCategoryCap += Math.max(0, servable.length - categoryLimit);
+      slicedByCategory.set(category, servable.slice(0, categoryLimit));
     }
 
     const allSliced = [...slicedByCategory.values()].flat();

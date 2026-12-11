@@ -28,6 +28,7 @@
         "vcblogs",
         "regionalStartups",
         "github",
+        "zhihu-hot",
         "ipo",
         "funding",
         "producthunt",
@@ -107,7 +108,8 @@
         "thinktanks",
         "crisis",
         "layoffs",
-        "science"
+        "science",
+        "zhihu-hot"
       ],
       "tech": [
         "tech",
@@ -120,6 +122,7 @@
         "security",
         "policy",
         "github",
+        "zhihu-hot",
         "funding",
         "cloud",
         "layoffs",
@@ -18919,6 +18922,29 @@
           "serverOrder": 25
         }
       ]
+    },
+    {
+      "name": "知乎热榜",
+      "url": "https://api.zhihu.com/topstory/hot-list?limit=50",
+      "lang": "zh",
+      "fetchInAllLanguages": true,
+      "linkHosts": [
+        "www.zhihu.com"
+      ],
+      "placements": [
+        {
+          "edition": "tech",
+          "category": "zhihu-hot",
+          "serverOrder": 0,
+          "browserOrder": 0
+        },
+        {
+          "edition": "full",
+          "category": "zhihu-hot",
+          "serverOrder": 0
+        }
+      ],
+      "deadlinePriority": 1
     }
   ]
 }

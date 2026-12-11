@@ -116,6 +116,7 @@ describe('seed-insights threat history', () => {
         // Uncapped: complete back to the freshness floor, whatever its oldest item.
         sparse: { items: [{ publishedAt: NOW - 2 * 60 * 60_000 }] },
         quietCapped: { items: full(NOW - 4 * DAY_MS) },
+        'zhihu-hot': { items: full(NOW) }, // A ranking snapshot has no historical coverage bound.
         busyCapped: { items: full(NOW - DAY_MS) },
         empty: { items: [] },
       },

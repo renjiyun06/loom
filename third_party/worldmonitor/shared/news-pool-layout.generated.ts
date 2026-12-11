@@ -22,6 +22,7 @@ export const NEWS_POOL_LAYOUT: NewsPoolLayout = {
       "crisis",
       "layoffs",
       "science",
+      "zhihu-hot",
       "intel"
     ],
     "tech": [
@@ -35,6 +36,7 @@ export const NEWS_POOL_LAYOUT: NewsPoolLayout = {
       "security",
       "policy",
       "github",
+      "zhihu-hot",
       "funding",
       "cloud",
       "layoffs",
@@ -595,12 +597,20 @@ export const NEWS_POOL_LAYOUT: NewsPoolLayout = {
       "edition": "full",
       "lang": "zh",
       "contentLanguages": [
+        "en",
         "zh"
       ]
     },
     {
       "edition": "tech",
       "lang": "en",
+      "contentLanguages": [
+        "en"
+      ]
+    },
+    {
+      "edition": "tech",
+      "lang": "zh",
       "contentLanguages": [
         "en"
       ]

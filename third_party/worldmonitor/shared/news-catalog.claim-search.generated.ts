@@ -3650,6 +3650,10 @@ export const CLAIM_SEARCH_FEEDS: ClaimSearchFeed[] = [
     "url": "https://www.sciencedaily.com/rss/all.xml"
   },
   {
+    "name": "知乎热榜",
+    "url": "https://api.zhihu.com/topstory/hot-list?limit=50"
+  },
+  {
     "name": "Defense One",
     "url": "https://www.defenseone.com/rss/all/"
   },

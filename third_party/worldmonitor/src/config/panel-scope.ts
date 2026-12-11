@@ -66,6 +66,7 @@ export const PANEL_SCOPE_BEHAVIOUR: Readonly<Record<string, PanelScopeBehaviour>
   accelerators: 'global', // Accelerators & Demo Days
   crypto: 'global', // Crypto
   github: 'global', // GitHub Trending
+  'zhihu-hot': 'global',
   ipo: 'global', // IPOs, Earnings & M&A
   funding: 'global', // Funding & VC
   producthunt: 'global', // Product Hunt

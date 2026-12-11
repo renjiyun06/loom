@@ -1,6 +1,7 @@
+import { ZHIHU_HOT_LIMIT, ZHIHU_HOT_URL, zhihuSnapshotRss } from '../../shared/zhihu-hot-list';
 import type { Feed, NewsItem } from '@/types';
 import { SITE_VARIANT } from '@/config';
-import { chunkArray, fetchWithProxy, hasNoStoreCacheDirective, isMobileDevice } from '@/utils';
+import { chunkArray, fetchWithProxy, hasNoStoreCacheDirective, isMobileDevice, rssProxyUrl } from '@/utils';
 import { classifyByKeyword, classifyWithAI } from './threat-classifier';
 import { inferGeoHubsFromTitle } from './geo-hub-index';
 import { getPersistentCache, setPersistentCache } from './persistent-cache';
@@ -263,7 +264,8 @@ export async function fetchFeed(feed: Feed, options: FetchFeedOptions = {}): Pro
   throwIfAborted(signal);
   if (feedCache.size > MAX_CACHE_ENTRIES / 2) cleanupCaches();
   const currentLang = getCurrentLanguage();
-  const maxItems = options.maxItems ?? DEFAULT_FEED_ITEM_LIMIT;
+  const ranked = feed.url === ZHIHU_HOT_URL || feed.url === rssProxyUrl(ZHIHU_HOT_URL);
+  const maxItems = options.maxItems ?? (ranked ? ZHIHU_HOT_LIMIT : DEFAULT_FEED_ITEM_LIMIT);
   // A larger sample must neither read nor overwrite a cached default sample.
   const cacheName = maxItems === DEFAULT_FEED_ITEM_LIMIT ? feed.name : `${feed.name} [${maxItems} items]`;
   const feedScope = getFeedScope(cacheName, currentLang);
@@ -294,7 +296,7 @@ export async function fetchFeed(feed: Feed, options: FetchFeedOptions = {}): Pro
     const text = await response.text();
     throwIfAborted(signal);
     const isMobile = isMobileDevice();
-    const doc = await parseFeedXml(text, isMobile);
+    const doc = await parseFeedXml(ranked ? zhihuSnapshotRss(text, response.headers.get('date')) : text, isMobile);
     throwIfAborted(signal);
 
     // XML parsing is synchronous. It is serialized behind a yield so several
@@ -350,6 +352,7 @@ export async function fetchFeed(feed: Feed, options: FetchFeedOptions = {}): Pro
 
       parsed.push({
         source: feed.name,
+        ...(ranked && { snippet: item.querySelector('description')?.textContent ?? '' }),
         title,
         link,
         pubDate,

@@ -1,3 +1,4 @@
+import { zhihuRank } from '../../shared/zhihu-hot-list';
 import { Panel } from './Panel';
 import { WindowedList } from './VirtualList';
 import type { NewsItem, ClusteredEvent, DeviationLevel, RelatedAsset, RelatedAssetContext } from '@/types';
@@ -156,7 +157,8 @@ export class NewsPanel extends Panel {
     );
     this.sortMode = this.loadSortMode();
     this.createDeviationIndicator();
-    this.createSortToggle();
+    this.clusteredMode = id !== 'zhihu-hot';
+    if (this.clusteredMode) this.createSortToggle();
     this.createSummarizeButton();
     this.setupActivityTracking();
     this.initWindowedList();
@@ -657,7 +659,9 @@ export class NewsPanel extends Panel {
     this.lastRawClusters = null;
 
     let sorted: NewsItem[];
-    if (this.sortMode === 'newest') {
+    if (this.panelId === 'zhihu-hot') {
+      sorted = [...items].sort((a, b) => zhihuRank(a.snippet) - zhihuRank(b.snippet));
+    } else if (this.sortMode === 'newest') {
       sorted = [...items].sort((a, b) => (this.scopeRank(a) - this.scopeRank(b))
         || effectivePubDateMs(b) - effectivePubDateMs(a));
     } else {

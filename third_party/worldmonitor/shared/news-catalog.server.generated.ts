@@ -5494,6 +5494,18 @@ export const SERVER_NEWS_CATALOG: ServerNewsCatalog = {
           "name": "ScienceDaily",
           "url": "https://www.sciencedaily.com/rss/all.xml"
         }
+      ],
+      "zhihu-hot": [
+        {
+          "name": "知乎热榜",
+          "url": "https://api.zhihu.com/topstory/hot-list?limit=50",
+          "lang": "zh",
+          "fetchInAllLanguages": true,
+          "deadlinePriority": 1,
+          "linkHosts": [
+            "www.zhihu.com"
+          ]
+        }
       ]
     },
     "tech": {
@@ -5929,6 +5941,18 @@ export const SERVER_NEWS_CATALOG: ServerNewsCatalog = {
           "url": "https://hnrss.org/launches",
           "linkHosts": [
             "news.ycombinator.com"
+          ]
+        }
+      ],
+      "zhihu-hot": [
+        {
+          "name": "知乎热榜",
+          "url": "https://api.zhihu.com/topstory/hot-list?limit=50",
+          "lang": "zh",
+          "fetchInAllLanguages": true,
+          "deadlinePriority": 1,
+          "linkHosts": [
+            "www.zhihu.com"
           ]
         }
       ],

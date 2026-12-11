@@ -1132,7 +1132,9 @@ export function mergeThreatHistory(previous, clusters, { nowMs = Date.now(), pub
  */
 export function digestCoverageStartMs(digest) {
   const groups = digest?.categories && typeof digest.categories === 'object'
-    ? Object.values(digest.categories).map(bucket => (Array.isArray(bucket?.items) ? bucket.items : []))
+    // A ranking snapshot has a single observation time and provides no bound on historical news coverage.
+    ? Object.entries(digest.categories).filter(([category]) => category !== 'zhihu-hot')
+      .map(([, bucket]) => (Array.isArray(bucket?.items) ? bucket.items : []))
     : [digestItemsForInsights(digest)];
   let cappedBound = null;
   let oldestOverall = null;

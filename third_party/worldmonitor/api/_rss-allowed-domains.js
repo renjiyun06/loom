@@ -33,6 +33,7 @@ export default [
   "antigua.news",
   "antiguaobserver.com",
   "api.axios.com",
+  "api.zhihu.com",
   "aps.sn",
   "asharq.com",
   "asharqbusiness.com",

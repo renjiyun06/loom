@@ -5918,6 +5918,14 @@ export const BROWSER_NEWS_CATALOG: BrowserCatalog = {
           "url": "https://news.google.com/rss/search?q=\"open+source\"+project+release+OR+launch+when:3d&hl=en-US&gl=US&ceid=US:en"
         }
       ],
+      "zhihu-hot": [
+        {
+          "name": "知乎热榜",
+          "url": "https://api.zhihu.com/topstory/hot-list?limit=50",
+          "lang": "zh",
+          "fetchInAllLanguages": true
+        }
+      ],
       "ipo": [
         {
           "name": "IPO News",
@@ -7358,7 +7366,8 @@ export const BROWSER_NEWS_CATALOG: BrowserCatalog = {
       "thinktanks",
       "crisis",
       "layoffs",
-      "science"
+      "science",
+      "zhihu-hot"
     ],
     "tech": [
       "tech",
@@ -7371,6 +7380,7 @@ export const BROWSER_NEWS_CATALOG: BrowserCatalog = {
       "security",
       "policy",
       "github",
+      "zhihu-hot",
       "funding",
       "cloud",
       "layoffs",

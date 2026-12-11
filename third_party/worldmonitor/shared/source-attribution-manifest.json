@@ -17,6 +17,12 @@
           "path": "scripts/profile-news-hybrid-clustering-7782-dashboard.mjs"
         },
         {
+          "path": "scripts/seed-insights.mjs"
+        },
+        {
+          "path": "scripts/seed-service-statuses.mjs"
+        },
+        {
           "path": "src/services/desktop-sign-in-page.ts"
         },
         {
@@ -2025,6 +2031,20 @@
         },
         {
           "path": "scripts/verify-x-accounts.mjs"
+        }
+      ]
+    },
+    {
+      "host": "api.zhihu.com",
+      "provider": "api.zhihu.com",
+      "kind": "feed",
+      "observed": true,
+      "license": "Provider terms for this feed publisher; verify before redistribution",
+      "attribution": "Credit api.zhihu.com and link to the original feed publisher.",
+      "status": "terms-review",
+      "references": [
+        {
+          "path": "scripts/shared/news-catalog.json"
         }
       ]
     },

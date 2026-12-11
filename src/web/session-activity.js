@@ -1295,7 +1295,6 @@ globalThis.LoomSessionActivity = (() => {
           Object.assign(link, {href:item.url, target:"_blank", rel:"noopener noreferrer", referrerPolicy:"no-referrer"});
           li.append(element("small", "", [item.label, item.at && dates.format(item.at)].filter(Boolean).join(" · ")), link);
           if (item.note) li.append(element("p", "", item.note));
-          if (item.reason) li.append(element("p", "", item.reason));
           return li;
         }));
         status(notices.join(" ") || (items.length ? "" : "暂无更新。"));

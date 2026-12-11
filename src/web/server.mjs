@@ -833,7 +833,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
           !Number.isSafeInteger(after) || after < 0 || (cursor && after)) throw new WebError(400, '阅读流参数无效。');
       respond(response, 200, url.searchParams.has('topic') ? await bridge.zhihuFeed(topic, cursor) : await bridge.zhihuView(cursor, after));
     } else if (method === 'GET' && url.pathname === '/api/zhihu/brief') {
-      respond(response, 200, await readZhihuBrief(hasWorldMonitor ? readFollow : null, (topic, before) => bridge.zhihuFeed(topic, before)));
+      respond(response, 200, await readZhihuBrief(hasWorldMonitor ? readFollow : null));
     } else if (method === 'GET' && url.pathname === '/api/zhihu/item') {
       const id = url.searchParams.get('id') ?? '';
       if (!/^(article|answer)-\d+$/.test(id)) throw new WebError(400, '文章编号无效。');

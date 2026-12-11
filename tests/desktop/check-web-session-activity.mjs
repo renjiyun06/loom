@@ -3712,12 +3712,20 @@ async function run() {
     rounds.get(readerTopic).items.push(item);
   }
   let worldReads = 0;
+  let briefReads = 0;
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
     if (!signedIn && pathname.startsWith('/api/session-requests')) signedOutRequestReads.push(pathname);
     if (pathname === '/description-fixture') return request.respond({contentType:'text/html; charset=utf-8',body:'<h1>已核对的原页</h1>'});
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
     const asset = assets.get(pathname);
+    if (pathname === '/api/zhihu/brief') {
+      briefReads++;
+      return request.respond({contentType:'application/json',body:JSON.stringify({
+        items:[{title:'关注作者的新回答', url:'https://www.zhihu.com/question/1/answer/2',
+          label:'知乎关注 · 示例作者回答了问题', at:Date.UTC(2026,10,1), note:'回答里的新观点'}], notices:[],
+      })});
+    }
     if (pathname === '/api/world-monitor/status') return request.respond({contentType:'application/json',body:'{"ready":true}'});
     if (new URL(request.url()).hostname === 'wm.fixture.test') {
       return request.respond({contentType:'text/html',body:'<button id="map">地图</button>'});
@@ -4821,7 +4829,7 @@ async function run() {
     return;
   }
   async function checkDrawerTabs() {
-    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneArtifactsTab'];
+    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneBriefTab', 'phoneArtifactsTab'];
     const tabs = await shell.$$eval('.phone-drawer-tabs button', buttons => buttons.map(button => {
       const {x,width} = button.getBoundingClientRect();
       return {id:button.id, x, width};
@@ -4844,17 +4852,26 @@ async function run() {
       await shell.keyboard.press('ArrowUp');
       await shell.waitForSelector('#phoneBusinessTab',{visible:true});
       await checkDrawerTabs();
-      for (const tab of ['phoneBusinessTab','phoneQueueTab','phoneArtifactsTab','phoneActivityTab']) {
+      const readsBefore = briefReads;
+      for (const tab of ['phoneBusinessTab','phoneQueueTab','phoneBriefTab','phoneArtifactsTab','phoneActivityTab']) {
         await shell.tap('#' + tab);
         await shell.waitForSelector('#' + tab + '[aria-pressed="true"]');
         await shell.waitForFunction(active => activityFeed.clients.size === (active ? 1 : 0), {}, tab === 'phoneActivityTab');
         assert.deepEqual(await shell.$$eval('#phoneActivityContent > :not([hidden])',els=>els.map(el=>el.id)),
           [await shell.$eval('#' + tab, el=>el.getAttribute('aria-controls'))]);
+        if (tab === 'phoneBriefTab') {
+          await shell.waitForSelector('#phoneBriefPanel a', {visible:true});
+          assert.equal(await shell.$eval('#phoneBriefPanel a', el => el.getAttribute('href')), 'https://www.zhihu.com/question/1/answer/2');
+          assert.match(await shell.$eval('#phoneBriefPanel', el => el.innerText), /回答里的新观点/);
+          await shell.tap('#phoneBriefPanel button');
+          await shell.waitForSelector('#phoneBriefPanel button:enabled');
+        }
       }
+      assert.equal(briefReads, readsBefore + 2);
       assert.equal(worldReads, 0);
     }
     assert.deepEqual(errors,[]);
-    console.log('Four equal phone drawer tabs, isolated panels and no news requests passed at 320, 390 and 414 pixels.');
+    console.log('Five equal phone drawer tabs, scoped brief, refresh and isolated panels passed at 320, 390 and 414 pixels.');
     return;
   }
   async function expectInitialPage(navigate) {

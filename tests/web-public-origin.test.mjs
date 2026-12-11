@@ -187,6 +187,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.deepEqual(JSON.parse(result.body), {group:'terra', desired:3});
   });
   await t.test('the World Monitor reader serves a shared snapshot behind the existing login', async () => {
+    assert.equal((await request(publicOrigin, '/api/zhihu/brief')).status,401);
+    assert.equal((await request(lan, '/api/zhihu/brief',{headers:{Cookie,Origin:otherPort}})).status,403);
     const route = '/api/world-monitor/reader';
     assert.equal((await request(lan, route)).status,401);
     assert.equal((await request(lan, route,{headers:{Cookie,Origin:otherPort}})).status,403);

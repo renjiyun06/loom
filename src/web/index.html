@@ -270,6 +270,7 @@ SOFTWARE.</metadata>
                 <button type="button" id="phoneActivityTab" aria-pressed="true" aria-controls="phoneActivityView"><span>活动</span></button>
                 <button type="button" id="phoneQueueTab" aria-pressed="false" aria-controls="phoneQueuePanel"><span>调用队列</span></button>
                 <button type="button" id="phoneBusinessTab" aria-pressed="false" aria-controls="phoneBusinessPanel"><span>业务组件</span></button>
+                <button type="button" id="phoneBriefTab" aria-pressed="false" aria-controls="phoneBriefPanel"><span>简报</span></button>
                 <button type="button" id="phoneArtifactsTab" aria-pressed="false" aria-controls="phoneArtifactsPanel"><span>制品</span></button>
               </div>
               <button class="phone-activity-toggle" id="phoneActivityToggle" type="button" aria-controls="phoneActivityContent composer" aria-expanded="false"
@@ -282,6 +283,11 @@ SOFTWARE.</metadata>
               <div class="phone-activity-content" id="phoneActivityContent" role="region" aria-label="活动记录" inert>
                 <div class="phone-activity-view" id="phoneActivityView"></div>
                 <div class="phone-queue-panel" id="phoneQueuePanel" hidden></div>
+                  <section id="phoneBriefPanel" class="phone-brief-panel" aria-label="知乎简报" hidden>
+                    <header><h2>知乎简报</h2><button type="button" class="quiet">刷新</button></header>
+                    <p role="status" hidden></p>
+                    <ul aria-label="关注动态和主题匹配"></ul>
+                  </section>
                 <section id="phoneArtifactsPanel" class="phone-artifacts-panel" aria-label="会话制品" hidden>
                   <p class="artifact-status" role="status" hidden></p>
                   <ul class="artifact-list" aria-label="已交付的制品"></ul>

@@ -1271,7 +1271,52 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", artifacts:"制品"};
+  const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", brief:"知乎简报", artifacts:"制品"};
+
+  function createPhoneBrief(panel, api, onUnauthorized) {
+    const refresh = panel.querySelector("button"), list = panel.querySelector("ul"), notice = panel.querySelector("[role=status]");
+    const dates = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
+    let visible = false, pending;
+    function status(message) {
+      notice.textContent = message;
+      notice.hidden = !message;
+    }
+    async function read() {
+      if (!visible || pending) return;
+      const request = pending = new AbortController();
+      const timeout = setTimeout(() => request.abort(), 15000);
+      refresh.disabled = true;
+      if (!list.childElementCount) status("正在读取简报…");
+      try {
+        const {items, notices} = await api("zhihu/brief", {signal:request.signal});
+        if (request !== pending) return;
+        list.replaceChildren(...items.map(item => {
+          const li = element("li"), link = element("a", "", item.title);
+          Object.assign(link, {href:item.url, target:"_blank", rel:"noopener noreferrer", referrerPolicy:"no-referrer"});
+          li.append(element("small", "", [item.label, item.at && dates.format(item.at)].filter(Boolean).join(" · ")), link);
+          if (item.note) li.append(element("p", "", item.note));
+          if (item.reason) li.append(element("p", "", item.reason));
+          return li;
+        }));
+        status(notices.join(" ") || (items.length ? "" : "暂无更新。"));
+      } catch (error) {
+        if (request !== pending) return;
+        if (error.status === 401) { onUnauthorized(); return; }
+        status("简报暂时无法读取，请点刷新重试。");
+      } finally {
+        clearTimeout(timeout);
+        if (request === pending) { pending = null; refresh.disabled = false; }
+      }
+    }
+    refresh.addEventListener("click", read);
+    function show(open) {
+      if (visible === open) return;
+      visible = open;
+      if (open) read();
+      else { pending?.abort(); pending = null; refresh.disabled = false; }
+    }
+    return {show, reset() { show(false); list.replaceChildren(); status(""); }};
+  }
 
   function createPhoneArtifacts(panel, api, openArtifact, onUnauthorized) {
     const list = panel.querySelector("ul"), notice = panel.querySelector("[role=status]");
@@ -1347,6 +1392,8 @@ globalThis.LoomSessionActivity = (() => {
     let chatVisible = false, phonePanelOpen = false, activityOpened = false, phoneView = "activity";
     let currentChat = "main";
     const artifactPanel = phone?.content.querySelector("#phoneArtifactsPanel");
+    const briefPanel = phone?.content.querySelector("#phoneBriefPanel");
+    const brief = briefPanel && createPhoneBrief(briefPanel, api, onUnauthorized);
     const artifacts = artifactPanel && createPhoneArtifacts(artifactPanel, api, phone.openArtifact, onUnauthorized);
     function syncArtifacts() {
       const owner = phoneMode && phonePanelOpen && phoneView === "artifacts" ? currentChat : null;
@@ -1383,6 +1430,7 @@ globalThis.LoomSessionActivity = (() => {
     function syncPhonePanel() {
       const activity = phoneView === "activity";
       syncTranscript();
+      brief?.show(chatVisible && phoneMode && phonePanelOpen && phoneView === "brief");
       syncArtifacts();
       phone.onBusinessToggle(phoneMode && phonePanelOpen && phoneView === "business");
       phone.onQueueToggle?.(chatVisible && phoneMode && phonePanelOpen && phoneView === "queue");
@@ -1402,6 +1450,8 @@ globalThis.LoomSessionActivity = (() => {
       phone.activityTab.setAttribute("aria-pressed", String(activity));
       phone.businessTab.setAttribute("aria-pressed", String(view === "business"));
       phone.queueTab?.setAttribute("aria-pressed", String(view === "queue"));
+      phone.briefTab?.setAttribute("aria-pressed", String(view === "brief"));
+      if (briefPanel) briefPanel.hidden = view !== "brief";
       phone.artifactsTab?.setAttribute("aria-pressed", String(view === "artifacts"));
       if (artifactPanel) artifactPanel.hidden = view !== "artifacts";
       phone.content.setAttribute("aria-label", phoneViewLabels[view]);
@@ -1416,7 +1466,7 @@ globalThis.LoomSessionActivity = (() => {
       if (!open) selectPhoneView("activity");
       syncPhonePanel();
     });
-    for (const [view, tab] of Object.entries({activity:phone?.activityTab, queue:phone?.queueTab, business:phone?.businessTab, artifacts:phone?.artifactsTab})) {
+    for (const [view, tab] of Object.entries({activity:phone?.activityTab, queue:phone?.queueTab, business:phone?.businessTab, brief:phone?.briefTab, artifacts:phone?.artifactsTab})) {
       if (!tab) continue;
       tab.addEventListener("pointerdown", event => {
         if (document.activeElement?.matches("textarea")) event.preventDefault();
@@ -1474,12 +1524,14 @@ globalThis.LoomSessionActivity = (() => {
       }, show() {chatVisible = true; if (phone) syncPhonePanel(); else syncTranscript();},
       hide({keepDrawer = false} = {}) {
         chatVisible = false;
+        brief?.show(false);
         syncArtifacts();
         if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();
       },
       reset() {
         chatVisible = false;
+        brief?.reset();
         artifacts?.sync(null, false);
         if (phoneMode) drawer.collapse();
         selectPhoneView("activity");

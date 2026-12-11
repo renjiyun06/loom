@@ -1941,6 +1941,15 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-artifacts-panel button.pointer-return:focus { outline: none; }
   .phone-artifacts-panel time { font-size: var(--type-caption); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .phone-artifacts-panel .artifact-status { margin: .45rem .6rem; font-size: var(--type-small); }
+  .phone-brief-panel { flex: 1; min-width: 0; min-height: 0; padding: 0 .75rem .5rem; overflow-y: auto; overscroll-behavior: contain; }
+  .phone-brief-panel header { display: flex; align-items: center; justify-content: space-between; padding-block: .35rem; }
+  .phone-brief-panel h2 { margin: 0; font-size: var(--type-body); }
+  .phone-brief-panel header button { padding: .35rem .2rem; font-size: var(--type-small); }
+  .phone-brief-panel ul { list-style: none; padding: 0; margin: 0; }
+  .phone-brief-panel li { display: grid; gap: .2rem; padding: .5rem 0; border-top: var(--border-width) solid var(--line); overflow-wrap: anywhere; }
+  .phone-brief-panel small, .phone-brief-panel [role="status"] { font-size: var(--type-caption); color: var(--muted); }
+  .phone-brief-panel a { font-size: var(--type-body); font-weight: var(--weight-emphasis); }
+  .phone-brief-panel p { margin: .15rem 0; font-size: var(--type-small); line-height: var(--reading-leading); }
   .phone-queue-panel .queue-resize-edge { display: none; }
   .phone-activity-view .chat-turn-message { font-size: var(--type-body); line-height: var(--reading-leading); }
 }

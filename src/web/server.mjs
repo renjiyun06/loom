@@ -18,6 +18,7 @@ import {createConversationReader} from './conversation-reader.mjs';
 import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from './session-requests-reader.mjs';
 import {readBusinessSources} from './business-sources.mjs';
 import {readerView} from '../tools/world-monitor-reader.mjs';
+import {readFollow, readZhihuBrief} from './zhihu-brief.mjs';
 import {readReplyCompletions} from './reply-completions.mjs';
 import {chatTabLimit, recentChats} from './recent-chats.mjs';
 import {createReplyPush, validPushSubscription} from './reply-push.mjs';
@@ -699,7 +700,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology', '/api/zhihu', '/api/zhihu/item',
       '/api/business/sources', '/api/business/recent-chats', '/api/preferences/chat-tabs', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
-      '/api/world-monitor/status', '/api/world-monitor/reader', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
+      '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -831,6 +832,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!/^[a-zA-Z0-9-]{0,96}$/.test(topic) || !Number.isSafeInteger(cursor) || cursor < 0 ||
           !Number.isSafeInteger(after) || after < 0 || (cursor && after)) throw new WebError(400, '阅读流参数无效。');
       respond(response, 200, url.searchParams.has('topic') ? await bridge.zhihuFeed(topic, cursor) : await bridge.zhihuView(cursor, after));
+    } else if (method === 'GET' && url.pathname === '/api/zhihu/brief') {
+      respond(response, 200, await readZhihuBrief(hasWorldMonitor ? readFollow : null, (topic, before) => bridge.zhihuFeed(topic, before)));
     } else if (method === 'GET' && url.pathname === '/api/zhihu/item') {
       const id = url.searchParams.get('id') ?? '';
       if (!/^(article|answer)-\d+$/.test(id)) throw new WebError(400, '文章编号无效。');

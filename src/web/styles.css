@@ -498,14 +498,6 @@ a { color: var(--accent); text-underline-offset: .15em; }
   height: 2.75rem;
   border-radius: .38rem;
 }
-#mainChatToggle {
-  position: absolute;
-  inset: 0;
-  padding: 0;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-}
 .workspace-brand .app-logo { border-radius: inherit; }
 .workspace-nav > .workspace-brand { margin-block: -.5rem .3rem; }
 .workspace-link {

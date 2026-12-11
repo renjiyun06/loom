@@ -420,7 +420,7 @@ async function readRecentChats(signal) {
   return snapshot;
 }
 
-// The full Chat page, a canvas session and the floating window share the same
+// The full Chat page and canvas sessions share the same
 // reader and composer, including their draft, attachments and recording controls.
 function mountChatPanel(panel, id) {
   const position = rememberChatPosition();
@@ -452,12 +452,6 @@ function businessSessionChat() {
     openActivity: openTabActivity,
     onUnauthorized: activityClient.onUnauthorized,
     recent: readRecentChats, visit: recordChatVisit, canSwitch: canSwitchPanel,
-    prepareNode() {
-      if (!mainChatWindow.open) return true;
-      if (!canSwitchPanel()) return false;
-      mainChatWindow.reconcile(workspacePage, false);
-      return true;
-    },
     show({sessionId, title}) {
       rememberBusinessChat(sessionId);
       $("businessSessionChatTitle").textContent = title;
@@ -575,7 +569,7 @@ function interactiveBusinessPage() {
   return workspacePage === "business" && !phoneNavigation.matches;
 }
 function syncCanvasSurface() {
-  const inDrawer = workspacePage === "chat" && phoneNavigation.matches && drawerBusinessOpen;
+  const inDrawer = !extensionPanel && workspacePage === "chat" && phoneNavigation.matches && drawerBusinessOpen;
   const visible = authenticated && (workspacePage === "business" || inDrawer);
   const host = workspacePage === "business" && phoneNavigation.matches ? $("businessPage") : $("phoneBusinessPanel");
   if (phoneBusinessStage && phoneBusinessStage.parentElement !== host) host.append(phoneBusinessStage);
@@ -666,17 +660,15 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
 });
 const chatRail = $("chatActivityRail");
 const worldMonitorPage = $("worldMonitorPage");
-const mainChatToggle = $("mainChatToggle");
-const workspaceBrand = mainChatToggle.parentElement;
-const mainChatWindow = window.createMainChatWindow({
-  panel: $("mainChatFloat"), grip: $("mainChatGrip"),
-  trigger: mainChatToggle,
-  currentPage: () => workspacePage, canToggle: () => authenticated && canSwitchPanel(),
-  prepareOpen: () => { businessPage?.leaveChat(); rememberBusinessChat(null); },
-  mount: () => mountChatPanel($("mainChatFloat"), "main"), unmount: unmountChatPanel,
-  focusInput: () => messageInput.focus({preventScroll:true}), sync: syncWorkspacePage,
-  read: readLocalSetting, save: saveLocalSetting,
-});
+const workspaceBrand = document.querySelector(".workspace-brand");
+const extensionPanel = new URLSearchParams(location.search).get("view") === "extension-chat" ? $("businessSessionChat") : null;
+let extensionTabs, extensionTabId;
+if (extensionPanel) {
+  $("navChat").parentElement.hidden = true;
+  $("shell").append(extensionPanel);
+  extensionPanel.append(messageScroll, chatBottom);
+  $("businessCloseChat").addEventListener("click", () => window.close());
+}
 let worldMonitorRequest, worldMonitorRetry;
 async function loadWorldMonitor(signal) {
   let ready = false;
@@ -722,13 +714,15 @@ const railSessionOverview = railSessionButtons && LoomSessionActivity.createEven
   openStream: activityClient.openOverview, types: ["snapshot", "session"], onUnauthorized: activityClient.onUnauthorized,
   onFrame(type, payload) {
     if (type === "snapshot") railSessionStates = new Map(payload.sessions.map(row => [row.id, row]));
-    else railSessionStates.set(payload.id, payload);
+    else railSessionStates?.set(payload.id, payload);
     railSessionButtons.syncStatus();
+    extensionTabs?.syncStatus();
   },
   onStatus(message) {
     if (message) {
       railSessionStates = undefined;
       railSessionButtons.syncStatus();
+      extensionTabs?.syncStatus();
     }
   },
 });
@@ -771,8 +765,58 @@ if (railSessionButtons) {
   });
 }
 
+function syncExtensionPanel() {
+  extensionPanel.hidden = !authenticated;
+  if (!authenticated) {
+    if (extensionTabId) extensionTabs?.hide();
+    extensionTabId = undefined;
+    return;
+  }
+  if (extensionTabs && extensionTabId !== chatId) {
+    const opening = !extensionTabId;
+    extensionTabId = chatId;
+    $("businessSessionChatTitle").textContent = chatId;
+    extensionTabs.show(chatId, opening);
+  }
+}
+
+async function loadExtensionTabs() {
+  const {createChatTabs} = await import("./business-chat-tabs.js");
+  const names = new Map();
+  const chat = {...businessSessionChat(), latestActivity(id) {
+    const row = railSessionStates?.get(id);
+    return row?.latestActivity ?? row?.activity;
+  }};
+  extensionTabs = createChatTabs(chat, id => names.get(id) || id, id => {
+    if (!canSwitchPanel() || pendingSend()) return false;
+    selectChat(id);
+    return chatId === id;
+  }, id => railSessionStates && railSessionStates.get(id)?.state === "running");
+  const refreshNames = async () => {
+    if (!authenticated || document.hidden) return;
+    try {
+      const {inventory} = await api("business/sources", {signal:AbortSignal.timeout(8000)});
+      names.clear();
+      for (const project of inventory?.projects ?? []) names.set(project.id, project.name);
+      if (extensionTabId) extensionTabs.show(extensionTabId, false);
+    } catch { /* Session ids remain usable while the inventory is unavailable. */ }
+  };
+  window.addEventListener("focus", refreshNames);
+  document.addEventListener("visibilitychange", refreshNames);
+  refreshNames();
+  syncExtensionPanel();
+}
+
 function syncRailSessions() {
   if (!railSessionButtons) return;
+  if (extensionPanel) {
+    const visible = authenticated && !document.hidden;
+    if (visible && !railSessionFeedOpen) {
+      railSessionFeedOpen = true;
+      railSessionOverview.start();
+    } else if (!visible) stopRailSessionFeed();
+    return;
+  }
   railSessionPanel.hidden = !authenticated || chatRail.hidden || registeredChats.length < 2;
   if (railSessionPanel.hidden || railSessionList.hidden || document.hidden) {
     stopRailSessionFeed();
@@ -939,7 +983,10 @@ function bindPhoneHeader() {
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
-  if (authenticated && phoneNavigation.matches &&
+  if (extensionPanel && location.hash && location.hash !== "#chat") {
+    history.replaceState(history.state, "", location.pathname + location.search + "#chat");
+  }
+  if (!extensionPanel && authenticated && phoneNavigation.matches &&
       ((restoreZhihu === "drawer" && (!location.hash || location.hash === "#chat")) ||
        (history.state?.zhihuOpen === "business" && location.hash === "#business"))) {
     history.replaceState({...history.state, zhihuOpen: null}, "", "#zhihu");
@@ -968,12 +1015,12 @@ function syncWorkspacePage() {
     else brandHost = phoneChatHeader;
   }
   if (workspaceBrand.parentElement !== brandHost) brandHost.prepend(workspaceBrand);
-  if (!business && chatBeforePanel && !mainChatWindow.open) businessPage?.leaveChat();
-  mainChatWindow.reconcile(page, authenticated && !restoreBusinessChat && $("businessSessionChat").hidden);
+  if (!business && chatBeforePanel) businessPage?.leaveChat();
+  if (extensionPanel) syncExtensionPanel();
   if (phoneChatHeader && sessionToolbar) {
     const actions = newConversationButton.parentElement;
     const mobile = phoneNavigation.matches;
-    const inHeader = mobile && !mainChatWindow.open;
+    const inHeader = mobile && !extensionPanel;
     const parent = inHeader ? phoneChatTools : sessionToolbar;
     const links = mobile ? (inHeader ? actions : phoneChatTools) : $("navChat").parentElement;
     if (actions.parentElement !== parent || (repoLink && repoLink.parentElement !== links)) {
@@ -994,7 +1041,7 @@ function syncWorkspacePage() {
   const changed = workspacePage !== page;
   if (!chat || !authenticated || !phoneNavigation.matches) setPhoneHeaderExpanded(false);
   if (changed) zhihuReader?.hide();
-  const nextReader = authenticated && mainChatWindow.open ? "floating" : authenticated && chat ? "chat" :
+  const nextReader = authenticated && extensionPanel ? "floating" : authenticated && chat ? "chat" :
     business && chatBeforePanel && !phoneNavigation.matches ? "business" : null;
   const readerChanged = nextReader !== readingSurface;
   if (readerChanged) cancelChatSwipe?.();
@@ -1005,7 +1052,7 @@ function syncWorkspacePage() {
   workspacePage = page;
   readingSurface = nextReader;
   warmSwipeNeighbors();
-  chatPane.hidden = !chat;
+  chatPane.hidden = !chat || Boolean(extensionPanel);
   if ($("phoneReaderPage")) $("phoneReaderPage").hidden = !phoneReader;
   if (changed && authenticated && phoneNavigation.matches && !document.hidden) {
     const focusTarget = phoneReader ? $("phoneReaderBack") : chat ? phoneHeaderGrip : null;
@@ -1262,7 +1309,7 @@ async function unsubscribeReplyPush() {
 }
 
 function syncReplyNotifications() {
-  if (!authenticated || !notificationsEnabled || notificationPermission() !== "granted") {
+  if (extensionPanel || !authenticated || !notificationsEnabled || notificationPermission() !== "granted") {
     stopReplyNotifications();
     return;
   }
@@ -1342,7 +1389,6 @@ navigator.serviceWorker?.addEventListener("message", event => {
 });
 
 function openReplyChat(chat, id) {
-  mainChatWindow.reconcile(workspacePage, false);
   if (chatBeforePanel) businessPage?.leaveChat();
   location.hash = "chat";
   bindChat(chat);
@@ -1753,7 +1799,6 @@ function resetChatView(switching = false) {
 }
 
 function leaveChat(message = "") {
-  mainChatWindow.reconcile(workspacePage, false);
   rememberBusinessChat(null);
   stopReplyNotifications();
   if ($("artifactViewer")?.open) $("artifactViewer").close();
@@ -1857,7 +1902,7 @@ async function refreshState() {
     if (opening) {
       syncWorkspacePage();
       syncReplyNotifications();
-      if (request !== poll) return; // Restoring the floating main chat can switch the active reader.
+      if (request !== poll) return; // Restoring a canvas session can switch the active reader.
     }
     draft.boardIndex = state.boardIndex ?? [];
     syncRailBoards(draft.boardIndex);
@@ -1882,7 +1927,13 @@ async function refreshState() {
     refreshToolbar(wasBusy !== busy);
     readModeSettings();
     refreshChatEntries();
-    if (opening) resizeComposer();
+    if (opening) {
+      resizeComposer();
+      if (extensionPanel) {
+        messageInput.focus({preventScroll:true});
+        if (!extensionTabs) loadExtensionTabs().catch(() => showError("composerError", "会话顶栏加载失败，请刷新窗口重试。"));
+      }
+    }
     await Promise.all([
       refreshOlderUnansweredMessages(previousActiveId, state, missing, request),
       refreshHistoryMedia(request),
@@ -3151,7 +3202,7 @@ function currentRecordButton() {
 }
 
 function voiceInComposer() {
-  return mainChatWindow.open || workspacePage === "chat" || (interactiveBusinessPage() && chatBeforePanel !== undefined && !composerSlot.hidden);
+  return workspacePage === "chat" || (interactiveBusinessPage() && chatBeforePanel !== undefined && !composerSlot.hidden);
 }
 
 function inlineRecordButton() {

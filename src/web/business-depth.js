@@ -69,7 +69,6 @@ export function createDepthView(svg, world, scene, onMode, sessionChat, centerVi
     if (nodeId) {
       const node = scene().nodes.get(nodeId);
       if (!node?.keyboard) return;
-      if (!sessionChat.prepareNode()) return;
       chatNodeId = nodeId;
       chatTrigger = node.keyboard.firstElementChild;
       chatTrigger.setAttribute("aria-expanded","true");

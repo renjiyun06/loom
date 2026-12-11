@@ -1339,166 +1339,48 @@ async function assertSessionActionRow(page) {
   assert.ok(Object.values(row).every(Boolean), 'Composer model, effort, settings and reset share a visible row: ' + JSON.stringify(row));
 }
 
-async function verifyFloatingMainChat(page, origin, publishReply) {
-  const panel = '#mainChatFloat', field = panel + ' #messageInput';
-  const logo = '#mainChatToggle';
-  const brandImage = '.workspace-brand img';
-  const checkChatLogo = async (touch = false) => {
-    await page.waitForSelector(brandImage, {visible:true});
-    await page.waitForSelector(logo, {hidden:true});
-    if (touch) await page.tap(brandImage); else await page.click(brandImage);
-    assert.equal(await page.$eval(panel, el => el.hidden), true);
-    assert.equal(new URL(page.url()).hash, '#chat');
-  };
-  const checkOpaque = () => page.$eval(panel, async el => {
-    await Promise.allSettled(el.getAnimations().map(animation => animation.finished));
-    const style = getComputedStyle(el);
-    return style.opacity === '1' && style.backgroundColor.startsWith('rgb(');
-  });
-  const toggle = async (touch = false) => {
-    const expanded = await page.$eval(logo, el => el.ariaExpanded === 'true');
-    const hash = new URL(page.url()).hash;
-    if (touch) await page.tap(logo); else await page.click(logo);
-    await page.waitForSelector(logo + '[aria-expanded="' + !expanded + '"]');
-    await page.waitForSelector(panel, expanded ? {hidden:true} : {visible:true});
-    assert.equal(new URL(page.url()).hash, hash);
-  };
-  const position = () => page.$eval(panel, el => {
-    const {x,y} = el.getBoundingClientRect(); return {x,y};
-  });
-  const dragTo = async (x,y,expected = {x,y}) => {
-    const start = await position();
-    const grip = await page.$eval('#mainChatGrip', el => {
-      const box = el.getBoundingClientRect(); return {x:box.x+20, y:box.y+10};
-    });
-    await page.mouse.move(grip.x,grip.y);
-    await page.mouse.down();
-    await page.mouse.move(x + grip.x - start.x, y + grip.y - start.y,{steps:8});
-    await page.mouse.up();
-    assert.deepEqual(await position(),expected);
-  };
-  await page.setViewport({width:1280,height:760});
-  await page.goto(origin + '#chat');
-  await page.waitForSelector('#chat #messageInput',{visible:true});
-  await page.evaluate(() => localStorage.setItem('loom-main-chat-window:chat', JSON.stringify({open:true,x:80,y:90})));
-  await page.reload();
-  await page.waitForSelector('#chat #messageInput',{visible:true});
-  await checkChatLogo();
-  await assertSessionActionRow(page);
-  await page.type('#chat #messageInput','主会话文字草稿');
-  const draft = await page.$eval('#chat #messageInput',el=>el.value);
-  await page.click('#chatSession');
-  await page.click('#chatOptions [data-id="cedar"]');
-  await page.type('#chat #messageInput','原会话草稿');
-  const previousDraft = await page.$eval('#chat #messageInput', el => el.value);
-  await page.click('#navBusiness');
-  await page.waitForSelector('#businessKeyboardButton',{visible:true});
-  assert.equal(await page.$('#businessMainChatToggle'),null);
-  assert.equal(await page.$$eval('button[aria-controls="mainChatFloat"]', els => els.length), 1);
-  await page.keyboard.down('Alt');
-  try { await page.keyboard.press('KeyJ'); } finally { await page.keyboard.up('Alt'); }
+async function verifyExtensionChat(page, origin, publishReply) {
+  const panel = '#businessSessionChat';
+  const tabs = panel + ' #businessChatTabs';
+  const field = panel + ' #messageInput';
+  const button = id => tabs + ' [data-id="' + id + '"]';
+  await page.setViewport({width:1280, height:760});
+  await page.goto(origin + '#business');
+  await page.waitForSelector('#businessKeyboardButton', {visible:true});
+  assert.equal(await page.$('#mainChatToggle, #mainChatFloat'), null);
+  await page.click('.workspace-brand img');
   assert.equal(await page.$eval(panel, el => el.hidden), true);
-  await toggle();
-  await page.waitForSelector(field,{visible:true});
-  assert.equal(await page.$eval(field,el=>el.value),draft);
-  assert.ok(await checkOpaque(), 'The focused floating chat has a solid background');
-  await page.focus('#navBusiness');
-  await page.mouse.move(1, 1);
-  assert.ok(await checkOpaque(), 'The idle floating chat stays opaque');
-  assert.ok(await page.$eval(panel, el => {
-    const style = getComputedStyle(el);
-    return ['Top','Right','Bottom','Left'].every(side => style['border' + side + 'Style'] === 'solid' &&
-      parseFloat(style['border' + side + 'Width']) >= 1 && style['border' + side + 'Color'] !== 'rgba(0, 0, 0, 0)');
-  }));
+  await page.$eval('.bc-keyboard-button[data-session="cedar"]', el => el.click());
+  await page.waitForSelector(button('cedar') + '[aria-pressed="true"]', {visible:true});
+  await page.setViewport({width:720, height:600});
+  await page.goto(origin + '?view=extension-chat');
+  await page.waitForSelector(button('main') + '[aria-pressed="true"]', {visible:true});
+  await page.waitForSelector(field, {visible:true});
+  assert.ok(await page.$eval(panel, el => el.parentElement.id === 'shell' && el.offsetWidth === innerWidth));
+  assert.equal(await page.$eval('.workspace-nav', el => el.checkVisibility()), false);
   await assertSessionActionRow(page);
-  await page.waitForSelector(panel + ' #newConversation span',{visible:true});
-  const leftEdge = await page.$eval('.workspace-nav', el => el.getBoundingClientRect().right);
-  await dragTo(0,0,{x:leftEdge+8,y:8});
-  await dragTo(128,92);
-  await page.reload();
-  await page.waitForSelector(field,{visible:true});
-  assert.deepEqual(await position(),{x:128,y:92});
-  await page.waitForSelector('.bc-keyboard-button[data-session="cedar"]');
-  await page.$eval('.bc-keyboard-button[data-session="cedar"]',el=>el.click());
-  await page.waitForSelector('#businessChatTabs [data-id="cedar"][aria-pressed="true"]',{visible:true});
-  await page.waitForSelector(panel,{hidden:true});
-  await page.waitForFunction(() => document.activeElement === document.querySelector('#businessSessionChat textarea'));
-  await page.click('#businessCloseChat');
-  await page.waitForSelector(field,{visible:true});
-  assert.deepEqual(await position(),{x:128,y:92});
+  await page.type(field, '扩展主会话草稿');
+  await page.click(button('cedar'));
+  await page.waitForSelector(button('cedar') + '[aria-pressed="true"]');
+  assert.notEqual(await page.$eval(field, el=>el.value), '扩展主会话草稿');
+  await page.type(field, '独立草稿');
+  await page.click(button('main'));
+  await page.waitForFunction(field => document.querySelector(field).value.includes('扩展主会话草稿'), {}, field);
   publishReply();
-  await page.waitForSelector(panel+' [data-id="floating-reply"]',{visible:true});
-  await page.click('#navActivity');
-  await page.waitForSelector(panel,{hidden:true});
-  await toggle();
-  await page.waitForSelector(field,{visible:true});
-  await dragTo(510,50);
-  await page.click('#navWorldMonitor');
-  await page.waitForSelector('#worldMonitorFrame',{visible:true});
-  const frame = await (await page.$('#worldMonitorFrame')).contentFrame();
-  await frame.waitForSelector('#map',{visible:true});
-  await frame.click('#map');
-  await toggle();
-  await page.waitForSelector(field,{visible:true});
-  await dragTo(310,115);
-  await toggle();
-  await page.waitForSelector(panel,{hidden:true});
-  await frame.click('#map');
-  await toggle();
-  await page.waitForSelector(field,{visible:true});
-  assert.deepEqual(await position(),{x:310,y:115});
-  await page.reload();
-  await page.waitForSelector(field,{visible:true});
-  assert.deepEqual(await position(),{x:310,y:115});
-  await page.click('#navActivity');
-  await page.waitForFunction(()=>document.querySelector('#mainChatFloat').getBoundingClientRect().x===510);
-  await toggle();
-  await page.waitForSelector(panel,{hidden:true});
-  await page.click('#navBusiness');
-  await page.waitForSelector(field,{visible:true});
-  assert.deepEqual(await position(),{x:128,y:92});
-  await page.setViewport({width:390,height:590});
-  await page.waitForFunction(()=>{const r=document.querySelector('#mainChatFloat').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight;});
-  await page.setViewport({width:1280,height:760});
-  await page.waitForFunction(()=>document.querySelector('#mainChatFloat').getBoundingClientRect().x===128);
-  assert.equal(await page.$('#mainChatGrip button'), null);
-  await toggle();
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'mainChatToggle');
-  await page.keyboard.press('Enter');
-  await page.waitForSelector(field,{visible:true});
-  assert.equal(await page.$eval(field,el=>el.value),draft);
+  await page.waitForSelector(panel + ' [data-id="floating-reply"]', {visible:true});
+  await page.evaluate(() => activityFeed.session({id:'cedar', state:'running', latestActivity:{kind:'thinking'}}));
+  await page.waitForSelector(button('cedar') + ' [data-icon="brain"]', {visible:true});
+  await page.evaluate(() => activityFeed.pulse('cedar', {kind:'command'}));
+  await page.waitForSelector(button('cedar') + ' [data-icon="terminal"]', {visible:true});
+  await page.evaluate(() => activityFeed.session({id:'cedar', state:'idle'}));
+  await page.waitForSelector(button('cedar') + ' [data-icon="idle"]', {visible:true});
   const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/messages' && request.method() === 'POST');
   await page.click(panel + ' #sendButton');
-  assert.ok((await (await sent).fetchPostData()).includes(draft));
-  await page.click('#navChat');
-  await page.waitForSelector('#chat #messageInput',{visible:true});
-  await checkChatLogo();
-  assert.equal(await page.$eval('#chatSessionName',el=>el.textContent),'cedar');
-  assert.equal(await page.$eval('#chat #messageInput',el=>el.value),previousDraft);
-  await page.click('#navBusiness');
-  await page.waitForSelector(field,{visible:true});
-  assert.deepEqual(await position(),{x:128,y:92});
-  await toggle();
-  await page.click('#navChat');
-  await page.setViewport({width:390,height:740,isMobile:true,hasTouch:true});
-  await page.waitForSelector('#phoneChatHeader ' + brandImage, {visible:true});
-  await checkChatLogo(true);
-  for (const [route, host] of [['business','#businessPage'], ['zhihu','.phone-reader-header']]) {
-    await page.evaluate(route => {location.hash = route;}, route);
-    await page.waitForSelector(host + ' ' + logo, {visible:true});
-    await toggle(true);
-    await assertSessionActionRow(page);
-    await page.waitForFunction(() => {
-      const button = document.querySelector('#mainChatToggle').getBoundingClientRect();
-      const panel = document.querySelector('#mainChatFloat').getBoundingClientRect();
-      return button.bottom <= panel.top && panel.bottom <= innerHeight;
-    });
-    await toggle(true);
-  }
-  await page.setViewport({width:320,height:640,isMobile:true,hasTouch:true});
-  await toggle(true);
-  await assertSessionActionRow(page);
-  await toggle(true);
+  assert.ok((await (await sent).fetchPostData()).includes('扩展主会话草稿'));
+  await page.click(button('cedar'));
+  await page.reload();
+  await page.waitForSelector(button('cedar') + '[aria-pressed="true"]', {visible:true});
+  assert.ok((await page.$eval(field, el=>el.value)).includes('独立草稿'));
   await page.setViewport({width:1280,height:760});
   await page.goto(origin + '#chat');
 }
@@ -3648,11 +3530,11 @@ async function run() {
   const errors = [];
   const businessOnly = process.argv.includes('--business-only');
   const zhihuOnly = process.argv.includes('--zhihu-only');
-  const floatOnly = process.argv.includes('--floating-only');
+  const extensionOnly = process.argv.includes('--extension-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
   const readerOnly = process.argv.includes('--world-reader-only');
-  if (!floatOnly && !chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly && !readerOnly) await verifyActivityCards(errors);
+  if (!extensionOnly && !chatOnly && !businessOnly && !zhihuOnly && !voiceToolsOnly && !readerOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -3731,7 +3613,6 @@ async function run() {
     ['/vendor/katex.min.js', ['node_modules/katex/dist/katex.min.js', 'application/javascript']],
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
-    ['/main-chat-window.js', ['main-chat-window.js', 'application/javascript']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
     ['/session-activity.js', ['session-activity.js', 'application/javascript']], ['/pickers.js', ['pickers.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
@@ -4915,16 +4796,16 @@ async function run() {
         });
       chatEntryIds.splice(chatEntryIds.indexOf('daily'),1);
       await verifyWorkspaceVoice(shell, origin);
-      await verifyFloatingMainChat(shell, origin, () => canvasConversation.messages.push({
+      await verifyExtensionChat(shell, origin, () => canvasConversation.messages.push({
         id:'floating-reply', sequence:67, role:'assistant', text:'主会话收到语音。'}));
     } finally { canvasConversation = undefined; }
   }
-  if (floatOnly) {
+  if (extensionOnly) {
     firstState.resolve();
     canvasConversation = {messages:messages.slice(48), nextBefore:49, busy:false};
-    await verifyFloatingMainChat(shell,origin,() => canvasConversation.messages.push({id:'floating-reply',sequence:67,role:'assistant',text:'主会话收到回复。'}));
+    await verifyExtensionChat(shell,origin,() => canvasConversation.messages.push({id:'floating-reply',sequence:67,role:'assistant',text:'主会话收到回复。'}));
     assert.deepEqual(errors,[]);
-    console.log('Main chat logo, touch and keyboard activation, drag and per-page restoration passed.');
+    console.log('Extension chat tabs, activity, drafts, sending, refresh and static logo passed.');
     return;
   }
   if (voiceToolsOnly) {

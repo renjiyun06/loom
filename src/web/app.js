@@ -108,7 +108,6 @@ const draftTextPrefix = "loom-chat-draft:";
 const savedChatId = reloaded && history.state?.chatId;
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
-let backdropReader, panelOrigin;
 let restoreBusinessChat = reloaded && location.hash === "#business" ? history.state?.businessChatId : null;
 function rememberBusinessChat(id) {
   restoreBusinessChat = null;
@@ -427,9 +426,6 @@ async function readRecentChats(signal) {
 // reader and composer, including their draft, attachments and recording controls.
 function mountChatPanel(panel, id) {
   const position = rememberChatPosition();
-  if (panel === $("mainChatFloat")) {
-    panelOrigin = {position, activeMessageId, suspendedMessageId, messages:loadedChatMessages()};
-  }
   chatBeforePanel ??= chatId;
   if (chatBottom.parentElement !== panel) panel.append(messageScroll, chatBottom);
   bindChat(id, position);
@@ -437,29 +433,11 @@ function mountChatPanel(panel, id) {
 }
 function unmountChatPanel() {
   const previous = chatBeforePanel;
-  panelOrigin = null;
   chatReadingPosition = rememberChatPosition();
   chatBeforePanel = undefined;
   $("chat").append(messageScroll, chatBottom);
   readingSurface = authenticated && workspacePage === "chat" ? "chat" : null;
   if (authenticated && previous) bindChat(previous, chatReadingPosition);
-}
-// Keep the original conversation readable when its live composer is in the float.
-function syncChatBackdrop(visible) {
-  const host = $("chatBackdrop");
-  host.hidden = !visible;
-  if (!visible) {
-    backdropReader?.dispose();
-    backdropReader = null;
-    return;
-  }
-  if (backdropReader) return;
-  let rows = panelOrigin?.messages;
-  if (!rows?.length && chatBeforePanel === chatId) rows = loadedChatMessages();
-  if (!rows?.length) return;
-  backdropReader = createCardMessages(chatBeforePanel, host.querySelector("ol"));
-  backdropReader.render([rows], null, panelOrigin ?? {activeMessageId,suspendedMessageId});
-  host.scrollTop = panelOrigin?.position?.scrollTop ?? host.scrollHeight;
 }
 function canSwitchPanel() {
   if (!recording && !toolbarAction) return true;
@@ -691,6 +669,7 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
 const chatRail = $("chatActivityRail");
 const worldMonitorPage = $("worldMonitorPage");
 const mainChatToggle = $("mainChatToggle");
+const workspaceBrand = mainChatToggle.parentElement;
 const mainChatWindow = window.createMainChatWindow({
   panel: $("mainChatFloat"), grip: $("mainChatGrip"), close: $("mainChatClose"),
   trigger: mainChatToggle,
@@ -990,7 +969,7 @@ function syncWorkspacePage() {
     else if (business) brandHost = $("businessPage");
     else brandHost = phoneChatHeader;
   }
-  if (mainChatToggle.parentElement !== brandHost) brandHost.prepend(mainChatToggle);
+  if (workspaceBrand.parentElement !== brandHost) brandHost.prepend(workspaceBrand);
   if (!business && chatBeforePanel && !mainChatWindow.open) businessPage?.leaveChat();
   mainChatWindow.reconcile(page, authenticated && !restoreBusinessChat && $("businessSessionChat").hidden);
   if (phoneChatHeader && sessionToolbar) {
@@ -1029,7 +1008,6 @@ function syncWorkspacePage() {
   readingSurface = nextReader;
   warmSwipeNeighbors();
   chatPane.hidden = !chat;
-  syncChatBackdrop(chat && mainChatWindow.open);
   if ($("phoneReaderPage")) $("phoneReaderPage").hidden = !phoneReader;
   if (changed && authenticated && phoneNavigation.matches && !document.hidden) {
     const focusTarget = phoneReader ? $("phoneReaderBack") : chat ? phoneHeaderGrip : null;
@@ -1369,7 +1347,7 @@ navigator.serviceWorker?.addEventListener("message", event => {
 });
 
 function openReplyChat(chat, id) {
-  mainChatWindow.dismiss("chat");
+  mainChatWindow.reconcile(workspacePage, false);
   if (chatBeforePanel) businessPage?.leaveChat();
   location.hash = "chat";
   bindChat(chat);
@@ -1886,7 +1864,6 @@ async function refreshState() {
       syncReplyNotifications();
       if (request !== poll) return; // Restoring the floating main chat can switch the active reader.
     }
-    if (workspacePage === "chat" && mainChatWindow.open && !backdropReader) syncChatBackdrop(true);
     draft.boardIndex = state.boardIndex ?? [];
     syncRailBoards(draft.boardIndex);
     if (previousActiveId && previousActiveId !== activeMessageId) {

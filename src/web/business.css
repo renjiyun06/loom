@@ -44,7 +44,7 @@
   width: min(32rem, calc(100% - 1rem)); height: min(39rem, 76dvh);
   max-height: calc(var(--visible-height, 100dvh) - 1rem);
   grid-template-rows: auto minmax(0, 1fr) auto;
-  border-radius: 0; background: transparent;
+  border-radius: 0;
 }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .bc-standing-chat[data-floating] { max-height: calc(var(--visible-height, 100dvh) - env(safe-area-inset-top) - 4.5rem); }
@@ -54,14 +54,6 @@
 #mainChatClose { width: 2rem; }
 html[data-moving-main-chat] #mainChatGrip { cursor: grabbing; }
 html[data-moving-main-chat] iframe { pointer-events: none; }
-.bc-standing-chat[data-floating] > .chat-bottom { background: transparent; }
-.bc-standing-chat[data-floating] :is(.message[data-role="assistant"] .message-body, .message-meta, .empty-chat) { background: var(--background); }
-@media (any-hover: hover) and (forced-colors: none) {
-  .bc-standing-chat[data-floating]:not(:hover, :focus-within) { opacity: .54; }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .bc-standing-chat[data-floating] { transition: opacity 160ms ease; }
-}
 #businessCloseChat { flex:none; width:2rem; }
 .chat-tabs { display:flex; flex-wrap:wrap; min-width:0; max-height:5.5rem; gap:.18rem; overflow:auto; }
 #businessChatTabs { flex:1; }

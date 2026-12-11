@@ -48,7 +48,8 @@ window.createMainChatWindow = function ({panel, grip, close, trigger, currentPag
     if (commit) rememberPosition(); else restorePosition();
   }
   function reconcile(page, available) {
-    const next = available && preference(page).open ? page : null;
+    trigger.hidden = page === "chat";
+    const next = !trigger.hidden && available && preference(page).open ? page : null;
     if (openPage === next) return;
     finishDrag(true);
     const previous = openPage;
@@ -63,7 +64,7 @@ window.createMainChatWindow = function ({panel, grip, close, trigger, currentPag
     }
   }
   function toggle() {
-    if (!canToggle()) return;
+    if (trigger.hidden || !canToggle()) return;
     const page = currentPage(), opening = openPage !== page;
     if (opening) prepareOpen();
     preference(page).open = opening;
@@ -103,12 +104,5 @@ window.createMainChatWindow = function ({panel, grip, close, trigger, currentPag
   const layoutObserver = new ResizeObserver(restorePosition);
   layoutObserver.observe(panel.parentElement);
   layoutObserver.observe(trigger);
-  return {reconcile, get open() { return openPage !== null; },
-    dismiss(destination) {
-      if (preference(destination).open) {
-        preference(destination).open = false;
-        persist(destination);
-      }
-      if (openPage) reconcile(openPage, false);
-    }};
+  return {reconcile, get open() { return openPage !== null; }};
 };

@@ -490,16 +490,21 @@ a { color: var(--accent); text-underline-offset: .15em; }
   background: var(--background);
 }
 .workspace-brand {
+  position: relative;
   display: inline-grid;
   flex: none;
   place-items: center;
   width: 2.75rem;
   height: 2.75rem;
+  border-radius: .38rem;
+}
+#mainChatToggle {
+  position: absolute;
+  inset: 0;
   padding: 0;
   border: 0;
-  border-radius: .38rem;
+  border-radius: inherit;
   background: transparent;
-  cursor: pointer;
 }
 .workspace-brand .app-logo { border-radius: inherit; }
 .workspace-nav > .workspace-brand { margin-block: -.5rem .3rem; }

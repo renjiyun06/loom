@@ -1342,6 +1342,19 @@ async function assertSessionActionRow(page) {
 async function verifyFloatingMainChat(page, origin, publishReply) {
   const panel = '#mainChatFloat', field = panel + ' #messageInput';
   const logo = '#mainChatToggle';
+  const brandImage = '.workspace-brand img';
+  const checkChatLogo = async (touch = false) => {
+    await page.waitForSelector(brandImage, {visible:true});
+    await page.waitForSelector(logo, {hidden:true});
+    if (touch) await page.tap(brandImage); else await page.click(brandImage);
+    assert.equal(await page.$eval(panel, el => el.hidden), true);
+    assert.equal(new URL(page.url()).hash, '#chat');
+  };
+  const checkOpaque = () => page.$eval(panel, async el => {
+    await Promise.allSettled(el.getAnimations().map(animation => animation.finished));
+    const style = getComputedStyle(el);
+    return style.opacity === '1' && style.backgroundColor.startsWith('rgb(');
+  });
   const toggle = async (touch = false) => {
     const expanded = await page.$eval(logo, el => el.ariaExpanded === 'true');
     const hash = new URL(page.url()).hash;
@@ -1367,11 +1380,16 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await page.setViewport({width:1280,height:760});
   await page.goto(origin + '#chat');
   await page.waitForSelector('#chat #messageInput',{visible:true});
+  await page.evaluate(() => localStorage.setItem('loom-main-chat-window:chat', JSON.stringify({open:true,x:80,y:90})));
+  await page.reload();
+  await page.waitForSelector('#chat #messageInput',{visible:true});
+  await checkChatLogo();
   await assertSessionActionRow(page);
   await page.type('#chat #messageInput','主会话文字草稿');
   const draft = await page.$eval('#chat #messageInput',el=>el.value);
   await page.click('#chatSession');
   await page.click('#chatOptions [data-id="cedar"]');
+  await page.type('#chat #messageInput','原会话草稿');
   await page.click('#navBusiness');
   await page.waitForSelector('#businessKeyboardButton',{visible:true});
   assert.equal(await page.$('#businessMainChatToggle'),null);
@@ -1382,6 +1400,10 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await toggle();
   await page.waitForSelector(field,{visible:true});
   assert.equal(await page.$eval(field,el=>el.value),draft);
+  assert.ok(await checkOpaque(), 'The focused floating chat has a solid background');
+  await page.focus('#navBusiness');
+  await page.mouse.move(1, 1);
+  assert.ok(await checkOpaque(), 'The idle floating chat stays opaque');
   assert.ok(await page.$eval(panel, el => {
     const style = getComputedStyle(el);
     return ['Top','Right','Bottom','Left'].every(side => style['border' + side + 'Style'] === 'solid' &&
@@ -1441,26 +1463,28 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await page.click('#mainChatClose');
   await page.waitForSelector(panel,{hidden:true});
   assert.equal(await page.evaluate(()=>document.activeElement.id),'mainChatToggle');
-  await page.click('#navChat');
-  await page.waitForFunction(()=>location.hash === '#chat' && workspacePage==='chat');
-  await page.waitForSelector('#chat #messageInput',{visible:true});
-  assert.equal(await page.$eval('#chatSessionName',el=>el.textContent),'cedar');
-  const underlying = await page.$$eval('#messageList > li',rows=>rows.map(row=>row.dataset.id));
-  await page.focus(logo);
   await page.keyboard.press('Enter');
   await page.waitForSelector(field,{visible:true});
-  assert.deepEqual(await page.$$eval('#chatBackdrop .message-list > li',rows=>rows.map(row=>row.dataset.id)), underlying);
   assert.equal(await page.$eval(field,el=>el.value),draft);
   const sent = page.waitForRequest(request => new URL(request.url()).pathname === '/api/messages' && request.method() === 'POST');
   await page.click(panel + ' #sendButton');
   assert.ok((await (await sent).fetchPostData()).includes(draft));
-  await toggle();
+  await page.click('#navChat');
   await page.waitForSelector('#chat #messageInput',{visible:true});
+  await checkChatLogo();
   assert.equal(await page.$eval('#chatSessionName',el=>el.textContent),'cedar');
+  assert.equal(await page.$eval('#chat #messageInput',el=>el.value),'原会话草稿');
+  await page.click('#navBusiness');
+  await page.waitForSelector(field,{visible:true});
+  assert.deepEqual(await position(),{x:128,y:92});
+  await toggle();
+  await page.click('#navChat');
   await page.setViewport({width:390,height:740,isMobile:true,hasTouch:true});
-  for (const [route, host] of [['chat','#phoneChatHeader'], ['business','#businessPage'], ['zhihu','.phone-reader-header']]) {
+  await page.waitForSelector('#phoneChatHeader ' + brandImage, {visible:true});
+  await checkChatLogo(true);
+  for (const [route, host] of [['business','#businessPage'], ['zhihu','.phone-reader-header']]) {
     await page.evaluate(route => {location.hash = route;}, route);
-    await page.waitForSelector(host + ' > ' + logo, {visible:true});
+    await page.waitForSelector(host + ' ' + logo, {visible:true});
     await toggle(true);
     await assertSessionActionRow(page);
     await page.waitForFunction(() => {
@@ -4206,7 +4230,7 @@ async function run() {
     await shell.waitForSelector(sessionSettings, {visible:true});
     const expanded = await gripBounds();
     assert.ok(expanded.top - folded.top >= 12);
-    const logo = '#phoneChatHeader > #mainChatToggle img';
+    const logo = '#phoneChatHeader > .workspace-brand img';
     assert.ok(await shell.$eval(logo, img => {
       const button = img.parentElement.getBoundingClientRect(), box = img.getBoundingClientRect();
       return img.naturalWidth > 0 && box.width === 28 && button.width >= 44 && button.height >= 44 &&

@@ -179,9 +179,10 @@ SOFTWARE.</metadata>
 
     <div class="shell" id="shell" hidden>
       <nav class="workspace-nav" aria-label="主导航">
-        <button id="mainChatToggle" class="workspace-brand" type="button" aria-label="Loom 主会话" aria-controls="mainChatFloat" aria-expanded="false">
-          <img class="app-logo" src="/icons/icon-192.png" alt="" width="28" height="28">
-        </button>
+        <span class="workspace-brand">
+          <img class="app-logo" src="/icons/icon-192.png" alt="Loom" width="28" height="28">
+          <button id="mainChatToggle" type="button" aria-label="Loom 主会话" aria-controls="mainChatFloat" aria-expanded="false" hidden></button>
+        </span>
         <a class="workspace-link" id="navChat" href="#chat" aria-label="main" aria-current="page">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg>
         </a>
@@ -250,9 +251,6 @@ SOFTWARE.</metadata>
             <div id="railBoardList" class="rail-board-list" tabindex="0" aria-label="会话画板列表"></div>
           </section>
         </aside>
-        <div class="message-scroll" id="chatBackdrop" aria-label="原会话记录" hidden>
-          <div class="history"><ol class="message-list"></ol></div>
-        </div>
         <div class="message-scroll" id="messageScroll" tabindex="-1" aria-label="聊天记录">
           <div class="history">
             <button class="quiet load-history" type="button" id="loadHistory" hidden>加载更早的消息</button>

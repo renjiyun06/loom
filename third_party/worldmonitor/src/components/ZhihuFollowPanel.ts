@@ -15,7 +15,8 @@ const endpoint = '/api/loom-zhihu-follow';
 const date = (value:number) => new Date(value).toLocaleString('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false});
 function original(url:string, title:string) {
   return /^https:\/\/(?:www\.zhihu\.com\/(?:question\/\d+(?:\/answer\/\d+)?|pin\/\d+)|zhuanlan\.zhihu\.com\/p\/\d+)$/.test(url)
-    ? h('a', {href:url, target:'_blank', rel:'noopener noreferrer', referrerpolicy:'no-referrer'}, title) : h('span', title);
+    ? h('a', {className:'item-title', href:url, target:'_blank', rel:'noopener noreferrer', referrerpolicy:'no-referrer'}, title)
+    : h('span', {className:'item-title'}, title);
 }
 
 export class ZhihuFollowPanel extends Panel {
@@ -23,14 +24,36 @@ export class ZhihuFollowPanel extends Panel {
   private tab: 'feed' | 'brief' = 'feed';
   private busy = false;
   private error = '';
+  private readonly briefButton: HTMLElement;
+  private readonly refreshButton: HTMLElement;
 
   constructor() {
     super({id:'zhihu-follow', title:t('panels.zhihu-follow'), showCount:true});
+    this.refreshButton = h('button', {
+      type:'button', className:'icon-btn', title:'刷新关注动态', 'aria-label':'刷新关注动态',
+      onclick:() => void this.load('refresh'),
+    }, '↻');
+    this.briefButton = h('button', {
+      type:'button', className:'panel-summarize-btn', title:'查看个人简报', 'aria-label':'个人简报',
+      'aria-controls':this.content.id, 'aria-expanded':'false',
+      onclick:() => this.showView(this.tab === 'feed' ? 'brief' : 'feed'),
+    }, '✨');
+    this.header.insertBefore(this.refreshButton, this.countEl);
+    this.header.insertBefore(this.briefButton, this.countEl);
     this.runWhenConnected(() => {
       void this.load();
       const timer = window.setInterval(() => { if (!document.hidden) void this.load(); }, 15_000);
       this.signal.addEventListener('abort', () => clearInterval(timer), {once:true});
     });
+  }
+
+  private showView(tab: 'feed' | 'brief') {
+    this.tab = tab;
+    this.briefButton.setAttribute('aria-expanded', String(tab === 'brief'));
+    this.briefButton.title = tab === 'brief' ? '返回关注动态' : '查看个人简报';
+    this.render();
+    this.content.scrollTop = 0;
+    this.briefButton.focus({preventScroll:true});
   }
 
   private async load(action?: 'refresh' | 'login') {
@@ -55,40 +78,54 @@ export class ZhihuFollowPanel extends Panel {
 
   private render() {
     const data = this.current;
-    const controls = h('div', {className:'zf-controls'});
-    for (const [key,label] of [['feed','关注动态'],['brief','个人简报']] as const) {
-      controls.append(h('button', {type:'button', 'aria-pressed':String(this.tab === key),
-        onclick:() => { this.tab = key; this.render(); }}, label));
-    }
-    controls.append(h('button', {type:'button', className:'zf-refresh', disabled:data?.collecting,
-      onclick:() => void this.load('refresh')}, data?.collecting ? '采集中…' : '刷新'));
-    const body = h('div', {className:'zhihu-follow-body'}, controls);
     const status = this.error || (data?.state === 'login' ? '知乎需要登录或验证，采集已暂停。' :
       data?.state === 'unavailable' ? '这次未能读取关注页，将自动重试。' : '');
-    if (status) body.append(h('p', {className:'zf-status',role:'status'}, status));
-    if (data?.state === 'login') body.append(h('button', {type:'button', onclick:() => void this.load('login')}, '打开知乎登录'), ' 完成后点「刷新」');
-    if (data?.lastSuccess) body.append(h('p', {className:'zf-meta'}, '最近采集 ' + date(data.lastSuccess) +
-      ' · 最近 ' + data.activity.length + ' 条动态，' + data.originals.length + ' 篇原文'));
-    if (data?.lastGap) body.append(h('p', {className:'zf-meta'}, date(data.lastGap) + ' 的采集未接上上次记录，中间可能有遗漏。'));
+    const collecting = !this.error && Boolean(data?.collecting);
+    this.refreshButton.toggleAttribute('disabled', collecting);
+    this.refreshButton.setAttribute('aria-busy', String(collecting));
+    this.refreshButton.title = collecting ? '正在采集关注动态' : '刷新关注动态';
+    this.refreshButton.setAttribute('aria-label', this.refreshButton.title);
+    this.refreshButton.replaceChildren(collecting ? h('span', {className:'panel-summarize-spinner', 'aria-hidden':'true'}) : '↻');
+    if (status) this.setDataBadge(data?.lastSuccess ? 'cached' : 'unavailable', undefined, status);
+    else if (data?.state === 'ready' && data.lastSuccess) this.setDataBadge('live', undefined, '最近采集 ' + date(data.lastSuccess));
+    else this.clearDataBadge();
     this.setCount(data?.activity.length ?? 0);
+    if (this.error && !data) {
+      this.showError(this.error, () => void this.load());
+      return;
+    }
+    const body = h('div');
+    if (status) body.append(h('div', {className:'item-snippet',role:'status'}, status));
+    if (data?.state === 'login') body.append(h('button', {type:'button', className:'panel-error-retry-btn',
+      onclick:() => void this.load('login')}, '打开知乎登录'), h('span', {className:'item-time'}, ' 完成后点 ↻ 刷新'));
+    if (data?.lastSuccess) body.append(h('div', {className:'item-time'}, '最近采集 ' + date(data.lastSuccess) +
+      ' · ' + data.activity.length + ' 条动态，' + data.originals.length + ' 篇原文'));
+    if (data?.lastGap) body.append(h('div', {className:'item-time'}, date(data.lastGap) + ' 的采集未接上上次记录，中间可能有遗漏。'));
     if (this.tab === 'brief') {
-      if (data?.briefState === 'unavailable') body.append(h('p', {className:'zf-meta'}, '本次简报暂未生成，将自动重试。'));
+      body.append(h('div', {className:'panel-summary'}, h('div', {className:'panel-summary-content'},
+        h('div', {className:'panel-summary-text'}, '个人简报',
+          data?.brief && h('div', {className:'item-time'}, '生成于 ' + date(data.brief.at))),
+        h('button', {type:'button', className:'panel-summary-close', title:'返回关注动态', 'aria-label':'返回关注动态',
+          onclick:() => this.showView('feed')}, '×'))));
+      if (data?.briefState === 'unavailable') body.append(h('div', {className:'item-snippet'}, '本次简报暂未生成，将自动重试。'));
       if (data?.brief) {
-        body.append(h('p', {className:'zf-meta'}, '简报生成于 ' + date(data.brief.at)));
-        for (const item of data.brief.items) body.append(h('article', {}, original(item.url, item.title), h('p', item.note)));
-      } else if (data?.originals.length && data.briefState !== 'unavailable') body.append(h('p', {className:'zf-meta'}, '正在根据原文标题和节选整理简报。'));
+        for (const item of data.brief.items) body.append(h('article', {className:'item'}, original(item.url, item.title), h('div', {className:'item-snippet'}, item.note)));
+      } else if (data?.originals.length && data.briefState !== 'unavailable') body.append(h('div', {className:'panel-empty'}, '正在根据原文标题和节选整理简报。'));
       const repeated = data?.originals.filter(item => item.count > 1).slice(0,3) ?? [];
       if (repeated.length) {
-        body.append(h('h3','同一原文的多条动态'));
-        for (const item of repeated) body.append(h('article', {}, original(item.url,item.title), h('small', item.count + ' 条互动')));
+        body.append(h('h3', {className:'item-source'}, '同一原文的多条动态'));
+        for (const item of repeated) body.append(h('article', {className:'item'}, original(item.url,item.title),
+          h('div', {className:'item-time'}, item.count + ' 条互动')));
       }
     } else for (const row of data?.activity ?? []) {
       const timing = row.actionAt ? date(row.actionAt) : row.when ? ('采集时显示「' + row.when + '」') : '采集于 ' + date(row.observed);
-      const details = [row.kind, row.author ? '作者 ' + row.author : '', row.published ? '首发 ' + row.published.slice(0,10) : ''].filter(Boolean);
-      body.append(h('article', {}, h('small', row.actor + ' ' + row.action + ' · ' + timing),
-        original(row.url,row.title), h('small', details.join(' · '))));
+      const details = [timing, row.author ? '作者 ' + row.author : '', row.published ? '首发 ' + row.published.slice(0,10) : ''].filter(Boolean);
+      body.append(h('article', {className:'item'},
+        h('div', {className:'item-source'}, h('bdi', {}, row.actor), row.action,
+          h('span', {className:'wm-badge wm-badge--neutral'}, row.kind)),
+        original(row.url,row.title), h('div', {className:'item-time'}, details.join(' · '))));
     }
-    if (!data?.activity.length && !status) body.append(h('p', {className:'zf-meta'}, '等待首次采集…'));
+    if (!data?.activity.length && !status) body.append(h('div', {className:'panel-empty'}, '等待首次采集…'));
     this.setContentNodes(body);
   }
 }

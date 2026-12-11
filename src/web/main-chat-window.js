@@ -1,6 +1,6 @@
 "use strict";
 
-window.createMainChatWindow = function ({panel, grip, close, trigger, currentPage, canToggle,
+window.createMainChatWindow = function ({panel, grip, trigger, currentPage, canToggle,
   prepareOpen, mount, unmount, focusInput, sync, read, save}) {
   const pages = new Map();
   let openPage = null, drag = null;
@@ -77,9 +77,8 @@ window.createMainChatWindow = function ({panel, grip, close, trigger, currentPag
     }
   }
   trigger.addEventListener("click", toggle);
-  close.addEventListener("click", toggle);
   grip.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || !event.isPrimary || event.target.closest("button")) return;
+    if (event.button !== 0 || !event.isPrimary) return;
     const rect = panel.getBoundingClientRect();
     drag = {id:event.pointerId, dx:event.clientX - rect.x, dy:event.clientY - rect.y};
     grip.setPointerCapture(event.pointerId);

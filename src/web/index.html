@@ -332,7 +332,6 @@ SOFTWARE.</metadata>
                       </button>
                       <div id="inlineVoice" role="group" aria-label="main语音输入" tabindex="-1" hidden>
                         <span class="sr-only" id="inlineVoiceState" role="status"></span>
-                        <div id="voiceRecipientList" role="group" aria-label="选择接收会话" hidden></div>
                         <span id="voiceDestination" hidden></span>
                         <div class="voice-strip-controls" id="inlineVoiceControls"></div>
                         <button class="quiet composer-icon" id="dismissVoiceNotice" type="button" aria-label="关闭语音提示" hidden>
@@ -474,6 +473,7 @@ SOFTWARE.</metadata>
             </div>
           </div>
         </div>
+        <div class="canvas-toolbar business-tools" id="businessVoiceDock" hidden></div>
       </main>
       <main class="world-monitor-page" id="worldMonitorPage" aria-label="World Monitor" hidden>
         <div id="worldMonitorStatus">
@@ -485,10 +485,8 @@ SOFTWARE.</metadata>
       <section id="mainChatFloat" class="bc-standing-chat" data-floating aria-labelledby="mainChatFloatTitle" hidden>
         <header id="mainChatGrip" tabindex="0" aria-label="移动主会话，拖动或使用方向键">
           <h2 id="mainChatFloatTitle">主会话</h2>
-          <button id="mainChatClose" type="button" class="quiet" aria-label="收起主会话"><svg class="ui-icon" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
         </header>
       </section>
-      <div class="canvas-toolbar business-tools workspace-voice-dock" id="workspaceVoiceDock" hidden></div>
     </div>
     <dialog class="settings-dialog" id="settingsDialog" aria-labelledby="settingsTitle">
       <form id="settingsForm" method="post">

@@ -50,8 +50,6 @@
   .bc-standing-chat[data-floating] { max-height: calc(var(--visible-height, 100dvh) - env(safe-area-inset-top) - 4.5rem); }
 }
 #mainChatGrip { cursor: grab; touch-action: none; user-select: none; border: 0; background: var(--background); }
-#mainChatGrip h2 { flex: 1; }
-#mainChatClose { width: 2rem; }
 html[data-moving-main-chat] #mainChatGrip { cursor: grabbing; }
 html[data-moving-main-chat] iframe { pointer-events: none; }
 #businessCloseChat { flex:none; width:2rem; }
@@ -223,7 +221,7 @@ html[data-moving-main-chat] iframe { pointer-events: none; }
 #businessZoomValue { min-width: 2.6rem; text-align: center; font-variant-numeric: tabular-nums; font-size: var(--type-caption); }
 .business-tools #businessFit { border-inline-start: var(--border-width) solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
 #businessTools .workspace-voice { box-shadow: inset 1px 0 var(--line); }
-.workspace-voice-dock { z-index: 5; }
+#businessVoiceDock { z-index: 5; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .tool-buttons #inlineVoice:has(.recording:not([hidden])) { margin-block: calc(-.1rem - 1px); }
 }

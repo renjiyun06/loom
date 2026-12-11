@@ -1390,6 +1390,7 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await page.click('#chatSession');
   await page.click('#chatOptions [data-id="cedar"]');
   await page.type('#chat #messageInput','原会话草稿');
+  const previousDraft = await page.$eval('#chat #messageInput', el => el.value);
   await page.click('#navBusiness');
   await page.waitForSelector('#businessKeyboardButton',{visible:true});
   assert.equal(await page.$('#businessMainChatToggle'),null);
@@ -1460,8 +1461,8 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await page.waitForFunction(()=>{const r=document.querySelector('#mainChatFloat').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight;});
   await page.setViewport({width:1280,height:760});
   await page.waitForFunction(()=>document.querySelector('#mainChatFloat').getBoundingClientRect().x===128);
-  await page.click('#mainChatClose');
-  await page.waitForSelector(panel,{hidden:true});
+  assert.equal(await page.$('#mainChatGrip button'), null);
+  await toggle();
   assert.equal(await page.evaluate(()=>document.activeElement.id),'mainChatToggle');
   await page.keyboard.press('Enter');
   await page.waitForSelector(field,{visible:true});
@@ -1473,7 +1474,7 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await page.waitForSelector('#chat #messageInput',{visible:true});
   await checkChatLogo();
   assert.equal(await page.$eval('#chatSessionName',el=>el.textContent),'cedar');
-  assert.equal(await page.$eval('#chat #messageInput',el=>el.value),'原会话草稿');
+  assert.equal(await page.$eval('#chat #messageInput',el=>el.value),previousDraft);
   await page.click('#navBusiness');
   await page.waitForSelector(field,{visible:true});
   assert.deepEqual(await position(),{x:128,y:92});
@@ -1763,10 +1764,7 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
     [panel + ' #recordButton', panel, '/api/chat/cedar/messages'],
   ]) {
     await page.click(trigger);
-    if (host !== panel) {
-      assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert));
-      assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
-    }
+    if (host !== panel) assert.ok(await page.$eval(panel, el => !el.hidden && !el.inert));
     const toggle = host + ' #toggleRecording';
     await page.waitForSelector(toggle + '[aria-label="暂停录音"]:enabled', {visible:true});
     const hit = await page.$eval(toggle, async button => {
@@ -2177,11 +2175,9 @@ async function verifyWorkspaceVoice(page, origin) {
   const inline = '#inlineVoice';
   const active = inline + ' #toggleRecording[aria-label="暂停录音"]:enabled';
   const openVoice = () => page.click('#recordButton');
-  const chooseRecipient = id => page.click('#voiceRecipientList [data-id="' + id + '"]');
   async function checkPhoneReveal(anchor) {
-    const states = await page.evaluate(side => {
+    const states = await page.evaluate(() => {
       document.querySelector('#recordButton').click();
-      if (side === 'right') document.querySelector('#voiceRecipientList [data-id="cedar"]').click();
       const strip = document.querySelector('#inlineVoiceControls');
       const [animation] = strip.getAnimations();
       const duration = animation.effect.getTiming().duration;
@@ -2195,14 +2191,12 @@ async function verifyWorkspaceVoice(page, origin) {
       const frames = [0, duration/2, duration].map(sample);
       animation.finish();
       return frames;
-    }, anchor);
+    });
     assert.ok(states.every(s => s.width === states[0].width), 'Revealing the recorder must not resize the toolbar');
     assert.deepEqual([states[0].left, states[0].right], [anchor === 'left', anchor === 'right']);
     assert.ok(states[2].left && states[2].right);
   }
   const micRect = () => page.$eval('#recordButton', mic => mic.getBoundingClientRect().toJSON());
-  const recipientRow = () => page.$$eval('#voiceRecipientList button', options =>
-    options.map(option => [option.textContent, getComputedStyle(option).fontSize, option.offsetTop - options[0].offsetTop]));
   const recorderStyle = () => page.$eval('#recordingStrip', strip => {
     const frame = getComputedStyle(strip.closest('.tool-buttons #inlineVoice, .canvas-toolbar'));
     const waves = [...strip.querySelectorAll('.recording-wave')].map(wave => {
@@ -2296,7 +2290,7 @@ async function verifyWorkspaceVoice(page, origin) {
     };
     const fetch = window.fetch.bind(window);
     window.fetch = (resource, options) => {
-      if (new URL(resource, location.href).pathname === '/api/chat/cedar/messages' && options?.body instanceof FormData) {
+      if (location.hash === '#business' && new URL(resource, location.href).pathname === '/api/messages' && options?.body instanceof FormData) {
         probe.uploads.push(options.body.get('audio'));
         if (probe.uploads.length === 1) return Promise.resolve(new Response(JSON.stringify({error:'请重试发送'}), {status:503}));
       }
@@ -2310,39 +2304,29 @@ async function verifyWorkspaceVoice(page, origin) {
   await page.keyboard.up('Alt');
   await page.keyboard.up('Control');
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
+  const assertNoCornerMic = async () => {
+    await page.waitForSelector('#businessVoiceDock', {hidden:true});
+    await page.waitForSelector('#recordButton', {hidden:true});
+    assert.equal(await page.$eval('#inlineVoice', el => el.checkVisibility()), false);
+  };
+  await assertNoCornerMic();
+  await page.click('#navWorldMonitor');
+  await page.waitForSelector('#worldMonitorPage', {visible:true});
+  await assertNoCornerMic();
+  await page.click('#navBusiness');
+  await page.waitForSelector('#businessTools #recordButton', {visible:true});
   const dockMic = await micRect();
   await openVoice();
-  await page.waitForSelector('#workspaceVoiceDock #voiceRecipientList', {visible:true});
-  assert.equal(await page.$('dialog[open]'), null);
-  assert.ok(await page.$eval('#voiceRecipientList', (list, mic) => {
-    const rect = list.getBoundingClientRect();
-    return Math.abs(rect.y + rect.height / 2 - mic.y - mic.height / 2) <= 1;
-  }, dockMic), 'Recipients expand on the microphone row');
-  assert.deepEqual(await page.$$eval('#voiceRecipientList [data-id]', options => options.map(o=>[o.dataset.id,o.textContent])), [['main','main'],['cedar','cedar']]);
-  assert.deepEqual(await recipientRow(), [['main', '13px', 0], ['cedar', '13px', 0]]);
-  await page.keyboard.press('Escape');
-  assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
-  await openVoice();
-  await page.evaluate(() => { location.hash = 'business'; });
-  await page.waitForSelector('#businessTools #recordButton', {visible:true});
-  assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
-  assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 0);
-  await page.click('#navActivity');
-  await page.waitForSelector('#workspaceVoiceDock #recordButton', {visible:true});
-  await openVoice();
-  await chooseRecipient('cedar');
   await page.waitForSelector(active, {visible:true});
-  await assertExpandedAt(dockMic, '#workspaceVoiceDock');
+  await assertExpandedAt(dockMic, '#businessTools');
   assert.equal(await page.$eval('#inlineVoiceControls', controls => getComputedStyle(controls).animationName), 'voice-reveal');
-  for (const [route, host] of [['#navChat', '.composer-actions'], ['#navActivity', '#workspaceVoiceDock'], ['#navBusiness', '#businessTools']]) {
-    await page.click(route);
-    await page.waitForSelector(host + ' ' + active, {visible:true});
-    assert.ok(await page.$eval('#voiceDestination', el => {
-      const session = el.getBoundingClientRect(), controls = document.getElementById('inlineVoiceControls').getBoundingClientRect();
-      return el.innerText === 'cedar' && session.width > 0 && session.left >= 0 &&
-        Math.abs(session.right - controls.left) <= 1 && Math.abs(session.top + session.height/2 - controls.top - controls.height/2) <= 1;
-    }), 'Selected session stays immediately to the left of the recorder');
-  }
+  await page.click('#navActivity');
+  await page.waitForSelector('#activityPage', {visible:true});
+  await assertNoCornerMic();
+  await page.click('#navChat');
+  await page.waitForSelector('.composer-actions ' + active, {visible:true});
+  await page.click('#navBusiness');
+  await page.waitForSelector('#businessTools ' + active, {visible:true});
   await page.click(active);
   await page.waitForSelector(inline + ' #toggleRecording[aria-label="继续录音"]', {visible:true});
   assert.equal(await page.evaluate(() => workspaceVoiceProbe.captures), 1);
@@ -2387,7 +2371,6 @@ async function verifyWorkspaceVoice(page, origin) {
   }
   const canvasMic = await micRect();
   await openVoice();
-  assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
   await page.waitForSelector(active, {visible:true});
   assert.equal(await page.$eval(inline, el => el.getAttribute('aria-label')), 'main语音输入');
   assert.ok(await page.$eval('#voiceDestination', el => el.hidden));
@@ -2412,25 +2395,19 @@ async function verifyWorkspaceVoice(page, origin) {
 
   await page.setViewport({width:320,height:700,isMobile:true,hasTouch:true});
   await installProbe();
-  await page.waitForSelector('#workspaceVoiceDock #recordButton', {visible:true});
+  await page.waitForSelector('#businessVoiceDock #recordButton', {visible:true});
   await page.tap('#recordButton');
   await page.waitForSelector(active, {visible:true});
-  assert.ok(await page.$eval('#voiceRecipientList', el => el.hidden));
   assert.equal(await page.$eval(inline, el => el.getAttribute('aria-label')), 'main语音输入');
   await page.$eval('#inlineVoiceControls', controls => Promise.all(controls.getAnimations().map(animation => animation.finished)));
   await page.tap(inline + ' #cancelRecording');
   await page.waitForSelector(inline, {hidden:true});
   await page.evaluate(() => { location.hash = 'zhihu'; workspaceVoiceProbe.deny = true; });
   await page.waitForSelector('#phoneReaderPage', {visible:true});
+  await assertNoCornerMic();
+  await page.evaluate(() => { location.hash = 'business'; });
+  await page.waitForSelector('#businessVoiceDock #recordButton', {visible:true});
   await openVoice();
-  const phoneRecipient = '#voiceRecipientList [data-id="cedar"]';
-  assert.deepEqual(await recipientRow(), [['main', '14px', 0], ['cedar', '14px', 0]], 'Phone session names fit on one row');
-  assert.ok(await page.$eval(phoneRecipient, option => {
-    const r = option.getBoundingClientRect();
-    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
-      document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === option;
-  }));
-  await page.tap(phoneRecipient);
   await page.waitForFunction(() => document.querySelector('#inlineVoiceNotice').checkVisibility() &&
     document.querySelector('#inlineVoiceNotice').textContent.includes('允许访问麦克风'));
   await page.tap('#dismissVoiceNotice');
@@ -2438,12 +2415,7 @@ async function verifyWorkspaceVoice(page, origin) {
   const phoneMic = await micRect();
   await checkPhoneReveal('right');
   await page.waitForSelector(active, {visible:true});
-  await assertExpandedAt(phoneMic, '#workspaceVoiceDock');
-  assert.ok(await page.$eval('#voiceDestination', name => {
-    const label = name.getBoundingClientRect(), strip = name.nextElementSibling.getBoundingClientRect();
-    return name.innerText === 'cedar' && label.left >= 0 && label.width >= name.scrollWidth &&
-      Math.abs(label.right - strip.left) <= 1 && strip.right <= innerWidth;
-  }), 'The selected session and recording controls fit together on a narrow phone');
+  await assertExpandedAt(phoneMic, '#businessVoiceDock');
   const phoneStyle = await recorderStyle();
   assert.deepEqual(phoneStyle.order, toolbarStyle.order);
   assert.deepEqual(phoneStyle.waves, toolbarStyle.waves);
@@ -2458,12 +2430,15 @@ async function verifyWorkspaceVoice(page, origin) {
   }));
   await page.evaluate(() => { location.hash = 'chat'; });
   await page.waitForSelector('.composer-actions #inlineVoice #toggleRecording:enabled', {visible:true});
-  assert.equal(await page.$eval('#voiceDestination', el => el.innerText), 'cedar');
+  assert.equal(await page.$eval('#voiceDestination', el => el.innerText), 'main');
   await assertComposerRow();
   await page.evaluate(() => { location.hash = 'zhihu'; });
-  await page.waitForSelector('#workspaceVoiceDock #inlineVoice #cancelRecording', {visible:true});
+  await page.waitForSelector('#phoneReaderPage', {visible:true});
+  await assertNoCornerMic();
+  await page.evaluate(() => { location.hash = 'business'; });
+  await page.waitForSelector('#businessVoiceDock #inlineVoice #cancelRecording', {visible:true});
   await page.tap(inline + ' #cancelRecording');
-  await page.waitForSelector('#workspaceVoiceDock #recordButton', {visible:true});
+  await page.waitForSelector('#businessVoiceDock #recordButton', {visible:true});
   await page.evaluate(() => { location.hash = 'chat'; });
   await page.waitForSelector('.composer-actions #recordButton', {visible:true});
   const phoneChatMic = await micRect();
@@ -4765,7 +4740,6 @@ async function run() {
     await shell.waitForSelector(toolbarMic, {visible: true});
     assert.equal(await shell.$eval(toolbarMic, el => el.getAttribute('aria-label')), '开始main录音');
     await shell.click(toolbarMic);
-    assert.ok(await shell.$eval('#voiceRecipientList', el => el.hidden));
     await waitForWaveSignal(shell, '#inlineVoice');
     const mainAudio = shell.waitForRequest(req => new URL(req.url()).pathname === '/api/messages' &&
       req.method() === 'POST' && req.headers()['content-type']?.startsWith('multipart/form-data'));
@@ -4957,7 +4931,7 @@ async function run() {
     firstState.resolve();
     await verifyWorkspaceVoice(shell, origin);
     assert.deepEqual(errors, []);
-    console.log('Workspace voice recipient selection, navigation, capture, retry and focus recovery passed.');
+    console.log('Business-only corner microphone, chat recording, navigation, retry and focus recovery passed.');
     return;
   }
   if (businessOnly) {

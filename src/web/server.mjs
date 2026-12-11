@@ -33,6 +33,17 @@ import {createDescriptionPreview} from './material-description.mjs';
 const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.json'), 'utf8')
   .then(JSON.parse, error => { if (error.code === 'ENOENT') return ['main']; throw error; });
 
+// Chromium identifies unpacked extensions by their absolute directory, and portable builds by their public key.
+const extensionManifest = JSON.parse(await fs.readFile(path.join(root, 'src/browser-extension/manifest.json'), 'utf8'));
+const extensionFolder = path.join(root, 'runtime/browser-extension').replace(/^[a-z]:/, drive => drive.toUpperCase());
+const chatPanelAncestors = [
+  Buffer.from(extensionFolder, process.platform === 'win32' ? 'utf16le' : 'utf8'),
+  Buffer.from(extensionManifest.key, 'base64'),
+].map(identity => {
+  const chars = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 32);
+  return 'chrome-extension://' + chars.replace(/./g, digit => 'abcdefghijklmnop'[parseInt(digit, 16)]);
+}).join(' ');
+
 const assets = new Map([
   ...Object.entries({
     'index.html':'text/html','studio.css':'text/css','replay.js':'text/javascript','studio.js':'text/javascript',
@@ -632,6 +643,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
 
     if (method === 'GET' && assets.has(url.pathname)) {
       const [name, type] = assets.get(url.pathname);
+      if (name === 'index.html' && url.searchParams.get('view') === 'extension-chat') {
+        response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy')
+          .replace("frame-ancestors 'none'", 'frame-ancestors ' + chatPanelAncestors));
+      }
       if (name === 'spatial/index.html') response.setHeader('Content-Security-Policy',
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
       let content = await fs.readFile(path.join(import.meta.dirname, name));

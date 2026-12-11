@@ -105,6 +105,8 @@ let registeredChats = ["main"];
 const chatDrafts = new Map();
 const draftTextPrefix = "loom-chat-draft:";
 const savedChatId = reloaded && history.state?.chatId;
+const isExtensionChat = new URLSearchParams(location.search).get("view") === "extension-chat";
+let restoreExtensionChat = isExtensionChat && !savedChatId ? readLocalSetting("loom-extension-chat-id") : null;
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
 let restoreBusinessChat = reloaded && location.hash === "#business" ? history.state?.businessChatId : null;
@@ -145,7 +147,10 @@ async function refreshChatEntries() {
       url.searchParams.delete("replyId");
       history.replaceState(history.state, "", url);
       openReplyChat(target, replyId);
+    } else if (restoreExtensionChat && registeredChats.includes(restoreExtensionChat) && restoreExtensionChat !== chatId) {
+      selectChat(restoreExtensionChat);
     }
+    restoreExtensionChat = null;
   } catch (error) {
     if (chatEntriesRequest === request && error.status === 401) leaveChat(signInExpired);
   } finally {
@@ -360,6 +365,7 @@ function bindChat(id, leavingPosition) {
     },
   });
   chatId = id;
+  if (isExtensionChat) saveLocalSetting("loom-extension-chat-id", id);
   resetChatView(true);
   const draft = chatDraft();
   toolbarAction = draft.toolbarAction;
@@ -634,13 +640,16 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
 const chatRail = $("chatActivityRail");
 const worldMonitorPage = $("worldMonitorPage");
 const workspaceBrand = document.querySelector(".workspace-brand");
-const extensionPanel = new URLSearchParams(location.search).get("view") === "extension-chat" ? $("businessSessionChat") : null;
+const extensionPanel = isExtensionChat ? $("businessSessionChat") : null;
 let extensionTabs, extensionTabId;
 if (extensionPanel) {
   $("navChat").parentElement.hidden = true;
   $("shell").append(extensionPanel);
   extensionPanel.append(messageScroll, chatBottom);
-  $("businessCloseChat").addEventListener("click", () => window.close());
+  $("businessCloseChat").addEventListener("click", () => {
+    if (window.parent === window) window.close();
+    else window.parent.postMessage("loom-close-chat", location.ancestorOrigins[0]);
+  });
 }
 let worldMonitorRequest, worldMonitorRetry;
 async function loadWorldMonitor(signal) {

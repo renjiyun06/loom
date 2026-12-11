@@ -1381,6 +1381,10 @@ async function verifyExtensionChat(page, origin, publishReply) {
   await page.reload();
   await page.waitForSelector(button('cedar') + '[aria-pressed="true"]', {visible:true});
   assert.ok((await page.$eval(field, el=>el.value)).includes('独立草稿'));
+  await page.goto('about:blank');
+  await page.goto(origin + '?view=extension-chat');
+  await page.waitForSelector(button('cedar') + '[aria-pressed="true"]', {visible:true});
+  assert.ok((await page.$eval(field, el=>el.value)).includes('独立草稿'));
   await page.setViewport({width:1280,height:760});
   await page.goto(origin + '#chat');
 }

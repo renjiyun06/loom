@@ -1,11 +1,10 @@
 {
   "manifest_version": 3,
   "name": "织境会话",
-  "description": "在浏览其他网站时打开 Loom 的多会话聊天浮窗。",
-  "version": "1.0.1",
-  "permissions": ["storage"],
+  "description": "点击工具栏图标，在下拉面板里打开 Loom 的多会话聊天。",
+  "version": "1.1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2kUzuRpjcC4/xYcktmARFftGZfWuQ6xI1evURLi9Rr+gnfmeTXFccG7nmYZIZwxIRc4xek1ZIvn5/c2gkWGfoKDfEI5I9+yTHUa/RqSY4ZFpr3pBTgKgyYZFHH8DsrDg2C5yeXDUUdYFaXdjBXPCGYyFJmYe4wQTQ/JvbjKTy4pKmHGcUgd/oDzpZpepwsQH2LGhiyLHKng8CI03oC0oI/c4NHn+Tzifp3B41eYHc4gx4hYaX//9TFcQiAEEblDjAwiiWBiBtMwtT/kOeHl9bK8a3RAaBmRcU2p0DReBiPFCD31Dwd/d35cOK78w3KQL5/EMEofZyhpXOfQiVzmKyQIDAQAB",
   "incognito": "not_allowed",
   "icons": {"128": "loom.png"},
-  "action": {"default_title": "打开或收起织境会话", "default_icon": "loom.png"},
-  "background": {"service_worker": "launcher.js"}
+  "action": {"default_title": "打开织境会话", "default_icon": "loom.png", "default_popup": "popup.html"}
 }

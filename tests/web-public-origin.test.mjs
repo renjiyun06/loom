@@ -148,6 +148,11 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   }
 
   assert.match((await request(publicOrigin, '/')).body, /data-public-session="true"/);
+  for (const site of [lan, publicOrigin]) {
+    const csp = (await request(site, '/?view=extension-chat')).headers['content-security-policy'];
+    assert.match(csp, /(?:^|; )frame-ancestors chrome-extension:\/\/[a-p]{32} chrome-extension:\/\/[a-p]{32}(?:;|$)/);
+    assert.match((await request(site, '/')).headers['content-security-policy'], /frame-ancestors 'none'/);
+  }
   assert.doesNotMatch((await request(lan, '/')).body, /data-public-session/);
   assert.equal((await request(otherPort, '/')).status, 421);
   assert.equal((await login(publicOrigin, otherPort)).status, 403);

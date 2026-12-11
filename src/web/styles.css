@@ -1415,7 +1415,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   padding: .14rem 0 0 .32rem;
   border-block-start: 1px solid #e9e9e9;
 }
-.chat-identity { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+.chat-identity { grid-area: identity; display: flex; align-items: center; gap: .65rem; min-width: 0; }
 .chat-picker { position: relative; flex: none; font-size: var(--type-caption); }
 .chat-picker button, .chat-options button {
   display: inline-flex; align-items: center; gap: .25rem; padding: .28rem .35rem;
@@ -1461,12 +1461,43 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .composer-model > span { max-width: 100%; overflow-wrap: anywhere; }
 .composer-usage > div { display: inline-flex; align-items: baseline; gap: .22rem; }
 .composer-usage dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
-.composer-session-actions { display: flex; align-items: center; gap: .15rem; margin-inline-start: auto; }
+.composer-session-actions { grid-area: actions; display: flex; align-items: center; gap: .15rem; margin-inline-start: auto; }
 .composer-session-actions .quiet { min-height: 1.85rem; font-size: var(--type-caption); }
 .composer-session-actions .toolbar-icon { width: 1.85rem; }
 .composer-session-actions .toolbar-icon svg { width: .95rem; height: .95rem; }
 .composer-session .context-reset { width: auto; padding-inline: .35rem; }
 .context-reset > svg { display: none; }
+.composer-session:has(> .composer-session-actions) {
+  display: grid;
+  grid-template: "identity usage actions" auto / minmax(0, max-content) max-content minmax(max-content, 1fr);
+}
+.composer-session:has(> .composer-session-actions) .composer-usage {
+  grid-area: usage;
+  display: flex;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+@container chat-composer (max-width: 38rem) {
+  .composer-session:has(> .composer-session-actions) { column-gap: .5rem; }
+  .composer-session:has(> .composer-session-actions) .chat-identity { max-width: 100%; }
+  .composer-session:has(> .composer-session-actions) .chat-picker { max-width: 40%; }
+  .composer-session #chatSession { max-width: 100%; }
+  .composer-session #chatSessionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@container chat-composer (max-width: 28.5rem) {
+  .composer-session .context-reset { width: 1.85rem; padding: 0; }
+  .composer-session .context-reset > svg { display: block; }
+  .composer-session .context-reset > span { display: none; }
+}
+@container chat-composer (max-width: 23rem) {
+  .composer-session:has(> .composer-session-actions) {
+    grid-template: "identity actions" auto "usage usage" auto / minmax(0, 1fr) auto;
+    row-gap: .1rem;
+  }
+}
+@media (pointer: coarse) {
+  .composer-session .composer-session-actions .toolbar-icon { min-width: 2.75rem; min-height: 2.75rem; }
+}
 .attachment-list { display: flex; flex-wrap: wrap; gap: .3rem; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .draft-files { padding: .1rem .15rem 0; }
 .draft-board-context { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem; padding: .1rem .15rem 0; }

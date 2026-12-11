@@ -1322,6 +1322,23 @@ async function verifyDepthView(page) {
   await page.click('#businessFit');
 }
 
+async function assertSessionActionRow(page) {
+  const row = await page.$eval('#sessionToolbar', footer => {
+    const bounds = footer.getBoundingClientRect();
+    const box = selector => footer.querySelector(selector).getBoundingClientRect();
+    const model = box('.composer-model > span:first-child'), effort = box('#toolbarEffort');
+    const settings = box('#openSettings'), reset = box('#newConversation');
+    const center = rect => (rect.top + rect.bottom) / 2;
+    return {
+      aligned: [model, effort, settings].every(rect => Math.abs(center(rect) - center(reset)) <= 3),
+      visible: model.width > 0 && effort.width > 0 && settings.width > 0 && reset.width > 0,
+      inBounds: model.left >= bounds.left && effort.right <= settings.left && settings.right <= reset.left && reset.right <= bounds.right + 1,
+      fits: footer.scrollWidth <= footer.clientWidth + 1,
+    };
+  });
+  assert.ok(Object.values(row).every(Boolean), 'Composer model, effort, settings and reset share a visible row: ' + JSON.stringify(row));
+}
+
 async function verifyFloatingMainChat(page, origin, publishReply) {
   const panel = '#mainChatFloat', field = panel + ' #messageInput';
   const logo = '#mainChatToggle';
@@ -1337,18 +1354,20 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
     const {x,y} = el.getBoundingClientRect(); return {x,y};
   });
   const dragTo = async (x,y,expected = {x,y}) => {
+    const start = await position();
     const grip = await page.$eval('#mainChatGrip', el => {
       const box = el.getBoundingClientRect(); return {x:box.x+20, y:box.y+10};
     });
     await page.mouse.move(grip.x,grip.y);
     await page.mouse.down();
-    await page.mouse.move(x+20,y+10,{steps:8});
+    await page.mouse.move(x + grip.x - start.x, y + grip.y - start.y,{steps:8});
     await page.mouse.up();
     assert.deepEqual(await position(),expected);
   };
   await page.setViewport({width:1280,height:760});
   await page.goto(origin + '#chat');
   await page.waitForSelector('#chat #messageInput',{visible:true});
+  await assertSessionActionRow(page);
   await page.type('#chat #messageInput','主会话文字草稿');
   const draft = await page.$eval('#chat #messageInput',el=>el.value);
   await page.click('#chatSession');
@@ -1363,7 +1382,13 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
   await toggle();
   await page.waitForSelector(field,{visible:true});
   assert.equal(await page.$eval(field,el=>el.value),draft);
-  assert.ok(await page.$eval(panel,el=>getComputedStyle(el).borderWidth === '0px'));
+  assert.ok(await page.$eval(panel, el => {
+    const style = getComputedStyle(el);
+    return ['Top','Right','Bottom','Left'].every(side => style['border' + side + 'Style'] === 'solid' &&
+      parseFloat(style['border' + side + 'Width']) >= 1 && style['border' + side + 'Color'] !== 'rgba(0, 0, 0, 0)');
+  }));
+  await assertSessionActionRow(page);
+  await page.waitForSelector(panel + ' #newConversation span',{visible:true});
   const leftEdge = await page.$eval('.workspace-nav', el => el.getBoundingClientRect().right);
   await dragTo(0,0,{x:leftEdge+8,y:8});
   await dragTo(128,92);
@@ -1437,6 +1462,7 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
     await page.evaluate(route => {location.hash = route;}, route);
     await page.waitForSelector(host + ' > ' + logo, {visible:true});
     await toggle(true);
+    await assertSessionActionRow(page);
     await page.waitForFunction(() => {
       const button = document.querySelector('#mainChatToggle').getBoundingClientRect();
       const panel = document.querySelector('#mainChatFloat').getBoundingClientRect();
@@ -1444,6 +1470,10 @@ async function verifyFloatingMainChat(page, origin, publishReply) {
     });
     await toggle(true);
   }
+  await page.setViewport({width:320,height:640,isMobile:true,hasTouch:true});
+  await toggle(true);
+  await assertSessionActionRow(page);
+  await toggle(true);
   await page.setViewport({width:1280,height:760});
   await page.goto(origin + '#chat');
 }

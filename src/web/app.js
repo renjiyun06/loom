@@ -962,21 +962,6 @@ function bindPhoneHeader() {
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
-  if (phoneChatHeader && sessionToolbar) {
-    const actions = newConversationButton.parentElement;
-    const parent = phoneNavigation.matches ? phoneChatTools ?? phoneChatHeader : sessionToolbar;
-    if (actions.parentElement !== parent) {
-      const active = document.activeElement;
-      const focused = actions.contains(active) || active === repoLink ? active : null;
-      parent.append(actions);
-      if (repoLink) {
-        const links = phoneNavigation.matches ? newConversationButton.parentElement : $("navChat").parentElement;
-        links.append(repoLink);
-      }
-      if (focused && phoneNavigation.matches) setPhoneHeaderExpanded(true);
-      focused?.focus({preventScroll: true});
-    }
-  }
   if (authenticated && phoneNavigation.matches &&
       ((restoreZhihu === "drawer" && (!location.hash || location.hash === "#chat")) ||
        (history.state?.zhihuOpen === "business" && location.hash === "#business"))) {
@@ -1008,6 +993,21 @@ function syncWorkspacePage() {
   if (mainChatToggle.parentElement !== brandHost) brandHost.prepend(mainChatToggle);
   if (!business && chatBeforePanel && !mainChatWindow.open) businessPage?.leaveChat();
   mainChatWindow.reconcile(page, authenticated && !restoreBusinessChat && $("businessSessionChat").hidden);
+  if (phoneChatHeader && sessionToolbar) {
+    const actions = newConversationButton.parentElement;
+    const mobile = phoneNavigation.matches;
+    const inHeader = mobile && !mainChatWindow.open;
+    const parent = inHeader ? phoneChatTools : sessionToolbar;
+    const links = mobile ? (inHeader ? actions : phoneChatTools) : $("navChat").parentElement;
+    if (actions.parentElement !== parent || (repoLink && repoLink.parentElement !== links)) {
+      const active = document.activeElement;
+      const focused = actions.contains(active) || active === repoLink ? active : null;
+      if (actions.parentElement !== parent) parent.append(actions);
+      if (repoLink && repoLink.parentElement !== links) links.append(repoLink);
+      if (focused && phoneChatTools.contains(focused)) setPhoneHeaderExpanded(true);
+      focused?.focus({preventScroll: true});
+    }
+  }
   const workspaceChatId = chatBeforePanel ?? chatId;
   $("navChat")?.setAttribute("aria-label", workspaceChatId);
   $("phoneReaderBack")?.setAttribute("aria-label", `返回聊天（${workspaceChatId}）`);

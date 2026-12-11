@@ -303,12 +303,34 @@ try {
     await listPage.click('#openGlobalSettings');
     await listPage.select('#boardDefaultSpeed', '1');
     await listPage.click('#boardAutoNarrate');
+    await listPage.click('#boardAutoReplay');
     await listPage.click('#saveGlobalSettings');
     await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1');
   } finally { await listContext.close(); }
   messages.forEach((message, index) => { message.text = originalTexts[index]; });
-  await page.reload();
   const panel = '[data-id="board1-assistant"] loom-chat-board';
+  const manualContext = await browser.createBrowserContext();
+  try {
+    const manualPage = await manualContext.newPage();
+    await manualPage.setViewport({width: 1100, height: 880});
+    await manualPage.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
+    await manualPage.goto(origin);
+    await manualPage.waitForFunction(s => {
+      const board = document.querySelector(s);
+      return board?.inView && board.record.replayId && board.surface.querySelector('.board-point');
+    }, {}, panel);
+    assert.deepEqual(await manualPage.$eval(panel, board => [board.autoReplayEnabled, Boolean(board.replay),
+      Boolean(board.record.replaySnapshot), board.surface.querySelectorAll('[data-object]').length]), [false, false, false, 10]);
+    await manualPage.click(panel + ' .board-tools-toggle');
+    await manualPage.click(panel + ' .board-replay-open');
+    await manualPage.waitForSelector(panel + '[data-replaying] loom-board-replay');
+    await manualPage.click('#openGlobalSettings');
+    assert.equal(await manualPage.$eval('#boardAutoReplay', el => el.checked), false);
+    await manualPage.click('#boardAutoReplay');
+    await manualPage.click('#saveGlobalSettings');
+    await manualPage.waitForFunction(() => document.documentElement.dataset.boardAutoReplay === 'true');
+  } finally { await manualContext.close(); }
+  await page.reload();
   async function checkDrawingOnly(selector) {
     await page.waitForSelector(selector + ' loom-board-replay', {visible: true});
     const state = await page.$eval(selector, board => {

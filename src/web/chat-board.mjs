@@ -332,7 +332,7 @@ export async function referenceLabels(chat, ref, api, chatPath, draft) {
 
 class ChatBoard extends BoardScene {
   get autoReplayEnabled() {
-    return !this.hasAttribute('data-manual-replay');
+    return document.documentElement.dataset.boardAutoReplay === 'true' && !this.hasAttribute('data-manual-replay');
   }
   connectedCallback() {
     if (this.record) {
@@ -878,6 +878,7 @@ class ChatBoard extends BoardScene {
       this.spatialFrame.inert = true;
     }
     this.replay = document.createElement('loom-board-replay');
+    this.replay.toggleAttribute('data-automatic', !focusControls);
     this.toggleAttribute('data-replaying', true);
     this.surface.setAttribute('tabindex', '-1');
     this.surface.setAttribute('aria-label', snapshot.document.title + ' · 绘制过程回放');
@@ -1501,6 +1502,12 @@ document.fonts.addEventListener('loadingdone', (event) => {
   }
 });
 window.addEventListener('focus', visibleRefresh);
+window.addEventListener('loom-board-autoplay-changed', () => {
+  for (const record of records.values()) for (const view of record.views) {
+    if (!view.autoReplayEnabled && view.replay?.hasAttribute('data-automatic')) view.stopReplay();
+    else view.update();
+  }
+});
 document.addEventListener('visibilitychange', () => {
   for (const r of records.values()) {
     for (const view of r.views) view.syncSpatial();

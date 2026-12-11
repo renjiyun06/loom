@@ -31,7 +31,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   legacy.exec("CREATE TABLE playback_preferences(username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL); INSERT INTO playback_preferences VALUES ('old-user', 1.25, 7)");
   legacy.close();
   let loginSessions = new LoginSessions(sessionFile);
-  assert.deepEqual(loginSessions.playbackPreference('old-user'), {rate: 1.25, autoNarrate: false, revision: 7});
+  assert.deepEqual(loginSessions.playbackPreference('old-user'), {rate: 1.25, autoNarrate: false, autoReplay: true, revision: 7});
   t.after(async () => {
     loginSessions.close();
     await fs.unlink(path.join(fixture, 'runtime/worldmonitor/dependencies.ready'));
@@ -705,13 +705,15 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal((await save(1.5, {Authorization})).status, 200);
     const other = await request(lan, '/api/state', {headers: {Cookie}});
     assert.equal(JSON.parse(other.body).playback.rate, 1.5);
-    const sound = autoNarrate => request(publicOrigin, '/api/preferences/playback', {
+    const playback = fields => request(publicOrigin, '/api/preferences/playback', {
       method: 'POST', headers: {Origin: publicOrigin, 'Content-Type': 'application/json', Authorization},
-      body: JSON.stringify({autoNarrate}),
+      body: JSON.stringify(fields),
     });
     assert.equal(JSON.parse(other.body).playback.autoNarrate, false);
-    assert.equal((await sound('on')).status, 400);
-    assert.equal(JSON.parse((await sound(true)).body).rate, 1.5);
+    assert.equal((await playback({autoNarrate: 'on'})).status, 400);
+    assert.equal((await playback({autoReplay: 'off'})).status, 400);
+    assert.equal(JSON.parse((await playback({autoNarrate: true})).body).rate, 1.5);
+    assert.equal(JSON.parse((await playback({autoReplay: false})).body).autoNarrate, true);
     assert.equal(JSON.parse((await save(1.25, {Authorization})).body).autoNarrate, true);
     assert.equal(JSON.parse((await save(1.5, {Authorization})).body).autoNarrate, true);
   });
@@ -719,6 +721,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   loginSessions = new LoginSessions(sessionFile);
   assert.equal(loginSessions.playbackPreference(username).rate, 1.5);
   assert.equal(loginSessions.playbackPreference(username).autoNarrate, true);
+  assert.equal(loginSessions.playbackPreference(username).autoReplay, false);
   handler = freshHandler();
   const restoredState = await request(publicOrigin, '/api/state', {headers: {Authorization}});
   assert.equal(restoredState.status, 200);

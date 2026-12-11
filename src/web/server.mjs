@@ -1023,11 +1023,12 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!response.destroyed) respond(response, 200, {current: queue.current, waiting: queue.waiting, paused: queue.paused === true,
         next: queue.waiting[0] ?? null, suspended: null, pendingInputs: []});
     } else if (method === 'POST' && url.pathname === '/api/preferences/playback') {
-      const {rate, autoNarrate} = await jsonBody(request, 256, '画板回放设置') ?? {};
-      if (rate === undefined && autoNarrate === undefined) throw new WebError(400, '请指定画板回放设置。');
+      const {rate, autoNarrate, autoReplay} = await jsonBody(request, 256, '画板回放设置') ?? {};
+      if (rate === undefined && autoNarrate === undefined && autoReplay === undefined) throw new WebError(400, '请指定画板回放设置。');
       if (rate !== undefined && ![1, 1.25, 1.5, 2].includes(rate)) throw new WebError(400, '请选择有效的画板播放速度。');
       if (autoNarrate !== undefined && typeof autoNarrate !== 'boolean') throw new WebError(400, '请指定是否自动播放讲解。');
-      respond(response, 200, loginSessions.savePlaybackPreference(username, {rate, autoNarrate}));
+      if (autoReplay !== undefined && typeof autoReplay !== 'boolean') throw new WebError(400, '请指定是否自动播放画板。');
+      respond(response, 200, loginSessions.savePlaybackPreference(username, {rate, autoNarrate, autoReplay}));
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
         const value = await readSnapshot(cacheFor(stateCaches, chatId), async () => {

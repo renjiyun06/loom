@@ -4627,15 +4627,20 @@ async function run() {
   async function checkDrawerTabs() {
     const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneBriefTab', 'phoneArtifactsTab'];
     const tabs = await shell.$$eval('.phone-drawer-tabs button', buttons => buttons.map(button => {
-      const {x,width} = button.getBoundingClientRect();
-      return {id:button.id, x, width};
+      const box = button.getBoundingClientRect();
+      const label = button.querySelector('span').getBoundingClientRect();
+      return {id:button.id, left:box.left, right:box.right, labelLeft:label.left, labelRight:label.right};
     }));
     assert.deepEqual(tabs.map(tab => tab.id), ids);
     assert.equal(await shell.$('#phoneWorldPanel, #phoneArtifactProjects'), null);
     assert.equal(worldReads, 0);
+    const gaps = tabs.slice(1).map((tab, index) => tab.labelLeft - tabs[index].labelRight);
+    assert.ok(Math.min(...gaps) > 0 && Math.max(...gaps) - Math.min(...gaps) < 1,
+      'Adjacent labels should have the same visible gap: ' + gaps.join(', '));
+    assert.ok(Math.abs(tabs[0].labelLeft - tabs[0].left - (tabs.at(-1).right - tabs.at(-1).labelRight)) < 1);
     for (const [index, tab] of tabs.entries()) {
-      assert.ok(tab.width > 0 && Math.abs(tab.width - tabs[0].width) < 1);
-      assert.ok(Math.abs(tab.x - tabs[0].x - index * tabs[0].width) < 1);
+      assert.ok(tab.right - tab.left >= 44, tab.id + ' should be easy to tap');
+      if (index) assert.ok(Math.abs(tab.left - tabs[index - 1].right) < 1, 'Touch targets should meet');
     }
   }
   if (drawerOnly) {
@@ -4653,6 +4658,7 @@ async function run() {
       for (const tab of ['phoneBusinessTab','phoneQueueTab','phoneBriefTab','phoneArtifactsTab','phoneActivityTab']) {
         await shell.tap('#' + tab);
         await shell.waitForSelector('#' + tab + '[aria-pressed="true"]');
+        await checkDrawerTabs();
         await shell.waitForFunction(active => activityFeed.clients.size === (active ? 1 : 0), {}, tab === 'phoneActivityTab');
         assert.deepEqual(await shell.$$eval('#phoneActivityContent > :not([hidden])',els=>els.map(el=>el.id)),
           [await shell.$eval('#' + tab, el=>el.getAttribute('aria-controls'))]);
@@ -4668,7 +4674,7 @@ async function run() {
       assert.equal(worldReads, 0);
     }
     assert.deepEqual(errors,[]);
-    console.log('Five equal phone drawer tabs, scoped brief, refresh and isolated panels passed at 320, 390 and 414 pixels.');
+    console.log('Equal label spacing, continuous tap targets and all five drawer panels passed at 320, 390 and 414 pixels.');
     return;
   }
   async function expectInitialPage(navigate) {
@@ -5682,12 +5688,12 @@ async function run() {
       const tabs = await shell.$$eval('.phone-drawer-tabs button', nodes => nodes.map(tab => {
         const box = tab.getBoundingClientRect(), drawer = tab.closest('#phoneActivityDrawer').getBoundingClientRect();
         return {id: tab.id, pressed: tab.getAttribute('aria-pressed') === 'true',
-          equalShare: Math.abs(box.width - drawer.width / nodes.length) <= 2 && Math.abs(box.bottom - drawer.bottom) <= 2,
+          atDrawerBottom: Math.abs(box.bottom - drawer.bottom) <= 2,
           decoration: [tab, tab.querySelector('span')].map(node => getComputedStyle(node).textDecorationLine)};
       }));
       assert.deepEqual(tabs.filter(tab => tab.pressed).map(tab => tab.id), [selected]);
       for (const tab of tabs) {
-        assert.ok(tab.equalShare, tab.id + ' should share the bottom of the expanded drawer equally');
+        assert.ok(tab.atDrawerBottom, tab.id + ' should align with the bottom of the expanded drawer');
         assert.deepEqual(tab.decoration, ['none', 'none']);
       }
     }

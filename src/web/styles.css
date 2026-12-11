@@ -1842,8 +1842,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
   }
   .phone-drawer-tabs {
     grid-area: controls;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
     display: none;
     align-items: stretch;
     border-top: var(--border-width) solid var(--line);
@@ -1851,6 +1849,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   }
   .phone-drawer-tabs button {
     display: inline-flex;
+    flex: 1 1 auto;
     align-items: center;
     justify-content: center;
     min-width: 0;
@@ -1867,7 +1866,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
     cursor: pointer;
   }
   .phone-drawer-tabs [aria-pressed="true"] { color: var(--ink); font-weight: var(--weight-emphasis); }
-  .phone-activity-drawer[data-panel-open] .phone-drawer-tabs { display: grid; }
+  .phone-activity-drawer[data-panel-open] .phone-drawer-tabs { display: flex; }
   .phone-activity-toggle {
     grid-area: controls;
     display: flex;

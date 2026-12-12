@@ -513,7 +513,7 @@ a { color: var(--accent); text-underline-offset: .15em; }
   text-decoration: none;
 }
 .workspace-link[aria-current="page"] { background: var(--nav-current); color: var(--ink); }
-.workspace-nav > button.workspace-link { border: 0; padding: 0; }
+button.workspace-link { border: 0; padding: 0; }
 .workspace-nav > #openGlobalSettings { margin-block-start: auto; }
 html:not([data-world-monitor]) #navWorldMonitor { display: none; }
 .workspace-link svg {
@@ -1442,6 +1442,17 @@ button[aria-expanded="true"] > .activity-card-chevron {
 #modeOptions:has(:disabled) { width: min(18rem, calc(100vw - 1rem)); }
 #modeOptions small { display: block; font-weight: normal; white-space: normal; }
 .chat-options button[aria-selected="true"] { font-weight: var(--weight-semibold); }
+#chatSessionMenu { width: max-content; max-height: none; overflow: visible; padding-block: 0; }
+#chatOptions {
+  display: grid;
+  gap: .1rem;
+  min-height: 0;
+  max-height: min(15rem, 40vh);
+  padding-block: .25rem;
+  scroll-padding-block: .25rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .composer-model, .weekly-usage {
   display: flex;
   align-items: baseline;
@@ -1465,6 +1476,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .composer-session-actions .quiet { min-height: 1.85rem; font-size: var(--type-caption); }
 .composer-session-actions .toolbar-icon { width: 1.85rem; }
 .composer-session-actions .toolbar-icon svg { width: .95rem; height: .95rem; }
+#openSettings > span { display: none; }
 .composer-session .context-reset { width: auto; padding-inline: .35rem; }
 .context-reset > svg { display: none; }
 .composer-session:has(> .composer-session-actions) {
@@ -2000,6 +2012,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-chat-tools {
     grid-area: 1 / 2;
     display: flex;
+    justify-content: flex-end;
     align-items: center;
     min-width: 0;
     padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));
@@ -2023,11 +2036,31 @@ button[aria-expanded="true"] > .activity-card-chevron {
   #chatSession { max-width: 100%; }
   #chatSessionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .weekly-usage { margin-inline-start: auto; }
-  .phone-chat-header .composer-session-actions { gap: .05rem; }
-  .phone-chat-header .composer-session-actions .quiet { min-height: 2.75rem; }
-  .phone-chat-header :is(.toolbar-icon, .repo-link) { width: 2.75rem; height: 2.75rem; }
-  .phone-chat-header .context-reset > svg { display: block; }
-  .phone-chat-header .context-reset > span { display: none; }
+  .phone-chat-header .workspace-link { width: 2.75rem; height: 2.75rem; }
+  /* Only the roster scrolls. Actions always apply to the session named on the trigger. */
+  #chatSessionMenu[role="dialog"] {
+    width: min(17rem, calc(100vw - 3rem));
+    max-width: none;
+    grid-template-rows: minmax(0, auto) auto;
+    max-height: min(21rem, calc(var(--visible-height, 100dvh) - 5rem));
+  }
+  #chatSessionMenu[role="dialog"] #chatOptions button { min-height: 2.75rem; }
+  #chatSessionMenu .composer-session-actions {
+    grid-area: auto;
+    margin: 0;
+    padding-block: .15rem;
+    border-top: var(--border-width) solid var(--line);
+  }
+  #chatSessionMenu .toolbar-icon {
+    width: auto;
+    flex: 1 0 auto;
+    justify-content: center;
+    gap: .35rem;
+    min-height: 2.75rem;
+    padding: 0 .3rem;
+    font-size: var(--type-small);
+  }
+  #chatSessionMenu .toolbar-icon > :is(span, svg) { display: block; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .phone-activity-drawer:not([data-dragging="true"]) { transition: height .18s ease-out; }

@@ -25,6 +25,10 @@ async function openPhoneHeader(page) {
     await page.click(grip);
 }
 
+async function openPhoneSessionMenu(page) {
+  if (await page.$('#chatSessionMenu[hidden] .composer-session-actions')) await page.click('#chatSession');
+}
+
 async function controlPaint(page, selector) {
   return page.$eval(selector, control => [control, ...control.querySelectorAll('*'), control.closest('.composer')].filter(Boolean).map(node => {
     const style = getComputedStyle(node);
@@ -152,11 +156,12 @@ async function assertRepositoryLink(page, phone = false) {
     const area = link.closest(phone ? '#phoneChatTools' : '.workspace-nav');
     const bounds = area.getBoundingClientRect(), box = link.getBoundingClientRect();
     const padding = getComputedStyle(area);
-    const reset = document.querySelector('#newConversation').getBoundingClientRect();
+    const settings = document.querySelector('#openGlobalSettings').getBoundingClientRect();
     return {width: box.width, height: box.height, name: link.getAttribute('aria-label') || link.textContent,
       external: link.target === '_blank' && link.relList.contains('noopener'),
       reachable: link.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)),
-      aligned: phone ? box.left >= reset.right - 1 && Math.abs(bounds.right - box.right - parseFloat(padding.paddingRight)) <= 1 :
+      aligned: phone ? link.previousElementSibling?.id === 'openGlobalSettings' && settings.width >= 44 && settings.height >= 44 &&
+        Math.abs(box.left - settings.right) <= 1 && Math.abs(bounds.right - box.right - parseFloat(padding.paddingRight)) <= 1 :
         bounds.left <= 1 && Math.abs(bounds.bottom - box.bottom - parseFloat(padding.paddingBottom)) <= 1};
   }, phone);
   assert.match(placement.name, /GitHub/i);
@@ -217,13 +222,14 @@ async function assertComposerLayout(page, phone = false) {
   await assertSharedIcons(page);
   await assertRepositoryLink(page, phone);
   await assertChatTypography(page, '#chat', phone);
+  if (phone) await openPhoneSessionMenu(page);
   const reset = await page.$eval('#newConversation', button => {
     const icon = button.querySelector('svg');
     const {width, height} = button.getBoundingClientRect();
     return {text: button.innerText.trim(), icon: icon.checkVisibility(), label: button.getAttribute('aria-label'), width, height};
   });
   assert.equal(reset.label, '重置模型上下文');
-  assert.equal(reset.text, phone ? '' : '重置模型上下文');
+  assert.equal(reset.text, '重置模型上下文');
   assert.equal(reset.icon, phone);
   if (phone) assert.ok(reset.width >= 44 && reset.height >= 44, JSON.stringify(reset));
   const controls = ['chatSession', 'toolbarModel', 'toolbarEffort', 'toolbarContext', 'toolbarWeekly', 'openSettings', 'newConversation'];
@@ -235,8 +241,8 @@ async function assertComposerLayout(page, phone = false) {
     const compactControls = ids.map(id => {
       const control = document.getElementById(id);
       const rect = control.getBoundingClientRect();
-      return {id, inside: composer.contains(control), inHeader: header.contains(control),
-        aboveHistory: rect.bottom <= scroll.top + 1, visible: rect.width > 0 && rect.height > 0,
+      return {id, inside: composer.contains(control), inHeader: header.contains(control), inMenu: !!control.closest('#chatSessionMenu'),
+        visible: rect.width > 0 && rect.height > 0,
         belowInput: rect.top >= inputRect.bottom - 1,
         inViewport: rect.left >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1,
         reachable: control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))};
@@ -256,7 +262,7 @@ async function assertComposerLayout(page, phone = false) {
   assert.ok(layout.attachment.every(size => size > 0));
   assert.deepEqual(layout.microphone, layout.attachment, 'Chat microphone and attachment icons should be the same size');
   if (phone) {
-    assert.equal(await page.$('#phoneChatHeader :is([href="#zhihu"], [aria-controls="globalSettingsDialog"])'), null);
+    assert.equal(await page.$('#phoneChatHeader :is([href="#zhihu"], #openSettings, #newConversation)'), null);
     assert.ok(layout.headerHeight > 0 && layout.headerHeight <= 112, JSON.stringify(layout));
     assert.ok(Math.abs(layout.headerBottom - layout.scrollTop) <= 1,
       'Phone chat history should begin directly under the session header: ' + JSON.stringify(layout));
@@ -265,10 +271,11 @@ async function assertComposerLayout(page, phone = false) {
   }
   for (const control of layout.compactControls) {
     assert.ok(control.visible && control.inViewport, JSON.stringify(control));
-    if (phone && ['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.inHeader && control.aboveHistory && !control.inside, JSON.stringify(control));
+    if (phone && ['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.inMenu && control.inside && !control.inHeader, JSON.stringify(control));
     else assert.ok(control.inside && control.belowInput && !control.inHeader, JSON.stringify(control));
     if (['openSettings', 'newConversation'].includes(control.id)) assert.ok(control.reachable, control.id);
   }
+  if (phone) await page.keyboard.press('Escape');
 }
 
 async function assertWhiteSurfaces(page) {
@@ -4392,7 +4399,7 @@ async function run() {
   async function checkPhoneHeader() {
     await shell.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
     await shell.goto(origin + '#chat');
-    const sessionSettings = '#phoneChatTools #openSettings';
+    const globalSettings = '#phoneChatTools #openGlobalSettings';
     const touch = await shell.createCDPSession();
     const swipe = async (x, y, dx, dy) => {
       const point = (type, x, y) => touch.send('Input.dispatchTouchEvent', {type,
@@ -4415,7 +4422,7 @@ async function run() {
     assert.equal(await shell.$eval(logo, img => img.checkVisibility()), false);
     assert.equal(folded.top, 24);
     await swipe(folded.x, folded.y, 1, 47);
-    await shell.waitForSelector(sessionSettings, {visible:true});
+    await shell.waitForSelector(globalSettings, {visible:true});
     const expanded = await gripBounds();
     assert.ok(expanded.top - folded.top >= 32);
     assert.equal(folded.height - expanded.height, expanded.top - folded.top);
@@ -4425,27 +4432,69 @@ async function run() {
         button.left < 16 && button.right <= document.querySelector('#phoneChatTools').getBoundingClientRect().left;
     }), 'The phone header keeps the logo to the left of its tools');
     await swipe(expanded.x, expanded.y, 1, -34);
-    await shell.waitForSelector(sessionSettings, {hidden:true});
+    await shell.waitForSelector(globalSettings, {hidden:true});
     await shell.waitForSelector(logo, {hidden:true});
     assert.deepEqual(await gripBounds(), folded);
     await swipe(110, 180, 0, 55);
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     await shell.focus(grip);
     await shell.keyboard.press('Enter');
-    await shell.waitForSelector(sessionSettings, {visible:true});
+    await shell.waitForSelector(globalSettings, {visible:true});
     await shell.keyboard.press('Escape');
-    await shell.waitForSelector(sessionSettings, {hidden:true});
+    await shell.waitForSelector(globalSettings, {hidden:true});
     await shell.type('#messageInput', '稍后继续');
     await shell.$eval('#messageInput', el => el.blur());
     await shell.tap(grip);
     await shell.tap('#messageInput');
-    await shell.waitForSelector(sessionSettings, {hidden:true});
+    await shell.waitForSelector(globalSettings, {hidden:true});
     await swipe(14, 180, 85, 4);
     assert.equal(await shell.$('dialog[open]'), null);
     assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
     await shell.tap(grip);
-    assert.equal(await shell.$('#phoneChatTools :is([href="#zhihu"], [aria-controls="globalSettingsDialog"])'), null);
+    assert.equal(await shell.$('#phoneChatTools :is([href="#zhihu"], #openSettings, #newConversation)'), null);
+    await assertRepositoryLink(shell, true);
+    await shell.tap(globalSettings);
+    await shell.waitForSelector('#globalSettingsDialog[open]', {visible:true});
+    await shell.tap('#closeGlobalSettings');
+    await shell.tap('#chatSession');
+    await shell.waitForSelector('#chatSessionMenu #openSettings', {visible:true});
+    await shell.keyboard.press('Tab');
+    assert.equal(await shell.evaluate(() => document.activeElement.id), 'openSettings');
+    await shell.tap('#openSettings');
+    await shell.waitForSelector('#settingsDialog[open] #saveSettings:enabled', {visible:true});
+    assert.equal(await shell.$eval('#chatSession', button => button.ariaExpanded), 'false');
+    await shell.tap('#closeSettings');
+    await shell.tap('#chatSession');
+    await shell.waitForSelector('#chatSessionMenu #newConversation:enabled', {visible:true});
+    await shell.tap('#newConversation');
+    await shell.waitForSelector('#chatSessionMenu[hidden] #newConversation:enabled');
+    assert.equal(contextResets, 1);
+    assert.equal(await shell.$eval('#messageInput', input => input.value), '稍后继续');
     await touch.detach();
+
+    const original = chatEntryIds.slice();
+    for (const [width, height, ids] of [[320, 700, ['main']],
+      [667, 300, ['main', ...Array.from({length:18}, (_, i) => 'research-session-' + i)]]]) {
+      chatEntryIds.splice(0, chatEntryIds.length, ...ids);
+      await shell.setViewport({width, height, isMobile:true, hasTouch:true});
+      await shell.reload();
+      await shell.waitForSelector('#chatOptions [data-id="' + ids.at(-1) + '"]');
+      await shell.tap('#chatSession');
+      await shell.keyboard.press('End');
+      assert.ok(await shell.$eval('#chatSessionMenu', menu => {
+        const box = menu.getBoundingClientRect();
+        const last = menu.querySelector('#chatOptions').lastElementChild;
+        const actions = menu.querySelector('.composer-session-actions').getBoundingClientRect();
+        return box.top >= 0 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+          last === document.activeElement && last.getBoundingClientRect().bottom <= actions.top &&
+          [...menu.querySelectorAll('.toolbar-icon')].every(button => {
+            const r = button.getBoundingClientRect();
+            return r.height >= 44 && button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          });
+      }), 'Session actions should stay reachable below the independently scrolling roster');
+      await shell.keyboard.press('Escape');
+    }
+    chatEntryIds.splice(0, chatEntryIds.length, ...original);
   }
   if (chatOnly) {
     const checkChatMath = async () => {
@@ -4709,7 +4758,7 @@ async function run() {
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
     await shell.setViewport({width: 390, height: 844});
-    await shell.waitForSelector('#phoneChatHeader .composer-session-actions');
+    await shell.waitForSelector('#chatSessionMenu .composer-session-actions');
     await assertPhoneStatusLayout(shell);
     await assertUsage(shell, ['37%', '82%']);
     const swipes = await shell.createCDPSession();
@@ -5386,7 +5435,7 @@ async function run() {
   await assertModelStatus(shell, model.label, true);
   assert.ok(await shell.$('::-p-aria(重置模型上下文[role="button"])'));
   async function openSettings(error) {
-    await openPhoneHeader(shell);
+    await openPhoneSessionMenu(shell);
     const bounds = () => shell.$$eval('#settingsDialog, #settingsModel ~ .picker-field, #saveSettings', nodes =>
       nodes.map(node => {
         const {x, y, width, height} = node.getBoundingClientRect();
@@ -5826,11 +5875,11 @@ async function run() {
   const desktopStreams = await shell.evaluate(() => activityFeed.opens);
   assert.deepEqual(requestsFixture.reads, [], 'The desktop chat should not read the delegation topology');
   await shell.setViewport({width: 720, height: 760});
-  await shell.waitForSelector('#phoneChatHeader .composer-session-actions');
+  await shell.waitForSelector('#chatSessionMenu .composer-session-actions');
   await shell.waitForSelector('#phoneActivitySummary .chat-summary-title', {visible: true});
   await assertPhoneActivityCollapsed(shell);
   await assertPhoneStatusLayout(shell);
-  assert.ok(await shell.$eval('#phoneChatHeader .composer-session-actions', group => group === window.testToolbar));
+  assert.ok(await shell.$eval('#chatSessionMenu .composer-session-actions', group => group === window.testToolbar));
   assert.equal(await shell.$eval('#messageInput', node => node.value), '普通草稿');
   await shell.click('#phoneActivityToggle');
   await waitForPhoneDrawer(true);
@@ -6284,7 +6333,7 @@ async function run() {
         nodes.filter(node => node.checkVisibility() && getComputedStyle(node).webkitTapHighlightColor !== 'rgba(0, 0, 0, 0)')
           .map(node => node.id || node.localName));
       assert.deepEqual(highlighted, [], 'Tapping a control or its nested icon or label must not flash a background');
-      const button = '#openSettings';
+      const button = '#openGlobalSettings';
       await openPhoneHeader(shell);
       const rest = await controlPaint(shell, button);
       const {x, y} = await shell.$eval(button, node => {
@@ -6331,6 +6380,7 @@ async function run() {
       await shell.click('#saveSettings');
       await shell.waitForFunction(() => !document.querySelector('#settingsDialog').open && document.querySelector('#toolbarFast').hidden);
       await assertPhoneStatusLayout(shell);
+      await openPhoneSessionMenu(shell);
       await shell.click('#newConversation');
       await shell.waitForFunction(() => !document.querySelector('#newConversation').disabled);
       assert.equal(contextResets, 2);

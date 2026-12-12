@@ -20,6 +20,7 @@ const phoneChatHeader = $("phoneChatHeader");
 const phoneChatTools = $("phoneChatTools");
 const phoneHeaderGrip = $("phoneHeaderGrip");
 const sessionToolbar = $("sessionToolbar");
+const globalSettingsButton = $("openGlobalSettings");
 const repoLink = $("repoLink");
 const messageInput = $("messageInput");
 const fileInput = $("fileInput");
@@ -87,6 +88,7 @@ const voiceLabels = new Map(Object.entries({
 }));
 const activeVoiceStates = new Set(["preparing", "uploading", "processing", "transcribing", "correcting"]);
 const chatPicker = $("chatSession");
+const chatSessionMenu = $("chatSessionMenu");
 const chatOptions = $("chatOptions");
 function readLocalSetting(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -139,7 +141,6 @@ async function refreshChatEntries() {
     chatOptions.replaceChildren(...registeredChats.map(id => LoomPickers.option(id, id)));
     updateChatLabels();
     syncRailSessions();
-    $("chatPicker").hidden = registeredChats.length < 2;
     nextChatEntriesRead = Infinity;
     const url = new URL(location.href);
     const target = url.searchParams.get("replyChat"), replyId = url.searchParams.get("replyId");
@@ -474,8 +475,19 @@ function businessSessionChat() {
 
 function updateChatLabels() {
   if (chatPicker) {
+    const withActions = phoneNavigation.matches && !isExtensionChat;
+    $("chatPicker").hidden = !withActions && registeredChats.length < 2;
     setText($("chatSessionName"), chatId);
-    chatPicker.setAttribute("aria-label", "切换聊天会话，当前为" + chatId);
+    chatPicker.setAttribute("aria-label", (withActions ? "会话切换与操作，当前为" : "切换聊天会话，当前为") + chatId);
+    chatPicker.setAttribute("aria-haspopup", withActions ? "dialog" : "listbox");
+    chatPicker.setAttribute("aria-controls", withActions ? "chatSessionMenu" : "chatOptions");
+    if (withActions) {
+      chatSessionMenu.setAttribute("role", "dialog");
+      chatSessionMenu.setAttribute("aria-label", chatId + " 的会话操作与会话切换");
+    } else {
+      chatSessionMenu.removeAttribute("role");
+      chatSessionMenu.removeAttribute("aria-label");
+    }
     for (const option of chatOptions.children) option.setAttribute("aria-selected", String(option.dataset.id === chatId));
   }
   $("chat")?.setAttribute("aria-label", chatId);
@@ -483,7 +495,7 @@ function updateChatLabels() {
   $("callQueue")?.setAttribute("aria-label", chatId + "调用队列");
 }
 
-const showChatOptions = chatPicker && LoomPickers.bind(chatPicker, chatOptions, selectChat);
+const showChatOptions = chatPicker && LoomPickers.bind(chatPicker, chatSessionMenu, selectChat);
 const showModeOptions = LoomPickers.bind(conversationMode, modeOptions, selectMode, {floating:true});
 let authenticated = false;
 let workspacePage = "chat";
@@ -994,15 +1006,17 @@ function syncWorkspacePage() {
   if (extensionPanel) syncExtensionPanel();
   if (phoneChatHeader && sessionToolbar) {
     const actions = newConversationButton.parentElement;
-    const mobile = phoneNavigation.matches;
-    const inHeader = mobile && !extensionPanel;
-    const parent = inHeader ? phoneChatTools : sessionToolbar;
-    const links = mobile ? (inHeader ? actions : phoneChatTools) : $("navChat").parentElement;
-    if (actions.parentElement !== parent || (repoLink && repoLink.parentElement !== links)) {
+    const phone = phoneNavigation.matches && !extensionPanel;
+    const parent = phone ? chatSessionMenu : sessionToolbar;
+    const links = phone ? phoneChatTools : $("navChat").parentElement;
+    if (actions.parentElement !== parent || globalSettingsButton.parentElement !== links) {
       const active = document.activeElement;
-      const focused = actions.contains(active) || active === repoLink ? active : null;
-      if (actions.parentElement !== parent) parent.append(actions);
-      if (repoLink && repoLink.parentElement !== links) links.append(repoLink);
+      const focused = actions.contains(active) ? (phone ? chatPicker : active) :
+        active === repoLink || active === globalSettingsButton ? active : null;
+      showChatOptions(false, chatSessionMenu.contains(active));
+      parent.append(actions);
+      links.append(globalSettingsButton, repoLink);
+      updateChatLabels();
       if (focused && phoneChatTools.contains(focused)) setPhoneHeaderExpanded(true);
       focused?.focus({preventScroll: true});
     }
@@ -1560,7 +1574,10 @@ async function changeConversation(action, values) {
   }
 }
 
-openSettingsButton.addEventListener("click", showSettings);
+openSettingsButton.addEventListener("click", () => {
+  showChatOptions(false, true);
+  showSettings();
+});
 function applyPlaybackPreference(value = defaultPlayback) {
   if (!value || value.revision <= savedPlayback.revision) return;
   savedPlayback = value;
@@ -1590,7 +1607,7 @@ function setGlobalSaving(saving) {
   $("saveGlobalSettings").disabled = saving;
   window.LoomLoading.setText($("saveGlobalSettings"), saving ? "正在保存…" : "保存设置", saving);
 }
-$("openGlobalSettings").addEventListener("click", () => showGlobalSettings());
+globalSettingsButton.addEventListener("click", () => showGlobalSettings());
 $("codeTokenTarget").addEventListener("change", () => showError("globalSettingsError"));
 $("closeGlobalSettings").addEventListener("click", () => globalSettingsDialog.close());
 globalSettingsDialog.addEventListener("cancel", event => {
@@ -1659,7 +1676,10 @@ window.addEventListener("storage", (event) => {
   syncReplyNotifications();
   if (globalSettingsDialog.open) renderNotificationSetting();
 });
-newConversationButton.addEventListener("click", () => changeConversation("new"));
+newConversationButton.addEventListener("click", () => {
+  showChatOptions(false, true);
+  changeConversation("new");
+});
 $("closeSettings").addEventListener("click", () => settingsDialog.close());
 settingsDialog.addEventListener("cancel", (event) => {
   if (toolbarAction === "settings") event.preventDefault();

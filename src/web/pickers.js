@@ -84,12 +84,26 @@ globalThis.LoomPickers = (() => {
       if (events && floating) position();
     });
     list.addEventListener("keydown", e => {
+      // A session popup has separate actions after the listbox. Tab reaches them,
+      // while arrows and typeahead continue to navigate just the sessions.
+      if (list.getAttribute("role") === "dialog" && e.key !== "Escape") {
+        const options = list.querySelector('[role="listbox"]');
+        if (e.key === "Tab") {
+          if (e.shiftKey && options.contains(e.target)) show(false);
+          else if (e.shiftKey && e.target === list.querySelector('button:not([role="option"]):enabled')) {
+            e.preventDefault();
+            focus(options.querySelector('[aria-selected="true"]') ?? options.querySelector("button"));
+          }
+          return;
+        }
+        if (!options.contains(e.target)) return;
+      }
       if (e.key === "Escape" || e.key === "Tab") {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); }
         show(false, true);
         return;
       }
-      const rows = [...list.querySelectorAll("button:enabled")], n = rows.length;
+      const rows = [...list.querySelectorAll('button[role="option"]:enabled')], n = rows.length;
       if (!n) return;
       const i = rows.indexOf(document.activeElement);
       let next = {Home:0, End:n-1, ArrowDown:(i+1)%n, ArrowUp:(i+n-1)%n}[e.key];

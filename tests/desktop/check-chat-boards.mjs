@@ -198,8 +198,9 @@ try {
       await mobile.goto(origin);
       await mobile.waitForSelector('#phoneHeaderGrip', {visible: true});
       await mobile.tap('#phoneHeaderGrip');
-      assert.equal(await mobile.$eval('#openGlobalSettings', button => button.checkVisibility()), false);
-      assert.equal(await mobile.$('#phoneChatTools [aria-controls="globalSettingsDialog"]'), null);
+      await mobile.tap('#phoneChatTools #openGlobalSettings');
+      await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
+      await mobile.tap('#closeGlobalSettings');
       await mobile.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1.5' &&
         document.documentElement.dataset.boardAutoReplay === 'true');
       await mobile.setViewport({width: 1100, height: 880});

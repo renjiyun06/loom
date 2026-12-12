@@ -365,7 +365,9 @@ SOFTWARE.</metadata>
                         <span id="chatSessionName">main</span>
                         <span class="session-chevron" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 24 24"><use href="#lucide-chevron-down"></use></svg></span>
                       </button>
-                      <div class="chat-options" id="chatOptions" role="listbox" aria-label="聊天会话" hidden></div>
+                      <div class="chat-options" id="chatSessionMenu" hidden>
+                        <div id="chatOptions" role="listbox" aria-label="聊天会话"></div>
+                      </div>
                     </div>
                     <div class="composer-model" role="group" aria-label="当前模型配置">
                       <span><span class="sr-only">模型 </span><span id="toolbarModel">—</span></span>
@@ -378,6 +380,7 @@ SOFTWARE.</metadata>
                   <div class="composer-session-actions">
                     <button class="quiet toolbar-icon" type="button" id="openSettings" aria-label="会话设置" aria-haspopup="dialog" aria-controls="settingsDialog">
                       <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-settings"></use></svg>
+                      <span>会话设置</span>
                     </button>
                     <button class="quiet toolbar-icon context-reset" type="button" id="newConversation" aria-label="重置模型上下文" disabled>
                       <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-rotate-ccw"></use></svg>

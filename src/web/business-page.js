@@ -51,50 +51,10 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-function createCodeTokenBar(codeToken) {
-  const bar = document.createElement("div");
-  bar.id = "businessCodeToken";
-  const holder = document.createElement("strong");
-  holder.id = "businessCodeTokenHolder";
-  const status = document.createElement("span");
-  status.setAttribute("role", "status");
-  status.setAttribute("aria-atomic", "true");
-  const transfer = document.createElement("button");
-  transfer.type = "button";
-  transfer.id = "businessCodeTokenTransfer";
-  transfer.className = "quiet";
-  transfer.textContent = "转交";
-  transfer.setAttribute("aria-haspopup", "dialog");
-  transfer.setAttribute("aria-controls", "codeTokenDialog");
-  transfer.setAttribute("aria-label", "转交代码修改权");
-  transfer.addEventListener("click", () => codeToken.open());
-  bar.append(status, transfer);
-  let unsubscribe;
-  function render(overview) {
-    const name = overview?.holder || "暂不可用";
-    if (holder.textContent === name) return;
-    holder.textContent = name;
-    status.replaceChildren("代码修改权", holder, overview?.holder ? "持有" : "");
-  }
-  return {
-    show(stage) {
-      // The phone stage moves between the activity drawer and the full page.
-      if (bar.nextElementSibling !== stage) stage.before(bar);
-      if (unsubscribe) return;
-      unsubscribe = codeToken.subscribe(render);
-      codeToken.refresh();
-    },
-    pause() {
-      unsubscribe?.();
-      unsubscribe = null;
-    },
-  };
-}
-
 export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, sessionChat, codeToken}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
-  const tokenBar = codeToken && createCodeTokenBar(codeToken);
+  let holder, unsubscribeToken;
   const voicePanel = byId("businessVoicePanel");
   const sessions = new Map();
   let topology, topologyKey, sources, sourcesKey, cursor, recentCount;
@@ -154,7 +114,11 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
   function paint() {
     frame = 0;
     if (!visible) return;
-    const graph = businessComponents({sessions: Array.from(sessions.values()), topology, sources, recentCount});
+    const rows = Array.from(sessions.values());
+    if (holder && !sessions.has(holder)) rows.push(holder);
+    const graph = businessComponents({sessions: rows, topology, sources, recentCount});
+    const owner = holder && graph.nodes.find(node => node.sessionId === holder && !node.poolState);
+    if (owner) owner.openCodeToken = codeToken.open;
     details.reconcile(graph.nodes.filter(node => node.kind === "session").map(node => node.sessionId));
     if (canvas === phoneCanvas) {
       const queue = graph.nodes.find(node => node.id === "call-queue");
@@ -255,9 +219,14 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
       hide();
       canvas = next;
     }
-    tokenBar?.show(notices[phone ? 1 : 0].parentElement);
     if (visible) return;
     visible = true;
+    unsubscribeToken = codeToken?.subscribe(data => {
+      if (holder === data?.holder) return;
+      holder = data?.holder;
+      schedulePaint();
+    });
+    codeToken?.refresh();
     canvas.resize();
     schedulePaint();
     showNotice();
@@ -271,7 +240,8 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     // A background browser tab keeps its mounted panel, editor and camera.
     if (!visible) return;
     visible = false;
-    tokenBar?.pause();
+    unsubscribeToken?.();
+    unsubscribeToken = null;
     requests.stop();
     overview.stop();
     details.hide();

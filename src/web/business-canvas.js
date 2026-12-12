@@ -3,11 +3,12 @@ import { createDepthView } from "./business-depth.js";
 import { CARD_TAB_ROW_HEIGHT, SESSION_ACTIVITY_TOP, WORKER_METRICS_HEIGHT } from "./business-components.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const CANVAS_BUTTON = ".bc-voice-button, .bc-keyboard-button, .bc-summary-slot button";
+const CANVAS_BUTTON = ".bc-voice-button, .bc-keyboard-button, .bc-code-token, .bc-summary-slot button";
 const LAYOUT_KEY = "loom.business-canvas.layout.v1";
 const MAX_COORD = 100000;
 // A port extends 15 units from its card and routes clear neighbouring cards by 7.
 const CARD_CLEARANCE = 24;
+const BADGE_INSET = 88, BADGE_RISE = 20;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const validCoord = value => Number.isFinite(value) && Math.abs(value) <= MAX_COORD;
 let canvasCount = 0;
@@ -321,6 +322,25 @@ function createSessionControl(node, keyboard, activate) {
   return slot;
 }
 
+// The right end of the top border stays clear of the main session's incoming links.
+function createCodeTokenBadge(node, readOnly) {
+  // Phone overviews fit the entire graph. Use the otherwise inert card as the tap target.
+  const slot = element("foreignObject", {x: readOnly ? 0 : node.width - BADGE_INSET, y: -BADGE_RISE,
+    width: readOnly ? node.width : 80, height: readOnly ? node.height + BADGE_RISE : BADGE_RISE + 2});
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "bc-code-token";
+  const label = document.createElement("span");
+  label.textContent = "代码修改权";
+  button.append(label);
+  button.setAttribute("aria-label", node.sessionId + " 持有代码修改权，打开全局设置");
+  button.setAttribute("aria-controls", "globalSettingsDialog");
+  button.setAttribute("aria-haspopup", "dialog");
+  button.addEventListener("click", node.openCodeToken);
+  slot.append(button);
+  return slot;
+}
+
 function centerVertically(item, middle) {
   const box = item.getBBox();
   item.setAttribute("transform", "translate(0 " + (middle - box.y - box.height / 2) + ")");
@@ -379,7 +399,7 @@ function renderNode(group, node, voiceControl, detail) {
   else delete group.dataset.state;
   const info = node.sessionInfo;
   const config = info && ["模型 " + info.model, "思考强度 " + info.effort, info.fast && "Fast", "上下文 " + info.context].filter(Boolean).join("，");
-  group.setAttribute("aria-label", [title, node.statusTag, subtitle, node.callSummary, node.sideMetric, config].filter(Boolean).join("，"));
+  group.setAttribute("aria-label", [title, node.tokenBadge && "持有代码修改权", node.statusTag, subtitle, node.callSummary, node.sideMetric, config].filter(Boolean).join("，"));
   const [shape, seams, bodyTop = 0, shapeBottom = node.height] = outline(node);
   const bodyBottom = shapeBottom - (node.height - node.data.height);
   const middle = (bodyTop + bodyBottom) / 2;
@@ -596,6 +616,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   function layoutDetail(node, slot) {
     const [, , headerTop = 0, summaryBottom = node.data.height] = outline(node.data);
     const w = detailWidth(node, slot);
+    node.tokenBadge?.setAttribute("x", w - BADGE_INSET);
     let h = node.data.height;
     const activity = slot.kind === "activity";
     const {headerToggle} = slot;
@@ -858,7 +879,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       f.group.append(f.overlay);
       if (!f.line) {
         const n = nodes.get(f.action.node);
-        f.label.setAttribute("x", n.width / 2);
+        f.label.setAttribute("x", (n.width - (n.tokenBadge ? BADGE_INSET : 0)) / 2);
         f.label.setAttribute("y", -13);
         f.overlay.append(f.label);
         drawEdges();
@@ -888,6 +909,9 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (routeFrame) cancelAnimationFrame(routeFrame);
     routeFrame = 0;
     const blocks = [...nodes.values()].map(n => rectangle(n, 7));
+    for (const n of nodes.values()) {
+      if (n.tokenBadge) blocks.push([n.x + n.width - BADGE_INSET - 4, n.y - BADGE_RISE - 4, n.x + n.width, n.y]);
+    }
     const lanes = branchLanes(edges, nodes, blocks);
     const labelBlocks = blocks.slice();
     if (flight?.action?.node && flight.label?.isConnected) {
@@ -982,7 +1006,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const miniNodes = [];
     for (const n of nodes.values()) {
       left = Math.min(left, n.x); right = Math.max(right, n.x + n.width);
-      top = Math.min(top, n.y); bottom = Math.max(bottom, n.y + n.height);
+      top = Math.min(top, n.y - (n.tokenBadge ? BADGE_RISE : 0)); bottom = Math.max(bottom, n.y + n.height);
       if (minimap) miniNodes.push(`M${n.x} ${n.y}h${n.width}v${n.height}h${-n.width}Z`);
     }
     for (const [x, y] of routes) {
@@ -1172,6 +1196,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
         n.width = previous.width;
         n.height = previous.height;
       }
+      if (n.openCodeToken) n.tokenBadge = previous?.tokenBadge ?? createCodeTokenBadge(n, readOnly);
+      else previous?.tokenBadge?.remove();
       let group = nodeGroups.get(n.id);
       if (n.preview) {
         if (!group) {
@@ -1216,15 +1242,16 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       }
       if (n.voice && n.voice.parentNode !== group) group.append(n.voice);
       if (n.keyboard && n.keyboard.parentNode !== group) group.append(n.keyboard);
+      if (n.tokenBadge && n.tokenBadge.parentNode !== group) group.append(n.tokenBadge);
       detailSlots.get(n.id)?.update?.(n);
       // Descriptions follow the stored records even when visible counts stay stable.
       if (n.detail && group.getAttribute("aria-description") !== n.detail) group.setAttribute("aria-description", n.detail);
       else if (!n.detail) group.removeAttribute("aria-description");
-      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.callSummary, n.callMetrics, n.sideMetric, n.needsAttention, n.sessionInfo, !!n.voice]);
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.callSummary, n.callMetrics, n.sideMetric, n.needsAttention, n.sessionInfo, !!n.voice, !!n.tokenBadge]);
       if (signature !== group.dataset.appearance) {
         renderNode(group, n, n.voice, detailSlots.get(n.id));
         if (flight?.group === group && !flight.line) {
-          flight.label.setAttribute("x", n.width/2);
+          flight.label.setAttribute("x", (n.width - (n.tokenBadge ? BADGE_INSET : 0)) / 2);
           group.append(flight.overlay);
         }
         group.dataset.appearance = signature;
@@ -1244,7 +1271,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     }
     nodes = next;
     const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.data.width,n.data.height]));
-    const signature = JSON.stringify([geometry, exampleLayer, edges.map(e =>
+    const signature = JSON.stringify([geometry, exampleLayer, incoming.find(n => n?.openCodeToken)?.id, edges.map(e =>
       [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,e.branchOffset,!!e.active,!!e.bidirectional])]);
     if (signature !== previousSignature) {
       previousSignature = signature;
@@ -1296,14 +1323,14 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     const touched = nodes.get(targetNode?.dataset.nodeId);
     const resizeHandle = e.target.closest?.(".bc-preview-resize");
     const movable = !readOnly || touched?.preview || sharedDetailKind(touched);
-    if (!movable && !detailSpaceReserved && !previews.size) return;
+    const button = e.target.closest?.(CANVAS_BUTTON);
+    if (!button && !movable && !detailSpaceReserved && !previews.size) return;
     if ((e.button !== 0 && e.button !== 1) ||
         e.target.closest?.(".bc-detail-body, .bc-preview-media, .bc-preview-card header button")) return;
     if (buttonPress?.active && e.pointerId !== buttonPress.id) {
       buttonPress.cancelled = true;
       return;
     }
-    const button = e.target.closest?.(CANVAS_BUTTON);
     if (button) {
       if (e.button !== 0) return;
       buttonPress = {id: e.pointerId, x: e.clientX, y: e.clientY, active: true,

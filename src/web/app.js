@@ -537,7 +537,8 @@ const activityClient = {
     headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
 };
-const codeToken = window.LoomCodeToken?.create({api, onUnauthorized: activityClient.onUnauthorized, showError});
+const codeToken = window.LoomCodeToken?.create({api, onUnauthorized: activityClient.onUnauthorized,
+  open: () => showGlobalSettings(true)});
 async function openArtifactViewer(target, trigger) {
   const generation = session;
   try {
@@ -1572,7 +1573,7 @@ function applyPlaybackPreference(value = defaultPlayback) {
   if (globalDraft?.autoReplay === undefined) boardAutoReplay.checked = autoReplay;
   if (globalDraft?.rate === undefined) boardDefaultSpeed.value = String(value.rate);
 }
-function showGlobalSettings() {
+function showGlobalSettings(expandCodeToken = false) {
   if (!authenticated || globalSettingsDialog.open) return;
   globalDraft = {};
   boardDefaultSpeed.value = String(savedPlayback.rate);
@@ -1581,7 +1582,7 @@ function showGlobalSettings() {
   setGlobalSaving(false);
   renderNotificationSetting();
   globalSettingsDialog.showModal();
-  codeToken?.refresh();
+  codeToken?.edit(expandCodeToken);
 }
 function setGlobalSaving(saving) {
   $("globalSettingsFields").disabled = saving;
@@ -1589,7 +1590,8 @@ function setGlobalSaving(saving) {
   $("saveGlobalSettings").disabled = saving;
   window.LoomLoading.setText($("saveGlobalSettings"), saving ? "正在保存…" : "保存设置", saving);
 }
-$("openGlobalSettings").addEventListener("click", showGlobalSettings);
+$("openGlobalSettings").addEventListener("click", () => showGlobalSettings());
+$("codeTokenTarget").addEventListener("change", () => showError("globalSettingsError"));
 $("closeGlobalSettings").addEventListener("click", () => globalSettingsDialog.close());
 globalSettingsDialog.addEventListener("cancel", event => {
   if ($("saveGlobalSettings").disabled) event.preventDefault();
@@ -1632,6 +1634,8 @@ $("globalSettingsForm").addEventListener("submit", async event => {
       applyPlaybackPreference(await api("preferences/playback", {method:"POST",
         headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate: draft.rate, autoReplay: draft.autoReplay})}));
     }
+    if (draft !== globalDraft || !globalSettingsDialog.open) return;
+    await codeToken?.save();
     if (draft !== globalDraft || !globalSettingsDialog.open) return;
     if (draft.notifications !== undefined) {
       notificationProblem = "";

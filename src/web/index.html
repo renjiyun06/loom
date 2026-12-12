@@ -497,11 +497,10 @@ SOFTWARE.</metadata>
           <input id="boardAutoReplay" type="checkbox" role="switch">
           <label for="notificationToggle">桌面通知</label>
           <input id="notificationToggle" type="checkbox" role="switch" aria-describedby="notificationNote">
-          <label for="openCodeToken">代码修改权</label>
-          <div class="code-token-row">
-            <span id="globalCodeTokenHolder" aria-live="polite">读取中…</span>
-            <button class="quiet settings-action" type="button" id="openCodeToken" aria-haspopup="dialog" aria-controls="codeTokenDialog">转交</button>
-          </div>
+          <label for="codeTokenTarget">代码修改权</label>
+          <loom-select class="settings-select">
+            <select id="codeTokenTarget" disabled><option value="">读取中…</option></select>
+          </loom-select>
         </fieldset>
         <span class="sr-only" id="notificationNote" role="status" hidden></span>
         <div class="settings-actions">
@@ -509,32 +508,6 @@ SOFTWARE.</metadata>
             <p class="error settings-error" id="globalSettingsError" role="alert" hidden></p>
           </div>
           <button class="quiet settings-action" type="submit" id="saveGlobalSettings">保存设置</button>
-        </div>
-      </form>
-    </dialog>
-    <dialog class="settings-dialog" id="codeTokenDialog" aria-labelledby="codeTokenTitle">
-      <form id="codeTokenForm" method="post">
-        <div class="settings-heading">
-          <h2 id="codeTokenTitle" tabindex="-1" autofocus>转交代码修改权</h2>
-          <button class="quiet toolbar-icon" type="button" id="closeCodeToken" aria-label="关闭转交窗口">
-            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg>
-          </button>
-        </div>
-        <fieldset id="codeTokenFields">
-          <span class="settings-note">当前持有会话</span>
-          <strong id="codeTokenHolder" aria-live="polite"></strong>
-          <label for="codeTokenTarget">转交给</label>
-          <loom-select class="settings-select">
-            <select id="codeTokenTarget" aria-describedby="codeTokenHint"></select>
-          </loom-select>
-        </fieldset>
-        <p class="settings-note" id="codeTokenHint">转交后立即生效，原会话正在执行的任务会继续运行。</p>
-        <p class="error settings-error" id="codeTokenError" role="alert" hidden></p>
-        <div class="settings-actions">
-          <div class="settings-feedback">
-            <button class="quiet settings-action" id="retryCodeToken" type="button" hidden>重新读取</button>
-          </div>
-          <button class="primary settings-action" id="submitCodeToken" type="submit" disabled>确认转交</button>
         </div>
       </form>
     </dialog>

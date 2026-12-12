@@ -1,24 +1,17 @@
 "use strict";
 
-// Business and Global Settings share one view of the server's handoff record.
-// The preference form never submits a transfer.
+// The canvas follows the server. A selection stays local until the settings form is saved.
 window.LoomCodeToken = {
-  create({api, onUnauthorized, showError}) {
-    const byId = id => document.getElementById(id);
-    const dialog = byId("codeTokenDialog");
-    const target = byId("codeTokenTarget");
+  create({api, onUnauthorized, open}) {
+    const dialog = document.getElementById("globalSettingsDialog");
+    const target = document.getElementById("codeTokenTarget");
     const picker = target.closest("loom-select");
-    const submit = byId("submitCodeToken");
-    const close = byId("closeCodeToken");
-    const retry = byId("retryCodeToken");
-    const globalHolder = byId("globalCodeTokenHolder");
     const listeners = new Set();
     const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("loom-code-token") : null;
-    let state = null, request = 0, saving = false, loading = false, displayedRevision;
+    let state = null, baseline = null, request = 0, saving = false, loading = false;
 
     function publish(next) {
       state = next;
-      globalHolder.textContent = next?.holder ?? "暂不可用";
       for (const listener of listeners) listener(next);
     }
     function subscribe(listener) {
@@ -26,106 +19,83 @@ window.LoomCodeToken = {
       listener(state);
       return () => listeners.delete(listener);
     }
-    function setSaving(value) {
-      saving = value;
-      close.disabled = byId("codeTokenFields").disabled = value;
-      submit.disabled = value || !target.value;
-      window.LoomLoading.setText(submit, value ? "正在转交…" : "确认转交", value);
-    }
-    function render(data, error = "") {
-      displayedRevision = data?.revision;
+    function render(data, placeholder = "暂不可用") {
+      baseline = data;
       picker.show(false);
-      const ids = data?.eligibleSessionIds.filter(id => id !== data.holder) ?? [];
-      byId("codeTokenHolder").textContent = data?.holder ?? (error ? "暂不可用" : "读取中…");
-      const prompt = data && !ids.length ? "暂无其他交互会话" : "选择会话";
-      target.replaceChildren(new Option(prompt, ""), ...ids.map(id => new Option(id, id)));
-      target.options[0].hidden = true;
-      target.disabled = !ids.length;
-      picker.value = "";
-      submit.disabled = true;
-      retry.hidden = !!data || !error;
-      showError("codeTokenError", error);
+      const options = data ? data.eligibleSessionIds.map(id => new Option(id, id)) : [new Option(placeholder, "")];
+      if (data && !data.eligibleSessionIds.includes(data.holder)) {
+        const current = new Option(data.holder, data.holder);
+        current.disabled = true;
+        options.unshift(current);
+      }
+      target.replaceChildren(...options);
+      target.disabled = !data;
+      picker.value = data?.holder ?? "";
     }
-    async function refresh(notice = "") {
-      if (saving) return state;
+    function changed() {
+      return baseline && target.value && target.value !== baseline.holder;
+    }
+    async function refresh() {
+      if (saving) return;
       const id = ++request;
       loading = true;
       try {
         const data = await api("code-token");
-        if (id !== request) return state;
-        const changed = displayedRevision !== undefined && displayedRevision !== data.revision;
+        if (id !== request) return;
         publish(data);
-        if (dialog.open && (notice || changed || displayedRevision === undefined)) {
-          render(data, notice || (changed ? "持有会话已变更，请重新选择。" : ""));
-        }
+        // Retain the revision the user actually edited, even after another window saves.
+        if (dialog.open && !changed() && (!baseline || baseline.revision !== data.revision ||
+            JSON.stringify(baseline.eligibleSessionIds) !== JSON.stringify(data.eligibleSessionIds))) render(data);
       } catch (error) {
-        if (id !== request) return state;
+        if (id !== request) return;
         if (error.status === 401) onUnauthorized();
         else {
           publish(null);
-          if (dialog.open) render(null, "无法读取修改权归属，请重试。");
+          if (dialog.open && !changed()) render(null);
         }
       } finally {
         if (id === request) loading = false;
       }
-      return state;
     }
-    function open() {
-      if (dialog.open) return;
-      render(null);
-      dialog.showModal();
+    function edit(expand) {
+      render(state, "读取中…");
+      if (expand && state) picker.show(true);
       refresh();
     }
-    dialog.addEventListener("cancel", e => { if (saving) e.preventDefault(); });
-    close.addEventListener("click", () => dialog.close());
-    byId("openCodeToken").addEventListener("click", open);
-    retry.addEventListener("click", () => refresh());
-    target.addEventListener("change", () => {
-      submit.disabled = saving || !target.value;
-      showError("codeTokenError");
-    });
-    byId("codeTokenForm").addEventListener("submit", async e => {
-      e.preventDefault();
-      if (saving || !state || !target.value || submit.disabled) return;
-      const body = JSON.stringify({target: target.value, revision: state.revision});
+    async function save() {
+      if (!changed()) return;
+      const body = JSON.stringify({target: target.value, revision: baseline.revision});
       const id = ++request;
       loading = false;
-      setSaving(true);
-      showError("codeTokenError");
+      saving = true;
       try {
         const data = await api("code-token", {method: "POST", headers: {"Content-Type": "application/json"}, body});
         if (id !== request) return;
         publish(data);
-        dialog.close();
+        render(data);
         channel?.postMessage("refresh");
       } catch (error) {
-        if (id !== request) return;
-        if (error.status === 401) onUnauthorized();
-        else {
-          setSaving(false);
-          render(null);
-          await refresh(error.status === 409 ? "持有会话已变更，请重新选择。" : "请核对最新的持有会话，再决定是否重试。");
-        }
+        if (id !== request || error.status === 401) throw error;
+        saving = false;
+        render(null, "读取中…");
+        await refresh();
+        throw new Error(error.status === 409 ? "持有会话已变更，请重新选择。" : "保存代码修改权失败，请核对当前会话后重试。");
       } finally {
-        if (id === request) setSaving(false);
+        if (id === request) saving = false;
       }
-    });
+    }
     function refreshVisible() {
-      if (!document.hidden && !loading && !saving &&
-          (dialog.open || byId("globalSettingsDialog").open || byId("businessCodeToken")?.getClientRects().length)) refresh();
+      if (!document.hidden && !loading && !saving && (listeners.size || dialog.open)) refresh();
     }
     channel?.addEventListener("message", refreshVisible);
     document.addEventListener("visibilitychange", refreshVisible);
     window.addEventListener("focus", refreshVisible);
-    // Other devices do not share a BroadcastChannel. Read only while a holder is on screen.
     window.setInterval(refreshVisible, 30_000);
-    return {subscribe, open, refresh, reset() {
+    return {subscribe, open, refresh, edit, save, reset() {
       request++;
-      loading = false;
-      if (dialog.open) dialog.close();
+      loading = saving = false;
       publish(null);
       render(null);
-      setSaving(false);
     }};
   }
 };

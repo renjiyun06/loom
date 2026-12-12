@@ -3707,6 +3707,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
   async function checkPhoneOverview(host) {
     const selector = host + ' #phoneBusinessCanvas';
     await page.waitForSelector(selector + ' [data-node-id="project:chord"]', {visible: true});
+    await page.waitForSelector(selector + ' [data-node-id="session:main"] .bc-code-token', {visible:true});
     assert.equal(await page.$(selector + ' [data-node-id="zhihu"]'), null);
     await page.waitForFunction(selector => {
       const svg = document.querySelector(selector);
@@ -3722,7 +3723,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
           rect.top < bounds.top - 1 || rect.bottom > bounds.bottom + 1;
       });
       return {outside: outside.map(n => n.dataset.nodeId), controls: [...svg.querySelectorAll(
-        '[role="button"],button')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
+        '[role="button"],button:not(.bc-code-token)')].filter(el => el.checkVisibility()).map(el => el.closest('.bc-node').dataset.nodeId)};
     });
     assert.deepEqual(stage, {outside: [], controls: ['global-reminders', 'project:chord', 'project:new-project', 'programs', 'program:session-browser', 'program:material-index', 'program:mobius-reader']});
     await assertCanvasGeometry(page, selector);
@@ -3873,51 +3874,61 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
 }
 
 async function verifyCodeToken(page, origin, token) {
-  const dialog = '#codeTokenDialog';
-  const opened = dialog + '[open]';
-  const holder = '#businessCodeTokenHolder';
-  const check = (selector, id) => page.waitForFunction((s, value) =>
-    document.querySelector(s)?.textContent === value, {}, selector, id);
+  const dialog = '#globalSettingsDialog[open]';
+  const trigger = '#codeTokenTarget ~ .picker-field';
+  const option = dialog + ' > [role=listbox][aria-label="代码修改权"] [role=option]';
+  const marker = id => '[data-node-id="session:' + id + '"] .bc-code-token';
+  const active = (id, surface = '#businessCanvas') => page.waitForSelector(surface + ' ' + marker(id), {visible:true});
+  const check = id => page.waitForFunction((s, value) =>
+    document.querySelector(s)?.textContent === value, {}, trigger, id);
   async function choose(id) {
-    await page.waitForSelector(opened + ' .picker-field:enabled', {visible:true});
-    await page.click(opened + ' .picker-field');
-    const option = opened + ' [role=option]';
-    assert.deepEqual(await page.$$eval(option, nodes => nodes.map(n => n.textContent)), [id]);
-    await page.click(option);
-    await page.waitForSelector('#submitCodeToken:enabled');
+    await page.waitForSelector(option, {visible:true});
+    assert.deepEqual(await page.$$eval(option, nodes => nodes.map(n => n.textContent)), token.eligibleSessionIds);
+    await page.click(option + '[data-id="' + token.eligibleSessionIds.indexOf(id) + '"]');
+    await check(id);
   }
   await page.goto(origin + '#business');
-  await check(holder, 'main');
-  await page.click('#businessCodeTokenTransfer');
+  await active('main');
+  await page.waitForSelector('#businessCanvas [data-node-id="session:main"] .bc-voice-button');
+  await assertCanvasGeometry(page);
+  assert.ok(await page.$eval(marker('main'), button => {
+    const badge = button.getBoundingClientRect();
+    const inputs = button.closest('.bc-node').querySelectorAll('.bc-keyboard-button, .bc-voice-button');
+    return [...inputs].every(input => input.getBoundingClientRect().top >= badge.bottom - .1);
+  }), 'The badge must leave the keyboard and microphone hit areas clear');
+  assert.equal(await page.$('#businessCodeToken, #codeTokenDialog, #openCodeToken'), null);
+  await page.click(marker('main'));
   await choose('cedar');
   await page.keyboard.press('Escape');
-  await page.waitForSelector(opened, {hidden:true});
+  await page.waitForSelector(dialog, {hidden:true});
   assert.equal(token.revision, 0);
   await page.click('#openGlobalSettings');
-  await check('#globalCodeTokenHolder', 'main');
-  await page.click('#boardAutoReplay');
-  const draft = await page.$eval('#boardAutoReplay', el => el.checked);
-  await page.click('#openCodeToken');
+  await check('main');
+  await page.click(trigger);
   await choose('cedar');
-  await page.click('#submitCodeToken');
-  await page.waitForSelector(opened, {hidden:true});
-  await check('#globalCodeTokenHolder', 'cedar');
-  await check(holder, 'cedar');
-  assert.equal(await page.$eval('#boardAutoReplay', el => el.checked), draft);
-  await page.click('#closeGlobalSettings');
+  assert.equal(token.revision, 0);
+  await page.click('#saveGlobalSettings');
+  await page.waitForSelector(dialog, {hidden:true});
+  await active('cedar');
+  await assertCanvasGeometry(page);
+  assert.equal(await page.$('#businessCanvas ' + marker('main')), null);
   assert.equal(token.revision, 1);
-  await page.click('#businessCodeTokenTransfer');
+  await page.click(marker('cedar'));
   await choose('main');
-  token.revision += 2; // Another window transferred away and back.
-  await page.click('#submitCodeToken');
-  await page.waitForSelector('#codeTokenError:not([hidden])', {visible:true});
+  token.revision += 2; // Another window switched away and back.
+  const refreshed = page.waitForResponse(response => response.url().endsWith('/api/code-token'));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await refreshed;
+  await check('main'); // A refresh must not silently accept a newer revision for this draft.
+  await page.click('#saveGlobalSettings');
+  await page.waitForSelector('#globalSettingsError:not([hidden])', {visible:true});
   assert.equal(token.holder, 'cedar');
-  assert.equal(await page.$eval('#submitCodeToken', el => el.disabled), true);
+  await check('cedar');
+  await page.click(trigger);
   await choose('main');
-  await page.click('#submitCodeToken');
-  await check(holder, 'main');
+  await page.click('#saveGlobalSettings');
+  await active('main');
   assert.equal(token.revision, 4);
-  assert.equal(await page.$('#businessCodeToken [title], #codeTokenDialog [title]'), null);
   await page.setViewport({width:320, height:760, isMobile:true, hasTouch:true});
   await page.goto(origin + '#chat');
   await page.waitForSelector('#phoneActivityToggle', {visible:true});
@@ -3925,15 +3936,20 @@ async function verifyCodeToken(page, origin, token) {
   await page.keyboard.press('ArrowUp');
   await page.waitForSelector('#phoneBusinessTab', {visible:true});
   await page.tap('#phoneBusinessTab');
-  await check('#phoneBusinessPanel ' + holder, 'main');
-  await page.tap('#businessCodeTokenTransfer');
-  await page.waitForSelector(opened + ' .picker-field:enabled', {visible:true});
+  await active('main', '#phoneBusinessPanel #phoneBusinessCanvas');
+  await assertCanvasGeometry(page, '#phoneBusinessCanvas');
+  await page.tap('#phoneBusinessCanvas ' + marker('main'));
+  await page.waitForSelector(option, {visible:true});
   assert.ok(await page.$eval(dialog, el => el.scrollWidth <= el.clientWidth));
-  await page.tap('#closeCodeToken');
+  await page.tap('#closeGlobalSettings');
   await page.goto(origin + '?phone#business');
-  await check('#businessPage ' + holder, 'main');
-  await page.waitForSelector('#businessCodeTokenTransfer', {visible:true});
-  assert.ok(await page.$eval('#businessCodeToken', el => el.scrollWidth <= el.clientWidth));
+  await active('main', '#businessPage #phoneBusinessCanvas');
+  await page.tap('#phoneBusinessCanvas ' + marker('main'));
+  await page.waitForSelector(option, {visible:true});
+  await page.tap(option + '[aria-selected="true"]');
+  await page.tap('#saveGlobalSettings');
+  await page.waitForSelector(dialog, {hidden:true});
+  assert.equal(token.revision, 4);
 }
 
 async function run() {

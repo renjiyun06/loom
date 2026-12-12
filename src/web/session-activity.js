@@ -130,7 +130,7 @@ globalThis.LoomSessionActivity = (() => {
   }
 
   // The public origin authenticates with a bearer header, so consume SSE over fetch.
-  async function readEventStream(response, types, onEvent) {
+  async function readEventStream(response, types, onEvent, onHeartbeat) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "", type = "", id = "", data = [];
@@ -146,7 +146,8 @@ globalThis.LoomSessionActivity = (() => {
           if (!line) {
             if (data.length && types.includes(type)) onEvent(type, JSON.parse(data.join("\n")), id);
             type = ""; id = ""; data = [];
-          } else if (line.startsWith("event:")) type = line.slice(6).trim();
+          } else if (line.startsWith(":")) onHeartbeat?.();
+          else if (line.startsWith("event:")) type = line.slice(6).trim();
           else if (line.startsWith("id:")) id = line.slice(3).trim();
           else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
         }
@@ -156,7 +157,7 @@ globalThis.LoomSessionActivity = (() => {
     }
   }
 
-  function createEventFeed({openStream, types, onUnauthorized, onStatus, onFrame}) {
+  function createEventFeed({openStream, types, onUnauthorized, onStatus, onFrame, onHeartbeat}) {
     let current, timer, failures = 0;
 
     async function connect() {
@@ -176,7 +177,7 @@ globalThis.LoomSessionActivity = (() => {
           onFrame(type, payload, failures > 0, id);
           failures = 0;
           onStatus("");
-        });
+        }, onHeartbeat);
       } catch { /* Reconnect after a failed or interrupted stream. */ }
       finally {
         request.abort();

@@ -7,6 +7,7 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {LoginSessions} from '../src/web/login-sessions.mjs';
+import {createChatBadgeStream} from '../src/web/overview-stream.mjs';
 import {createHandler} from '../src/web/server.mjs';
 
 test('overview uses authenticated snapshots and sends session changes in increasing order', async t => {
@@ -338,4 +339,43 @@ test('overview uses authenticated snapshots and sends session changes in increas
       assert.deepEqual(await next(), {type: 'session', seq: lastInsertRowid, data: expected});
     }
   }
+
+  await t.test('badge counts only running Chat entries and stops on logout', async () => {
+    const url = '/api/overview/events?view=chat-badge';
+    const headers = {Authorization:'Bearer ' + loginSessions.issue(publicOrigin)};
+    for (const [auth, status] of [[{}, 401], [{...headers, Origin:origin}, 403]]) {
+      const rejected = await request(publicOrigin, auth, url);
+      assert.equal(rejected.statusCode, status);
+      rejected.resume();
+    }
+    setState.run('internal-only', 'running', 'must not leak');
+    setState.run('main', 'queued', 'not running yet');
+    const read = await stream(publicOrigin, headers, url);
+    assert.deepEqual((await read()).data, {count:0});
+    setState.run('internal-only', 'idle', null);
+    setState.run('main', 'running', 'private activity');
+    const busy = await read();
+    assert.equal(busy.type, 'badge');
+    assert.deepEqual(busy.data, {count:1});
+    setState.run('internal-only', 'running', null);
+    setState.run('main', 'running', 'changed activity');
+    setState.run('main', 'idle', null);
+    assert.deepEqual((await read()).data, {count:0});
+    const logout = await request(publicOrigin, {...headers, Origin:publicOrigin}, '/api/logout', 'POST');
+    logout.resume();
+    assert.equal(await read(), undefined);
+  });
+
+  await t.test('the badge includes entries beyond the six recent tabs', () => {
+    const ids = Array.from({length:8}, (_, i) => 'chat-' + i);
+    const badge = createChatBadgeStream(overviewDatabase, ids);
+    const count = () => badge.read(feed => feed.initial().position.count);
+    setState.run('internal-only', 'running', null);
+    for (const id of ids) setState.run(id, 'running', null);
+    assert.equal(count(), 8);
+    setState.run(ids[7], 'queued', null);
+    assert.equal(count(), 7);
+    for (const id of ids.slice(0, 6)) setState.run(id, 'idle', null);
+    assert.equal(count(), 1);
+  });
 });

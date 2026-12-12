@@ -70,3 +70,28 @@ function overviewFeed(db) {
 export function createOverviewStream(database, options) {
   return createSqliteEventStream(database, overviewFeed, options);
 }
+
+// Match the chat tabs' running indicator, including entries outside the recent
+// list. The badge needs neither session identities nor activity summaries.
+export function createChatBadgeStream(database, chatIds, options) {
+  const entries = JSON.stringify(chatIds);
+  return createSqliteEventStream(database, db => {
+    const select = db.prepare(`SELECT coalesce(max(seq), 0) AS seq,
+      count(*) FILTER (WHERE state = 'running') AS count
+      FROM loom_web_overview WHERE session_id IN (SELECT value FROM json_each(?))`);
+    function read() {
+      const {seq, count} = select.get(entries);
+      return {revision: seq, seq, count};
+    }
+    function event(position) {
+      return {position, frame: eventFrame('badge', position.seq, {count: position.count})};
+    }
+    return {
+      initial: () => event(read()),
+      next(cursor) {
+        const position = read();
+        return {position, events: position.count === cursor.count ? [] : [event(position)]};
+      },
+    };
+  }, options);
+}

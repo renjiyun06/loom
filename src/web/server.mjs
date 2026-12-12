@@ -13,7 +13,7 @@ import {paths, root} from '../tools/paths.mjs';
 import {sessionBrowser} from '../tools/session-browser.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
 import {createSyncDiagnostics} from './sync-diagnostics.mjs';
-import {createOverviewStream, readSessionIds} from './overview-stream.mjs';
+import {createChatBadgeStream, createOverviewStream, readSessionIds} from './overview-stream.mjs';
 import {chatTabsScope, createChatActivityStream, parseChatActivityCursor} from './chat-activity-stream.mjs';
 import {maxChatActivityPageSize} from './chat-activity-reader.mjs';
 import {createConversationReader} from './conversation-reader.mjs';
@@ -53,6 +53,8 @@ const assets = new Map([
   }).map(([file,type])=>['/spatial/'+file,['spatial/'+file,type+'; charset=utf-8']]),
   ['/reply-worker.js', ['reply-worker.js', 'text/javascript; charset=utf-8']],
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/extension-badge.html', ['extension-badge.html', 'text/html; charset=utf-8']],
+  ['/extension-badge.js', ['extension-badge.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
@@ -517,6 +519,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
   const overview = createOverviewStream(overviewDatabase);
+  const chatBadge = createChatBadgeStream(overviewDatabase, chatEntryIds);
   const chatActivity = createChatActivityStream(overviewDatabase, {tabIds:chatEntryIds});
   const stateCaches = new Map();
   const queueCaches = new Map();
@@ -656,7 +659,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && asset) {
       const [name, type] = asset;
       const extensionView = name === 'index.html' && url.searchParams.get('view') === 'extension-chat';
-      if (extensionView) {
+      if (extensionView || name === 'extension-badge.html') {
         response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy')
           .replace("frame-ancestors 'none'", 'frame-ancestors ' + chatPanelAncestors));
       }
@@ -669,7 +672,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       if (name === 'spatial/index.html' && url.searchParams.get('view') === 'board')
         content = content.toString('utf8').replace('<html ', '<html class="inline-board" ');
-      if (tokenRequest && name === 'index.html') {
+      if (tokenRequest && (name === 'index.html' || name === 'extension-badge.html')) {
         content = content.toString('utf8').replace('<html ', '<html data-public-session="true" ');
       }
       if (extensionView) {
@@ -771,6 +774,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       previews.revoke(session.token);
       descriptions.revoke(session.token);
       overview.revoke(session.token, requestOrigin);
+      chatBadge.revoke(session.token, requestOrigin);
       chatActivity.revoke(session.token, requestOrigin);
       assetSessions.delete(session.assetId);
       if (!tokenRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
@@ -821,7 +825,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { throw new WebError(503, '会话列表暂时无法读取，请稍后重试。'); }
       respond(response, 200, {sessions});
     } else if (method === 'GET' && (url.pathname === '/api/overview/events' || url.pathname === '/api/chat-activity/events')) {
-      const stream = url.pathname === '/api/overview/events' ? overview : chatActivity;
+      const stream = url.pathname === '/api/chat-activity/events' ? chatActivity :
+        url.searchParams.get('view') === 'chat-badge' ? chatBadge : overview;
       let resume, scope;
       if (stream === chatActivity) {
         scope = url.searchParams.get('view') === 'tabs' ? chatTabsScope : activitySessionId(url.searchParams.get('session') ?? 'main');

@@ -1,42 +1,42 @@
 {
-  "recordedAt": "2026-11-20T16:05:26.050Z",
-  "codexSource": "Local official Codex Desktop 26.1111.2228.0 resources",
+  "recordedAt": "2026-12-12T01:32:52.099Z",
+  "codexSource": "Local official Codex Desktop 26.1209.2770.0 resources (codex-cli 0.177.1)",
   "nodeSource": "Previously verified Node runtime copied locally",
   "files": [
     {
-      "path": "runtime\\codex\\codex-code-mode-host.exe",
-      "bytes": 80459056,
-      "sha256": "ea5052efa8e4659f5eb2c6199090da75df65bbec4b08955e925eef60a64bbd33"
+      "path": "runtime\\codex\\0.177.1\\codex-code-mode-host.exe",
+      "bytes": 67985712,
+      "sha256": "fd5e0d3dee74a404a894038252bc9dfaa7e32be831bc5643c1d30df5a55f9765"
     },
     {
-      "path": "runtime\\codex\\codex-command-runner.exe",
-      "bytes": 8932144,
-      "sha256": "2d226628cda9dfc29e3483bd8017d32484714d79127b5fb53ce53aaf05499fae"
+      "path": "runtime\\codex\\0.177.1\\codex-command-runner.exe",
+      "bytes": 2278192,
+      "sha256": "bac4607bdfd1022a706cd184dc57dcbb7049cb7487b8e05bd6422999b033a5d9"
     },
     {
-      "path": "runtime\\codex\\codex-windows-sandbox-service.exe",
-      "bytes": 58484528,
-      "sha256": "b8a185d2964a24a666e8320f35518a9c676727f4418717265a559468eb925612"
+      "path": "runtime\\codex\\0.177.1\\codex-windows-sandbox-service.exe",
+      "bytes": 58060592,
+      "sha256": "42ff4e3479d5de2df188ebd851d9a9a952b4bc893704e60f18849cedd3ddf331"
     },
     {
-      "path": "runtime\\codex\\codex-windows-sandbox-setup.exe",
-      "bytes": 19556144,
-      "sha256": "0ee6252c8ed191b2a3809ba63231e941425427fe1156f58cdda978fefe76c8a9"
+      "path": "runtime\\codex\\0.177.1\\codex-windows-sandbox-setup.exe",
+      "bytes": 8751920,
+      "sha256": "06b8f4b2c39799abca71e9a75ba703d4951e48afa22db80346c6bc3089f9e7e2"
     },
     {
-      "path": "runtime\\codex\\codex.exe",
-      "bytes": 382514992,
-      "sha256": "094d4db493de22025712cc5963854e7654b7c97f4cee795e3e986270a0f4f6b4"
+      "path": "runtime\\codex\\0.177.1\\codex.exe",
+      "bytes": 388978480,
+      "sha256": "c30054e1e11e6362f1f4f30ae50b0100cfc37fc5c5ff47a81ba541532fbbd8ef"
     },
     {
-      "path": "runtime\\codex\\rg.exe",
+      "path": "runtime\\codex\\0.177.1\\rg.exe",
       "bytes": 4352304,
-      "sha256": "aa3a65c65acf29456302b8ebe1ad5b77659d6139e149f149031ec7c99331c417"
+      "sha256": "a2e99d109cd9d76e47fd733d8e60905161f8e143a0b80392a2fc6db545777b8e"
     },
     {
-      "path": "runtime\\codex\\THIRD_PARTY_NOTICES.txt",
-      "bytes": 2579,
-      "sha256": "7009e188f3f387b702b1f3a091b5670b0cb08c6bacd86e33f37ace9ab01f08c5"
+      "path": "runtime\\codex\\0.177.1\\THIRD_PARTY_NOTICES.txt",
+      "bytes": 17959,
+      "sha256": "b4a3f9a83a83ea26e27c69941324459337ca8f9ba53af9c4fb52a1650055257c"
     },
     {
       "path": "runtime\\node\\node.exe",

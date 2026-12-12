@@ -397,7 +397,8 @@ event := scope evaluate: [ :run |
     run returned: object. true ] ] ].
 (event at: ''kind'') = ''subrequest'' ifTrue: [
  event addAll: (registry remindersForClient: scope client).
- event at: ''value'' put: event copy ].
+ "The top-level and nested reminders must serialize as independent JSON values."
+ event at: ''value'' put: event deepCopy ].
 ^ event at: ''ok'' put: (event at: ''kind'') ~= ''failed''; yourself'.
 transport compile: 'objectReturnLockDuring: current
  ^ self turnsLock critical: [ current at: ''objectReturnLock'' ifAbsentPut: [ Mutex new ] ]'.

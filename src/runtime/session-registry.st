@@ -90,8 +90,9 @@ registry compile: 'turnParams: params withRemindersFor: key
  snapshot := self remindersForClient: key.
  snapshot ifEmpty: [ ^ params ].
  input := OrderedCollection withAll: (params at: ''input'').
+ "STONJSON rejects shared references. Give each reminder block its own empty array."
  append := [ :title :items | input add: (Dictionary new at: ''type'' put: ''text'';
-  at: ''text'' put: (title, String lf, (STONJSON toString: items)); at: ''text_elements'' put: #(); yourself) ].
+  at: ''text'' put: (title, String lf, (STONJSON toString: items)); at: ''text_elements'' put: Array new; yourself) ].
  snapshot at: ''globalReminders'' ifPresent: [ :items |
   append value: ''Business 中用户保存的全局提醒，以当前列表为准。'' value: items ].
  snapshot at: ''projectReminders'' ifPresent: [ :groups |

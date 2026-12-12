@@ -41,6 +41,8 @@ open := [ registryClass new instVarNamed: #catalog put: catalog; initializeAt: b
  check value: (registry remindersForClient: 'default') keys asArray = #('globalReminders') value: 'no unrelated projects'.
  transportClass := LMNativeCodexTransport newAnonymousSubclass.
  transportClass compile: 'send: message
+  "Exercise the same JSON boundary as the real transport before echoing the input."
+  STONJSON toString: message.
   pending at: (message at: ''id'') put: (Dictionary new at: ''result'' put: (message at: ''params''); yourself)'.
  transport := transportClass new instVarNamed: #registry put: registry; instVarNamed: #serial put: 0;
   instVarNamed: #pending put: Dictionary new; yourself.
@@ -69,6 +71,7 @@ open := [ registryClass new instVarNamed: #catalog put: catalog; initializeAt: b
   answer isString ifTrue: [ Error signal: answer ].
   answer ].
  feedback := evaluate value: ('(LMCodexClient new clientKey: ', shared printString, '; yourself) fixtureOpinion: 20').
+ feedback := STONJSON fromString: (STONJSON toString: feedback).
  check value: (feedback at: 'kind') = 'subrequest' value: 'local subrequest'.
  groups := feedback at: 'projectReminders'.
  check value: (groups collect: [ :g | g at: 'projectId' ]) = #('second' 'unused') value: 'latest associations only'.

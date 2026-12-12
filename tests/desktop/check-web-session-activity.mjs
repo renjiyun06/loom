@@ -1161,6 +1161,7 @@ async function verifyWorldCallMetrics(page, origin) {
     assert.deepEqual(await read('world-text:luna'), ['会话','2','在办','2','排队','12345678']);
     assert.deepEqual(await read('world-embeddings'), ['调用','99','在办','2/4']);
     const decision = selector + ' [data-node-id="decisions"]';
+    assert.equal(await page.$(decision + ' .bc-tag-text'), null);
     const link = selector + ' [data-edge-id="world-monitor-decisions"]';
     assert.equal(await page.$eval(link + ' .bc-edge-label', el => el.textContent), '新闻判断');
     assert.equal(await page.$eval(link + ' .bc-edge-line', el => el.hasAttribute('marker-end') && el.getTotalLength() > 0), true);
@@ -1168,6 +1169,7 @@ async function verifyWorldCallMetrics(page, origin) {
     assert.deepEqual(await read('decisions'), ['今日调用','8','今日判断','32','今日费用','$0.000123','本月费用','$0.45*','平均耗时','500 ms']);
     await page.$eval(decision + ' .bc-reader-toggle', b => b.click());
     await page.waitForSelector(decision + ' table', {visible:true});
+    assert.equal(await page.$eval(decision + ' .bc-decision-model', el => el.textContent), 'Jev 1.14');
     assert.match(await page.$eval(decision + ' tbody', el => el.textContent), /画板讲解.*新闻类别与风险.*媒体报道倾向/);
     assert.equal(await page.$eval(decision + ' .bc-decisions', body => body.scrollWidth <= body.clientWidth+1), true);
     assert.equal(await page.$eval(decision + ' tfoot td', cell => cell.textContent), '8');
@@ -1175,7 +1177,7 @@ async function verifyWorldCallMetrics(page, origin) {
     await page.$eval(decision + ' [data-period="month"]', b => b.click());
     assert.equal(await page.$eval(decision + ' tfoot td', cell => cell.textContent), '39');
     assert.match(await page.$eval(decision + ' tfoot', footer => footer.textContent), /失败 1 次，含超时 1 次/);
-    assert.match(await page.$eval(decision + ' .bc-decisions', body => body.textContent), /未返回费用/);
+    assert.match(await page.$eval(decision + ' .bc-decisions', body => body.textContent), /1 次请求未返回费用/);
     await page.$eval(decision + ' [data-period="total"]', b => b.click());
     assert.equal(await page.$eval(decision + ' [aria-pressed="true"]', b => b.textContent), '累计');
     if (phone) {

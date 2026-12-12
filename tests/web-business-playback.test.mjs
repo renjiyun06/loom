@@ -116,7 +116,7 @@ test('Semantic decisions are independent of the catalog and only World Monitor l
     assert.deepEqual(nodes.filter(n => n.title === '语义决策'), [card]);
     assert.equal(card.kind, 'component');
     assert.equal(card.decisions, decisions);
-    assert.equal(card.statusTag, 'Jev 1.14');
+    assert.equal(card.statusTag, undefined);
     assert.equal(find('program:jev'), undefined);
     if (catalog) {
       assert.deepEqual(find('programs').programs.map(p => p.id), ['joke','chat-board']);

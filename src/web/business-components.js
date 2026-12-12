@@ -162,7 +162,6 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     const card = node("decisions", "component", "语义决策", "用量暂不可用", instancesX,
       monitor ? monitor.y + monitor.height + 70 : poolY, 454, 76, "用 Jev 对材料进行分类、判断或评分，按来源统计用量、费用和耗时。");
     card.decisions = usage;
-    card.statusTag = usage.model?.replace(/^typesafe\/jev-/, "Jev ");
     if (usage.today) {
       card.callMetrics = [["今日调用",usage.today.calls],["今日判断",usage.today.judgments],
         ["今日费用",decisionCost(usage.today)],["本月费用",decisionCost(usage.month)],["平均耗时",decisionTime(usage.today)]];

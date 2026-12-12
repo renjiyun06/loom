@@ -202,7 +202,6 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   --type-input: var(--type-body);
   --type-inline-code: .9em;
   --page-inset: clamp(1.25rem, 2.6vw, 2.5rem);
-  --scrollbar-thumb: #929292;
   --inner-width: min(55rem, calc(100vw - 3rem));
   --chat-padding: 1.1rem;
   --chat-bottom-inset: max(.55rem, env(safe-area-inset-bottom));
@@ -332,25 +331,14 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
 :root {
   color-scheme: light;
   accent-color: var(--accent);
-  scrollbar-color: var(--scrollbar-thumb) transparent;
   font-family: var(--font-ui);
 }
 
-* { box-sizing: border-box; scrollbar-width: thin; -webkit-tap-highlight-color: transparent; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 .icon-library { position: absolute; overflow: hidden; pointer-events: none; }
 .ui-icon {
   width: var(--icon-size); height: var(--icon-size); flex: none;
   fill: none; stroke: currentColor; stroke-width: var(--icon-stroke); stroke-linecap: round; stroke-linejoin: round;
-}
-@supports not (scrollbar-color: auto) {
-  * { scrollbar-width: auto; }
-  ::-webkit-scrollbar { width: .4375rem; height: .4375rem; }
-  ::-webkit-scrollbar-thumb { border-radius: var(--radius-md); background: var(--scrollbar-thumb); }
-  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
-}
-@media (forced-colors: active) {
-  :root { scrollbar-color: auto; }
-  * { scrollbar-width: auto; }
 }
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -1807,8 +1795,6 @@ button[aria-expanded="true"] > .activity-card-chevron {
       border-color: transparent;
       background: transparent;
     }
-    &, * { scrollbar-width: none; }
-    &::-webkit-scrollbar, ::-webkit-scrollbar { display: none; width: 0; height: 0; }
     .message-scroll, .activity-transcript, .activity-workspace, .queue-panel { scrollbar-gutter: auto; }
   }
   .shell { grid-template-columns: minmax(0, 1fr); }

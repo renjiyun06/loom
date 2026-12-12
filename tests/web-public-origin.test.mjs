@@ -191,6 +191,11 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal(popup.headers['cache-control'], 'private, max-age=300');
     assert.match(popup.body, /src="\/extension-chat\/app\.js"/);
     assert.match(popup.body, /href="\/extension-chat\/styles\.css"/);
+    assert.match(popup.body, /href="\/extension-chat\/scrollbars\.css"/);
+    const bars = await request(site, '/scrollbars.css');
+    assert.equal(bars.status, 200);
+    assert.equal((await request(site, '/extension-chat/scrollbars.css')).body, bars.body);
+    assert.match((await request(site, '/spatial/index.html')).body, /href="\.\.\/scrollbars\.css"/);
     assert.match(popup.body, /href="\/extension-chat\/business-chat-tabs\.js"/);
     const script = await request(site, '/extension-chat/app.js', {headers: {'Accept-Encoding': 'gzip, deflate'}});
     assert.equal(script.headers['cache-control'], 'private, max-age=300');
@@ -375,7 +380,9 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       reference = {file:entry};
       const single = JSON.parse((await open()).body).entry;
       assert.equal(single.name,'说明.md');
-      assert.match((await request(publicOrigin,single.url)).body,/<h1>资料说明<\/h1>/);
+      const preview = (await request(publicOrigin,single.url)).body;
+      assert.match(preview,/<h1>资料说明<\/h1>/);
+      assert.ok(preview.includes((await request(publicOrigin,'/scrollbars.css')).body));
       const linked = url => new URL(encodeURIComponent('主题.txt'),publicOrigin+url).pathname;
       assert.equal((await request(publicOrigin,linked(single.url))).status,404);
       reference.directory = dir;

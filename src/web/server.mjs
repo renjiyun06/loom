@@ -58,6 +58,7 @@ const assets = new Map([
   ['/extension-badge.html', ['extension-badge.html', 'text/html; charset=utf-8']],
   ['/extension-badge.js', ['extension-badge.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
+  ['/scrollbars.css', ['scrollbars.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
   ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],

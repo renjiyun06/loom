@@ -6,24 +6,61 @@ import {renderDesignTokens} from '../../workspace/design-system/render-tokens.mj
 
 const root = new URL('../../', import.meta.url);
 const read = path => readFile(new URL(path, root), 'utf8');
-const [html, shared, business, json] = await Promise.all([
+const [html, shared, business, json, scrollbars] = await Promise.all([
   read('src/web/index.html'), read('src/web/styles.css'), read('src/web/business.css'),
-  read('workspace/design-system/tokens.json'),
+  read('workspace/design-system/tokens.json'), read('src/web/scrollbars.css'),
 ]);
 const {groups} = JSON.parse(json);
 assert.equal(renderDesignTokens(shared, groups), shared);
 const require = createRequire(new URL('runtime/mermaid/package.json', root));
-const browser = await require('puppeteer-core').launch({executablePath: chromiumPath(), headless: true, pipe: true});
+const browser = await require('puppeteer-core').launch({executablePath: chromiumPath(), headless: true, pipe: true,
+  ignoreDefaultArgs: ['--hide-scrollbars']});
+
+async function checkScrollbars(page, touch) {
+  // Measure the painted thumb independently of the transparent area used for dragging.
+  const probe = await page.evaluateHandle(() => {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;top:0;left:0;z-index:99999;width:240px;height:180px;overflow:auto;background:white';
+    box.innerHTML = '<div style="width:620px;height:460px"></div>';
+    document.body.append(box);
+    return box;
+  });
+  const image = await page.screenshot({clip:{x:0,y:0,width:240,height:180}, captureBeyondViewport:false, encoding:'base64'});
+  const widths = await page.evaluate(async data => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + data;
+    await img.decode();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.canvas.height = img.height;
+    ctx.drawImage(img,0,0);
+    const ink = (x,y) => ctx.getImageData(x,y,1,1).data[0] < 190;
+    const offsets = Array.from({length:15}, (_,i) => i + 1);
+    return [offsets.filter(i => ink(240-i,18)).length, offsets.filter(i => ink(18,180-i)).length];
+  }, image);
+  assert.deepEqual(widths, [3,3], 'Both axes have a visible 3px thumb');
+  if (!touch) {
+    await page.mouse.move(232,19); // Inside the transparent margin, outside the painted strip.
+    await page.mouse.down();
+    await page.mouse.move(232,89,{steps:6});
+    await page.mouse.up();
+    await page.waitForFunction(box => box.scrollTop > 0, {timeout:2000}, probe);
+  }
+  await probe.evaluate(box => box.remove());
+  await probe.dispose();
+}
+
 try {
   const page = await browser.newPage();
   await page.setViewport({width: 1280, height: 800});
   await page.setRequestInterception(true);
   const assets = new Map([['/', ['text/html', html]], ['/styles.css', ['text/css', shared]], ['/business.css', ['text/css', business]]]);
+  assets.set('/scrollbars.css', ['text/css', scrollbars]);
   page.on('request', request => {
     const asset = assets.get(new URL(request.url()).pathname);
     return asset ? request.respond({contentType: asset[0], body: asset[1]}) : request.abort();
   });
   await page.goto('http://design.test/');
+  await checkScrollbars(page, false);
   await page.evaluate(() => {
     // These three titles are normally populated by their respective page renderers.
     document.querySelector('#messageList').innerHTML = '<li><div class="message-text"><h2>回复标题</h2></div></li>';
@@ -77,6 +114,7 @@ try {
 
   await page.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
   await page.goto('http://design.test/');
+  await checkScrollbars(page, true);
   await page.evaluate(() => {
     document.querySelector('#entry').hidden = true;
     document.querySelector('#shell').hidden = false;

@@ -8,6 +8,7 @@ import {artifactKind, artifactType, safeEntry} from '../tools/project-artifacts.
 import {createPreviewGrants} from './artifact-content.mjs';
 
 const markdown = new MarkdownIt();
+const scrollbars = await fs.readFile(new URL('./scrollbars.css', import.meta.url), 'utf8');
 const converted = new Set(['.md', '.markdown', '.docx']);
 
 function relativeName(directory, file) {
@@ -52,7 +53,7 @@ export function createDescriptionPreview(loginSessions) {
         const html = extension === '.docx' ? (await mammoth.convertToHtml({path:file},{externalFileAccess:false})).value :
           markdown.render(await fs.readFile(file,'utf8'));
         response.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+
-          '<style>body{font:1rem/1.6 system-ui,sans-serif;margin:1em;overflow-wrap:anywhere}img{max-width:100%;height:auto}pre{overflow:auto}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.25em}</style><body>'+html+'</body></html>');
+          '<style>'+scrollbars+'\nbody{font:1rem/1.6 system-ui,sans-serif;margin:1em;overflow-wrap:anywhere}img{max-width:100%;height:auto}pre{overflow:auto}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.25em}</style><body>'+html+'</body></html>');
       } catch { response.writeHead(422).end('无法预览这份资料说明，可下载原文件查看。'); }
       return;
     }

@@ -366,15 +366,19 @@ async function assertCompactRail(page) {
   assert.deepEqual(headers.expanded, ['false', 'false']);
 }
 
-async function assertPhoneScrollbars(page) {
+async function assertScrollbars(page) {
   const failures = await page.$$eval('html, body, #messageScroll, #messageInput, .message-text pre, .activity-transcript, #settingsDialog, #imagePreviewContent', nodes =>
     nodes.filter(node => {
       const style = getComputedStyle(node);
       const bar = getComputedStyle(node, '::-webkit-scrollbar');
-      return style.scrollbarWidth !== 'none' || style.scrollbarGutter !== 'auto' ||
-        bar.display !== 'none' || bar.width !== '0px' || bar.height !== '0px';
+      const thumb = getComputedStyle(node, '::-webkit-scrollbar-thumb');
+      const touch = matchMedia('(pointer: coarse)').matches;
+      return style.scrollbarWidth !== 'auto' || style.scrollbarColor !== 'auto' ||
+        (touch && style.scrollbarGutter !== 'auto') || bar.display === 'none' ||
+        bar.width !== (touch ? '3px' : '9px') || bar.height !== bar.width ||
+        thumb.backgroundClip !== 'padding-box' || thumb.borderLeftWidth !== (touch ? '0px' : '3px');
     }).map(node => node.id || node.className || node.localName));
-  assert.deepEqual(failures, [], 'Mobile scrollbars should be hidden on both axes, including nested scroll areas');
+  assert.deepEqual(failures, [], 'All scroll areas should show slim thumbs on both axes');
 }
 
 async function assertPhoneMessagesReachable(page, touch) {
@@ -642,6 +646,7 @@ async function verifyActivityCards(errors) {
   const html = fs.readFileSync(path.join(root, 'src/web/index.html'), 'utf8').replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '');
   await page.setContent(html);
   await page.addStyleTag({path: path.join(root, 'src/web/styles.css')});
+  await page.addStyleTag({path: path.join(root, 'src/web/scrollbars.css')});
   await page.$eval('#shell', shell => {shell.hidden = false;});
   assert.equal(await page.$eval('#toolbarFast', fast => fast.getClientRects().length), 0,
     'Fast must be absent before the first toolbar response');
@@ -1061,6 +1066,7 @@ async function verifyProjectReminders(page, origin) {
     await page.goto(origin + '?width=' + width + '#business');
     await page.waitForSelector(folder + ' .bc-reader-toggle', {visible:true});
     await openProject(folder, '下次调用时提醒 cedar。');
+    await assertScrollbars(page);
     assert.deepEqual(await texts(), saved);
     await press(panel + ' .bc-reminder-add');
     const note = '校对第 ' + width + ' 页';
@@ -3798,6 +3804,7 @@ async function run() {
     };
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
+    ['/scrollbars.css', ['scrollbars.css', 'text/css']],
     ['/world-monitor-reader.js', ['world-monitor-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
@@ -4894,6 +4901,7 @@ async function run() {
       await shell.setViewport({width,height:844,isMobile:true,hasTouch:true,deviceScaleFactor:1});
       await shell.goto(origin + '#chat');
       await shell.waitForSelector('#phoneActivityToggle',{visible:true});
+      await assertScrollbars(shell);
       await shell.focus('#phoneActivityToggle');
       await shell.keyboard.press('ArrowUp');
       await shell.waitForSelector('#phoneBusinessTab',{visible:true});
@@ -4938,7 +4946,7 @@ async function run() {
     firstState.resolve();
   });
   assert.equal(await shell.$('#entryStatus .loom-loading-spinner'), null);
-  assert.equal(await shell.$eval('#messageScroll', node => getComputedStyle(node).scrollbarWidth), 'thin');
+  await assertScrollbars(shell);
   await shell.waitForFunction(() => document.querySelectorAll('#messageList > li').length === 64);
   await shell.waitForSelector('#sessionPause:enabled');
   await shell.click('#sessionPause');
@@ -6004,7 +6012,7 @@ async function run() {
     assert.equal(sessionListReads.length, rosterReads, 'A collapsed drawer should not fetch the session list');
     assert.equal(scopedActivityReads.length, otherReads, 'A collapsed drawer should not prefetch another session');
     if (width === 390) await checkPhoneComposerFold();
-    await assertPhoneScrollbars(shell);
+    await assertScrollbars(shell);
     if (width === 390 || width === 932) await swipeCodeBlock();
     if (width === 390) {
       const highlighted = await shell.$$eval(':is(button, a, summary, [role="button"]), :is(button, a, summary, [role="button"]) *', nodes =>
@@ -6113,7 +6121,7 @@ async function run() {
   await shell.goto(origin);
   await initial.requested;
   await shell.waitForSelector(chatPanel + ' .activity-message .loom-loading-spinner', {visible: true});
-  assert.equal(await shell.$eval('#messageScroll', node => getComputedStyle(node).scrollbarWidth), 'thin');
+  await assertScrollbars(shell);
   await assertBothExpanded();
   await shell.click('#chatActivityToggle');
   await shell.click('#chatActivityToggle');

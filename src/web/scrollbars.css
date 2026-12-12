@@ -1,0 +1,34 @@
+/* Shared by the shell, spatial studio and sandboxed document previews. */
+:root {
+  --scrollbar-thumb: #929292;
+  --scrollbar-hover: #595959;
+  --scrollbar-width: 3px;
+  --scrollbar-inset: 3px;
+}
+@media (pointer: coarse) {
+  :root { --scrollbar-inset: 0px; }
+}
+
+@media (forced-colors: none) {
+  @supports selector(::-webkit-scrollbar) {
+    /* The transparent edges remain part of the draggable thumb. */
+    ::-webkit-scrollbar {
+      width: calc(var(--scrollbar-width) + 2 * var(--scrollbar-inset));
+      height: calc(var(--scrollbar-width) + 2 * var(--scrollbar-inset));
+    }
+    ::-webkit-scrollbar-thumb {
+      border: var(--scrollbar-inset) solid transparent;
+      border-radius: 999px;
+      background-color: var(--scrollbar-thumb);
+      background-clip: padding-box;
+    }
+    ::-webkit-scrollbar-thumb:vertical { min-height: 24px; }
+    ::-webkit-scrollbar-thumb:horizontal { min-width: 24px; }
+    ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background-color: var(--scrollbar-hover); }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    :root { scrollbar-color: var(--scrollbar-thumb) transparent; }
+    * { scrollbar-width: thin; }
+  }
+}

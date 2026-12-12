@@ -7,6 +7,14 @@ import {DatabaseSync} from 'node:sqlite';
 import {root,paths} from '../src/tools/paths.mjs';
 import {evaluate} from '../src/tools/runtime-client.mjs';
 
+test('semantic decisions stay callable outside the business program registry', async () => {
+  const result = await evaluate(`{ LoomJev respondsTo: #decide:.
+    (LoomBusinessPrograms at: 'jev') isNil.
+    (LMWebConversation businessInventory at: 'programs') noneSatisfy: [ :p | (p at: 'id') = 'jev' ] }`, 'decisions-component');
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.value, [true, true, true]);
+});
+
 test('the live canvas follows registrations and updates in the business program registry', async () => {
   const id = 'canvas-contract-' + randomUUID();
   const result = await evaluate(`| id registered initial updated cards check |

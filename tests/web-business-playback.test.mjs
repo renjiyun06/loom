@@ -105,6 +105,35 @@ test('World Monitor routes through groups and keeps a draining worker until its 
   assert.ok(!graph().nodes.some(n => n.sessionId === 'wm-luna-02'));
 });
 
+test('Semantic decisions are independent of the catalog and only World Monitor links to them', () => {
+  const today = {calls:8, judgments:32, cost:.125, elapsedMs:4000};
+  const decisions = {model:'typesafe/jev-1.14', today, month:today};
+  const inventory = {programs:[{id:'jev', name:'语义决策'}, {id:'joke'}, {id:'chat-board'}], schedules:[{id:'daily'}]};
+  for (const catalog of [null, inventory]) {
+    const {nodes, edges} = businessComponents({sources:{decisions, inventory:catalog, worldText:{groups:[]}}});
+    const find = id => nodes.find(n => n.id === id);
+    const card = find('decisions'), monitor = find('world-monitor');
+    assert.deepEqual(nodes.filter(n => n.title === '语义决策'), [card]);
+    assert.equal(card.kind, 'component');
+    assert.equal(card.decisions, decisions);
+    assert.equal(card.statusTag, 'Jev 1.14');
+    assert.equal(find('program:jev'), undefined);
+    if (catalog) {
+      assert.deepEqual(find('programs').programs.map(p => p.id), ['joke','chat-board']);
+      assert.equal(find('programs').subtitle, '2 项已接入');
+    }
+    const links = edges.filter(e => e.target === card.id || e.source === card.id);
+    assert.deepEqual(links.map(e => [e.source, e.target, e.label]), [['world-monitor','decisions','新闻判断']]);
+    assert.ok(card.y > monitor.y + monitor.height);
+    assert.equal(monitor.x + monitor.width * links[0].fromPort, card.x + card.width * links[0].toPort);
+    assert.ok(nodes.every(n => n === card || n.x + n.width <= card.x || card.x + card.width <= n.x ||
+      n.y + n.height <= card.y || card.y + card.height <= n.y));
+  }
+  const {nodes, edges} = businessComponents({sources:{decisions:{unavailable:true}}});
+  assert.equal(nodes.find(n => n.id === 'decisions').subtitle, '用量暂不可用');
+  assert.ok(!edges.some(e => e.target === 'decisions'));
+});
+
 test('World Monitor shows measured text and vector calls in its shared model component', () => {
   const group = {id:'sol',model:'gpt-6.2-sol',desired:2,calls:10,running:1,queued:0,workers:[]};
   const embeddings = {calls:8,running:3,capacity:4};

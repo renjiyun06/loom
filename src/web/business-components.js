@@ -8,7 +8,7 @@ export const WORKER_METRICS_HEIGHT = 22;
 export const WORLD_VECTOR_NAME = "text-embedding-3-small";
 export const CARD_TAB_ROW_HEIGHT = 38;
 
-const standalonePrograms = new Set(["session-browser", "joke", "material-index", "mobius-reader", "jev"]);
+const standalonePrograms = new Set(["session-browser", "joke", "material-index", "mobius-reader"]);
 export function decisionCost(value) {
   if (!value) return "—";
   const amount = value.cost > 0 && value.cost < .000001 ? "<$0.000001" :
@@ -148,15 +148,33 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
 
   const instancesX = right + 270;
   const poolSlots = new Map();
-  if (sources?.worldText) {
-    const otherPrograms = (inventory?.programs ?? []).filter(p => standalonePrograms.has(p.id)).length;
-    const poolY = Math.max(366, 178 + otherPrograms * 104 + (inventory?.schedules?.length ?? 0) * 104);
+  // A cached inventory may still include Jev from before it became a separate component.
+  const services = (inventory?.programs ?? []).filter(p => p.id !== "jev")
+    .map(p => ({...p, status: programStates[p.phase] || "状态待确认"}));
+  const standalone = services.filter(p => standalonePrograms.has(p.id));
+  const tasks = inventory?.schedules;
+  const poolY = Math.max(366, 178 + (standalone.length + (tasks?.length ?? 0)) * 104);
+  const monitor = sources?.worldText && node("world-monitor", "component", "World Monitor",
+    "新闻判断、生成与检索", instancesX, poolY, 205, 76,
+    "调用语义决策判断新闻类别、风险和报道倾向，通过模型调用生成文本和检索向量。");
+  const usage = sources?.decisions;
+  if (usage) {
+    const card = node("decisions", "component", "语义决策", "用量暂不可用", instancesX,
+      monitor ? monitor.y + monitor.height + 70 : poolY, 454, 76, "用 Jev 对材料进行分类、判断或评分，按来源统计用量、费用和耗时。");
+    card.decisions = usage;
+    card.statusTag = usage.model?.replace(/^typesafe\/jev-/, "Jev ");
+    if (usage.today) {
+      card.callMetrics = [["今日调用",usage.today.calls],["今日判断",usage.today.judgments],
+        ["今日费用",decisionCost(usage.today)],["本月费用",decisionCost(usage.month)],["平均耗时",decisionTime(usage.today)]];
+      card.subtitle = card.callMetrics.map(pair => pair.join(" ")).join(" · ");
+    }
+    if (monitor) edge("world-monitor-decisions", monitor, card, "新闻判断", "bottom", "top", .5, monitor.width / (2 * card.width));
+  }
+  if (monitor) {
     const embedding = sources.worldText.embeddings;
     const measured = groups.length > 0 && groups.every(g => Number.isFinite(g.calls));
     const calls = measured ? groups.reduce((sum,g) => sum+g.calls, embedding?.calls ?? 0) : null;
     const running = groups.reduce((sum,g) => sum+g.running, embedding?.running ?? 0);
-    const monitor = node("world-monitor", "component", "World Monitor", "文字生成与语义检索", instancesX, poolY, 205, 76,
-      "从 Loom 取回生成文本和检索向量。");
     const dispatcher = node("world-text", "component", "模型调用", calls === null ? "调用统计待读取" : calls + " 次调用 · " + running + " 在办",
       instancesX + 316, poolY, 230, 76, "查看调用量、平均耗时和输出量，调整文字会话并发数。");
     if (calls !== null) dispatcher.callMetrics = [["调用", calls], ["在办", running]];
@@ -294,29 +312,16 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   }
 
   if (inventory) {
-    const services = inventory.programs ?? [], tasks = inventory.schedules;
     const catalog = node("programs", "component", "业务程序", services.length + " 项已接入", instancesX, 18, 215, 76,
       "展开查看已接入的业务程序。");
-    catalog.programs = services.map(p => ({...p, status: programStates[p.phase] || "状态待确认"}));
+    catalog.programs = services;
     const schedules = node("schedules", "component", "定时任务", Array.isArray(tasks) ? tasks.filter(t => t.enabled).length +
       " 项已启用" : "名册暂不可用", instancesX, 178, 215, 76, tasks?.length ?
         tasks.map(t => t.id + "，" + (t.enabled ? "已启用" : "已停用")).join("\n") :
         Array.isArray(tasks) ? "当前没有已配置的定时任务。" : "暂时无法读取定时任务名册。");
     edge("schedule-programs", schedules, catalog, "可定时运行", "top", "bottom");
-    const standalone = catalog.programs.filter(p => standalonePrograms.has(p.id))
-      .sort((a,b) => Number(a.id === "jev") - Number(b.id === "jev"));
     standalone.forEach((p, i) => {
       const n = node("program:" + p.id, "component", p.name, p.status, instancesX + 315, 18 + i*104, 228, 76, p.description);
-      if (p.id === "jev") {
-        const data = n.decisions = sources.decisions;
-        n.width = 454;
-        n.statusTag = data?.model?.replace(/^typesafe\/jev-/, "Jev ") ?? p.status;
-        if (data?.today) {
-          n.callMetrics = [["今日调用",data.today.calls],["今日判断",data.today.judgments],
-            ["今日费用",decisionCost(data.today)],["本月费用",decisionCost(data.month)],["平均耗时",decisionTime(data.today)]];
-          n.subtitle = n.callMetrics.map(pair => pair.join(" ")).join(" · ");
-        } else n.subtitle = "用量暂不可用";
-      }
       if (p.id === "mobius-reader") {
         n.subtitle = "只读 · " + p.status;
       }

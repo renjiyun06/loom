@@ -469,7 +469,7 @@ function renderNode(group, node, voiceControl, detail) {
 function sharedDetailKind(node) {
   if (node?.poolState) return "activity";
   if (node?.id === "world-text") return "worldText";
-  if (node?.id === "program:jev") return "decisions";
+  if (node?.id === "decisions") return "decisions";
   if (node?.id === "global-reminders") return "globalReminders";
   if (node?.id === "programs") return "programCatalog";
   if (node?.id === "program:mobius-reader") return "mobiusReader";

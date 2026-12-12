@@ -1160,10 +1160,15 @@ async function verifyWorldCallMetrics(page, origin) {
     assert.deepEqual(await read('world-text'), ['调用','1234569091','在办','4']);
     assert.deepEqual(await read('world-text:luna'), ['会话','2','在办','2','排队','12345678']);
     assert.deepEqual(await read('world-embeddings'), ['调用','99','在办','2/4']);
-    const decision = selector + ' [data-node-id="program:jev"]';
-    assert.deepEqual(await read('program:jev'), ['今日调用','8','今日判断','32','今日费用','$0.000123','本月费用','$0.45*','平均耗时','500 ms']);
+    const decision = selector + ' [data-node-id="decisions"]';
+    const link = selector + ' [data-edge-id="world-monitor-decisions"]';
+    assert.equal(await page.$eval(link + ' .bc-edge-label', el => el.textContent), '新闻判断');
+    assert.equal(await page.$eval(link + ' .bc-edge-line', el => el.hasAttribute('marker-end') && el.getTotalLength() > 0), true);
+    assert.equal(await page.$eval(decision + ' .bc-reader-toggle', el => getComputedStyle(el).pointerEvents !== 'none'), true);
+    assert.deepEqual(await read('decisions'), ['今日调用','8','今日判断','32','今日费用','$0.000123','本月费用','$0.45*','平均耗时','500 ms']);
     await page.$eval(decision + ' .bc-reader-toggle', b => b.click());
     await page.waitForSelector(decision + ' table', {visible:true});
+    assert.match(await page.$eval(decision + ' tbody', el => el.textContent), /画板讲解.*新闻类别与风险.*媒体报道倾向/);
     assert.equal(await page.$eval(decision + ' .bc-decisions', body => body.scrollWidth <= body.clientWidth+1), true);
     assert.equal(await page.$eval(decision + ' tfoot td', cell => cell.textContent), '8');
     assert.match(await page.$eval(decision + ' tfoot', footer => footer.textContent), /失败 0 次，含超时 0 次/);
@@ -4139,7 +4144,6 @@ async function run() {
     }
     const business = businessFixture(pathname, searchParams);
     if (worldMetricsOnly && pathname === '/api/business/sources') {
-      business.inventory.programs.push({id:'jev',name:'语义决策',phase:'ready'});
       const today = {calls:8,judgments:32,elapsedMs:4000,cost:.000123,failures:0,timeouts:0,unpriced:0};
       const month = {...today,calls:39,cost:.45,unpriced:1,failures:1,timeouts:1};
       const zero = {calls:0,judgments:0,elapsedMs:0,cost:0,failures:0,timeouts:0,unpriced:0};

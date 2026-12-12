@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { callLLM } from '../scripts/seed-insights.mjs';
+import { callLoomText } from '../server/_shared/loom-text.ts';
 import { classifyEvent } from '../server/worldmonitor/intelligence/v1/classify-event.ts';
 import { __setTranslateBudgetLimiterForTests, summarizeArticle } from '../server/worldmonitor/news/v1/summarize-article.ts';
 
@@ -15,7 +16,7 @@ const ctx = (operator = true) => ({
 
 describe('Loom news routing', () => {
   const jobId = 'a'.repeat(64);
-  let sends: Array<{ operation?: string; messages: unknown; temperature: number; maxTokens?: number; max_tokens?: number; topP?: number; top_p?: number }>;
+  let sends: Array<{ operation?: string; stage?: string; lunaOnly?: boolean; messages: unknown; temperature: number; maxTokens?: number; max_tokens?: number; topP?: number; top_p?: number }>;
   let result: string;
   let lookups: number;
 
@@ -96,7 +97,15 @@ describe('Loom news routing', () => {
     result = '{"category":"bad","level":"info"}';
     assert.equal((await classifyEvent(ctx(), input)).classification, undefined);
     assert.equal(sends[1]!.operation, 'classify');
+    assert.equal(sends[1]!.stage, 'classify-event');
+    assert.equal(sends[1]!.lunaOnly, undefined);
     assert.deepEqual(sends[1]!.messages, sends[0]!.messages);
+  });
+  it('keeps restricted classifications off OpenRouter', async () => {
+    connect();
+    await callLoomText('classify', {stage:'classify-event', messages:[{role:'user',content:'Library hours'}],
+      routingPolicy:{allowedProviders:['loom']}});
+    assert.equal(sends[0]!.lunaOnly,true);
   });
   it('resamples an automatic brief through Loom with the original editorial correction', async () => {
     connect();

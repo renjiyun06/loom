@@ -628,7 +628,7 @@ function checkMovingRims(doc, steps) {
 }
 
 export async function checkedBoardOperation(directory, chat, req, author = 'assistant',
-  judge = (spec, signal) => decide(spec, {directory, signal})) {
+  judge = (spec, signal) => decide(spec, {directory, signal, source:'board'})) {
   if (!['create','save','replay'].includes(req.operation)) return boardOperation(directory,chat,req,author);
   const request = structuredClone(req);
   const prepared = transactBoard(directory, chat, request, author, 'prepare');

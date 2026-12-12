@@ -1038,10 +1038,34 @@ async function verifyWorldCallMetrics(page, origin) {
     assert.deepEqual(await read('world-text'), ['调用','1234569091','在办','4']);
     assert.deepEqual(await read('world-text:luna'), ['会话','2','在办','2','排队','12345678']);
     assert.deepEqual(await read('world-embeddings'), ['调用','99','在办','2/4']);
+    const decision = selector + ' [data-node-id="program:jev"]';
+    assert.deepEqual(await read('program:jev'), ['今日调用','8','今日判断','32','今日费用','$0.000123','本月费用','$0.45*','平均耗时','500 ms']);
+    await page.$eval(decision + ' .bc-reader-toggle', b => b.click());
+    await page.waitForSelector(decision + ' table', {visible:true});
+    assert.equal(await page.$eval(decision + ' .bc-decisions', body => body.scrollWidth <= body.clientWidth+1), true);
+    assert.equal(await page.$eval(decision + ' tfoot td', cell => cell.textContent), '8');
+    assert.match(await page.$eval(decision + ' tfoot', footer => footer.textContent), /失败 0 次，含超时 0 次/);
+    await page.$eval(decision + ' [data-period="month"]', b => b.click());
+    assert.equal(await page.$eval(decision + ' tfoot td', cell => cell.textContent), '39');
+    assert.match(await page.$eval(decision + ' tfoot', footer => footer.textContent), /失败 1 次，含超时 1 次/);
+    assert.match(await page.$eval(decision + ' .bc-decisions', body => body.textContent), /未返回费用/);
+    await page.$eval(decision + ' [data-period="total"]', b => b.click());
+    assert.equal(await page.$eval(decision + ' [aria-pressed="true"]', b => b.textContent), '累计');
+    if (phone) {
+      await page.setViewport({width:320,height:640,hasTouch:true,isMobile:true});
+      await page.waitForFunction(sel => document.querySelector(sel).getBoundingClientRect().width < 320,
+        {}, decision + ' .bc-decisions');
+      assert.equal(await page.$eval(decision + ' [aria-pressed="true"]', b => b.textContent), '累计');
+      await page.$eval(decision + ' [data-period="today"]', b => b.click());
+      assert.equal(await page.$eval(decision + ' .bc-decisions', body => body.scrollWidth <= body.clientWidth+1), true);
+      assert.equal(await page.$eval(decision + ' tfoot td', cell => cell.textContent), '8');
+    }
+    await page.$eval(decision + ' .bc-reader-toggle', b => b.click());
     if (!phone) await page.click('#businessZoomIn');
     await page.$eval(selector + ' [data-node-id="world-text"] .bc-reader-toggle', button => button.click());
     await page.waitForSelector(selector + ' .bc-model-metrics', {visible:true});
     assert.deepEqual(await read('world-text'), ['调用','1234569091','在办','4']);
+    await page.$eval(selector + ' [data-node-id="world-text"] .bc-reader-toggle', button => button.click());
   }
 }
 
@@ -3940,6 +3964,12 @@ async function run() {
     }
     const business = businessFixture(pathname, searchParams);
     if (worldMetricsOnly && pathname === '/api/business/sources') {
+      business.inventory.programs.push({id:'jev',name:'语义决策',phase:'ready'});
+      const today = {calls:8,judgments:32,elapsedMs:4000,cost:.000123,failures:0,timeouts:0,unpriced:0};
+      const month = {...today,calls:39,cost:.45,unpriced:1,failures:1,timeouts:1};
+      const zero = {calls:0,judgments:0,elapsedMs:0,cost:0,failures:0,timeouts:0,unpriced:0};
+      business.decisions = {model:'typesafe/jev-1.14',since:Date.now(),today,month,total:month,
+        sources:[{id:'board',today,month,total:month}, ...['world-event','world-framing','general'].map(id=>({id,today:zero,month:zero,total:zero}))]};
       business.worldText = {groups:[{id:'luna', model:'gpt-6-luna', desired:2, running:2, queued:12345678,
         calls:1234568992, succeeded:1234568987, failed:2, interrupted:1, elapsedMs:1000, characters:100, workers:[
           {id:'wm-luna-01', state:'running', calls:1234567890, succeeded:1234567889, failed:0, interrupted:0},
@@ -4703,7 +4733,7 @@ async function run() {
     firstState.resolve();
     await verifyWorldCallMetrics(shell, origin);
     assert.deepEqual(errors, []);
-    console.log('World Monitor metrics fit desktop and phone cards and the expanded model panel.');
+    console.log('World Monitor and semantic decision metrics fit desktop and phone cards and expanded panels.');
     return;
   }
   if (businessOnly) {

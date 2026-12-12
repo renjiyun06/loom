@@ -3,6 +3,7 @@ import {existsSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {openWorldMonitorEmbeddings} from './world-monitor-embeddings.mjs';
+import {newsDecision} from './world-monitor-decisions.mjs';
 
 const tiers = new Map(Object.entries({classify: 'luna', translate: 'terra', summarize: 'terra', synthesize: 'sol'}));
 const roles = new Set(['system', 'user', 'assistant']);
@@ -68,8 +69,14 @@ async function readJson(request, limit = maxBytes) {
 }
 
 async function readJob(request) {
-  const job = normalize(await readJson(request));
-  try { return {operation: job.operation, payload: JSON.stringify(job)}; }
+  const input = await readJson(request);
+  const stage = input?.stage;
+  // Keep routing metadata out of the original GT prompt and validator.
+  if (input?.operation === 'classify' && stage === 'classify-event') delete input.stage;
+  const lunaOnly = input?.operation === 'classify' && input.lunaOnly === true;
+  if (lunaOnly) delete input.lunaOnly;
+  const job = normalize(input);
+  try { return {job, stage, lunaOnly, payload: JSON.stringify(job)}; }
   catch (error) {
     if (error instanceof RangeError) throw new RequestError(400, 'Job exceeds nesting limit');
     throw error;
@@ -83,23 +90,45 @@ function send(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-export async function startWorldMonitorText(filename, {embeddingKey, embeddingFetch} = {}) {
+export async function startWorldMonitorText(filename, {embeddingKey, embeddingFetch, judge} = {}) {
   const token = randomBytes(32).toString('base64url');
   const expected = Buffer.from('Bearer ' + token);
   const embeddingToken = randomBytes(32).toString('base64url');
   const embeddingAuth = Buffer.from('Bearer ' + embeddingToken);
   let embeddings;
   let db, get, insert, rejectResult;
+  const deciding = new Map(), shutdown = new AbortController();
+  function dispatchDecision(id, plan) {
+    const task = (async () => {
+      let content;
+      try {
+        const signal = AbortSignal.any([shutdown.signal, AbortSignal.timeout(5000)]);
+        const result = await judge(plan.spec, {source:plan.source,signal});
+        content = JSON.stringify(plan.format(result.answers));
+      } catch { /* service errors and ambiguous results share the original Luna queue */ }
+      db.prepare(`UPDATE jobs SET tier=?, state=?, content=?, updated=?
+        WHERE id=? AND tier='jev' AND state='queued'`)
+        .run(content ? 'jev' : 'luna', content ? 'done' : 'queued', content ?? null, Date.now(), id);
+    })();
+    deciding.set(id,task);
+    task.then(() => deciding.delete(id), () => {
+      deciding.delete(id);
+      console.error('World Monitor 无法保存语义决策结果。');
+    });
+  }
   function connect() {
     if (db) return;
     if (!existsSync(filename)) throw new RequestError(503, 'Text queue is not ready');
     const connection = new DatabaseSync(filename);
     try {
       connection.exec('PRAGMA busy_timeout=1000');
+      // No GT worker owns the jev tier. Recover interrupted decisions without charging twice.
+      connection.prepare("UPDATE jobs SET tier='luna' WHERE tier='jev' AND state='queued'").run();
       get = connection.prepare('SELECT state,tier,content,error,rejections FROM jobs WHERE id=?');
       insert = connection.prepare(`INSERT INTO jobs(id,tier,operation,payload,state,created,updated)
         VALUES(?,?,?,?,'queued',?,?) ON CONFLICT(id) DO NOTHING`);
       rejectResult = connection.prepare(`UPDATE jobs SET rejections=rejections+1,
+        tier=CASE WHEN tier='jev' THEN 'luna' ELSE tier END,
         state=CASE rejections WHEN 0 THEN 'queued' ELSE 'failed' END,
         error=CASE rejections WHEN 0 THEN NULL ELSE 'Output rejected twice by caller' END,
         worker=NULL,content=NULL,updated=?
@@ -127,12 +156,17 @@ export async function startWorldMonitorText(filename, {embeddingKey, embeddingFe
       }
       let id;
       if (request.method === 'POST' && (request.url === '/jobs' || request.url === '/jobs/lookup')) {
-        const {operation, payload} = await readJob(request);
-        id = createHash('sha256').update('loom-world-text-v1\0').update(payload).digest('hex');
+        const {job, stage, lunaOnly, payload} = await readJob(request);
+        const {operation} = job;
+        // Restricted callers must not share cached decisions with the default route.
+        const prefix = lunaOnly ? 'loom-world-text-luna-v1\0' : 'loom-world-text-v1\0';
+        id = createHash('sha256').update(prefix).update(payload).digest('hex');
         connect();
-        if (request.url === '/jobs') {
+        if (request.url === '/jobs' && !get.get(id)) {
           const now = Date.now();
-          insert.run(id, tiers.get(operation), operation, payload, now, now);
+          const plan = !lunaOnly && judge && !shutdown.signal.aborted && deciding.size < 4 && newsDecision(job,stage);
+          const row = insert.run(id, plan ? 'jev' : tiers.get(operation), operation, payload, now, now);
+          if (row.changes && plan) dispatchDecision(id, plan);
         }
       } else if (request.method === 'POST' && /^\/jobs\/[0-9a-f]{64}\/reject$/.test(request.url)) {
         id = request.url.split('/')[2];
@@ -148,8 +182,14 @@ export async function startWorldMonitorText(filename, {embeddingKey, embeddingFe
         id = request.url.slice('/jobs/'.length);
         connect();
       } else throw new RequestError(404, 'Unknown route');
-      const row = get.get(id);
+      let row = get.get(id);
       if (!row) throw new RequestError(404, 'Unknown job');
+      // A temporary database lock may have prevented dispatchDecision from saving.
+      if (row.tier === 'jev' && row.state === 'queued' && !deciding.has(id)) {
+        db.prepare("UPDATE jobs SET tier='luna',updated=? WHERE id=? AND tier='jev' AND state='queued'")
+          .run(Date.now(),id);
+        row = get.get(id);
+      }
       const data = {id, tier: row.tier, state: row.state};
       if (row.state === 'done') {
         data.content = row.content;
@@ -174,6 +214,8 @@ export async function startWorldMonitorText(filename, {embeddingKey, embeddingFe
     async close() {
       const closed = new Promise(resolve => server.close(resolve));
       server.closeAllConnections();
+      shutdown.abort();
+      await Promise.allSettled(deciding.values());
       await embeddings?.close();
       await closed;
       db?.close();

@@ -28,6 +28,8 @@ import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {acknowledgeBoardChanges, boardOperation, checkedBoardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
+import {decisionUsage} from '../tools/decision-usage.mjs';
+import {model as decisionModel} from '../tools/jev.mjs';
 import {narrationAudio} from '../tools/board-narration.mjs';
 import {createArtifactPreview} from './artifact-content.mjs';
 import {createDescriptionPreview} from './material-description.mjs';
@@ -530,6 +532,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   let sessionQueuesCache = {};
   const inventoryCache = {};
   let worldTextCache = {};
+  const decisionCache = {};
   const indexOverviewCache = {};
   const indexActivityCache = {};
   const indexQuotaCache = {};
@@ -888,15 +891,17 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, readerView(snapshot));
     } else if (method === 'GET' && url.pathname === '/api/business/sources') {
       if (url.searchParams.size) throw new WebError(400, '业务数据不接受查询参数。');
-      const [inventory, indexActivity, worldText] = await Promise.all([
+      const [inventory, indexActivity, worldText, decisions] = await Promise.all([
         readSnapshot(inventoryCache, () => bridge.businessInventory(), 5000).catch(() => null),
         readSnapshot(indexActivityCache, () => readIndex('activity'), 4000).catch(() => null),
         hasWorldMonitor && bridge.worldTextStatus
           ? readSnapshot(worldTextCache, () => bridge.worldTextStatus(), 1200).catch(() => null) : null,
+        readSnapshot(decisionCache, async () => ({model:decisionModel, ...decisionUsage(businessRoot)}), 1200)
+          .catch(() => ({model:decisionModel, unavailable:true})),
       ]);
       const counts = artifactCounts(artifactDatabase);
       const projects = inventory?.projects?.map(p=>({...p, artifactCount:counts.get(p.id) ?? 0}));
-      respond(response, 200, {...readBusinessSources(businessRoot), indexActivity,
+      respond(response, 200, {...readBusinessSources(businessRoot), indexActivity, decisions,
         ...(hasWorldMonitor && {worldText: worldText ?? {unavailable:true}}),
         inventory:projects ? {...inventory,projects} : inventory});
     } else if (method === 'POST' && url.pathname === '/api/business/world-monitor/pool' && hasWorldMonitor) {

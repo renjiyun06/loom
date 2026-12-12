@@ -1,7 +1,7 @@
 // Local World Monitor server integration. Only the server receives the bridge
 // credential, and only these explicit news operations can submit a job.
 export type LoomNewsOperation = 'classify' | 'translate' | 'summarize' | 'synthesize';
-const tierNames = new Map([['luna', 'Luna'], ['terra', 'Terra'], ['sol', 'Sol']]);
+const tierNames = new Map([['luna', 'Luna'], ['terra', 'Terra'], ['sol', 'Sol'], ['jev', 'Jev']]);
 
 export function loomTextConfigured(): boolean {
   return Boolean(process.env.LOOM_WM_TEXT_URL || process.env.LOOM_WM_TEXT_TOKEN);
@@ -12,6 +12,8 @@ export class LoomTextPending extends Error {
 }
 
 interface NewsPrompt {
+  stage?: string;
+  routingPolicy?: { allowedProviders: readonly string[] } | null;
   messages: Array<{ role: string; content: string }>;
   maxTokens?: number;
   temperature?: number;
@@ -47,6 +49,9 @@ export async function callLoomText(operation: LoomNewsOperation, prompt: NewsPro
     }
   }
   const body = JSON.stringify({ operation, messages: prompt.messages,
+    ...(operation === 'classify' && prompt.stage === 'classify-event' && {stage: prompt.stage}),
+    ...(operation === 'classify' && prompt.routingPolicy &&
+      !prompt.routingPolicy.allowedProviders.includes('openrouter') && {lunaOnly: true}),
     maxTokens: prompt.maxTokens, temperature: prompt.temperature, topP: prompt.topP, responseFormat: prompt.responseFormat });
   let job;
   if (prompt.authorizeMiss) {

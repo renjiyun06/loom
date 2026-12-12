@@ -8,7 +8,18 @@ export const WORKER_METRICS_HEIGHT = 22;
 export const WORLD_VECTOR_NAME = "text-embedding-3-small";
 export const CARD_TAB_ROW_HEIGHT = 38;
 
-const standalonePrograms = new Set(["session-browser", "joke", "material-index", "mobius-reader"]);
+const standalonePrograms = new Set(["session-browser", "joke", "material-index", "mobius-reader", "jev"]);
+export function decisionCost(value) {
+  if (!value) return "—";
+  const amount = value.cost > 0 && value.cost < .000001 ? "<$0.000001" :
+    "$" + value.cost.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:6});
+  return amount + (value.unpriced ? "*" : "");
+}
+export function decisionTime(value) {
+  if (!value?.calls) return "—";
+  const ms = value.elapsedMs / value.calls;
+  return ms < 1000 ? Math.round(ms) + " ms" : (ms/1000).toFixed(2) + " s";
+}
 const programStates = {ready:"已就绪", failed:"启动失败", disabled:"已停用", starting:"启动中", unavailable:"入口不可用"};
 
 function sessionsByName(sessions, topology) {
@@ -292,9 +303,20 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
         tasks.map(t => t.id + "，" + (t.enabled ? "已启用" : "已停用")).join("\n") :
         Array.isArray(tasks) ? "当前没有已配置的定时任务。" : "暂时无法读取定时任务名册。");
     edge("schedule-programs", schedules, catalog, "可定时运行", "top", "bottom");
-    const standalone = catalog.programs.filter(p => standalonePrograms.has(p.id));
+    const standalone = catalog.programs.filter(p => standalonePrograms.has(p.id))
+      .sort((a,b) => Number(a.id === "jev") - Number(b.id === "jev"));
     standalone.forEach((p, i) => {
       const n = node("program:" + p.id, "component", p.name, p.status, instancesX + 315, 18 + i*104, 228, 76, p.description);
+      if (p.id === "jev") {
+        const data = n.decisions = sources.decisions;
+        n.width = 454;
+        n.statusTag = data?.model?.replace(/^typesafe\/jev-/, "Jev ") ?? p.status;
+        if (data?.today) {
+          n.callMetrics = [["今日调用",data.today.calls],["今日判断",data.today.judgments],
+            ["今日费用",decisionCost(data.today)],["本月费用",decisionCost(data.month)],["平均耗时",decisionTime(data.today)]];
+          n.subtitle = n.callMetrics.map(pair => pair.join(" ")).join(" · ");
+        } else n.subtitle = "用量暂不可用";
+      }
       if (p.id === "mobius-reader") {
         n.subtitle = "只读 · " + p.status;
       }

@@ -384,6 +384,8 @@ function renderNode(group, node, voiceControl, detail) {
   const bodyBottom = shapeBottom - (node.height - node.data.height);
   const middle = (bodyTop + bodyBottom) / 2;
   const drawing = group.firstElementChild;
+  // Keep headings and figures on the same fractional grid when the phone fits the full graph.
+  drawing.classList.toggle("bc-with-metrics", Boolean(node.callMetrics));
   drawing.replaceChildren(
     element("path", { class: "bc-shape", d: shape, fill: "white", stroke: "currentColor" })
   );
@@ -467,6 +469,7 @@ function renderNode(group, node, voiceControl, detail) {
 function sharedDetailKind(node) {
   if (node?.poolState) return "activity";
   if (node?.id === "world-text") return "worldText";
+  if (node?.id === "program:jev") return "decisions";
   if (node?.id === "global-reminders") return "globalReminders";
   if (node?.id === "programs") return "programCatalog";
   if (node?.id === "program:mobius-reader") return "mobiusReader";
@@ -525,7 +528,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   }
 
   function phoneReader(slot) {
-    return readOnly && ["materialIndex", "project", "globalReminders", "mobiusReader", "worldText", "activity"].includes(slot.kind);
+    return readOnly && ["materialIndex", "project", "globalReminders", "mobiusReader", "worldText", "decisions", "activity"].includes(slot.kind);
   }
   function detailWidth(node, slot) {
     if (!slot || slot.body.hidden) return node.data.width;
@@ -633,7 +636,8 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       // Queue rows can grow when their metadata opens or a new call arrives.
       const contentHeight = slot.kind === "queue" ? Math.min(250, Math.max(40,
         slot.body.firstElementChild.offsetHeight + 2)) : 274;
-      const panelHeight = slot.kind === "worldText" ? Math.min(350, Math.max(96, height * .58)) :
+      const panelHeight = slot.kind === "decisions" && !phoneReader(slot) ? Math.min(286, Math.max(96, height * .58)) :
+        ["worldText","decisions"].includes(slot.kind) ? Math.min(350, Math.max(96, height * .58)) :
         ["materialIndex", "mobiusReader"].includes(slot.kind) || phoneReader(slot) ? Math.min(440, Math.max(150, height * .62)) :
         headerToggle ? Math.min(280, Math.max(120, height * .36)) :
         Math.min(contentHeight, Math.max(84, height * .42));
@@ -1209,7 +1213,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       // Descriptions follow the stored records even when visible counts stay stable.
       if (n.detail && group.getAttribute("aria-description") !== n.detail) group.setAttribute("aria-description", n.detail);
       else if (!n.detail) group.removeAttribute("aria-description");
-      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.callSummary, n.sideMetric, n.needsAttention, n.sessionInfo, !!n.voice]);
+      const signature = JSON.stringify([n.kind, n.width, n.height, n.title, n.subtitle, n.state, n.statusTag, n.callSummary, n.callMetrics, n.sideMetric, n.needsAttention, n.sessionInfo, !!n.voice]);
       if (signature !== group.dataset.appearance) {
         renderNode(group, n, n.voice, detailSlots.get(n.id));
         if (flight?.group === group && !flight.line) {

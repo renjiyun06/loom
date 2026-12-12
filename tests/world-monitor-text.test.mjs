@@ -5,6 +5,7 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {startWorldMonitorText} from '../src/tools/world-monitor-text.mjs';
+import {newsDecision} from '../src/tools/world-monitor-decisions.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {EMBED_MODEL, EMBED_DIMS, loomEmbeddingRoute} from '../third_party/worldmonitor/scripts/lib/brief-dedup-consts.mjs';
 import {embedBatch} from '../third_party/worldmonitor/scripts/lib/brief-embedding.mjs';
@@ -72,6 +73,85 @@ test('embedding relay bounds concurrent provider calls and persists successful o
   });
   assert.equal(output[0].length,EMBED_DIMS);
   assert.equal(stats().calls,8);
+});
+
+test('a plausible high risk or one uncertain headline defers the original task to Luna', () => {
+  const event = newsDecision({operation:'classify',messages},'classify-event');
+  const category = {choice:'general',probabilities:{general:1}};
+  const level = {choice:'low',probabilities:{low:.8,high:.12,critical:.08}};
+  assert.equal(event.format({level,category}),undefined);
+  level.probabilities = {low:.9,high:.08,critical:.02};
+  assert.deepEqual(event.format({level,category}),{level:'low',category:'general'});
+  const batch = newsDecision({operation:'classify',
+    messages:[messages[0],{role:'user',content:'Subject country: Canada (CA)\n\nHeadlines:\n1. [en] "First"\n2. [en] "Second"'}],
+    responseFormat:{type:'json_schema',json_schema:{name:'headline_framing'}}});
+  assert.equal(batch.format({item1:{choice:'neutral',probabilities:{neutral:1}},
+    item2:{choice:'critical',probabilities:{critical:.6,neutral:.4}}}),undefined);
+});
+
+test('semantic decisions are deduplicated, preserve both news contracts and fall back to Luna', async t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'loom-world-decisions-'));
+  const filename = path.join(dir,'text.sqlite'), db = new DatabaseSync(filename);
+  db.exec(`CREATE TABLE jobs(id TEXT PRIMARY KEY,tier TEXT,operation TEXT,payload TEXT,state TEXT,worker TEXT,
+    content TEXT,error TEXT,created INTEGER,updated INTEGER,rejections INTEGER NOT NULL DEFAULT 0)`);
+  const calls = [], choice = (label,p=1) => ({choice:label,probabilities:{[label]:p}});
+  const judge = async ({state,questions},{source,signal}) => {
+    calls.push({source,questions});
+    if (state.headline === 'outage') throw Error('unavailable');
+    if (state.headline === 'pending') await new Promise(resolve=>signal.addEventListener('abort',resolve));
+    signal.throwIfAborted();
+    if (state.headlines) return {answers:{item1:choice('neutral'),item2:choice('critical')}};
+    const level = state.headline === 'uncertain' ? choice('low',.5) : choice('high');
+    return {answers:{level,category:choice('disaster')}};
+  };
+  let bridge = await startWorldMonitorText(filename,{judge});
+  t.after(async () => { await bridge.close(); db.close(); rmSync(dir,{recursive:true,force:true}); });
+  const request = async (job, route = '/jobs', headers = {}) => {
+    const response = await fetch(bridge.url+route, {method:'POST',headers:{'content-type':'application/json',
+      authorization:'Bearer '+bridge.token,...headers},body:JSON.stringify(job)});
+    return {status:response.status,...await response.json()};
+  };
+  const event = headline => ({operation:'classify',stage:'classify-event',messages:[messages[0],{role:'user',content:headline}]});
+  const first = event('flood');
+  assert.equal((await request(first,'/jobs/lookup')).status,404);
+  assert.equal(calls.length,0);
+  const saved = await Promise.all(Array.from({length:6},()=>request(first)));
+  const result = await request(first,'/jobs/lookup');
+  assert.ok(saved.every(r=>r.id === result.id));
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].source,'world-event');
+  assert.deepEqual(JSON.parse(result.content),{level:'high',category:'disaster'});
+  assert.equal(result.tier,'jev');
+  const restricted = {...first,lunaOnly:true};
+  assert.equal((await request(restricted,'/jobs/lookup')).status,404);
+  const original = await request(restricted);
+  assert.notEqual(original.id,result.id);
+  assert.equal(original.tier,'luna');
+  assert.equal(calls.length,1);
+  const rejected = await request({content:result.content},'/jobs/'+result.id+'/reject',{'if-match':'"0"'});
+  assert.deepEqual([rejected.tier,rejected.state],['luna','queued']);
+  for (const title of ['uncertain','outage']) {
+    await request(event(title));
+    const fallback = await request(event(title));
+    assert.deepEqual([fallback.tier,fallback.state],['luna','queued']);
+  }
+  const framing = {...event('Subject country: Canada (CA)\n\nHeadlines:\n1. [en] "Market report"\n2. [zh] "批评"'),
+    responseFormat:{type:'json_schema',json_schema:{name:'headline_framing'}}};
+  delete framing.stage;
+  await request(framing);
+  const batch = await request(framing);
+  assert.equal(calls.at(-1).source,'world-framing');
+  assert.deepEqual(JSON.parse(batch.content),{labels:[{id:1,framing:'neutral'},{id:2,framing:'critical'}]});
+  // A queued row with no active decision is recoverable without another paid call.
+  db.prepare("UPDATE jobs SET tier='jev' WHERE id=?").run(result.id);
+  assert.equal((await request(first,'/jobs/lookup')).tier,'luna');
+  const pending = await request(event('pending'));
+  await bridge.close();
+  bridge = await startWorldMonitorText(filename,{judge});
+  assert.equal((await request(framing)).content,batch.content);
+  assert.equal((await request(event('pending'))).tier,'luna');
+  assert.equal(db.prepare('SELECT state FROM jobs WHERE id=?').get(pending.id).state,'queued');
+  assert.equal(calls.length,5);
 });
 
 test('job identity, restart recovery and tier selection preserve the original messages', async t => {

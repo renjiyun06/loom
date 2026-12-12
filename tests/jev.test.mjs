@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {decide, model} from '../src/tools/jev.mjs';
+import {decisionUsage, recordDecision} from '../src/tools/decision-usage.mjs';
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-jev-'));
@@ -38,6 +39,30 @@ test('Jev uses one fixed Decisions endpoint and keeps credentials out of the req
   assert.deepEqual(result.answers,answers);
   assert.equal(result.cost,0.0001);
   assert.doesNotMatch(JSON.stringify(result),/fixture-only/);
+  const data = decisionUsage(directory);
+  assert.equal(data.today.calls,1);
+  assert.equal(data.today.judgments,3);
+  assert.equal(data.today.cost,0.0001);
+  assert.equal(data.sources.find(row => row.id === 'general').total.calls,1);
+  assert.doesNotMatch(JSON.stringify(data), /fixture-only|意图是什么/);
+});
+
+test('usage groups by source, Shanghai day and month, preserving missing charges and tiny costs', t => {
+  const dir = fixture(t);
+  const now = Date.parse('2026-12-02T00:00:00+08:00');
+  assert.equal(decisionUsage(dir,now).total.calls,0);
+  const write = (source, when, judgments, cost) => recordDecision(dir,
+    {source, judgments, elapsedMs:20, cost, timedOut:!judgments},when);
+  write('world-framing',now-86400001,10,.000000123);
+  write('world-event',now-1,2,.000000456);
+  write('board',now,8,.000000789);
+  write('board',now,0,undefined);
+  const usage = decisionUsage(dir,now);
+  assert.equal(usage.since,now-86400001);
+  assert.deepEqual(usage.today,{calls:2, judgments:8, failures:1, timeouts:1, elapsedMs:40, cost:.000000789, unpriced:1});
+  assert.deepEqual(usage.sources.find(row=>row.id==='board').today,usage.today);
+  assert.deepEqual([usage.month.calls,usage.month.judgments,usage.month.cost],[3,10,.000001245]);
+  assert.deepEqual([usage.total.calls,usage.total.judgments,usage.total.cost],[4,20,.000001368]);
 });
 
 test('missing questions, invalid probabilities, network and HTTP errors fail without echoing provider details', async t => {

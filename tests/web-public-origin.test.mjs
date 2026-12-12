@@ -8,6 +8,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {gunzipSync} from 'node:zlib';
 import {root} from '../src/tools/paths.mjs';
+import {recordDecision} from '../src/tools/decision-usage.mjs';
 import {createHandler, startExtensionPanel} from '../src/web/server.mjs';
 import {LoginSessions, sessionLifetime} from '../src/web/login-sessions.mjs';
 
@@ -253,6 +254,24 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal((await post('/api/logout', {...headers, Origin:local})).status, 200);
     assert.equal((await read(media)).status, 401);
     assert.equal((await read('/api/state', headers)).status, 401);
+  });
+  await t.test('Business shows aggregate decision usage behind the existing login', async () => {
+    const route = '/api/business/sources';
+    assert.equal((await request(lan, route)).status,401);
+    recordDecision(fixture,{source:'world-event',judgments:2,cost:.000041,elapsedMs:160});
+    try {
+      const response = await request(lan,route,{headers:{Cookie}});
+      assert.equal(response.status,200);
+      const {decisions} = JSON.parse(response.body);
+      assert.equal(decisions.model,'typesafe/jev-1.14');
+      assert.equal(decisions.total.calls,1);
+      assert.equal(decisions.total.cost,.000041);
+      assert.equal(decisions.sources.find(s=>s.id==='world-event').total.judgments,2);
+    } finally {
+      await fs.unlink(path.join(fixture,'state/decisions/usage.sqlite'));
+      await fs.rmdir(path.join(fixture,'state/decisions'));
+      await fs.rmdir(path.join(fixture,'state'));
+    }
   });
   await t.test('World Monitor model groups accept same-origin authenticated, bounded changes', async () => {
     const submit = (group, desired, headers) => request(lan, '/api/business/world-monitor/pool', {

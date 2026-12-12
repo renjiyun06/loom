@@ -8,6 +8,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import net from 'node:net';
 import {createHmac, randomBytes} from 'node:crypto';
 import {startWorldMonitorText} from './world-monitor-text.mjs';
+import {decide} from './jev.mjs';
 import {runSchedules, schedules} from './world-monitor-schedules.mjs';
 import {PUBLIC_DATA_SCOPE} from '../../third_party/worldmonitor/scripts/_loom-public-data.mjs';
 
@@ -193,7 +194,7 @@ async function run() {
       path.join(dbDir,'convex.sqlite3')], dbDir, process.env, path.join(root,'logs/convex/backend.log'));
     await waitUntil('convex', async () => (await (await fetch('http://127.0.0.1:3210/instance_name',
       {signal:AbortSignal.timeout(2000)})).text()).trim() === instanceName, signal);
-    textBridge = await startWorldMonitorText(path.join(state, 'text.sqlite'), {embeddingKey});
+    textBridge = await startWorldMonitorText(path.join(state, 'text.sqlite'), {embeddingKey, judge:decide});
     const embeddingEnv = history ? {LOOM_WM_EMBED_URL:textBridge.url + '/embeddings',
       LOOM_WM_EMBED_TOKEN:textBridge.embeddingToken} : {};
     const textEnv = {LOOM_WM_TEXT_URL:textBridge.url, LOOM_WM_TEXT_TOKEN:textBridge.token,

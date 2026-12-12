@@ -1,4 +1,4 @@
-import {businessComponents, stateNames, WORLD_VECTOR_NAME} from "./business-components.js";
+import {businessComponents, stateNames, WORLD_VECTOR_NAME, decisionCost, decisionTime} from "./business-components.js";
 import {createBusinessCanvas} from "./business-canvas.js";
 import {createBusinessPlayback} from "./business-playback.js";
 import {createMaterialIndexCard} from "./material-index-card.js";
@@ -702,6 +702,61 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     return {toggle, body, update};
   }
 
+  function createDecisions(node, actions) {
+    const {toggle, body} = programPanel(node, actions, "decisions", "语义决策用量");
+    const periods = element("div","bc-decision-periods");
+    periods.setAttribute("role","group");
+    periods.setAttribute("aria-label","统计周期");
+    const content = element("div");
+    let period = "today", data, last;
+    const names = {board:"画板讲解", "world-event":"新闻类别与风险", "world-framing":"媒体报道倾向", general:"通用调用"};
+    for (const [id,label] of [["today","今日"],["month","本月"],["total","累计"]]) {
+      const button = element("button","",label);
+      button.type = "button";
+      button.dataset.period = id;
+      button.addEventListener("click", () => { period = id; render(); });
+      periods.append(button);
+    }
+    const model = element("span","bc-decision-model");
+    periods.append(model);
+    body.append(periods,content);
+    function render() {
+      setText(model, data?.model?.replace(/^typesafe\/jev-/, "Jev ") ?? "");
+      for (const b of periods.querySelectorAll("button")) b.setAttribute("aria-pressed",String(b.dataset.period === period));
+      const summary = data?.[period];
+      if (!summary) { setText(content, "用量暂不可用"); return; }
+      const table = element("table");
+      table.setAttribute("aria-label","按来源统计语义决策");
+      const row = table.createTHead().insertRow();
+      for (const label of ["来源","调用","判断","费用","平均耗时"]) row.append(element("th","",label));
+      const tbody = table.createTBody();
+      function add(target, label, item) {
+        const r = target.insertRow();
+        r.append(element("th","",label));
+        for (const value of [item.calls,item.judgments,decisionCost(item),decisionTime(item)])
+          r.insertCell().textContent = value;
+        if (item.failures || target === table.tFoot) {
+          const note = target.insertRow().insertCell();
+          note.colSpan = 5;
+          note.className = "bc-model-note";
+          note.textContent = "失败 " + item.failures + " 次，含超时 " + item.timeouts + " 次";
+        }
+      }
+      for (const group of data.sources) add(tbody, names[group.id] || group.id, group[period]);
+      add(table.createTFoot(),"合计",summary);
+      const since = data.since ? new Date(data.since).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false}) + " 起统计" : "尚无调用";
+      content.replaceChildren(table, element("p","bc-model-note",since + "，按北京时间汇总。一次调用可返回多个判断。平均耗时包含失败请求。"));
+      if (summary.unpriced) content.append(element("p","bc-model-note","* 费用只含已回报的美元金额，" + summary.unpriced + " 次请求未返回费用。"));
+    }
+    return {toggle,body,update(next) {
+      const signature = JSON.stringify(next.decisions ?? null);
+      if (last === signature) return;
+      last = signature;
+      data = next.decisions;
+      render();
+    }};
+  }
+
   function createWorldTextPool(node, actions) {
     const {toggle, body} = programPanel(node, actions, "world-text", "World Monitor 模型调用");
     const duration = ms => ms < 1000 ? Math.round(ms) + " 毫秒" : (ms/1000).toLocaleString("zh-CN",{maximumFractionDigits:1}) + " 秒";
@@ -728,7 +783,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     }
     const textMetrics = metrics("Loom 文字会话","字符");
     const embeddingMetrics = metrics(WORLD_VECTOR_NAME,"条向量");
-    body.append(element("p","bc-model-note","平均值按成功结果计算，耗时包含排队。文字统计含已有任务，向量统计从接入 Loom 起累计。"));
+    body.append(element("p","bc-model-note","平均值按成功结果计算，耗时包含排队。文字统计含已有任务，向量统计从接入 Loom 起累计。Jev 新闻判断的用量见「语义决策」。"));
     body.append(element("h4","bc-pool-heading","文字会话并发设置"));
     const notice = element("p", "bc-pool-notice");
     notice.setAttribute("role", "status");
@@ -1275,6 +1330,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
 
   function get(kind, node, actions) {
     if (kind === "worldText") return createWorldTextPool(node, actions);
+    if (kind === "decisions") return createDecisions(node, actions);
     if (kind === "globalReminders") return createGlobalReminders(node, actions);
     if (kind === "materialIndex") return createMaterialIndexCard(node, actions, {api, element, headerTabs,
       watchFeed, onUnauthorized, views:sharedFeedViews, isVisible:() => actions.readOnly ? phoneCanvasVisible : visible});

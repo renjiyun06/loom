@@ -125,7 +125,7 @@
 }
 .phone-business-stage { display: none; }
 .phone-business-stage .business-canvas { pointer-events: none; touch-action: auto; cursor: default; }
-.phone-business-stage :is([data-node-id^="project:"], [data-node-id="world-text"], [data-node-id="programs"], [data-node-id="program:material-index"], [data-node-id="program:session-browser"], [data-node-id="program:mobius-reader"], [data-node-id="global-reminders"]) { pointer-events: auto; cursor: pointer; }
+.phone-business-stage :is([data-node-id^="project:"], [data-node-id="world-text"], [data-node-id="programs"], [data-node-id="program:material-index"], [data-node-id="program:session-browser"], [data-node-id="program:mobius-reader"], [data-node-id="program:jev"], [data-node-id="global-reminders"]) { pointer-events: auto; cursor: pointer; }
 .phone-business-stage .business-canvas:has(.bc-project-body:not([hidden]), .bc-program-panel:not([hidden]), .bc-material-index:not([hidden]), .bc-session-browsers:not([hidden]), .bc-reminders:not([hidden]), .bc-preview) { pointer-events: auto; touch-action: none; }
 .bc-edge-line, .bc-arrow { fill: none; stroke: #a4a4a4; stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; }
 .bc-edge-line, .bc-shape, .bc-seam { vector-effect: non-scaling-stroke; }
@@ -161,7 +161,8 @@
 .bc-title { font-size: var(--type-heading); font-weight: 620; fill: var(--ink); }
 .bc-subtitle { fill: var(--state-ink); font-size: var(--type-body); }
 .bc-session-info { fill: var(--muted); font-size: var(--type-body); font-variant-numeric: tabular-nums; pointer-events: none; }
-.bc-call-metrics { fill: var(--muted); font-size: var(--type-caption); text-rendering: geometricPrecision; pointer-events: none; }
+.bc-with-metrics { text-rendering: geometricPrecision; }
+.bc-call-metrics { fill: var(--muted); font-size: var(--type-caption); pointer-events: none; }
 .bc-call-value { fill: var(--state-ink); font-size: var(--type-small); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
 .bc-side-metric, .bc-tag-text { font-family: inherit; fill: var(--muted); pointer-events: none; }
 .bc-subtitle, .bc-side-metric { font-variant-numeric: tabular-nums; }
@@ -393,6 +394,17 @@
 .bc-model-metrics dl { display:grid; grid-template-columns:1fr 1fr; gap:.25em .75em; margin:.4em 0; }
 .bc-model-metrics dt, .bc-model-status, .bc-model-note { color:var(--muted); font-size:var(--bc-panel-caption); }
 .bc-model-metrics dd { margin:0; font-weight:600; font-variant-numeric:tabular-nums; }
+.bc-decision-periods { display:flex; align-items:center; gap:.25em; margin:0 0 .5em; border-bottom:var(--border-width) solid var(--line); }
+.bc-decision-periods button { flex:1; appearance:none; padding:.35em .25em; color:var(--muted); font:inherit; cursor:pointer; background:transparent; border:0; border-bottom:2px solid transparent; }
+.bc-decision-periods button[aria-pressed="true"] { border-bottom-color:currentColor; color:var(--ink); font-weight:var(--weight-emphasis); }
+.bc-decision-periods button:hover { background:var(--subtle); }
+.bc-decision-model { color:var(--muted); font-size:var(--bc-panel-caption); margin-inline-start:.5em; }
+.bc-decisions table { width:100%; border-collapse:collapse; font-size:var(--bc-panel-caption); font-variant-numeric:tabular-nums; }
+.bc-decisions :is(th,td) { text-align:right; padding:.55em .2em; white-space:nowrap; }
+.bc-decisions :is(th,td):first-child { text-align:left; white-space:normal; text-wrap:balance; }
+.bc-decisions tr { border-bottom:var(--border-width) solid var(--line); }
+.bc-decisions tbody th { font-weight:400; }
+.bc-decisions tfoot { font-weight:600; }
 .bc-model-status, .bc-model-note { margin:.3em 0; }
 .bc-session-browsers article { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: .1em .6em; padding: .45em 0; }
 .bc-session-browsers article + article { border-top: var(--border-width) solid var(--line); }

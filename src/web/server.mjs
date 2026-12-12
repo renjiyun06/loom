@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {createReadStream, existsSync} from 'node:fs';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import https from 'node:https';
 import {isIPv4} from 'node:net';
 import path from 'node:path';
@@ -504,10 +505,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   const salt = Buffer.from(passwordSalt, 'hex');
   const expectedUser = nameDigest(username);
   const host = new URL(origin).host;
+  const loopbackPanel = origin.startsWith('http://127.0.0.1:');
   const publicUrl = publicOrigin === undefined ? undefined : new URL(publicOrigin);
-  if (publicUrl && (publicUrl.protocol !== 'https:' || publicUrl.origin !== publicOrigin || publicUrl.host === host)) {
+  if (publicUrl && (loopbackPanel || publicUrl.protocol !== 'https:' || publicUrl.origin !== publicOrigin || publicUrl.host === host)) {
     throw new Error('Loom Web 公网入口需要独立且完整的 HTTPS 源');
   }
+  // Cookies would be sent to unrelated services on other loopback ports.
+  // Use the existing origin-bound bearer flow, with a separate session for this port.
+  const tokenOrigin = loopbackPanel ? origin : publicOrigin;
   const assetSessions = new Map();
   const assetSecret = crypto.randomBytes(32);
   const attempts = new Map();
@@ -568,13 +573,13 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     }
   }
 
-  function authorized(request, publicRequest, requestOrigin) {
-    const token = publicRequest ? /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization)?.[1] :
+  function authorized(request, tokenRequest, requestOrigin) {
+    const token = tokenRequest ? /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization)?.[1] :
       (request.headers.cookie || '').split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))?.split('=')[1];
     if (!sessionToken.test(token)) return undefined;
     const expires = loginSessions.expiry(token, requestOrigin);
     if (!expires) return undefined;
-    const assetId = publicRequest
+    const assetId = tokenRequest
       ? crypto.createHmac('sha256', assetSecret).update(`session:${token}`).digest('base64url').slice(0, 22)
       : undefined;
     return {token, expires, assetId};
@@ -612,7 +617,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
 
   function authorizedAsset(request, url) {
     if (request.headers['sec-fetch-site'] && request.headers['sec-fetch-site'] !== 'same-origin') return false;
-    if (request.headers.origin && request.headers.origin !== publicOrigin) return false;
+    if (request.headers.origin && request.headers.origin !== tokenOrigin) return false;
     const ticket = /^([A-Za-z0-9_-]{22})\.(\d{1,15})\.([A-Za-z0-9_-]{43})$/.exec(url.searchParams.get('media'));
     if (!ticket) return false;
     const [, assetId, expires, signature] = ticket;
@@ -620,13 +625,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const now = Date.now();
     if (!session || session.expires <= now || Number(expires) <= now || Number(expires) > session.expires) return false;
     return crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(assetSignature(assetId, expires, url.pathname))) &&
-      Boolean(loginSessions.expiry(session.token, publicOrigin));
+      Boolean(loginSessions.expiry(session.token, tokenOrigin));
   }
 
   async function route(request, response) {
     const publicRequest = !!publicUrl && request.headers.host === publicUrl.host;
     if (!publicRequest && request.headers.host !== host) throw new WebError(421, '请从已配置的 Loom 网页地址打开。');
     const requestOrigin = publicRequest ? publicOrigin : origin;
+    const tokenRequest = requestOrigin === tokenOrigin;
     const url = new URL(request.url, requestOrigin);
     if (url.origin !== requestOrigin) throw new WebError(421, '请从已配置的 Loom 网页地址打开。');
     const method = request.method;
@@ -639,7 +645,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       return;
     }
     if (method === 'POST' && (request.headers['sec-fetch-site'] === 'cross-site' ||
-        ((publicRequest || request.headers.origin) && request.headers.origin !== requestOrigin))) {
+        ((tokenRequest || request.headers.origin) && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
 
@@ -663,7 +669,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       if (name === 'spatial/index.html' && url.searchParams.get('view') === 'board')
         content = content.toString('utf8').replace('<html ', '<html class="inline-board" ');
-      if (publicRequest && name === 'index.html') {
+      if (tokenRequest && name === 'index.html') {
         content = content.toString('utf8').replace('<html ', '<html data-public-session="true" ');
       }
       if (extensionView) {
@@ -706,10 +712,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!matchesPassword || !matchesUser) throw new WebError(401, '登录名或密码不正确。');
       if (attempts.get(ip) === attempt) attempts.delete(ip);
       const token = loginSessions.issue(requestOrigin);
-      if (!publicRequest) {
+      if (!tokenRequest) {
         response.setHeader('Set-Cookie', `${cookieName}=${token}; Path=/; Max-Age=${sessionLifetime}; Secure; HttpOnly; SameSite=Strict`);
       }
-      respond(response, 200, publicRequest ? {ok: true, token} : {ok: true});
+      respond(response, 200, tokenRequest ? {ok: true, token} : {ok: true});
       return;
     }
 
@@ -718,8 +724,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const chatId = scoped?.[1] ?? 'main';
     const routePath = scoped ? '/api/' + scoped[2] : url.pathname;
     const file = ['GET', 'HEAD'].includes(method) ? assetRoute.exec(routePath) : null;
-    const session = authorized(request, publicRequest, requestOrigin);
-    if (!session && !(publicRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
+    const session = authorized(request, tokenRequest, requestOrigin);
+    if (!session && !(tokenRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     if (scoped && (!chatEntryIds.includes(chatId) || (!file && ![
       'state','history','messages','messages/promote','messages/cancel','settings','mode','toolbar','new-conversation','call-queue','boards'
     ].includes(scoped[2])))) throw new WebError(404, '找不到这个对话入口。');
@@ -767,7 +773,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       overview.revoke(session.token, requestOrigin);
       chatActivity.revoke(session.token, requestOrigin);
       assetSessions.delete(session.assetId);
-      if (!publicRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
+      if (!tokenRequest) response.setHeader('Set-Cookie', `${cookieName}=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict`);
       respond(response, 200, {ok: true});
     } else if (method === 'GET' && url.pathname === '/api/world-monitor/status' && hasWorldMonitor) {
       const service = await fetch('http://127.0.0.1:3000/', {method:'HEAD', redirect:'error',
@@ -1058,7 +1064,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
           const changes = pendingBoardChanges(businessRoot, chatId);
           return changes.length ? {...state, boardChanges: changes} : state;
         });
-        return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
+        return tokenRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
       if (!response.destroyed) {
         const playback = loginSessions.playbackPreference(username);
@@ -1072,7 +1078,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       const page = await observeSync('history', channel, response, async () => {
         const value = withReplyArtifacts(artifactDatabase,chatId,await chat.history(before));
-        return publicRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
+        return tokenRequest ? withAssetUrls(value, session, scoped ? '/api/chat/' + chatId : '/api') : value;
       });
       if (!response.destroyed) respond(response, 200, page);
     } else if (method === 'GET' && url.pathname === '/api/mode') {
@@ -1192,6 +1198,16 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
   };
 }
 
+export async function startExtensionPanel(config, bridge) {
+  const port = config.extensionLoopbackPort;
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('本机面板端口无效');
+  const address = '127.0.0.1';
+  const handler = createHandler({...config, origin: `http://${address}:${port}`, publicOrigin: undefined}, bridge);
+  const panel = http.createServer({requestTimeout: 120_000}, handler);
+  await new Promise((resolve, reject) => panel.listen(port, address, resolve).once('error', reject));
+  return panel;
+}
+
 export async function start(config) {
   const {listenAddress, port, certificate, privateKey} = config;
   if (!isIPv4(listenAddress) || !/^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(listenAddress) ||
@@ -1205,17 +1221,25 @@ export async function start(config) {
   const mermaid = createMermaidRenderer();
   const loginSessions = new LoginSessions(sessionDatabase);
   const replyPush = createReplyPush(loginSessions.db, root, chatEntryIds, config.publicOrigin || origin);
-  let server;
+  let server, panel;
   try {
+    const options = {...config, origin, loginSessions, replyPush, mermaid, syncDiagnostic: createSyncDiagnostics(paths.logs)};
     server = https.createServer({cert, key, minVersion: 'TLSv1.2', requestTimeout: 120_000},
-      createHandler({...config, origin, loginSessions, replyPush, mermaid, syncDiagnostic: createSyncDiagnostics(paths.logs)}, bridge));
+      createHandler(options, bridge));
     server.once('close', () => {
+      panel?.close();
+      panel?.closeAllConnections();
       replyPush.close();
       bridge.close();
       loginSessions.close();
       mermaid.close().catch(() => {});
     });
     await new Promise((resolve, reject) => server.listen(port, listenAddress, resolve).once('error', reject));
+    if (config.extensionLoopbackPort !== undefined) {
+      // A port conflict must not interrupt existing LAN or remote clients.
+      try { panel = await startExtensionPanel(options, bridge); }
+      catch (error) { console.error('本机面板启动失败', error.message); }
+    }
     replyPush.start();
     return server;
   } catch (error) {

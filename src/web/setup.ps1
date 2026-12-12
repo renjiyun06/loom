@@ -233,6 +233,9 @@ authorityKeyIdentifier = keyid
     if ($previous -and $previous.publicOrigin) {
         $settings.publicOrigin = $previous.publicOrigin
     }
+    if ($previous -and $null -ne $previous.extensionLoopbackPort) {
+        $settings.extensionLoopbackPort = $previous.extensionLoopbackPort
+    }
     $settingsJson = ($settings | ConvertTo-Json) + "`r`n"
     if (-not [System.IO.File]::Exists($configPath) -or [System.IO.File]::ReadAllText($configPath) -cne $settingsJson) {
         $stagedConfig = Join-Path $staging 'web.local.json'

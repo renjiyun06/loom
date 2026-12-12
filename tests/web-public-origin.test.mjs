@@ -7,7 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import {gunzipSync} from 'node:zlib';
 import {root} from '../src/tools/paths.mjs';
-import {createHandler} from '../src/web/server.mjs';
+import {createHandler, startExtensionPanel} from '../src/web/server.mjs';
 import {LoginSessions, sessionLifetime} from '../src/web/login-sessions.mjs';
 
 const lan = 'https://192.168.1.3:8443';
@@ -128,9 +128,9 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
 
-  function request(origin, pathname, {method = 'GET', headers = {}, body} = {}) {
+  function request(origin, pathname, {method = 'GET', headers = {}, body, endpoint = server} = {}) {
     return new Promise((resolve, reject) => {
-      const req = http.request({hostname: '127.0.0.1', port: server.address().port, path: pathname, method,
+      const req = http.request({hostname: '127.0.0.1', port: endpoint.address().port, path: pathname, method,
         headers: {Host: new URL(origin).host, ...headers}}, response => {
         const chunks = [];
         response.on('data', chunk => chunks.push(chunk));
@@ -196,6 +196,42 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const {token} = JSON.parse(publicLogin.body);
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   const Authorization = `Bearer ${token}`;
+  await t.test('the local panel binds only loopback and isolates login and media from HTTPS clients', async t => {
+    const probe = http.createServer();
+    await new Promise(resolve => probe.listen(0, '127.0.0.1', resolve));
+    const port = probe.address().port;
+    const options = {extensionLoopbackPort:port, publicOrigin, username, passwordSalt, passwordHash,
+      loginSessions, businessRoot:fixture};
+    await assert.rejects(startExtensionPanel(options, bridge), {code:'EADDRINUSE'});
+    await new Promise(resolve => probe.close(resolve));
+    await assert.rejects(startExtensionPanel({...options, extensionLoopbackPort:0}, bridge), /端口/);
+    const endpoint = await startExtensionPanel(options, bridge);
+    t.after(() => new Promise(resolve => endpoint.close(resolve)));
+    assert.equal(endpoint.address().address, '127.0.0.1');
+    const local = 'http://127.0.0.1:' + port;
+    const read = (path, headers) => request(local, path, {endpoint, headers});
+    const post = (path, headers) => request(local, path, {endpoint, headers, method:'POST', body:JSON.stringify({username,password})});
+    assert.match((await read('/?view=extension-chat')).body, /data-public-session="true"/);
+    assert.equal((await request(publicOrigin, '/api/state', {endpoint, headers:{Authorization}})).status, 421);
+    assert.equal((await request(local, '/api/state')).status, 421);
+    assert.equal((await read('/api/state', {Cookie, Authorization})).status, 401);
+    assert.equal((await post('/api/login', {})).status, 403);
+    assert.equal((await post('/api/login', {Origin:publicOrigin})).status, 403);
+    const result = await post('/api/login', {Origin:local});
+    assert.equal(result.status, 200);
+    assert.equal(result.headers['set-cookie'], undefined);
+    const headers = {Authorization:'Bearer ' + JSON.parse(result.body).token};
+    const response = await read('/api/state', headers);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.equal((await request(publicOrigin, '/api/state', {headers})).status, 401);
+    const media = JSON.parse(response.body).messages[0].audio.url;
+    assert.equal((await read(media, {Origin:local})).status, 200);
+    assert.equal((await request(publicOrigin, media)).status, 401);
+    assert.equal((await post('/api/logout', {...headers, Origin:local})).status, 200);
+    assert.equal((await read(media)).status, 401);
+    assert.equal((await read('/api/state', headers)).status, 401);
+  });
   await t.test('World Monitor model groups accept same-origin authenticated, bounded changes', async () => {
     const submit = (group, desired, headers) => request(lan, '/api/business/world-monitor/pool', {
       method:'POST', headers:{'Content-Type':'application/json', ...headers}, body:JSON.stringify({group, desired})});

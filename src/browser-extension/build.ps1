@@ -17,21 +17,35 @@ $manifest | Add-Member -NotePropertyName content_security_policy -NotePropertyVa
     extension_pages = "script-src 'self'; object-src 'none'; frame-src $origin"
 }
 $portableManifest = $manifest | ConvertTo-Json -Depth 5
+$template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'popup.html'))
+$portablePopup = $template.Replace('__LOOM_ORIGIN__', $origin)
 # Preserve the path-based identity of the folder already loaded in Edge.
 $manifest.PSObject.Properties.Remove('key')
+if ($null -ne $config.extensionLoopbackPort) {
+    $port = $config.extensionLoopbackPort
+    if ($port -isnot [int] -and $port -isnot [long]) { throw 'Expected an integer loopback port' }
+    if ($port -lt 1024 -or $port -gt 65535) { throw 'Invalid loopback port' }
+    $origin = "http://127.0.0.1:$port"
+    # Only embed this port. Do not request access to other services on the computer.
+    $manifest.PSObject.Properties.Remove('host_permissions')
+    $manifest.content_security_policy.extension_pages = "script-src 'self'; object-src 'none'; frame-src $origin"
+}
 [IO.File]::WriteAllText((Join-Path $output 'manifest.json'), ($manifest | ConvertTo-Json -Depth 5), $utf8)
-$popup = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'popup.html')).Replace('__LOOM_ORIGIN__', $origin)
+$popup = $template.Replace('__LOOM_ORIGIN__', $origin)
 [IO.File]::WriteAllText((Join-Path $output 'popup.html'), $popup, $utf8)
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'popup.js') -Destination (Join-Path $output 'popup.js')
 Copy-Item -LiteralPath (Join-Path $root 'src/web/icons/icon-192.png') -Destination (Join-Path $output 'loom.png')
-$files = 'popup.html', 'popup.js', 'loom.png' | ForEach-Object { Join-Path $output $_ }
+$files = 'popup.js', 'loom.png' | ForEach-Object { Join-Path $output $_ }
 $zipPath = Join-Path $root 'runtime/loom-browser-extension.zip'
 Compress-Archive -LiteralPath $files -DestinationPath $zipPath -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::Open($zipPath, 'Update')
 try {
-    $writer = [IO.StreamWriter]::new($zip.CreateEntry('manifest.json').Open(), $utf8)
-    try { $writer.Write($portableManifest) } finally { $writer.Dispose() }
+    $entries = @{'manifest.json' = $portableManifest; 'popup.html' = $portablePopup}
+    foreach ($name in $entries.Keys) {
+        $writer = [IO.StreamWriter]::new($zip.CreateEntry($name).Open(), $utf8)
+        try { $writer.Write($entries[$name]) } finally { $writer.Dispose() }
+    }
 } finally { $zip.Dispose() }
 foreach ($oldFile in 'launcher.js', 'instance.json') {
     $oldPath = Join-Path $output $oldFile

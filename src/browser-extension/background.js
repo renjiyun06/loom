@@ -33,15 +33,28 @@ function drawBadge(bitmap, text) {
   return canvas;
 }
 
-function toolbarImages(canvas) {
+function toolbarImages(source) {
   const images = {};
   for (const size of [16, 20, 24, 28, 32, 40, 48, 64]) {
     const ctx = new OffscreenCanvas(size, size).getContext("2d");
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(canvas, 0, 0, size, size);
+    ctx.drawImage(source, 0, 0, size, size);
     images[size] = ctx.getImageData(0, 0, size, size);
   }
   return images;
+}
+
+// Edge rejects the full 192px PNG for a dynamic toolbar icon. Use the same
+// sizes for every state and check the callback before acknowledging a change.
+function setToolbarIcon(source) {
+  const imageData = toolbarImages(source);
+  return new Promise((resolve, reject) => {
+    chrome.action.setIcon({imageData}, () => {
+      const error = chrome.runtime.lastError;
+      if (error) reject(new Error(error.message));
+      else resolve();
+    });
+  });
 }
 
 async function display(count) {
@@ -50,22 +63,24 @@ async function display(count) {
   const text = unknown ? "?" : count === 0 ? "" : String(count);
   const detail = unknown ? "无法获取会话状态" : count === 0 ? "没有会话正在工作" : count + " 个会话正在工作";
   const title = "织境会话 · " + detail;
+  logo ??= fetch(chrome.runtime.getURL("loom.png")).then(r => r.blob())
+    .then(blob => createImageBitmap(blob)).catch(error => { logo = undefined; throw error; });
+  const bitmap = await logo;
+  if (count !== latest) return;
+  let badgeText = "";
   try {
-    let icon = {path: "loom.png"};
-    if (text) {
-      logo ??= fetch(chrome.runtime.getURL("loom.png")).then(r => r.blob()).then(blob => createImageBitmap(blob));
-      const bitmap = await logo;
-      if (count !== latest) return;
-      icon = {imageData: toolbarImages(drawBadge(bitmap, text))};
-    }
-    await Promise.all([chrome.action.setIcon(icon), chrome.action.setBadgeText({text:""}), chrome.action.setTitle({title})]);
-  } catch {
+    await setToolbarIcon(text ? drawBadge(bitmap, text) : bitmap);
+  } catch (error) {
     if (count !== latest) return;
-    logo = undefined;
-    await Promise.all([chrome.action.setIcon({path:"loom.png"}), chrome.action.setTitle({title}),
-      chrome.action.setBadgeBackgroundColor({color:"#f6f6f6"}), chrome.action.setBadgeTextColor({color:"#292929"}),
-      chrome.action.setBadgeText({text})]);
+    if (!text) throw error;
+    // Native fallback must also replace any number painted into the old icon.
+    await setToolbarIcon(bitmap);
+    await Promise.all([chrome.action.setBadgeBackgroundColor({color:"#f6f6f6"}),
+      chrome.action.setBadgeTextColor({color:"#292929"})]);
+    badgeText = text;
   }
+  if (count !== latest) return;
+  await Promise.all([chrome.action.setBadgeText({text:badgeText}), chrome.action.setTitle({title})]);
 }
 
 async function ensureMonitor() {
@@ -93,10 +108,12 @@ chrome.runtime.onStartup.addListener(start);
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name === watchdog) ensureMonitor();
 });
-chrome.runtime.onMessage.addListener((message, sender) => {
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.url !== statusURL || message?.type !== "loom-chat-count") return;
   const {count} = message;
-  if (count === null || (Number.isSafeInteger(count) && count >= 0)) display(count);
+  if (count !== null && !(Number.isSafeInteger(count) && count >= 0)) return;
+  display(count).then(() => respond(true), () => respond(false));
+  return true;
 });
 
 // Reloading an unpacked extension in Edge can start the worker without

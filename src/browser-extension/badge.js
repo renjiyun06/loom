@@ -4,10 +4,14 @@ const frame = document.querySelector("iframe");
 const origin = new URL(frame.dataset.src).origin;
 let timeout, previous;
 
-function update(count) {
+async function update(count) {
   if (previous === count) return;
   previous = count;
-  chrome.runtime.sendMessage({type: "loom-chat-count", count}).catch(() => { previous = undefined; });
+  try {
+    if (await chrome.runtime.sendMessage({type: "loom-chat-count", count}) === true) return;
+  } catch { /* The worker may be restarting. */ }
+  // Let the next heartbeat resend a value that Edge did not apply.
+  if (previous === count) previous = undefined;
 }
 
 function load() {

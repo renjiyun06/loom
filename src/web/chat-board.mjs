@@ -886,7 +886,7 @@ class ChatBoard extends BoardScene {
     try {
       const record = this.record;
       const speechUrl = record.url + '?replay=' + snapshot.replayId + '&speech=';
-      const startWithSound = allowNarration && document.documentElement.dataset.boardAutoNarrate === 'true';
+      const startWithSound = allowNarration && document.documentElement.dataset.boardAutoReplay === 'true';
       this.replay.start(this.surface, snapshot, () => this.stopReplay(), focusControls, startWithSound,
         (index, signal) => record.api(speechUrl + index, {blob: true, signal}),
         snapshot.document.spatial ? this.spatialApi.beginReplay(snapshot.document.spatial) : null);

@@ -1,6 +1,7 @@
 import {existsSync} from 'node:fs';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {BUSINESS_CHAT_LIMIT} from './business-chat-tabs.js';
 
 function readDatabase(file, read) {
   if (!existsSync(file)) return;
@@ -37,9 +38,5 @@ export function recentChats(root, overviewDatabase, ids, preferences, username) 
     const activityAt = Math.max(tasks.get(id) || 0, Date.parse(row?.message) || 0, Date.parse(row?.reply) || 0);
     return {id, activityAt, at:Math.max(opened.get(id) || 0, activityAt)};
   });
-  return {sessions:sessions.sort((a,b) => b.at-a.at), limit:chatTabLimit(preferences, username)};
-}
-
-export function chatTabLimit(db, username) {
-  return db.prepare('SELECT tab_limit FROM chat_tab_preferences WHERE username=?').get(username)?.tab_limit ?? 6;
+  return {sessions:sessions.sort((a,b) => b.at-a.at), limit:BUSINESS_CHAT_LIMIT};
 }

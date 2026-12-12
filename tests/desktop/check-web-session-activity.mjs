@@ -1868,7 +1868,7 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   assert.deepEqual(await order(), ['daily','main','cedar']);
   assert.equal(await page.$eval(tab('main'), b => b.getAttribute('aria-pressed')), 'true');
   await checkAnchor('main');
-  await page.evaluate(() => fetch('/api/preferences/chat-tabs', {method:'POST', body:JSON.stringify({limit:1})}));
+  ['alder','ruichong','ruxiayuan','extra'].forEach(publishChatActivity);
   await page.waitForSelector('#businessAllChats', {visible:true});
   await page.click('#businessAllChats summary');
   await page.type('#businessAllChats input', 'ced');
@@ -1876,7 +1876,7 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   await page.waitForSelector('#businessAllChats button[data-id="cedar"] use[href="#lucide-terminal"]');
   await page.click('#businessAllChats button[data-id="cedar"]');
   await page.waitForSelector(tab('cedar') + '[aria-pressed="true"]');
-  assert.equal(await page.$$eval('#businessChatTabs button', rows => rows.length), 1);
+  assert.equal(await page.$eval('#businessChatTabs button', rows => rows.length), 6);
   const cedarDraft = await page.$eval(field, input => input.value);
   await page.$eval(field, input => { window.panelInput = input; input.setSelectionRange(1, 2); });
   const otherTab = await page.browser().newPage();
@@ -1893,14 +1893,8 @@ async function verifyCanvasKeyboard(page, publishChatActivity) {
   assert.equal(await page.$eval(button('cedar'), el => el.getAttribute('aria-expanded')), 'true');
   await closeSession('cedar');
   await page.click('#openGlobalSettings');
-  await page.waitForFunction(() => {
-    const field = document.querySelector('#businessChatLimit');
-    return !field.disabled && field.value === '1';
-  });
-  await page.$eval('#businessChatLimit', field => { field.value = '6'; field.dispatchEvent(new Event('input')); });
-  const savedLimit = page.waitForResponse(response => response.url().endsWith('/preferences/chat-tabs') && response.request().method() === 'POST');
+  assert.equal(await page.$('#businessChatLimit'), null);
   await page.click('#saveGlobalSettings');
-  assert.equal((await (await savedLimit).json()).limit, 6);
   await page.waitForSelector('#globalSettingsDialog', {hidden:true});
   await page.click('#businessFit');
 }
@@ -3755,7 +3749,6 @@ async function run() {
   const sessionListReads = [];
   const chatEntryIds = chatOnly ? ['main', 'daily', 'cedar'] : ['main', 'cedar'];
   const scopedActivityReads = [];
-  let chatTabLimit = 6;
   const visits = new Map();
   const chatActivity = new Map([['cedar',Date.now()-1000]]);
   const chatModes = {main:[], cedar:[]};
@@ -3810,14 +3803,13 @@ async function run() {
       if (range) headers['content-range'] = `bytes ${start}-${end}/${wav.length}`;
       return request.respond({status: range ? 206 : 200, headers, contentType: 'audio/wav', body: wav.subarray(start, end + 1)});
     }
-    if (pathname === '/api/business/recent-chats' || pathname === '/api/preferences/chat-tabs') {
+    if (pathname === '/api/business/recent-chats') {
       if (!signedIn) return request.respond({status:401});
       if (request.method() === 'POST') {
         const data = JSON.parse(request.postData());
-        if (pathname.endsWith('chat-tabs')) chatTabLimit = data.limit;
-        else visits.set(data.id, Date.now());
+        visits.set(data.id, Date.now());
       }
-      return request.respond({contentType:'application/json',body:JSON.stringify({limit:chatTabLimit,
+      return request.respond({contentType:'application/json',body:JSON.stringify({limit:6,
         sessions:chatEntryIds.map(id => ({id,activityAt:chatActivity.get(id) || 0,
           at:Math.max(visits.get(id) || 0,chatActivity.get(id) || 0)}))})});
     }
@@ -4146,11 +4138,9 @@ async function run() {
     await shell.click('#messageInput');
     await shell.waitForFunction(selector => document.querySelector(selector)?.dataset.id === 'alder', {}, railTabs + ' button');
     assert.deepEqual(await railOrder(), ['alder', 'main', 'cedar', 'daily', 'ruichong', 'ruxiayuan']);
-    chatTabLimit = 2;
     chatActivity.set('ruichong', Date.now());
     await shell.waitForFunction(selector => document.querySelector(selector)?.dataset.id === 'ruichong', {}, railTabs + ' button');
-    assert.deepEqual(await railOrder(), ['ruichong', 'main', 'daily', 'cedar', 'alder', 'ruxiayuan']);
-    chatTabLimit = 6;
+    assert.deepEqual(await railOrder(), ['ruichong', 'main', 'alder', 'cedar', 'daily', 'ruxiayuan']);
     await shell.click('#railSessionsTitle');
     await shell.waitForSelector(railTabs, {hidden:true});
     chatEntryIds.splice(-3);
@@ -4685,7 +4675,7 @@ async function run() {
           if (!chatEntryIds.includes(id)) chatEntryIds.push(id);
           chatActivity.set(id,Date.now());
         });
-      chatEntryIds.splice(chatEntryIds.indexOf('daily'),1);
+      chatEntryIds.splice(2);
       await verifyWorkspaceVoice(shell, origin);
       await verifyExtensionChat(shell, origin, () => canvasConversation.messages.push(
         {id:'floating-progress',sequence:67,role:'assistant',replyTo:'floating',text:'正在处理。'}, {

@@ -39,9 +39,8 @@ const newConversationButton = $("newConversation");
 const settingsDialog = $("settingsDialog");
 const globalSettingsDialog = $("globalSettingsDialog");
 const boardDefaultSpeed = $("boardDefaultSpeed").closest("loom-select");
-const boardAutoNarrate = $("boardAutoNarrate");
 const boardAutoReplay = $("boardAutoReplay");
-const defaultPlayback = {rate: 1, autoNarrate: false, autoReplay: true, revision: 0};
+const defaultPlayback = {rate: 1, autoReplay: true, revision: 0};
 let savedPlayback = {...defaultPlayback, revision: -1};
 let globalDraft;
 const settingsFields = $("settingsFields");
@@ -1563,7 +1562,6 @@ function applyPlaybackPreference(value = defaultPlayback) {
   if (!value || value.revision <= savedPlayback.revision) return;
   savedPlayback = value;
   document.documentElement.dataset.boardPlaybackRate = String(value.rate);
-  document.documentElement.dataset.boardAutoNarrate = String(value.autoNarrate === true);
   const autoReplay = value.autoReplay !== false;
   if (document.documentElement.dataset.boardAutoReplay !== String(autoReplay)) {
     document.documentElement.dataset.boardAutoReplay = String(autoReplay);
@@ -1571,21 +1569,12 @@ function applyPlaybackPreference(value = defaultPlayback) {
   }
   if (globalDraft?.autoReplay === undefined) boardAutoReplay.checked = autoReplay;
   if (globalDraft?.rate === undefined) boardDefaultSpeed.value = String(value.rate);
-  if (globalDraft?.autoNarrate === undefined) boardAutoNarrate.checked = value.autoNarrate === true;
 }
 function showGlobalSettings() {
   if (!authenticated || globalSettingsDialog.open) return;
   globalDraft = {};
-  const draft = globalDraft, limitField = $("businessChatLimit");
-  if (limitField) {
-    limitField.disabled = true;
-    api("preferences/chat-tabs").then(({limit}) => {
-      if (globalDraft === draft) { limitField.value = limit; limitField.disabled = false; }
-    }).catch(error => { if (globalDraft === draft) showError("globalSettingsError", error.message); });
-  }
   boardDefaultSpeed.value = String(savedPlayback.rate);
   boardAutoReplay.checked = savedPlayback.autoReplay !== false;
-  boardAutoNarrate.checked = savedPlayback.autoNarrate === true;
   showError("globalSettingsError");
   setGlobalSaving(false);
   renderNotificationSetting();
@@ -1610,15 +1599,8 @@ boardDefaultSpeed.addEventListener("change", () => {
   globalDraft.rate = rate === savedPlayback.rate ? undefined : rate;
   showError("globalSettingsError");
 });
-$("businessChatLimit")?.addEventListener("input", event => {
-  if (globalDraft) globalDraft.chatTabLimit = event.target.valueAsNumber;
-});
 boardAutoReplay.addEventListener("change", () => {
   globalDraft.autoReplay = boardAutoReplay.checked === (savedPlayback.autoReplay !== false) ? undefined : boardAutoReplay.checked;
-  showError("globalSettingsError");
-});
-boardAutoNarrate.addEventListener("change", () => {
-  globalDraft.autoNarrate = boardAutoNarrate.checked === savedPlayback.autoNarrate ? undefined : boardAutoNarrate.checked;
   showError("globalSettingsError");
 });
 notificationToggle.addEventListener("change", () => {
@@ -1643,13 +1625,9 @@ $("globalSettingsForm").addEventListener("submit", async event => {
       }
     }
     if (draft !== globalDraft || !globalSettingsDialog.open) return;
-    if (draft.chatTabLimit !== undefined) {
-      await api("preferences/chat-tabs", {method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({limit:draft.chatTabLimit})});
-    }
-    if (draft.rate !== undefined || draft.autoNarrate !== undefined || draft.autoReplay !== undefined) {
+    if (draft.rate !== undefined || draft.autoReplay !== undefined) {
       applyPlaybackPreference(await api("preferences/playback", {method:"POST",
-        headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate: draft.rate, autoNarrate: draft.autoNarrate, autoReplay: draft.autoReplay})}));
+        headers:{"Content-Type":"application/json"}, body: JSON.stringify({rate: draft.rate, autoReplay: draft.autoReplay})}));
     }
     if (draft !== globalDraft || !globalSettingsDialog.open) return;
     if (draft.notifications !== undefined) {

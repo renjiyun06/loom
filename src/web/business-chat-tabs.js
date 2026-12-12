@@ -1,3 +1,4 @@
+export const BUSINESS_CHAT_LIMIT = 6;
 const week = 7 * 24 * 60 * 60 * 1000;
 
 export function visibleChatIds(ids, rows, current, limit, previous = [], priorRows = rows, now = Date.now()) {
@@ -27,12 +28,12 @@ export function visibleChatIds(ids, rows, current, limit, previous = [], priorRo
 }
 
 export function createRecentChatOrder({tabs, ids, current, recent, render, menuOpen = () => false}) {
-  let rows = new Map(), order = [], limit = 6, timer, request;
+  let rows = new Map(), order = [], timer, request;
   function renderTabs(nextRows = rows) {
     const registered = ids();
-    order = visibleChatIds(registered, nextRows, current(), limit, order, rows);
+    order = visibleChatIds(registered, nextRows, current(), BUSINESS_CHAT_LIMIT, order, rows);
     rows = nextRows;
-    render(order, registered, limit);
+    render(order, registered, BUSINESS_CHAT_LIMIT);
   }
   async function refresh() {
     clearTimeout(timer);
@@ -43,7 +44,6 @@ export function createRecentChatOrder({tabs, ids, current, recent, render, menuO
       if (request !== active) return;
       // Hold the hit targets still while the user points at or navigates the tabs.
       if (!order.length || !(menuOpen() || tabs.matches(':hover, :active') || tabs.querySelector(':focus-visible'))) {
-        limit = result.limit;
         renderTabs(new Map(result.sessions.map(row => [row.id, row])));
       }
     } catch {

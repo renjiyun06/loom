@@ -4,9 +4,26 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
-import {visibleChatIds} from '../src/web/business-chat-tabs.js';
+import {createRecentChatOrder, visibleChatIds} from '../src/web/business-chat-tabs.js';
 import {LoginSessions} from '../src/web/login-sessions.mjs';
 import {recentChats} from '../src/web/recent-chats.mjs';
+
+test('the Business strip keeps six slots even with an old server preference', async t => {
+  const ids = ['main','a','b','c','d','e','f'];
+  const now = Date.now();
+  const sessions = ids.map((id,i) => ({id, at:now-i, activityAt:now-i}));
+  let current = 'main', visible;
+  const ranking = createRecentChatOrder({
+    ids: () => ids, current: () => current, recent: async () => ({sessions, limit:1}),
+    render: order => { visible = order; },
+  });
+  t.after(() => ranking.pause());
+  await ranking.refresh();
+  assert.deepEqual(visible, ['main','a','b','c','d','e']);
+  current = 'f';
+  ranking.sync();
+  assert.deepEqual(visible, ['main','a','b','c','d','f']);
+});
 
 test('the active chat occupies one slot even when quiet, and old or empty chats stay in the full list', () => {
   const now = Date.now(), week = 7 * 86400000;
@@ -61,6 +78,8 @@ test('recent activity uses durable opens, messages, replies and task starts and 
     INSERT INTO messages VALUES (1,'{"createdAt":"2026-12-09T07:00:00Z"}');`);
   const ids = ['main','working','done','new'];
   const read = () => recentChats(root,overview,ids,prefs.db,'owner');
+  prefs.db.exec("CREATE TABLE chat_tab_preferences (username TEXT PRIMARY KEY, tab_limit INTEGER NOT NULL); INSERT INTO chat_tab_preferences VALUES ('owner',1)");
+  assert.equal(read().limit,6);
   assert.deepEqual(read().sessions.map(x => x.id), ['done','working','main','new']);
   convo.exec(`INSERT INTO replies VALUES ('late','{"completedAt":"2026-12-09T10:00:00Z"}')`);
   convo.close();

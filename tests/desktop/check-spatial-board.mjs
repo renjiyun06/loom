@@ -33,7 +33,7 @@ try {
   browser=await puppeteer.launch({executablePath:chromiumPath(),pipe:true,headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
   const page=await browser.newPage(),errors=[];
   const speechRequests=[];
-  sessions.savePlaybackPreference('loom',{autoNarrate:true});
+  sessions.savePlaybackPreference('loom',{autoReplay:true});
   page.on('request',r=>{ if(r.url().includes('speech='))speechRequests.push(r.url()); });
   page.on('pageerror',err=>errors.push(String(err)));
   await page.setViewport({width:1150,height:800});
@@ -63,7 +63,7 @@ try {
   const editor=await studio();
   await page.waitForSelector(container+' loom-board-replay');
   assert.ok(run({operation:'readReplay',id:board.replayId}).steps.every(s=>s.caption===''));
-  assert.equal(await page.evaluate(()=>document.documentElement.dataset.boardAutoNarrate),'true');
+  assert.equal(await page.evaluate(()=>document.documentElement.dataset.boardAutoReplay),'true');
   assert.equal(await page.$eval(container+' .board-sound-toggle',button=>button.hidden),true);
   assert.equal(await page.$eval(container+' .board-replay-caption',e=>e.textContent),'1 / 1');
   await editor.waitForFunction(()=>document.body.classList.contains('preview'));
@@ -181,7 +181,7 @@ try {
   const replaySelector=container+' loom-board-replay';
   const speech=page.waitForResponse(r=>r.url().includes('speech=0'));
   speech.catch(()=>{});
-  await page.evaluate(()=>{document.documentElement.dataset.boardAutoNarrate='true';});
+  await page.evaluate(()=>{document.documentElement.dataset.boardAutoReplay='true';});
   await clickControl('回放绘制过程');
   await clickControl('回放控制');
   await clickControl('暂停');
@@ -197,7 +197,7 @@ try {
   assert.equal(await page.$eval(replaySelector,r=>r.rate),1.5);
   await clickControl('返回最新版');
   assert.equal(await reopened.$eval('#style',el=>el.value),'clay');
-  await page.evaluate(()=>{document.documentElement.dataset.boardAutoNarrate='false';});
+  await page.evaluate(()=>{document.documentElement.dataset.boardAutoReplay='false';});
   await clickControl('回放绘制过程');
   await page.waitForSelector(replaySelector);
   await page.waitForSelector(replaySelector,{hidden:true});

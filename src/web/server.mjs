@@ -22,7 +22,7 @@ import {readBusinessSources} from './business-sources.mjs';
 import {readerView} from '../tools/world-monitor-reader.mjs';
 import {readFollow, readZhihuBrief} from './zhihu-brief.mjs';
 import {readReplyCompletions} from './reply-completions.mjs';
-import {chatTabLimit, recentChats} from './recent-chats.mjs';
+import {recentChats} from './recent-chats.mjs';
 import {createReplyPush, validPushSubscription} from './reply-push.mjs';
 import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
@@ -738,7 +738,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
-      '/api/business/sources', '/api/business/recent-chats', '/api/preferences/chat-tabs', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
+      '/api/business/sources', '/api/business/recent-chats', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
       '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -794,14 +794,6 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       loginSessions.db.prepare(`INSERT INTO chat_visits VALUES (?,?,?) ON CONFLICT(username,chat)
         DO UPDATE SET opened_at=max(opened_at,excluded.opened_at)`).run(username,id,at);
       respond(response, 200, {id,at});
-    } else if (url.pathname === '/api/preferences/chat-tabs' && ['GET','POST'].includes(method)) {
-      if (method === 'POST') {
-        const {limit} = await jsonBody(request, 128, '会话标签设置') ?? {};
-        if (!Number.isInteger(limit) || limit < 1 || limit > 99) throw new WebError(400, '请输入 1 至 99 的整数。');
-        loginSessions.db.prepare(`INSERT INTO chat_tab_preferences VALUES (?,?) ON CONFLICT(username)
-          DO UPDATE SET tab_limit=excluded.tab_limit`).run(username, limit);
-      }
-      respond(response, 200, {limit: chatTabLimit(loginSessions.db, username)});
     } else if (replyPush && method === 'GET' && url.pathname === '/api/reply-push/key') {
       respond(response, 200, {key:(await replyPush.keys()).publicKey});
     } else if (replyPush && method === 'POST' && url.pathname === '/api/reply-push') {
@@ -1056,12 +1048,11 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!response.destroyed) respond(response, 200, {current: queue.current, waiting: queue.waiting, paused: queue.paused === true,
         next: queue.waiting[0] ?? null, suspended: null, pendingInputs: []});
     } else if (method === 'POST' && url.pathname === '/api/preferences/playback') {
-      const {rate, autoNarrate, autoReplay} = await jsonBody(request, 256, '画板回放设置') ?? {};
-      if (rate === undefined && autoNarrate === undefined && autoReplay === undefined) throw new WebError(400, '请指定画板回放设置。');
+      const {rate, autoReplay} = await jsonBody(request, 256, '画板回放设置') ?? {};
+      if (rate === undefined && autoReplay === undefined) throw new WebError(400, '请指定画板回放设置。');
       if (rate !== undefined && ![1, 1.25, 1.5, 2].includes(rate)) throw new WebError(400, '请选择有效的画板播放速度。');
-      if (autoNarrate !== undefined && typeof autoNarrate !== 'boolean') throw new WebError(400, '请指定是否自动播放讲解。');
       if (autoReplay !== undefined && typeof autoReplay !== 'boolean') throw new WebError(400, '请指定是否自动播放画板。');
-      respond(response, 200, loginSessions.savePlaybackPreference(username, {rate, autoNarrate, autoReplay}));
+      respond(response, 200, loginSessions.savePlaybackPreference(username, {rate, autoReplay}));
     } else if (method === 'GET' && url.pathname === '/api/state') {
       const state = await observeSync('state', channel, response, async () => {
         const value = await readSnapshot(cacheFor(stateCaches, chatId), async () => {

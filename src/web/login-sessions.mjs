@@ -13,11 +13,8 @@ export class LoginSessions {
     this.db.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE');
     try {
       this.db.exec(`CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, origin TEXT NOT NULL, expires INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS playback_preferences (username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL, auto_narrate INTEGER NOT NULL DEFAULT 0, auto_replay INTEGER NOT NULL DEFAULT 1);
-        CREATE TABLE IF NOT EXISTS chat_visits (username TEXT NOT NULL, chat TEXT NOT NULL, opened_at INTEGER NOT NULL, PRIMARY KEY(username, chat));
-        CREATE TABLE IF NOT EXISTS chat_tab_preferences (username TEXT PRIMARY KEY, tab_limit INTEGER NOT NULL);`);
-      if (!this.db.prepare("SELECT 1 FROM pragma_table_info('playback_preferences') WHERE name = 'auto_narrate'").get())
-        this.db.exec('ALTER TABLE playback_preferences ADD COLUMN auto_narrate INTEGER NOT NULL DEFAULT 0');
+        CREATE TABLE IF NOT EXISTS playback_preferences (username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL, auto_replay INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS chat_visits (username TEXT NOT NULL, chat TEXT NOT NULL, opened_at INTEGER NOT NULL, PRIMARY KEY(username, chat));`);
       if (!this.db.prepare("SELECT 1 FROM pragma_table_info('playback_preferences') WHERE name = 'auto_replay'").get())
         this.db.exec('ALTER TABLE playback_preferences ADD COLUMN auto_replay INTEGER NOT NULL DEFAULT 1');
       this.db.exec('COMMIT');
@@ -45,17 +42,16 @@ export class LoginSessions {
   }
 
   playbackPreference(username) {
-    const row = this.db.prepare('SELECT rate, revision, auto_narrate AS autoNarrate, auto_replay AS autoReplay FROM playback_preferences WHERE username = ?').get(username);
-    return row && {...row, autoNarrate: Boolean(row.autoNarrate), autoReplay: Boolean(row.autoReplay)};
+    const row = this.db.prepare('SELECT rate, revision, auto_replay AS autoReplay FROM playback_preferences WHERE username = ?').get(username);
+    return row && {...row, autoReplay: Boolean(row.autoReplay)};
   }
 
-  savePlaybackPreference(username, {rate, autoNarrate, autoReplay}) {
-    this.db.prepare(`INSERT INTO playback_preferences(username, rate, auto_narrate, auto_replay, revision)
-      VALUES ($username, coalesce($rate, 1), coalesce($sound, 0), coalesce($replay, 1), 1)
+  savePlaybackPreference(username, {rate, autoReplay}) {
+    this.db.prepare(`INSERT INTO playback_preferences(username, rate, auto_replay, revision)
+      VALUES ($username, coalesce($rate, 1), coalesce($replay, 1), 1)
       ON CONFLICT(username) DO UPDATE SET rate = coalesce($rate, rate),
-        auto_narrate = coalesce($sound, auto_narrate), auto_replay = coalesce($replay, auto_replay), revision = revision + 1`)
-      .run({username, rate: rate ?? null, sound: autoNarrate === undefined ? null : Number(autoNarrate),
-        replay: autoReplay === undefined ? null : Number(autoReplay)});
+        auto_replay = coalesce($replay, auto_replay), revision = revision + 1`)
+      .run({username, rate: rate ?? null, replay: autoReplay === undefined ? null : Number(autoReplay)});
     return this.playbackPreference(username);
   }
 

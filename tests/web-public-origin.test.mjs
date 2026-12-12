@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash, scryptSync} from 'node:crypto';
 import fs from 'node:fs/promises';
 import http from 'node:http';
+import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
@@ -20,6 +21,27 @@ const passwordSalt = salt.toString('hex');
 const passwordHash = scryptSync(password, salt, 32).toString('hex');
 const digest = token => createHash('sha256').update(token).digest('hex');
 
+test('the saved board switch wins over either conflicting legacy narration preference', async t => {
+  const folder = await fs.mkdtemp(path.join(tmpdir(), 'loom-playback-'));
+  const file = path.join(folder, 'login-sessions.sqlite');
+  t.after(async () => { await fs.unlink(file); await fs.rmdir(folder); });
+  const legacy = new DatabaseSync(file);
+  legacy.exec(`CREATE TABLE playback_preferences (username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL,
+    auto_narrate INTEGER NOT NULL DEFAULT 0, auto_replay INTEGER NOT NULL DEFAULT 1);
+    INSERT INTO playback_preferences VALUES ('on',1.25,7,0,1), ('off',1.5,4,1,0)`);
+  legacy.close();
+  const sessions = new LoginSessions(file);
+  try {
+    assert.deepEqual(sessions.playbackPreference('on'), {rate: 1.25, autoReplay: true, revision: 7});
+    assert.deepEqual(sessions.playbackPreference('off'), {rate: 1.5, autoReplay: false, revision: 4});
+    sessions.savePlaybackPreference('off', {rate: 2});
+  } finally { sessions.close(); }
+  const reopened = new LoginSessions(file);
+  try {
+    assert.deepEqual(reopened.playbackPreference('off'), {rate: 2, autoReplay: false, revision: 5});
+  } finally { reopened.close(); }
+});
+
 test('public and LAN sessions remain isolated and signed media is scoped and revocable', async t => {
   const audioDir = path.join(root, 'state', 'audio');
   await fs.mkdir(audioDir, {recursive: true});
@@ -32,7 +54,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   legacy.exec("CREATE TABLE playback_preferences(username TEXT PRIMARY KEY, rate REAL NOT NULL, revision INTEGER NOT NULL); INSERT INTO playback_preferences VALUES ('old-user', 1.25, 7)");
   legacy.close();
   let loginSessions = new LoginSessions(sessionFile);
-  assert.deepEqual(loginSessions.playbackPreference('old-user'), {rate: 1.25, autoNarrate: false, autoReplay: true, revision: 7});
+  assert.deepEqual(loginSessions.playbackPreference('old-user'), {rate: 1.25, autoReplay: true, revision: 7});
   t.after(async () => {
     loginSessions.close();
     await fs.unlink(path.join(fixture, 'runtime/worldmonitor/dependencies.ready'));
@@ -733,19 +755,19 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   assert.equal((await request(publicOrigin, message.audio.url, {headers: {Origin: otherPort}})).status, 401);
   assert.equal((await request(lan, message.audio.url)).status, 401);
 
-  await t.test('recent chat visits and tab limits are persistent across logged-in origins', async () => {
+  await t.test('recent chat visits persist across origins with a fixed six-tab limit', async () => {
     const change = (route, data, origin=publicOrigin) => request(publicOrigin,route,{
       method:'POST',headers:{Origin:origin, Authorization,'Content-Type':'application/json'},body:JSON.stringify(data)});
     const recents = '/api/business/recent-chats', preference = '/api/preferences/chat-tabs';
     assert.equal((await request(publicOrigin,recents)).status,401);
     assert.equal((await change(recents,{id:'main'},otherPort)).status,403);
     assert.equal((await change(recents,{id:'unknown'})).status,400);
-    assert.equal((await change(preference,{limit:0})).status,400);
-    assert.equal((await change(preference,{limit:3})).status,200);
+    assert.equal((await request(publicOrigin,preference,{headers:{Authorization}})).status,404);
+    assert.equal((await change(preference,{limit:3})).status,404);
     const touch = await change(recents,{id:'cedar'});
     assert.equal(touch.status,200);
     const saved = JSON.parse((await request(lan,recents,{headers:{Cookie}})).body);
-    assert.equal(saved.limit,3);
+    assert.equal(saved.limit,6);
     assert.ok(saved.sessions.find(row => row.id==='cedar').at >= JSON.parse(touch.body).at);
     assert.equal(saved.sessions.some(row => row.id==='zhihu'),false);
   });
@@ -765,18 +787,17 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
       method: 'POST', headers: {Origin: publicOrigin, 'Content-Type': 'application/json', Authorization},
       body: JSON.stringify(fields),
     });
-    assert.equal(JSON.parse(other.body).playback.autoNarrate, false);
-    assert.equal((await playback({autoNarrate: 'on'})).status, 400);
+    assert.deepEqual(JSON.parse(other.body).playback, {rate: 1.5, autoReplay: true, revision: 1});
+    assert.equal((await playback({autoNarrate: true})).status, 400);
     assert.equal((await playback({autoReplay: 'off'})).status, 400);
-    assert.equal(JSON.parse((await playback({autoNarrate: true})).body).rate, 1.5);
-    assert.equal(JSON.parse((await playback({autoReplay: false})).body).autoNarrate, true);
-    assert.equal(JSON.parse((await save(1.25, {Authorization})).body).autoNarrate, true);
-    assert.equal(JSON.parse((await save(1.5, {Authorization})).body).autoNarrate, true);
+    assert.deepEqual(JSON.parse((await playback({autoReplay: false, autoNarrate: true})).body),
+      {rate: 1.5, autoReplay: false, revision: 2});
+    assert.equal(JSON.parse((await save(1.25, {Authorization})).body).autoReplay, false);
+    assert.equal(JSON.parse((await save(1.5, {Authorization})).body).autoReplay, false);
   });
   loginSessions.close();
   loginSessions = new LoginSessions(sessionFile);
   assert.equal(loginSessions.playbackPreference(username).rate, 1.5);
-  assert.equal(loginSessions.playbackPreference(username).autoNarrate, true);
   assert.equal(loginSessions.playbackPreference(username).autoReplay, false);
   handler = freshHandler();
   const restoredState = await request(publicOrigin, '/api/state', {headers: {Authorization}});

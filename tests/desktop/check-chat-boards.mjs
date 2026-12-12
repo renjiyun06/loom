@@ -159,11 +159,12 @@ try {
     await listPage.click(gallery + ' .board-tools-toggle');
     await listPage.click(gallery + ' .board-replay-open');
     await listPage.waitForSelector(gallery + ' loom-board-replay');
-    assert.equal(await listPage.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled || p.narration.request)), false);
+    assert.equal(await listPage.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled || p.narration.request)), true);
     await listPage.click(gallery + ' .board-replay-surface');
     await listPage.click(gallery + ' [aria-label="返回最新版"]');
     await listPage.click('#openGlobalSettings');
     assert.equal(await listPage.$('#settingsDialog #notificationToggle'), null);
+    assert.equal(await listPage.$('#boardAutoNarrate, #businessChatLimit'), null);
     await listPage.waitForSelector('#globalSettingsDialog #notificationToggle', {visible: true});
     await listPage.click('#globalSettingsDialog label[for^="field-trigger-"]');
     await listPage.keyboard.press('End');
@@ -173,14 +174,13 @@ try {
       select.parentElement.querySelector('.picker-field') === document.activeElement), true);
     await listPage.click('#boardDefaultSpeed ~ .picker-field');
     await listPage.click('#globalSettingsDialog [role="option"][data-id="2"]');
-    assert.equal(await listPage.$eval('#boardAutoNarrate', el => el.checked), false);
-    await listPage.click('#boardAutoNarrate');
+    assert.equal(await listPage.$eval('#boardAutoReplay', el => el.checked), true);
+    await listPage.click('#boardAutoReplay');
     assert.notEqual(await listPage.evaluate(() => document.documentElement.dataset.boardPlaybackRate), '1.5');
     await listPage.click('#closeGlobalSettings');
     await listPage.click('#openGlobalSettings');
     assert.equal(await listPage.$eval('#boardDefaultSpeed', el => el.value), '1');
-    assert.equal(await listPage.$eval('#boardAutoNarrate', el => el.checked), false);
-    await listPage.click('#boardAutoNarrate');
+    assert.equal(await listPage.$eval('#boardAutoReplay', el => el.checked), true);
     await listPage.select('#boardDefaultSpeed', '1.5');
     await listPage.click('#saveGlobalSettings');
     await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1.5' &&
@@ -201,7 +201,7 @@ try {
       assert.equal(await mobile.$eval('#openGlobalSettings', button => button.checkVisibility()), false);
       assert.equal(await mobile.$('#phoneChatTools [aria-controls="globalSettingsDialog"]'), null);
       await mobile.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1.5' &&
-        document.documentElement.dataset.boardAutoNarrate === 'true');
+        document.documentElement.dataset.boardAutoReplay === 'true');
       await mobile.setViewport({width: 1100, height: 880});
       await mobile.click('#openGlobalSettings');
       await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
@@ -213,7 +213,7 @@ try {
           Math.abs(label.top + label.height / 2 - control.top - control.height / 2) <= 1;
       }), 'A background push failure should leave the notification label and switch aligned on one row');
       assert.equal(await mobile.$eval('#boardDefaultSpeed', el => el.value), '1.5');
-      assert.equal(await mobile.$eval('#boardAutoNarrate', el => el.checked), true);
+      assert.equal(await mobile.$eval('#boardAutoReplay', el => el.checked), true);
       await mobile.click('#boardDefaultSpeed ~ .picker-field');
       assert.equal(await mobile.$eval('.field-options:not([hidden])', menu => {
         const r = menu.getBoundingClientRect();
@@ -245,9 +245,9 @@ try {
     await listPage.waitForSelector(gallery + ' loom-board-replay');
     assert.equal(await listPage.$eval(gallery + ' loom-board-replay', player => player.narration.enabled), true);
     await listPage.click('#openGlobalSettings');
-    await listPage.click('#boardAutoNarrate');
+    await listPage.click('#boardAutoReplay');
     await listPage.click('#saveGlobalSettings');
-    await listPage.waitForFunction(() => document.documentElement.dataset.boardAutoNarrate === 'false');
+    await listPage.waitForFunction(() => document.documentElement.dataset.boardAutoReplay === 'false');
     await listPage.reload();
     await listPage.waitForSelector(gallery + ' .board-point', {visible: true});
     await listPage.click(gallery + ' .board-tools-toggle');
@@ -306,8 +306,6 @@ try {
     await listPage.waitForFunction(() => document.querySelector('loom-board-replay')?.rate === 1.5);
     await listPage.click('#openGlobalSettings');
     await listPage.select('#boardDefaultSpeed', '1');
-    await listPage.click('#boardAutoNarrate');
-    await listPage.click('#boardAutoReplay');
     await listPage.click('#saveGlobalSettings');
     await listPage.waitForFunction(() => document.documentElement.dataset.boardPlaybackRate === '1');
   } finally { await listContext.close(); }
@@ -328,6 +326,7 @@ try {
     await manualPage.click(panel + ' .board-tools-toggle');
     await manualPage.click(panel + ' .board-replay-open');
     await manualPage.waitForSelector(panel + '[data-replaying] loom-board-replay');
+    assert.equal(await manualPage.$eval(panel + ' loom-board-replay', p => Boolean(p.narration.enabled)), false);
     await manualPage.click('#openGlobalSettings');
     assert.equal(await manualPage.$eval('#boardAutoReplay', el => el.checked), false);
     await manualPage.click('#boardAutoReplay');
@@ -373,11 +372,6 @@ try {
   await page.waitForFunction(p => p.narration.started && !p.narration.media.paused && p.narration.index === 1, {}, speaker);
   await pressSpeakerControl('button[aria-label="返回最新版"]');
   await page.waitForFunction(p => !p.narration.source && p.narration.media.paused, {}, speaker);
-  await page.click('#openGlobalSettings');
-  assert.equal(await page.$eval('#boardAutoNarrate', el => el.checked), true);
-  await page.click('#boardAutoNarrate');
-  await page.click('#saveGlobalSettings');
-  await page.waitForFunction(() => document.documentElement.dataset.boardAutoNarrate === 'false');
   await page.$eval('#messageScroll', list => { list.scrollTop = list.scrollHeight; });
   await page.waitForFunction(() => !document.querySelector('loom-chat-board[data-replaying]'));
   await page.waitForSelector(panel + ' .board-point', {visible: true});
@@ -443,7 +437,7 @@ try {
   assert.ok(await page.$eval(galleryToggle, button => button.matches(':focus-visible') && getComputedStyle(button).outlineStyle !== 'none'));
   await page.click(gallery + ' .board-replay-open');
   await checkDrawingOnly(gallery + '[data-replaying]');
-  assert.equal(await page.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled)), false);
+  assert.equal(await page.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled)), true);
   assert.equal(await page.$$eval('loom-chat-board[data-replaying]', boards => boards.length), 1);
   await page.keyboard.press('Escape');
   await page.waitForSelector(gallery + ':not([data-replaying]) .board-point', {visible: true});
@@ -1776,7 +1770,7 @@ try {
   await page.waitForSelector(planBoard + ' .diagram-shape', {visible: true});
   assert.equal(await page.$eval(planBoard + ' .diagram-shape title', el => el.textContent), '回放期间修改');
   assert.equal(await page.$('[data-id="retired-replay"] .board-replay-open'), null);
-  console.log('Passed real Mandarin audio, silent defaults, account narration on initial and repeat plays, manual sound, pause and step synchronization.');
+  console.log('Passed real Mandarin audio, unified autoplay and narration on initial and repeat plays, manual sound, pause and step synchronization.');
   console.log('Passed first-visible autoplay, drawing-only presentation, reload persistence, manual replay and return to concurrent edits on desktop and phone.');
   console.log('Passed live board appends at the bottom, while reading earlier boards and with one board expanded.');
   console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');

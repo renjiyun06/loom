@@ -9,7 +9,8 @@ import {bodyPose} from '../web/board-bodies.mjs';
 import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 import {compileConstruction} from './board-construction.mjs';
-import {validateBoardCaptions} from './board-captions.mjs';
+import {reviewBoardCaptions, validateBoardCaptions} from './board-captions.mjs';
+import {decide} from './jev.mjs';
 import spatialFormat from '../web/spatial/project-format.js';
 
 export class BoardError extends Error {
@@ -626,19 +627,29 @@ function checkMovingRims(doc, steps) {
   }
 }
 
-export async function checkedBoardOperation(directory, chat, req, author = 'assistant') {
+export async function checkedBoardOperation(directory, chat, req, author = 'assistant',
+  judge = (spec, signal) => decide(spec, {directory, signal})) {
   if (!['create','save','replay'].includes(req.operation)) return boardOperation(directory,chat,req,author);
-  const prepared=boardOperation(directory,chat,req,author,true);
-  if (!prepared.preview) return prepared;
-  const {checkBoardLabels}=await import('./board-label-check.mjs');
-  let labelLayout;
-  try { labelLayout=await checkBoardLabels(prepared.preview); }
-  catch (error) { fail(400,(prepared.preview.document.bodies?.length || prepared.preview.document.guideRims?.length ? '画板发布检查未通过。' : '画板标注检查未通过。')+error.message); }
+  const request = structuredClone(req);
+  const prepared = transactBoard(directory, chat, request, author, 'prepare');
+  if (!prepared.preview && !prepared.captions) return prepared;
+  const diagnostics = {};
+  if (prepared.preview) {
+    const {checkBoardLabels}=await import('./board-label-check.mjs');
+    try { diagnostics.labelLayout=await checkBoardLabels(prepared.preview); }
+    catch (error) { fail(400,(prepared.preview.document.bodies?.length || prepared.preview.document.guideRims?.length ? '画板发布检查未通过。' : '画板标注检查未通过。')+error.message); }
+  }
+  if (prepared.captions)
+    diagnostics.captionReview = await reviewBoardCaptions(prepared.captions, judge, check);
   // Recheck the base revision/immutable replay after the asynchronous preflight.
-  return {...boardOperation(directory,chat,req,author),labelLayout};
+  return {...transactBoard(directory, chat, request, author, 'commit'), ...diagnostics};
 }
 
-export function boardOperation(directory, chat, req, author = 'assistant', prepare = false) {
+export function boardOperation(directory, chat, req, author = 'assistant') {
+  return transactBoard(directory, chat, req, author, 'local');
+}
+
+function transactBoard(directory, chat, req, author, phase) {
   const location = path.join(directory, 'state', 'chat-boards');
   fs.mkdirSync(location, {recursive: true});
   const db = new DatabaseSync(path.join(location, 'boards.sqlite'));
@@ -690,6 +701,20 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
     const head = rowAt.get(chat, id, Number.MAX_SAFE_INTEGER);
     let row = head;
     if (!head && !create) fail(404, '找不到这块画板。');
+    function preflight(document, captions, steps) {
+      // Only new assistant-authored scripts leave the machine. Browser edits stay local.
+      const review = captions?.length && author === 'assistant' && req.purpose !== 'drawing-tutorial';
+      if (captions && (!review || phase === 'local'))
+        validateBoardCaptions(document, captions, req.purpose, check);
+      if (phase !== 'prepare') return;
+      const layout = needsLabelCheck(document);
+      if (!layout && !review) return;
+      db.exec('ROLLBACK');
+      return {
+        preview:layout ? {document, steps:create ? automaticReplaySteps(document) : steps} : undefined,
+        captions:review ? {document, steps:captions} : undefined,
+      };
+    }
     // Keep authored narration with its recording so later scene edits retain the same chapters.
     let authoredSpatial = false;
     if (req.operation === 'replay' && Number.isSafeInteger(req.revision)) {
@@ -716,14 +741,11 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
         // Direct scene saves can also introduce chapters. Don't revalidate
         // historical narration when someone edits the scene around it.
         const chapters = next.spatial?.recording?.steps;
-        if (chapters && !isDeepStrictEqual(chapters, head && JSON.parse(head.doc).spatial?.recording?.steps))
-          validateBoardCaptions(next, chapters, req.purpose, check);
-        if (prepare) {
-          if (needsLabelCheck(next)) {
-            db.exec('ROLLBACK');
-            return {preview: create ? {document: next, steps: automaticReplaySteps(next)} : {document: next}};
-          }
-        }
+        const script = recording => recording?.steps?.map(step => step.caption.trim());
+        const changed = chapters && !isDeepStrictEqual(script(next.spatial.recording),
+          head && script(JSON.parse(head.doc).spatial?.recording));
+        const pending = preflight(next, changed ? chapters : undefined);
+        if (pending) return pending;
         row = {revision: (head?.revision ?? 0) + 1, author, doc};
         db.prepare('INSERT INTO boards VALUES(?,?,?,?,?)').run(chat, id, row.revision, author, doc);
         if (author === 'user') {
@@ -765,12 +787,9 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
       const steps = JSON.stringify(normalized);
       const replayId = createHash('sha256').update(JSON.stringify([chat, id, row.revision, steps])).digest('hex').slice(0, 24);
       if (firstReplay && firstReplay.id !== replayId) fail(409, '这块画板已有第一版的绘制过程。');
-      if (!firstReplay) validateBoardCaptions(document, normalized, req.purpose, check);
       checkMovingRims(document, normalized);
-      if (prepare && !firstReplay && needsLabelCheck(document)) {
-        db.exec('ROLLBACK');
-        return {preview:{document,steps:normalized}};
-      }
+      const pending = !firstReplay && preflight(document, normalized, normalized);
+      if (pending) return pending;
       db.prepare('INSERT OR IGNORE INTO board_replays VALUES(?,?,?,?,?)').run(chat, replayId, id, row.revision, steps);
       db.exec('COMMIT');
       return {replayId, id, revision: row.revision};

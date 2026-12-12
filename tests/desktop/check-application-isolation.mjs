@@ -24,7 +24,8 @@ const assistantMessagesOnly = process.argv.includes('--assistant-messages-only')
 const namedChatOnly = process.argv.includes('--chat-entries-only');
 const settingsOnly = process.argv.includes('--model-settings-only');
 const directoryCheckpointOnly = process.argv.includes('--directory-checkpoint-only');
-const mockCodex = directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
+const worldTextOnly = process.argv.includes('--world-monitor-text-only');
+const mockCodex = worldTextOnly || directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -746,6 +747,61 @@ async function verifyDirectoryCheckpoint(core) {
     ['a', 'new.txt', '目录']);
 }
 
+async function verifyWorldTextRestart(core) {
+  // Exercise the real text pool without starting the external news services.
+  const startPool = async () => {
+    await gt(`LoomApplications attempt: 'world-monitor-text' during: [ | pool |
+      LoomApplications load: 'world-monitor-text.st'.
+      pool := Smalltalk globals at: #LoomWorldText.
+      (Smalltalk globals at: #LoomNativeCodexHost) settings models: (pool tiers collect: [:tier |
+        Dictionary new at: 'model' put: (pool modelFor: tier); at: 'displayName' put: tier;
+          at: 'supportedReasoningEfforts' put: {Dictionary new at: 'reasoningEffort' put: 'medium'; yourself}; yourself]).
+      pool start ]`, 'start-world-text');
+    await waitForApplication('world-monitor-text', 'ready');
+  };
+  await waitForApplication('world-monitor', 'disabled');
+  await startPool();
+  await gt(`LoomWorldText class compile: 'complete: payload on: worker
+    ^ ''completed by '', worker'.
+    Smalltalk globals at: #LoomTestWorldMethod put: (LoomWorldText class >> #dispatch).
+    Smalltalk globals at: #LoomTestWorldHost put: (Smalltalk globals at: #LoomNativeCodexHost).
+    true`, 'record-world-dispatch');
+  fs.writeFileSync(path.join(ipc, 'stop.json'), '{}');
+  await stoppedAfter(true, 100000);
+  assert.equal(path.resolve(read(sessionFile).image), new CheckpointStorage(fixture).verify().image);
+
+  const file = path.join(fixture, 'state/worldmonitor/text.sqlite');
+  const db = new DatabaseSync(file);
+  try {
+    const enqueue = db.prepare("INSERT INTO jobs(id,tier,operation,payload,state,created,updated) VALUES(?,?,?,?,'queued',?,?)");
+    for (const [tier, operation] of [['luna', 'classify'], ['sol', 'synthesize']]) {
+      enqueue.run('restart-' + tier, tier, operation, JSON.stringify({operation}), Date.now(), Date.now());
+    }
+  } finally { db.close(); }
+
+  await start(core.pid);
+  await waitForApplication('world-monitor', 'disabled');
+  const reader = new DatabaseSync(file, {readOnly: true, timeout: 5000});
+  try {
+    const jobs = reader.prepare('SELECT tier,state,worker,content,error FROM jobs ORDER BY tier');
+    await gt('(LoomWorldText instVarNamed: #mutex) critical: [LoomWorldText dispatch]. true', 'dispatch-before-ready');
+    assert.deepEqual(jobs.all().map(job => job.state), ['queued', 'queued']);
+    await startPool();
+    assert.deepEqual(await gt(`{ (LoomWorldText class >> #dispatch) == LoomTestWorldMethod.
+      (Smalltalk globals at: #LoomNativeCodexHost) ~~ LoomTestWorldHost.
+      LoomWorldText codexHost == (Smalltalk globals at: #LoomNativeCodexHost).
+      LoomWorldText codexHost isCurrent }`, 'world-host-after-restart'), [true, true, true, true]);
+    await until('restored pool finishes waiting jobs', () =>
+      jobs.all().every(job => !['queued', 'running'].includes(job.state)), 15000);
+    for (const job of jobs.all()) {
+      assert.equal(job.state, 'done', job.error);
+      assert.equal(job.worker, 'wm-' + job.tier + '-01');
+      assert.equal(job.content, 'completed by ' + job.worker);
+    }
+    assert.equal(reader.prepare("SELECT count(*) AS n FROM worker_attempts WHERE state='done'").get().n, 2);
+  } finally { reader.close(); }
+}
+
 async function run() {
   fs.cpSync(path.join(root, 'src'), path.join(fixture, 'src'), {recursive: true});
   fs.mkdirSync(path.join(fixture, 'tests'));
@@ -774,9 +830,16 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!worldTextOnly && !genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (worldTextOnly) {
+    await verifyWorldTextRestart(core);
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-world-text-fixture');
+    await stoppedAfter(false);
+    console.log('World Monitor text dispatch after saved image restart passed.');
+    return;
+  }
   if (directoryCheckpointOnly) {
     await verifyDirectoryCheckpoint(core);
     await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-directory-fixture');

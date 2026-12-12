@@ -16,6 +16,10 @@ pool compile: 'initializeAt: directory
   self tiers do: [:tier | db execute: ''INSERT OR IGNORE INTO pools VALUES (?,2)'' values: {tier}]]'.
 pool compile: 'database: block
  ^ LMExecution nativeStateCritical: [ LMSqliteDatabase new during: block on: file ]'.
+pool compile: 'codexHost
+ "The pool survives image restore. Bootstrap removes and recreates the host binding,
+ so a direct global reference in a cached method would keep the retired host."
+ ^ Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [nil]'.
 pool compile: 'tiers
  ^ #(''luna'' ''terra'' ''sol'')'.
 pool compile: 'modelFor: tier
@@ -61,7 +65,7 @@ pool compile: 'resize: tier to: count
  ^ self status'.
 pool compile: 'provision: tier count: count
  | registry label |
- registry := LoomNativeCodexHost registry.
+ registry := self codexHost registry.
  label := ''World Monitor · '', tier, '' Medium''.
  1 to: count do: [:slot | | id record |
   id := ''wm-'', tier, ''-'', (slot asString padLeftTo: 2 with: $0).
@@ -73,12 +77,13 @@ pool compile: 'provision: tier count: count
   self configure: id for: tier.
   self database: [:db | db execute: ''INSERT OR IGNORE INTO workers(id,tier,slot) VALUES (?,?,?)'' values: {id. tier. slot}] ]'.
 pool compile: 'configure: id for: tier
- | registry desired current |
- registry := LoomNativeCodexHost registry.
+ | host registry desired current |
+ host := self codexHost.
+ registry := host registry.
  desired := Dictionary new at: ''model'' put: (self modelFor: tier); at: ''effort'' put: ''medium''; at: ''fast'' put: false; yourself.
  current := registry modelConfigurationForClient: ''loom.'', id.
  (current at: ''settings'') = desired ifFalse: [
-  LoomNativeCodexHost settings save: desired forSession: (registry session: id)]'.
+  host settings save: desired forSession: (registry session: id)]'.
 pool compile: 'reconcile
  "Disk can be newer than the image. Keep only calls whose saved GT process still owns the same job."
  | live |
@@ -96,11 +101,14 @@ pool compile: 'dispatchLoop
   [mutex critical: [self dispatch. lastError := nil]] on: Error do: [:ex | lastError := ex messageText].
   (Delay forSeconds: 1) wait ]'.
 pool compile: 'dispatch
- | waiting paused |
- (LoomNativeCodexHost isCurrent and: [LoomNativeCodexHost isStopping not]) ifFalse: [^ self].
+ | host waiting paused |
+ host := self codexHost.
+ (host notNil and: [host isCurrent and: [host isStopping not]]) ifFalse: [^ self].
+ "A restored dispatch loop can wake before startup has reconciled active jobs."
+ ((LoomApplications statusFor: ''world-monitor-text'') at: ''phase'') = ''ready'' ifFalse: [^ self].
  waiting := self database: [:db | db execute: ''SELECT DISTINCT j.tier FROM jobs j JOIN pools p ON p.tier=j.tier WHERE j.state=''''queued'''' AND p.desired>0''].
  waiting ifEmpty: [^ self].
- paused := LoomNativeCodexHost registry pausedSessionIds.
+ paused := host registry pausedSessionIds.
  waiting do: [:tier | | workers |
   workers := self database: [:db | db execute: ''SELECT w.id FROM workers w JOIN pools p USING(tier) WHERE w.tier=? AND w.slot<=p.desired ORDER BY w.last_used,w.slot'' values: {tier}].
   workers do: [:id |
@@ -152,7 +160,7 @@ pool compile: 'embeddingStatus
  ^ self database: [:db | self embeddingStatusIn: db]'.
 pool compile: 'status
  ^ mutex critical: [ | paused groups embedding |
-  paused := LoomNativeCodexHost registry pausedSessionIds.
+  paused := self codexHost registry pausedSessionIds.
   groups := self database: [:db | embedding := self embeddingStatusIn: db.
    self tiers collect: [:tier | | desired counts workers |
    desired := (db execute: ''SELECT desired FROM pools WHERE tier=?'' values: {tier}) first asInteger.

@@ -91,12 +91,21 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
   const toolbarStatus = () => ({current: settings.current, modelLabel: 'Fixture Model', contextPercent,
     weeklyPercent: 20, canRotate: settings.threadId !== null});
   const jokeRuns = [];
+  let codeToken = {holder:'main', revision:0, eligibleSessionIds:['main']};
+  const transfers = [];
   let reminders = {revision:0, items:[]};
   const projectReminders = new Map(['alpha', '项目 & B'].map(id => [id, {revision:0, items:[]}]));
   const bridge = {
     mobiusRead: async spec => ({account:spec.account, project:spec.project, limit:spec.limit}),
     startJoke: id => { const run = {id, status: 'running'}; jokeRuns.push(run); return run; },
     jokeRuns: () => jokeRuns,
+    codeToken: () => codeToken,
+    transferCodeToken: (target, revision) => {
+      transfers.push({target, revision});
+      if (revision !== codeToken.revision) return null;
+      codeToken = {...codeToken, holder:target, revision:revision + 1};
+      return codeToken;
+    },
     globalReminders: () => reminders,
     resizeWorldText: (group, desired) => { assert.equal(group, 'terra'); assert.equal(desired, 3); },
     saveGlobalReminders: (items, revision) => revision === reminders.revision ?
@@ -442,6 +451,47 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal(response.status, 202);
     assert.deepEqual(JSON.parse(response.body), {run: {id, status: 'running'}});
     assert.deepEqual(JSON.parse((await request(lan, route, {headers: {Cookie}})).body), {runs: jokeRuns});
+  });
+  await t.test('code token transfers are authenticated, global and limited to eligible chat sessions', async () => {
+    const route = '/api/code-token';
+    const read = (path = route, headers = {Cookie}) => request(lan, path, {headers});
+    const save = (body, headers = {Cookie, Origin:lan}, path = route) => request(lan, path, {
+      method:'POST', headers:{'Content-Type':'application/json', ...headers}, body:JSON.stringify(body)});
+    const {sessions} = JSON.parse((await read('/api/chat-entries')).body);
+    const target = sessions.find(id => id !== 'main');
+    const valid = {target, revision:0};
+    assert.equal((await read(route, {})).status, 401);
+    assert.equal((await save(valid, {Origin:lan})).status, 401);
+    assert.equal((await read(route, {Cookie, Origin:publicOrigin})).status, 403);
+    assert.equal((await read(route, {Cookie, 'Sec-Fetch-Site':'cross-site'})).status, 403);
+    assert.equal((await save(valid, {Cookie, Origin:otherPort})).status, 403);
+    assert.equal((await read('/api/chat/main/code-token')).status, 404);
+    assert.equal((await save(valid, undefined, '/api/chat/main/code-token')).status, 404);
+    assert.equal((await read(route + '?session=main')).status, 400);
+    assert.equal((await save(valid, undefined, route + '?session=main')).status, 400);
+    assert.equal((await save(valid, {Cookie, Origin:lan, 'Content-Type':'text/plain'})).status, 415);
+    assert.equal((await save({target:'x'.repeat(1100), revision:0})).status, 413);
+    assert.deepEqual(JSON.parse((await read()).body), codeToken);
+    // Registration alone does not qualify a session excluded by the runtime (e.g. a pool worker).
+    assert.equal((await save(valid)).status, 400);
+    for (const body of [null, {}, {target:'main'}, {target:'main', revision:'0'}, {target:'main', revision:-1},
+      {target:'main', revision:0.5}, {target:'main', revision:0, holder:'main'}, {target:'unregistered', revision:0}]) {
+      assert.equal((await save(body)).status, 400, JSON.stringify(body));
+    }
+    assert.deepEqual(transfers, []);
+    if (!target) return; // A main-only installation cannot transfer to another chat.
+    codeToken.eligibleSessionIds.push(target);
+    const saved = await save(valid);
+    assert.equal(saved.status, 200);
+    const expected = {holder:target, revision:1, eligibleSessionIds:['main',target]};
+    assert.deepEqual(JSON.parse(saved.body), expected);
+    const takeBack = revision => request(publicOrigin, route, {method:'POST',
+      headers:{Authorization, Origin:publicOrigin, 'Content-Type':'application/json'}, body:JSON.stringify({target:'main', revision})});
+    assert.equal((await takeBack(0)).status, 409);
+    assert.deepEqual(JSON.parse((await read()).body), expected);
+    assert.equal((await takeBack(1)).status, 200);
+    assert.deepEqual(JSON.parse((await read()).body), {...expected, holder:'main', revision:2});
+    assert.deepEqual(transfers, [valid, {target:'main', revision:0}, {target:'main', revision:1}]);
   });
   await t.test('global reminders support authenticated editing and reject stale revisions', async () => {
     const route = '/api/business/global-reminders';

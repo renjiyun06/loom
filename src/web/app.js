@@ -537,6 +537,7 @@ const activityClient = {
     headers: cursor ? {Accept: "text/event-stream", "Last-Event-ID": cursor} : {Accept: "text/event-stream"}}),
   onUnauthorized: () => leaveChat(signInExpired),
 };
+const codeToken = window.LoomCodeToken?.create({api, onUnauthorized: activityClient.onUnauthorized, showError});
 async function openArtifactViewer(target, trigger) {
   const generation = session;
   try {
@@ -575,7 +576,7 @@ function syncBusinessPage(visible) {
   }
   if (businessLoad) return;
   businessLoad = import("./business-page.js").then(({createBusinessPage}) => {
-    businessPage = createBusinessPage({...activityClient, createCardMessages, sessionChat: businessSessionChat(), isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
+    businessPage = createBusinessPage({...activityClient, codeToken, createCardMessages, sessionChat: businessSessionChat(), isInteractiveChat: id => registeredChats.includes(id), onVoiceInput: id => {
       if (recording && recording.chatId !== id) return;
       $("businessVoicePanel").dataset.session = id;
       closeInlineVoice();
@@ -1580,6 +1581,7 @@ function showGlobalSettings() {
   setGlobalSaving(false);
   renderNotificationSetting();
   globalSettingsDialog.showModal();
+  codeToken?.refresh();
 }
 function setGlobalSaving(saving) {
   $("globalSettingsFields").disabled = saving;
@@ -1731,6 +1733,7 @@ function resetChatView(switching = false) {
   nextToolbarRead = 0;
   if (settingsDialog.open) settingsDialog.close();
   if (!switching && globalSettingsDialog.open) globalSettingsDialog.close();
+  if (!switching) codeToken?.reset();
   showToolbarNotice();
   // The floating toolbar keeps its own destination when a canvas chat opens or closes.
   if (!switching || !inlineVoice.dataset.recipient) closeInlineVoice();

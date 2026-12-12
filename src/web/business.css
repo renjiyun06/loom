@@ -5,6 +5,36 @@
   min-height: 0;
   color: var(--ink);
 }
+#businessCodeToken {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding-inline: max(.75rem, env(safe-area-inset-left)) max(.75rem, env(safe-area-inset-right));
+  border-bottom: var(--border-width) solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font: var(--type-small)/var(--leading-body) var(--font-reading);
+}
+#businessCodeToken > span {
+  display: flex;
+  align-items: baseline;
+  gap: .35rem;
+  min-width: 0;
+  white-space: nowrap;
+}
+#businessCodeTokenHolder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+}
+#businessCodeTokenTransfer {
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
 .business-stage {
   --bc-glyph-color: var(--business-glyph-ink);
   --bc-glyph-stroke: var(--business-glyph-stroke);

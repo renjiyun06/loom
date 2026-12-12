@@ -51,9 +51,50 @@ function watchTopology({api, ...callbacks}) {
     onError(message, error, timedOut) { callbacks.onError(timedOut ? "读取交办超时。" : error.message || message); }});
 }
 
-export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, sessionChat}) {
+function createCodeTokenBar(codeToken) {
+  const bar = document.createElement("div");
+  bar.id = "businessCodeToken";
+  const holder = document.createElement("strong");
+  holder.id = "businessCodeTokenHolder";
+  const status = document.createElement("span");
+  status.setAttribute("role", "status");
+  status.setAttribute("aria-atomic", "true");
+  const transfer = document.createElement("button");
+  transfer.type = "button";
+  transfer.id = "businessCodeTokenTransfer";
+  transfer.className = "quiet";
+  transfer.textContent = "转交";
+  transfer.setAttribute("aria-haspopup", "dialog");
+  transfer.setAttribute("aria-controls", "codeTokenDialog");
+  transfer.setAttribute("aria-label", "转交代码修改权");
+  transfer.addEventListener("click", () => codeToken.open());
+  bar.append(status, transfer);
+  let unsubscribe;
+  function render(overview) {
+    const name = overview?.holder || "暂不可用";
+    if (holder.textContent === name) return;
+    holder.textContent = name;
+    status.replaceChildren("代码修改权", holder, overview?.holder ? "持有" : "");
+  }
+  return {
+    show(stage) {
+      // The phone stage moves between the activity drawer and the full page.
+      if (bar.nextElementSibling !== stage) stage.before(bar);
+      if (unsubscribe) return;
+      unsubscribe = codeToken.subscribe(render);
+      codeToken.refresh();
+    },
+    pause() {
+      unsubscribe?.();
+      unsubscribe = null;
+    },
+  };
+}
+
+export function createBusinessPage({api, openOverview, openSummaries, renderReply, onUnauthorized, onVoiceInput, isInteractiveChat, createCardMessages, sessionChat, codeToken}) {
   const byId = id => document.getElementById(id);
   const notices = [byId("businessNotice"), byId("phoneBusinessNotice")];
+  const tokenBar = codeToken && createCodeTokenBar(codeToken);
   const voicePanel = byId("businessVoicePanel");
   const sessions = new Map();
   let topology, topologyKey, sources, sourcesKey, cursor, recentCount;
@@ -210,11 +251,12 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
 
   function show(phone) {
     const next = phone ? phoneCanvas : desktopCanvas;
-    if (visible && canvas === next) return;
     if (canvas !== next) {
       hide();
       canvas = next;
     }
+    tokenBar?.show(notices[phone ? 1 : 0].parentElement);
+    if (visible) return;
     visible = true;
     canvas.resize();
     schedulePaint();
@@ -229,6 +271,7 @@ export function createBusinessPage({api, openOverview, openSummaries, renderRepl
     // A background browser tab keeps its mounted panel, editor and camera.
     if (!visible) return;
     visible = false;
+    tokenBar?.pause();
     requests.stop();
     overview.stop();
     details.hide();

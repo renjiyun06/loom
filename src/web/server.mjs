@@ -87,6 +87,7 @@ const assets = new Map([
   ['/vendor/chord-geometry.mjs', ['vendor/chord-geometry.mjs', 'text/javascript; charset=utf-8']],
   ['/vendor/katex.min.js', ['node_modules/katex/dist/katex.min.js', 'text/javascript; charset=utf-8']],
   ['/artifact-viewer.js', ['artifact-viewer.js', 'text/javascript; charset=utf-8']],
+  ['/code-token.js', ['code-token.js', 'text/javascript; charset=utf-8']],
   ['/business-page.js', ['business-page.js', 'text/javascript; charset=utf-8']],
   ['/business-playback.js', ['business-playback.js', 'text/javascript; charset=utf-8']],
   ['/business-components.js', ['business-components.js', 'text/javascript; charset=utf-8']],
@@ -218,6 +219,8 @@ const liveActions = {
   businessInventory: () => gt('LMWebConversation businessInventory'),
   worldTextStatus: () => gt('LoomWorldText status'),
   resizeWorldText: (group, desired) => gt(`LoomWorldText resize: ${smalltalkString(group)} to: ${desired}`, 30000),
+  codeToken: () => gt('LoomCodeToken overview'),
+  transferCodeToken: (target, revision) => gt(`LoomCodeToken transferTo: ${smalltalkString(target)} revision: ${revision}`),
   globalReminders: () => gt('LoomNativeCodexHost registry globalReminders'),
   saveGlobalReminders: (items, revision) => gt(`LoomNativeCodexHost registry saveGlobalReminders: ${smalltalkJson(items)} revision: ${revision}`),
   projectReminders: id => gt(`LoomNativeCodexHost registry projectRemindersFor: ${smalltalkString(id)}`),
@@ -742,7 +745,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     url.pathname = routePath;
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
-      '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
+      '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues', '/api/code-token',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
       '/api/business/sources', '/api/business/recent-chats', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders', '/api/business/project-reminders',
       '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
@@ -791,6 +794,19 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, {ready: Boolean(service?.ok && service.headers.get('content-type')?.includes('text/html'))});
     } else if (method === 'GET' && url.pathname === '/api/chat-entries') {
       respond(response, 200, {sessions: chatEntryIds});
+    } else if (url.pathname === '/api/code-token' && ['GET','POST'].includes(method)) {
+      if (url.searchParams.size) throw new WebError(400, '代码修改权不接受查询参数。');
+      if (method === 'GET') return respond(response, 200, await bridge.codeToken());
+      const body = await jsonBody(request, 1024, '代码修改权');
+      const {target, revision} = body ?? {};
+      if (!Number.isSafeInteger(revision) || revision < 0 || !chatEntryIds.includes(target) ||
+          Object.keys(body).some(key => key !== 'revision' && key !== 'target') ||
+          !(await bridge.codeToken()).eligibleSessionIds.includes(target)) {
+        throw new WebError(400, '请选择可接收代码修改权的交互会话，并提供当前版本号。');
+      }
+      const saved = await bridge.transferCodeToken(target, revision);
+      if (!saved) throw new WebError(409, '代码修改权已在其他窗口转交，请刷新后重试。');
+      respond(response, 200, saved);
     } else if (url.pathname === '/api/business/recent-chats' && method === 'GET') {
       respond(response, 200, recentChats(businessRoot, overviewDatabase, chatEntryIds, loginSessions.db, username));
     } else if (url.pathname === '/api/business/recent-chats' && method === 'POST') {

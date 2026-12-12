@@ -3872,13 +3872,78 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
   await page.waitForSelector('#recordButton', {visible: true});
 }
 
+async function verifyCodeToken(page, origin, token) {
+  const dialog = '#codeTokenDialog';
+  const opened = dialog + '[open]';
+  const holder = '#businessCodeTokenHolder';
+  const check = (selector, id) => page.waitForFunction((s, value) =>
+    document.querySelector(s)?.textContent === value, {}, selector, id);
+  async function choose(id) {
+    await page.waitForSelector(opened + ' .picker-field:enabled', {visible:true});
+    await page.click(opened + ' .picker-field');
+    const option = opened + ' [role=option]';
+    assert.deepEqual(await page.$$eval(option, nodes => nodes.map(n => n.textContent)), [id]);
+    await page.click(option);
+    await page.waitForSelector('#submitCodeToken:enabled');
+  }
+  await page.goto(origin + '#business');
+  await check(holder, 'main');
+  await page.click('#businessCodeTokenTransfer');
+  await choose('cedar');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(opened, {hidden:true});
+  assert.equal(token.revision, 0);
+  await page.click('#openGlobalSettings');
+  await check('#globalCodeTokenHolder', 'main');
+  await page.click('#boardAutoReplay');
+  const draft = await page.$eval('#boardAutoReplay', el => el.checked);
+  await page.click('#openCodeToken');
+  await choose('cedar');
+  await page.click('#submitCodeToken');
+  await page.waitForSelector(opened, {hidden:true});
+  await check('#globalCodeTokenHolder', 'cedar');
+  await check(holder, 'cedar');
+  assert.equal(await page.$eval('#boardAutoReplay', el => el.checked), draft);
+  await page.click('#closeGlobalSettings');
+  assert.equal(token.revision, 1);
+  await page.click('#businessCodeTokenTransfer');
+  await choose('main');
+  token.revision += 2; // Another window transferred away and back.
+  await page.click('#submitCodeToken');
+  await page.waitForSelector('#codeTokenError:not([hidden])', {visible:true});
+  assert.equal(token.holder, 'cedar');
+  assert.equal(await page.$eval('#submitCodeToken', el => el.disabled), true);
+  await choose('main');
+  await page.click('#submitCodeToken');
+  await check(holder, 'main');
+  assert.equal(token.revision, 4);
+  assert.equal(await page.$('#businessCodeToken [title], #codeTokenDialog [title]'), null);
+  await page.setViewport({width:320, height:760, isMobile:true, hasTouch:true});
+  await page.goto(origin + '#chat');
+  await page.waitForSelector('#phoneActivityToggle', {visible:true});
+  await page.focus('#phoneActivityToggle');
+  await page.keyboard.press('ArrowUp');
+  await page.waitForSelector('#phoneBusinessTab', {visible:true});
+  await page.tap('#phoneBusinessTab');
+  await check('#phoneBusinessPanel ' + holder, 'main');
+  await page.tap('#businessCodeTokenTransfer');
+  await page.waitForSelector(opened + ' .picker-field:enabled', {visible:true});
+  assert.ok(await page.$eval(dialog, el => el.scrollWidth <= el.clientWidth));
+  await page.tap('#closeCodeToken');
+  await page.goto(origin + '?phone#business');
+  await check('#businessPage ' + holder, 'main');
+  await page.waitForSelector('#businessCodeTokenTransfer', {visible:true});
+  assert.ok(await page.$eval('#businessCodeToken', el => el.scrollWidth <= el.clientWidth));
+}
+
 async function run() {
   const errors = [];
   const worldMetricsOnly = process.argv.includes('--world-metrics-only');
   const worldMonitorOnly = process.argv.includes('--world-monitor-only');
   const linksOnly = process.argv.includes('--business-links-only');
   const projectRemindersOnly = process.argv.includes('--project-reminders-only');
-  const businessOnly = linksOnly || worldMetricsOnly || projectRemindersOnly || process.argv.includes('--business-only');
+  const tokenOnly = process.argv.includes('--code-token-only');
+  const businessOnly = linksOnly || worldMetricsOnly || projectRemindersOnly || tokenOnly || process.argv.includes('--business-only');
   const extensionOnly = process.argv.includes('--extension-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
@@ -3950,6 +4015,7 @@ async function run() {
     ['/world-monitor-reader.js', ['world-monitor-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
+    ['/code-token.js', ['code-token.js', 'application/javascript']],
     ['/material-index-card.js', ['material-index-card.js', 'application/javascript']],
     ['/mobius-card.js', ['mobius-card.js', 'application/javascript']],
     ['/metadata-row.js', ['metadata-row.js', 'application/javascript']],
@@ -4035,6 +4101,7 @@ async function run() {
   let queueReads = 0;
   const sessionListReads = [];
   const chatEntryIds = chatOnly ? ['main', 'daily', 'cedar'] : ['main', 'cedar'];
+  const codeToken = {holder:'main', revision:0, eligibleSessionIds:chatEntryIds};
   const scopedActivityReads = [];
   const visits = new Map();
   const chatActivity = new Map([['cedar',Date.now()-1000]]);
@@ -4103,6 +4170,16 @@ async function run() {
     }
     if (pathname === '/api/chat-entries') return request.respond({contentType: 'application/json',
       body: JSON.stringify({sessions: chatEntryIds})});
+    if (pathname === '/api/code-token') {
+      if (request.method() === 'POST') {
+        const {target, revision} = JSON.parse(request.postData());
+        if (revision !== codeToken.revision) return request.respond({status:409, body:'{}'});
+        assert.ok(chatEntryIds.includes(target));
+        codeToken.holder = target;
+        codeToken.revision++;
+      }
+      return request.respond({contentType:'application/json', body:JSON.stringify(codeToken)});
+    }
     if (pathname === '/api/mode' || pathname === '/api/chat/cedar/mode') {
       const owner = pathname.includes('/cedar/') ? 'cedar' : 'main';
       if (request.method() === 'POST') {
@@ -5009,6 +5086,13 @@ async function run() {
     await verifyWorkspaceVoice(shell, origin);
     assert.deepEqual(errors, []);
     console.log('Business-only corner microphone, chat recording, navigation, retry and focus recovery passed.');
+    return;
+  }
+  if (tokenOnly) {
+    firstState.resolve();
+    await verifyCodeToken(shell, origin, codeToken);
+    assert.deepEqual(errors, []);
+    console.log('Code token passed on Business, Global Settings, the phone page and drawer.');
     return;
   }
   if (projectRemindersOnly) {

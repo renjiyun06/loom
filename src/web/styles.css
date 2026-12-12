@@ -1028,6 +1028,10 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .settings-actions { gap: .75rem; }
 .settings-feedback { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .settings-actions .settings-action { background: var(--active); }
+.code-token-row { display: flex; align-items: center; justify-content: space-between; gap: .45rem; min-width: 0; }
+.code-token-row span, #codeTokenHolder { min-width: 0; overflow-wrap: anywhere; }
+#codeTokenFields { grid-auto-rows: auto; }
+#codeTokenFields .settings-note { font-size: inherit; }
 .message-scroll { overflow: auto; scrollbar-gutter: stable both-edges; overscroll-behavior: contain; overflow-anchor: none; font-size: var(--type-body); }
 .message-scroll:focus-visible { outline: none; }
 .history {

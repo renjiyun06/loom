@@ -625,6 +625,8 @@ async function verifyModelSettings() {
   assert.equal(nativeContract, 'GT Codex contract passed');
   assert.equal(await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-project-reminders.st') contents",
     'project-reminders'), 'Project reminders passed');
+  assert.equal(await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'tests' / 'gt-code-token.st') contents",
+    'code-token'), 'Code token passed');
   const defaults = read(path.join(fixture, 'config/codex.json'));
   const override = {model: 'offline', effort: defaults.effort === 'medium' ? 'high' : 'medium', fast: !defaults.fast};
   const turnSettings = async (sessionId, label, expected) => {
@@ -810,6 +812,7 @@ async function run() {
   fs.copyFileSync(path.join(root, 'tests/gt-voice-recovery.st'), path.join(fixture, 'tests/gt-voice-recovery.st'));
   fs.copyFileSync(path.join(root, 'tests/gt-codex-contract.st'), path.join(fixture, 'tests/gt-codex-contract.st'));
   fs.copyFileSync(path.join(root, 'tests/gt-project-reminders.st'), path.join(fixture, 'tests/gt-project-reminders.st'));
+  fs.copyFileSync(path.join(root, 'tests/gt-code-token.st'), path.join(fixture, 'tests/gt-code-token.st'));
   fs.copyFileSync(path.join(root, 'tests/gt-invocation-cancellation.st'), path.join(fixture, 'tests/gt-invocation-cancellation.st'));
   fs.copyFileSync(path.join(root, 'tests/gt-scheduler.st'), path.join(fixture, 'tests/gt-scheduler.st'));
   fs.mkdirSync(path.join(fixture, 'config'));

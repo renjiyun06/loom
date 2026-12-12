@@ -482,7 +482,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
   const markerId = "business-canvas-arrow-" + (++canvasCount);
   const defs = element("defs");
   const marker = element("marker", { id: markerId, viewBox: "0 0 10 10", refX: 9, refY: 5,
-    markerWidth: 8, markerHeight: 8, orient: "auto", markerUnits: "userSpaceOnUse" });
+    markerWidth: 8, markerHeight: 8, orient: "auto-start-reverse", markerUnits: "userSpaceOnUse" });
   marker.append(element("path", { class: "bc-arrow", d: "M0 0L10 5L0 10L2 5Z", fill: "currentColor" }));
   defs.append(marker);
   const world = element("g", { class: "bc-world" });
@@ -802,10 +802,12 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       const group = nodeGroups.get(action.node);
       return group ? { action, group } : null;
     }
-    const edge = edges.find(item => item.source === action.source && item.target === action.target);
+    const edge = edges.find(item =>
+      (item.source === action.source && item.target === action.target) ||
+      (item.bidirectional && item.source === action.target && item.target === action.source));
     const group = edgeGroups.get(edge?.id);
     return group && nodes.has(action.source) && nodes.has(action.target)
-      ? { action, group, line: group.querySelector(".bc-edge-line") } : null;
+      ? { action, group, reverse: edge.source !== action.source, line: group.querySelector(".bc-edge-line") } : null;
   }
   function finishFlight(completed) {
     if (!flight) return;
@@ -818,13 +820,16 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     if (f.group && !routeFrame) routeFrame = requestAnimationFrame(drawEdges);
     f.resolve(completed && !!f.group);
   }
+  function positionDot(f) {
+    const point = f.line.getPointAtLength(f.length * (f.reverse ? 1 - f.progress : f.progress));
+    f.dot.setAttribute("cx", point.x);
+    f.dot.setAttribute("cy", point.y);
+  }
   function positionFlight() {
     if (!flight?.line) return;
     const f = flight;
     f.length = f.line.getTotalLength();
-    const point = f.line.getPointAtLength(f.length * f.progress);
-    f.dot.setAttribute("cx", point.x);
-    f.dot.setAttribute("cy", point.y);
+    positionDot(f);
     const label = f.group.querySelector(".bc-edge-label");
     const mid = f.line.getPointAtLength(f.length/2);
     f.label.setAttribute("x", label.getAttribute("x") ?? mid.x);
@@ -869,9 +874,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       function tick(now) {
         if (flight !== f) return;
         f.progress = clamp((now-started)/duration, 0, 1);
-        const p = f.line.getPointAtLength(f.length * f.progress);
-        f.dot.setAttribute("cx", p.x);
-        f.dot.setAttribute("cy", p.y);
+        positionDot(f);
         if (f.progress < 1) f.frame = requestAnimationFrame(tick);
         else f.timer = setTimeout(() => finishFlight(true), 250);
       }
@@ -919,8 +922,12 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       }
       const points = edgeRoute(routed, source, target, blocks, originalRoute || !!target.preview, lanes.get(e));
       routes.push(...points);
-      const [tipX, tipY] = points.at(-1);
-      labelBlocks.push([tipX-9, tipY-9, tipX+9, tipY+9]);
+      const line = group.children[1];
+      if (e.bidirectional) line.setAttribute("marker-start", "url(#" + markerId + ")");
+      else line.removeAttribute("marker-start");
+      for (const [x, y] of e.bidirectional ? [points[0], points.at(-1)] : [points.at(-1)]) {
+        labelBlocks.push([x-9, y-9, x+9, y+9]);
+      }
       for (let i = 1; i < points.length; i++) {
         const [ax, ay] = points[i - 1], [bx, by] = points[i];
         tracks.push({id: e.id, box: [Math.min(ax, bx) - trackPad, Math.min(ay, by) - trackPad,
@@ -930,7 +937,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
       if (minimap) miniEdges.push(d);
       group.classList.toggle("is-active", !!e.active);
       group.children[0].setAttribute("d", d);
-      group.children[1].setAttribute("d", d);
+      line.setAttribute("d", d);
       const label = String(e.label ?? ""), text = group.children[2];
       if (text.textContent !== label) text.textContent = label;
       const displayed = flight?.group === group && flight.line ? flight.label : text;
@@ -1238,7 +1245,7 @@ export function createBusinessCanvas({ svg, minimap, onZoomChange, onVoiceInput,
     nodes = next;
     const geometry = JSON.stringify([...nodes.values()].map(n => [n.id,n.data.x,n.data.y,n.data.width,n.data.height]));
     const signature = JSON.stringify([geometry, exampleLayer, edges.map(e =>
-      [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,e.branchOffset,!!e.active])]);
+      [e.id,e.source,e.target,e.label,e.fromSide,e.toSide,e.fromPort,e.toPort,e.via,e.branchOffset,!!e.active,!!e.bidirectional])]);
     if (signature !== previousSignature) {
       previousSignature = signature;
       drawEdges();

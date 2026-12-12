@@ -99,8 +99,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     edge(id, parent, child, label, "right", "left").branchOffset = branchOffset;
   }
 
-  // A session can send and receive at once. Leave room on both sides of the
-  // relay for the combined label, including beyond the last vertical lane.
+  // Leave room between the relay and the sessions for live status and playback.
   const left = 28, center = 420, right = 840;
   const firstSessionY = 178, sessionWidth = 236, sessionHeight = SESSION_ACTIVITY_TOP + CARD_TAB_ROW_HEIGHT + 10, rowGap = sessionHeight + 20;
   const relayHeight = 96;
@@ -207,12 +206,14 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     if (embedding?.running) vector.state = "running";
     edge("world-embeddings-route", dispatcher, vector, "向量", "right", "left", .94, .5, [], !!embedding?.running);
   }
-  // Keep a session in the same place as its work changes. Direction and activity
-  // come from its own requests, so the left and right columns do not assign roles.
+  // Pool workers stay in their model group and join the relay only while involved.
+  const participants = new Set(requests.flatMap(row => [row.from, row.to]));
+  const rightLinks = peers + [...poolSlots.keys()].filter(id => participants.has(id)).length;
+  let rightIndex = 0;
   for (const [index, [name, row]] of registered.entries()) {
     const pool = poolSlots.get(name);
     const {state, effort, fast, contextPercent} = row;
-    const isLeft = index === 0;
+    const isLeft = !pool && index === 0;
     const peerIndex = index - 1;
     const y = isLeft ? firstSessionY : firstSessionY + peerIndex * rowGap;
     const own = requests.filter(row => row.from === name || row.to === name);
@@ -245,48 +246,39 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
 
     const sent = own.filter(row => row.from === name);
     const received = own.filter(row => row.to === name);
-    const canSend = sent.length > 0 || (!received.length && isLeft);
-    const canReceive = received.length > 0 || (!sent.length && !isLeft);
-    const incoming = [], outgoing = [];
-    if (canSend) {
-      outgoing.push("提交委托");
-      incoming.push("送回应答");
-    }
-    if (canReceive) {
-      outgoing.push("交回成果");
-      incoming.push("派发委托");
-    }
     const sentPhases = new Map(sent.map(row => [row.phase.key, row.phase.label]));
     const receivedPhases = new Map(received.map(row => [row.phase.key, row.phase.label]));
     const live = [receivedPhases.get("working"), sentPhases.get("returning")].filter(Boolean);
     const waiting = receivedPhases.get("waiting") || receivedPhases.get("awaitingResult") ||
       sentPhases.get("replyReady") || sentPhases.get("awaitingAck");
-    const incomingLabel = live.join("、") || waiting || incoming.join("、");
-    const tag = "session:" + name;
-
+    // Both endpoints can initiate a handoff. A fixed path lets playback travel
+    // either way without moving the connection when a session changes roles.
+    const label = live.join("、") || waiting || "";
+    const linkId = "delegation:" + name;
+    const sessionPort = relay.height / (2 * session.height);
+    let link;
     if (isLeft) {
-      edge(tag + ":out", session, relay, outgoing.join("、"), "right", "left", .27, .27);
-      edge(tag + ":in", relay, session, incomingLabel, "left", "right", .77, .77, [], live.length > 0);
-      // Both are structural links. Mail and Weixin are routed to main.
-      if (name === "main") {
-        inputs.forEach((input, i) => {
-          const targetPort = .30 + i * .29;
-          const y = 147 - i * 13;
-          const route = [[input.x + input.width / 2, y], [session.x + session.width * targetPort, y]];
-          edge(input.id + "-main", input, session, ["收件", "接收消息"][i], "bottom", "top", .5, targetPort, route);
-        });
-        edge("main-conversation", session, conversation, "留下网页问答", "bottom", "top", .44 * conversation.width / session.width, .44);
-      }
+      link = edge(linkId, relay, session, label, "left", "right", .5, sessionPort);
     } else {
-      // Separate the two directions into different routing lanes in the gap.
-      const ratio = peerIndex / Math.max(1, peers);
-      const relayIn = .27 + ratio * .22, relayOut = .77 - ratio * .22;
-      const outwardX = queue.x + queue.width + 14 + ratio * 18;
-      const inwardX = outwardX + 26;
-      const dispatchPath = [[outwardX, relay.y + relay.height * relayIn], [outwardX, y + sessionHeight * .27]];
-      const responsePath = [[inwardX, y + sessionHeight * .77], [inwardX, relay.y + relay.height * relayOut]];
-      edge(tag + ":in", relay, session, incomingLabel, "right", "left", relayIn, .27, dispatchPath, live.length > 0);
-      edge(tag + ":out", session, relay, outgoing.join("、"), "left", "right", .77, relayOut, responsePath);
+      // Lower rows turn sooner, keeping their vertical runs clear of earlier rows.
+      const ratio = rightLinks > 1 ? rightIndex / (rightLinks - 1) : .5;
+      rightIndex++;
+      const port = .14 + ratio * .72;
+      const lane = queue.x + queue.width + 20 + (1 - ratio) * 72;
+      const via = pool ? [] : [[lane, relay.y + relay.height * port], [lane, session.y + session.height * sessionPort]];
+      link = edge(linkId, relay, session, label, "right", "left", port, sessionPort, via);
+    }
+    link.bidirectional = true;
+    link.active = live.length > 0;
+
+    if (name === "main") {
+      inputs.forEach((input, i) => {
+        const targetPort = .30 + i * .29;
+        const y = 147 - i * 13;
+        const route = [[input.x + input.width / 2, y], [session.x + session.width * targetPort, y]];
+        edge(input.id + "-main", input, session, ["收件", "接收消息"][i], "bottom", "top", .5, targetPort, route);
+      });
+      edge("main-conversation", session, conversation, "留下网页问答", "bottom", "top", .44 * conversation.width / session.width, .44);
     }
   }
   edge("delegation-record", relay, record, "登记办理经过", "top", "bottom", .85, .5,

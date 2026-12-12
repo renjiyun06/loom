@@ -26,6 +26,28 @@ test('only fresh stages animate in the architecture view, including across visit
   assert.deepEqual(flights, [fresh.key]);
 });
 
+test('every session shares one two-way connection with the relay regardless of its role', () => {
+  const sessions = ['main', 'birch', 'cedar', 'other'];
+  const links = active => {
+    const {edges} = businessComponents({topology:{sessions, active}});
+    const connections = edges.filter(e => [e.source,e.target].includes('delegation') &&
+      [e.source,e.target].some(id => id.startsWith('session:')));
+    assert.deepEqual(connections.map(e => e.target), sessions.map(id => 'session:' + id));
+    assert.deepEqual(edges.filter(e => e.bidirectional), connections);
+    return connections;
+  };
+  const idle = links([]);
+  assert.ok(idle.every(e => !e.label && !e.active));
+  const work = {id:'work', from:'birch', to:'main', state:'running', workQueueState:'running'};
+  const reply = {id:'reply', from:'main', to:'cedar', state:'notifying', notificationQueueState:'running'};
+  const mixed = links([work,reply]);
+  assert.equal(mixed[0].label, '办理中、回送中');
+  assert.ok(mixed[0].active);
+  assert.equal(links([{...work, to:'cedar'}])[2].label, '办理中');
+  assert.equal(links([{...reply, from:'birch'}])[1].label, '回送中');
+  assert.deepEqual(mixed.map(e => ({...e, label:'', active:false})), idle);
+});
+
 test('only a confirmed working request marks its worker, and registered instances appear in the graph', () => {
   const request = {id:'job', from:'main', to:'worker', state:'running', workCallId:'call', workQueueState:'running'};
   const sources = {inventory:{projects:[{id:'project-a', name:'档案', sessionIds:['worker']}],
@@ -100,6 +122,9 @@ test('World Monitor routes through groups and keeps a draining worker until its 
   delete group.workers[0].calls;
   assert.equal(graph().nodes.find(n => n.sessionId === 'wm-luna-01').callSummary, '调用统计待读取');
   assert.ok(!edges.some(e => e.source === 'delegation' && e.target.startsWith('session:wm-')));
+  const active = [{id:'task', from:'wm-luna-01', to:'main', state:'pending'}];
+  const involved = businessComponents({sessions, sources, topology:{active}});
+  assert.deepEqual(involved.edges.filter(e => e.bidirectional).map(e => e.target), ['session:main','session:wm-luna-01']);
   assert.ok(!nodes.some(n => n.sessionId === 'wm-luna-03'));
   group.workers.pop();
   assert.ok(!graph().nodes.some(n => n.sessionId === 'wm-luna-02'));

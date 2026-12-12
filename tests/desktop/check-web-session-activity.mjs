@@ -1301,10 +1301,54 @@ async function assertCanvasGeometry(page, selector = '#businessCanvas') {
         if (obstacle.id !== label.id && overlaps(obstacle.box, label.box)) issues.push([label.id, obstacle.id]);
       }
     }
-    return {ids: labels.map(label => label.id), issues};
+    const links = [...svg.querySelectorAll('.bc-edge-line[marker-start]')];
+    for (const line of links) {
+      if (line.getAttribute('marker-start') !== line.getAttribute('marker-end')) issues.push('missing return arrow');
+    }
+    return {links:links.map(line => line.parentNode.dataset.edgeId).sort(),
+      sessions:boxes.filter(n => n.id.startsWith('session:') && !/^session:wm-(luna|terra|sol)-\d{2}$/.test(n.id))
+        .map(n => n.id.replace('session:', 'delegation:')).sort(), issues};
   });
-  assert.ok(result.ids.includes('session:main:out'));
+  assert.ok(result.links.includes('delegation:main'));
+  assert.deepEqual(result.links, result.sessions);
   assert.deepEqual(result.issues, [], 'Cards, routed arrows and edge labels must remain clear');
+}
+
+async function verifyDelegationLinks(page, origin, submit) {
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);
+  await page.goto(origin + '#business');
+  await page.waitForSelector('#businessCanvas [data-edge-id="delegation:cedar"]');
+  await assertCanvasGeometry(page);
+  assert.equal(await page.$eval('#businessCanvas marker', m => m.getAttribute('orient')), 'auto-start-reverse');
+  submit();
+  // Exercise a peer initiating work for main, with the response taking the same two paths back.
+  for (const [kind, session, reverse] of [['submitted','cedar',true], ['workStarted','main',false],
+    ['result','main',true], ['returnStarted','cedar',false]]) {
+    const selector = '#businessCanvas [data-edge-id="delegation:' + session + '"] [data-kind="' + kind + '"] .bc-handoff-dot';
+    const atEndpoint = (selector, start, tolerance) => {
+      const dot = document.querySelector(selector);
+      if (!dot) return false;
+      const line = dot.closest('.bc-edge').querySelector('.bc-edge-line');
+      const length = line.getTotalLength(), end = line.getPointAtLength(start ? 0 : length);
+      return Math.hypot(dot.cx.baseVal.value - end.x, dot.cy.baseVal.value - end.y) < tolerance * length;
+    };
+    await page.waitForFunction(atEndpoint, {timeout:8000}, selector, !reverse, .35);
+    await page.waitForFunction(atEndpoint, {timeout:4000}, selector, reverse, .005);
+  }
+  const path = '#businessCanvas [data-edge-id="delegation:cedar"] .bc-edge-line';
+  const route = await page.$eval(path, line => line.getAttribute('d'));
+  await page.$eval('#businessCanvas [data-node-id="session:cedar"]', node => node.focus());
+  await page.keyboard.press('ArrowRight');
+  await assertCanvasGeometry(page);
+  assert.notEqual(await page.$eval(path, line => line.getAttribute('d')), route);
+  await page.click('#businessDepth');
+  await page.waitForFunction(() => document.querySelector('.bc-depth-decor')?.style.opacity === '1');
+  await assertCanvasGeometry(page, '.bc-upper-surface #businessCanvas');
+  await page.emulateMediaFeatures([]);
+  await page.setViewport({width:390, height:844, hasTouch:true, isMobile:true});
+  await page.goto(origin + '#business');
+  await page.waitForSelector('#phoneBusinessCanvas [data-edge-id="delegation:cedar"]');
+  await assertCanvasGeometry(page, '#phoneBusinessCanvas');
 }
 
 async function assertMainRows(page, {recording = false, expanded = false} = {}) {
@@ -3793,8 +3837,9 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
 async function run() {
   const errors = [];
   const worldMetricsOnly = process.argv.includes('--world-metrics-only');
+  const linksOnly = process.argv.includes('--business-links-only');
   const projectRemindersOnly = process.argv.includes('--project-reminders-only');
-  const businessOnly = worldMetricsOnly || projectRemindersOnly || process.argv.includes('--business-only');
+  const businessOnly = linksOnly || worldMetricsOnly || projectRemindersOnly || process.argv.includes('--business-only');
   const extensionOnly = process.argv.includes('--extension-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
@@ -3957,6 +4002,7 @@ async function run() {
   const chatModes = {main:[], cedar:[]};
   let modeWriteGate;
   let requestsFixture = createSessionRequestsFixture();
+  let sendHandoffs = false;
   const signedOutRequestReads = [];
   let worldReads = 0;
   let briefReads = 0;
@@ -4145,6 +4191,11 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify({runs: jokeRuns})});
     }
     const business = businessFixture(pathname, searchParams);
+    if (sendHandoffs && pathname === '/api/business/handoffs' && searchParams.has('cursor')) {
+      sendHandoffs = false;
+      business.events = business.recent[0].events.map(event => ({...event, requestId:'peer-job',
+        key:'peer-job/' + event.kind, from:'cedar', to:'main'}));
+    }
     if (worldMetricsOnly && pathname === '/api/business/sources') {
       const today = {calls:8,judgments:32,elapsedMs:4000,cost:.000123,failures:0,timeouts:0,unpriced:0};
       const month = {...today,calls:39,cost:.45,unpriced:1,failures:1,timeouts:1};
@@ -4920,6 +4971,13 @@ async function run() {
     assert.deepEqual(globalReminders, {revision:1, items:['Previously saved']});
     assert.deepEqual(errors, []);
     console.log('Project reminders passed on desktop and phone, including isolated edits, retained drafts and conflicts.');
+    return;
+  }
+  if (linksOnly) {
+    firstState.resolve();
+    await verifyDelegationLinks(shell, origin, () => { sendHandoffs = true; });
+    assert.deepEqual(errors, []);
+    console.log('Two-way delegation links and peer-initiated playback verified on the Business canvas.');
     return;
   }
   if (worldMetricsOnly) {

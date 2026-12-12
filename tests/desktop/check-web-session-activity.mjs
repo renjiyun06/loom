@@ -193,8 +193,7 @@ async function assertChatTypography(page, container, phone = false) {
       size(message + ' h4'), size('.message-time'), size('textarea')];
   });
   const desktopChat = container === '#chat' && !phone;
-  assert.deepEqual(sizes, phone ? ['16px', '17px', '17px', '17px', '13px', '16px']
-    : ['14px', '15px', '15px', '15px', '12px', '14px']);
+  assert.deepEqual(sizes, ['14px', '15px', '15px', '15px', '12px', phone ? '16px' : '14px']);
   if (desktopChat) {
     const styles = await page.$eval(container, root => {
       const type = selector => {
@@ -576,27 +575,31 @@ async function assertPhoneStatusLayout(page) {
     const footer = document.getElementById('sessionToolbar');
     const context = rect('toolbarContext'), weekly = footer.querySelector('.weekly-usage').getBoundingClientRect();
     const last = document.getElementById('toolbarFast').hidden ? rect('toolbarEffort') : rect('toolbarFast');
-    return {noHeaderUsage: !document.querySelector('#phoneChatHeader .composer-usage'),
+    return {noHeaderUsage: !document.querySelector('#phoneChatHeader :is(.context-usage, .weekly-usage)'),
       inFooter: ['chatSession','toolbarModel','toolbarEffort','toolbarContext','toolbarWeekly'].every(id => footer.contains(document.getElementById(id))),
-      compactLabel: footer.querySelector('.context-usage dt').getBoundingClientRect().width <= 1,
+      compactLabel: footer.querySelector('.context-usage .sr-only').getBoundingClientRect().width <= 1,
       contextGap: context.left - last.right, weeklyGap: weekly.left - context.right,
       endGap: footer.getBoundingClientRect().right - weekly.right,
       contextAligned: Math.abs(context.top - last.top) <= 3,
       weeklyWrapped: weekly.top >= context.bottom,
-      text: footer.querySelector('.weekly-usage dt').innerText};
+      text: footer.querySelector('.weekly-usage [aria-hidden]').innerText};
   });
   assert.ok(layout.noHeaderUsage && layout.inFooter && layout.compactLabel && layout.contextAligned, JSON.stringify(layout));
   assert.ok(layout.contextGap >= 0 && layout.contextGap <= 10 && (layout.weeklyWrapped || layout.weeklyGap >= 4) &&
     layout.endGap >= 0 && layout.endGap <= 8, JSON.stringify(layout));
-  assert.equal(layout.text, '本周剩余');
+  assert.equal(layout.text, 'weekly');
 }
 
 async function assertUsage(page, expected) {
   const usage = await page.$$eval('#toolbarContext, #toolbarWeekly', nodes => nodes.map(node => node.innerText));
   assert.deepEqual(usage, expected);
-  const footer = await page.$eval('.composer-session', node => node.innerText);
-  assert.match(footer, /上下文占用/);
-  assert.match(footer, /本周剩余/);
+  const footer = await page.$eval('.composer-session', node => {
+    const copy = node.cloneNode(true);
+    copy.querySelectorAll('.sr-only').forEach(el => el.remove());
+    return copy.textContent;
+  });
+  assert.doesNotMatch(footer, /上下文占用|本周剩余/);
+  assert.match(footer, /weekly/);
   assert.doesNotMatch(footer, /[·•]/);
 }
 
@@ -604,8 +607,10 @@ async function assertModelStatus(page, label, fastEnabled, phone = false) {
   const status = await page.$eval('.composer-model', group => {
     const fast = group.querySelector('#toolbarFast');
     const visible = group.cloneNode(true);
-    visible.querySelectorAll('.sr-only, [hidden]').forEach(node => node.remove());
-    const usage = document.querySelector('.composer-usage');
+    visible.querySelectorAll('.sr-only, [hidden], .context-usage').forEach(node => node.remove());
+    const usage = document.querySelector('.weekly-usage');
+    const context = group.querySelector('#toolbarContext').getBoundingClientRect();
+    const last = fast.hidden ? group.querySelector('#toolbarEffort') : fast;
     const modelRect = group.getBoundingClientRect();
     const usageRect = usage.getBoundingClientRect();
     const stacked = usageRect.top >= modelRect.bottom;
@@ -613,6 +618,7 @@ async function assertModelStatus(page, label, fastEnabled, phone = false) {
     return {
       text: visible.textContent.trim().replace(/\s+/g, ' '),
       fastVisible: fast.getClientRects().length > 0,
+      contextGap: context.left - last.getBoundingClientRect().right,
       weights: [...group.querySelectorAll('[id]')].map(node => getComputedStyle(node).fontWeight),
       assistiveLabels: [...group.querySelectorAll('.sr-only')].map(node => node.textContent.trim()),
       groupGap: stacked ? usageRect.top - modelRect.bottom : usageRect.left - modelRect.right,
@@ -622,7 +628,8 @@ async function assertModelStatus(page, label, fastEnabled, phone = false) {
   assert.equal(status.text, [label, 'Ultra', ...(fastEnabled ? ['Fast'] : [])].join(' '));
   assert.equal(status.fastVisible, fastEnabled);
   assert.ok(status.weights.every(weight => weight === '400'), JSON.stringify(status.weights));
-  assert.deepEqual(status.assistiveLabels, ['模型', '思考强度']);
+  assert.deepEqual(status.assistiveLabels, ['模型', '思考强度', '上下文占用']);
+  assert.ok(status.contextGap >= 0 && status.contextGap <= 10, JSON.stringify(status));
   if (!phone) assert.ok(status.groupGap > status.innerGap, JSON.stringify(status));
 }
 
@@ -4050,6 +4057,9 @@ async function run() {
       assert.ok(Object.values(placement).every(Boolean), JSON.stringify(placement));
     };
     await verifyPickerPosition();
+    await shell.waitForFunction(() => document.querySelector('#toolbarContext').textContent === '37%');
+    await assertUsage(shell, ['37%', '82%']);
+    await assertModelStatus(shell, model.label, true);
     const railTabs = '#railChatList';
     const railTab = id => railTabs + ' button[data-id="' + id + '"]';
     await shell.waitForSelector(railTab('main') + '[aria-pressed="true"]', {visible:true});
@@ -4273,6 +4283,9 @@ async function run() {
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
     await shell.setViewport({width: 390, height: 844});
+    await shell.waitForSelector('#phoneChatHeader .composer-session-actions');
+    await assertPhoneStatusLayout(shell);
+    await assertUsage(shell, ['37%', '82%']);
     const swipes = await shell.createCDPSession();
     await swipes.send('Emulation.setTouchEmulationEnabled', {enabled:true});
     await shell.emulateMediaFeatures([{name:'prefers-reduced-motion', value:'no-preference'}]);

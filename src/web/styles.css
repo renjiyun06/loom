@@ -195,10 +195,7 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   --font-ui: system-ui, -apple-system, "Microsoft YaHei", sans-serif;
   --font-reading: "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --board-handwriting: "Loom Hand Latin", "Loom Hand Common", "Loom Hand Extended", cursive;
-  --type-caption: .75rem;
   --type-small: .8125rem;
-  --type-body: .875rem;
-  --type-reading: .9375rem;
   --type-subheading: 1rem;
   --type-heading: 1.0625rem;
   --type-page-title: 1.25rem;
@@ -265,6 +262,11 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   --chat-default-share: 55;
   --activity-default-share: 60;
 }
+:root, .chat .message-scroll, .phone-activity-view .chat-turn-messages {
+  --type-caption: .75rem;
+  --type-body: .875rem;
+  --type-reading: .9375rem;
+}
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
   :root {
     --inner-width: 100%;
@@ -286,7 +288,7 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
     --control-line: 1.25rem;
   }
 }
-:root.extension-chat {
+:root.extension-chat, .chat .message-scroll, .phone-activity-view .chat-turn-messages {
   --font-ui: var(--font-reading);
   --code-font: Consolas, ui-monospace, monospace;
   --type-section-title: var(--type-reading);
@@ -1038,7 +1040,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .settings-actions { gap: .75rem; }
 .settings-feedback { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .settings-actions .settings-action { background: var(--active); }
-.message-scroll { overflow: auto; scrollbar-gutter: stable both-edges; overscroll-behavior: contain; overflow-anchor: none; }
+.message-scroll { overflow: auto; scrollbar-gutter: stable both-edges; overscroll-behavior: contain; overflow-anchor: none; font-size: var(--type-body); }
 .message-scroll:focus-visible { outline: none; }
 .history {
   display: flex;
@@ -1452,25 +1454,25 @@ button[aria-expanded="true"] > .activity-card-chevron {
 #modeOptions:has(:disabled) { width: min(18rem, calc(100vw - 1rem)); }
 #modeOptions small { display: block; font-weight: normal; white-space: normal; }
 .chat-options button[aria-selected="true"] { font-weight: var(--weight-semibold); }
-.composer-model, .composer-usage {
+.composer-model, .weekly-usage {
   display: flex;
   align-items: baseline;
-  flex-wrap: wrap;
-  gap: .15rem .4rem;
+  gap: .4rem;
   min-width: 0;
   margin: 0;
   color: var(--muted);
 }
-#chatSession, .composer-model, .composer-usage {
+#chatSession, .composer-model, .weekly-usage {
   font-size: var(--type-caption);
   line-height: 1.4;
 }
-.composer-model { flex-wrap: nowrap; color: var(--ink); }
+.composer-model { color: var(--ink); }
 .composer-model > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-model > span:not(:first-child) { flex: none; }
 .composer-model > span { max-width: 100%; overflow-wrap: anywhere; }
-.composer-usage > div { display: inline-flex; align-items: baseline; gap: .22rem; }
-.composer-usage dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.context-usage, .weekly-usage { white-space: nowrap; }
+.weekly-usage { grid-area: usage; flex: none; gap: .25rem; }
+#toolbarWeekly { color: var(--ink); }
 .composer-session-actions { grid-area: actions; display: flex; align-items: center; gap: .15rem; margin-inline-start: auto; }
 .composer-session-actions .quiet { min-height: 1.85rem; font-size: var(--type-caption); }
 .composer-session-actions .toolbar-icon { width: 1.85rem; }
@@ -1481,14 +1483,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   display: grid;
   grid-template: "identity usage actions" auto / minmax(0, max-content) max-content minmax(max-content, 1fr);
 }
-.composer-session:has(> .composer-session-actions) .composer-usage {
-  grid-area: usage;
-  display: flex;
-  flex-wrap: nowrap;
-  white-space: nowrap;
-}
 @container chat-composer (max-width: 38rem) {
-  .composer-session:has(> .composer-session-actions) { column-gap: .5rem; }
+  .composer-session:has(> .composer-session-actions) { column-gap: .9rem; }
   .composer-session:has(> .composer-session-actions) .chat-identity { max-width: 100%; }
   .composer-session:has(> .composer-session-actions) .chat-picker { max-width: 40%; }
   .composer-session #chatSession { max-width: 100%; }
@@ -1791,7 +1787,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 #chatSession,
 .activity-page :is(.session-config, .session-context, .chat-summary-meta, .queue-count),
-:is(.chat, .bc-standing-chat) :is(.message-time, .message-voice-time, .chat-summary-meta, .composer-model, .composer-usage, .queue-count) {
+:is(.chat, .bc-standing-chat) :is(.message-time, .message-voice-time, .chat-summary-meta, .composer-model, .weekly-usage, .queue-count) {
   font-size: var(--type-caption);
   line-height: var(--leading-body);
   font-variant-numeric: tabular-nums;
@@ -2025,16 +2021,17 @@ button[aria-expanded="true"] > .activity-card-chevron {
     font-size: var(--type-caption); font-variant-numeric: tabular-nums;
   }
   .chat-identity, .composer-model { gap: .3rem; }
-  .chat-identity { max-width: calc(100% - 5ch - .35rem); }
+  /* Keep room for the model before allowing weekly to wrap on small phones. */
+  .composer-session:not(:has(> .composer-session-actions)) {
+    column-gap: .5rem;
+    .chat-identity { flex: 1 1 13.5rem; }
+    .chat-identity, .composer-model { gap: .25rem; }
+    #chatSession { padding-inline: .2rem; }
+  }
   .chat-picker { max-width: min(25vw, 10rem); }
   #chatSession { max-width: 100%; }
   #chatSessionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .composer-usage { display: contents; }
-  .composer-usage > div { flex: none; white-space: nowrap; }
-  .context-usage dt {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
-  }
-  .weekly-usage { margin-inline-start: auto; padding-inline-start: .35rem; }
+  .weekly-usage { margin-inline-start: auto; }
   .phone-chat-header .composer-session-actions { gap: .05rem; }
   .phone-chat-header .composer-session-actions .quiet { min-height: 2.75rem; }
   .phone-chat-header :is(.toolbar-icon, .repo-link) { width: 2.75rem; height: 2.75rem; }

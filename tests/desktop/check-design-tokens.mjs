@@ -59,7 +59,9 @@ try {
   await page.setViewport({width: 390, height: 844});
   await page.waitForFunction(() => matchMedia('(max-width: 52rem)').matches);
   assert.equal(await chatPadding(), '13px');
-  assert.ok((await titleStyles()).every(([font, size, weight]) => font !== 'serif' && size !== '19px' && weight !== '575'));
+  const [narrowChat, ...otherTitles] = await titleStyles();
+  assert.deepEqual(narrowChat.slice(1), ['19px', '575']);
+  assert.ok(otherTitles.every(([font, size, weight]) => font !== 'serif' && size !== '19px' && weight !== '575'));
 
   // The narrow popup must follow changes to desktop tokens, including when
   // its transcript is mounted outside the main Chat and Business containers.
@@ -97,8 +99,9 @@ try {
   }), selectors, properties);
   for (const [width, height] of [[320, 690], [390, 844], [896, 414]]) {
     await page.setViewport({width, height, isMobile: true, hasTouch: true});
-    assert.deepEqual(await stylesOf(phoneTitles, ['fontSize', 'fontWeight']), phoneTitles.map(() => ['17px', '500']));
-    assert.deepEqual(await stylesOf(phoneBodies, ['fontSize', 'lineHeight']), phoneBodies.map(() => ['16px', '26.4px']));
+    assert.deepEqual(await stylesOf(phoneTitles, ['fontSize', 'fontWeight']),
+      [['15px', '500'], ['15px', '500'], ['17px', '500']]);
+    assert.deepEqual(await stylesOf(phoneBodies, ['fontSize', 'lineHeight']), phoneBodies.map(() => ['14px', '22.4px']));
     assert.deepEqual(await stylesOf(['#messageInput', '#chatSession', '#phoneBusinessCanvas .bc-subtitle'], ['fontSize']),
       [['16px'], ['13px'], ['14px']]);
     assert.equal(await page.$eval('html', el => el.scrollWidth), width, 'Chat should fit the touch viewport');
@@ -107,12 +110,15 @@ try {
   }
   await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
   assert.deepEqual(await stylesOf(['#messageInput', '.message-text', '#messageList h2'], ['fontSize']),
-    [['20px'], ['20px'], ['21.25px']]);
+    [['20px'], ['17.5px'], ['18.75px']]);
   await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
   Object.assign(groups.mobileTypography.values, {'--type-section-title': '18px', '--weight-emphasis': '550', '--reading-leading': '1.75'});
   await page.addStyleTag({content: renderDesignTokens(shared, groups)});
-  assert.deepEqual(await stylesOf(phoneTitles, ['fontSize', 'fontWeight']), phoneTitles.map(() => ['18px', '550']));
-  assert.deepEqual(await stylesOf(phoneBodies, ['lineHeight']), phoneBodies.map(() => ['28px']));
+  // Chat and expanded activity use the same reading styles as the desktop,
+  // while the rest of the phone still uses its own control and canvas scale.
+  assert.deepEqual(await stylesOf(phoneTitles, ['fontSize', 'fontWeight']),
+    [['19px', '575'], ['19px', '575'], ['18px', '550']]);
+  assert.deepEqual(await stylesOf(phoneBodies, ['lineHeight']), phoneBodies.map(() => ['22.4px']));
 
   groups.global.values['--chat-default-share'] = '58';
   groups.global.values['--activity-default-share'] = '63';

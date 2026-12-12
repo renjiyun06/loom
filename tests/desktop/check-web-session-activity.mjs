@@ -1352,7 +1352,7 @@ async function verifyExtensionChat(page, origin, publishReply) {
   assert.equal(await page.$eval(panel, el => el.hidden), true);
   await page.$eval('.bc-keyboard-button[data-session="cedar"]', el => el.click());
   await page.waitForSelector(button('cedar') + '[aria-pressed="true"]', {visible:true});
-  await page.setViewport({width:720, height:600});
+  await page.setViewport({width:600, height:600});
   await page.goto(origin + '?view=extension-chat');
   await page.waitForSelector(button('main') + '[aria-pressed="true"]', {visible:true});
   await page.waitForSelector(field, {visible:true});
@@ -1382,9 +1382,16 @@ async function verifyExtensionChat(page, origin, publishReply) {
   await page.waitForSelector(button('cedar') + '[aria-pressed="true"]', {visible:true});
   assert.ok((await page.$eval(field, el=>el.value)).includes('独立草稿'));
   await page.goto('about:blank');
+  const restored = page.waitForRequest(req => new URL(req.url()).pathname.endsWith('/state'));
   await page.goto(origin + '?view=extension-chat');
+  assert.equal(new URL((await restored).url()).pathname, '/api/chat/cedar/state');
   await page.waitForSelector(button('cedar') + '[aria-pressed="true"]', {visible:true});
   assert.ok((await page.$eval(field, el=>el.value)).includes('独立草稿'));
+  await page.evaluate(() => localStorage.setItem('loom-extension-chat-id', 'removed'));
+  await page.goto('about:blank');
+  await page.goto(origin + '?view=extension-chat');
+  await page.waitForSelector(button('main') + '[aria-pressed="true"]', {visible:true});
+  assert.equal(await page.evaluate(() => localStorage.getItem('loom-extension-chat-id')), 'main');
   await page.setViewport({width:1280,height:760});
   await page.goto(origin + '#chat');
 }
@@ -3765,6 +3772,7 @@ async function run() {
           {id:'sq', label:'SQ'}, {id:'grill-me', label:'Grill Me'}, {id:'inquiry', label:'探究'},
           {id:'board-interaction', label:'画板交互'}]})});
     }
+    if (pathname === '/api/chat/removed/state') return request.respond({status:404, contentType:'application/json', body:'{}'});
     if (pathname === '/api/chat/daily/state' || pathname === '/api/chat/daily/toolbar') {
       const value = pathname.endsWith('/state') ? {messages:[
         {id:'daily-note', sequence:1, role:'assistant', text:'Daily swipe fixture'},

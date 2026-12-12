@@ -106,9 +106,8 @@ function panelPreference(name) {
 let registeredChats = ["main"];
 const chatDrafts = new Map();
 const draftTextPrefix = "loom-chat-draft:";
-const savedChatId = reloaded && history.state?.chatId;
 const isExtensionChat = new URLSearchParams(location.search).get("view") === "extension-chat";
-let restoreExtensionChat = isExtensionChat && !savedChatId ? readLocalSetting("loom-extension-chat-id") : null;
+const savedChatId = (reloaded && history.state?.chatId) || (isExtensionChat && readLocalSetting("loom-extension-chat-id"));
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
 let restoreBusinessChat = reloaded && location.hash === "#business" ? history.state?.businessChatId : null;
@@ -134,6 +133,7 @@ async function refreshChatEntries() {
     const data = await api("chat-entries", {signal: request.signal});
     if (chatEntriesRequest !== request || !Array.isArray(data?.sessions) || !data.sessions.includes("main")) return;
     registeredChats = data.sessions;
+    if (extensionTabId) extensionTabs.show(extensionTabId, false);
     if (history.state?.businessChatId && !registeredChats.includes(history.state.businessChatId)) rememberBusinessChat(null);
     warmSwipeNeighbors();
     businessPage?.refreshChatEntries();
@@ -149,10 +149,7 @@ async function refreshChatEntries() {
       url.searchParams.delete("replyId");
       history.replaceState(history.state, "", url);
       openReplyChat(target, replyId);
-    } else if (restoreExtensionChat && registeredChats.includes(restoreExtensionChat) && restoreExtensionChat !== chatId) {
-      selectChat(restoreExtensionChat);
     }
-    restoreExtensionChat = null;
   } catch (error) {
     if (chatEntriesRequest === request && error.status === 401) leaveChat(signInExpired);
   } finally {
@@ -1827,6 +1824,12 @@ function stateFailureNotice(error, signal) {
   return "消息同步暂时失败，正在重试";
 }
 
+function revealExtensionChat() {
+  if (extensionPanel && window.parent !== window) {
+    window.parent.postMessage("loom-chat-ready", location.ancestorOrigins[0]);
+  }
+}
+
 async function refreshState() {
   if (poll) return;
   if (!authenticated && loginForm.hidden) showEntryStatus("正在连接…", true);
@@ -1905,6 +1908,7 @@ async function refreshState() {
     if (opening) {
       resizeComposer();
       if (extensionPanel) {
+        revealExtensionChat();
         messageInput.focus({preventScroll:true});
         if (!extensionTabs) loadExtensionTabs().catch(() => showError("composerError", "会话顶栏加载失败，请刷新窗口重试。"));
       }
@@ -1931,6 +1935,7 @@ async function refreshState() {
       showError("entryError", error.name === "AbortError" ? "连接超时。" : error.message);
       $("retryButton").hidden = false;
     }
+    if (!authenticated) revealExtensionChat();
   } finally {
     window.clearTimeout(timeout);
     if (request === poll) {
@@ -2271,7 +2276,7 @@ function renderTable(lines, start) {
 }
 
 let boardLoad;
-const boardModule = () => boardLoad ??= import("/chat-board.mjs");
+const boardModule = () => boardLoad ??= import("./chat-board.mjs");
 function openBoardView(slot, chat, id, extraControls) {
   boardModule().then(module => module.mountBoard(slot, chat, id, api, chatPath, phoneNavigation, extraControls))
     .catch(() => { slot.textContent = "画板加载失败，请刷新后重试。"; });

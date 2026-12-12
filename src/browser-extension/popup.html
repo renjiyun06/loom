@@ -4,12 +4,22 @@
   <meta charset="utf-8">
   <title>织境会话</title>
   <style>
-    body { width: 680px; height: 560px; margin: 0; overflow: hidden; }
+    body { width: 600px; height: 600px; margin: 0; overflow: hidden; }
     iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    #opening {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      gap: 10px; background: white; color: #59646f; font: 14px system-ui, sans-serif;
+    }
+    button { font: inherit; color: #175893; background: none; border: 0; cursor: pointer; }
   </style>
   <script defer src="popup.js"></script>
 </head>
 <body>
-  <iframe title="织境会话" src="__LOOM_ORIGIN__/?view=extension-chat" allow="microphone; autoplay"></iframe>
+  <iframe title="织境会话" data-src="__LOOM_ORIGIN__/?view=extension-chat" allow="microphone; autoplay"></iframe>
+  <div id="opening" role="status">
+    <img src="loom.png" alt="" width="28" height="28">
+    <span>正在打开织境会话…</span>
+    <button hidden>重新连接</button>
+  </div>
 </body>
 </html>

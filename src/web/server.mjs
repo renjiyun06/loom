@@ -7,6 +7,7 @@ import {isIPv4} from 'node:net';
 import path from 'node:path';
 import {pipeline} from 'node:stream/promises';
 import {promisify} from 'node:util';
+import {gzip} from 'node:zlib';
 import {paths, root} from '../tools/paths.mjs';
 import {sessionBrowser} from '../tools/session-browser.mjs';
 import {LoginSessions, sessionDatabase, sessionLifetime} from './login-sessions.mjs';
@@ -116,6 +117,7 @@ const maxUpload = 128 * 1024 * 1024;
 const cookieName = '__Host-loom-web';
 const sessionToken = /^[A-Za-z0-9_-]{43}$/;
 const scrypt = promisify(crypto.scrypt);
+const compress = promisify(gzip);
 const runFile = promisify(execFile);
 const nameDigest = name => crypto.createHash('sha256').update(name).digest();
 const assetWindow = 15 * 60 * 1000;
@@ -641,9 +643,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       throw new WebError(403, '请求来源不匹配。');
     }
 
-    if (method === 'GET' && assets.has(url.pathname)) {
-      const [name, type] = assets.get(url.pathname);
-      if (name === 'index.html' && url.searchParams.get('view') === 'extension-chat') {
+    // A separate path lets relative module imports share the popup's cache policy.
+    // Only static files in the asset map can be served under this prefix.
+    const panelAsset = /^\/extension-chat(\/.+\.(?:css|m?js|png))$/.exec(url.pathname)?.[1];
+    const asset = assets.get(panelAsset ?? url.pathname);
+    if (method === 'GET' && asset) {
+      const [name, type] = asset;
+      const extensionView = name === 'index.html' && url.searchParams.get('view') === 'extension-chat';
+      if (extensionView) {
         response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy')
           .replace("frame-ancestors 'none'", 'frame-ancestors ' + chatPanelAncestors));
       }
@@ -658,6 +665,21 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         content = content.toString('utf8').replace('<html ', '<html class="inline-board" ');
       if (publicRequest && name === 'index.html') {
         content = content.toString('utf8').replace('<html ', '<html data-public-session="true" ');
+      }
+      if (extensionView) {
+        content = content.toString('utf8')
+          .replace(/(src|href)="(\/[^"?]+\.(?:css|js|png))"/g, '$1="/extension-chat$2"')
+          .replace('</head>', '<link rel="modulepreload" href="/extension-chat/business-chat-tabs.js"></head>');
+      }
+      if (extensionView || panelAsset) {
+        response.setHeader('Cache-Control', 'private, max-age=300');
+        if (type.startsWith('text/')) {
+          response.setHeader('Vary', 'Accept-Encoding');
+          if (request.headers['accept-encoding']?.split(',').some(value => value.trim() === 'gzip')) {
+            content = await compress(content, {level: 4});
+            response.setHeader('Content-Encoding', 'gzip');
+          }
+        }
       }
       if (name.endsWith('.json.gz')) response.setHeader('Content-Encoding', 'gzip');
       if (type === 'font/woff2') response.setHeader('Cache-Control', 'public, max-age=31536000, immutable');

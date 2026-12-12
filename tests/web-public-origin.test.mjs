@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
+import {gunzipSync} from 'node:zlib';
 import {root} from '../src/tools/paths.mjs';
 import {createHandler} from '../src/web/server.mjs';
 import {LoginSessions, sessionLifetime} from '../src/web/login-sessions.mjs';
@@ -149,9 +150,28 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
 
   assert.match((await request(publicOrigin, '/')).body, /data-public-session="true"/);
   for (const site of [lan, publicOrigin]) {
-    const csp = (await request(site, '/?view=extension-chat')).headers['content-security-policy'];
+    const popup = await request(site, '/?view=extension-chat');
+    const csp = popup.headers['content-security-policy'];
     assert.match(csp, /(?:^|; )frame-ancestors chrome-extension:\/\/[a-p]{32} chrome-extension:\/\/[a-p]{32}(?:;|$)/);
     assert.match((await request(site, '/')).headers['content-security-policy'], /frame-ancestors 'none'/);
+    assert.equal(popup.headers['cache-control'], 'private, max-age=300');
+    assert.match(popup.body, /src="\/extension-chat\/app\.js"/);
+    assert.match(popup.body, /href="\/extension-chat\/styles\.css"/);
+    assert.match(popup.body, /href="\/extension-chat\/business-chat-tabs\.js"/);
+    const script = await request(site, '/extension-chat/app.js', {headers: {'Accept-Encoding': 'gzip, deflate'}});
+    assert.equal(script.headers['cache-control'], 'private, max-age=300');
+    assert.equal(script.headers['content-encoding'], 'gzip');
+    assert.equal(script.headers.vary, 'Accept-Encoding');
+    assert.deepEqual(gunzipSync(script.bytes), (await request(site, '/app.js')).bytes);
+    for (const route of ['/chat-board.mjs', '/vendor/chord-geometry.mjs']) {
+      const module = await request(site, '/extension-chat' + route);
+      assert.equal(module.headers['cache-control'], 'private, max-age=300');
+      assert.deepEqual(module.bytes, (await request(site, route)).bytes);
+    }
+    assert.equal((await request(site, '/extension-chat/api/state')).status, 404);
+    for (const route of ['/', '/app.js', '/chat-board.mjs', '/api/state?view=extension-chat']) {
+      assert.equal((await request(site, route)).headers['cache-control'], 'no-store');
+    }
   }
   assert.doesNotMatch((await request(lan, '/')).body, /data-public-session/);
   assert.equal((await request(otherPort, '/')).status, 421);

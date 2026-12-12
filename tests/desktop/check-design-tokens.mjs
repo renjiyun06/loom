@@ -61,6 +61,18 @@ try {
   assert.equal(await chatPadding(), '13px');
   assert.ok((await titleStyles()).every(([font, size, weight]) => font !== 'serif' && size !== '19px' && weight !== '575'));
 
+  // The narrow popup must follow changes to desktop tokens, including when
+  // its transcript is mounted outside the main Chat and Business containers.
+  await page.setViewport({width: 600, height: 600});
+  await page.evaluate(() => {
+    document.documentElement.classList.add('extension-chat');
+    const panel = document.querySelector('#businessSessionChat');
+    document.querySelector('#shell').append(panel);
+    panel.append(document.querySelector('#messageScroll'));
+  });
+  assert.equal(await chatPadding(), '17px');
+  assert.deepEqual((await titleStyles())[0], ['serif', '19px', '575']);
+
   await page.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
   await page.goto('http://design.test/');
   await page.evaluate(() => {
@@ -75,13 +87,10 @@ try {
       '<ol class="chat-turn-messages"><li class="chat-turn-message message-text"><h3>活动标题</h3>展开的对话</li></ol>';
     document.querySelector('#phoneBusinessCanvas').innerHTML =
       '<g class="bc-node"><text class="bc-title">业务名称</text><text class="bc-subtitle">状态</text></g>';
-    document.querySelector('#phoneReaderFeed').innerHTML =
-      '<div class="zh-reader"><article class="zh-story"><h3>阅读标题</h3></article></div>';
   });
-  const phoneTitles = ['#messageList h2', '#phoneActivityView h3', '#phoneBusinessCanvas .bc-title',
-    '#phoneReaderTitle', '#phoneReaderFeed h3'];
+  const phoneTitles = ['#messageList h2', '#phoneActivityView h3', '#phoneBusinessCanvas .bc-title'];
   const phoneBodies = ['[data-role="user"] .message-text', '.message-progress .message-text',
-    '[data-role="assistant"]:last-child .message-text', '#phoneActivityView .chat-turn-message', '#phoneReaderFeed .zh-reader'];
+    '[data-role="assistant"]:last-child .message-text', '#phoneActivityView .chat-turn-message'];
   const stylesOf = (selectors, properties) => page.evaluate((selectors, properties) => selectors.map(selector => {
     const style = getComputedStyle(document.querySelector(selector));
     return properties.map(property => style[property]);
@@ -97,7 +106,7 @@ try {
     for (const [font] of await stylesOf(phoneTitles, ['fontFamily'])) assert.match(font, /^"Noto Sans SC"/);
   }
   await page.evaluate(() => { document.documentElement.style.fontSize = '20px'; });
-  assert.deepEqual(await stylesOf(['#messageInput', '.message-text', '#phoneReaderFeed h3'], ['fontSize']),
+  assert.deepEqual(await stylesOf(['#messageInput', '.message-text', '#messageList h2'], ['fontSize']),
     [['20px'], ['20px'], ['21.25px']]);
   await page.evaluate(() => document.documentElement.style.removeProperty('font-size'));
   Object.assign(groups.mobileTypography.values, {'--type-section-title': '18px', '--weight-emphasis': '550', '--reading-leading': '1.75'});

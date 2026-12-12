@@ -8,7 +8,10 @@ export function renderDesignTokens(stylesheet, groups) {
     throw new Error('Expected one generated design token block in styles.css.');
   }
   const rules = [];
-  for (const group of Object.values(groups).filter(group => group.generated)) {
+  // Narrow desktop surfaces can share a group's values outside its media query.
+  const generated = Object.values(groups).filter(group => group.generated);
+  for (const group of generated.flatMap(group => group.alwaysSelector
+    ? [group, {selector: group.alwaysSelector, values: group.values}] : [group])) {
     const indent = group.under ? '  ' : '';
     const declarations = Object.entries(group.values).map(([name, value]) => {
       if (!/^--[a-z][\w-]*$/.test(name) || typeof value !== 'string' || !value.trim() || /[;{}]/.test(value)) {

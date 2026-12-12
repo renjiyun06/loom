@@ -271,6 +271,10 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
     --chat-padding: .75rem;
   }
 }
+:root.extension-chat {
+  --inner-width: 100%;
+  --chat-padding: .75rem;
+}
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
   .chat, .activity-page, .desktop-business-stage {
     --font-ui: var(--font-reading);
@@ -282,8 +286,17 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
     --control-line: 1.25rem;
   }
 }
+:root.extension-chat {
+  --font-ui: var(--font-reading);
+  --code-font: Consolas, ui-monospace, monospace;
+  --type-section-title: var(--type-reading);
+  --weight-regular: 400;
+  --weight-emphasis: var(--weight-medium);
+  --reading-leading: 1.6;
+  --control-line: 1.25rem;
+}
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
-  :root {
+  :root:not(.extension-chat) {
     --font-ui: var(--font-reading);
     --code-font: ui-monospace, Menlo, Consolas, monospace;
     --type-body: 1rem;
@@ -298,7 +311,7 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   }
 }
 @media (max-width: 52rem), (pointer: coarse) {
-  :root {
+  :root:not(.extension-chat) {
     --type-input: max(16px, var(--type-subheading));
   }
 }
@@ -1742,7 +1755,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
   .message-scroll { scrollbar-gutter: stable; }
 }
-.chat, .activity-page, .business-stage {
+.extension-chat .message-scroll { scrollbar-gutter: stable; }
+.chat, .bc-standing-chat, .activity-page, .business-stage {
   font-family: var(--font-ui);
   font-weight: var(--weight-regular);
 }
@@ -1759,15 +1773,15 @@ button[aria-expanded="true"] > .activity-card-chevron {
   font-size: var(--type-section-title);
   line-height: var(--leading-body);
 }
-:is(.chat, .activity-page, .business-stage) .message-text :is(h2, h3, h4, h5, h6, strong, b, th),
-:is(.chat, .activity-page, .business-stage) :is(.empty-chat h2, .rail-panel-title, .artifact-card strong, .chat-options button[aria-selected="true"]),
+:is(.chat, .bc-standing-chat, .activity-page, .business-stage) .message-text :is(h2, h3, h4, h5, h6, strong, b, th),
+:is(.chat, .bc-standing-chat, .activity-page, .business-stage) :is(.empty-chat h2, .rail-panel-title, .artifact-card strong, .chat-options button[aria-selected="true"]),
 .activity-page .session-name { font-weight: var(--weight-emphasis); }
-:is(.chat, .activity-page, .business-stage) .message-text :is(pre, code) { font-family: var(--code-font); }
+:is(.chat, .bc-standing-chat, .activity-page, .business-stage) .message-text :is(pre, code) { font-family: var(--code-font); }
 :is(.chat, .activity-page, .bc-standing-chat) .rail-panel-title {
   font-size: var(--type-small);
   line-height: var(--control-line);
 }
-:is(.chat, .business-stage) .message-progress .message-text { color: var(--muted); }
+:is(.chat, .bc-standing-chat, .business-stage) .message-progress .message-text { color: var(--muted); }
 .activity-page :is(.chat-summary-title, .activity-message, .call-queue),
 :is(.chat, .bc-standing-chat) :is(.chat-turn-message, .chat-summary-title,
     .call-queue, .message-state, .composer-status, .composer-notice, .chat-picker,
@@ -1792,13 +1806,15 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
-  #recordingStrip, #recordingStrip > .composer-icon {
-    border-color: transparent;
-    background: transparent;
+  :where(:root:not(.extension-chat)) {
+    #recordingStrip, #recordingStrip > .composer-icon {
+      border-color: transparent;
+      background: transparent;
+    }
+    &, * { scrollbar-width: none; }
+    &::-webkit-scrollbar, ::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    .message-scroll, .activity-transcript, .activity-workspace, .queue-panel { scrollbar-gutter: auto; }
   }
-  * { scrollbar-width: none; }
-  ::-webkit-scrollbar { display: none; width: 0; height: 0; }
-  .message-scroll, .activity-transcript, .activity-workspace, .queue-panel { scrollbar-gutter: auto; }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
   .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
@@ -2029,11 +2045,13 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .phone-activity-drawer:not([data-dragging="true"]) { transition: height .18s ease-out; }
 }
 @media (max-width: 52rem) {
-  .primary, .quiet:where(:not(.message-action)) { min-height: 2.75rem; }
-  .entry input { min-height: 2.75rem; }
-  .toolbar-icon { width: 2.4rem; min-height: 2.5rem; }
-  .attachment-label { min-height: 2.25rem; }
-  .attachment-remove { min-width: 2rem; }
+  :where(:root:not(.extension-chat)) {
+    .primary, .quiet:where(:not(.message-action)) { min-height: 2.75rem; }
+    .entry input { min-height: 2.75rem; }
+    .toolbar-icon { width: 2.4rem; min-height: 2.5rem; }
+    .attachment-label { min-height: 2.25rem; }
+    .attachment-remove { min-width: 2rem; }
+  }
 }
 
 @media (max-width: 26rem) {

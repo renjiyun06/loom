@@ -1344,7 +1344,22 @@ async function verifyExtensionChat(page, origin, publishReply) {
   const tabs = panel + ' #businessChatTabs';
   const field = panel + ' #messageInput';
   const button = id => tabs + ' [data-id="' + id + '"]';
+  const chatStyles = async container => {
+    await page.waitForSelector(container + ' [data-id="fixture-57"] h2');
+    return page.$eval(container, root => {
+      const selectors = ['[data-role="user"] .message-text', '.message-text h2',
+        '[data-id="fixture-57"] strong', '[data-id="fixture-57"] th', '.message-text code',
+        '.message-time', '.message-scroll', '.message-list', 'textarea', '#toolbarModel', '#conversationMode'];
+      return Object.fromEntries(selectors.map(selector => {
+        const s = getComputedStyle(root.querySelector(selector));
+        return [selector, [s.fontFamily, s.fontSize, s.lineHeight, s.fontWeight, s.color,
+          s.backgroundColor, s.padding, s.gap, s.scrollbarGutter]];
+      }));
+    });
+  };
   await page.setViewport({width:1280, height:760});
+  await page.goto(origin + '#chat');
+  const desktop = await chatStyles('#chat');
   await page.goto(origin + '#business');
   await page.waitForSelector('#businessKeyboardButton', {visible:true});
   assert.equal(await page.$('#mainChatToggle, #mainChatFloat'), null);
@@ -1358,6 +1373,8 @@ async function verifyExtensionChat(page, origin, publishReply) {
   await page.waitForSelector(field, {visible:true});
   assert.ok(await page.$eval(panel, el => el.parentElement.id === 'shell' && el.offsetWidth === innerWidth));
   assert.equal(await page.$eval('.workspace-nav', el => el.checkVisibility()), false);
+  await assertChatTypography(page, panel);
+  assert.deepEqual(await chatStyles(panel), desktop);
   await assertSessionActionRow(page);
   await page.type(field, '扩展主会话草稿');
   await page.click(button('cedar'));
@@ -1368,6 +1385,12 @@ async function verifyExtensionChat(page, origin, publishReply) {
   await page.waitForFunction(field => document.querySelector(field).value.includes('扩展主会话草稿'), {}, field);
   publishReply();
   await page.waitForSelector(panel + ' [data-id="floating-reply"]', {visible:true});
+  const replyStyle = id => page.$eval('[data-id="' + id + '"] .message-text', el => {
+    const s = getComputedStyle(el);
+    return [s.fontSize, s.lineHeight, s.color];
+  });
+  assert.deepEqual(await replyStyle('floating-progress'), ['14px', '22.4px', 'rgb(89, 89, 89)']);
+  assert.deepEqual(await replyStyle('floating-reply'), ['14px', '22.4px', 'rgb(41, 41, 41)']);
   await page.evaluate(() => activityFeed.session({id:'cedar', state:'running', latestActivity:{kind:'thinking'}}));
   await page.waitForSelector(button('cedar') + ' [data-icon="brain"]', {visible:true});
   await page.evaluate(() => activityFeed.pulse('cedar', {kind:'command'}));
@@ -4610,14 +4633,17 @@ async function run() {
         });
       chatEntryIds.splice(chatEntryIds.indexOf('daily'),1);
       await verifyWorkspaceVoice(shell, origin);
-      await verifyExtensionChat(shell, origin, () => canvasConversation.messages.push({
+      await verifyExtensionChat(shell, origin, () => canvasConversation.messages.push(
+        {id:'floating-progress',sequence:67,role:'assistant',replyTo:'floating',text:'正在处理。'}, {
         id:'floating-reply', sequence:67, role:'assistant', text:'主会话收到语音。'}));
     } finally { canvasConversation = undefined; }
   }
   if (extensionOnly) {
     firstState.resolve();
     canvasConversation = {messages:messages.slice(48), nextBefore:49, busy:false};
-    await verifyExtensionChat(shell,origin,() => canvasConversation.messages.push({id:'floating-reply',sequence:67,role:'assistant',text:'主会话收到回复。'}));
+    await verifyExtensionChat(shell,origin,() => canvasConversation.messages.push(
+      {id:'floating-progress',sequence:67,role:'assistant',replyTo:'floating',text:'正在处理。'},
+      {id:'floating-reply',sequence:67,role:'assistant',text:'主会话收到回复。'}));
     assert.deepEqual(errors,[]);
     console.log('Extension chat tabs, activity, drafts, sending, refresh and static logo passed.');
     return;

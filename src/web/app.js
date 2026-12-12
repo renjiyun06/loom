@@ -642,6 +642,7 @@ const workspaceBrand = document.querySelector(".workspace-brand");
 const extensionPanel = isExtensionChat ? $("businessSessionChat") : null;
 let extensionTabs, extensionTabId;
 if (extensionPanel) {
+  document.documentElement.classList.add("extension-chat");
   $("navChat").parentElement.hidden = true;
   $("shell").append(extensionPanel);
   extensionPanel.append(messageScroll, chatBottom);

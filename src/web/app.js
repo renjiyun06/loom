@@ -665,17 +665,23 @@ async function loadWorldMonitor(signal) {
   $("worldMonitorFrame").src = $("worldMonitorLink").href;
 }
 function showWorldMonitor(visible) {
-  if (!worldMonitorPage || worldMonitorPage.hidden === !visible) return;
+  if (!worldMonitorPage) return;
+  const frame = $("worldMonitorFrame");
+  // A workspace switch only hides the dashboard. Unload it on sign-out even
+  // when the user is already on a different page.
+  if (!authenticated && frame.hasAttribute("src")) {
+    frame.hidden = true;
+    frame.removeAttribute("src");
+  }
+  if (worldMonitorPage.hidden === !visible) return;
   worldMonitorPage.hidden = !visible;
-  if (visible) {
+  if (!visible) {
+    worldMonitorRequest?.abort();
+    clearTimeout(worldMonitorRetry);
+  } else if (!frame.hasAttribute("src")) {
     $("worldMonitorStatus").hidden = false;
     worldMonitorRequest = new AbortController();
     loadWorldMonitor(worldMonitorRequest.signal);
-  } else {
-    worldMonitorRequest?.abort();
-    clearTimeout(worldMonitorRetry);
-    $("worldMonitorFrame").hidden = true;
-    $("worldMonitorFrame").removeAttribute("src");
   }
 }
 const railSessionPanel = $("railSessions");

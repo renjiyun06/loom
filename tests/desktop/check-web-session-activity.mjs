@@ -1623,6 +1623,44 @@ async function verifySessionIds(page, origin) {
   page.off('request', countInventory);
 }
 
+async function verifyWorldMonitorNavigation(page, origin, signOut) {
+  let checks = 0, loads = 0;
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname === '/api/world-monitor/status') checks++;
+    if (url.hostname === 'wm.fixture.test' && request.isNavigationRequest()) loads++;
+  });
+  await page.goto(origin + '?world-monitor#chat');
+  await page.waitForSelector('#navWorldMonitor', {visible:true});
+  assert.deepEqual([checks, loads], [0, 0]);
+  await page.click('#navWorldMonitor');
+  const dashboard = await page.waitForFrame(frame => frame.url() === 'https://wm.fixture.test/');
+  await dashboard.waitForSelector('#map', {visible:true});
+  await dashboard.$eval('#map', el => { el.dataset.region = 'Asia'; });
+
+  for (const link of ['#navBusiness', '#navChat', '#navActivity']) {
+    await page.click(link);
+    await page.waitForSelector('#worldMonitorPage', {hidden:true});
+    assert.equal(await page.$eval('#worldMonitorFrame', el => el.hasAttribute('src')), true);
+    // A data update while away must be visible on return, along with the user's selection.
+    await dashboard.$eval('#map', (el, value) => new Promise(resolve => {
+      setTimeout(() => { el.textContent = value; resolve(); }, 30);
+    }), link);
+    if (link === '#navActivity') await page.goBack();
+    else await page.click('#navWorldMonitor');
+    await page.waitForSelector('#worldMonitorFrame', {visible:true});
+    assert.deepEqual(await dashboard.$eval('#map', el => [el.dataset.region, el.textContent]), ['Asia', link]);
+    assert.deepEqual([checks, loads], [1, 1]);
+  }
+  await page.click('#navChat');
+  await page.waitForSelector('#worldMonitorPage', {hidden:true});
+  signOut();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForSelector('#loginForm', {visible:true});
+  await page.waitForSelector('#worldMonitorFrame:not([src])');
+  await page.waitForFunction(() => document.querySelector('#worldMonitorFrame').contentDocument?.URL === 'about:blank');
+}
+
 async function verifyExtensionChat(page, origin, publishReply) {
   const panel = '#businessSessionChat';
   const tabs = panel + ' #businessChatTabs';
@@ -3837,6 +3875,7 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
 async function run() {
   const errors = [];
   const worldMetricsOnly = process.argv.includes('--world-metrics-only');
+  const worldMonitorOnly = process.argv.includes('--world-monitor-only');
   const linksOnly = process.argv.includes('--business-links-only');
   const projectRemindersOnly = process.argv.includes('--project-reminders-only');
   const businessOnly = linksOnly || worldMetricsOnly || projectRemindersOnly || process.argv.includes('--business-only');
@@ -3844,7 +3883,7 @@ async function run() {
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
   const drawerOnly = process.argv.includes('--phone-drawer-only');
-  if (!extensionOnly && !chatOnly && !businessOnly && !voiceToolsOnly && !drawerOnly) await verifyActivityCards(errors);
+  if (!extensionOnly && !chatOnly && !businessOnly && !voiceToolsOnly && !drawerOnly && !worldMonitorOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -4956,6 +4995,13 @@ async function run() {
     await verifySessionIds(shell, origin);
     assert.deepEqual(errors,[]);
     console.log('Extension chat tabs, activity, drafts, sending, refresh and static logo passed.');
+    return;
+  }
+  if (worldMonitorOnly) {
+    firstState.resolve();
+    await verifyWorldMonitorNavigation(shell, origin, () => { signedIn = false; });
+    assert.deepEqual(errors, []);
+    console.log('World Monitor preserves its live dashboard across workspace navigation and unloads on sign-out.');
     return;
   }
   if (voiceToolsOnly) {

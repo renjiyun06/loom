@@ -368,6 +368,10 @@
 .bc-reminders textarea:focus { outline-color: var(--focus-line); }
 .bc-reminder-heading, .bc-reminder-list li { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; gap: .6em; }
 .bc-reminder-heading { padding-block-end: .35em; }
+.bc-project-content.bc-reminders { border-block-start: 0; }
+/* Leave room to scroll the last edit action above the floating microphone. */
+.phone-business-stage .bc-reminders { padding-block-end: 4rem; scroll-padding-block-end: 4rem; }
+.bc-reminder-scope { margin: 0 0 .55em; color: var(--muted); font-size: var(--bc-panel-caption); }
 .bc-reminder-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45em; }
 .bc-reminder-remove { margin-inline-start: auto; }
 .bc-reminders button { font: inherit; }

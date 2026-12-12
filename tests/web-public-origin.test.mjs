@@ -92,6 +92,7 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     weeklyPercent: 20, canRotate: settings.threadId !== null});
   const jokeRuns = [];
   let reminders = {revision:0, items:[]};
+  const projectReminders = new Map(['alpha', '项目 & B'].map(id => [id, {revision:0, items:[]}]));
   const bridge = {
     mobiusRead: async spec => ({account:spec.account, project:spec.project, limit:spec.limit}),
     startJoke: id => { const run = {id, status: 'running'}; jokeRuns.push(run); return run; },
@@ -100,6 +101,16 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     resizeWorldText: (group, desired) => { assert.equal(group, 'terra'); assert.equal(desired, 3); },
     saveGlobalReminders: (items, revision) => revision === reminders.revision ?
       (reminders = {revision:revision + 1, items}) : null,
+    projectReminders: id => projectReminders.get(id) ?? null,
+    saveProjectReminders: (id, items, revision) => {
+      const current = projectReminders.get(id);
+      if (!current) return null;
+      if (JSON.stringify(current.items) === JSON.stringify(items)) return current;
+      if (revision !== current.revision) return null;
+      const next = {revision:revision + 1, items};
+      projectReminders.set(id, next);
+      return next;
+    },
     state: () => {
       if (stateFailure) throw stateFailure;
       return state;
@@ -438,6 +449,65 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal((await request(lan, route, post(0, ['stale']))).status, 409);
     assert.deepEqual(JSON.parse((await request(lan, route, {headers:{Cookie}})).body), JSON.parse(saved.body));
     assert.deepEqual(JSON.parse((await request(lan, route, post(1, []))).body), {revision:2, items:[]});
+  });
+  await t.test('project reminders require authenticated same-origin access and one registered project', async () => {
+    const route = '/api/business/project-reminders';
+    const alpha = route + '?project=alpha';
+    const valid = {revision:0, items:['first']};
+    const read = path => request(lan, path, {headers:{Cookie}});
+    const save = (path, body = valid, headers = {Cookie, Origin:lan}) => request(lan, path, {
+      method:'POST', headers:{'Content-Type':'application/json', ...headers}, body:JSON.stringify(body)});
+    assert.equal((await request(lan, alpha)).status, 401);
+    assert.equal((await save(alpha, valid, {Origin:lan})).status, 401);
+    assert.equal((await request(lan, alpha, {headers:{Cookie, Origin:otherPort}})).status, 403);
+    assert.equal((await request(publicOrigin, alpha, {headers:{Authorization, 'Sec-Fetch-Site':'cross-site'}})).status, 403);
+    assert.equal((await save(alpha, valid, {Cookie, Origin:otherPort})).status, 403);
+    for (const query of ['', '?project=', '?project=%20alpha', '?project=a%0Ab', '?project=a%00b',
+      '?project=alpha&project=beta', '?project=alpha&extra=1']) {
+      assert.equal((await read(route + query)).status, 400, query);
+      assert.equal((await save(route + query)).status, 400, query);
+    }
+    assert.equal((await read(route + '?project=missing')).status, 404);
+    assert.equal((await save(route + '?project=missing')).status, 404);
+    assert.equal((await save('/api/business/global-reminders?project=alpha')).status, 400);
+    for (const body of [{items:[]}, {...valid, revision:-1}, {...valid, revision:0.5}, {...valid, project:'beta'},
+      ...['text', [1], ['  '], ['a\nb'], ['a\rb'], ['a\0b']].map(items => ({revision:0, items}))]) {
+      assert.equal((await save(alpha, body)).status, 400, JSON.stringify(body));
+    }
+    assert.equal((await save(alpha, {revision:0, items:['x'.repeat(32768)]})).status, 413);
+    assert.equal((await save(alpha, valid, {Cookie, Origin:lan, 'Content-Type':'text/plain'})).status, 415);
+    assert.deepEqual(JSON.parse((await read(alpha)).body), {revision:0, items:[]});
+  });
+  await t.test('project edits, conflicts and clearing preserve other project and global reminders', async () => {
+    const route = '/api/business/project-reminders?project=';
+    const alpha = route + 'alpha', beta = route + encodeURIComponent('项目 & B');
+    const globalRoute = '/api/business/global-reminders';
+    const read = async path => {
+      const response = await request(lan, path, {headers:{Cookie}});
+      assert.equal(response.status, 200);
+      return JSON.parse(response.body);
+    };
+    const save = (path, revision, items) => request(publicOrigin, path, {method:'POST',
+      headers:{Authorization, Origin:publicOrigin, 'Content-Type':'application/json'}, body:JSON.stringify({revision, items})});
+    const shared = await read(globalRoute);
+    const first = await save(alpha, 0, [' first ', '第二条']);
+    assert.equal(first.status, 200);
+    const saved = {revision:1, items:['first', '第二条']};
+    assert.deepEqual(JSON.parse(first.body), saved);
+    assert.deepEqual(JSON.parse((await save(alpha, 0, saved.items)).body), saved);
+    assert.deepEqual(await read(alpha), saved);
+    assert.deepEqual(await read(globalRoute), shared);
+    assert.deepEqual(await read(beta), {revision:0, items:[]});
+    assert.equal((await save(beta, 0, ['独立提醒'])).status, 200);
+    const edits = await Promise.all([save(alpha, 1, ['left']), save(alpha, 1, ['right'])]);
+    assert.deepEqual(edits.map(edit => edit.status).sort(), [200, 409]);
+    const winner = JSON.parse(edits.find(edit => edit.status === 200).body);
+    assert.equal(winner.revision, 2);
+    assert.deepEqual(await read(alpha), winner);
+    assert.equal((await save(alpha, 2, [])).status, 200);
+    assert.deepEqual(await read(alpha), {revision:3, items:[]});
+    assert.deepEqual(await read(beta), {revision:1, items:['独立提醒']});
+    assert.deepEqual(await read(globalRoute), shared);
   });
   await t.test('only authenticated same-origin reads share the main call queue snapshot', async () => {
     const queues = '/api/session-call-queues';

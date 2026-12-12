@@ -110,16 +110,18 @@ writeMutex critical: [ child stdin nextPutAll: (STONJSON toString: message), Str
 transport compile: 'rpc: method params: arguments
  ^ self rpc: method params: arguments timeout: 30'.
 transport compile: 'rpc: method params: arguments timeout: seconds
- | id deadline result steer params |
+ | id deadline result current params |
 params := (#(''turn/start'' ''turn/steer'') includes: method)
- ifTrue: [ registry turnParamsWithGlobalReminders: arguments ] ifFalse: [ arguments ].
+ ifTrue: [
+  current := self activeForThread: (arguments at: ''threadId'').
+  registry turnParams: arguments withRemindersFor: (current ifNotNil: [ current at: ''clientKey'' ifAbsent: [ nil ] ]) ]
+ ifFalse: [ arguments ].
 self turnsLock critical: [ serial := serial + 1. id := serial. pending at: id put: nil ].
 method = ''turn/start'' ifTrue: [
- (self activeForThread: (arguments at: ''threadId'')) at: ''startRpcId'' put: id; at: ''earlyTurnEvents'' put: OrderedCollection new ].
+ current at: ''startRpcId'' put: id; at: ''earlyTurnEvents'' put: OrderedCollection new ].
 method = ''turn/steer'' ifTrue: [
- steer := self activeForThread: (arguments at: ''threadId'').
- steer ifNotNil: [ self turnsLock critical: [
-  (steer at: ''steerPrompts'' ifAbsentPut: [ Dictionary new ]) at: id put: (arguments at: ''input'') first ] ] ].
+ current ifNotNil: [ self turnsLock critical: [
+  (current at: ''steerPrompts'' ifAbsentPut: [ Dictionary new ]) at: id put: (arguments at: ''input'') first ] ] ].
 [
  self send: (Dictionary new at: ''id'' put: id; at: ''method'' put: method; at: ''params'' put: params; yourself).
  deadline := DateAndTime now + (Duration seconds: seconds).
@@ -132,7 +134,8 @@ method = ''turn/steer'' ifTrue: [
  ^ result at: ''result'' ifAbsent: [ nil ]
 ] ensure: [ self turnsLock critical: [
  pending removeKey: id ifAbsent: [ ].
- steer ifNotNil: [ (steer at: ''steerPrompts'') removeKey: id ifAbsent: [ ] ] ] ]'.
+ (method = ''turn/steer'' and: [ current notNil ]) ifTrue: [
+  (current at: ''steerPrompts'') removeKey: id ifAbsent: [ ] ] ] ]'.
 transport compile: 'readMessages
  | stream bytes offset chunk |
 [
@@ -392,9 +395,8 @@ event := scope evaluate: [ :run |
    invocation evaluate: block sessionId: sessionId returning: [ :object |
     scope assertCanReturnFrom: run. self saveObject: object from: invocation during: current.
     run returned: object. true ] ] ].
-(event at: ''kind'') = ''subrequest'' ifTrue: [ | snapshot |
- snapshot := registry globalReminders.
- (snapshot at: ''revision'') > 0 ifTrue: [ event at: ''globalReminders'' put: (snapshot at: ''items'') ].
+(event at: ''kind'') = ''subrequest'' ifTrue: [
+ event addAll: (registry remindersForClient: scope client).
  event at: ''value'' put: event copy ].
 ^ event at: ''ok'' put: (event at: ''kind'') ~= ''failed''; yourself'.
 transport compile: 'objectReturnLockDuring: current

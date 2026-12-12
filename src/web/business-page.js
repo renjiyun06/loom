@@ -874,10 +874,25 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     body.hidden = true;
     body.setAttribute("aria-label", node.title);
     const toggle = readerToggle(body, "展开全局提醒");
+    const editor = createReminderEditor(body, readOnly);
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.setAttribute("aria-expanded", String(!body.hidden));
+      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + node.title);
+      toggleDetails(node.id, !body.hidden);
+      editor.syncFeed();
+    });
+    return {toggle, body, ...editor};
+  }
+
+  function createReminderEditor(body, phone, projectId) {
+    const scoped = projectId !== undefined;
+    const route = scoped ? "business/project-reminders?project=" + encodeURIComponent(projectId) : "business/global-reminders";
     const heading = element("div", "bc-reminder-heading");
     const add = element("button", "quiet bc-reminder-add", "添加提醒");
-    const title = element("strong", "", "已保存的提醒");
+    const title = element("strong", "", scoped ? "项目提醒" : "已保存的提醒");
     heading.append(title, add);
+    const scope = scoped && element("p", "bc-reminder-scope");
     const list = element("ul", "bc-reminder-list");
     list.setAttribute("aria-label", "已保存的提醒");
     const empty = element("p", "bc-reminder-empty", "暂无已保存的提醒");
@@ -887,7 +902,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     editor.id = body.id + "-editor";
     label.htmlFor = editor.id;
     editor.rows = 2;
-    editor.placeholder = "例如：知乎文章必须通过浏览器打开";
+    editor.placeholder = scoped ? "例如，发布前先查项目部署手册" : "例如：知乎文章必须通过浏览器打开";
     const notice = element("p", "bc-reminder-notice");
     notice.setAttribute("role", "status");
     const actions = element("div", "bc-reminder-actions");
@@ -898,8 +913,9 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     add.type = cancel.type = remove.type = "button";
     actions.append(save, cancel, remove);
     form.append(label, editor, actions);
-    body.append(heading, form, notice, empty, list);
-    const route = "business/global-reminders";
+    body.append(heading);
+    if (scope) body.append(scope);
+    body.append(form, notice, empty, list);
     let saved, draft, request, message = "", readError = "", awaitingLatest = false;
 
     function stale() { return draft && draft.revision !== saved.revision; }
@@ -958,18 +974,12 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       paint();
     }
     const feed = watchFeed({fetchPage: signal => api(route, {signal}), onUnauthorized, interval:15000,
-      failureMessage:"暂时无法读取全局提醒。", onData:receive, onError(text) { readError = text; paint(); }});
+      failureMessage:scoped ? "暂时无法读取项目提醒。" : "暂时无法读取全局提醒。",
+      onData:receive, onError(text) { readError = text; paint(); }});
     function syncFeed() {
-      if (!body.hidden && !request && (readOnly ? phoneCanvasVisible : visible)) feed.start();
+      if (!body.hidden && !request && (phone ? phoneCanvasVisible : visible)) feed.start();
       else feed.stop();
     }
-    toggle.addEventListener("click", () => {
-      body.hidden = !body.hidden;
-      toggle.setAttribute("aria-expanded", String(!body.hidden));
-      toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + node.title);
-      toggleDetails(node.id, !body.hidden);
-      syncFeed();
-    });
     add.addEventListener("click", () => edit(null));
     editor.addEventListener("input", () => { delete draft.submitted; message = ""; paint(); });
     cancel.addEventListener("click", () => {
@@ -1005,7 +1015,10 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
         }
       }
     }
-    const view = {toggle, body, syncFeed, dispose() {
+    const view = {syncFeed, updateScope(ids) {
+      if (scope) setText(scope, ids?.length ? "下次调用时提醒 " + ids.join("、") + "。" :
+        "暂无关联会话。可以先保存提醒，关联后生效。");
+    }, dispose() {
       request?.abort(); feed.stop(); sharedFeedViews.delete(view);
     }};
     sharedFeedViews.add(view);
@@ -1183,16 +1196,30 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       dispose() { submitting?.abort(); feed.stop(); jokeView = undefined; }};
   }
 
-  function createProject(node, {toggleDetails, openArtifact}) {
+  function createProject(node, {toggleDetails, openArtifact, readOnly}) {
     const body = element("section", "bc-detail-body bc-project-body");
     body.id = "business-project-" + (++nextId);
     body.hidden = true;
     const panel = element("div", "bc-project-content");
     panel.id = body.id + "-content";
     panel.tabIndex = 0;
-    body.append(panel);
+    const reminders = element("div", "bc-project-content bc-reminders");
+    reminders.id = body.id + "-reminders";
+    reminders.tabIndex = 0;
+    reminders.hidden = true;
+    body.append(panel, reminders);
     const names = ["制品", "资料", "快照"];
-    let selected = 0, pending, selectedMaterial;
+    let selected = 0, pending, selectedMaterial, editor;
+    function syncReminders() {
+      const showing = selected === names.length;
+      panel.hidden = showing;
+      reminders.hidden = !showing || body.hidden;
+      if (!reminders.hidden && !editor) {
+        editor = createReminderEditor(reminders, readOnly, node.project.id);
+        editor.updateScope(node.project.sessionIds);
+      }
+      editor?.syncFeed();
+    }
     function cancel() { pending?.abort(); pending = null; }
     async function showDescription(material) {
       const back = element("button", "quiet", "返回资料列表");
@@ -1231,6 +1258,8 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     }
     async function read() {
       cancel();
+      syncReminders();
+      if (panel.hidden) return;
       const project = node.project;
       panel.scrollTop = 0;
       panel.replaceChildren();
@@ -1298,7 +1327,8 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
         else panel.textContent = names[selected] + "读取失败，请重新打开页签。";
       }
     }
-    const {controls, toggle, tabRow, select} = headerTabs(body, "展开" + node.title, "项目内容", names.map(name => [name, panel]), index => {
+    const entries = [...names.map(name => [name, panel]), ["提醒", reminders]];
+    const {controls, toggle, tabRow, select} = headerTabs(body, "展开" + node.title, "项目内容", entries, index => {
       selected = index;
       selectedMaterial = null;
       panel.classList.remove("bc-description");
@@ -1310,8 +1340,9 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       const data = next.project, before = node.project;
       const changed = selected === 0 ? before.artifactCount !== data.artifactCount :
         selected === 1 ? JSON.stringify(before.materials ?? before.materialNames) !== JSON.stringify(data.materials ?? data.materialNames) || before.materialCount !== data.materialCount :
-        before.snapshot?.generatedAt !== data.snapshot?.generatedAt;
+        selected === 2 && before.snapshot?.generatedAt !== data.snapshot?.generatedAt;
       node = next;
+      editor?.updateScope(data.sessionIds);
       body.setAttribute("aria-label", node.title);
       toggle.setAttribute("aria-label", (body.hidden ? "展开" : "收起") + node.title);
       if (changed && !body.hidden) read();
@@ -1322,10 +1353,10 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
       toggle.setAttribute("aria-expanded", String(!body.hidden));
       update(node);
       toggleDetails(node.id, !body.hidden);
-      if (body.hidden) cancel();
+      if (body.hidden) { cancel(); syncReminders(); }
       else read();
     });
-    return {controls, toggle, tabRow, body, update, dispose: cancel};
+    return {controls, toggle, tabRow, body, update, dispose() { cancel(); editor?.dispose(); }};
   }
 
   function get(kind, node, actions) {

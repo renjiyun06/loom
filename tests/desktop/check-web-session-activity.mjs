@@ -1012,6 +1012,118 @@ function businessFixture(pathname, params) {
   }
 }
 
+async function verifyProjectReminders(page, origin) {
+  let saved = ['核对原稿'];
+  for (const [width, height] of [[1280,760], [390,844], [320,640]]) {
+    const phone = width < 800;
+    const canvas = phone ? '#phoneBusinessCanvas' : '#businessCanvas';
+    const press = selector => phone ? page.tap(selector) : page.click(selector);
+    const folder = canvas + ' [data-node-id="project:chord"]';
+    const other = canvas + ' [data-node-id="project:new-project"]';
+    const tab = ' [role="tab"]:nth-child(4)';
+    const panel = folder + ' .bc-reminders';
+    const rows = panel + ' .bc-reminder-list li';
+    const input = panel + ' textarea';
+    const save = panel + ' .primary';
+    const texts = () => page.$$eval(rows + ' span', nodes => nodes.map(n => n.textContent));
+    async function openProject(card, scope) {
+      if (!phone) await page.click('#businessFit');
+      await press(card + ' .bc-reader-toggle');
+      assert.deepEqual(await page.$$eval(card + ' [role="tab"]', nodes => nodes.map(n => n.textContent)),
+        ['制品', '资料', '快照', '提醒']);
+      await press(card + tab);
+      await page.waitForSelector(card + ' .bc-reminder-add:enabled', {visible:true});
+      assert.equal(await page.$eval(card + ' .bc-reminder-scope', n => n.textContent), scope);
+      assert.ok(await page.$eval(card, node => {
+        const active = node.querySelector('[role="tab"][aria-selected="true"]');
+        const editor = node.querySelector('.bc-reminders');
+        return active.getAttribute('aria-controls') === editor.id && editor.getAttribute('aria-labelledby') === active.id &&
+          node.querySelectorAll('[role="tabpanel"]:not([hidden])').length === 1;
+      }));
+    }
+    async function commit(button, expected) {
+      await press(button);
+      await page.waitForSelector(panel + ' form', {hidden:true});
+      assert.deepEqual(await texts(), expected);
+      saved = expected;
+    }
+    async function editLast() {
+      const button = rows + ':last-child button';
+      assert.ok(await page.$eval(button, node => {
+        node.scrollIntoView({block:'nearest'});
+        const r = node.getBoundingClientRect();
+        return node === document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+      }), 'Last reminder edit button obscured at width ' + width);
+      await press(button);
+      await page.waitForSelector(input, {visible:true});
+    }
+    await page.setViewport({width, height, hasTouch:phone, isMobile:phone});
+    await page.goto(origin + '?width=' + width + '#business');
+    await page.waitForSelector(folder + ' .bc-reader-toggle', {visible:true});
+    await openProject(folder, '下次调用时提醒 cedar。');
+    assert.deepEqual(await texts(), saved);
+    await press(panel + ' .bc-reminder-add');
+    const note = '校对第 ' + width + ' 页';
+    await page.type(input, note + '\n临时提醒');
+    assert.ok(await page.$eval(folder, (node, phone) => {
+      const editor = node.querySelector('.bc-reminders'), tabs = node.querySelector('[role="tablist"]');
+      const field = editor.querySelector('textarea').getBoundingClientRect();
+      return editor.scrollWidth <= editor.clientWidth + 1 && tabs.scrollWidth <= tabs.clientWidth + 1 &&
+        field.left >= 0 && field.right <= innerWidth && field.width > (phone ? 220 : 100);
+    }, phone), 'The project reminder editor and its tabs fit at width ' + width);
+    await press(folder + ' [role="tab"]:nth-child(2)');
+    await page.waitForSelector(folder + ' [data-material="exercise"]', {visible:true});
+    await press(folder + tab);
+    assert.equal(await page.$eval(input, n => n.value), note + '\n临时提醒');
+    await commit(save, [...saved, note, '临时提醒']);
+    await editLast();
+    assert.equal(await page.$eval(input, n => n.value), '临时提醒');
+    await page.keyboard.press('End');
+    await page.type(input, '已修改');
+    await commit(save, [...saved.slice(0, -1), '临时提醒已修改']);
+    await editLast();
+    await commit(panel + ' .bc-reminder-remove', saved.slice(0, -1));
+    if (!phone) {
+      await press(rows + ':first-child button');
+      await page.keyboard.press('End');
+      await page.type(input, '草稿');
+      const status = await page.evaluate(async () => (await fetch('/api/business/project-reminders?project=chord', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({revision:4, items:['另一个窗口']})
+      })).status);
+      assert.equal(status, 200);
+      await press(save);
+      await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('草稿已保留'), {}, panel);
+      assert.deepEqual(await texts(), ['另一个窗口']);
+      assert.equal(await page.$eval(input, n => n.value), '核对原稿草稿');
+      assert.ok(await page.$eval(save, n => n.disabled));
+      await press(panel + ' .bc-reminder-add');
+      await commit(save, ['另一个窗口', '核对原稿草稿']);
+    }
+    await press(folder + tab);
+    await page.waitForSelector(panel, {hidden:true});
+    await openProject(other, '暂无关联会话。可以先保存提醒，关联后生效。');
+    if (!phone) {
+      await page.waitForSelector(other + ' .bc-reminder-empty', {visible:true});
+      await press(other + ' .bc-reminder-add');
+      await page.type(other + ' textarea', '新项目专用');
+      await press(other + ' .primary');
+      await page.waitForSelector(other + ' form', {hidden:true});
+    }
+    assert.deepEqual(await page.$$eval(other + ' li span', nodes => nodes.map(n => n.textContent)), ['新项目专用']);
+    await press(other + tab);
+    const global = canvas + ' [data-node-id="global-reminders"]';
+    if (!phone) await page.click('#businessFit');
+    await press(global + ' .bc-reader-toggle');
+    await page.waitForSelector(global + ' li button:enabled', {visible:true});
+    await press(global + ' li button');
+    assert.equal(await page.$eval(global + ' textarea', n => n.value), 'Previously saved');
+    await page.type(global + ' textarea', ' draft');
+    await press(global + ' form .quiet');
+    assert.equal(await page.$eval(global + ' li span', n => n.textContent), 'Previously saved');
+    await press(global + ' .bc-reader-toggle');
+  }
+}
+
 async function verifyWorldCallMetrics(page, origin) {
   for (const [width, height, selector] of [[1280,760,'#businessCanvas'],[390,844,'#phoneBusinessCanvas']]) {
     const phone = width === 390;
@@ -3617,7 +3729,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
 async function run() {
   const errors = [];
   const worldMetricsOnly = process.argv.includes('--world-metrics-only');
-  const businessOnly = worldMetricsOnly || process.argv.includes('--business-only');
+  const projectRemindersOnly = process.argv.includes('--project-reminders-only');
+  const businessOnly = worldMetricsOnly || projectRemindersOnly || process.argv.includes('--business-only');
   const extensionOnly = process.argv.includes('--extension-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
@@ -3756,7 +3869,8 @@ async function run() {
     item(82, {title: 'runtime_eval', status: 'running', durationMs: 750}));
   let signedIn = true;
   const jokeRuns = [];
-  let reminderSettings = {revision:1, items:['Previously saved']};
+  const globalReminders = {revision:1, items:['Previously saved']};
+  const projectReminders = new Map([['chord', {revision:1, items:['核对原稿']}], ['new-project', {revision:0, items:[]}]]);
   const sessionBrowsers = [
     {session:'main', profile:'profiles/main', port:29901, running:true, launchable:true},
     {session:'cedar', profile:null, port:null, running:false, launchable:true}
@@ -3935,12 +4049,15 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify(page)});
     }
     if (!signedIn && pathname.startsWith('/api/')) return request.respond({status: 401});
-    if (pathname === '/api/business/global-reminders') {
+    if (pathname === '/api/business/global-reminders' || pathname === '/api/business/project-reminders') {
+      const reminderSettings = pathname === '/api/business/global-reminders' ? globalReminders :
+        projectReminders.get(searchParams.get('project'));
+      assert.ok(reminderSettings, 'Expected a known reminder scope for ' + request.url());
       if (request.method() === 'POST') {
         const {revision, items} = JSON.parse(request.postData());
         if (revision !== reminderSettings.revision) return request.respond({status:409,
           contentType:'application/json', body:JSON.stringify({error:'提醒已在其他窗口更新。'})});
-        reminderSettings = {revision:revision + 1, items};
+        Object.assign(reminderSettings, {revision:revision + 1, items});
       }
       return request.respond({contentType:'application/json', body:JSON.stringify(reminderSettings)});
     }
@@ -4727,6 +4844,14 @@ async function run() {
     await verifyWorkspaceVoice(shell, origin);
     assert.deepEqual(errors, []);
     console.log('Business-only corner microphone, chat recording, navigation, retry and focus recovery passed.');
+    return;
+  }
+  if (projectRemindersOnly) {
+    firstState.resolve();
+    await verifyProjectReminders(shell, origin);
+    assert.deepEqual(globalReminders, {revision:1, items:['Previously saved']});
+    assert.deepEqual(errors, []);
+    console.log('Project reminders passed on desktop and phone, including isolated edits, retained drafts and conflicts.');
     return;
   }
   if (worldMetricsOnly) {

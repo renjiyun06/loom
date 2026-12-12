@@ -219,6 +219,8 @@ const liveActions = {
   resizeWorldText: (group, desired) => gt(`LoomWorldText resize: ${smalltalkString(group)} to: ${desired}`, 30000),
   globalReminders: () => gt('LoomNativeCodexHost registry globalReminders'),
   saveGlobalReminders: (items, revision) => gt(`LoomNativeCodexHost registry saveGlobalReminders: ${smalltalkJson(items)} revision: ${revision}`),
+  projectReminders: id => gt(`LoomNativeCodexHost registry projectRemindersFor: ${smalltalkString(id)}`),
+  saveProjectReminders: (id, items, revision) => gt(`LoomNativeCodexHost registry saveProjectReminders: ${smalltalkJson(items)} for: ${smalltalkString(id)} revision: ${revision}`),
   projectSnapshot: id => gt(`LMWebConversation snapshotForProject: ${smalltalkString(id)}`),
   materialDescription: (project, material) => gt(`LMWebConversation descriptionForMaterial: ${smalltalkString(material)} inProject: ${smalltalkString(project)}`),
   jokeRuns: () => gt('LoomCanvasJokeRuns recent'),
@@ -741,7 +743,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
-      '/api/business/sources', '/api/business/recent-chats', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders',
+      '/api/business/sources', '/api/business/recent-chats', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders', '/api/business/project-reminders',
       '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -951,15 +953,29 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         mode === 'quota' ? await readSnapshot(indexQuotaCache, read, 25000) : await read();
       if (data === null) throw new WebError(404, '找不到这个索引条目。');
       respond(response, 200, data);
-    } else if (url.pathname === '/api/business/global-reminders' && ['GET','POST'].includes(method)) {
-      if (url.searchParams.size) throw new WebError(400, '全局提醒不接受查询参数。');
-      if (method === 'GET') return respond(response, 200, await bridge.globalReminders());
-      const body = await jsonBody(request, 32 * 1024, '全局提醒');
+    } else if (['/api/business/global-reminders','/api/business/project-reminders'].includes(url.pathname) &&
+               ['GET','POST'].includes(method)) {
+      const scoped = url.pathname === '/api/business/project-reminders';
+      const project = url.searchParams.get('project');
+      if (scoped) {
+        if (url.searchParams.size !== 1 || !project || project !== project.trim() || /[\r\n\0]/.test(project))
+          throw new WebError(400, '请指定一个项目。');
+      } else if (url.searchParams.size) throw new WebError(400, '全局提醒不接受查询参数。');
+      if (method === 'GET') {
+        const data = scoped ? await bridge.projectReminders(project) : await bridge.globalReminders();
+        if (!data) throw new WebError(404, '找不到这个项目。');
+        return respond(response, 200, data);
+      }
+      const body = await jsonBody(request, 32 * 1024, scoped ? '项目提醒' : '全局提醒');
       if (!Number.isSafeInteger(body?.revision) || body.revision < 0 || !Array.isArray(body.items) ||
+          Object.keys(body).some(k => k !== 'revision' && k !== 'items') ||
           !body.items.every(item => typeof item === 'string' && item.trim() && !/[\r\n\0]/.test(item))) {
         throw new WebError(400, '请将每条提醒单独写在一行。');
       }
-      const saved = await bridge.saveGlobalReminders(body.items.map(item => item.trim()), body.revision);
+      const items = body.items.map(item => item.trim());
+      const saved = scoped ? await bridge.saveProjectReminders(project, items, body.revision) :
+        await bridge.saveGlobalReminders(items, body.revision);
+      if (scoped && !saved && !(await bridge.projectReminders(project))) throw new WebError(404, '找不到这个项目。');
       if (!saved) throw new WebError(409, '提醒已在其他窗口更新。');
       respond(response, 200, saved);
     } else if (url.pathname === '/api/business/session-browsers' && ['GET','POST'].includes(method)) {

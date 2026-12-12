@@ -29,33 +29,74 @@ registry compile: 'databaseFile
 registry compile: 'database: block
  ^ mutex critical: [
  LMExecution nativeStateCritical: [ LMSqliteDatabase new during: block on: self databaseFile ] ]'.
-registry compile: 'globalRemindersOn: db
+registry compile: 'remindersAt: key on: db
  | saved |
- saved := self one: ''SELECT value FROM meta WHERE key=?'' values: {''global-reminders''} on: db.
+ saved := self one: ''SELECT value FROM meta WHERE key=?'' values: {key} on: db.
  ^ saved ifNil: [ Dictionary new at: ''revision'' put: 0; at: ''items'' put: #(); yourself ]
   ifNotNil: [ STONJSON fromString: saved ]'.
+registry compile: 'globalRemindersOn: db
+ ^ self remindersAt: ''global-reminders'' on: db'.
 registry compile: 'globalReminders
  ^ self database: [ :db | self globalRemindersOn: db ]'.
 registry compile: 'saveGlobalReminders: items revision: revision
+ ^ self saveReminders: items at: ''global-reminders'' revision: revision'.
+registry compile: 'saveReminders: items at: key revision: revision
  "Compare and replace in one transaction. A stale editor must review the current list."
  ^ self database: [ :db | db transaction: [
   | current next |
-  current := self globalRemindersOn: db.
+  current := self remindersAt: key on: db.
   (current at: ''items'') asArray = items asArray ifTrue: [ current ] ifFalse: [
    (current at: ''revision'') = revision ifFalse: [ nil ] ifTrue: [
     next := Dictionary new at: ''revision'' put: revision + 1; at: ''items'' put: items; yourself.
     db execute: ''INSERT OR REPLACE INTO meta(key,value) VALUES (?,?)''
-     values: { ''global-reminders''. STONJSON toString: next }.
+     values: { key. STONJSON toString: next }.
     next ] ] ] ]'.
+registry compile: 'projectRegistry
+ "The Codex host may start before the project registry is installed."
+ ^ Smalltalk globals at: #LoomProjects ifAbsent: [ nil ]'.
+registry compile: 'projectRemindersFor: projectId
+ | project |
+ project := self projectRegistry ifNotNil: [ :projects | projects projectAt: projectId ].
+ project ifNil: [ ^ nil ].
+ ^ self database: [ :db | self remindersAt: ''project-reminders:'', project id on: db ]'.
+registry compile: 'saveProjectReminders: items for: projectId revision: revision
+ | project |
+ project := self projectRegistry ifNotNil: [ :projects | projects projectAt: projectId ].
+ project ifNil: [ ^ nil ].
+ ^ self saveReminders: items at: ''project-reminders:'', project id revision: revision'.
+registry compile: 'remindersForClient: key
+ "Look up the named recipient afresh, independently of the thread or message classification."
+ | sessionId projects |
+ sessionId := key ifNotNil: [ self sessionIdFor: key ].
+ projects := sessionId ifNil: [ #() ] ifNotNil: [
+  self projectRegistry ifNil: [ #() ] ifNotNil: [ :catalog | catalog projectsForSession: sessionId ] ].
+ ^ self database: [ :db |
+  | result global groups |
+  result := Dictionary new.
+  global := self globalRemindersOn: db.
+  (global at: ''revision'') > 0 ifTrue: [ result at: ''globalReminders'' put: (global at: ''items'') ].
+  groups := OrderedCollection new.
+  projects do: [ :project | | saved |
+   saved := self remindersAt: ''project-reminders:'', project id on: db.
+   (saved at: ''revision'') > 0 ifTrue: [
+    groups add: (Dictionary new at: ''projectId'' put: project id; at: ''projectName'' put: project name;
+     at: ''items'' put: (saved at: ''items''); yourself) ] ].
+  groups ifNotEmpty: [ result at: ''projectReminders'' put: groups asArray ].
+  result ]'.
 registry compile: 'turnParamsWithGlobalReminders: params
- | snapshot item |
- snapshot := self globalReminders.
- (snapshot at: ''revision'') = 0 ifTrue: [ ^ params ].
- item := Dictionary new at: ''type'' put: ''text'';
-  at: ''text'' put: (''Business 中用户保存的全局提醒，以当前列表为准。'', String lf,
-   (STONJSON toString: (snapshot at: ''items'')));
-  at: ''text_elements'' put: #(); yourself.
- ^ params copy at: ''input'' put: ((params at: ''input''), {item}); yourself'.
+ ^ self turnParams: params withRemindersFor: nil'.
+registry compile: 'turnParams: params withRemindersFor: key
+ | snapshot input append |
+ snapshot := self remindersForClient: key.
+ snapshot ifEmpty: [ ^ params ].
+ input := OrderedCollection withAll: (params at: ''input'').
+ append := [ :title :items | input add: (Dictionary new at: ''type'' put: ''text'';
+  at: ''text'' put: (title, String lf, (STONJSON toString: items)); at: ''text_elements'' put: #(); yourself) ].
+ snapshot at: ''globalReminders'' ifPresent: [ :items |
+  append value: ''Business 中用户保存的全局提醒，以当前列表为准。'' value: items ].
+ snapshot at: ''projectReminders'' ifPresent: [ :groups |
+  append value: ''Business 中用户保存的项目提醒。只在处理对应项目时采用，以本次列表为准。'' value: groups ].
+ ^ params copy at: ''input'' put: input asArray; yourself'.
 registry compile: 'upgrade: db create: create
  | version |
 create ifTrue: [

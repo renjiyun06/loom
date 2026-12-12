@@ -64,13 +64,14 @@ export function createRecentChatOrder({tabs, ids, current, recent, render, menuO
   };
 }
 
-export function createChatTabs(chat, nameOf, select, isWorking) {
+export function createChatTabs(chat, projectName, select, isWorking) {
   const panel = chat.element, tabs = panel.querySelector('#businessChatTabs');
   const all = panel.querySelector('#businessAllChats'), search = all.querySelector('input');
   const list = all.querySelector('[role="group"]'), empty = all.querySelector('p');
-  let current;
+  let current, lookup;
+  // Project names are search aliases only. A tab always identifies its session.
   const buttons = LoomSessionActivity.createTabButtons({
-    hosts: () => all.open ? [tabs, list] : [tabs], nameOf, isWorking,
+    hosts: () => all.open ? [tabs, list] : [tabs], nameOf: id => id, isWorking,
     openActivity: chat.openActivity, latestActivity: chat.latestActivity, onUnauthorized: chat.onUnauthorized,
   });
   const ranking = createRecentChatOrder({
@@ -84,7 +85,8 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
   function renderList() {
     if (all.open) {
       const term = search.value.trim().toLocaleLowerCase();
-      const matches = chat.ids().filter(id => (id + ' ' + nameOf(id)).toLocaleLowerCase().includes(term));
+      const matches = chat.ids().filter(id => id.toLocaleLowerCase().includes(term) ||
+        projectName(id)?.toLocaleLowerCase().includes(term));
       buttons.render(list, matches, current);
       empty.hidden = matches.length > 0;
     }
@@ -103,9 +105,18 @@ export function createChatTabs(chat, nameOf, select, isWorking) {
     all.open = false;
     [...tabs.children].find(button => button.dataset.id === id)?.focus({preventScroll:true});
   });
-  all.addEventListener('toggle', () => {
-    search.value = '';
-    if (all.open) { renderList(); search.focus({preventScroll:true}); }
+  all.addEventListener('toggle', async () => {
+    lookup?.abort();
+    if (!all.open) { search.value = ''; return; }
+    renderList();
+    search.focus({preventScroll:true});
+    if (!chat.refreshSearchNames) return;
+    lookup = new AbortController();
+    const signal = AbortSignal.any([lookup.signal, AbortSignal.timeout(8000)]);
+    try {
+      await chat.refreshSearchNames(signal);
+      if (!signal.aborted && search.value) renderList();
+    } catch { /* ID search works without the project inventory. */ }
   });
   search.addEventListener('input', renderList);
   panel.addEventListener('keydown', event => {

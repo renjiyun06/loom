@@ -28,7 +28,6 @@ globalThis.LoomSessionActivity = (() => {
     failed: "失败", error: "失败", interrupted: "已中断", cancelled: "已取消",
     canceled: "已取消", pending: "等待中", paused: "已暂停", unknown: "状态未知",
   }));
-  const names = new Map([["github-trending", "GitHub Trending"]]);
   const liveWindowLimit = 120;
 
   function stateLabel(state) { return states.get(state) || state || "状态未知"; }
@@ -382,7 +381,7 @@ globalThis.LoomSessionActivity = (() => {
       const header = element("header", "activity-card-header");
       const heading = element("h2", "activity-card-heading");
       const name = element("span", "session-name");
-      text(name, names.get(id) || id);
+      text(name, id);
       const state = element("span", "session-state");
       const stateLabel = element("span", "sr-only");
       state.append(LoomIcons.create("circle"), stateLabel);
@@ -600,7 +599,7 @@ globalThis.LoomSessionActivity = (() => {
     let latestItem, activeTurn, footerItem;
     const transcript = element("div", "activity-transcript");
     transcript.setAttribute("role", "region");
-    transcript.setAttribute("aria-label", (names.get(sessionId) || sessionId || "main") + "的活动记录");
+    transcript.setAttribute("aria-label", (sessionId || "main") + "的活动记录");
     transcript.tabIndex = 0;
     const timeline = element("ol", "activity-timeline chat-summary-list");
     timeline.setAttribute("aria-label", "按时间排列的 Codex 对话");
@@ -991,7 +990,7 @@ globalThis.LoomSessionActivity = (() => {
     return {show, hide, reset, disclosure, setSession(id) {
       reset();
       sessionId = id;
-      transcript.setAttribute("aria-label", (names.get(id) || id) + "的活动记录");
+      transcript.setAttribute("aria-label", id + "的活动记录");
     }, refresh: () => feed.refresh?.()};
   }
 

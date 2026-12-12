@@ -456,9 +456,9 @@ function businessSessionChat() {
     openActivity: openTabActivity,
     onUnauthorized: activityClient.onUnauthorized,
     recent: readRecentChats, visit: recordChatVisit, canSwitch: canSwitchPanel,
-    show({sessionId, title}) {
+    show({sessionId}) {
       rememberBusinessChat(sessionId);
-      $("businessSessionChatTitle").textContent = title;
+      $("businessSessionChatTitle").textContent = sessionId;
       mountChatPanel(panel, sessionId);
       syncWorkspacePage();
     },
@@ -763,28 +763,23 @@ function syncExtensionPanel() {
 
 async function loadExtensionTabs() {
   const {createChatTabs} = await import("./business-chat-tabs.js");
-  const names = new Map();
-  const chat = {...businessSessionChat(), latestActivity(id) {
-    const row = railSessionStates?.get(id);
-    return row?.latestActivity ?? row?.activity;
-  }};
-  extensionTabs = createChatTabs(chat, id => names.get(id) || id, id => {
+  let projectNames = new Map();
+  const chat = {
+    ...businessSessionChat(),
+    latestActivity(id) {
+      const row = railSessionStates?.get(id);
+      return row?.latestActivity ?? row?.activity;
+    },
+    async refreshSearchNames(signal) {
+      const {inventory} = await api("business/sources", {signal});
+      if (!signal.aborted) projectNames = new Map((inventory?.projects ?? []).map(p => [p.id, p.name]));
+    },
+  };
+  extensionTabs = createChatTabs(chat, id => projectNames.get(id) || id, id => {
     if (!canSwitchPanel() || pendingSend()) return false;
     selectChat(id);
     return chatId === id;
   }, id => railSessionStates && railSessionStates.get(id)?.state === "running");
-  const refreshNames = async () => {
-    if (!authenticated || document.hidden) return;
-    try {
-      const {inventory} = await api("business/sources", {signal:AbortSignal.timeout(8000)});
-      names.clear();
-      for (const project of inventory?.projects ?? []) names.set(project.id, project.name);
-      if (extensionTabId) extensionTabs.show(extensionTabId, false);
-    } catch { /* Session ids remain usable while the inventory is unavailable. */ }
-  };
-  window.addEventListener("focus", refreshNames);
-  document.addEventListener("visibilitychange", refreshNames);
-  refreshNames();
   syncExtensionPanel();
 }
 

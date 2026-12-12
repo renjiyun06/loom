@@ -797,6 +797,7 @@ async function verifyActivityCards(errors) {
     assert.equal(await page.$$eval('.activity-card-section-toggle[aria-expanded="false"]', nodes => nodes.length), 85);
     assert.deepEqual(await settings('main'), ['GPT-6.2-Astra', 'Ultra', 'Fast', '上下文 37%']);
     assert.deepEqual(await settings('github-trending'), ['GPT-6.2-Sol', 'Medium', '', '上下文 0%']);
+    assert.equal(await page.$eval(card('github-trending') + ' .session-name', n => n.textContent), 'github-trending');
     assert.deepEqual(await settings('empty'), ['', '', '', '上下文 —']);
     assert.equal(await page.$eval(card('empty') + ' .session-state', n => n.textContent), '未绑定');
     assert.equal(await page.$('#activityPage :is(textarea, input, [contenteditable="true"], .activity-preview)'), null);
@@ -1522,6 +1523,53 @@ async function assertSessionActionRow(page) {
     };
   });
   assert.ok(Object.values(row).every(Boolean), 'Composer model, effort, settings and reset share a visible row: ' + JSON.stringify(row));
+}
+
+async function verifySessionIds(page, origin) {
+  // The fixture has a project with the same ID as a chat but a different title.
+  const tab = '#businessChatTabs button[data-id="chord"]';
+  const all = '#businessAllChats';
+  const results = all + ' button';
+  const assertTab = async () => {
+    await page.waitForSelector(tab, {visible:true});
+    assert.equal(await page.$eval(tab, n => n.lastElementChild.textContent), 'chord');
+  };
+  const verifySearch = async () => {
+    await page.click(all + ' summary');
+    await page.waitForSelector(all + ' input:focus', {visible:true});
+    await page.type(all + ' input', '几何课程');
+    await page.waitForFunction(sel => document.querySelectorAll(sel).length === 1, {}, results);
+    assert.deepEqual(await page.$$eval(results, nodes => nodes.map(n => n.lastElementChild.textContent)), ['chord']);
+    await page.click(all + ' summary');
+    await assertTab();
+  };
+  await page.setViewport({width:1280, height:760});
+  await page.goto(origin + '#business');
+  const project = '#businessCanvas [data-node-id="project:chord"] .bc-title';
+  await page.waitForSelector(project);
+  await page.click('#businessKeyboardButton');
+  await page.waitForFunction(() => document.activeElement === document.querySelector('#businessSessionChat textarea'));
+  await assertTab();
+  await verifySearch();
+  assert.equal(await page.$eval(project, n => n.textContent), '几何课程');
+
+  await page.goto('about:blank');
+  let inventories = 0;
+  const countInventory = req => { if (req.url().endsWith('/api/business/sources')) inventories++; };
+  page.on('request', countInventory);
+  await page.setViewport({width:600,height:600});
+  await page.goto(origin + '?view=extension-chat');
+  await assertTab();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  assert.equal(inventories, 0);
+  await verifySearch();
+  assert.equal(inventories, 1);
+  const refresh = page.waitForResponse(r => r.url().endsWith('/business/recent-chats') && r.request().method() === 'GET');
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await refresh;
+  await assertTab();
+  assert.equal(inventories, 1);
+  page.off('request', countInventory);
 }
 
 async function verifyExtensionChat(page, origin, publishReply) {
@@ -4256,6 +4304,7 @@ async function run() {
     const railOrder = () => shell.$$eval(railTabs + ' button', buttons => buttons.map(b => b.dataset.id));
     const initialOrder = ['cedar', ...desktopChats.filter(id => id !== 'cedar')];
     assert.deepEqual(await railOrder(), initialOrder);
+    assert.deepEqual(await shell.$$eval(railTabs + ' button', buttons => buttons.map(b => b.lastElementChild.textContent)), initialOrder);
     await shell.setViewport({width:880, height:760});
     assert.ok(await shell.$eval(railTabs, list => {
       const tops = [...list.children].map(button => button.offsetTop);
@@ -4845,6 +4894,9 @@ async function run() {
     await verifyExtensionChat(shell,origin,() => canvasConversation.messages.push(
       {id:'floating-progress',sequence:67,role:'assistant',replyTo:'floating',text:'正在处理。'},
       {id:'floating-reply',sequence:67,role:'assistant',text:'主会话收到回复。'}));
+    chatEntryIds.push('chord', 'daily', 'alder', 'ruichong', 'ruxiayuan');
+    chatActivity.set('chord', Date.now());
+    await verifySessionIds(shell, origin);
     assert.deepEqual(errors,[]);
     console.log('Extension chat tabs, activity, drafts, sending, refresh and static logo passed.');
     return;

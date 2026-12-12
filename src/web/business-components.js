@@ -148,6 +148,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       "从 Loom 取回生成文本和检索向量。");
     const dispatcher = node("world-text", "component", "模型调用", calls === null ? "调用统计待读取" : calls + " 次调用 · " + running + " 在办",
       instancesX + 316, poolY, 230, 76, "查看调用量、平均耗时和输出量，调整文字会话并发数。");
+    if (calls !== null) dispatcher.callMetrics = [["调用", calls], ["在办", running]];
     dispatcher.poolGroups = groups;
     dispatcher.embeddings = embedding;
     if (running > 0) dispatcher.state = "running";
@@ -160,6 +161,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       const tier = node("world-text:" + group.id, "component", name + " Medium",
         group.desired + " 个会话 · " + group.running + " 在办 · " + group.queued + " 排队",
         instancesX + 670, rowY, 235, 76, group.model);
+      tier.callMetrics = [["会话", group.desired], ["在办", group.running], ["排队", group.queued]];
       if (group.running > 0) tier.state = "running";
       edge("world-text-route:" + group.id, dispatcher, tier, name, "right", "left",
         (index + 1) / (groups.length + 1), .5, [], group.running > 0);
@@ -173,6 +175,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
     const vector = node("world-embeddings", "component", WORLD_VECTOR_NAME,
       embedding ? embedding.calls + " 次调用 · " + embedding.running + "/" + embedding.capacity + " 在办" : "统计待读取",
       instancesX + 670, rowY, 265, 76, "历史入库和语义搜索共用的向量服务。");
+    if (embedding) vector.callMetrics = [["调用", embedding.calls], ["在办", embedding.running + "/" + embedding.capacity]];
     if (embedding?.running) vector.state = "running";
     edge("world-embeddings-route", dispatcher, vector, "向量", "right", "left", .94, .5, [], !!embedding?.running);
   }
@@ -203,9 +206,10 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
       const active = pool.active;
       session.poolState = state;
       const {calls, succeeded, failed, interrupted} = pool.worker;
-      session.callSummary = [calls, succeeded, failed].every(Number.isFinite)
-        ? "调用 " + calls + " · 成功 " + succeeded + " · 失败 " + failed + (interrupted ? " · 中断 " + interrupted : "")
-        : "调用统计待读取";
+      if ([calls, succeeded, failed].every(Number.isFinite)) {
+        session.callMetrics = [["调用", calls], ["成功", succeeded], ["失败", failed], ["中断", interrupted ?? "—"]];
+        session.callSummary = session.callMetrics.map(pair => pair.join(" ")).join(" · ");
+      } else session.callSummary = "调用统计待读取";
       session.detail = requestDetail(own) || "接收本组任务，完成后向调度组件交回结果。";
       edge("world-text-worker:" + name, pool.tier, session, pool.draining ? "完成后退场" : active ? "办理中" : "", "right", "left", .5, .5, [], active);
       if (!own.length) continue;

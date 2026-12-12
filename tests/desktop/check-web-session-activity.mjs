@@ -1012,6 +1012,39 @@ function businessFixture(pathname, params) {
   }
 }
 
+async function verifyWorldCallMetrics(page, origin) {
+  for (const [width, height, selector] of [[1280,760,'#businessCanvas'],[390,844,'#phoneBusinessCanvas']]) {
+    const phone = width === 390;
+    await page.setViewport({width, height, hasTouch:phone, isMobile:phone});
+    await page.goto(origin + '#business');
+    await page.waitForSelector(selector + ' [data-node-id="session:wm-luna-02"] .bc-call-value', {visible:true});
+    const read = id => page.$eval(selector + ' [data-node-id="' + id + '"]', node => {
+      const rect = el => el.getBoundingClientRect();
+      const frame = rect(node.querySelector('.bc-shape'));
+      const fields = [...node.querySelectorAll('.bc-call-metrics text')];
+      const boxes = fields.map(rect);
+      const above = rect(node.querySelector('.bc-session-info') ?? node.querySelector('.bc-title'));
+      const controls = node.querySelector('.bc-summary-slot');
+      const overlaps = (a,b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      if (boxes.some((a,i) => a.left < frame.left || a.right > frame.right ||
+        a.top < above.bottom || a.bottom > frame.bottom || (controls && overlaps(a,rect(controls))) ||
+        boxes.slice(i+1).some(b => overlaps(a,b))))
+        throw Error('Overlapping or clipped metrics in ' + node.dataset.nodeId + ' ' + JSON.stringify(
+          [frame,above,controls && rect(controls),...boxes].filter(Boolean).map(b => [b.x,b.y,b.width,b.height].map(n => +n.toFixed(2)))));
+      return fields.map(field => field.textContent);
+    });
+    assert.deepEqual(await read('session:wm-luna-02'), ['调用','1102','成功','1098','失败','2','中断','1']);
+    assert.deepEqual(await read('session:wm-luna-01'), ['调用','1234567890','成功','1234567889','失败','0','中断','0']);
+    assert.deepEqual(await read('world-text'), ['调用','1234569091','在办','4']);
+    assert.deepEqual(await read('world-text:luna'), ['会话','2','在办','2','排队','12345678']);
+    assert.deepEqual(await read('world-embeddings'), ['调用','99','在办','2/4']);
+    if (!phone) await page.click('#businessZoomIn');
+    await page.$eval(selector + ' [data-node-id="world-text"] .bc-reader-toggle', button => button.click());
+    await page.waitForSelector(selector + ' .bc-model-metrics', {visible:true});
+    assert.deepEqual(await read('world-text'), ['调用','1234569091','在办','4']);
+  }
+}
+
 async function verifyBusinessSessionStatus(page) {
   const selector = '#businessCanvas [data-node-id="session:other"]';
   const state = value => page.waitForSelector(selector + '[data-state="' + value + '"]');
@@ -3565,7 +3598,8 @@ async function verifyBusinessPage(page, origin, publishReply, jokeRuns, publishC
 
 async function run() {
   const errors = [];
-  const businessOnly = process.argv.includes('--business-only');
+  const worldMetricsOnly = process.argv.includes('--world-metrics-only');
+  const businessOnly = worldMetricsOnly || process.argv.includes('--business-only');
   const extensionOnly = process.argv.includes('--extension-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
@@ -3913,6 +3947,13 @@ async function run() {
       return request.respond({contentType: 'application/json', body: JSON.stringify({runs: jokeRuns})});
     }
     const business = businessFixture(pathname, searchParams);
+    if (worldMetricsOnly && pathname === '/api/business/sources') {
+      business.worldText = {groups:[{id:'luna', model:'gpt-6-luna', desired:2, running:2, queued:12345678,
+        calls:1234568992, succeeded:1234568987, failed:2, interrupted:1, elapsedMs:1000, characters:100, workers:[
+          {id:'wm-luna-01', state:'running', calls:1234567890, succeeded:1234567889, failed:0, interrupted:0},
+          {id:'wm-luna-02', state:'running', calls:1102, succeeded:1098, failed:2, interrupted:1}]}],
+        embeddings:{calls:99, running:2, capacity:4, queued:0, succeeded:97, failed:0, interrupted:0, elapsedMs:1000, vectors:97}};
+    }
     if (business) return request.respond({contentType: 'application/json', body: JSON.stringify(business)});
     if (['/api/session-requests', '/api/session-requests/topology', '/api/session-requests/detail'].includes(pathname)) {
       return request.respond(requestsFixture.response(pathname, searchParams));
@@ -4666,6 +4707,13 @@ async function run() {
     await verifyWorkspaceVoice(shell, origin);
     assert.deepEqual(errors, []);
     console.log('Business-only corner microphone, chat recording, navigation, retry and focus recovery passed.');
+    return;
+  }
+  if (worldMetricsOnly) {
+    firstState.resolve();
+    await verifyWorldCallMetrics(shell, origin);
+    assert.deepEqual(errors, []);
+    console.log('World Monitor metrics fit desktop and phone cards and the expanded model panel.');
     return;
   }
   if (businessOnly) {

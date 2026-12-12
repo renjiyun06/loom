@@ -326,10 +326,29 @@ function centerVertically(item, middle) {
   item.setAttribute("transform", "translate(0 " + (middle - box.y - box.height / 2) + ")");
 }
 
+// Keep the full count in each column, even when the queue grows beyond the
+// usual digit count. Only exceptionally wide numbers need horizontal fitting.
+function drawCallMetrics(drawing, metrics, left, right, top) {
+  const row = element("g", {class: "bc-call-metrics", "text-anchor": "middle", "dominant-baseline": "central"});
+  drawing.append(row);
+  const width = (right - left) / metrics.length;
+  metrics.forEach(([label, value], index) => {
+    const x = left + (index + .5) * width;
+    const number = element("text", {class: "bc-call-value", x, y: top + 21}, value);
+    row.append(element("text", {x, y: top}, label), number);
+    if (number.getComputedTextLength() > width - 4) {
+      number.setAttribute("textLength", width - 4);
+      number.setAttribute("lengthAdjust", "spacingAndGlyphs");
+    }
+  });
+}
+
 function drawSessionInfo(drawing, node) {
   const {model, effort, fast, context} = node.sessionInfo;
   const inset = 14, gap = 7;
-  const info = element("text", {class: "bc-session-info", x: inset, y: SESSION_HEADER_HEIGHT + 16});
+  // Pool workers have no microphone or keyboard controls. Use that space for
+  // two metric rows without moving the activity tabs or resizing the card.
+  const info = element("text", {class: "bc-session-info", x: inset, y: node.callMetrics ? 45 : SESSION_HEADER_HEIGHT + 16});
   const name = element("tspan", {}, model);
   info.append(name);
   drawing.append(info);
@@ -340,7 +359,9 @@ function drawSessionInfo(drawing, node) {
     modelWidth -= gap + value.getComputedTextLength();
   }
   fitText(name, modelWidth);
-  if (node.callSummary) {
+  if (node.callMetrics) {
+    drawCallMetrics(drawing, node.callMetrics, inset, node.data.width - inset, SESSION_ACTIVITY_TOP - 11);
+  } else if (node.callSummary) {
     const counts = element("text", {class: "bc-session-info", x: inset, y: SESSION_ACTIVITY_TOP + 14}, node.callSummary);
     drawing.append(counts);
     fitText(counts, node.data.width - 2 * inset);
@@ -379,7 +400,7 @@ function renderNode(group, node, voiceControl, detail) {
     "text-anchor": "start" }, title);
   content.append(icon, titleEl);
   if (info || (detail && !detail.headerToggle)) {
-    const baseline = info ? SESSION_HEADER_HEIGHT / 2 + 6 : middle - 6;
+    const baseline = info ? (node.callMetrics ? 21 : SESSION_HEADER_HEIGHT / 2 + 6) : middle - 6;
     content.setAttribute("transform", "translate(0 " + baseline + ")");
     icon.setAttribute("transform", "translate(14 -14) scale(.9)");
     fitText(titleEl, node.data.width - start - (voiceControl ? VOICE_BUTTON_SIZE + 8 : 12) - (node.keyboard ? VOICE_BUTTON_SIZE : 0));
@@ -403,6 +424,13 @@ function renderNode(group, node, voiceControl, detail) {
     titleWidth -= tagWidth + 7;
   }
   fitText(titleEl, titleWidth);
+  if (node.callMetrics) {
+    content.setAttribute("transform", "translate(0 21)");
+    icon.setAttribute("transform", "translate(14 -14) scale(.9)");
+    const end = node.width - (detail?.headerToggle ? detail.controlsWidth ?? 44 : 12);
+    drawCallMetrics(drawing, node.callMetrics, 16, end, 38);
+    return;
+  }
   if (subtitle) {
     const sub = element("text", { class: "bc-subtitle", x: start, y: 20,
       "text-anchor": "start" }, subtitle);

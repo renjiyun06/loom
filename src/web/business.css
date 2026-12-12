@@ -161,6 +161,8 @@
 .bc-title { font-size: var(--type-heading); font-weight: 620; fill: var(--ink); }
 .bc-subtitle { fill: var(--state-ink); font-size: var(--type-body); }
 .bc-session-info { fill: var(--muted); font-size: var(--type-body); font-variant-numeric: tabular-nums; pointer-events: none; }
+.bc-call-metrics { fill: var(--muted); font-size: var(--type-caption); text-rendering: geometricPrecision; pointer-events: none; }
+.bc-call-value { fill: var(--state-ink); font-size: var(--type-small); font-weight: var(--weight-emphasis); font-variant-numeric: tabular-nums; }
 .bc-side-metric, .bc-tag-text { font-family: inherit; fill: var(--muted); pointer-events: none; }
 .bc-subtitle, .bc-side-metric { font-variant-numeric: tabular-nums; }
 .bc-side-metric { font-size: var(--type-body); }
@@ -546,5 +548,5 @@ details[open] > .mi-disclosure > .ui-icon { transform: rotate(90deg); }
   .bc-node { --node-line: ButtonText; --node-surface: Canvas; --state-ink: CanvasText; }
   .bc-shape, .bc-seam, .bc-glyph, .bc-edge-line, .bc-arrow { stroke: CanvasText; }
   .bc-node[data-state="running"] .bc-shape { animation: none; stroke: Highlight; }
-  .bc-title, .bc-subtitle, .bc-side-metric, .bc-side-metric.needs-attention, .bc-tag-text, .bc-edge-label { fill: CanvasText; }
+  .bc-title, .bc-subtitle, .bc-call-metrics, .bc-call-value, .bc-side-metric, .bc-side-metric.needs-attention, .bc-tag-text, .bc-edge-label { fill: CanvasText; }
 }

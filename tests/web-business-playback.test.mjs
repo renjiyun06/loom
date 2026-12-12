@@ -92,9 +92,11 @@ test('World Monitor routes through groups and keeps a draining worker until its 
   assert.ok(edges.some(e => e.source === 'world-text:luna' && e.target === 'session:wm-luna-02' && e.active && /退场/.test(e.label)));
   assert.equal(nodes.find(n => n.sessionId === 'wm-luna-01').state, 'paused');
   assert.equal(nodes.find(n => n.sessionId === 'wm-luna-02').subtitle, '完成后退场');
-  assert.equal(nodes.find(n => n.sessionId === 'wm-luna-01').callSummary, '调用 0 · 成功 0 · 失败 0');
+  assert.equal(nodes.find(n => n.sessionId === 'wm-luna-01').callSummary, '调用 0 · 成功 0 · 失败 0 · 中断 0');
   assert.equal(nodes.find(n => n.sessionId === 'wm-luna-02').callSummary, '调用 7 · 成功 3 · 失败 2 · 中断 1');
   assert.equal(nodes.find(n => n.sessionId === 'main').callSummary, undefined);
+  delete group.workers[0].interrupted;
+  assert.deepEqual(graph().nodes.find(n => n.sessionId === 'wm-luna-01').callMetrics.at(-1), ['中断', '—']);
   delete group.workers[0].calls;
   assert.equal(graph().nodes.find(n => n.sessionId === 'wm-luna-01').callSummary, '调用统计待读取');
   assert.ok(!edges.some(e => e.source === 'delegation' && e.target.startsWith('session:wm-')));
@@ -110,6 +112,9 @@ test('World Monitor shows measured text and vector calls in its shared model com
   const nodes = new Map(graph.nodes.map(n => [n.id,n]));
   const {edges} = graph;
   assert.equal(nodes.get('world-text').subtitle,'18 次调用 · 4 在办');
+  assert.deepEqual(nodes.get('world-text').callMetrics, [['调用',18],['在办',4]]);
+  assert.deepEqual(nodes.get('world-text:sol').callMetrics, [['会话',2],['在办',1],['排队',0]]);
+  assert.deepEqual(nodes.get('world-embeddings').callMetrics, [['调用',8],['在办','3/4']]);
   assert.equal(nodes.get('world-text').embeddings,embeddings);
   assert.equal(nodes.get('world-embeddings').title, EMBED_MODEL.split('/').at(-1));
   assert.match(nodes.get('world-embeddings').subtitle,/3\/4 在办/);

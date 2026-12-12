@@ -16,7 +16,7 @@ const require = createRequire(new URL('runtime/mermaid/package.json', root));
 const browser = await require('puppeteer-core').launch({executablePath: chromiumPath(), headless: true, pipe: true,
   ignoreDefaultArgs: ['--hide-scrollbars']});
 
-async function checkScrollbars(page, touch) {
+async function checkScrollbars(page, phone) {
   // Measure the painted thumb independently of the transparent area used for dragging.
   const probe = await page.evaluateHandle(() => {
     const box = document.createElement('div');
@@ -37,8 +37,13 @@ async function checkScrollbars(page, touch) {
     const offsets = Array.from({length:15}, (_,i) => i + 1);
     return [offsets.filter(i => ink(240-i,18)).length, offsets.filter(i => ink(18,180-i)).length];
   }, image);
-  assert.deepEqual(widths, [3,3], 'Both axes have a visible 3px thumb');
-  if (!touch) {
+  assert.deepEqual(widths, phone ? [0,0] : [3,3], 'Hide phone thumbs and keep both desktop thumbs at 3px');
+  if (phone) {
+    assert.deepEqual(await probe.evaluate(box => {
+      box.scrollTo(35,50);
+      return [box.clientWidth, box.clientHeight, box.scrollLeft, box.scrollTop];
+    }), [240,180,35,50], 'Hidden bars take no space and both axes still scroll');
+  } else {
     await page.mouse.move(232,19); // Inside the transparent margin, outside the painted strip.
     await page.mouse.down();
     await page.mouse.move(232,89,{steps:6});
@@ -95,6 +100,7 @@ try {
   assert.equal(await chatPadding(), '17px');
   await page.setViewport({width: 390, height: 844});
   await page.waitForFunction(() => matchMedia('(max-width: 52rem)').matches);
+  await checkScrollbars(page, true);
   assert.equal(await chatPadding(), '13px');
   const [narrowChat, ...otherTitles] = await titleStyles();
   assert.deepEqual(narrowChat.slice(1), ['19px', '575']);
@@ -111,10 +117,10 @@ try {
   });
   assert.equal(await chatPadding(), '17px');
   assert.deepEqual((await titleStyles())[0], ['serif', '19px', '575']);
+  await checkScrollbars(page, false);
 
   await page.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true});
   await page.goto('http://design.test/');
-  await checkScrollbars(page, true);
   await page.evaluate(() => {
     document.querySelector('#entry').hidden = true;
     document.querySelector('#shell').hidden = false;
@@ -137,6 +143,7 @@ try {
   }), selectors, properties);
   for (const [width, height] of [[320, 690], [390, 844], [896, 414]]) {
     await page.setViewport({width, height, isMobile: true, hasTouch: true});
+    await checkScrollbars(page, true);
     assert.deepEqual(await stylesOf(phoneTitles, ['fontSize', 'fontWeight']),
       [['15px', '500'], ['15px', '500'], ['17px', '500']]);
     assert.deepEqual(await stylesOf(phoneBodies, ['fontSize', 'lineHeight']), phoneBodies.map(() => ['14px', '22.4px']));

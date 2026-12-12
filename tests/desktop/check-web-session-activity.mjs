@@ -371,14 +371,17 @@ async function assertScrollbars(page) {
     nodes.filter(node => {
       const style = getComputedStyle(node);
       const bar = getComputedStyle(node, '::-webkit-scrollbar');
+      if (matchMedia('(max-width: 52rem), (pointer: coarse) and (max-height: 32rem)').matches &&
+          !document.documentElement.classList.contains('extension-chat')) {
+        return style.scrollbarWidth !== 'none' || style.scrollbarGutter !== 'auto' ||
+          bar.display !== 'none' || bar.width !== '0px' || bar.height !== '0px';
+      }
       const thumb = getComputedStyle(node, '::-webkit-scrollbar-thumb');
-      const touch = matchMedia('(pointer: coarse)').matches;
       return style.scrollbarWidth !== 'auto' || style.scrollbarColor !== 'auto' ||
-        (touch && style.scrollbarGutter !== 'auto') || bar.display === 'none' ||
-        bar.width !== (touch ? '3px' : '9px') || bar.height !== bar.width ||
-        thumb.backgroundClip !== 'padding-box' || thumb.borderLeftWidth !== (touch ? '0px' : '3px');
+        bar.display === 'none' || bar.width !== '9px' || bar.height !== bar.width ||
+        thumb.backgroundClip !== 'padding-box' || thumb.borderLeftWidth !== '3px';
     }).map(node => node.id || node.className || node.localName));
-  assert.deepEqual(failures, [], 'All scroll areas should show slim thumbs on both axes');
+  assert.deepEqual(failures, [], 'Hide both scrollbar axes on phones and show slim desktop thumbs');
 }
 
 async function assertPhoneMessagesReachable(page, touch) {

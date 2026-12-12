@@ -1790,6 +1790,11 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
+  /* Keep the phone layout consistent even when a mouse is attached. */
+  :root:not(.extension-chat) {
+    &, * { scrollbar-width: none; }
+    &::-webkit-scrollbar, ::-webkit-scrollbar { display: none; width: 0; height: 0; }
+  }
   :where(:root:not(.extension-chat)) {
     #recordingStrip, #recordingStrip > .composer-icon {
       border-color: transparent;

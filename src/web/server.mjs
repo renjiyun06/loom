@@ -751,7 +751,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
           const replay = boardOperation(businessRoot, chatId, {operation: 'readReplay', id: url.searchParams.get('replay')}, 'user');
           if (url.searchParams.has('speech')) {
             const index = url.searchParams.get('speech');
-            if (!/^(0|[1-9]\d{0,3})$/.test(index) || !replay.steps[index]) throw new WebError(404, '找不到这一步讲解。');
+            if (!/^(0|[1-9]\d{0,3})$/.test(index) || !replay.steps[index]?.caption?.trim()) throw new WebError(404, '找不到这一步讲解。');
             let audio;
             try { audio = await narrationAudio(businessRoot, replay.steps[index].caption); }
             catch { throw new WebError(503, '这一步的语音暂时不可用。'); }

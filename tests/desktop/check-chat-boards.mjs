@@ -29,9 +29,9 @@ try {
     id = board.id;
   assert.equal(run(spec).id, id);
   const replaySpec = {operation: 'replay', id, revision: board.revision, steps: [
-    {caption: '标出三个顶点', objects: ['g1', 'g2', 'g3']},
-    {caption: '连接三条边', objects: ['g4', 'g5', 'g6']},
-    {caption: '过三个顶点分别作高', objects: ['g7', 'g8', 'g9']},
+    {caption: '不共线的三个点确定一个三角形。', objects: ['g1', 'g2', 'g3']},
+    {caption: '每个顶点都对应一条不经过它的边。', objects: ['g4', 'g5', 'g6']},
+    {caption: '过顶点且垂直于对边所在直线的直线就是高所在的直线。', objects: ['g7', 'g8', 'g9']},
     {caption: '两条高确定垂心 H', objects: ['g10']},
   ]};
   const geoReplay = run(replaySpec).replayId;
@@ -82,7 +82,9 @@ try {
   };
   bridge.forChat = chat => chat === 'main' ? bridge : {...bridge, state: () => ({messages: [], busy: false})};
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const origin = 'http://127.0.0.1:' + server.address().port,
+  // Exercise cookie sessions on the test host. The numeric loopback origin
+  // is reserved for the extension's separate bearer-token flow.
+  const origin = 'http://localhost:' + server.address().port,
     token = sessions.issue(origin);
   server.on(
     'request',
@@ -105,6 +107,8 @@ try {
   assert.equal((await fetch(origin + speechPath)).status, 401);
   assert.equal((await fetch(origin + speechPath.replace('/api/', '/api/chat/cedar/'), auth)).status, 404);
   assert.equal((await fetch(origin + speechPath.replace('speech=0', 'speech=99'), auth)).status, 404);
+  assert.equal((await fetch(origin + speechPath.replace(geoReplay, board.replayId), auth)).status, 404);
+  assert.ok(run({operation:'readReplay', id:board.replayId}).steps.every(step => step.caption === ''));
   const waves = await Promise.all([0, 1].map(async () => {
     const response = await fetch(origin + speechPath, auth);
     assert.equal(response.status, 200);
@@ -1633,8 +1637,9 @@ try {
     document: originalPlan});
   const automaticPlan = run({operation: 'readReplay', id: plan.replayId});
   assert.deepEqual(automaticPlan.steps.flatMap(step => step.objects), [client.id, service.id, connector.id]);
+  assert.ok(automaticPlan.steps.every(step => step.caption === ''));
   assert.throws(() => run({operation: 'readReplay', id: plan.replayId}, 'cedar'), e => e.status === 404);
-  const intro = {caption: '先放置客户端和服务', objects: [client.id, service.id]};
+  const intro = {caption: '客户端提出请求，服务端负责处理。', objects: [client.id, service.id]};
   const connect = {caption: '客户端发起请求', objects: [connector.id]};
   for (const effect of [{targets: [connector.id], scale: 1.3}, {targets: [service.id], opacity: 2},
     {targets: [client.id, client.id], rotate: 15}]) {
@@ -1647,7 +1652,7 @@ try {
       {targets: [service.id], scale: 1.3, rotate: 30, highlight: true},
       {targets: [client.id, connector.id], opacity: 0.35},
     ], durationMs: 1600, transitionMs: 800},
-    {caption: '回到全图', durationMs: 1200},
+    {caption: '服务端把处理结果返回给客户端。', durationMs: 1200},
   ]});
   const saveRemote = (boardId, baseRevision, document) =>
     boardOperation(fixture, 'main', {operation: 'save', id: boardId, baseRevision, document}, 'user');

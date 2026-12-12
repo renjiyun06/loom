@@ -9,6 +9,7 @@ import {bodyPose} from '../web/board-bodies.mjs';
 import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 import {compileConstruction} from './board-construction.mjs';
+import {validateBoardCaptions} from './board-captions.mjs';
 import spatialFormat from '../web/spatial/project-format.js';
 
 export class BoardError extends Error {
@@ -218,35 +219,12 @@ function preset(name, title) {
 
 const objects = (doc) => [...doc.geometry.nodes, ...doc.marks];
 
-const geometryNames = {point: '点', midpoint: '中点', segment: '线段', line: '直线', circle: '圆',
-  parallel: '平行线', perpendicular: '垂线', foot: '垂足', arc: '圆弧', intersection: '交点', rotation: '旋转像', translation: '平移像',
-  reflection: '对称像', dilation: '位似像', length: '长度', angle: '角度', ratio: '长度比',
-  equalAngles: '等角标记', rightAngle: '直角标记', ticks: '等长刻痕', arrows: '平行箭头', extension: '延长线', compass: '圆'};
-const shapeNames = {rectangle: '矩形', ellipse: '椭圆', diamond: '菱形'};
-const spokenLabel = text => Array.from(text || '').slice(0, 32).join('').trim();
-
 // Older authors expressed a projection as intersect(perpendicular(P, base), base).
 function isFootIntersection(node, nodes) {
   return node.type === 'intersection' && node.parents.some((id, i) => {
     const line = nodes.get(id);
     return line?.type === 'perpendicular' && line.parents[1] === node.parents[1 - i];
   });
-}
-
-function describeStep(ids, byId, strokeNumbers) {
-  if (ids.length > 1 && ids.every(id => strokeNumbers.has(id)))
-    return '依次画出第' + strokeNumbers.get(ids[0]) + '至第' + strokeNumbers.get(ids.at(-1)) + '笔。';
-  const name = object => spokenLabel(object.label) || shapeNames[object.shape];
-  const phrases = [];
-  for (const id of ids) {
-    const object = byId.get(id);
-    if (object.type === 'connector') phrases.push('从' + name(byId.get(object.from)) + '画箭头指向' + name(byId.get(object.to)));
-    else if (object.type === 'shape') phrases.push('画出' + shapeNames[object.shape] + (object.label ? '“' + spokenLabel(object.label) + '”' : ''));
-    else if (object.type === 'text') phrases.push('写上“' + spokenLabel(object.text) + '”');
-    else if (object.type === 'stroke') phrases.push('画出第' + strokeNumbers.get(id) + '笔');
-    else phrases.push('画出' + geometryNames[object.type] + spokenLabel(object.label));
-  }
-  return phrases.join('，') + '。';
 }
 
 function automaticReplaySteps(document) {
@@ -266,15 +244,15 @@ function automaticReplaySteps(document) {
   }
   const steps = [];
   const byId = new Map(objects(document).map(object => [object.id, object]));
-  const strokeNumbers = new Map(document.marks.filter(m => m.type === 'stroke').map((m, i) => [m.id, i + 1]));
   for (let start = 0; start < ids.length; start += 3) {
     const group = ids.slice(start, start + 3);
     const inputs = group.flatMap(id => replayParents(byId.get(id)));
     const guides = [...new Set([...group, ...inputs].filter(id => byId.get(id).auxiliary))];
-    steps.push({caption: describeStep(group, byId, strokeNumbers), objects: group, ...(guides.length ? {guides} : {})});
+    // Object order is enough to animate a board. It is not a lesson script.
+    steps.push({caption: '', objects: group, ...(guides.length ? {guides} : {})});
   }
   if (!document.geometry.nodes.length) return steps;
-  const result = replaySteps(document, steps);
+  const result = replaySteps(document, steps, {automatic: true});
   compileConstruction(document, result, steps, check);
   return result;
 }
@@ -511,13 +489,13 @@ function parallelDrawing(step, remaining) {
   return {objects: [...ordered], tracks, durationMs: step.durationMs ?? Math.max(100, ...tracks.map(t => t.endMs))};
 }
 
-function replaySteps(document, steps) {
+function replaySteps(document, steps, {automatic = false} = {}) {
   const remaining = new Map(objects(document).map(object => [object.id, object]));
   const geometry = new Map(document.geometry.nodes.map(node => [node.id, node]));
   const drawn = new Set();
   check(Array.isArray(steps) && steps.length > 0 && steps.length <= remaining.size + 500, '请提供回放步骤。');
   const result = steps.map(step => {
-    check(typeof step?.caption === 'string' && step.caption.trim() && step.caption.length <= 500, '每步需要讲解说明。');
+    if (!automatic) check(typeof step?.caption === 'string' && step.caption.trim() && step.caption.length <= 500, '每步需要讲解说明。');
     if (step.given !== undefined) check(Array.isArray(step.given), 'given 需要本步提供的几何对象。');
     step = withFootTracks(step, geometry);
     const parallel = step.tracks === undefined ? null : parallelDrawing(step, remaining);
@@ -731,16 +709,19 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
       }
     }
     if ((create && !head) || req.operation === 'save') {
-      const doc = JSON.stringify(
-        documentOf(create && !req.document ? preset(req.preset, req.title) : req.document, create),
-      );
+      const next = documentOf(create && !req.document ? preset(req.preset, req.title) : req.document, create);
+      const doc = JSON.stringify(next);
       if (head?.doc !== doc) {
         if (!create && head.revision !== req.baseRevision) fail(409, '画板已有新修改，请载入最新版后重试。');
+        // Direct scene saves can also introduce chapters. Don't revalidate
+        // historical narration when someone edits the scene around it.
+        const chapters = next.spatial?.recording?.steps;
+        if (chapters && !isDeepStrictEqual(chapters, head && JSON.parse(head.doc).spatial?.recording?.steps))
+          validateBoardCaptions(next, chapters, req.purpose, check);
         if (prepare) {
-          const document=JSON.parse(doc);
-          if (needsLabelCheck(document)) {
+          if (needsLabelCheck(next)) {
             db.exec('ROLLBACK');
-            return {preview: create ? {document, steps: automaticReplaySteps(document)} : {document}};
+            return {preview: create ? {document: next, steps: automaticReplaySteps(next)} : {document: next}};
           }
         }
         row = {revision: (head?.revision ?? 0) + 1, author, doc};
@@ -784,6 +765,7 @@ export function boardOperation(directory, chat, req, author = 'assistant', prepa
       const steps = JSON.stringify(normalized);
       const replayId = createHash('sha256').update(JSON.stringify([chat, id, row.revision, steps])).digest('hex').slice(0, 24);
       if (firstReplay && firstReplay.id !== replayId) fail(409, '这块画板已有第一版的绘制过程。');
+      if (!firstReplay) validateBoardCaptions(document, normalized, req.purpose, check);
       checkMovingRims(document, normalized);
       if (prepare && !firstReplay && needsLabelCheck(document)) {
         db.exec('ROLLBACK');

@@ -198,6 +198,7 @@ class BoardReplay extends BoardScene {
     this.next = button('下一步', 'chevron-right', () => this.seek(this.index + 1));
     const exit = button('返回最新版', 'x', finish);
     this.rate = Number(document.documentElement.dataset.boardPlaybackRate ?? 1);
+    const narrated = snapshot.steps.some(step => step.caption?.trim());
     this.narration = new StepNarration(loadAudio, () => this.updateSound(), this.rate);
     const speed = document.createElement('select');
     const speedPicker = document.createElement('loom-select');
@@ -215,6 +216,7 @@ class BoardReplay extends BoardScene {
       else this.narration.enable();
     });
     this.soundButton.className = 'board-sound-toggle';
+    this.soundButton.hidden = !narrated;
     this.soundPrompt = button('点按开启讲解', 'volume-2', () => this.narration.enable());
     this.soundPrompt.className = 'board-sound-prompt';
     controls.append(this.previous, this.toggle, this.next, speedPicker, this.soundButton, exit);
@@ -224,7 +226,7 @@ class BoardReplay extends BoardScene {
     this.playing = true;
     if (scenePlayer) this.showStep();
     else this.startDrawing(snapshot);
-    if (startWithSound) this.narration.enable();
+    if (narrated && startWithSound) this.narration.enable();
     else this.updateSound();
     this.schedule();
     if (focusControls) reveal.focus({preventScroll: true});
@@ -474,7 +476,8 @@ class BoardReplay extends BoardScene {
   showStep() {
     if (!this.scenePlayer) this.showDrawingStep();
     const steps = this.snapshot.steps;
-    this.caption.textContent = (this.index + 1) + ' / ' + steps.length + '　' + steps[this.index].caption;
+    const caption = steps[this.index].caption;
+    this.caption.textContent = (this.index + 1) + ' / ' + steps.length + (caption ? '　' + caption : '');
     const focused = document.activeElement;
     this.previous.disabled = this.index === 0;
     this.next.disabled = this.index === this.snapshot.steps.length - 1;

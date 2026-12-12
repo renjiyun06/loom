@@ -24,13 +24,17 @@ bridge.forChat=()=>bridge;
 let browser;
 try {
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const origin='http://127.0.0.1:'+server.address().port;
+  // The numeric loopback origin is reserved for the extension bearer flow.
+  const origin='http://localhost:'+server.address().port;
   server.on('request',createHandler({origin,username:'loom',passwordSalt:'00'.repeat(16),passwordHash:'00'.repeat(32),
     loginSessions:sessions,businessRoot:fixture,overviewDatabase:path.join(fixture,'overview.sqlite'),
     sessionRequestsDatabase:path.join(fixture,'requests.sqlite')},bridge));
   const puppeteer=createRequire(path.join(root,'runtime/mermaid/package.json'))('puppeteer-core');
   browser=await puppeteer.launch({executablePath:chromiumPath(),pipe:true,headless:true,args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
   const page=await browser.newPage(),errors=[];
+  const speechRequests=[];
+  sessions.savePlaybackPreference('loom',{autoNarrate:true});
+  page.on('request',r=>{ if(r.url().includes('speech='))speechRequests.push(r.url()); });
   page.on('pageerror',err=>errors.push(String(err)));
   await page.setViewport({width:1150,height:800});
   await page.setCookie({name:'__Host-loom-web',value:sessions.issue(origin),url:origin,secure:true,path:'/'});
@@ -58,8 +62,13 @@ try {
   async function edit(){await page.click(container+' button[aria-label="作图"]');}
   const editor=await studio();
   await page.waitForSelector(container+' loom-board-replay');
+  assert.ok(run({operation:'readReplay',id:board.replayId}).steps.every(s=>s.caption===''));
+  assert.equal(await page.evaluate(()=>document.documentElement.dataset.boardAutoNarrate),'true');
+  assert.equal(await page.$eval(container+' .board-sound-toggle',button=>button.hidden),true);
+  assert.equal(await page.$eval(container+' .board-replay-caption',e=>e.textContent),'1 / 1');
   await editor.waitForFunction(()=>document.body.classList.contains('preview'));
   await page.waitForSelector(container+' loom-board-replay',{hidden:true});
+  assert.deepEqual(speechRequests,[]);
   assert.equal(read().revision,1,'Watching the construction must never write a board revision');
   assert.equal(await page.$('dialog[open]'),null);
   assert.equal(await editor.$eval('header',el=>el.inert),false);
@@ -123,9 +132,12 @@ try {
   // Leave the saved result different from the recording's final frame.
   await editor.select('#style','clay');await saved();
   const latest=read(),duration=Math.round(latest.document.spatial.recording.duration*1000);
-  const authored=[{caption:'先调整庭院的风格。',endMs:Math.floor(duration/2)},
-    {caption:'再用三种笔法画出线条。',endMs:duration}];
+  assert.ok(run({operation:'readReplay',id:latest.replayId}).steps.every(s=>s.caption===''));
+  const authored=[{caption:'同一个庭院可以呈现不同的质感。',endMs:Math.floor(duration/2)},
+    {caption:'铅笔适合细节，墨线突出轮廓，淡彩表现明暗。',endMs:duration}];
   const author=steps=>run({operation:'replay',id:board.id,revision:latest.revision,steps});
+  assert.throws(()=>author([authored[0],{caption:'绘制空间笔迹',endMs:duration}]),e=>e.status===400 && /第 2 步/.test(e.message));
+  assert.equal(read().revision,latest.revision);
   assert.throws(()=>author([{caption:'提前结束',endMs:100}]),e=>e.status===400);
   const published=author(authored);
   assert.equal(author(authored).revision,published.revision);

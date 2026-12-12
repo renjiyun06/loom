@@ -127,7 +127,8 @@ function spatialReplaySteps(clip) {
        (chapter.startMs!==undefined && chapter.startMs!==startMs) ||
        (chapter.durationMs!==undefined && chapter.durationMs!==end-startMs))
       throw Error('每步需要讲解文字和连续的播放时间（毫秒）。');
-    const step={caption:chapter.caption.trim(),startMs,durationMs:end-startMs};
+    // Frame labels delimit camera chapters, but only authored steps are narration.
+    const step={caption:clip.steps===undefined?'':chapter.caption.trim(),startMs,durationMs:end-startMs};
     startMs=end;
     return step;
   });

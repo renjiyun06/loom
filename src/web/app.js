@@ -127,7 +127,6 @@ function rememberBusinessChat(id) {
     history.replaceState({...history.state, businessChatId:id}, "");
   }
 }
-let cancelChatSwipe;
 let chatEntriesRequest, nextChatEntriesRead = 0;
 let session = 0;
 
@@ -145,7 +144,6 @@ async function refreshChatEntries() {
     registeredChats = data.sessions;
     if (extensionTabId) extensionTabs.show(extensionTabId, false);
     if (history.state?.businessChatId && !registeredChats.includes(history.state.businessChatId)) rememberBusinessChat(null);
-    warmSwipeNeighbors();
     businessPage?.refreshChatEntries();
     chatOptions.replaceChildren(...registeredChats.map(id => LoomPickers.option(id, id)));
     updateChatLabels();
@@ -176,163 +174,9 @@ function selectChat(id) {
   syncWorkspacePage();
 }
 
-function cacheSwipePage(draft, page) {
-  draft.swipePage = page;
-  draft.swipeReadAt = Date.now();
-  return page;
-}
-
-function readSwipePage(id) {
-  const draft = chatDraft(id);
-  if (draft.swipePage && Date.now() - draft.swipeReadAt < 30000) return Promise.resolve(draft.swipePage);
-  if (!draft.swipeRead) {
-    const previous = draft.swipePage;
-    draft.swipeRead = readMessagePage("state", AbortSignal.timeout(10000), id)
-      .then(page => draft.swipePage === previous ? cacheSwipePage(draft, page) : draft.swipePage)
-      .finally(() => { draft.swipeRead = undefined; });
-  }
-  return draft.swipeRead;
-}
-
-function warmSwipeNeighbors() {
-  if (!authenticated || !phoneNavigation.matches || readingSurface !== "chat") return;
-  const index = registeredChats.indexOf(chatId);
-  if (index < 0) return;
-  for (const id of [registeredChats[index - 1], registeredChats[index + 1]]) {
-    if (id && !chatDraft(id).history) readSwipePage(id).catch(() => {});
-  }
-}
-
 function stateMessageBatches(state) {
   return [state.messages, state.olderActiveMessages, state.olderSuspendedMessages,
     state.olderLatestReplyMessages, ...messageGroups(state.olderProgressMessages ?? [])].filter(batch => batch?.length);
-}
-
-function createSwipePreview(id, side) {
-  const pane = element("div", "message-scroll chat-swipe-preview");
-  pane.inert = true;
-  pane.setAttribute("aria-hidden", "true");
-  pane.style.setProperty("--swipe-side", side * 100 + "%");
-  const history = element("div", "history");
-  const earlier = element("button", "quiet load-history", "加载更早的消息");
-  earlier.hidden = true;
-  const empty = element("div", "empty-chat");
-  const title = element("h2", "", id), detail = element("p", "", "正在读取聊天记录…");
-  empty.append(title, detail);
-  const list = element("ol", "message-list");
-  history.append(earlier, empty, list);
-  pane.append(history);
-  messageScroll.after(pane);
-  const view = createCardMessages(id, list);
-  const draft = chatDraft(id), saved = draft.history;
-  const align = () => {
-    const position = saved?.position;
-    if (!position) { pane.scrollTop = pane.scrollHeight; return; }
-    const row = list.querySelector('[data-id="' + CSS.escape(position.id ?? "") + '"]');
-    pane.scrollTop = row ? pane.scrollTop + row.getBoundingClientRect().top - pane.getBoundingClientRect().top - position.offset : position.scrollTop;
-  };
-  const observer = new ResizeObserver(align);
-  observer.observe(history);
-  const render = page => {
-    if (!pane.isConnected) return;
-    const batches = saved ? [saved.messages] : stateMessageBatches(page);
-    view.render(batches, null, page);
-    earlier.hidden = (saved ? saved.before : page.nextBefore) == null;
-    empty.hidden = Boolean(list.childElementCount);
-    if (!empty.hidden) {
-      title.textContent = $("emptyChat").querySelector("h2").textContent;
-      detail.textContent = $("emptyChat").querySelector("p").textContent;
-    }
-    align();
-  };
-  const cached = draft.swipePage;
-  if (saved || cached) render(saved ?? cached);
-  if (!saved) readSwipePage(id).then(page => {
-    if (page !== cached) render(page);
-  }, () => { if (!cached) detail.textContent = "暂时无法读取聊天记录。"; });
-  return {id, remove() { observer.disconnect(); pane.remove(); view.dispose(); }};
-}
-
-function bindChatSwipe() {
-  const chat = $("chat");
-  let start, preview, settling;
-  const clearPreview = () => {
-    preview?.remove();
-    preview = undefined;
-    chat.classList.remove("chat-swiping", "chat-swipe-settling");
-    chat.style.removeProperty("--swipe-x");
-  };
-  const reset = () => {
-    start = settling = undefined;
-    clearPreview();
-  };
-  cancelChatSwipe = reset;
-  phoneNavigation.addEventListener("change", reset);
-  const available = () => phoneNavigation.matches && readingSurface === "chat" && !chatPicker.disabled &&
-    window.getSelection()?.isCollapsed && (window.visualViewport?.scale ?? 1) <= 1.01;
-  const track = dx => {
-    if (!dx) { clearPreview(); return; }
-    const side = dx < 0 ? 1 : -1;
-    const index = registeredChats.indexOf(start.chat);
-    const id = index >= 0 && registeredChats[index + side];
-    if (!id) { clearPreview(); return; }
-    if (preview?.id !== id) {
-      clearPreview();
-      chat.classList.add("chat-swiping");
-      preview = createSwipePreview(id, side);
-    }
-    chat.style.setProperty("--swipe-x", -side * Math.min(Math.abs(dx), messageScroll.clientWidth) + "px");
-  };
-  const finish = async commit => {
-    const from = start;
-    start = undefined;
-    if (!from || !preview) return;
-    const target = preview.id, width = messageScroll.clientWidth;
-    const direction = registeredChats.indexOf(target) > registeredChats.indexOf(from.chat) ? -1 : 1;
-    settling = from;
-    // Flush the last finger position before starting the release animation.
-    messageScroll.getBoundingClientRect();
-    chat.classList.add("chat-swipe-settling");
-    chat.style.setProperty("--swipe-x", (commit ? direction * width : 0) + "px");
-    await Promise.allSettled(messageScroll.getAnimations().map(animation => animation.finished));
-    if (settling !== from) return;
-    reset();
-    if (commit && chatId === from.chat && available()) selectChat(target);
-  };
-  // Horizontal content and embedded editors own gestures that start inside them.
-  const interactive = "a, button, input, textarea, select, [contenteditable], [role=button], pre, .message-table, .display-formula, .message-voice, loom-chat-board, loom-board-replay, canvas, iframe, audio, video";
-  messageScroll.addEventListener("touchstart", event => {
-    if (settling) return;
-    if (start) { finish(false); return; }
-    if (!available() || registeredChats.length < 2 || event.touches.length !== 1 || event.target.closest(interactive)) return;
-    const touch = event.touches[0];
-    start = {chat:chatId, id:touch.identifier, x:touch.clientX, y:touch.clientY};
-  }, {passive:true});
-  messageScroll.addEventListener("touchmove", event => {
-    if (!start) return;
-    const touch = event.touches[0];
-    if (event.touches.length !== 1 || touch.identifier !== start.id || !event.cancelable || !available()) { finish(false); return; }
-    const dx = touch.clientX - start.x, dy = Math.abs(touch.clientY - start.y);
-    if (!start.horizontal) {
-      if (dy >= 10 && dy >= Math.abs(dx)) { reset(); return; }
-      if (Math.abs(dx) < 10 || Math.abs(dx) < dy * 1.5) return;
-      start.horizontal = true;
-    }
-    event.preventDefault();
-    track(dx);
-  }, {passive:false});
-  messageScroll.addEventListener("touchcancel", () => finish(false), {passive:true});
-  messageScroll.addEventListener("touchend", event => {
-    if (!start) return;
-    const touch = event.changedTouches[0];
-    if (!start.horizontal || event.touches.length || touch.identifier !== start.id || chatId !== start.chat || !available()) {
-      finish(false); return;
-    }
-    const dx = touch.clientX - start.x, dy = touch.clientY - start.y;
-    track(dx);
-    const switchDistance = messageScroll.clientWidth / 3;
-    finish(Math.abs(dx) >= switchDistance && Math.abs(dx) >= Math.abs(dy) * 1.5);
-  }, {passive:true});
 }
 
 function chatDraft(id = chatId) {
@@ -394,14 +238,6 @@ function bindChat(id, leavingPosition) {
     for (const node of mediaNodes) node.refreshMediaAt = 0;
     updateHistoryButton();
     draft.history = undefined;
-  } else if (phoneNavigation.matches && draft.swipePage) {
-    const page = draft.swipePage;
-    activeMessageId = page.activeMessageId;
-    suspendedMessageId = page.suspendedMessageId;
-    for (const batch of stateMessageBatches(page)) renderMessagePage(batch);
-    $("emptyChat").hidden = messageNodes.size > 0;
-    historyBefore = page.nextBefore;
-    updateHistoryButton();
   }
   renderDraftFiles();
   resizeComposer();
@@ -944,7 +780,6 @@ function restoreChatPosition(position) {
   $("jumpButton").hidden = false;
 }
 
-if (chatPicker) bindChatSwipe();
 if (phoneHeaderGrip) bindPhoneHeader();
 
 function setPhoneHeaderExpanded(open) {
@@ -1040,14 +875,12 @@ function syncWorkspacePage() {
   const nextReader = authenticated && extensionPanel ? "floating" : authenticated && chat ? "chat" :
     business && chatBeforePanel && !phoneNavigation.matches ? "business" : null;
   const readerChanged = nextReader !== readingSurface;
-  if (readerChanged) cancelChatSwipe?.();
   if (readerChanged && readingSurface) {
     chatReadingPosition = rememberChatPosition();
   }
   const chatPane = $("chat");
   workspacePage = page;
   readingSurface = nextReader;
-  warmSwipeNeighbors();
   chatPane.hidden = !chat || Boolean(extensionPanel);
   if (changed && chat && authenticated && phoneNavigation.matches && !document.hidden) {
     phoneHeaderGrip?.focus({preventScroll:true});
@@ -1748,7 +1581,6 @@ function resetMessageHistory() {
 }
 
 function resetChatView(switching = false) {
-  cancelChatSwipe?.();
   session += 1;
   boardJump++;
   resetRailBoards(switching ? chatDraft().boardIndex : []);
@@ -1869,7 +1701,6 @@ async function refreshState() {
     if (generation !== session || request !== poll) return;
     const opening = !authenticated;
     const wasBusy = busy;
-    cacheSwipePage(draft, state);
     const previousActiveId = activeMessageId;
     const previousSuspendedId = suspendedMessageId;
     if (latestSequence === undefined) historyBefore = state.nextBefore;

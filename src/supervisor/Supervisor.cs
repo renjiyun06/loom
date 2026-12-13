@@ -135,6 +135,9 @@ public static class Supervisor {
             string engine = recovery.Setting("engineExecutable");
             string script = Path.Combine(root,"src","runtime","direct-bootstrap.st");
             string arguments = Quote(engine)+(gui?" --interactive ":" ")+Quote(recovery.WorkingImage)+" st "+Quote(script);
+            // The bootstrap checks the restored Lepiter stores for changes
+            // before allowing application workers to request a new snapshot.
+            if (recovery.Restoring) arguments += " --noLepiterReload";
             Check(CreateProcess(engine,new StringBuilder(arguments),IntPtr.Zero,IntPtr.Zero,true,0x08000004,IntPtr.Zero,root,ref startup,out child));
             Check(AssignProcessToJobObject(job,child.Process));
             recovery.Write(Path.Combine(ipc,"supervisor.json"),new {pid=Process.GetCurrentProcess().Id,workerPid=child.ProcessId,killOnJobClose=true});

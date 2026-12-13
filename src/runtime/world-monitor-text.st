@@ -106,6 +106,11 @@ pool compile: 'dispatch
  (host notNil and: [host isCurrent and: [host isStopping not]]) ifFalse: [^ self].
  "A restored dispatch loop can wake before startup has reconciled active jobs."
  ((LoomApplications statusFor: ''world-monitor-text'') at: ''phase'') = ''ready'' ifFalse: [^ self].
+ "Every new model call first takes an exclusive checkpoint. Admit one
+  background start at a time, leaving room for interactive callers.
+  Workers already in a turn continue concurrently."
+ "A saved shutdown can leave a completed checkpoint record in the image."
+ LoomCheckpointMutex tryEnterCritical: [ ] ifLocked: [ ^ self ].
  waiting := self database: [:db | db execute: ''SELECT DISTINCT j.tier FROM jobs j JOIN pools p ON p.tier=j.tier WHERE j.state=''''queued'''' AND p.desired>0''].
  waiting ifEmpty: [^ self].
  paused := host registry pausedSessionIds.
@@ -113,7 +118,7 @@ pool compile: 'dispatch
   workers := self database: [:db | db execute: ''SELECT w.id FROM workers w JOIN pools p USING(tier) WHERE w.tier=? AND w.slot<=p.desired ORDER BY w.last_used,w.slot'' values: {tier}].
   workers do: [:id |
    (((active includesKey: id) or: [paused includes: id]) or: [self sessionOccupied: id])
-    ifFalse: [self claimFor: id tier: tier]] ]'.
+    ifFalse: [^ self claimFor: id tier: tier]] ]'.
 pool compile: 'sessionOccupied: id
  | queue |
  queue := LMInvocationQueue existingForClientKey: ''loom.'', id.

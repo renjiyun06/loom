@@ -9,6 +9,9 @@ using System.Web.Script.Serialization;
 internal sealed class Recovery {
     readonly string root, runtime, ipc, working, checkpoints, pointer;
     readonly JavaScriptSerializer serializer = new JavaScriptSerializer();
+    readonly HashSet<string> receipts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    DateTime scannedWrite, nextScan;
+    public bool Restoring { get; private set; }
     public Dictionary<string,object> Config { get; private set; }
     public string WorkingImage { get { return Path.Combine(working, "main.image"); } }
     public string CommittedImage { get; private set; }
@@ -100,6 +103,7 @@ internal sealed class Recovery {
         PlainDirectory(checkpoints);
         string seed = Setting("seedImage");
         Dictionary<string,object> existing = File.Exists(pointer) ? Read(pointer) : null;
+        Restoring = existing != null;
         string image = Setting("image");
         if (existing != null) {
             string id = existing["id"] as string;
@@ -129,15 +133,20 @@ internal sealed class Recovery {
         var resources = Path.Combine(working, "gt-extra");
         if (!Directory.Exists(resources)) Supervisor.MakeJunction(resources, Path.Combine(Path.GetDirectoryName(seed), "gt-extra"));
         ArchiveMailbox();
+        // Receipts are immutable for this supervisor's lifetime. Enumerate
+        // names once rather than stat every historical file on each wake.
+        foreach (string file in Directory.EnumerateFiles(Path.Combine(ipc, "checkpoint-results"), "*.json"))
+            receipts.Add(Path.GetFileNameWithoutExtension(file));
         foreach (string request in Directory.GetFiles(Path.Combine(ipc, "checkpoint-requests"), "*.json")) {
             string id = Path.GetFileNameWithoutExtension(request);
             string receipt = Receipt(id);
-            if (!IsId(id) || File.Exists(receipt)) continue;
+            if (!IsId(id) || receipts.Contains(id) || File.Exists(receipt)) continue;
             if (existing != null && (string)existing["id"] == id) {
                 var result = new Dictionary<string,object>(existing);
                 result["ok"] = true;
                 Write(receipt, result);
             } else Write(receipt, new { ok = false, id, error = "Interrupted before checkpoint commit; request was not replayed" });
+            receipts.Add(id);
         }
     }
 
@@ -162,15 +171,21 @@ internal sealed class Recovery {
 
     public bool HasPendingCheckpoint() {
         return Directory.EnumerateFiles(Path.Combine(ipc, "checkpoint-requests"), "*.json").Any(file =>
+            !receipts.Contains(Path.GetFileNameWithoutExtension(file)) &&
             IsId(Path.GetFileNameWithoutExtension(file)) &&
             !File.Exists(Receipt(Path.GetFileNameWithoutExtension(file))) &&
             DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromSeconds(90));
     }
 
     public void SealReadyCheckpoints() {
-        foreach (string marker in Directory.GetFiles(Path.Combine(ipc, "checkpoint-saved"), "*.json")) {
+        string directory = Path.Combine(ipc, "checkpoint-saved");
+        DateTime write = Directory.GetLastWriteTimeUtc(directory);
+        // Atomic publication normally changes the parent timestamp. Reconcile
+        // even on a coarse clock or after a missed directory notification.
+        if (write == scannedWrite && DateTime.UtcNow < nextScan) return;
+        foreach (string marker in Directory.EnumerateFiles(directory, "*.json")) {
             string id = Path.GetFileNameWithoutExtension(marker);
-            if (!IsId(id) || File.Exists(Receipt(id))) continue;
+            if (receipts.Contains(id) || !IsId(id) || File.Exists(Receipt(id))) continue;
             if (!File.Exists(Path.Combine(ipc, "checkpoint-requests", id + ".json"))) continue;
             try {
                 Seal(id);
@@ -178,7 +193,10 @@ internal sealed class Recovery {
                 Write(Receipt(id), new { ok = false, id, error = error.Message });
                 Supervisor.Log(root, "Checkpoint " + id + ": " + error);
             }
+            receipts.Add(id);
         }
+        scannedWrite = write;
+        nextScan = DateTime.UtcNow.AddSeconds(1);
     }
 
     void Seal(string id) {

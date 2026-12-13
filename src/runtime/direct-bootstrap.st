@@ -1,6 +1,7 @@
 "Start a supervised GT image that owns its Codex connection."
 | root loader usesWorkingChanges reopenChanges host oldHost previous deadline |
 root := FileLocator workingDirectory.
+Smalltalk globals at: #LoomStartupTiming put: (Dictionary new at: 'startedAt' put: DateAndTime now asString; yourself).
 usesWorkingChanges := [
  [ | changes writer buffer binary file |
   changes := SourceFiles changesFileStream.
@@ -58,6 +59,10 @@ oldHost ifNotNil: #retire.
  #('execution.st' 'native-lifecycle.st' 'platform-tools.st' 'sqlite.st' 'execution-activity.st' 'business-run.st' 'codex-client.st' 'object-invocation.st' 'invocation-queue.st' 'loom-sessions.st'
    'session-registry.st' 'codex-activity.st' 'codex-settings.st' 'codex-usage.st' 'codex-stdio.st'
    'codex-host.st' 'codex-controls.st' 'applications.st') do: loader.
+ (Smalltalk globals at: #LoomStartupTiming)
+  at: 'coreLoadedAt' put: DateAndTime now asString;
+  at: 'lepiter' put: (Smalltalk globals at: #LMExecution) resumeLepiter;
+  at: 'storesCheckedAt' put: DateAndTime now asString.
  host := (Smalltalk globals at: #LMNativeCodexHost) new.
  Smalltalk globals at: #LoomNativeCodexHost put: host.
  host start

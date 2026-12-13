@@ -620,8 +620,16 @@ binding := self binding: (request at: ''clientKey'') on: db.
 registry compile: 'callResult: id
  ^ self database: [ :db | self callResult: id on: db ]'.
 registry compile: 'recoveredCalls
+ ^ self recoveredCallsExcept: Set new'.
+registry compile: 'recoveredCallsExcept: receipts
+ "An atomic reply already on disk is reusable. Reconcile unfinished calls
+  regardless of the last process''s files and recreate any missing receipt."
  ^ self database: [ :db |
- (db execute: ''SELECT request_id FROM calls'') collect: [ :id | id -> (self callResult: id on: db) ] ]'.
+ | ids |
+ ids := (db execute: ''SELECT request_id FROM calls WHERE state=''''completed'''''')
+  reject: [ :id | receipts includes: id, ''.json'' ].
+ (ids, (db execute: ''SELECT request_id FROM calls WHERE state<>''''completed''''''))
+  collect: [ :id | id -> (self callResult: id on: db) ] ]'.
 registry compile: 'beginCall: request
  self database: [ :db |
  db transaction: [

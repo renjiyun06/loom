@@ -24,8 +24,9 @@ const assistantMessagesOnly = process.argv.includes('--assistant-messages-only')
 const namedChatOnly = process.argv.includes('--chat-entries-only');
 const settingsOnly = process.argv.includes('--model-settings-only');
 const directoryCheckpointOnly = process.argv.includes('--directory-checkpoint-only');
+const startupRecoveryOnly = process.argv.includes('--startup-recovery-only');
 const worldTextOnly = process.argv.includes('--world-monitor-text-only');
-const mockCodex = worldTextOnly || directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
+const mockCodex = startupRecoveryOnly || worldTextOnly || directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -751,6 +752,73 @@ async function verifyDirectoryCheckpoint(core) {
     ['a', 'new.txt', '目录']);
 }
 
+async function verifyStartupRecovery(core) {
+  await waitForApplication('web-conversation','ready');
+  // A slow notebook reload must never hold the Web mailbox while the
+  // checkpoint is waiting for the same shutdown hook.
+  await gt(`| entered |
+    entered := Semaphore new.
+    Smalltalk globals at: #LoomTestReloadGate put: Semaphore new.
+    [ LeLocalStoreMonitor shutdownMonitor critical: [
+      entered signal. (Smalltalk globals at: #LoomTestReloadGate) wait ] ] fork.
+    entered wait. true`, 'hold-reload');
+  const saved = await submitModel('LMExecution checkpoint','waiting-checkpoint');
+  await until('waiting for store',()=>gt(`(Smalltalk globals at: #LoomExecutionCheckpoint ifAbsent: [ Dictionary new ])
+    at: 'handled' ifAbsent: [false]`,'checkpoint-started',4000));
+  assert.ok((await gt('LMWebConversation toolbarStatus','toolbar-during-reload',4000)).current.model);
+  await webCallQueue('queue-during-reload');
+  await gt('(Smalltalk globals removeKey: #LoomTestReloadGate) signal. true','release-reload');
+  assert.equal((await saved()).ok,true);
+  fs.writeFileSync(path.join(ipc,'stop.json'),'{}');
+  await stoppedAfter(true,100000);
+  new CheckpointStorage(fixture).verify();
+
+  const db=new DatabaseSync(path.join(fixture,'state/sessions/sessions.sqlite'));
+  const insert=db.prepare('INSERT INTO calls VALUES(?,?,?,?)');
+  const file=(folder,id)=>path.join(ipc,folder,id+'.json');
+  const request=id=>JSON.stringify({id,clientKey:'default',action:'ask',prompt:'must not be resent'});
+  const reply=id=>JSON.stringify({id,ok:true,text:'saved answer'});
+  const missing=randomUUID(),started=randomUUID(),retained=randomUUID(),control=randomUUID();
+  const count=Number(process.env.LOOM_TEST_HISTORY_COUNT || 100);
+  try {
+    db.exec('BEGIN');
+    for (let i=0;i<count;i++) {
+      const id=i ? randomUUID() : retained;
+      insert.run(id,'completed',request(id),reply(id));
+      fs.writeFileSync(file('codex-requests',id),request(id));
+      fs.writeFileSync(file('codex-responses',id),reply(id));
+    }
+    insert.run(missing,'completed',request(missing),reply(missing));
+    insert.run(started,'started',request(started),null);
+    for(const id of [started,missing]) fs.writeFileSync(file('codex-requests',id),request(id));
+    fs.writeFileSync(file('codex-requests',control),JSON.stringify({id:control,clientKey:'default',action:'status',prompt:''}));
+    db.exec('COMMIT');
+  } finally {db.close();}
+  const historyTime=fs.statSync(file('codex-responses',retained)).mtimeMs;
+  const startMs=Date.now();
+  await start(core.pid);
+  await waitForApplication('web-conversation','ready');
+  assert.equal(await gt('LeDatabaseStore noLepiterReload','startup-managed-reload'),true);
+  assert.ok((await gt('LMWebConversation toolbarStatus','first-toolbar')).current.model);
+  await webCallQueue('first-call-queue');
+  const interactiveMs=Date.now()-startMs;
+  assert.equal(fs.statSync(file('codex-responses',retained)).mtimeMs,historyTime);
+  assert.deepEqual(read(file('codex-responses',missing)),JSON.parse(reply(missing)));
+  assert.match(read(file('codex-responses',started)).error,/uncertain outcome/);
+  assert.equal((await until('new control',()=>read(file('codex-responses',control)))).ok,true);
+  const before=new Set(fs.readdirSync(path.join(ipc,'checkpoint-requests')));
+  const first=await submitModel("LoomCodex ask: 'startup probe'",'first-turn');
+  const answer=await first();
+  assert.equal(answer.ok,true,answer.error);
+  assert.equal(answer.value,'startup probe 回执');
+  const checkpoints=fs.readdirSync(path.join(ipc,'checkpoint-requests')).filter(f=>!before.has(f) && f.endsWith('.json')).map(f=>{
+    const times=['requests','saved','results'].map(dir=>fs.statSync(path.join(ipc,'checkpoint-'+dir,f)).mtimeMs);
+    return {requestedMs:Math.round(times[0]-startMs),snapshotMs:Math.round(times[1]-times[0]),sealMs:Math.round(times[2]-times[1])};
+  }).sort((a,b)=>a.requestedMs-b.requestedMs);
+  assert.ok(checkpoints.length>=2);
+  console.log({count,interactiveMs,firstAnswerMs:Date.now()-startMs,checkpoints,stages:read(path.join(ipc,'startup-timing.json'))});
+}
+
 async function verifyWorldTextRestart(core) {
   // Exercise the real text pool without starting the external news services.
   const startPool = async () => {
@@ -836,9 +904,16 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!worldTextOnly && !genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!startupRecoveryOnly && !worldTextOnly && !genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (startupRecoveryOnly) {
+    await verifyStartupRecovery(core);
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true','discard-startup-fixture');
+    await stoppedAfter(false);
+    console.log('Interactive startup, history reuse, missing receipt, interruption and fresh model call passed.');
+    return;
+  }
   if (worldTextOnly) {
     await verifyWorldTextRestart(core);
     await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-world-text-fixture');

@@ -6,8 +6,26 @@ $settings = Get-Content -LiteralPath (Join-Path $runtimeRoot 'config\runtime.jso
 $ipc = Join-Path $runtimeRoot $settings.paths.ipc
 $logs = Join-Path $runtimeRoot $settings.paths.logs
 $statusFile = Join-Path $ipc 'runtime-status.json'
+function Read-LoomStartupStatus {
+    # GT and the supervisor replace this file atomically. Do not block a
+    # rename or abort the launcher on a transient sharing violation.
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+            $stream = [IO.File]::Open($statusFile, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+            try {
+                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+                try { return ($reader.ReadToEnd() | ConvertFrom-Json) }
+                finally { $reader.Dispose() }
+            } finally { $stream.Dispose() }
+        } catch [IO.IOException] {
+            if ($attempt -ge 20) { throw }
+            Start-Sleep -Milliseconds 25
+        }
+    }
+}
 if (Test-Path -LiteralPath $statusFile) {
-    $previous = Get-Content -LiteralPath $statusFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    $previous = Read-LoomStartupStatus
     if ($previous.status -in @('ready','starting','stopping')) {
         $running = Get-CimInstance Win32_Process -Filter "ProcessId=$($previous.pid)" -ErrorAction SilentlyContinue
         $directHost = $running -and $running.ExecutablePath -eq (Join-Path $runtimeRoot $settings.paths.engineExecutable) -and
@@ -99,7 +117,7 @@ do {
     $process.Refresh()
     if ($process.HasExited) { throw "Startup failed; see $logs\supervisor.log and $logs\runtime.stderr.log" }
     if (Test-Path -LiteralPath $statusFile) {
-        $current = Get-Content -LiteralPath $statusFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $current = Read-LoomStartupStatus
         if ($current.supervisorPid -eq $process.Id -and $current.status -eq 'ready') { $current | ConvertTo-Json; exit 0 }
         if ($current.supervisorPid -eq $process.Id -and $current.status -eq 'failed') { throw $current.error }
     }

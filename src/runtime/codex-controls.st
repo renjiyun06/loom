@@ -74,7 +74,12 @@ control at: ''handled'' put: true.
 id := control at: ''id''.
 receipt := LoomIPC / ''checkpoint-results'' / (id, ''.json'').
 [
- receipt exists ifFalse: [ self scheduleSnapshot: id control: control ].
+ receipt exists ifFalse: [
+  "A GT shutdown hook waits for each outstanding store reload. Wait here,
+   outside both the Web mailbox and the native database lock."
+  LeLocalStoreMonitor shutdownMonitor critical: [ ].
+  LeDatabaseClassStoreMonitor shutdownMonitor critical: [ ].
+  self scheduleSnapshot: id control: control ].
  deadline := DateAndTime now + self checkpointTimeoutSeconds seconds.
  [ receipt exists or: [ (control includesKey: ''error'') or: [ self isCurrent not ] ] ] whileFalse: [
   DateAndTime now >= deadline ifTrue: [ self error: ''Execution checkpoint save timed out'' ].
@@ -96,6 +101,7 @@ snapshot := [
     self error: ''Mailbox did not finish its current poll before the checkpoint deadline'' ].
    [ LMExecution nativeStateCritical: [
     | operation |
+    ((control includesKey: ''error'') or: [ self isCurrent not ]) ifTrue: [ self error: ''Checkpoint expired before snapshot'' ].
     operation := LMExecution nativeSnapshotDuring: [
       Smalltalk imageFile fullName = (status at: ''workingImage'')
        ifTrue: [ Smalltalk snapshot: true andQuit: false ]

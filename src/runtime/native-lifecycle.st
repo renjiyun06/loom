@@ -34,6 +34,32 @@ LMExecution class compile: 'checkDirectoryCursorMigration
     (top findContextSuchThat: [ :frame | frame method == LoomOriginalDirectoryNodesMethod ]) notNil ] ])
    ifTrue: [ self error: ''A directory scan from before the update is still open. Retry the checkpoint after it finishes.'' ].
   Smalltalk globals at: #LoomDirectoryCursorsMigrated put: true ]'.
+LMExecution class compile: 'lepiterStoresUnchanged
+ "Only reuse the monitored stores in an intact logical database. GT checks
+  page and link contents, added pages and the properties of each store."
+ | logical stores |
+ (LeDatabasesRegistry hasUniqueInstance and: [ LeDatabasesRegistry uniqueInstance hasDefaultLogicalDatabase ])
+  ifFalse: [ ^ false ].
+ logical := LeDatabasesRegistry defaultLogicalDatabase.
+ (logical hasProperties and: [ logical properties properties = logical properties shallowCopy load ])
+  ifFalse: [ ^ false ].
+ stores := LeLocalStoreMonitor allInstances select: #isRunning.
+ (stores isEmpty or: [ (stores collect: #database) asSet ~= logical databases asSet ]) ifTrue: [ ^ false ].
+ (LeDatabaseClassStoreMonitor allInstances anySatisfy: #isRunning) ifTrue: [ ^ false ].
+ ^ stores allSatisfy: [ :store |
+   store isRunningCleanly and: [ store hasChanges not and: [
+    store database reloadReason isNil and: [
+     LeDatabaseIsReloadNecessaryChecker new database: store database;
+       ifUpToDate: [ true ] ifOutOfDate: [ false ] ] ] ] ]'.
+LMExecution class compile: 'resumeLepiter
+ "Only the supervised restore supplies this option. Keep the normal
+  shutdown flush. On changes or an inconclusive check, use GT startup."
+ LeDatabaseStore noLepiterReload ifFalse: [ ^ ''automatic'' ].
+ ([ self lepiterStoresUnchanged ] on: Error do: [ :error | false ])
+  ifTrue: [ ^ ''unchanged'' ].
+ { LeLocalStoreMonitor. LeDatabaseClassStoreMonitor } do: [ :store |
+  store sessionAnnouncer announce: LeLocalJSONStoreStartup new ].
+ ^ ''reload'''.
 LMExecution class compile: 'nativeSnapshotDuring: block
  | previous |
  self checkDirectoryCursorMigration.

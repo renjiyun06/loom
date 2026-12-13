@@ -4,7 +4,7 @@ previous := Smalltalk globals at: #LMNativeCodexHost ifAbsent: [ nil ].
 (previous notNil and: [ previous instVarNames includes: 'views' ]) ifTrue: [
  #(start pollActivity acceptView: publishView:channel:) do: [ :selector |
   (previous includesSelector: selector) ifTrue: [ previous removeSelector: selector ] ] ].
-host := (Object << #LMNativeCodexHost slots: #(#session #epoch #gui #options #status #settings #registry #transport #worker #monitor #checkpointWorker #nativeWorker #stopping #workers #workersLock); package: 'Loom-Codex') install.
+host := (Object << #LMNativeCodexHost slots: #(#session #epoch #gui #options #status #settings #registry #transport #worker #monitor #checkpointWorker #nativeWorker #stopping #workers #workersLock #requestInbox); package: 'Loom-Codex') install.
 #(refreshDailyUsage steerConversation:message:client:text:) do: [ :selector |
  (host includesSelector: selector) ifTrue: [ host removeSelector: selector ] ].
 host compile: 'start
@@ -27,7 +27,8 @@ registry := LMNativeSessionRegistry new initializeAt: ExperimentRoot / ''state''
 default := registry initializeDefault: LoomCodex threadId.
 LoomCodex clientKey: ''default''; synchronizeThreadId: (default at: ''threadId'').
 registry recoverActivities.
-registry recoveredCalls do: [ :entry | self reply: entry value for: entry key ].
+self recoverRequestInbox.
+self startupStage: ''receiptsReadyAt''.
 transport := LMNativeCodexTransport new.
 identity := transport start: options registry: registry.
 settings := LMNativeCodexSettings new
@@ -36,6 +37,7 @@ settings models: ([ transport modelCatalog ] on: Error do: [ :error | #() ]).
 status at: ''codexPid'' put: transport pid; at: ''appServer'' put: (identity at: ''userAgent'' ifAbsent: [ nil ]).
 LMPlatformTools writeJSON: (settings optionsForThread: nil) to: LoomIPC / ''codex-options.json''.
 self publishStatus: ''ready''.
+self startupStage: ''modelsReadyAt''.
 self restoreWaitingCallers.
 worker := [ self runRequests ] fork.
 worker name: ''Loom Codex request queue''.
@@ -49,6 +51,13 @@ checkpointWorker name: ''Loom execution checkpoints''.
    Smalltalk globals at: #LoomApplicationLoadError put: error messageText.
    Smalltalk globals at: #LoomApplicationLoadTrace put: (error signalerContext stack collect: #printString) ]
 ] fork.'.
+host compile: 'startupStage: name
+ | timing |
+ timing := Smalltalk globals at: #LoomStartupTiming ifAbsent: [ ^ self ].
+ (timing includesKey: name) ifTrue: [ ^ self ].
+ timing at: name put: DateAndTime now asString.
+ [ LMPlatformTools writeJSON: timing copy to: LoomIPC / ''startup-timing.json'' ]
+  on: Error do: [ :ignored | nil ]'.
 host compile: 'restoreWaitingCallers
  LMInvocationQueue restoreCancelledFor: self.
  (Smalltalk globals at: #LoomExecutionCheckpoint ifAbsent: [ nil ])
@@ -102,8 +111,44 @@ host compile: 'usageFor: client
 host compile: 'uuid: value
  ^ value isString and: [ value matchesRegex: ''[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}'' ]'.
 host compile: 'filesIn: name
+ name = ''codex-requests'' ifTrue: [ ^ self pendingRequestFiles ].
  ^ ((LoomIPC / name) files select: [ :file |
  file extension = ''json'' and: [ self uuid: file basenameWithoutExtension ] ]) sorted'.
+host compile: 'readRequestInbox: mode
+ | json |
+ json := LMPlatformTools run: (options at: ''nodeExecutable'')
+  arguments: { (ExperimentRoot / ''src'' / ''runtime'' / ''codex-inbox.mjs'') fullName. LoomIPC fullName. mode }
+  timeout: 15.
+ ^ STONJSON fromString: json'.
+host compile: 'recoverRequestInbox
+ | receipts |
+ "If the optional bulk listing fails, use the original full reconciliation."
+ receipts := [ ((self readRequestInbox: ''recover'') at: ''receipts'') asSet ]
+  on: Error do: [ :error | Set new ].
+ (registry recoveredCallsExcept: receipts)
+  do: [ :entry | self reply: entry value for: entry key ].
+ requestInbox := nil'.
+host compile: 'pendingRequestFiles
+ "Cache only unanswered filenames. Directory timestamps in this VM have
+  second precision. Recheck after that second, even when two atomic renames
+  share a timestamp, and periodically reconcile missed notifications."
+ | dir stamp now cached names |
+ dir := LoomIPC / ''codex-requests''.
+ stamp := dir modificationTime.
+ now := Time millisecondClockValue.
+ cached := requestInbox.
+ (cached isNil or: [ cached first ~= stamp or: [
+  (Time millisecondsSince: cached second) >= cached third ] ]) ifTrue: [
+  names := [ (self readRequestInbox: ''pending'') at: ''pending'' ]
+   on: Error do: [ :error | ^ self scanPendingRequestFiles ].
+  cached := { stamp. now. (DateAndTime now - stamp < 2 seconds ifTrue: [ 500 ] ifFalse: [ 30000 ]).
+   ((names select: [ :name | self uuid: (name allButLast: 5) ]) collect: [ :name | dir / name ]) }.
+  requestInbox := cached ].
+ ^ cached fourth reject: [ :file | (LoomIPC / ''codex-responses'' / file basename) exists ]'.
+host compile: 'scanPendingRequestFiles
+ ^ ((LoomIPC / ''codex-requests'') files select: [ :file |
+  file extension = ''json'' and: [ (self uuid: file basenameWithoutExtension) and: [
+   (LoomIPC / ''codex-responses'' / file basename) exists not ] ] ]) sorted'.
 host compile: 'reply: result for: id
  LMPlatformTools writeJSON: result to: (LoomIPC / ''codex-responses'' / (id, ''.json''))'.
 host compile: 'failed: message request: id

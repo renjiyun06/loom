@@ -159,9 +159,10 @@ applications class compile: 'install
    self attempt: ''web-conversation'' during: [ self load: ''web-conversation.st'' ].
    ((self statusFor: ''conversation'') at: ''phase'') = ''ready'' ifTrue: [ LMChatEntries conversations do: #start ] ]
   ifFalse: [ self statuses at: ''conversation'' put: (self statusFor: ''conversation-model'') ].
- self initializeWorldMonitor.
  self initializeWeb.
  self initializeWebTunnel.
+ (Smalltalk globals at: #LoomNativeCodexHost) startupStage: ''webInitializedAt''.
+ self initializeWorldMonitor.
  self initializeMail.
  self initializeWeixin.
  self initializeScheduler.

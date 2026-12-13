@@ -19,8 +19,8 @@ export function field(value, length, label) {
 
 const postFields = 'p.id,p.url,p.title,p.kind,p.author,p.excerpt,p.seenAt,p.read';
 export function item(post) {
-  const {id,url,title,kind,author,excerpt,seenAt,read} = post;
-  return {id,url,title,kind,author,excerpt,seenAt,read:Boolean(read)};
+  const {id,url,title,kind,author,excerpt,summary,seenAt,read} = post;
+  return {id,url,title,kind,author,excerpt,summary:summary ?? null,seenAt,read:Boolean(read)};
 }
 
 export function openRecommendations(file) {
@@ -30,13 +30,14 @@ export function openRecommendations(file) {
     CREATE TABLE IF NOT EXISTS posts (
       id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
       title TEXT NOT NULL, author TEXT NOT NULL, excerpt TEXT NOT NULL, seenAt INTEGER NOT NULL,
-      read INTEGER NOT NULL DEFAULT 0, detail TEXT);
+      read INTEGER NOT NULL DEFAULT 0, detail TEXT, summary TEXT,
+      retryAt INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS recent ON posts(seenAt);
     CREATE TABLE IF NOT EXISTS rules (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, criteria TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS matches (
       rule TEXT NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
       post INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
-      hit INTEGER, PRIMARY KEY (rule,post));
+      hit INTEGER, legacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (rule,post));
     CREATE INDEX IF NOT EXISTS stream ON matches(rule,hit,post DESC);
     CREATE INDEX IF NOT EXISTS byPost ON matches(post,hit);
     CREATE INDEX IF NOT EXISTS pending ON matches(post DESC) WHERE hit IS NULL;`);
@@ -47,8 +48,21 @@ export function openRecommendations(file) {
     try { const value = fn(); db.exec('COMMIT'); return value; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }
-  // An empty list after deleting the last rule is deliberate.
-  if (!get('initialized')) atomic(() => {
+  atomic(() => {
+    // The old detail column and in-flight prompts could contain truncated text.
+    // Recheck misses too, retaining the previous reading lists until reviewed.
+    if (!db.prepare('PRAGMA table_info(posts)').all().some(column=>column.name==='summary')) {
+      db.exec(`ALTER TABLE posts ADD COLUMN summary TEXT;
+        ALTER TABLE posts ADD COLUMN retryAt INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE posts ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE matches ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0;
+        UPDATE posts SET detail=NULL;
+        UPDATE matches SET legacy=(hit IS 1), hit=NULL;`);
+      set('batch',null);
+      set('analysisFailed',false);
+    }
+    // An empty list after deleting the last rule is deliberate.
+    if (get('initialized')) return;
     for (const [name,criteria] of starterRules)
       db.prepare('INSERT INTO rules VALUES (?,?,?)').run(randomUUID(),name,criteria);
     set('initialized',true);
@@ -58,7 +72,8 @@ export function openRecommendations(file) {
     // Never age a saved match out of a reading list. Drop the temporary pool
     // only after all decisions for an item are complete.
     db.prepare(`DELETE FROM posts WHERE seenAt < ? AND NOT EXISTS
-      (SELECT 1 FROM matches WHERE post=posts.id AND (hit=1 OR hit IS NULL))`).run(now-historyWindow);
+      (SELECT 1 FROM matches WHERE post=posts.id AND
+        (hit=1 OR legacy=1 OR (hit IS NULL AND posts.kind<>'视频')))`).run(now-historyWindow);
   }
   function record(batch, now = Date.now()) {
     if (!batch?.profile || !batch.rows?.length || !Number.isInteger(batch.scanned))
@@ -69,7 +84,7 @@ export function openRecommendations(file) {
     }
     const unique = new Map();
     for (const row of batch.rows) {
-      if (!/^https:\/\/(?:www\.zhihu\.com\/(?:question\/\d+(?:\/answer\/\d+)?|(?:pin|zvideo)\/\d+)|zhuanlan\.zhihu\.com\/p\/\d+)$/.test(row.url))
+      if (!/^https:\/\/(?:www\.zhihu\.com\/(?:question\/\d+(?:\/answer\/\d+)?|pin\/\d+)|zhuanlan\.zhihu\.com\/p\/\d+)$/.test(row.url))
         continue;
       if (!unique.has(row.url)) unique.set(row.url,row);
     }
@@ -105,7 +120,7 @@ export function openRecommendations(file) {
         ON CONFLICT(id) DO UPDATE SET name=excluded.name,criteria=excluded.criteria`).run(id,name,criteria);
       if (previous?.criteria === criteria) return;
       // Re-evaluate previous hits too. Shared read state lives on the post.
-      db.prepare('UPDATE matches SET hit=NULL WHERE rule=? AND hit=1').run(id);
+      db.prepare('UPDATE matches SET hit=NULL,legacy=0 WHERE rule=? AND (hit=1 OR legacy=1)').run(id);
       db.prepare(`INSERT INTO matches(rule,post) SELECT ?,id FROM posts WHERE seenAt>=?
         ON CONFLICT(rule,post) DO UPDATE SET hit=NULL`).run(id,now-historyWindow);
     });
@@ -121,10 +136,50 @@ export function openRecommendations(file) {
       throw inputError('没有找到这篇内容');
   }
   function recent(now = Date.now()) {
-    return db.prepare('SELECT * FROM posts WHERE seenAt>=? ORDER BY id DESC LIMIT 50').all(now-historyWindow);
+    return db.prepare("SELECT * FROM posts WHERE seenAt>=? AND kind<>'视频' ORDER BY id DESC LIMIT 50").all(now-historyWindow);
   }
 
-  function nextBatch() {
+  const verdict = db.prepare('SELECT hit FROM matches WHERE rule=? AND post=?');
+  function decision(ruleId,postId) {
+    return verdict.get(ruleId,postId)?.hit ?? null;
+  }
+  function needsOriginals(now=Date.now(),limit=3) {
+    return db.prepare(`SELECT p.url FROM matches m JOIN posts p ON p.id=m.post
+      WHERE m.hit IS NULL AND p.detail IS NULL AND p.kind<>'视频' AND p.retryAt<=?
+      GROUP BY m.post ORDER BY max(m.legacy) DESC,(p.retryAt>0) DESC,m.post DESC LIMIT ?`).all(now,limit).map(p=>p.url);
+  }
+  // A failure is not a negative decision. Back off from 15 minutes to a day
+  // while allowing other originals and other model jobs to progress.
+  const postpone = db.prepare(`UPDATE posts SET retryAt=?+min(86400000,900000 << min(attempt,7)),
+    attempt=max(attempt,?)+1 WHERE url=? AND (detail IS NULL)=?`);
+  function recordOriginals(urls, rows=[], now=Date.now()) {
+    const bodies = new Map(rows.filter(row=>typeof row?.body==='string' && row.body.trim())
+      .map(row=>[row.url,row.body.trim()]));
+    atomic(() => {
+      const save = db.prepare('UPDATE posts SET detail=?,retryAt=0,attempt=0 WHERE url=? AND detail IS NULL');
+      for (const url of new Set(urls)) {
+        if (bodies.has(url)) save.run(bodies.get(url),url);
+        else postpone.run(now,0,url,1);
+      }
+    });
+  }
+  // Each parallel job finishes independently. Retain the other job's exact
+  // input so that a restart picks up its existing result.
+  function finishPart(batch) {
+    const queued=get('batch');
+    if (!queued) return;
+    const done = new Set(batch.posts.map(p=>p.id));
+    queued.posts = queued.posts.filter(p=>!done.has(p.id));
+    set('batch',queued.posts.length ? queued : null);
+  }
+  function deferBatch(batch,now=Date.now()) {
+    atomic(() => {
+      for (const post of batch.posts) postpone.run(now,batch.attempt ?? 0,post.url,0);
+      finishPart(batch);
+    });
+  }
+
+  function nextBatch(maxPosts=50,maxChars=16000,now=Date.now()) {
     // Recover exactly the same prompt while the Loom text worker is running.
     // A renamed/deleted/edited rule cannot receive stale results.
     const queued = get('batch');
@@ -133,52 +188,71 @@ export function openRecommendations(file) {
       if (queued.rules.some(r => active.get(r.id,r.criteria))) return queued;
       set('batch',null);
     }
-    const first = db.prepare('SELECT post FROM matches WHERE hit IS NULL ORDER BY post DESC LIMIT 1').get();
+    const first = db.prepare(`SELECT m.post FROM matches m JOIN posts p ON p.id=m.post
+      WHERE m.hit IS NULL AND p.detail IS NOT NULL AND p.retryAt<=?
+      ORDER BY m.legacy DESC,(p.retryAt>0) DESC,m.post DESC LIMIT 1`).get(now);
     if (!first) return null;
     const rules = db.prepare(`SELECT r.id,r.criteria FROM matches m JOIN rules r ON r.id=m.rule
       WHERE m.post=? AND m.hit IS NULL ORDER BY r.rowid LIMIT 8`).all(first.post);
-    const posts = db.prepare(`SELECT p.* FROM matches m JOIN posts p ON p.id=m.post
-      WHERE m.rule=? AND m.hit IS NULL ORDER BY m.post DESC LIMIT 50`).all(rules[0].id);
-    const batch = {rules,posts};
+    const ready = db.prepare(`SELECT p.* FROM matches m JOIN posts p ON p.id=m.post
+      WHERE m.rule=? AND m.hit IS NULL AND p.detail IS NOT NULL AND p.retryAt<=?
+      ORDER BY EXISTS(SELECT 1 FROM matches l WHERE l.post=m.post AND l.legacy=1) DESC,
+        (p.retryAt>0) DESC,m.post DESC LIMIT ?`);
+    const posts = [];
+    let size=0, attempt=0;
+    for (const post of ready.iterate(rules[0].id,now,maxPosts)) {
+      // A long original goes in its own job; never trim it to fit the budget.
+      if (posts.length && size+post.detail.length>maxChars) break;
+      posts.push(post);
+      size+=post.detail.length;
+      attempt=Math.max(attempt,post.attempt);
+    }
+    const batch = {rules,posts,attempt};
     set('batch',batch);
     return batch;
   }
-  function commit(batch, result, details=[]) {
+  function commit(batch, result, summaries) {
+    if (!Array.isArray(result) || result.length!==batch.posts.length ||
+        !Array.isArray(summaries) || summaries.length!==batch.posts.length)
+      throw Error('Incomplete recommendation analysis');
     atomic(() => {
-      const refine = [];
-      const apply = db.prepare(`UPDATE matches SET hit=? WHERE post=? AND rule=? AND hit IS NULL
+      const save = db.prepare(`UPDATE posts SET summary=coalesce(summary,?),retryAt=0,attempt=0
+        WHERE id=? AND detail=?`);
+      const apply = db.prepare(`UPDATE matches SET hit=?,legacy=0 WHERE post=? AND rule=? AND hit IS NULL
         AND EXISTS (SELECT 1 FROM rules WHERE id=matches.rule AND criteria=?)`);
       for (const [i,p] of batch.posts.entries()) {
-        const detail = details.find(row=>row.url===p.url)?.body?.trim().slice(0,1700);
-        if (detail && detail.length > p.excerpt.length) {
-          db.prepare('UPDATE posts SET detail=? WHERE id=?').run(detail,p.id);
-          refine.push({...p,detail});
-          continue;
-        }
+        if (!p.detail?.trim() || typeof summaries[i]!=='string' || !summaries[i].trim() ||
+            !Array.isArray(result[i]) || !result[i].every(j=>Number.isInteger(j) && j>=0 && j<batch.rules.length) ||
+            !save.run(summaries[i].trim(),p.id,p.detail).changes)
+          throw Error('Invalid recommendation analysis');
         for (const [j,r] of batch.rules.entries())
           apply.run(Number(result[i].includes(j)),p.id,r.id,r.criteria);
       }
-      set('batch',refine.length ? {posts:refine,rules:batch.rules,refining:true} : null);
+      finishPart(batch);
       set('analysisFailed',false);
     });
   }
-  function snapshot({rule,limit=40,unread=false,before} = {}) {
+  function snapshot({rule,limit=40,unread=false,before} = {},now=Date.now()) {
     const state = get('state') ?? 'waiting';
     const locked = state === 'accountChanged';
     const stats = locked ? [] : db.prepare(`SELECT r.id,r.name,r.criteria,count(p.id) total,
       coalesce(sum(1-p.read),0) unread FROM rules r
-      LEFT JOIN matches m ON m.rule=r.id AND m.hit=1 LEFT JOIN posts p ON m.post=p.id
+      LEFT JOIN matches m ON m.rule=r.id AND (m.hit=1 OR m.legacy=1) LEFT JOIN posts p ON m.post=p.id
       GROUP BY r.rowid ORDER BY r.rowid`).all();
     const selected = stats.find(r=>r.id===rule)?.id ?? stats[0]?.id ?? null;
     const count = Math.max(1,Math.min(1000, Math.trunc(Number(limit)) || 40));
-    const posts = selected ? db.prepare(`SELECT ${postFields} FROM matches m JOIN posts p ON p.id=m.post
-      WHERE m.rule=? AND m.hit=1 AND m.post<? ${unread ? 'AND p.read=0' : ''}
+    const posts = selected ? db.prepare(`SELECT ${postFields}, CASE WHEN m.hit=1 THEN p.summary END AS summary
+      FROM matches m JOIN posts p ON p.id=m.post
+      WHERE m.rule=? AND (m.hit=1 OR m.legacy=1) AND m.post<? ${unread ? 'AND p.read=0' : ''}
       ORDER BY m.post DESC LIMIT ?`).all(selected,Number(before)||Number.MAX_SAFE_INTEGER,count+1) : [];
-    const pending = locked ? 0 : db.prepare('SELECT count(DISTINCT post) n FROM matches WHERE hit IS NULL').get().n;
+    const {pending,deferred} = locked ? {pending:0,deferred:0} : db.prepare(`SELECT
+      count(*) FILTER (WHERE retryAt<=?) pending, count(*) FILTER (WHERE retryAt>?) deferred
+      FROM posts WHERE kind<>'视频' AND id IN (SELECT post FROM matches WHERE hit IS NULL)`).get(now,now);
     return {state, lastAttempt:get('attempt'), lastSuccess:locked?null:get('success'),
       scanned:locked?0:get('scanned') ?? 0, added:locked?0:get('added') ?? 0,
-      pending, analysisState:pending ? get('analysisFailed') ? 'unavailable' : 'pending' : 'ready',
+      pending,deferred, analysisState:pending ? get('analysisFailed') ? 'unavailable' : 'pending' : 'ready',
       rules:stats, rule:selected, items:posts.slice(0,count).map(item), more:posts.length>count};
   }
-  return {get,set,record,saveRule,removeRule,markRead,recent,nextBatch,commit,snapshot,prune,close:()=>db.close()};
+  return {get,set,record,saveRule,removeRule,markRead,recent,decision,needsOriginals,recordOriginals,
+    nextBatch,deferBatch,commit,snapshot,prune,close:()=>db.close()};
 }

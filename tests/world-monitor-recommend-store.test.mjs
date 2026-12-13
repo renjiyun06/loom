@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
-import {openRecommendations} from '../src/tools/world-monitor-recommend-store.mjs';
+import {item,openRecommendations} from '../src/tools/world-monitor-recommend-store.mjs';
 
 const day = 86_400_000;
 const start = Date.UTC(2026, 10, 1);
@@ -12,6 +13,18 @@ const answer = n => ({kind:'回答', url:'https://www.zhihu.com/question/18/answ
   title:'同一个问题', author:'用户' + n, excerpt:'回答摘要' + n});
 const feed = (...rows) => ({profile, scanned:rows.length, rows});
 const urls = rows => rows.map(row => row.url);
+const body = '以相似三角形为例，逐步推导几何关系。';
+
+function collect(db, batch, now) {
+  const count = db.record(batch,now);
+  const requested = db.needsOriginals(now,50);
+  db.recordOriginals(requested, requested.map(url=>({url,body})), now);
+  return count;
+}
+
+function decide(db,batch,results) {
+  db.commit(batch,results,batch.posts.map(()=> '用几何作图解释三角形相似性。'));
+}
 
 function open(t) {
   const store = openRecommendations(':memory:');
@@ -24,17 +37,17 @@ test('repeated cards and titles deduplicate by original, retaining distinct answ
   const a = answer(1), b = answer(2), c = answer(3);
   const article = {kind:'文章', url:'https://zhuanlan.zhihu.com/p/1', title:'文章'};
   const repeat = {...article, title:'另一张卡片的标题'};
-  assert.equal(db.record(feed(a, article, b, repeat), start), 3);
+  assert.equal(collect(db,feed(a, article, b, repeat), start), 3);
   const first = db.nextBatch();
   assert.deepEqual(urls(first.posts), urls([a, article, b]));
   assert.equal(first.posts[1].title, article.title);
   assert.equal(db.snapshot().scanned, 4);
   assert.equal(db.snapshot().pending, 3);
-  db.commit(first, [[0], [0], [0]]);
-  assert.equal(db.record(feed(b, c, repeat), start + day), 1);
+  decide(db,first, [[0], [0], [0]]);
+  assert.equal(collect(db,feed(b, c, repeat), start + day), 1);
   const next = db.nextBatch();
   assert.deepEqual(urls(next.posts), [c.url]);
-  db.commit(next, [[0]]);
+  decide(db,next, [[0]]);
   const page = db.snapshot({limit:2});
   assert.equal(page.more, true);
   assert.deepEqual(urls(page.items), urls([c, a]));
@@ -46,10 +59,25 @@ test('repeated cards and titles deduplicate by original, retaining distinct answ
   assert.equal(db.nextBatch(), null);
 });
 
+test('a partial result leaves only the unfinished parallel job queued for recovery', t => {
+  const db=open(t);
+  collect(db,feed(...[1,2,3].map(answer)),start);
+  const batch=db.nextBatch();
+  decide(db,{...batch,posts:batch.posts.slice(1)},[[0],[0]]);
+  const remaining=db.nextBatch();
+  assert.equal(remaining.posts.length,1);
+  assert.equal(remaining.posts[0].url,answer(1).url);
+  db.deferBatch(remaining,start);
+  collect(db,feed(answer(4)),start+day);
+  const retry=db.nextBatch(1,1000,start+day);
+  assert.equal(retry.posts[0].url,answer(1).url);
+  assert.equal(db.snapshot().items.length,2);
+});
+
 test('one original can match several rules with shared read state and independently filtered lists', t => {
   const db = open(t);
-  db.record(feed(answer(1), answer(2), answer(3)), start);
-  db.commit(db.nextBatch(), [[0, 1], [1], []]);
+  collect(db,feed(answer(1), answer(2), answer(3)), start);
+  decide(db,db.nextBatch(), [[0, 1], [1], []]);
   const {rules, items:[shared]} = db.snapshot();
   assert.deepEqual(rules.map(r => [r.total,r.unread]), [[1,1], [2,2], [0,0]]);
   const rule = rules[1].id;
@@ -65,18 +93,18 @@ test('one original can match several rules with shared read state and independen
 
 test('late decisions skip edited or deleted rules, leaving unaffected matches intact', t => {
   const db = open(t);
-  db.record(feed(answer(1), answer(2)), start);
+  collect(db,feed(answer(1), answer(2)), start);
   const old = db.nextBatch();
   const [math, tech, life] = db.snapshot().rules;
   db.saveRule({...math, criteria:'只收几何构造'}, start);
   db.removeRule(life.id);
-  db.commit(old, [[0,1,2], [0]]);
+  decide(db,old, [[0,1,2], [0]]);
   assert.deepEqual(db.snapshot().rules.map(r => [r.id,r.total]), [[math.id,0],[tech.id,1]]);
   assert.equal(db.snapshot().pending, 2);
   const current = db.nextBatch();
   assert.equal(current.rules.length, 1);
   assert.equal(current.rules[0].criteria, '只收几何构造');
-  db.commit(current, [[], [0]]);
+  decide(db,current, [[], [0]]);
   assert.deepEqual(urls(db.snapshot({rule:math.id}).items), [answer(2).url]);
   db.saveRule({...tech, name:'新名字'}, start);
   assert.equal(db.nextBatch(), null, 'a name-only change should keep previous decisions');
@@ -85,11 +113,11 @@ test('late decisions skip edited or deleted rules, leaving unaffected matches in
 
 test('a rule replays 30 days including unselected posts, while older hits and pending work survive pruning', t => {
   const db = open(t);
-  db.record(feed(answer(1), answer(2)), start);
-  db.commit(db.nextBatch(), [[0], []]);
-  db.record(feed(answer(3)), start + day);
-  db.commit(db.nextBatch(), [[]]);
-  db.record(feed(answer(4)), start + 2*day);
+  collect(db,feed(answer(1), answer(2)), start);
+  decide(db,db.nextBatch(), [[0], []]);
+  collect(db,feed(answer(3)), start + day);
+  decide(db,db.nextBatch(), [[]]);
+  collect(db,feed(answer(4)), start + 2*day);
   const now = start + 31*day;
   db.prune(now);
   assert.deepEqual(urls(db.recent(now)), urls([answer(4), answer(3)]));
@@ -97,34 +125,35 @@ test('a rule replays 30 days including unselected posts, while older hits and pe
   const rule = db.saveRule({name:'复盘', criteria:'第一手案例'}, now);
   const replay = db.nextBatch();
   assert.deepEqual(urls(replay.posts), [answer(4).url]);
-  db.commit(replay, [[replay.rules.findIndex(r => r.id === rule)]]);
+  decide(db,replay, [[replay.rules.findIndex(r => r.id === rule)]]);
   const backfill = db.nextBatch();
   assert.deepEqual(urls(backfill.posts), [answer(3).url]);
-  db.commit(backfill, [[0]]);
+  decide(db,backfill, [[0]]);
   assert.deepEqual(urls(db.snapshot({rule}).items), urls([answer(4), answer(3)]));
-  db.record(feed(answer(5)), now);
+  collect(db,feed(answer(5)), now);
   db.prune(now + 31*day);
   assert.deepEqual(urls(db.nextBatch().posts), [answer(5).url]);
   assert.deepEqual(urls(db.snapshot({rule}).items), urls([answer(4), answer(3)]));
   assert.equal(db.record(feed(answer(2)), now + 31*day), 1, 'expired non-match has been pruned');
 });
 
-test('the disk store resumes outstanding enrichment, and an intentionally empty rule list stays empty', t => {
+test('the disk store resumes outstanding full-text analysis, and an intentionally empty rule list stays empty', t => {
   const folder = mkdtempDisposableSync(join(tmpdir(), 'loom-recommend-'));
   const file = join(folder.path, 'test.sqlite');
   let db = openRecommendations(file);
   t.after(() => { db.close(); folder.remove(); });
   assert.deepEqual(db.snapshot().rules.map(r => r.name), ['数学', 'AI 科技', '人生']);
   db.record(feed(answer(1)), start);
-  const body = '展开后才读到的完整文章内容';
-  db.commit(db.nextBatch(), [[0]], [{url:answer(1).url, body}]);
-  assert.equal(db.snapshot().items.length, 0, 'tentative verdict must wait for the additional text');
+  assert.equal(db.nextBatch(), null);
+  db.recordOriginals([answer(1).url],[{url:answer(1).url, body}],start);
+  const job = db.nextBatch();
+  assert.equal(db.snapshot().items.length, 0);
   db.close();
   db = openRecommendations(file);
   const queued = db.nextBatch();
-  assert.equal(queued.refining, true);
+  assert.equal(JSON.stringify(queued),JSON.stringify(job));
   assert.equal(queued.posts[0].detail, body);
-  db.commit(queued, [[1]]);
+  decide(db,queued, [[1]]);
   for (const rule of db.snapshot().rules) db.removeRule(rule.id);
   db.close();
   db = openRecommendations(file);
@@ -137,8 +166,8 @@ test('the disk store resumes outstanding enrichment, and an intentionally empty 
 
 test('a different account sees no private rules or posts and cannot pollute the original history', t => {
   const db = open(t);
-  db.record(feed(answer(1)), start);
-  db.commit(db.nextBatch(), [[0]]);
+  collect(db,feed(answer(1)), start);
+  decide(db,db.nextBatch(), [[0]]);
   db.record({...feed(answer(2)), profile:'/people/other'}, start + day);
   const locked = db.snapshot();
   assert.equal(db.get('profile'), profile);
@@ -165,11 +194,105 @@ test('invalid inputs never overwrite a rule, mark another post read, or import n
   const external = {...answer(1), url:'https://www.zhihu.com.invalid/question/18/answer/1'};
   assert.throws(() => db.record(feed(external), start));
   assert.deepEqual(db.snapshot(), before);
-  db.record(feed(external, answer(1)), start);
-  db.commit(db.nextBatch(), [[0]]);
+  const video = {...answer(2),kind:'视频',url:'https://www.zhihu.com/zvideo/2'};
+  assert.equal(collect(db,feed(external, video, answer(1)), start),1);
+  decide(db,db.nextBatch(), [[0]]);
   const {id} = db.snapshot().items[0];
   for (const input of [{id,read:'true'}, {id:String(id), read:true}, {id:id+1, read:true}]) {
     assert.throws(() => db.markRead(input), invalid);
   }
   assert.deepEqual(urls(db.snapshot({unread:true}).items), [answer(1).url]);
+});
+
+test('legacy hits remain readable but all card-only decisions and truncated details are discarded once', t => {
+  const folder=mkdtempDisposableSync(join(tmpdir(),'loom-recommend-legacy-'));
+  const file=join(folder.path,'legacy.sqlite');
+  const legacy=new DatabaseSync(file);
+  legacy.exec(`CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE posts(id INTEGER PRIMARY KEY, url TEXT UNIQUE, kind TEXT, title TEXT, author TEXT,
+      excerpt TEXT, seenAt INTEGER, read INTEGER, detail TEXT);
+    CREATE TABLE rules(id TEXT PRIMARY KEY, name TEXT UNIQUE, criteria TEXT);
+    CREATE TABLE matches(rule TEXT, post INTEGER, hit INTEGER, PRIMARY KEY(rule,post));
+    INSERT INTO settings VALUES ('initialized','true'),('state','"ready"'),('batch','{"posts":[{"detail":"片段"}]}');
+    INSERT INTO rules VALUES ('a','旧规则','旧标准');
+    INSERT INTO matches VALUES ('a',1,1),('a',2,1),('a',3,0),('a',4,NULL);`);
+  const insert=legacy.prepare("INSERT INTO posts VALUES (?,?,'回答','标题','作者','预览',?,1,'片段')");
+  for (let i=1;i<=4;i++) insert.run(i,answer(i).url,start);
+  legacy.close();
+  let db=openRecommendations(file);
+  t.after(()=>{ db.close(); folder.remove(); });
+  const migrated=db.snapshot();
+  assert.equal(migrated.pending,4);
+  assert.deepEqual(migrated.rules.map(r=>[r.id,r.name,r.criteria,r.total,r.unread]),[['a','旧规则','旧标准',2,0]]);
+  assert.deepEqual(migrated.items.map(p=>[p.id,p.summary,p.read]),[[2,null,true],[1,null,true]]);
+  assert.ok(db.recent(start).every(p=>p.detail===null));
+  assert.equal(db.decision('a',2),null);
+  assert.equal(db.nextBatch(),null);
+  assert.deepEqual(db.needsOriginals(start),[2,1,4].map(i=>answer(i).url));
+  db.recordOriginals(db.needsOriginals(start,4),[1,3].map(i=>({url:answer(i).url,body})),start);
+  const batch=db.nextBatch();
+  assert.deepEqual(batch.posts.map(p=>p.id),[1,3]);
+  db.commit(batch,[[],[0]],['复核原入选。','复核原落选。']);
+  db.close();
+  db=openRecommendations(file);
+  const result=db.snapshot({},start);
+  assert.equal(result.pending,0);
+  assert.equal(result.deferred,2);
+  assert.deepEqual(result.items.map(p=>[p.id,p.summary]),[[3,'复核原落选。'],[2,null]]);
+  assert.deepEqual([1,2,3,4].map(id=>db.decision('a',id)),[0,null,1,null]);
+  assert.equal(db.recent(start).length,4);
+});
+
+test('only requested originals enter jobs; missing bodies and failed jobs are postponed independently', t => {
+  const db=open(t);
+  const [a,b,c,d]=[1,2,3,4].map(answer);
+  db.record(feed(a,b,c,d),start);
+  assert.equal(db.nextBatch(),null);
+  db.recordOriginals([a.url,b.url,c.url],[{url:a.url,body:'   '},{url:c.url,body},{url:d.url,body}],start);
+  assert.deepEqual(db.needsOriginals(start),[d.url]);
+  const nowState=()=>db.snapshot({},start);
+  assert.equal(nowState().pending,2);
+  assert.equal(nowState().deferred,2);
+  const first=db.nextBatch(5,1000,start);
+  assert.deepEqual(urls(first.posts),[c.url]);
+  db.deferBatch(first,start);
+  assert.equal(nowState().deferred,3);
+  db.recordOriginals([d.url],[{url:d.url,body}],start);
+  const second=db.nextBatch(5,1000,start);
+  assert.deepEqual(urls(second.posts),[d.url]);
+  decide(db,second,[[0]]);
+  assert.equal(db.nextBatch(5,1000,start),null);
+  assert.equal(db.decision(nowState().rule,first.posts[0].id),null);
+  assert.deepEqual(db.needsOriginals(start+day),[a.url,b.url]);
+  const retry=db.nextBatch(5,1000,start+day);
+  assert.deepEqual(urls(retry.posts),[c.url]);
+  assert.ok(retry.attempt>first.attempt);
+  assert.equal(retry.posts[0].detail,body);
+  decide(db,retry,[[0]]);
+  assert.deepEqual(urls(nowState().items),[c.url,d.url]);
+});
+
+test('batch budgets never truncate an original or expose its body and partial analysis rolls back', t => {
+  const db=open(t);
+  const [a,b,c]=[1,2,3].map(answer);
+  const long=body.repeat(1400)+'最后一段。';
+  db.record(feed(a,b,c),start);
+  db.recordOriginals([a.url,b.url,c.url],[{url:a.url,body:long},{url:b.url,body},{url:c.url,body}],start);
+  const first=db.nextBatch(50,body.length*2);
+  assert.deepEqual(urls(first.posts),[a.url]);
+  assert.equal(first.posts[0].detail,long);
+  assert.throws(()=>db.commit(first,[[0]]));
+  assert.throws(()=>db.commit({...first,posts:[{...first.posts[0],detail:'截断'}]},[[0]],['摘要']));
+  db.commit(first,[[0]],['包含最后一段的总结。']);
+  const last=db.nextBatch(2,body.length*2);
+  assert.equal(last.posts.length,2);
+  assert.throws(()=>db.commit(last,[[0],[0]],['摘要一',' ']));
+  assert.equal(db.snapshot().pending,2);
+  assert.equal(db.snapshot().items.length,1);
+  assert.equal(db.get('batch').posts.length,2);
+  decide(db,last,[[0],[]]);
+  const original=db.recent(start)[0];
+  assert.ok(!('detail' in item(original)));
+  assert.deepEqual(db.snapshot().items[0],item(original));
+  assert.equal(original.summary,'包含最后一段的总结。');
 });

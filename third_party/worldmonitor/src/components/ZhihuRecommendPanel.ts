@@ -9,13 +9,13 @@ import './zhihu-recommend.css';
 type Rule = { id: string; name: string; criteria: string; total: number; unread: number };
 type Item = {
   id: number; url: string; title: string; kind: string; author: string;
-  excerpt: string; seenAt: number; read: boolean;
+  summary?: string | null; seenAt: number; read: boolean;
 };
 type Phase = 'ready' | 'pending' | 'unavailable';
 type Snapshot = {
   state: 'waiting' | 'ready' | 'unavailable' | 'accountChanged' | 'login';
   collecting: boolean; lastSuccess: number | null; scanned: number; added: number;
-  pending: number; analysisState: Phase; rules: Rule[]; rule: string | null;
+  pending: number; deferred: number; analysisState: Phase; rules: Rule[]; rule: string | null;
   items: Item[]; more: boolean;
 };
 type Preview = { state: Phase; checked: number; total: number; matched: number; items: Item[] };
@@ -187,8 +187,10 @@ export class ZhihuRecommendPanel extends Panel {
     const latest = data.lastSuccess
       ? date(data.lastSuccess) + ' 采集 ' + data.scanned + ' 条 · 新增 ' + data.added + ' 篇'
       : '等待首次采集';
+    const progress = [latest, data.pending && '待筛 ' + data.pending + ' 篇',
+      data.deferred && data.deferred + ' 篇稍后重试'].filter(Boolean).join(' · ');
     const status = h('div', { className: 'zr-status', role: 'status' },
-      problem || (data.collecting ? '正在读取知乎首页…' : latest + (data.pending ? ' · 待筛 ' + data.pending + ' 篇' : '')),
+      problem || (data.collecting ? '正在读取知乎首页…' : progress),
       prompt && button('login', '打开知乎登录', () => void this.load('login')));
     if (locked) {
       this.setContentNodes(status);
@@ -213,6 +215,7 @@ export class ZhihuRecommendPanel extends Panel {
     const list = h('div', { className: 'zr-list' }, ...data.items.map(item => this.article(item)));
     if (!data.items.length) list.append(h('div', { className: 'panel-empty' },
       !active ? '新建一条推荐流，按你的标准筛选首页。' : data.pending ? '正在筛选，结果会自动出现。'
+      : data.deferred ? '暂时没有可显示的内容，重试后会继续筛选。'
       : !data.lastSuccess ? '首次采集完成后，符合规则的内容会出现在这里。'
       : this.view.unread ? '没有未读内容。' : '暂无符合这条规则的内容。'));
     if (data.more) list.append(button('more', '加载更多', () => {
@@ -231,9 +234,12 @@ export class ZhihuRecommendPanel extends Panel {
     const selected = tabs.querySelector<HTMLElement>('.active');
     if (selected) tabs.scrollLeft = selected.offsetLeft - (tabs.clientWidth - selected.offsetWidth) / 2;
     const anchor = this.view.anchor;
-    const match = anchor && Array.from(list.querySelectorAll<HTMLElement>('article')).find(el => el.dataset.item === anchor.id);
-    if (match) this.content.scrollTop += match.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - anchor.offset;
-    else if (!anchor) this.content.scrollTop = 0;
+    const rows = Array.from(list.querySelectorAll<HTMLElement>('article'));
+    const match = anchor && (rows.find(el => Number(el.dataset.item) <= Number(anchor.id)) ?? rows[rows.length - 1]);
+    if (match) {
+      const offset = match.dataset.item === anchor.id ? anchor.offset : 0;
+      this.content.scrollTop += match.getBoundingClientRect().top - bar.getBoundingClientRect().bottom - offset;
+    } else if (!anchor) this.content.scrollTop = 0;
     if (focused) {
       const same = Array.from(this.content.querySelectorAll<HTMLElement>('button, input, a')).find(el =>
         el.tagName === focused.tagName && el.dataset.action === focused.dataset.action &&
@@ -251,9 +257,11 @@ export class ZhihuRecommendPanel extends Panel {
     }
     const action = button('read', item.read ? '标为未读' : '标为已读', () => mark(!item.read), 'zr-toggle');
     action.setAttribute('aria-label', action.textContent + ' · ' + item.title);
-    return h('article', { className: 'item', dataset: { item: String(item.id), read: String(item.read) } },
-      h('div', { className: 'zr-byline' }, h('span', {}, [item.author, item.kind, date(item.seenAt) + ' 收录'].filter(Boolean).join(' · ')), action),
-      link, item.excerpt && h('div', { className: 'item-snippet' }, item.excerpt));
+    const summary = item.summary?.trim();
+    return h('article', { className: 'zr-card', dataset: { item: String(item.id), read: String(item.read) } },
+      link, h('div', { className: summary ? 'zr-summary' : 'zr-summary zr-note' },
+        summary || (item.kind === '视频' ? '视频暂无文字总结' : '待全文复核')),
+      h('div', { className: 'zr-byline' }, h('span', {}, [item.author, item.kind, date(item.seenAt) + ' 收录'].filter(Boolean).join(' · ')), action));
   }
 
   private edit(rule?: Rule) {
@@ -305,7 +313,7 @@ export class ZhihuRecommendPanel extends Panel {
     });
     const form = h('form', { className: 'zr-form', 'aria-label': rule ? '编辑规则' : '新建推荐流' },
       h('label', {}, '推荐流名称', name), h('label', {}, '筛选标准', criteria),
-      h('div', { className: 'zr-note' }, '预览近 30 天内最新的 50 篇。保存后回看近 30 天，并持续筛选新内容。'),
+      h('div', { className: 'zr-note' }, '预览最新 50 篇中已读到全文的内容。保存后回筛近 30 天，并持续筛选新内容。'),
       h('div', { className: 'zr-buttons' }, preview, save, cancel, rule && remove), confirm, warning, result);
     const submit = async (deleting: boolean) => {
       if (this.writing) return;
@@ -353,9 +361,10 @@ export class ZhihuRecommendPanel extends Panel {
           result.textContent = '暂时无法预览，稍后可重试。';
           return;
         }
-        result.replaceChildren(h('div', {}, data.state === 'ready' ?
-          '预览 ' + data.checked + ' 篇，符合 ' + data.matched + ' 篇' :
-          '正在筛选 ' + data.checked + ' / ' + data.total + ' 篇'),
+        result.replaceChildren(h('div', {}, data.state === 'pending' ? '正在筛选 ' + data.checked + ' / ' + data.total + ' 篇' :
+          !data.checked ? '暂时没有可预览的全文。' :
+            '已按全文筛选 ' + data.checked + ' 篇，符合 ' + data.matched + ' 篇' +
+            (data.checked < data.total ? '。另有 ' + (data.total - data.checked) + ' 篇未筛选。' : '。')),
         ...data.items.slice(0, 5).map(item => original(item.url, item.title)));
         if (data.state === 'ready') return;
         await new Promise(resolve => setTimeout(resolve, 4000));

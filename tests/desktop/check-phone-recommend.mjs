@@ -9,15 +9,18 @@ import {openRecommendations} from '../../src/tools/world-monitor-recommend-store
 
 const puppeteer = createRequire(join(root, 'runtime/mermaid/package.json'))('puppeteer-core');
 const store = openRecommendations(':memory:');
+const summary = '动态作图可以用来检验猜想，不能直接代替演绎证明。作者用三角形的中点连线演示了这个区别。拖动顶点观察长度比例后，再利用相似三角形证明中位线平行于第三边且长度为它的一半。';
 const rows = Array.from({length:45}, (_, i) => ({
   url:'https://www.zhihu.com/question/100/answer/' + (i + 1), kind:'回答',
   title:['几何构造能否用计算机验证？', '如何直观理解圆锥曲线？', '从相似三角形到勾股定理'][i] ?? '作图练习 ' + i,
   author:'示例作者', excerpt:'通过拖动控制点理解曲线的形状，再用一段代码检验猜想。',
 }));
 store.record({profile:'/people/fixture', scanned:rows.length, rows});
-store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0, 1] : [0]));
+store.recordOriginals(rows.map(r => r.url), rows.map(r => ({url:r.url, body:r.title + summary})));
+store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0, 1] : [0]), rows.map(() => summary));
 const {rules:[math, tech, life], items:[first]} = store.snapshot();
 const calls = [];
+let checking = false;
 const api = {
   '/api/state': {messages:[], nextBefore:null, busy:false},
   '/api/toolbar': {current:{model:'fixture', effort:'medium'}, modelLabel:'测试模型'},
@@ -49,17 +52,22 @@ function respond(request) {
   switch (action) {
     case 'recommend': break;
     case 'read': store.markRead(input); break;
-    case 'preview': return json({state:'ready', checked:rows.length, total:rows.length, matched:1, items:[first]});
+    case 'preview': return json({state:'ready', checked:rows.length - 2, total:rows.length, matched:1, items:[first]});
     case 'save': {
       query.rule = store.saveRule(input);
       const batch = store.nextBatch();
-      if (batch) store.commit(batch, batch.posts.map(p => p.id === first.id ? [0] : []));
+      if (batch) store.commit(batch, batch.posts.map(p => p.id === first.id ? [0] : []), batch.posts.map(() => summary));
       break;
     }
     case 'delete': store.removeRule(input.id); break;
     default: assert.fail('Unexpected action ' + action);
   }
-  return json(store.snapshot(query));
+  const data = store.snapshot(query);
+  if (!query.rule && data.rules.length) data.deferred = 1;
+  if (checking) { data.pending = 1; data.deferred = 2; }
+  // Simulate an old match whose homepage teaser is present but whose full text is pending.
+  if (data.items[1] && data.items.length < rows.length) data.items[1].summary = null;
+  return json(data);
 }
 
 const browser = await puppeteer.launch({executablePath:chromiumPath(), headless:true, pipe:true});
@@ -142,6 +150,11 @@ try {
   await view('feed');
   await page.waitForSelector(post);
   assert.equal(await page.$eval(post + ' a', a => a.href), first.url);
+  assert.deepEqual(await page.$eval(post + ' .recommend-summary', node =>
+    [node.textContent, node.scrollHeight <= node.clientHeight + 1, node.scrollWidth <= node.clientWidth + 1]),
+    [summary, true, true], 'Show the complete summary without clamping or overflow');
+  assert.equal(await page.$eval(panel + ' li[data-post]:nth-child(2) p', node => node.textContent), '待全文复核');
+  assert.ok(!await page.$eval(panel, (el, excerpt) => el.textContent.includes(excerpt), rows[0].excerpt));
   await checkLayout('feed');
   await page.tap(post + ' [data-action=read]');
   await page.waitForSelector(post + '[data-read=true]');
@@ -152,8 +165,10 @@ try {
   assert.equal(await page.$(post), null);
   await action('unread');
   await page.waitForSelector(post + '[data-read=true]');
+  checking = true;
   await action('more');
   await page.waitForSelector(panel + ' li[data-post]:nth-child(' + rows.length + ')');
+  assert.match(await page.$eval(panel + ' [role=status]', el => el.textContent), /1 篇待筛选.*2 篇稍后重试/);
   const ids = await page.$$eval(panel + ' li[data-post]', nodes => nodes.map(node => Number(node.dataset.post)));
   assert.deepEqual(ids, store.snapshot({rule:math.id, limit:50}).items.map(p => p.id));
   const anchor = panel + ' li[data-post="' + ids[34] + '"]';
@@ -161,6 +176,10 @@ try {
   const offset = () => page.$eval(anchor, row =>
     row.getBoundingClientRect().top - row.closest('.recommend-scroll').getBoundingClientRect().top);
   const originalOffset = await offset();
+  checking = false;
+  await page.waitForSelector(panel + ' [role=status][hidden]', {timeout:9000});
+  assert.equal(await page.$eval(panel + ' li[data-post]:nth-child(2) p', el => el.textContent), summary);
+  assert.ok(Math.abs(await offset() - originalOffset) < 2, 'Summary backfill should preserve the reading position');
   await action('back');
   await view('list');
   await page.tap(rule(tech.id));
@@ -194,6 +213,7 @@ try {
   await checkLayout('editor');
   await action('preview');
   await page.waitForSelector(panel + ' .recommend-preview a');
+  assert.match(await page.$eval(panel + ' .recommend-preview', el => el.innerText), /全文筛选 43 篇.*2 篇未筛选/);
   assert.equal(calls.find(c => c.action === 'preview').input.criteria, criteria);
   assert.deepEqual(store.snapshot().rules.find(r => r.id === life.id), life, 'Preview must not change the stream');
   await checkLayout('preview');

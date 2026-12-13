@@ -100,6 +100,13 @@
   background: transparent;
 }
 
+.zr-card {
+  margin-block: 8px;
+  padding: 8px 10px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
 .zr-list .item-title {
   font-weight: var(--fw-strong);
   line-height: 1.55;
@@ -110,13 +117,17 @@
   font-weight: var(--fw-regular);
 }
 
-.zr-list .item-snippet {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+.zr-summary {
+  margin: 4px 0 2px;
+  white-space: pre-wrap;
+  color: var(--text-secondary);
   font-size: var(--zr-body);
-  line-height: 1.5;
+  line-height: 1.6;
+}
+
+.zr-summary.zr-note {
+  font-size: var(--zr-meta);
+  color: var(--text-dim);
 }
 
 .zr-list article, .zr-preview {

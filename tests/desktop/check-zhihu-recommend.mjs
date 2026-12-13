@@ -19,12 +19,14 @@ const {outputFiles} = await build({
 });
 
 const store = openRecommendations(':memory:');
+const summary = '动态作图可以用来检验猜想，不能直接代替演绎证明。作者用三角形的中点连线演示了这个区别。拖动顶点观察长度比例后，再利用相似三角形证明中位线平行于第三边且长度为它的一半。';
 const rows = Array.from({length:45}, (_, i) => ({
   url:'https://www.zhihu.com/question/100/answer/' + (i + 1), kind:'回答',
   title:'用程序演示几何构造 ' + i, author:'示例作者', excerpt:'通过拖动控制点理解曲线的形状。',
 }));
 store.record({profile:'/people/fixture', scanned:rows.length, rows});
-store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0, 1] : [0]));
+store.recordOriginals(rows.map(r => r.url), rows.map(r => ({url:r.url, body:r.title + summary})));
+store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0, 1] : [0]), rows.map(() => summary));
 const {rules:[math, tech], items:[first]} = store.snapshot();
 const criteria = '只看有几何作图演示的回答';
 
@@ -41,16 +43,21 @@ function respond(request) {
     case 'preview':
       assert.equal(input.criteria, criteria);
       return request.respond({contentType:'application/json', body:JSON.stringify({
-        state:'ready', checked:rows.length, total:rows.length, matched:1, items:[first],
+        state:'ready', checked:rows.length - 2, total:rows.length, matched:1, items:[first],
       })});
     case 'save':
       query.rule = store.saveRule(input);
-      store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0] : []));
+      store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0] : []), rows.map(() => summary));
       break;
     case 'delete': store.removeRule(input.id); break;
     default: assert.fail('Unexpected route ' + pathname);
   }
-  return request.respond({contentType:'application/json', body:JSON.stringify(store.snapshot(query))});
+  const data = store.snapshot(query);
+  if (data.items[1] && data.items.length < rows.length) {
+    data.items[1].summary = null;
+    data.deferred = 2;
+  }
+  return request.respond({contentType:'application/json', body:JSON.stringify(data)});
 }
 
 const browser = await puppeteer.launch({executablePath:chromiumPath(), headless:true, pipe:true});
@@ -83,9 +90,20 @@ try {
   };
   const firstRow = 'article[data-item="' + first.id + '"]';
   await page.waitForSelector(firstRow);
+  assert.deepEqual(await page.$eval(firstRow + ' .zr-summary', el =>
+    [el.textContent, el.scrollHeight <= el.clientHeight + 1, el.scrollWidth <= el.clientWidth + 1]),
+    [summary, true, true], 'Display the whole summary at narrow panel widths');
+  assert.equal(await page.$eval('article:nth-child(2) .zr-summary', el => el.textContent), '待全文复核');
+  assert.match(await page.$eval('.zr-status', el => el.textContent), /2 篇稍后重试/);
+  assert.ok(!await page.$eval('.zr-list', (el, excerpt) => el.textContent.includes(excerpt), rows[0].excerpt));
+  if (process.env.LOOM_PHONE_SCREENSHOTS) {
+    const panel = await page.$('[data-panel="zhihu-recommend"]');
+    await panel.screenshot({path:join(process.env.LOOM_PHONE_SCREENSHOTS, 'zhihu-recommend-card.png')});
+  }
   assert.equal(await page.$$eval('article', list => list.length), 40);
   await click('more');
   await page.waitForSelector('article:nth-child(45)');
+  assert.equal(await page.$eval('article:nth-child(2) .zr-summary', el => el.textContent), summary);
   await page.$eval('.panel-content', el => { el.scrollTop = 310; });
   await select(tech);
   assert.equal(await page.$$eval('article', list => list.length), 1);
@@ -109,6 +127,7 @@ try {
   await page.type('[name=criteria]', criteria);
   await click('preview');
   await page.waitForSelector('.zr-preview a');
+  assert.match(await page.$eval('.zr-preview', el => el.innerText), /全文筛选 43 篇.*2 篇未筛选/);
   assert.equal(store.snapshot().rules.length, 3, 'Preview must not save the draft');
   await click('save');
   await page.waitForSelector('.zr-tabs button:nth-child(4).active');

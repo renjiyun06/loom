@@ -33,8 +33,11 @@ globalThis.LoomPhoneRecommend = (() => {
     if (data.state === "accountChanged") return "知乎账号已变更，请在电脑上切回原账号。";
     if (data.state === "login") return "请在电脑上登录知乎，暂时显示已收录的内容。";
     if (data.state === "unavailable") return "采集暂时中断，仍可阅读已收录的内容。";
-    if (data.pending) return data.analysisState === "unavailable" ? "筛选暂时中断，稍后会自动重试。" :
-      "还有 " + data.pending + " 篇待筛选，结果会自动更新。";
+    if (data.pending && data.analysisState === "unavailable") return "筛选暂时中断，稍后会自动重试。";
+    if (data.pending || data.deferred) return [
+      data.pending && data.pending + " 篇待筛选",
+      data.deferred && data.deferred + " 篇稍后重试",
+    ].filter(Boolean).join(" · ");
     if (data.collecting || data.state === "waiting") return "正在采集知乎推荐…";
     return "";
   }
@@ -138,9 +141,10 @@ globalThis.LoomPhoneRecommend = (() => {
       meta.append(el("span", "", [post.author, post.kind, post.seenAt && time.format(post.seenAt)].filter(Boolean).join(" · ")), mark);
       const link = original(post);
       link.addEventListener("click", () => update(true));
-      row.append(link);
-      if (post.excerpt) row.append(el("p", "", post.excerpt));
-      row.append(meta);
+      const summary = post.summary?.trim();
+      const text = el("p", "recommend-summary", summary || (post.kind === "视频" ? "视频暂无文字总结" : "待全文复核"));
+      text.toggleAttribute("data-pending", !summary);
+      row.append(link, text, meta);
       return row;
     }
     function feed(data, append, anchor) {
@@ -157,21 +161,34 @@ globalThis.LoomPhoneRecommend = (() => {
       body.querySelector('[data-action="more"]')?.remove();
       list.append(...data.items.map(article));
       if (data.more) body.append(button("more", "加载更多", () => load({append:true})));
-      if (!list.childElementCount && !data.pending)
+      if (!list.childElementCount && !data.pending && !data.deferred)
         body.append(el("p", "recommend-empty", unread ? "没有未读内容。" : "还没有符合这条规则的内容。"));
       if (anchor) {
-        const row = list.querySelector('[data-post="' + anchor.id + '"]');
-        if (row) body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top + anchor.offset;
+        const rows = [...list.children];
+        const row = rows.find(el => Number(el.dataset.post) <= anchor.id) || rows.at(-1);
+        if (row) {
+          const offset = Number(row.dataset.post) === anchor.id ? anchor.offset : 0;
+          body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top + offset;
+        }
       }
     }
-    function render(data, append = false, anchor) {
+    function render(data, append = false, anchor, poll = false) {
+      // Progress may change many times without any card changing. Keep the
+      // current DOM (including focus and text selection) in that case.
+      const unchanged = poll && data.rule === snapshot.rule &&
+        JSON.stringify(data.rules) === JSON.stringify(snapshot.rules) &&
+        (!selected || (data.items.length && data.more === snapshot.more &&
+          JSON.stringify(data.items) === JSON.stringify(snapshot.items)));
       snapshot = data;
       if (selected !== data.rule) selected = null;
-      message(noticeFor(data));
-      if (selected) feed(data, append, anchor);
-      else collection();
-      if (visible && (data.collecting || data.pending || data.state === "waiting"))
-        timer = setTimeout(load, 5000);
+      // The collection stays a plain list. Show screening progress inside a stream.
+      message(!selected && data.rules.length && data.state === "ready" ? "" : noticeFor(data));
+      if (!unchanged) {
+        if (selected) feed(data, append, anchor);
+        else collection();
+      }
+      if (visible && (data.collecting || data.pending || data.state === "waiting" || data.deferred))
+        timer = setTimeout(() => load({poll:true}), data.deferred && !data.pending && !data.collecting ? 60000 : 5000);
     }
     function open(id, onlyUnread = false, saved) {
       stop();
@@ -195,12 +212,16 @@ globalThis.LoomPhoneRecommend = (() => {
       if (editor) open(selected, unread);
       else open(null);
     }
-    async function load({append = false, latest = false} = {}) {
+    async function load({append = false, latest = false, poll = false} = {}) {
       if (!visible || editor) return;
       stop();
       const controller = request = new AbortController();
       const query = {limit:selected ? pageSize : 1};
-      const anchor = selected && !latest && !append && position();
+      let anchor = selected && !latest && !append && position();
+      if (selected && poll) {
+        query.limit = Math.max(pageSize, body.querySelectorAll("[data-post]").length);
+        if (before) query.before = before;
+      }
       if (selected) query.rule = selected;
       if (unread) query.unread = 1;
       const last = body.querySelector("[data-post]:last-child");
@@ -209,7 +230,11 @@ globalThis.LoomPhoneRecommend = (() => {
         let data = await send("", null, query, {signal:controller.signal});
         if (request !== controller) return;
         // Leave room for the articles below the anchor, even at a page boundary.
-        let start;
+        let start = query.before;
+        if (poll && selected) {
+          remember();
+          anchor = position();
+        }
         if (anchor && data.rule === selected && data.more && !data.items.slice(0, -4).some(p => p.id === anchor.id)) {
           const older = await send("", null, {...query, before:anchor.id + 1}, {signal:controller.signal});
           if (request !== controller) return;
@@ -219,12 +244,12 @@ globalThis.LoomPhoneRecommend = (() => {
         if (latest) {
           try { localStorage.removeItem(positionKey()); } catch { /* Storage is optional. */ }
         }
-        render(data, append, anchor);
+        render(data, append, anchor, poll);
       } catch (error) {
         if (controller !== request) return;
         if (error.status && error.status < 500) return failed(error);
         message(error.fromLoom ? error.message : "暂时无法读取推荐流，稍后会自动重试。");
-        timer = setTimeout(() => load({append, latest}), 5000);
+        timer = setTimeout(() => load({append, latest, poll}), 5000);
       } finally { if (request === controller) request = null; }
     }
     function edit(rule) {
@@ -241,7 +266,7 @@ globalThis.LoomPhoneRecommend = (() => {
       const save = button("save", "保存", () => change("save"));
       save.className = "primary";
       const fields = el("div", "recommend-fields");
-      const hint = el("small", "", "预览最新 50 篇，保存后回筛近 30 天的内容。");
+      const hint = el("small", "", "预览最新 50 篇中已读到全文的内容。保存后回筛近 30 天。");
       const label = (text, input) => {
         const node = el("label", "", text);
         node.append(input);
@@ -282,8 +307,10 @@ globalThis.LoomPhoneRecommend = (() => {
           timer = setTimeout(preview, 2500);
           return;
         }
-        result.textContent = data.state === "ready" ?
-          "最近 " + data.total + " 篇中有 " + data.matched + " 篇符合" : "暂时无法预览，请稍后再试。";
+        result.textContent = data.state !== "ready" ? "暂时无法预览，请稍后再试。" :
+          !data.checked ? "暂时没有可预览的全文。" :
+            "已按全文筛选 " + data.checked + " 篇，符合 " + data.matched + " 篇" +
+            (data.checked < data.total ? "。另有 " + (data.total - data.checked) + " 篇未筛选。" : "。");
         if (data.state === "ready") {
           const inView = result.getBoundingClientRect().top < body.getBoundingClientRect().bottom + 1;
           result.append(...data.items.map(original));

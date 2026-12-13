@@ -92,6 +92,15 @@ test('replays, old evidence and unsupported quotes do not establish a new insigh
   assert.equal(missing.delta,'');
 });
 
+test('worth requires a matching quote and must add something to the summary', async () => {
+  const value = {...item,news:null,worth:'指出具体有几条公交需要改道。'};
+  const analyze = async changes => (await analyzeInsights(respond({...value,...changes}),makeInsightBatch([doc])))[0].worth;
+  assert.equal(await analyze({}),value.worth);
+  assert.equal(await analyze({evidence:'虚构的引文没有出现过'}),undefined);
+  assert.equal(await analyze({worth:item.claim}),undefined);
+  assert.equal(await analyze({worth:'长'.repeat(65)}),undefined);
+});
+
 test('only four posts reach the bridge, pending work resumes unchanged and terminal errors are not cached as insights', async () => {
   const docs = Array.from({length:7},(_,i) => ({...doc,url:'https://www.zhihu.com/pin/'+i}));
   const batch = makeInsightBatch(docs);

@@ -72,9 +72,12 @@ export function openDiscovery(db,get,set) {
       pending = null;
     }
     if (!pending) {
-      if (now-(get('lastDiscovery') ?? 0) < cycle) return;
-      set('lastDiscovery',now);
-      const urls = plan(now).read;
+      // Fill missing summaries on visible cards from already captured text.
+      // Do not open extra browser pages or retry a failed job between cycles.
+      const due = now-(get('lastDiscovery') ?? 0) >= cycle;
+      if (!due && (get('discoveryState') === 'unavailable' || now-(get('lastFrontBatch') ?? 0) < 60_000)) return;
+      if (due) set('lastDiscovery',now);
+      const urls = due ? plan(now).read : [];
       if (urls.length) {
         let batch;
         try { batch = await enrich(urls,signal,get('profile')); }
@@ -86,8 +89,9 @@ export function openDiscovery(db,get,set) {
         }
         if (batch?.state === 'ready') acceptReading(urls,batch.rows,now);
       }
-      const docs = plan(now).analyze;
+      const docs = due ? plan(now).analyze : plan(now).front;
       if (!docs.length) return;
+      set('lastFrontBatch',now);
       pending = {at:now,job:makeInsightBatch(docs,news()),versions:docs.map(doc=>doc.version)};
       set('pendingDiscovery',pending);
     }
@@ -101,7 +105,8 @@ export function openDiscovery(db,get,set) {
         const {url,...insight} = items[i];
         if (url !== doc.url) throw Error('Unexpected insight');
         const current = load(url);
-        write.run(url,now,JSON.stringify({...current,version:pending.versions[i],insight}));
+        // An empty reason after review is valid. Do not keep resubmitting it.
+        write.run(url,now,JSON.stringify({...current,version:pending.versions[i],insight,worthReviewed:true}));
       }
       invalidate();
       set('discoveryState','ready');

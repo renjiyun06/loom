@@ -31,17 +31,20 @@ test('account change hides old personal activity, and empty successful sources s
 });
 
 test('mobile discovery forwards the public reading view only and a locked account returns no cards',async()=>{
-  const insight={claim:'主张',evidence:'原文',delta:'不同之处',comparedUrl:url(9),private:'secret'};
+  const insight={claim:'主张',worth:'看点',evidence:'原文',delta:'不同之处',comparedUrl:url(9),private:'secret'};
   const pick={id:'curator:/people/reader',name:'读者',action:'赞同了回答'};
   const work={url:url(3),title:'标题',authorId:'author:/people/author',insight,body:'secret',
     pickers:[{...pick,private:'secret'}]};
   const posts=[{id:url(3),peopleCount:7,answerCount:9,overlap:['甲','乙'],reason:'secret',items:[work],private:'secret'}];
-  const people=[{id:work.authorId,role:'author',postCount:4,topicCount:3,reason:'secret',feedback:'secret',items:[work]}];
+  const people=[{id:work.authorId,role:'author',postCount:4,topicCount:3,track:{kind:'multiple',count:2,private:'secret'},
+    reason:'secret',feedback:'secret',items:[work]}];
   const related=[{id:pick.id,role:'curator',items:[work],private:'secret'}];
   const discovery={posts,people,related,historyDays:30,analysisState:'pending',private:'secret'};
   const snap={state:'ready',activity:[],discovery,profile:'secret'};
   const open=await readZhihuBrief(async()=>snap);
   assert.equal(open.discovery.posts[0].items[0].insight.delta,'不同之处');
+  assert.equal(open.discovery.posts[0].items[0].insight.worth,'看点');
+  assert.deepEqual(open.discovery.people[0].track,{kind:'multiple',count:2});
   assert.equal(open.discovery.historyDays,30);
   assert.equal(open.discovery.posts[0].peopleCount,7);
   assert.equal(open.discovery.posts[0].answerCount,9);

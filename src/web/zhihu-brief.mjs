@@ -49,16 +49,17 @@ function discoveryView({posts=[],people=[],related=[],analysisState,historyDays}
     const row={url,kind,title,author,authorId,scope,signals,text};
     if (pickers) row.pickers=pickers.map(({id,name,action})=>({id,name,action}));
     if (insight) {
-      const {claim,evidence,delta,comparedUrl,news}=insight;
-      row.insight={claim,evidence,delta,comparedUrl,
+      const {claim,worth,evidence,delta,comparedUrl,news}=insight;
+      row.insight={claim,worth,evidence,delta,comparedUrl,
         ...(news && {news:{url:news.url,title:news.title,reason:news.reason}})};
     }
     return row;
   });
   // The mobile reader explains activity from the underlying counts. Desktop
   // ranking notes and vote state are not part of the reading copy.
-  const person = ({id,role,name,url,followed,postCount,topicCount,peopleCount,items:list}) =>
-    ({id,role,name,url,followed,postCount,topicCount,peopleCount,items:items(list)});
+  const person = ({id,role,name,url,followed,postCount,topicCount,days,track,items:list}) =>
+    ({id,role,name,url,followed,postCount,topicCount,days,items:items(list),
+      ...(track && {track:{kind:track.kind,count:track.count}})});
   return {analysisState,historyDays,
     posts:posts.map(({id,url,title,kind,peopleCount,answerCount,overlap,items:list})=>
       ({id,url,title,kind,peopleCount,answerCount,items:items(list),

@@ -81,6 +81,20 @@ test('separate creators from selectors by profile, never recommend an already-fo
   assert.equal(view(rows,[['person:author:/people/writer','less']]).people.find(p=>p.role==='author').id,'author:/people/other');
 });
 
+test('people need repeated, distinct evidence across days and discussions, with ties giving no head start',()=>{
+  const rows = (offset,topic,lag)=>[a(1,1),a(topic,2)].flatMap((url,i)=>{
+    const by={authorKey:'/people/Writer',author:'Writer'};
+    return [act('A',url,i*offset+lag,by),act('B',url,i*offset,by)];
+  });
+  const patterns = (...args)=>Object.fromEntries(view(rows(...args)).people.map(p=>[p.id,p.track]));
+  const result = patterns(day,2,1000);
+  assert.deepEqual(result['author:/people/Writer'],{kind:'multiple',count:2});
+  assert.deepEqual(result['curator:/people/A'],{kind:'early',count:2});
+  assert.equal(result['curator:/people/B'],undefined);
+  assert.equal(patterns(day,2,0)['curator:/people/A'],undefined);
+  for (const pair of [[0,2],[day,1]]) assert.ok(Object.values(patterns(...pair,1000)).every(v=>!v));
+});
+
 test('local feedback for a question, an answer and a person is independent, persistent and reversible',t=>{
   const dir = mkdtempSync(join(tmpdir(),'loom-discovery-'));
   const file = join(dir,'follow.sqlite');
@@ -148,6 +162,21 @@ test('resumes a pending analysis unchanged and invalidates stale content without
   assert.equal(store.snapshot().activity[0].authorKey,undefined);
   store.record({profile:owner,rows:[{...prior,excerpt:'更改过的文字'}]},now+80000);
   assert.equal(store.reading.snapshot(now+80000).posts[0].items.find(i=>i.url===prior.url).insight,undefined);
+});
+
+test('missing lead summaries use captured text between collection cycles without more browser reads',async t=>{
+  const store=openFollowStore(':memory:',{discovery:true});
+  t.after(()=>store.close());
+  const rows=Array.from({length:9},(_,i)=>act('A',a(i+1,1)));
+  store.record({profile:owner,rows},now);
+  let reads=0;
+  const opts=job(answer,async()=>{reads++;return {state:'ready',rows:[]};});
+  for (const [offset,count] of [[0,4],[10_000,4],[60_000,8],[120_000,9]]) {
+    await store.reading.run(opts,now+offset);
+    const view=store.reading.snapshot(now+offset);
+    assert.equal(view.posts.filter(p=>p.items[0].insight).length,count);
+    assert.equal(reads,1);
+  }
 });
 
 test('account mismatch, blocked login and stopping the service cannot queue analysis',async t=>{

@@ -20,7 +20,7 @@ const report = {url:'https://example.org/test', title:'测评结果发布', reas
 const first = {kind:'回答', url:question+'/answer/21', title:'这次压缩快了多少？', author:'小白', scope:'body',
   authorId:'author:/people/writer', pickers:[{id:'curator:/people/reader',name:'小林',action:'赞同了回答'}],
   signals:['小林赞同了回答'], text:'实测新版少用了十秒。', insight:{
-    claim:'速度提升，代价是文件增大。', evidence:'实测新版少用了十秒。', delta:'补充了实测数据。',
+    claim:'速度提升，代价是文件增大。',worth:'用实测时间说明速度和体积的取舍。', evidence:'实测新版少用了十秒。', delta:'补充了实测数据。',
     comparedUrl:question+'/answer/11', news:report}};
 const other = {kind:'回答', url:first.insight.comparedUrl, title:first.title, author:'小白', scope:'excerpt',
   authorId:'author:/people/another', pickers:[{id:'curator:/people/different',name:'小林',action:'收藏了回答'}],
@@ -31,7 +31,7 @@ const author = {id:'author:/people/writer', role:'author', url:'https://www.zhih
   name:first.author, followed:false, reason:'1 人赞同或收藏过 1 篇作品', days:1, postCount:1, peopleCount:1,
   items:[first]};
 const curator = {id:'curator:/people/reader', role:'curator', url:'https://www.zhihu.com/people/reader',
-  name:'小林', followed:true, reason:'赞同或收藏了 2 篇帖子', days:2, postCount:2, peopleCount:1,
+  name:'小林', followed:true, reason:'赞同或收藏了 2 篇帖子', track:{kind:'early',count:2}, days:2, postCount:2, peopleCount:1,
   items:[first,next]};
 // Other participants in this question have identical display names.
 const another = {...author,id:other.authorId,url:'https://www.zhihu.com/people/another',
@@ -199,31 +199,35 @@ async function check(browser, width) {
   await at(first.title);
   await checkReadOnly();
   assert.deepEqual(await cardStyle(active),reference);
-  const order = ['a','.recommend-summary:not(.follow-why)','.recommend-summary:not(.follow-why)','.recommend-note','.follow-why','.follow-originals',
-    '.follow-author','.follow-curators','.follow-footer'];
+  const order = ['a','.recommend-summary:not(.follow-why, .follow-verdict)','.follow-why',
+    '.follow-author','.follow-curators','.follow-originals','.follow-footer'];
   assert.deepEqual(await page.$eval(active,(card,order)=>[...card.children].map(child=>
     order.find(selector=>child.matches(selector)) || child.outerHTML),order),order);
   const why = await page.$eval(active+' > .follow-why',el=>el.innerText);
-  assert.match(why,/为什么推荐/);
-  assert.match(why,/2\s*(?:人|位|名|个人)/);
-  assert.ok(why.includes(first.pickers[0].name) && why.includes('赞同了这篇回答'));
-  assert.deepEqual(await style(active+' > .recommend-note'),meta);
-  assert.deepEqual(await style(active+' > .follow-author .follow-name a'),reference.title);
+  assert.ok(why.includes(first.insight.worth));
+  assert.doesNotMatch(why,/参与|赞同|收藏/);
+  assert.match(await page.$eval(active+' > .follow-author',el=>el.innerText),/只见到这一篇/);
+  assert.match(await page.$eval(active+' > .follow-curators',el=>el.innerText),/可留意/);
   assert.deepEqual(await foldStyle(active+' > .follow-originals > summary'),fold);
   assert.equal(await page.$eval(active+' [data-action=refresh] svg.ui-icon use',el=>el.getAttribute('href')),
     '#lucide-rotate-cw');
   const text = await page.$eval(active,el=>el.innerText);
   assert.ok(text.includes(first.insight.claim));
-  assert.ok(text.includes(first.insight.delta));
+  assert.ok(!text.includes(first.insight.delta));
   assert.equal(await page.$(panel+' :is([data-view],.follow-tabs,[role=tablist])'),null);
   const writer = active+' > .follow-author', picks = active+' > .follow-curators';
+  const details = active+' > .follow-originals';
   for (const [selector,profile] of [[writer,author],[picks,curator]]) {
     assert.deepEqual(await personIds(selector),[profile.id]);
-    assert.equal(await page.$eval(selector+' .follow-name a',el=>el.href),profile.url);
+    assert.equal(await page.$eval(selector+' .follow-byline',el=>el.href),profile.url);
     assert.ok(!text.includes(profile.reason),'Use profile data instead of the old stock explanation');
   }
   await layout('posts');
   const original=await page.$(active);
+  await (await reveal(details+' > summary')).tap();
+  await page.waitForSelector(details+' .follow-evidence',{visible:true});
+  assert.deepEqual(await style(details+' > .recommend-note'),meta);
+  assert.deepEqual(await style(details+' > .follow-author .follow-name a'),reference.title);
   await swipe(rail,0,-145);
   await page.waitForFunction(el=>el.scrollTop>15,{},original);
   await at(first.title);
@@ -232,14 +236,14 @@ async function check(browser, width) {
   await swipe(rail,-190);
   await at(next.title);
   assert.match(await page.$eval(active,el=>el.innerText),/节选/);
-  assert.match(await page.$eval(picks,el=>el.innerText),/暂未记录|还没|暂时|尚未/);
+  assert.match(await page.$eval(picks,el=>el.innerText),/暂未看到/);
   assert.deepEqual(await personIds(picks),[],
     'A person writing an article does not make them a curator of this article');
   await swipe(rail,190);
   await at(first.title);
   await checkReadOnly();
-  await (await reveal(active+' > .follow-originals > summary')).tap();
-  await page.waitForSelector(active+' > .follow-originals[open]');
+  await page.waitForSelector(details+'[open]');
+  assert.ok(await page.$eval(details,(el,s)=>el.innerText.includes(s),first.insight.delta));
   assert.deepEqual(await foldStyle(active+' > .follow-originals > summary'),expanded);
   assert.deepEqual(await style(active+' > .follow-originals .follow-evidence > a'),source);
   assert.ok(await page.$eval(active,(el,s)=>el.innerText.includes(s),first.insight.evidence));
@@ -252,14 +256,14 @@ async function check(browser, width) {
   assert.deepEqual(await personIds(active+' .follow-related .follow-curators'),[different.id]);
   assert.deepEqual(await personIds(writer),[author.id]);
   assert.deepEqual(await personIds(picks),[curator.id]);
-  await (await reveal(active+' > .follow-originals > summary')).tap();
-  await reveal(writer+' .follow-name a');
+  const fullPicks = details+' > .follow-curators';
+  await reveal(details+' > .follow-author .follow-name a');
   await layout('author');
-  await reveal(picks+' .follow-name a');
+  await reveal(fullPicks+' .follow-name a');
   await layout('curator');
-  await (await reveal(picks+' .follow-works > summary')).tap();
-  await page.waitForSelector(picks+' .follow-works .follow-evidence',{visible:true});
-  assert.deepEqual(await page.$$eval(picks+' .follow-works .follow-evidence > a',els=>els.map(el=>el.href)),[next.url]);
+  await (await reveal(fullPicks+' .follow-works > summary')).tap();
+  await page.waitForSelector(fullPicks+' .follow-works .follow-evidence',{visible:true});
+  assert.deepEqual(await page.$$eval(fullPicks+' .follow-works .follow-evidence > a',els=>els.map(el=>el.href)),[next.url]);
   await (await reveal(active+' details.follow-digest > summary')).tap();
   await page.waitForSelector(active+' .follow-brief > li',{visible:true});
   assert.deepEqual(await style(active+' .follow-brief > li > a'),reference.title);
@@ -268,7 +272,7 @@ async function check(browser, width) {
   assert.ok(await original.evaluate(el=>!el.parentElement.inert && el.isConnected),
     'All three dimensions remain inside one card');
   await expandAll();
-  assert.deepEqual(await personIds(active+' > .follow-footer .follow-people'),[another.id,different.id]);
+  assert.deepEqual(await personIds(details+' > .follow-people'),[another.id,different.id]);
   await checkReadOnly();
   await layout('expanded');
   const oldReads=reads;

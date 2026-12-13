@@ -167,6 +167,30 @@ function recommend(topic, sources, feedback, now) {
   return {score,at:topic.at,items,view};
 }
 
+// Count a repeated signal once per discussion. Several answers in one thread
+// or one day's burst are not a track record. Tied sightings establish no lead.
+function trackRecord(person, writer, items) {
+  const groups = new Map();
+  function add(kind, item, at) {
+    const group = record(groups,kind,()=>({topics:new Set(),days:new Set()}));
+    group.topics.add(item.id);
+    group.days.add(dateKey(at));
+  }
+  for (const item of items) {
+    if (item.feedback === 'less' || item.scope === 'title') continue;
+    const at = writer ? item.first : item.picks.get(person.key);
+    if (item.feedback === 'useful') add('useful',item,at);
+    if (item.insight?.delta && item.insight.evidence) add('comparison',item,at);
+    const others = [...item.picks].filter(([key])=>key !== item.authorKey && key !== person.key);
+    if (writer && others.length >= 2) add('multiple',item,at);
+    if (!writer && others.length && others.every(([,time])=>time > at)) add('early',item,at);
+  }
+  for (const kind of ['useful','comparison','early','multiple']) {
+    const group = groups.get(kind);
+    if (group?.topics.size >= 2 && group.days.size >= 2) return {kind,count:group.topics.size};
+  }
+}
+
 function peopleFor({authors,sources},feedback,now,owner,posts) {
   function candidate(person,role,items) {
     const writer = role === 'author';
@@ -202,6 +226,7 @@ function peopleFor({authors,sources},feedback,now,owner,posts) {
       weight(vote)*15 - Math.log2(1+(now-at)/day);
     return {score,at,view:{id,role,name:person.name,url:'https://www.zhihu.com'+person.key,
       followed:writer ? person.followed : true,reason:reason.join(' · '),days:days.size,postCount:items.length,topicCount:unique,
+      track:vote !== 'less' && wins >= misses ? trackRecord(person,writer,items) : undefined,
       peopleCount:signals.size,items:ordered.filter((item,i)=>i<3 || item.feedback).map(itemView),feedback:vote}};
   }
   const writers = [], curators = [];
@@ -259,8 +284,10 @@ function limited(list,n) {
 
 // Score a question once, then rotate across discussions before taking a
 // second answer. The highest-volume discussion cannot take the whole batch.
-function readingPlan(ranked,details,now) {
+function readingPlan(ranked,details,now,posts) {
   const read = [], analyze = [];
+  const leads = new Set(posts.map(post => post.items[0].kind === '问题'
+    ? (post.items.find(item=>item.kind==='回答') ?? post.items[0]).url : post.items[0].url));
   const candidates = ranked.filter(row => row.view.feedback !== 'less').slice(0,45).map(row=>{
     const items = row.items.filter(i=>i.feedback !== 'less' && i.kind !== '视频');
     // A previously analyzed, highly ranked answer must not block new
@@ -270,11 +297,18 @@ function readingPlan(ranked,details,now) {
       const retry = !doc?.body ? day/2 : row.view.feedback === 'useful' ? day : 3*day;
       return !doc?.readAt || now - doc.readAt >= retry;
     });
-    return {items,toRead,toAnalyze:items.filter(i=>i.scope !== 'title' && !i.insight)};
+    const toAnalyze = items.filter(i=>i.scope !== 'title' && (!i.insight ||
+      (leads.has(i.url) && !i.insight.worth && !i.insight.delta && !i.insight.news &&
+        !details.get(i.url)?.worthReviewed)));
+    toAnalyze.sort((a,b)=>Number(leads.has(b.url))-Number(leads.has(a.url)));
+    return {items,toRead,toAnalyze};
   });
+  const textOrder = candidates.slice().sort((a,b)=>
+    Number(leads.has(b.toAnalyze[0]?.url))-Number(leads.has(a.toAnalyze[0]?.url)));
   for (let round = 0; round < 4; round++) {
-    for (const row of candidates) {
+    for (const row of candidates)
       if (row.toRead[round] && read.length < 3) read.push(row.toRead[round].url);
+    for (const row of textOrder) {
       const item = row.toAnalyze[round];
       if (!item || analyze.length === 4) continue;
       const doc = details.get(item.url);
@@ -289,7 +323,7 @@ function readingPlan(ranked,details,now) {
       analyze.push({url,title,kind,text,scope,version,previous});
     }
   }
-  return {read,analyze};
+  return {read,analyze,front:analyze.filter(item=>leads.has(item.url))};
 }
 
 export function discover(rows,details,feedback,now,owner) {
@@ -309,5 +343,5 @@ export function discover(rows,details,feedback,now,owner) {
   ranked.sort(desc);
   const posts = limited(ranked,18).map(r=>r.view);
   return {view:{windowDays,historyDays,since,activityCount,postCount,posts,
-    ...peopleFor(graph,feedback,now,owner,posts)},...readingPlan(ranked,details,now)};
+    ...peopleFor(graph,feedback,now,owner,posts)},...readingPlan(ranked,details,now,posts)};
 }

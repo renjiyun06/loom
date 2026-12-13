@@ -105,6 +105,11 @@ globalThis.LoomPhoneFollow = (() => {
         ? item.author + "的回答" : line(item.author, item.kind, item.title);
       block.append(link(item.url, title));
       if (!lead) describe(block, item);
+      else {
+        block.append(el("p", "recommend-note", line(scope[item.scope], data.historyDays && "人物依据来自近 " + data.historyDays + " 天的关注动态")));
+        if (!insight?.claim && item.text && item.scope !== "title") block.append(el("p", "recommend-summary", item.text));
+        if (insight?.worth && insight.delta) block.append(paragraph("recommend-summary", "对比", insight.delta));
+      }
       if (insight?.evidence) block.append(el("p", "follow-quote", insight.evidence));
       if (insight?.comparedUrl && insight.comparedUrl !== item.url)
         block.append(link(insight.comparedUrl, "查看用来比较的原文"));
@@ -123,6 +128,7 @@ globalThis.LoomPhoneFollow = (() => {
       if (relation) title.append(el("span", "recommend-note", relation));
       block.append(title);
       const author = info.role === "author", count = info.postCount;
+      block.append(el("p", "recommend-summary", assessment(info, author)));
       const other = info.items.filter(work => work.url !== original?.url);
       const when = data.historyDays ? "近 " + data.historyDays + " 天" : "最近";
       if (count > 1 || (!original && count)) {
@@ -153,7 +159,7 @@ globalThis.LoomPhoneFollow = (() => {
       else author.append(el("p", "recommend-note", "这条动态没有提供作者信息。"));
       container.append(author);
       // Never attribute a different answer's votes or a question follow to this post.
-      const picks = item.pickers || [];
+      const picks = orderedPicks(item);
       const area = el("section", "follow-curators");
       area.append(el("h3", "recommend-note", "谁赞同或收藏了这篇"));
       if (!picks.length) area.append(el("p", "recommend-note", "关注动态里还没有这篇的赞同或收藏记录。"));
@@ -168,38 +174,106 @@ globalThis.LoomPhoneFollow = (() => {
       container.append(area);
     }
 
+    function highlight(item) {
+      if (!item || item.scope === "title") return "只有标题，暂时无法判断内容价值。";
+      const info = item.insight;
+      if (info?.worth && info.evidence) return info.worth;
+      if (info?.delta) return info.comparedUrl === item.url
+        ? info.delta : info.delta.replaceAll("对照帖", "另一篇回答");
+      if (info?.news?.reason) return "可对照相关报道读。" + info.news.reason;
+      if (item.scope === "excerpt") return "仅凭节选还看不出独到之处。";
+      return info ? "暂未发现明确的新信息。" : "现有内容不足以判断。";
+    }
+
+    function preview(card, lead) {
+      const claim = lead?.insight?.claim;
+      if (claim || (lead?.text && lead.scope !== "title")) {
+        const text = claim || lead.text;
+        const brief = !claim && text.length > 76 ? text.slice(0,76) + "…" : text;
+        const label = !claim ? "原文节选" : lead.scope === "excerpt" ? "据节选" : "";
+        card.append(label ? paragraph("recommend-summary", label, brief) : el("p", "recommend-summary", brief));
+      }
+      card.append(paragraph("follow-why recommend-summary", "看点", highlight(lead)));
+    }
+
+    function assessment(info, author) {
+      const {kind, count} = info?.track || {};
+      const work = author ? "作品" : "选帖";
+      if (kind === "useful") return "值得留意，" + count + " 个话题的" + work + "曾对你有用。";
+      if (kind === "comparison") return "值得留意，" + count + " 个话题的" + work + "都有新材料或不同解释。";
+      if (kind === "early") return "可留意，在 " + count + " 个话题里率先选出了多人赞同或收藏的帖子。";
+      if (kind === "multiple") return "可留意，" + count + " 个话题的作品都有多人赞同或收藏。";
+      if (!info?.postCount) return "记录不足，暂难判断。";
+      if (info.postCount === 1) return "只见到这一篇，先观察。";
+      if (info.topicCount === 1) return "只涉及这一个话题，先观察。";
+      if (info.days === 1) return "只有一天的记录，先观察。";
+      return author ? "先观察，能比较的作品还不够。" : "先观察，暂难判断选帖质量。";
+    }
+
+    function orderedPicks(item) {
+      const priority = {useful:3, comparison:2, early:1};
+      const rank = p => priority[profiles.get(p.id)?.track?.kind] || 0;
+      return [...(item.pickers || [])].sort((a,b) => rank(b) - rank(a));
+    }
+
+    function verdict(card, author, id, name) {
+      const info = profiles.get(id);
+      const cls = author ? "follow-author" : "follow-curators";
+      const row = el("p", "recommend-summary follow-verdict " + cls);
+      row.append(el("span", "recommend-label", author ? "作者" : "筛选者"));
+      if (info || name) {
+        const person = info ? link(info.url, info.name, "person", "follow-byline") : el("span", "follow-byline", name);
+        if (id) person.dataset.person = id;
+        row.append(person, assessment(info,author));
+      } else row.append(author ? "暂未识别作者。" : "暂未看到其他人赞同或收藏这篇。");
+      card.append(row);
+    }
+
     function article(entry) {
       const row = el("li"), card = el("article", "recommend-card");
       const items = entry.items, topic = entry.kind === "问题";
       const lead = items[0]?.kind === "问题" ? items.find(item => item.kind === "回答") || items[0] : items[0];
+      const picks = lead ? orderedPicks(lead) : [];
       card.append(link(lead?.url || entry.url, entry.title, "post", "recommend-title"));
-      if (lead) describe(card, lead);
-      const reason = explain(entry, lead);
-      if (reason) card.append(paragraph("follow-why recommend-summary", "为什么推荐", reason));
-      const details = fold("原文与依据", "follow-originals");
-      contextFor(details, entry);
-      if (topic) details.append(link(entry.url, "查看整个问题"));
-      for (const item of items) {
-        const block = evidence(item, item === lead, topic);
-        if (item !== lead && (item.author || item.authorId || item.pickers?.length))
-          block.append(fold("谁写了这篇，谁赞同或收藏了它", "follow-related", box => relations(box, item)));
-        details.append(block);
-      }
-      card.append(details);
-      if (lead) relations(card, lead);
+      preview(card, lead);
+      verdict(card, true, lead?.authorId, lead?.author);
+      verdict(card, false, picks[0]?.id, picks[0]?.name);
+      const label = picks.length > 1 ? "原文与依据 · 全部 " + picks.length + " 位筛选者" : "原文与依据";
+      card.append(fold(label, "follow-originals", details => {
+        const reason = explain(entry, lead);
+        if (reason) details.append(el("p", "recommend-note", reason));
+        contextFor(details, entry);
+        if (topic) details.append(link(entry.url, "查看整个问题"));
+        if (lead) {
+          details.append(evidence(lead, true, topic));
+          relations(details, lead);
+        }
+        for (const item of items) {
+          if (item === lead) continue;
+          const block = evidence(item, false, topic);
+          if (item.author || item.authorId || item.pickers?.length)
+            block.append(fold("作者和筛选者", "follow-related", box => relations(box, item)));
+          details.append(block);
+        }
+        morePeople(details, lead);
+      }));
       footer(card, lead);
       row.append(card);
       row.inert = true;
       return row;
     }
 
-    function footer(card, lead) {
-      const extra = el("footer", "follow-footer");
+    function morePeople(extra, lead) {
       const ids = new Set([lead?.authorId, ...(lead?.pickers || []).map(p => p.id)]);
       const others = data.people.filter(p => !ids.has(p.id));
       if (others.length) extra.append(fold("关注动态里的其他作者和读者", "follow-people", section => {
         for (const info of others) section.append(person(info, info.role === "author" ? "作者" : "读者"));
       }));
+    }
+
+    function footer(card, lead) {
+      const extra = el("footer", "follow-footer");
+      if (!lead) morePeople(extra);
       if (data.brief.length && lead) extra.append(fold("本期简报", "follow-digest",
         section => section.append(brief(data.brief))));
       extra.append(refresh());

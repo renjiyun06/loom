@@ -1,8 +1,20 @@
 .phone-follow {
-  .follow-author, .follow-curators, .follow-footer {
+  .follow-verdict.follow-author, .follow-originals, .follow-footer {
+    border-top: var(--border-width) solid var(--line);
+  }
+  .follow-verdict.follow-author { padding-top: .375rem; }
+  .follow-byline {
+    margin-inline-end: .5rem;
+    color: var(--ink);
+    font-weight: var(--weight-emphasis);
+    text-decoration: none;
+  }
+  .follow-originals[open] > .recommend-note { margin-bottom: .375rem; }
+  .follow-originals :is(.follow-author, .follow-curators) {
     display: grid;
     gap: .5rem;
     border-top: var(--border-width) solid var(--line);
+    margin-top: .625rem;
     padding-top: .625rem;
   }
   .follow-author h3, .follow-curators h3 { margin: 0; font-weight: var(--weight-regular); }
@@ -12,8 +24,10 @@
     border-top: var(--border-width) solid var(--line);
   }
   .follow-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .625rem; }
-  .follow-footer { gap: .125rem; padding-bottom: .375rem; }
-  .follow-footer > button { justify-self: start; }
+  .follow-footer { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+  .follow-footer > details { flex: 1; min-width: 0; }
+  .follow-footer > details[open], .follow-footer > .follow-people { flex-basis: 100%; }
+  .follow-footer > button { margin-inline-start: auto; }
   .follow-evidence { display: grid; gap: .5rem; margin-top: .5rem; }
   .follow-evidence + .follow-evidence {
     padding-top: .625rem;

@@ -1,10 +1,7 @@
 "use strict";
 
-// Both feeds use the same drawer interactions, with independent reading state.
-// Only scroll anchors live on this device. Never put article text in web storage.
-globalThis.LoomPhoneRecommend = (() => {
-  const time = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
-  const pageSize = 30;
+// The three mobile feeds share presentation. Each owns its reading and feedback state.
+globalThis.LoomPhoneCards = (() => {
   function el(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -18,6 +15,34 @@ globalThis.LoomPhoneRecommend = (() => {
     node.addEventListener("click", run);
     return node;
   }
+  function choices(labels, current, select) {
+    return ["less", "useful"].map(value => {
+      const choice = button(value, labels[value], () => select(value));
+      choice.prepend(LoomIcons.create("check"));
+      choice.setAttribute("aria-pressed", String(current === value));
+      return choice;
+    });
+  }
+  function details(label, cls) {
+    const section = el("details", "recommend-details " + cls);
+    const summary = el("summary", "", label);
+    summary.append(LoomIcons.create("chevron-right", "recommend-chevron"));
+    section.append(summary);
+    return section;
+  }
+  function paragraph(cls, label, text) {
+    const p = el("p", cls);
+    p.append(el("span", "recommend-label", label), text);
+    return p;
+  }
+  return {el, button, choices, details, paragraph};
+})();
+
+// Only scroll anchors live on this device. Never put article text in web storage.
+globalThis.LoomPhoneRecommend = (() => {
+  const {el, button, paragraph} = LoomPhoneCards;
+  const time = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
+  const pageSize = 30;
   function externalLink(label, href) {
     return Object.assign(el("a", "", label), {href, target:"_blank", rel:"noopener noreferrer", referrerPolicy:"no-referrer"});
   }
@@ -29,18 +54,13 @@ globalThis.LoomPhoneRecommend = (() => {
     return valid ? externalLink(title, post.url) : el("a", "", title);
   }
   function githubContent(card, post) {
-    const paragraph = (cls, label, text) => {
-      const p = el("p", cls);
-      p.append(el("span", "github-label", label), text);
-      return p;
-    };
     const [first, ...others] = post.useCases;
     if (post.updateNote) card.append(paragraph("github-update", "本次更新", post.updateNote));
     card.append(el("p", "recommend-summary", post.summary),
       paragraph("github-use-case", "用法", first),
       paragraph("github-limitations", "限制", post.limitations));
-    const details = el("details", "github-details");
-    details.append(el("summary", "", "原理和来源"), el("p", "", post.problemSolved), el("p", "", post.howItWorks));
+    const details = LoomPhoneCards.details("原理和来源", "github-details");
+    details.append(el("p", "", post.problemSolved), el("p", "", post.howItWorks));
     for (const example of others) details.append(paragraph("github-use-case", "还可以", example));
     const sources = el("div", "github-sources");
     for (const source of new Set(post.sources)) {
@@ -197,9 +217,8 @@ globalThis.LoomPhoneRecommend = (() => {
           submit.disabled = value || input.value.trim() === (post.feedbackReason || "");
         }
       }
-      const options = [["less", "不感兴趣"], ["useful", "正合我意"]];
-      const choices = options.map(([value, label]) => {
-        const choice = button(value, label, async () => {
+      const choices = LoomPhoneCards.choices({less:"不感兴趣", useful:"正合我意"}, post.feedback,
+        async value => {
           const feedback = post.feedback === value ? null : value;
           busy(true);
           const saved = await save(post, {feedback, feedbackReason:null});
@@ -211,10 +230,6 @@ globalThis.LoomPhoneRecommend = (() => {
           const card = group.parentElement;
           if (editor && posts[index] === post && card) card.scrollTop = card.scrollHeight;
         });
-        choice.prepend(LoomIcons.create("check"));
-        choice.setAttribute("aria-pressed", String(post.feedback === value));
-        return choice;
-      });
       group.append(...choices);
       syncReason();
       return group;

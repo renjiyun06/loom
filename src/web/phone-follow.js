@@ -1,23 +1,17 @@
+"use strict";
+
 globalThis.LoomPhoneFollow = (() => {
-  const labels = {topic:["追这个问题","少看此题"], person:["留意","少看此人"], post:["有用","没帮助"]};
+  const {el, button, paragraph} = LoomPhoneCards;
+  const labels = {
+    post:{less:"没帮助", useful:"有用"},
+    topic:{less:"少看此题", useful:"追这个问题"},
+    person:{less:"少看此人", useful:"留意"},
+  };
   const scope = {body:"据正文", excerpt:"据节选", title:"仅标题"};
   const dates = new Intl.DateTimeFormat("zh-CN", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
   const line = (...parts) => parts.filter(Boolean).join(" · ");
-  function el(tag, cls, text) {
-    const node = document.createElement(tag);
-    if (cls) node.className = cls;
-    if (text) node.textContent = text;
-    return node;
-  }
-  function button(action, label, click) {
-    const node = el("button", "quiet", label);
-    node.type = "button";
-    node.dataset.action = action;
-    node.addEventListener("click", click);
-    return node;
-  }
-  function link(url, title, kind = "post") {
-    const text = el("a", "", title);
+  function link(url, title, kind = "post", cls = "recommend-source") {
+    const text = el("a", cls, title);
     let safe = false;
     if (kind === "person") safe = /^https:\/\/www\.zhihu\.com\/(?:people|org)\/[\w%.~-]+$/.test(url);
     else if (kind === "news") {
@@ -32,7 +26,11 @@ globalThis.LoomPhoneFollow = (() => {
 
   function create(panel, api, onUnauthorized) {
     const status = el("p", "recommend-status"), body = el("div", "recommend-scroll");
-    const refresh = () => button("refresh", "刷新", () => load());
+    function refresh() {
+      const control = button("refresh", "刷新", () => load());
+      control.prepend(LoomIcons.create("rotate-cw"));
+      return control;
+    }
     status.setAttribute("role", "status");
     status.hidden = true;
     panel.replaceChildren(status, body);
@@ -97,19 +95,15 @@ globalThis.LoomPhoneFollow = (() => {
           writes.delete(send);
         }
       }
-      ["useful", "less"].forEach((value, i) => {
-        const control = button(value, labels[target][i], () => choose(value));
-        control.prepend(LoomIcons.create("check"));
-        state.buttons.push(control);
-        group.append(control);
-      });
+      const choices = LoomPhoneCards.choices(labels[target], state.value, choose);
+      state.buttons.push(...choices);
+      group.append(...choices);
       sync();
       return group;
     }
 
     function fold(label, cls, populate) {
-      const section = el("details", "follow-details " + cls);
-      section.append(el("summary", "", label));
+      const section = LoomPhoneCards.details(label, cls);
       if (populate) section.addEventListener("toggle", () => populate(section), {once:true});
       return section;
     }
@@ -118,20 +112,20 @@ globalThis.LoomPhoneFollow = (() => {
       const claim = item.insight?.claim || (item.scope !== "title" && item.text);
       const prefix = claim && !item.insight?.claim ? "原文节选" : scope[item.scope];
       const pickCount = item.pickers?.length;
-      container.append(el("p", "follow-note", line(item.author, item.kind, prefix,
-        pickCount && pickCount + " 人选过这篇")));
       if (claim) container.append(el("p", "recommend-summary", claim));
-      if (item.insight?.delta) container.append(el("p", "recommend-summary", "新增 · " + item.insight.delta));
+      if (item.insight?.delta) container.append(paragraph("recommend-summary", "新增", item.insight.delta));
+      container.append(el("p", "recommend-note", line(item.author, item.kind, prefix,
+        pickCount && pickCount + " 人选过这篇")));
     }
 
     function evidence(item, lead) {
       const block = el("div", "follow-evidence"), insight = item.insight;
       block.append(link(item.url, line(item.author, item.kind, item.title)));
-      if (item.signals?.length) block.append(el("p", "follow-note", item.signals.join(" · ")));
+      if (item.signals?.length) block.append(el("p", "recommend-note", item.signals.join(" · ")));
       if (!lead) describe(block, item);
       if (insight?.evidence) block.append(el("p", "follow-quote", insight.evidence));
-      if (insight?.comparedUrl === item.url) block.append(el("p", "follow-note", "与上次采集的正文对比"));
-      else if (insight?.comparedUrl) block.append(link(insight.comparedUrl, "对照原文 ↗"));
+      if (insight?.comparedUrl === item.url) block.append(el("p", "recommend-note", "与上次采集的正文对比"));
+      else if (insight?.comparedUrl) block.append(link(insight.comparedUrl, "对照原文"));
       const news = insight?.news;
       if (news) block.append(link(news.url, "相关报道 · " + news.title, "news"), el("p", "", news.reason));
       if (!lead) block.append(feedback("post", item.url, item.feedback));
@@ -142,9 +136,9 @@ globalThis.LoomPhoneFollow = (() => {
       const block = el("div", "follow-person");
       block.dataset.person = info.id;
       const title = el("p", "follow-name");
-      title.append(link(info.url, info.name, "person"));
+      title.append(link(info.url, info.name, "person", "recommend-title"));
       const relation = action || (info.followed == null ? "" : info.followed ? "已关注" : "未关注");
-      if (relation) title.append(el("span", "follow-note", relation));
+      if (relation) title.append(el("span", "recommend-note", relation));
       block.append(title, el("p", "recommend-summary", info.reason));
       const other = info.items.filter(work => work.url !== original);
       if (other.length) {
@@ -158,16 +152,16 @@ globalThis.LoomPhoneFollow = (() => {
     function relations(container, item) {
       const writer = profiles.get(item.authorId);
       const author = el("section", "follow-author");
-      author.append(el("h3", "", "作者"));
+      author.append(el("h3", "recommend-note", "作者"));
       if (writer) author.append(person(writer, "", item.url));
       else if (item.author) author.append(el("p", "recommend-summary", item.author));
-      else author.append(el("p", "follow-note", "这条动态没有提供作者信息。"));
+      else author.append(el("p", "recommend-note", "这条动态没有提供作者信息。"));
       container.append(author);
       // Never attribute a different answer's votes or a question follow to this post.
       const picks = item.pickers || [];
       const area = el("section", "follow-curators");
-      area.append(el("h3", "", "筛选者"));
-      if (!picks.length) area.append(el("p", "follow-note", "关注动态里暂未记录到其他人赞同或收藏这篇原文。"));
+      area.append(el("h3", "recommend-note", "筛选者"));
+      if (!picks.length) area.append(el("p", "recommend-note", "关注动态里暂未记录到其他人赞同或收藏这篇原文。"));
       const show = (box, pick) => {
         const info = profiles.get(pick.id);
         if (info) box.append(person(info, pick.action, item.url));
@@ -183,11 +177,12 @@ globalThis.LoomPhoneFollow = (() => {
       const row = el("li"), card = el("article", "recommend-card");
       const items = entry.items, topic = entry.kind === "问题";
       const lead = items[0]?.kind === "问题" ? items.find(item => item.kind === "回答") || items[0] : items[0];
-      card.append(link(lead?.url || entry.url, entry.title),
-        el("p", "follow-note", line(entry.unusual && "少见交集", entry.reason)));
+      card.append(link(lead?.url || entry.url, entry.title, "post", "recommend-title"));
       if (lead) describe(card, lead);
+      const reason = line(entry.unusual && "少见交集", entry.reason);
+      if (reason) card.append(el("p", "recommend-note", reason));
       const details = fold("原文与依据", "follow-originals");
-      if (topic) details.append(link(entry.url, "查看整个问题 ↗"));
+      if (topic) details.append(link(entry.url, "查看整个问题"));
       for (const item of items) {
         const block = evidence(item, item === lead);
         if (item !== lead && (item.author || item.authorId || item.pickers?.length))
@@ -213,7 +208,7 @@ globalThis.LoomPhoneFollow = (() => {
       }));
       if (data.brief.length && lead) extra.append(fold("本期简报", "follow-digest",
         section => section.append(brief(data.brief))));
-      extra.append(el("p", "follow-note", "反馈只影响 Loom 推荐，再点可撤销。"), refresh());
+      extra.append(el("p", "recommend-note", "反馈只影响 Loom 推荐，再点可撤销。"), refresh());
       card.append(extra);
     }
 
@@ -221,7 +216,7 @@ globalThis.LoomPhoneFollow = (() => {
       const list = el("ul", "follow-brief");
       for (const item of items) {
         const row = el("li");
-        row.append(el("p", "follow-note", line(item.label, item.at && dates.format(item.at))), link(item.url, item.title));
+        row.append(el("p", "recommend-note", line(item.label, item.at && dates.format(item.at))), link(item.url, item.title, "post", "recommend-title"));
         if (item.note) row.append(el("p", "recommend-summary", item.note));
         list.append(row);
       }

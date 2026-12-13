@@ -24,7 +24,7 @@
   }
   p, ul { margin: 0; }
   ul { list-style: none; padding: 0; }
-  .recommend-meta, .recommend-status {
+  .recommend-meta, .recommend-status, .recommend-note {
     font-size: var(--type-caption);
     line-height: var(--leading-body);
     color: var(--muted);
@@ -59,7 +59,7 @@
     scrollbar-width: none;
     background: var(--subtle);
   }
-  .recommend-articles li {
+  .recommend-articles > li {
     flex: 0 0 100%;
     min-width: 0;
     padding: .5rem;
@@ -79,7 +79,7 @@
     border-radius: var(--radius-card);
   }
   .recommend-card > * { flex: none; }
-  .recommend-card > a {
+  .recommend-card > a, .recommend-title {
     display: block;
     color: var(--ink);
     font-size: var(--type-body);
@@ -88,20 +88,27 @@
     text-decoration: none;
   }
   [data-read="true"] .recommend-card > a { font-weight: var(--weight-regular); color: var(--muted); }
-  .recommend-summary, .github-use-case, .github-limitations, .github-update, .github-details {
+  .recommend-summary, .github-use-case, .github-limitations, .github-update, .recommend-details {
     white-space: pre-wrap;
     font-size: var(--type-small);
     line-height: var(--reading-leading);
   }
-  .github-label { margin-inline-end: .5rem; font-weight: var(--weight-emphasis); }
-  .github-details summary {
+  .recommend-label { margin-inline-end: .5rem; font-weight: var(--weight-emphasis); }
+  .recommend-details > summary {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    list-style: none;
     cursor: pointer;
     min-height: 2.25rem;
     padding-block: .375rem;
     color: var(--muted);
   }
+  .recommend-details > summary::-webkit-details-marker { display: none; }
+  .recommend-chevron { width: .75rem; height: .75rem; margin-inline: auto .2rem; }
+  .recommend-details[open] > summary .recommend-chevron { transform: rotate(90deg); }
   .github-details > p + p, .github-sources { margin-top: .5rem; }
-  .github-sources a {
+  .github-sources a, .recommend-source {
     display: block;
     padding-block: .3rem;
     color: var(--muted);
@@ -155,5 +162,5 @@
   }
 }
 @container recommend (height < 220px) {
-  .phone-recommend .recommend-articles li { padding-block: .25rem; }
+  .phone-recommend .recommend-articles > li { padding-block: .25rem; }
 }

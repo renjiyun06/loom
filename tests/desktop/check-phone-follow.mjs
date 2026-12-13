@@ -68,6 +68,14 @@ async function check(browser, width) {
         body:readFileSync(join(root,'src/web',file))});
     }
     if (api[pathname]) return json(api[pathname]);
+    if (pathname === '/api/zhihu/recommend' && request.method()==='GET')
+      return json({state:'ready',rules:[{name:'数学'}],unreadIds:[2],items:[
+        {id:2,title:next.title,kind:next.kind,author:next.author,url:next.url,read:false,summary:next.text}]});
+    if (pathname === '/api/github/trending' && request.method()==='GET')
+      return json({state:'ready',unreadIds:[3],items:[
+        {id:3,fullName:'sample/notes',url:'https://github.com/sample/notes',read:false,summary:'为笔记建立索引。',
+          useCases:['全文检索。'],limitations:'需要本地索引。',problemSolved:'查找旧笔记。',howItWorks:'解析文档。',
+          sources:['https://github.com/sample/notes#readme']}]});
     if (pathname === '/api/zhihu/brief') {
       assert.equal(request.method(),'GET');
       reads++;
@@ -86,6 +94,34 @@ async function check(browser, width) {
   async function drawerTab(selector) {
     await page.click(selector);
     await page.waitForSelector(selector+'[aria-pressed=true]');
+  }
+  const style = selector => page.$eval(selector, el=>{
+    const {fontFamily,fontSize,fontWeight,lineHeight,color,textDecorationLine,backgroundColor,
+      borderTop,borderRadius,padding,gap}=getComputedStyle(el);
+    return {fontFamily,fontSize,fontWeight,lineHeight,color,textDecorationLine,backgroundColor,
+      borderTop,borderRadius,padding,gap};
+  });
+  async function cardStyle(card, target='') {
+    await page.waitForSelector(card,{visible:true});
+    const feedback = card+' > .recommend-feedback'+target;
+    assert.deepEqual(await page.$$eval(feedback+' > button', buttons=>buttons.map(button=>[
+      button.dataset.action,button.querySelector('svg.ui-icon use')?.getAttribute('href')
+    ])),[['less','#lucide-check'],['useful','#lucide-check']],feedback);
+    assert.ok(await page.$eval(feedback,group=>{
+      const [left,right] = [...group.querySelectorAll(':scope > button')].map(b=>b.getBoundingClientRect());
+      return left.width>0 && right.width>0 && left.right<=right.left && left.top===right.top;
+    }),feedback+' should show less on the left and useful on the right');
+    return {card:await style(card),title:await style(card+' > a'),body:await style(card+' > .recommend-summary'),
+      feedback:await style(feedback),less:await style(feedback+' > [data-action=less]'),
+      useful:await style(feedback+' > [data-action=useful]')};
+  }
+  async function foldStyle(summary) {
+    const icon = summary+' svg.ui-icon';
+    assert.equal(await page.$eval(icon+' use',use=>use.getAttribute('href')),'#lucide-chevron-right');
+    return {summary:await style(summary),icon:await page.$eval(icon,el=>{
+      const {width,height,color,transform}=getComputedStyle(el);
+      return {width,height,color,transform};
+    })};
   }
   async function reveal(selector) {
     const handle=await page.waitForSelector(selector,{visible:true});
@@ -126,6 +162,8 @@ async function check(browser, width) {
     assert.equal((await response).status(), fail ? 503 : 200);
     assert.deepEqual(votes.at(-1), {target,id,value});
     await page.waitForSelector(selector+'[aria-pressed="'+(!fail && value==='useful')+'"]:enabled');
+    assert.equal(await page.$eval(selector+' svg.ui-icon',el=>getComputedStyle(el).display!=='none'),
+      !fail && value==='useful',target+' checkmark');
     if (fail) await page.waitForFunction(sel=>/未保存|失败|重试|未确认/.test(document.querySelector(sel).innerText),{},panel);
   }
   await page.goto('https://loom.invalid/#chat');
@@ -133,8 +171,30 @@ async function check(browser, width) {
   await page.waitForSelector('#phoneActivityDrawer[data-panel-open]');
   assert.equal(reads,0,'Load the follow stream on demand');
   assert.equal(await page.$eval('#phoneBriefTab',el=>el.textContent.trim()),'知乎关注');
+  await drawerTab('#phoneRecommendTab');
+  const recommend = '#phoneRecommendPanel li:not([inert]) article';
+  const reference = await cardStyle(recommend);
+  const meta = await style(recommend+' > .recommend-meta');
+  await drawerTab('#phoneGithubTab');
+  const github = '#phoneGithubPanel li:not([inert]) article';
+  assert.deepEqual(await cardStyle(github),reference);
+  const fold = await foldStyle(github+' .github-details > summary');
+  assert.equal(fold.icon.transform,'none');
+  await page.focus(github+' .github-details > summary');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(github+' .github-details[open] .github-sources a',{visible:true});
+  const expanded = await foldStyle(github+' .github-details > summary');
+  assert.notEqual(expanded.icon.transform,fold.icon.transform);
+  const source = await style(github+' .github-sources a');
+  assert.equal(reads,0,'Opening either reference feed must not load follow data');
   await drawerTab('#phoneBriefTab');
   await at(first.title);
+  assert.deepEqual(await cardStyle(active,'[data-target=post]'),reference);
+  assert.deepEqual(await style(active+' > .recommend-note'),meta);
+  assert.deepEqual(await style(active+' > .follow-author .follow-name a'),reference.title);
+  assert.deepEqual(await foldStyle(active+' > .follow-originals > summary'),fold);
+  assert.equal(await page.$eval(active+' [data-action=refresh] svg.ui-icon use',el=>el.getAttribute('href')),
+    '#lucide-rotate-cw');
   const text = await page.$eval(active,el=>el.innerText);
   assert.ok(text.includes(first.insight.claim));
   assert.ok(text.includes(first.insight.delta));
@@ -168,6 +228,8 @@ async function check(browser, width) {
   await vote('topic',question,null);
   await (await reveal(active+' > .follow-originals > summary')).tap();
   await page.waitForSelector(active+' > .follow-originals[open]');
+  assert.deepEqual(await foldStyle(active+' > .follow-originals > summary'),expanded);
+  assert.deepEqual(await style(active+' > .follow-originals .follow-evidence > a'),source);
   assert.ok(await page.$eval(active,(el,s)=>el.innerText.includes(s),first.insight.evidence));
   const links=await page.$$eval(active+' a',nodes=>nodes.map(n=>n.href));
   for(const url of [first.url,other.url,report.url]) assert.ok(links.includes(url),url);
@@ -191,6 +253,8 @@ async function check(browser, width) {
   assert.deepEqual(await page.$$eval(picks+' .follow-works .follow-evidence > a',els=>els.map(el=>el.href)),[next.url]);
   await (await reveal(active+' details.follow-digest > summary')).tap();
   await page.waitForSelector(active+' .follow-brief > li',{visible:true});
+  assert.deepEqual(await style(active+' .follow-brief > li > a'),reference.title);
+  assert.equal(await page.$eval(active+' .follow-brief > li',el=>getComputedStyle(el).scrollSnapAlign),'none');
   assert.ok(await page.$eval(active,(el,s)=>el.innerText.includes(s),note));
   assert.ok(await original.evaluate(el=>!el.parentElement.inert && el.isConnected),
     'All three dimensions remain inside one card');
@@ -214,6 +278,10 @@ async function check(browser, width) {
 
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true});
 try {
-  for (const width of [320,390]) await check(browser,width);
-  console.log('Zhihu follow single-card scrolling, exact relationships, evidence, feedback and account isolation passed.');
+  for (const width of [320,390]) {
+    // GitHub remembers the open disclosure for this repository across page loads.
+    const context = await browser.createBrowserContext();
+    try { await check(context,width); } finally { await context.close(); }
+  }
+  console.log('Mobile feed style parity, single-card scrolling, exact relationships, evidence, feedback and account isolation passed.');
 } finally { await browser.close(); }

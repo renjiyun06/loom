@@ -1,44 +1,20 @@
 .phone-follow {
-  .follow-note {
-    color: var(--muted);
-    font-size: var(--type-caption);
-    line-height: var(--leading-body);
-  }
   .follow-author, .follow-curators, .follow-footer {
     display: grid;
-    gap: .375rem;
+    gap: .5rem;
     border-top: var(--border-width) solid var(--line);
     padding-top: .625rem;
   }
-  .follow-author h3, .follow-curators h3 {
-    margin: 0;
-    font-weight: var(--weight-regular);
-    font-size: var(--type-caption);
-    color: var(--muted);
-  }
-  .follow-person { display: grid; gap: .375rem; }
+  .follow-author h3, .follow-curators h3 { margin: 0; font-weight: var(--weight-regular); }
+  .follow-person { display: grid; gap: .5rem; }
   .follow-person + .follow-person {
     padding-top: .625rem;
     border-top: var(--border-width) solid var(--line);
   }
   .follow-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .625rem; }
-  .follow-name a { color: var(--ink); font-size: var(--type-body); font-weight: var(--weight-emphasis); }
-  .recommend-card .recommend-feedback { border-top: none; padding-block: 0; }
   .follow-footer { gap: .125rem; padding-bottom: .375rem; }
-  .follow-footer button { justify-self: start; padding-inline: 0; }
-  .follow-details {
-    font-size: var(--type-small);
-    line-height: var(--reading-leading);
-  }
-  .follow-details summary {
-    cursor: pointer;
-    min-height: 2.25rem;
-    padding-block: .375rem;
-    color: var(--muted);
-  }
-  :is(.follow-evidence, .follow-originals) > a { display: block; color: var(--ink); padding-block: .2rem; }
-  :is(.follow-evidence, .follow-originals) > a[href] { text-decoration: underline; text-underline-offset: .18em; }
-  .follow-evidence { display: grid; gap: .35rem; margin-top: .4rem; }
+  .follow-footer > button { justify-self: start; }
+  .follow-evidence { display: grid; gap: .5rem; margin-top: .5rem; }
   .follow-evidence + .follow-evidence {
     padding-top: .625rem;
     border-top: var(--border-width) solid var(--line);
@@ -50,5 +26,4 @@
     gap: .25rem;
     border-top: var(--border-width) solid var(--line);
   }
-  .follow-brief a { color: var(--ink); font-size: var(--type-body); font-weight: var(--weight-emphasis); }
 }

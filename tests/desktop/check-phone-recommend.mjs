@@ -45,6 +45,7 @@ function respond(request) {
   const action = pathname.split('/').at(-1);
   const query = {...Object.fromEntries(searchParams), unread:searchParams.get('unread') === '1'};
   const input = JSON.parse(request.postData() || '{}');
+  assert.equal(searchParams.has('unread'), false);
   calls.push({action, input});
   assert.equal(request.method(), action === 'recommend' ? 'GET' : 'POST');
   if (calls.length === 1) return request.respond({status:503, contentType:'application/json',
@@ -52,14 +53,6 @@ function respond(request) {
   switch (action) {
     case 'recommend': break;
     case 'read': store.markRead(input); break;
-    case 'preview': return json({state:'ready', checked:rows.length - 2, total:rows.length, matched:1, items:[first]});
-    case 'save': {
-      query.rule = store.saveRule(input);
-      const batch = store.nextBatch();
-      if (batch) store.commit(batch, batch.posts.map(p => p.id === first.id ? [0] : []), batch.posts.map(() => summary));
-      break;
-    }
-    case 'delete': store.removeRule(input.id); break;
     default: assert.fail('Unexpected action ' + action);
   }
   const data = store.snapshot(query);
@@ -67,6 +60,7 @@ function respond(request) {
   if (checking) { data.pending = 1; data.deferred = 2; }
   // Simulate an old match whose homepage teaser is present but whose full text is pending.
   if (data.items[1] && data.items.length < rows.length) data.items[1].summary = null;
+  for (const item of data.items) if (item.title === rows[2].title) item.summary = summary.repeat(8);
   return json(data);
 }
 
@@ -155,31 +149,70 @@ try {
     [summary, true, true], 'Show the complete summary without clamping or overflow');
   assert.equal(await page.$eval(panel + ' li[data-post]:nth-child(2) p', node => node.textContent), '待全文复核');
   assert.ok(!await page.$eval(panel, (el, excerpt) => el.textContent.includes(excerpt), rows[0].excerpt));
+  const rail = panel + ' .recommend-articles';
+  const active = rail + ' li:not([inert]) article';
+  const atCard = async index => {
+    await page.waitForFunction((sel, n) => {
+      const list = document.querySelector(sel);
+      return list?.children[n]?.inert === false &&
+        Math.abs(list.children[n].getBoundingClientRect().left - list.getBoundingClientRect().left) < 1;
+    }, {}, rail, index);
+    assert.equal((await page.$$(active)).length, 1);
+  };
+  const noEditor = async () => {
+    assert.equal(await page.$(panel + ' :is([data-action=edit], [data-action=unread], input, textarea)'), null);
+    assert.doesNotMatch(await page.$eval(panel, el => el.innerText), /只看未读|编辑规则/);
+  };
+  await noEditor();
+  await atCard(0);
+  assert.equal(await page.$eval(panel + ' [data-action=latest]', el => el.textContent), '1 / 45');
+  assert.ok(await page.$(panel + ' [data-action=previous]:disabled'));
   await checkLayout('feed');
+  await swipe(rail, -175, 0);
+  await atCard(1);
+  assert.equal(await page.$eval(active + ' p', el => el.textContent), '待全文复核');
+  await swipe(rail, -175, 0);
+  await atCard(2);
+  await swipe(rail, 0, -70);
+  await page.waitForFunction(sel => document.querySelector(sel).scrollTop > 10, {}, active);
+  await atCard(2);
+  await checkLayout('long');
+  await action('back');
+  await checkCollection();
+  await page.tap(rule(math.id));
+  await atCard(2);
+  assert.ok(await page.$eval(active, el => el.scrollTop > 10), 'Remember the position inside a long summary');
+  await swipe(rail, 175, 0);
+  await atCard(1);
+  await swipe(rail, 175, 0);
+  await atCard(0);
+  assert.equal(store.snapshot().rules[0].unread, rows.length, 'Swiping must not mark articles read');
   await page.tap(post + ' [data-action=read]');
   await page.waitForSelector(post + '[data-read=true]');
   assert.equal(store.snapshot({rule:tech.id}).rules[1].unread, 0);
-  await action('unread');
-  await view('feed');
-  await page.waitForSelector(panel + ' [data-action=unread][aria-pressed=true]');
-  assert.equal(await page.$(post), null);
-  await action('unread');
-  await page.waitForSelector(post + '[data-read=true]');
+  await action('next');
+  await atCard(1);
+  await action('previous');
+  await atCard(0);
   checking = true;
-  await action('more');
+  const jump = n => page.$eval(rail, (list, index) => { list.scrollLeft = list.clientWidth * index; }, n);
+  await jump(28);
+  await atCard(28);
   await page.waitForSelector(panel + ' li[data-post]:nth-child(' + rows.length + ')');
   assert.match(await page.$eval(panel + ' [role=status]', el => el.textContent), /1 篇待筛选.*2 篇稍后重试/);
   const ids = await page.$$eval(panel + ' li[data-post]', nodes => nodes.map(node => Number(node.dataset.post)));
   assert.deepEqual(ids, store.snapshot({rule:math.id, limit:50}).items.map(p => p.id));
-  const anchor = panel + ' li[data-post="' + ids[34] + '"]';
-  await page.$eval(anchor, row => row.scrollIntoView({block:'start'}));
-  const offset = () => page.$eval(anchor, row =>
-    row.getBoundingClientRect().top - row.closest('.recommend-scroll').getBoundingClientRect().top);
-  const originalOffset = await offset();
+  await swipe(rail, -175, 0);
+  await atCard(29);
+  await swipe(rail, -175, 0);
+  await atCard(30);
+  await jump(34);
+  await atCard(34);
   checking = false;
   await page.waitForSelector(panel + ' [role=status][hidden]', {timeout:9000});
   assert.equal(await page.$eval(panel + ' li[data-post]:nth-child(2) p', el => el.textContent), summary);
-  assert.ok(Math.abs(await offset() - originalOffset) < 2, 'Summary backfill should preserve the reading position');
+  await atCard(34);
+  assert.equal(await page.$eval(active, el => Number(el.parentNode.dataset.post)), ids[34]);
   await action('back');
   await view('list');
   await page.tap(rule(tech.id));
@@ -193,67 +226,45 @@ try {
   await action('back');
   await view('list');
   await page.tap(rule(math.id));
-  await page.waitForSelector(anchor);
-  assert.ok(Math.abs(await offset() - originalOffset) < 2, 'The saved position should survive across pages and streams');
+  await atCard(34);
+  await swipe(rail, 175, 0);
+  await atCard(33);
+  await page.setViewport({width:390, height:844, isMobile:true, hasTouch:true});
+  await atCard(33);
+  await jump(44);
+  await atCard(44);
+  assert.ok(await page.$(panel + ' [data-action=next]:disabled'));
+  await checkLayout('end');
   await action('latest');
+  await atCard(0);
   await page.waitForSelector(post + '[data-read=true]');
   await action('back');
   await view('list');
-  await page.tap(rule(life.id));
-  await view('feed');
-  await action('edit');
-  await view('editor');
-  const criteria = '只看包含可复现的几何计算代码的回答。';
-  const nameField = panel + ' input[name=name]';
-  const ruleField = panel + ' textarea[name=criteria]';
-  for (const [field, value] of [[nameField, '计算几何'], [ruleField, criteria]]) {
-    await page.$eval(field, el => { el.focus(); el.select(); });
-    await page.keyboard.type(value);
-  }
-  await checkLayout('editor');
-  await action('preview');
-  await page.waitForSelector(panel + ' .recommend-preview a');
-  assert.match(await page.$eval(panel + ' .recommend-preview', el => el.innerText), /全文筛选 43 篇.*2 篇未筛选/);
-  assert.equal(calls.find(c => c.action === 'preview').input.criteria, criteria);
-  assert.deepEqual(store.snapshot().rules.find(r => r.id === life.id), life, 'Preview must not change the stream');
-  await checkLayout('preview');
-  await action('save');
-  await view('feed');
-  const edited = store.snapshot().rules.find(r => r.id === life.id);
-  assert.equal(edited.name, '计算几何');
-  assert.equal(edited.criteria, criteria);
-  await action('edit');
-  await view('editor');
-  await checkLayout('edit');
-  assert.equal(await page.$eval(ruleField, el => el.value), criteria);
-  await page.type(ruleField, '排除广告。');
-  await action('save');
-  await view('feed');
-  await action('back');
-  await view('list');
-  assert.equal(store.snapshot().rules.length, 3);
-  assert.ok(await page.$eval(rule(life.id), el => el.innerText.includes('排除广告。')));
-  await page.tap(rule(life.id));
-  await view('feed');
-  await action('edit');
-  await view('editor');
-  page.once('dialog', dialog => dialog.dismiss());
-  await action('delete');
-  assert.equal(store.snapshot().rules.length, 3, 'Dismissing deletion keeps the stream');
-  page.once('dialog', dialog => dialog.accept());
-  await action('delete');
+  // Old vertical lists stored just an id and offset, with no card index.
+  await page.evaluate((rule, id) => localStorage.setItem('loom.phone.recommend.' + rule + '.all',
+    JSON.stringify({id, offset:0})), math.id, ids[30]);
+  await page.tap(rule(math.id));
+  await atCard(30);
+  await page.focus(panel + ' [data-action=previous]');
+  await page.keyboard.press('ArrowLeft');
+  await atCard(29);
+  await page.keyboard.press('ArrowRight');
+  await atCard(30);
+  await page.keyboard.press('Escape');
   await checkCollection();
-  assert.equal(store.snapshot().rules.length, 2);
-  for (const r of [math, tech]) {
-    await page.tap(rule(r.id));
-    await view('feed');
-    await action('edit');
-    await view('editor');
-    page.once('dialog', dialog => dialog.accept());
-    await action('delete');
-    await checkCollection();
-  }
-  assert.equal(store.snapshot().rules.length, 0);
+  await page.tap(rule(life.id));
+  await view('feed');
+  await noEditor();
+  await page.waitForSelector(panel + ' .recommend-empty');
+  assert.equal(await page.$(rail), null);
+  await action('back');
+  await checkCollection();
+  assert.equal(store.snapshot().rules.length, 3);
+  // Removing streams from chat should also clear the phone list on next open.
+  for (const rule of [math, tech, life]) store.removeRule(rule.id);
+  await page.tap('#phoneActivityTab');
+  await page.tap('#phoneRecommendTab');
+  await page.waitForSelector(panel + ' .recommend-empty');
   assert.equal(await page.$(panel + ' button'), null);
   assert.doesNotMatch(await page.$eval(panel, el => el.innerText), /新建推荐流|刷新/);
   await page.focus('#phoneRecommendTab');
@@ -262,7 +273,7 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector('#phoneActivityView', {visible:true});
   assert.deepEqual(errors, []);
-  console.log('Touch drawer scrolling, recommendation collections, shared read state, previews and rule changes passed.');
+  console.log('Touch drawer scrolling, recommendation cards, paging, reading positions and shared read state passed.');
 } finally {
   await browser.close();
   store.close();

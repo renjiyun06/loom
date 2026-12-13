@@ -55,7 +55,7 @@ try {
     assert.deepEqual(visible,[]);
     assert.equal(await frame.$eval('#view',el=>el.clientWidth===innerWidth && el.clientHeight===innerHeight),true);
     assert.deepEqual(await page.$$eval(container+' button',buttons=>buttons.filter(el=>el.checkVisibility())
-      .map(el=>el.getAttribute('aria-label'))),['展开画板工具']);
+      .map(el=>el.getAttribute('aria-label'))),['回放绘制过程','展开画板工具']);
   }
   async function expand(){await page.click(container+' [aria-label="展开画板工具"]');}
   async function collapse(){await page.click(container+' [aria-label="收起画板工具"]');}
@@ -65,7 +65,8 @@ try {
   assert.ok(run({operation:'readReplay',id:board.replayId}).steps.every(s=>s.caption===''));
   assert.equal(await page.evaluate(()=>document.documentElement.dataset.boardAutoReplay),'true');
   assert.equal(await page.$eval(container+' .board-sound-toggle',button=>button.hidden),true);
-  assert.equal(await page.$eval(container+' .board-replay-caption',e=>e.textContent),'1 / 1');
+  assert.equal(await page.$eval(container+' .board-step-count',e=>e.textContent),'1 / 1');
+  assert.equal(await page.$eval(container+' .board-caption-toggle',e=>e.hidden),true);
   await editor.waitForFunction(()=>document.body.classList.contains('preview'));
   await page.waitForSelector(container+' loom-board-replay',{hidden:true});
   assert.deepEqual(speechRequests,[]);
@@ -171,7 +172,13 @@ try {
   assert.equal(await loadingFrame.evaluate(el=>el.hasAttribute('data-ready') && getComputedStyle(el).visibility==='visible'),true);
   assert.equal(await reopened.$eval('#style',el=>el.value),'clay');
   const prior=read();
-  await expectCanvasOnly(reopened);await expand();
+  await expectCanvasOnly(reopened);
+  const layout=()=>page.$eval(container,b=>{
+    const frame=b.spatialFrame.getBoundingClientRect(), play=b.querySelector(b.replay?'loom-board-replay .board-play':'.board-replay-open').getBoundingClientRect();
+    return [frame.width,frame.height,play.left-frame.left,play.top-frame.bottom,play.width,play.height];
+  });
+  const idle=await layout();
+  assert.ok(idle[3]>=0);
   assert.equal(await page.$(container+' [aria-label="返回二维画板"]'),null);
   async function clickControl(label){
     const selector=container+' [aria-label="'+label+'"]';
@@ -183,17 +190,24 @@ try {
   speech.catch(()=>{});
   await page.evaluate(()=>{document.documentElement.dataset.boardAutoReplay='true';});
   await clickControl('回放绘制过程');
-  await clickControl('回放控制');
   await clickControl('暂停');
+  assert.deepEqual(await layout(),idle);
+  assert.equal(await page.$eval(replaySelector+' .board-replay-caption',e=>e.checkVisibility()),false);
+  await clickControl('更多播放设置');
+  await clickControl('显示字幕');
+  assert.deepEqual(await layout(),idle);
   const audio=await speech;
   assert.equal(audio.status(),200);
   const wav=await audio.buffer();
   assert.equal(wav.toString('ascii',0,4),'RIFF');
-  assert.equal(await page.$eval(replaySelector+' .board-replay-caption',e=>e.textContent),'1 / 2　'+authored[0].caption);
+  assert.equal(await page.$eval(replaySelector+' .board-replay-caption',e=>e.textContent),authored[0].caption);
+  assert.equal(await page.$eval(replaySelector+' .board-step-count',e=>e.textContent),'1 / 2');
   await clickControl('下一步');
-  assert.equal(await page.$eval(replaySelector+' .board-replay-caption',e=>e.textContent),'2 / 2　'+authored[1].caption);
+  assert.equal(await page.$eval(replaySelector+' .board-replay-caption',e=>e.textContent),authored[1].caption);
+  assert.equal(await page.$eval(replaySelector+' .board-step-count',e=>e.textContent),'2 / 2');
   await clickControl('上一步');
-  await page.select(replaySelector+' select','1.5');
+  await page.click(replaySelector+' .board-speed');
+  await page.click(replaySelector+' .board-speed');
   assert.equal(await page.$eval(replaySelector,r=>r.rate),1.5);
   await clickControl('返回最新版');
   assert.equal(await reopened.$eval('#style',el=>el.value),'clay');
@@ -201,7 +215,7 @@ try {
   await clickControl('回放绘制过程');
   await page.waitForSelector(replaySelector);
   await page.waitForSelector(replaySelector,{hidden:true});
-  await collapse();
+  assert.deepEqual(await layout(),idle);
   assert.equal(await reopened.$eval('#style',el=>el.value),'clay');
   assert.equal(await page.$('dialog[open]'),null);
   assert.equal(read().revision,prior.revision);

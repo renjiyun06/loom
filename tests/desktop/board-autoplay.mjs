@@ -69,7 +69,7 @@ export async function testBoardAutoplay(browser, origin, snapshot, wave) {
       addBoard('manual');
     });
     await ready('manual');
-    await page.click('#manual .board-tools-toggle');
+    assert.equal(await page.$eval('#manual', b => b.hasAttribute('data-replay-queued')), true);
     await page.click('#manual .board-replay-open');
     await page.waitForSelector('#manual[data-replaying]');
     assert.deepEqual(await players(), [['third', true], ['manual', false]]);

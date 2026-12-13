@@ -60,6 +60,11 @@ function scheduleAutoReplay() {
 async function playNextBoard() {
   autoplayScheduled = false;
   const r = nextAutoReplay();
+  const busy = !document.hidden && (r || document.querySelector('loom-chat-board[data-replaying]'));
+  for (const view of visibleBoards) {
+    view.toggleAttribute('data-replay-queued', Boolean(busy && view.autoReplayEnabled &&
+      view.record !== r && needsFirstReplay(view.record)));
+  }
   if (!r || r.autoReplayPending) return;
   r.autoReplayPending = true;
   try {
@@ -82,7 +87,10 @@ const firstViewObserver = new IntersectionObserver(entries => {
   for (const {target, intersectionRatio} of entries) {
     target.inView = target.isConnected && intersectionRatio >= 0.1;
     if (target.inView) visibleBoards.add(target);
-    else visibleBoards.delete(target);
+    else {
+      visibleBoards.delete(target);
+      target.removeAttribute('data-replay-queued');
+    }
   }
   for (const {target} of entries) {
     target.syncSpatial();
@@ -377,6 +385,7 @@ class ChatBoard extends BoardScene {
     this.observer?.disconnect();
     firstViewObserver.unobserve(this);
     this.inView = false;
+    this.removeAttribute('data-replay-queued');
     if (visibleBoards.delete(this)) scheduleAutoReplay();
     this.record?.views.delete(this);
     this.cancelDrag();
@@ -627,7 +636,7 @@ class ChatBoard extends BoardScene {
     const items = el('div', null, 'board-command-items');
     items.id = 'board-commands-' + ++boardViewCount;
     this.drawer.id = items.id + '-tools';
-    const toggle = iconButton('展开画板工具', 'chevron-left', () => {
+    const toggle = iconButton('展开画板工具', 'chevron-down', () => {
       const collapsed = controls.toggleAttribute('data-collapsed');
       if (this.hasAttribute('data-spatial-inline')) {
         if (collapsed) this.setSpatialTools(false);
@@ -637,24 +646,32 @@ class ChatBoard extends BoardScene {
       toggle.setAttribute('aria-expanded', String(!collapsed));
       toggle.setAttribute('aria-label', label);
       toggle.title = label;
-      toggle.replaceChildren(buttonIcon(collapsed ? 'chevron-left' : 'chevron-right'));
+      toggle.replaceChildren(buttonIcon(collapsed ? 'chevron-down' : 'chevron-up'), '工具');
+      // The last card may be flush with the bottom of the scroll area.
+      if (!collapsed) items.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
     });
+    toggle.append('工具');
     toggle.classList.add('board-tools-toggle');
     toggle.setAttribute('aria-controls', items.id + ' ' + this.drawer.id);
     toggle.setAttribute('aria-expanded', 'false');
     controls.setAttribute('data-collapsed', '');
     this.controls = controls;
     this.replayButton = iconButton('回放绘制过程', 'play', () => this.startReplay());
-    this.replayButton.classList.add('board-replay-open');
-    items.append(zoom, this.editActions, this.replayButton, head);
-    commands.append(toggle, items);
-    controls.append(this.drawer, commands);
+    this.replayButton.className = 'board-play board-replay-open';
+    this.replayButton.append(el('span', '播放', 'board-play-label'), el('span', '立即播放', 'board-play-now'));
+    const strip = el('div', null, 'board-strip');
+    strip.append(this.replayButton, el('span', '等待自动播放', 'board-queue-label'), toggle);
+    items.append(zoom, this.editActions, head);
+    commands.append(strip, items);
+    controls.append(commands, this.drawer);
     this.spatialSlot = el('div', null, 'board-spatial-viewport');
     this.spatialSlot.hidden = true;
     this.spatialImage = el('img');
     this.spatialImage.alt = ''; this.spatialImage.hidden = true;
     this.spatialSlot.append(this.spatialImage);
-    stage.append(this.surface, this.spatialSlot, controls);
+    const canvas = el('div', null, 'board-canvas');
+    canvas.append(this.surface, this.spatialSlot);
+    stage.append(canvas, controls);
     this.replaceChildren(stage, this.noteForm, foot);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
@@ -916,7 +933,7 @@ class ChatBoard extends BoardScene {
     this.toggleAttribute('data-replaying', true);
     this.surface.setAttribute('tabindex', '-1');
     this.surface.setAttribute('aria-label', snapshot.document.title + ' · 绘制过程回放');
-    this.surface.parentElement.append(this.replay);
+    this.controls.after(this.replay);
     try {
       const record = this.record;
       const speechUrl = record.url + '?replay=' + snapshot.replayId + '&speech=';

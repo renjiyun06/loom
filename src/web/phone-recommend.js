@@ -4,6 +4,7 @@
 // scroll anchors live on this device. Never put article text in web storage.
 globalThis.LoomPhoneRecommend = (() => {
   const endpoint = "zhihu/recommend";
+  const combined = {id:"all", name:"全部推荐", criteria:"合并各类推荐，同一篇只显示一次。"};
   const time = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
   const pageSize = 30;
   function el(tag, cls, text) {
@@ -75,7 +76,10 @@ globalThis.LoomPhoneRecommend = (() => {
         el("h2", "", current()?.name || "推荐流"));
       if (!header.parentNode) panel.prepend(header);
     }
-    function current() { return snapshot?.rules.find(rule => rule.id === selected); }
+    function current() {
+      if (selected === combined.id) return {...combined, total:snapshot.combinedTotal};
+      return snapshot?.rules.find(rule => rule.id === selected);
+    }
     function positionKey() { return "loom.phone.recommend." + selected + ".all"; }
     function currentPosition() {
       const row = rail?.children[index];
@@ -104,7 +108,8 @@ globalThis.LoomPhoneRecommend = (() => {
       panel.dataset.view = "list";
       header.remove();
       const list = el("ul", "recommend-rules");
-      for (const rule of snapshot?.rules || []) {
+      const streams = snapshot?.rules.length ? [combined, ...snapshot.rules] : [];
+      for (const rule of streams) {
         const li = el("li");
         const row = button("open", "", () => open(rule.id));
         row.dataset.rule = rule.id;
@@ -182,6 +187,7 @@ globalThis.LoomPhoneRecommend = (() => {
       const summary = post.summary?.trim();
       const text = el("p", "recommend-summary", summary || (post.kind === "视频" ? "视频暂无文字总结" : "待全文复核"));
       text.toggleAttribute("data-pending", !summary);
+      if (post.sources?.length) card.append(el("div", "recommend-sources", post.sources.join(" · ")));
       card.append(link, text, meta, feedbackButtons(post));
       row.append(card);
       row.inert = true;
@@ -235,7 +241,8 @@ globalThis.LoomPhoneRecommend = (() => {
         rail = null;
         body.replaceChildren();
         if (!data.pending && !data.deferred)
-          body.append(el("p", "recommend-empty", "还没有符合这条规则的内容。"));
+          body.append(el("p", "recommend-empty", selected === combined.id
+            ? "还没有符合筛选条件的推荐。" : "还没有符合这条规则的内容。"));
         return;
       }
       header.append(previous, counter, next);
@@ -272,7 +279,8 @@ globalThis.LoomPhoneRecommend = (() => {
       if (selected !== data.rule) selected = null;
       // Keep focus, selection and native scrolling during progress-only updates.
       const unchanged = poll && JSON.stringify(data.rules) === JSON.stringify(snapshot.rules) && (selected
-        ? rail && data.more === snapshot.more && JSON.stringify(data.items) === JSON.stringify(snapshot.items)
+        ? rail && data.more === snapshot.more && data.combinedTotal === snapshot.combinedTotal &&
+          JSON.stringify(data.items) === JSON.stringify(snapshot.items)
         : panel.dataset.view === "list");
       if (append && selected) snapshot = {...data, items:snapshot.items.concat(data.items)};
       else if (unchanged) snapshot = {...data, items:snapshot.items};

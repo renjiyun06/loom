@@ -17,7 +17,7 @@ export function field(value, length, label) {
   return value.trim();
 }
 
-const postFields = 'p.id,p.url,p.title,p.kind,p.author,p.excerpt,p.seenAt,p.read,m.feedback';
+const postFields = 'p.id,p.url,p.title,p.kind,p.author,p.excerpt,p.seenAt,p.read';
 export function item(post) {
   const {id,url,title,kind,author,excerpt,summary,seenAt,read} = post;
   return {id,url,title,kind,author,excerpt,summary:summary ?? null,seenAt,read:Boolean(read),feedback:post.feedback ?? null};
@@ -31,6 +31,7 @@ export function openRecommendations(file) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
       title TEXT NOT NULL, author TEXT NOT NULL, excerpt TEXT NOT NULL, seenAt INTEGER NOT NULL,
       read INTEGER NOT NULL DEFAULT 0, detail TEXT, summary TEXT,
+      combinedFeedback TEXT CHECK(combinedFeedback IN ('less','useful')),
       retryAt INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS recent ON posts(seenAt);
     CREATE TABLE IF NOT EXISTS rules (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, criteria TEXT NOT NULL);
@@ -52,7 +53,8 @@ export function openRecommendations(file) {
   atomic(() => {
     // The old detail column and in-flight prompts could contain truncated text.
     // Recheck misses too, retaining the previous reading lists until reviewed.
-    if (!db.prepare('PRAGMA table_info(posts)').all().some(column=>column.name==='summary')) {
+    const columns = db.prepare('PRAGMA table_info(posts)').all().map(column=>column.name);
+    if (!columns.includes('summary')) {
       db.exec(`ALTER TABLE posts ADD COLUMN summary TEXT;
         ALTER TABLE posts ADD COLUMN retryAt INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE posts ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
@@ -62,6 +64,8 @@ export function openRecommendations(file) {
       set('batch',null);
       set('analysisFailed',false);
     }
+    if (!columns.includes('combinedFeedback'))
+      db.exec("ALTER TABLE posts ADD COLUMN combinedFeedback TEXT CHECK(combinedFeedback IN ('less','useful'))");
     if (!db.prepare('PRAGMA table_info(matches)').all().some(column=>column.name==='feedback'))
       db.exec("ALTER TABLE matches ADD COLUMN feedback TEXT CHECK(feedback IN ('less','useful'))");
     // An empty list after deleting the last rule is deliberate.
@@ -142,9 +146,13 @@ export function openRecommendations(file) {
     const {id,feedback} = input ?? {};
     if (!Number.isSafeInteger(id) || id < 1 || !['less','useful',null].includes(feedback))
       throw inputError('无效的推荐反馈');
-    const update = db.prepare('UPDATE matches SET feedback=? WHERE rule=? AND post=? AND (hit=1 OR legacy=1)');
-    if (!update.run(feedback,field(rule,64,'分类编号'),id).changes)
-      throw inputError('这条推荐流中没有该内容');
+    // A vote in the combined view says nothing about which rule was a good fit.
+    const result = rule==='all'
+      ? db.prepare(`UPDATE posts SET combinedFeedback=? WHERE id=? AND EXISTS
+          (SELECT 1 FROM matches WHERE post=posts.id AND (hit=1 OR legacy=1))`).run(feedback,id)
+      : db.prepare('UPDATE matches SET feedback=? WHERE rule=? AND post=? AND (hit=1 OR legacy=1)')
+          .run(feedback,field(rule,64,'分类编号'),id);
+    if (!result.changes) throw inputError('这条推荐流中没有该内容');
   }
   function recent(now = Date.now()) {
     return db.prepare("SELECT * FROM posts WHERE seenAt>=? AND kind<>'视频' ORDER BY id DESC LIMIT 50").all(now-historyWindow);
@@ -250,19 +258,39 @@ export function openRecommendations(file) {
       coalesce(sum(1-p.read),0) unread FROM rules r
       LEFT JOIN matches m ON m.rule=r.id AND (m.hit=1 OR m.legacy=1) LEFT JOIN posts p ON m.post=p.id
       GROUP BY r.rowid ORDER BY r.rowid`).all();
-    const selected = stats.find(r=>r.id===rule)?.id ?? stats[0]?.id ?? null;
+    // "all" is a view over existing matches, never a rule passed to the classifier.
+    const combined = rule==='all' && stats.length>0;
+    const selected = combined ? 'all' : stats.find(r=>r.id===rule)?.id ?? stats[0]?.id ?? null;
     const count = Math.max(1,Math.min(1000, Math.trunc(Number(limit)) || 40));
-    const posts = selected ? db.prepare(`SELECT ${postFields}, CASE WHEN m.hit=1 THEN p.summary END AS summary
-      FROM matches m JOIN posts p ON p.id=m.post
-      WHERE m.rule=? AND (m.hit=1 OR m.legacy=1) AND m.post<? ${unread ? 'AND p.read=0' : ''}
-      ORDER BY m.post DESC LIMIT ?`).all(selected,Number(before)||Number.MAX_SAFE_INTEGER,count+1) : [];
+    const cursor = Number(before)||Number.MAX_SAFE_INTEGER;
+    const filter = unread ? 'AND p.read=0' : '';
+    let posts = [], combinedTotal;
+    if (combined) {
+      combinedTotal = db.prepare('SELECT count(DISTINCT post) total FROM matches WHERE hit=1 OR legacy=1').get().total;
+      // Group before LIMIT so overlapping hits occupy one slot, even across pages.
+      posts = db.prepare(`SELECT ${postFields},p.combinedFeedback feedback,
+        CASE WHEN max(m.hit)=1 THEN p.summary END AS summary, json_group_array(m.rule) sources
+        FROM matches m JOIN posts p ON p.id=m.post
+        WHERE (m.hit=1 OR m.legacy=1) AND m.post<? ${filter}
+        GROUP BY m.post ORDER BY m.post DESC LIMIT ?`).all(cursor,count+1);
+    } else if (selected) {
+      posts = db.prepare(`SELECT ${postFields},m.feedback,CASE WHEN m.hit=1 THEN p.summary END AS summary
+        FROM matches m JOIN posts p ON p.id=m.post
+        WHERE m.rule=? AND (m.hit=1 OR m.legacy=1) AND m.post<? ${filter}
+        ORDER BY m.post DESC LIMIT ?`).all(selected,cursor,count+1);
+    }
+    const items = posts.slice(0,count).map(post=>{
+      if (!combined) return item(post);
+      const ids = new Set(JSON.parse(post.sources));
+      return {...item(post),sources:stats.filter(r=>ids.has(r.id)).map(r=>r.name)};
+    });
     const {pending,deferred} = locked ? {pending:0,deferred:0} : db.prepare(`SELECT
       count(*) FILTER (WHERE retryAt<=?) pending, count(*) FILTER (WHERE retryAt>?) deferred
       FROM posts WHERE kind<>'视频' AND id IN (SELECT post FROM matches WHERE hit IS NULL)`).get(now,now);
     return {state, lastAttempt:get('attempt'), lastSuccess:locked?null:get('success'),
       scanned:locked?0:get('scanned') ?? 0, added:locked?0:get('added') ?? 0,
       pending,deferred, analysisState:pending ? get('analysisFailed') ? 'unavailable' : 'pending' : 'ready',
-      rules:stats, rule:selected, items:posts.slice(0,count).map(item), more:posts.length>count};
+      rules:stats, rule:selected, ...(combined && {combinedTotal}), items, more:posts.length>count};
   }
   return {get,set,record,saveRule,removeRule,markRead,setFeedback,recent,decision,needsOriginals,recordOriginals,
     nextBatch,deferBatch,commit,snapshot,prune,close:()=>db.close()};

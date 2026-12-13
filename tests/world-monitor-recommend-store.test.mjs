@@ -59,6 +59,42 @@ test('repeated cards and titles deduplicate by original, retaining distinct answ
   assert.equal(db.nextBatch(), null);
 });
 
+test('combined recommendations merge matches before paging, without creating a rule', t => {
+  const db=open(t);
+  const all=opts=>db.snapshot({rule:'all',...opts});
+  assert.equal(all().combinedTotal,0);
+  const rows=[1,2,3,4,5].map(answer);
+  collect(db,feed(...rows),start);
+  const batch=db.nextBatch();
+  assert.equal(batch.rules.length,3);
+  decide(db,batch,[[1],[0,1],[],[2],[0,2]]);
+  const first=all({limit:2});
+  assert.equal(first.rule,'all');
+  assert.equal(first.combinedTotal,4);
+  assert.deepEqual(first.rules,db.snapshot().rules);
+  assert.deepEqual(urls(first.items),urls([rows[0],rows[1]]));
+  assert.deepEqual(first.items.map(p=>p.sources),[['AI 科技'],['数学','AI 科技']]);
+  assert.ok(first.more);
+  const second=all({limit:2,before:first.items[1].id});
+  assert.deepEqual(urls(second.items),urls([rows[3],rows[4]]));
+  assert.equal(second.combinedTotal,4);
+  assert.equal(second.more,false);
+  assert.equal(second.items[1].summary,db.snapshot().items[1].summary);
+  const {id}=first.items[1];
+  db.markRead({id,read:true});
+  assert.equal(db.snapshot().items[0].read,true);
+  assert.equal(all({unread:true}).items.length,3);
+  assert.throws(()=>db.setFeedback('all',{id:batch.posts[2].id,feedback:'less'}),{status:400});
+  const [math,tech,life]=first.rules;
+  db.removeRule(math.id);
+  assert.deepEqual(all().items[1].sources,[tech.name]);
+  db.removeRule(tech.id);
+  assert.deepEqual(urls(all().items),urls([rows[3],rows[4]]));
+  db.removeRule(life.id);
+  assert.equal(all().rule,null);
+  assert.deepEqual(all().items,[]);
+});
+
 test('a partial result leaves only the unfinished parallel job queued for recovery', t => {
   const db=open(t);
   collect(db,feed(...[1,2,3].map(answer)),start);
@@ -103,8 +139,14 @@ test('feedback persists per stream, can be changed or cleared and does not affec
   db.setFeedback(math.id,{id,feedback:'useful'});
   assert.equal(first(tech).feedback,null);
   db.setFeedback(tech.id,{id,feedback:'less'});
+  const combined=()=>db.snapshot({rule:'all'}).items[0];
+  assert.equal(combined().feedback,null);
+  db.setFeedback('all',{id,feedback:'useful'});
   db.close();
   db = openRecommendations(file);
+  assert.equal(combined().feedback,'useful');
+  db.setFeedback('all',{id,feedback:null});
+  assert.equal(combined().feedback,null);
   assert.equal(first(math).feedback,'useful');
   assert.equal(first(tech).feedback,'less');
   assert.equal(first(tech).read,false);
@@ -203,6 +245,7 @@ test('a different account sees no private rules or posts and cannot pollute the 
   decide(db,db.nextBatch(), [[0]]);
   db.record({...feed(answer(2)), profile:'/people/other'}, start + day);
   const locked = db.snapshot();
+  assert.deepEqual(db.snapshot({rule:'all'}),locked);
   assert.equal(db.get('profile'), profile);
   assert.equal(locked.state, 'accountChanged');
   assert.equal(locked.lastSuccess, null);
@@ -255,6 +298,7 @@ test('legacy hits remain readable but all card-only decisions and truncated deta
   let db=openRecommendations(file);
   t.after(()=>{ db.close(); folder.remove(); });
   const migrated=db.snapshot();
+  assert.equal(db.snapshot({rule:'all'}).items[0].summary,null);
   assert.equal(migrated.items[0].feedback,null);
   db.setFeedback('a',{id:2,feedback:'useful'});
   assert.throws(()=>db.setFeedback('a',{id:4,feedback:'useful'}),{status:400});

@@ -65,7 +65,7 @@ function respond(request) {
   if (!query.rule && data.rules.length) data.deferred = 1;
   if (checking) { data.pending = 1; data.deferred = 2; }
   // Simulate an old match whose homepage teaser is present but whose full text is pending.
-  if (data.items[1] && data.items.length < rows.length) data.items[1].summary = null;
+  if (query.rule === math.id && data.items[1] && data.items.length < rows.length) data.items[1].summary = null;
   for (const item of data.items) if (item.title === rows[2].title) item.summary = summary.repeat(8);
   return json(data);
 }
@@ -140,6 +140,8 @@ try {
       el.getBoundingClientRect().top) < 1), 'No title row or reserved space above the list');
   };
   await checkCollection();
+  assert.deepEqual(await page.$eval(panel + ' .recommend-rules button', el => [el.dataset.rule, el.querySelector('strong').textContent]),
+    ['all', '全部推荐']);
   assert.ok(await page.$('#phoneRecommendTab[aria-pressed=true]'));
   assert.deepEqual(await page.$$eval('#phoneActivityContent > :not([hidden])', sections => sections.map(n => n.id)),
     ['phoneRecommendPanel']);
@@ -234,8 +236,13 @@ try {
   await swipe(rail, -175, 0);
   await atCard(2);
   await readAt(1);
+  // A tap while kinetic scrolling is still running can be consumed to stop the fling.
+  await page.$eval(active, card => {
+    card.addEventListener('scrollend', () => { card.dataset.scrolled = 'true'; }, {once:true});
+  });
   await swipe(rail, 0, -70);
-  await page.waitForFunction(sel => document.querySelector(sel).scrollTop > 10, {}, active);
+  await page.waitForSelector(active + '[data-scrolled=true]');
+  assert.ok(await page.$eval(active, card => card.scrollTop > 10));
   await atCard(2);
   await checkLayout('long');
   await activeUnread();
@@ -295,7 +302,11 @@ try {
   // A snap can still be aligned at the old width before the resize event arrives.
   await page.waitForFunction((sel, oldWidth) => window.innerWidth === 390 &&
     document.querySelector(sel).clientWidth > oldWidth, {}, rail, box.width);
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  // Resizing animates the drawer's height. A moving target can slide out from under a tap.
+  await page.$eval('#phoneActivityDrawer', async drawer => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await Promise.allSettled(drawer.getAnimations().map(animation => animation.finished));
+  });
   await atCard(33);
   await activeUnread();
   assert.equal(store.snapshot({rule:math.id, limit:50}).items[33].read, false, 'Resize must not mark read');
@@ -338,6 +349,50 @@ try {
   await action('back');
   await checkCollection();
   assert.equal(store.snapshot().rules.length, 3);
+  // A tech-only article and an overlapping one must both be accessible without switching streams.
+  const newest = {...rows[0], url:'https://zhuanlan.zhihu.com/p/99', kind:'文章', title:'可视化工具的实测记录'};
+  store.record({profile:'/people/fixture', scanned:1, rows:[newest]});
+  store.recordOriginals([newest.url],[{url:newest.url,body:'测试工具的操作步骤。'}]);
+  store.commit(store.nextBatch(), [[1]], ['比较两款工具的操作步骤。']);
+  await page.tap(rule('all'));
+  await atCard(0);
+  await noEditor();
+  assert.equal(await page.$eval(panel + ' h2', el => el.textContent),'全部推荐');
+  assert.equal(await page.$eval(panel + ' [data-action=latest]', el => el.textContent),'1 / 46');
+  assert.equal(await page.$eval(active + ' a', el => el.href),newest.url);
+  const sources = () => page.$eval(active + ' .recommend-sources', el => el.textContent);
+  assert.equal(await sources(),tech.name);
+  await activeUnread();
+  await swipe(rail,-210,0);
+  await atCard(1);
+  await readAt(0);
+  assert.equal(store.snapshot({rule:tech.id}).items[0].read,true);
+  assert.equal(await page.$eval(active + ' a', el => el.href),first.url);
+  assert.equal(await sources(),math.name + ' · ' + tech.name);
+  await checkLayout('combined');
+  await checkFeedback(null);
+  await page.tap(active + ' [data-action=less]');
+  await checkFeedback('less');
+  assert.equal(store.snapshot({rule:math.id}).items[0].feedback,'useful');
+  assert.equal(store.snapshot({rule:tech.id}).items[1].feedback,null);
+  await jump(28);
+  await atCard(28);
+  await page.waitForSelector(rail + ' li:nth-child(46)');
+  assert.deepEqual(await page.$$eval(rail + ' a', aa => aa.map(a => a.href)),[newest.url,...rows.map(r => r.url)]);
+  await jump(1);
+  await atCard(1);
+  await action('back');
+  await checkCollection();
+  await page.tap(rule(math.id));
+  await atCard(30);
+  assert.equal(await page.$(active + ' .recommend-sources'),null);
+  await action('back');
+  await checkCollection();
+  await page.tap(rule('all'));
+  await atCard(1);
+  await checkFeedback('less');
+  await action('back');
+  await checkCollection();
   // Removing streams from chat should also clear the phone list on next open.
   for (const rule of [math, tech, life]) store.removeRule(rule.id);
   await page.tap('#phoneActivityTab');

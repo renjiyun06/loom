@@ -1,5 +1,5 @@
 "Rebind transport while preserving application objects in the image."
-| root ipc previous heartbeatPrevious |
+| root ipc previous |
 previous := Smalltalk globals at: #LoomMailboxProcess ifAbsent: [ nil ].
 (previous notNil and: [ previous ~~ Processor activeProcess ]) ifTrue: [ previous terminate ].
 root := FileLocator workingDirectory.
@@ -13,13 +13,7 @@ Smalltalk globals at: #LoomRuntimeSessionId put: UUID new asString.
  (applications respondsTo: #resetAfterRuntimeRestart) ifTrue: [
   [ applications resetAfterRuntimeRestart ]
    on: Error do: [ :error | Smalltalk globals at: #LoomApplicationLoadError put: error messageText ] ] ].
-heartbeatPrevious := Smalltalk globals at: #LoomHeartbeatProcess ifAbsent: [ nil ].
-heartbeatPrevious ifNotNil: [ heartbeatPrevious terminate ].
-Smalltalk globals at: #LoomHeartbeatProcess put: ([
- [ true ] whileTrue: [
-  (ipc / 'runtime-heartbeat.txt') writeStreamDo: [ :s | s nextPutAll: DateAndTime now asString ].
-  (Delay forSeconds: 1) wait ]
-] forkAt: Processor userInterruptPriority).
+Smalltalk compiler evaluate: (root / 'src' / 'runtime' / 'heartbeat.st') contents.
 (ipc / 'ready.json') writeStreamDo: [ :s |
  s nextPutAll: (STONJSON toString: (Dictionary new
   at: 'version' put: SystemVersion current asString;

@@ -25,8 +25,9 @@ const namedChatOnly = process.argv.includes('--chat-entries-only');
 const settingsOnly = process.argv.includes('--model-settings-only');
 const directoryCheckpointOnly = process.argv.includes('--directory-checkpoint-only');
 const startupRecoveryOnly = process.argv.includes('--startup-recovery-only');
+const heartbeatOnly = process.argv.includes('--heartbeat-only');
 const worldTextOnly = process.argv.includes('--world-monitor-text-only');
-const mockCodex = startupRecoveryOnly || worldTextOnly || directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
+const mockCodex = heartbeatOnly || startupRecoveryOnly || worldTextOnly || directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -811,6 +812,9 @@ async function verifyStartupRecovery(core) {
   const answer=await first();
   assert.equal(answer.ok,true,answer.error);
   assert.equal(answer.value,'startup probe 回执');
+  const epoch=await gt("OSEnvironment current at: 'LOOM_RUNTIME_EPOCH'",'restored-epoch');
+  await until('new health samples after saved restart', () =>
+    [0,1,2,3].some(i=>read(path.join(ipc,'gt-health-'+i+'.json'))?.epoch===epoch));
   const checkpoints=fs.readdirSync(path.join(ipc,'checkpoint-requests')).filter(f=>!before.has(f) && f.endsWith('.json')).map(f=>{
     const times=['requests','saved','results'].map(dir=>fs.statSync(path.join(ipc,'checkpoint-'+dir,f)).mtimeMs);
     return {requestedMs:Math.round(times[0]-startMs),snapshotMs:Math.round(times[1]-times[0]),sealMs:Math.round(times[2]-times[1])};
@@ -874,6 +878,60 @@ async function verifyWorldTextRestart(core) {
   } finally { reader.close(); }
 }
 
+async function verifyHeartbeatRecovery(core) {
+  await waitForApplication('web-conversation', 'ready');
+  const pulse = path.join(ipc, 'runtime-heartbeat.txt');
+  const log = path.join(fixture, 'logs', 'heartbeat-incidents.jsonl');
+  const event = (name, occurrence=0) => {
+    assert.equal(child.exitCode, null, 'supervisor must keep the same job alive');
+    if (!fs.existsSync(log)) return;
+    return fs.readFileSync(log, 'utf8').split(/\r?\n/).slice(0,-1).map(line => JSON.parse(line))
+      .filter(record => record.event === name)[occurrence];
+  };
+  const sample = await until('independent GT sampler', () => read(path.join(ipc,'gt-health-0.json')), 15000);
+  assert.ok(sample.memoryBytes > 0);
+  assert.ok(sample.processes.mailbox.frames.length > 0);
+  assert.ok(sample.processes.heartbeat.frames.length > 0);
+  assert.equal(sample.heartbeatWriteErrors, 0);
+  // Only the disposable fixture loses its pulse file. GT can still run and
+  // the writer must recover automatically when the path becomes writable.
+  fs.renameSync(pulse, pulse+'.before');
+  fs.mkdirSync(pulse);
+  try {
+    const warning = await until('heartbeat warning', () => event('warning'), 30000);
+    assert.equal(warning.pid, core.pid);
+    assert.equal(warning.epoch, sample.epoch);
+    assert.ok(warning.gt.workingSetBytes > 0 && warning.gt.threads.length > 0);
+    assert.ok(warning.io.writes > 0);
+    assert.ok(warning.samples.some(s => s.heartbeatWriteErrors > 0 && s.lastWriteError));
+    assert.equal(read(sessionFile).status, 'ready');
+    assert.equal(read(sessionFile).pid, core.pid);
+    await webCallQueue('web-still-usable-after-heartbeat-timeout');
+  } finally {
+    fs.rmdirSync(pulse);
+  }
+  const recovered = await until('heartbeat recovered', () => event('recovered'), 10000);
+  assert.equal(recovered.pid, core.pid);
+  assert.equal(read(sessionFile).pid, core.pid);
+  assert.ok(fs.existsSync(pulse));
+  assert.equal(event('closing'), undefined);
+  assert.equal(await gt('LoomHeartbeatProcess isTerminated or: [LoomHealthProcess isTerminated]', 'both-loops-alive'),false);
+
+  // Simulate loss of both in-image writers. Do not contact GT again until
+  // the observer has captured its last samples beyond both historical gaps.
+  await gt('LoomHealthProcess terminate. LoomHeartbeatProcess terminate. true', 'pause-fixture-signals');
+  const stalled = await until('second incident', () => event('warning',1), 30000);
+  assert.ok(stalled.samples.length > 0);
+  const observed = await until('retained samples during silence', () => event('observing'), 30000);
+  assert.deepEqual(observed.samples,stalled.samples);
+  assert.ok(observed.gt.cpuMs >= stalled.gt.cpuMs);
+  assert.equal(observed.pid, core.pid);
+  await gt("Smalltalk compiler evaluate: (ExperimentRoot / 'src' / 'runtime' / 'heartbeat.st') contents", 'restore-fixture-signals');
+  await until('second recovery', () => event('recovered',1), 10000);
+  assert.equal(read(sessionFile).status,'ready');
+  assert.equal(read(sessionFile).pid,core.pid);
+}
+
 async function run() {
   fs.cpSync(path.join(root, 'src'), path.join(fixture, 'src'), {recursive: true});
   fs.mkdirSync(path.join(fixture, 'tests'));
@@ -904,9 +962,16 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!startupRecoveryOnly && !worldTextOnly && !genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!heartbeatOnly && !startupRecoveryOnly && !worldTextOnly && !genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (heartbeatOnly) {
+    await verifyHeartbeatRecovery(core);
+    await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true','discard-heartbeat-fixture');
+    await stoppedAfter(false);
+    console.log('Heartbeat write failure, independent diagnostics, same PID, queue access and recovery passed.');
+    return;
+  }
   if (startupRecoveryOnly) {
     await verifyStartupRecovery(core);
     await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true','discard-startup-fixture');

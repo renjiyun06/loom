@@ -7,47 +7,6 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 
-internal sealed class HeartbeatWatch {
-    readonly FileInfo pulse;
-    readonly Func<long> elapsedMs;
-    readonly Func<bool> hasPendingCheckpoint;
-    DateTime? lastWriteUtc;
-    long lastProgressMs;
-
-    public HeartbeatWatch(string path, Func<long> elapsedMs, Func<bool> hasPendingCheckpoint) {
-        pulse = new FileInfo(path);
-        this.elapsedMs = elapsedMs;
-        this.hasPendingCheckpoint = hasPendingCheckpoint;
-        lastProgressMs = elapsedMs();
-    }
-
-    int TimeoutMs { get { return lastWriteUtc.HasValue ? 15000 : 45000; } }
-
-    bool IsOverdue(out long unchangedMs) {
-        pulse.Refresh();
-        long now = elapsedMs();
-        if (pulse.Exists && pulse.LastWriteTimeUtc != lastWriteUtc) {
-            lastWriteUtc = pulse.LastWriteTimeUtc;
-            lastProgressMs = now;
-        }
-        unchangedMs = now - lastProgressMs;
-        return unchangedMs > TimeoutMs;
-    }
-
-    public string TimeoutReason() {
-        long unchangedMs;
-        if (!IsOverdue(out unchangedMs)) return null;
-        long scanStart = elapsedMs();
-        if (hasPendingCheckpoint()) return null;
-        long scanMs = elapsedMs() - scanStart;
-        // The heartbeat can advance while checkpoint receipts are being inspected.
-        if (!IsOverdue(out unchangedMs)) return null;
-        return String.Format("GT heartbeat stopped; closing its supervised job (lastHeartbeatUtc={0}, filePresent={1}, unchangedMs={2}, timeoutMs={3}, checkpointScanMs={4}, pendingCheckpoint=false)",
-            lastWriteUtc.HasValue ? lastWriteUtc.Value.ToString("o") : "none", pulse.Exists,
-            unchangedMs, TimeoutMs, scanMs);
-    }
-}
-
 // Owns the only Job handle. Closing or killing this process terminates its job.
 public static class Supervisor {
     [StructLayout(LayoutKind.Sequential)] struct BasicLimit {
@@ -130,7 +89,8 @@ public static class Supervisor {
             var startup=new StartupInfo();startup.Size=Marshal.SizeOf(startup);startup.Flags=0x101;startup.ShowWindow=0;
             startup.Output=output;startup.Error=error;
             Environment.SetEnvironmentVariable("LOOM_JOB_SUPERVISOR_PID",Process.GetCurrentProcess().Id.ToString());
-            Environment.SetEnvironmentVariable("LOOM_RUNTIME_EPOCH",Guid.NewGuid().ToString("D"));
+            string epoch = Guid.NewGuid().ToString("D");
+            Environment.SetEnvironmentVariable("LOOM_RUNTIME_EPOCH",epoch);
             bool gui = Object.Equals(recovery.Config["gui"], true);
             string engine = recovery.Setting("engineExecutable");
             string script = Path.Combine(root,"src","runtime","direct-bootstrap.st");
@@ -149,20 +109,34 @@ public static class Supervisor {
             Check(ResumeThread(child.Thread)!=0xFFFFFFFF);
             var uptime = Stopwatch.StartNew();
             var heartbeat = new HeartbeatWatch(pulse, () => uptime.ElapsedMilliseconds, recovery.HasPendingCheckpoint);
+            var diagnostics = new HeartbeatDiagnostics(logs, ipc, epoch, child.ProcessId, child.Process);
+            heartbeat.Report = diagnostics.Record;
+            string confirmedTimeout = null;
             while(WaitForSingleObject(child.Process,50)==258) {
+                try { recovery.SealReadyCheckpoints(); }
+                catch(IOException e) { diagnostics.ReportError("Checkpoint scan",e); }
+                catch(UnauthorizedAccessException e) { diagnostics.ReportError("Checkpoint scan",e); }
                 try {
-                    recovery.SealReadyCheckpoints();
                     string reason = heartbeat.TimeoutReason();
-                    if(reason != null) {
-                        var status = recovery.Read(statusFile);
-                        status["status"]="failed"; status["error"]=reason;
-                        recovery.Write(statusFile,status);
-                        Log(root,reason);
-                        return 1;
+                    if(reason != null && heartbeat.ConfirmTimeout() && WaitForSingleObject(child.Process,0)==258) {
+                        confirmedTimeout = reason;
+                        break;
                     }
-                } catch(IOException) { }
+                } catch(Exception e) { diagnostics.ReportError("Heartbeat check",e); }
+            }
+            if(confirmedTimeout != null) {
+                // No slow logging, status writes or process enumeration between
+                // the final progress check and releasing the job.
+                Check(CloseHandle(job));
+                job=IntPtr.Zero;
+                diagnostics.Record("closing",confirmedTimeout);
+                var status = recovery.Read(statusFile);
+                status["status"]="failed"; status["error"]=confirmedTimeout;
+                recovery.Write(statusFile,status);
+                return 1;
             }
             uint exit;GetExitCodeProcess(child.Process,out exit);
+            if(heartbeat.Observing) diagnostics.Record("exited","GT exited during observation; exitCode="+exit);
             var stopped = recovery.Read(statusFile);
             if (!Object.Equals(stopped["status"], "stopped") && !Object.Equals(stopped["status"], "failed")) {
                 stopped["status"] = "failed"; stopped["error"] = "GT exited unexpectedly (" + exit + ")";

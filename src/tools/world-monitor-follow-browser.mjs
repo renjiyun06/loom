@@ -225,6 +225,24 @@ export async function createHiddenReadingTarget(connection) {
   }
 }
 
+// During hydration a column may show another /people/ link for several
+// seconds. Require a stable match before reading. A different profile can
+// lock the feed only if it persists through the whole lookup window.
+export async function stableMenu(probe, boundProfile, signal, pause = delay) {
+  let last, consecutive = 0;
+  for (let poll = 0; poll < 30; poll++) {
+    const identity = await probe();
+    if (identity?.state === 'login') return identity;
+    const profile = identity?.state === 'ready' ? identity.profile : null;
+    consecutive = profile && profile === last ? consecutive + 1 : profile ? 1 : 0;
+    last = profile;
+    if (consecutive >= 2 && (!boundProfile || profile === boundProfile)) return identity;
+    if (poll < 29) await pause(400, undefined, {signal});
+  }
+  if (boundProfile && last && last !== boundProfile && consecutive >= 3) return {state:'accountChanged'};
+  throw Error('Own profile menu unavailable');
+}
+
 export async function withReadingPage(stopSignal, read) {
   const signal = AbortSignal.any([stopSignal, AbortSignal.timeout(65_000)]);
   const connection = await connect('background', signal);
@@ -239,35 +257,37 @@ export async function withReadingPage(stopSignal, read) {
       return reply.result.value;
     };
     await page('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
+    function verify(url, boundProfile) {
+      const expression = '(' + accountMenu.toString() + ')(' + JSON.stringify(url) + ', null)';
+      return stableMenu(() => evaluate(expression), boundProfile, signal);
+    }
     async function identify(url, boundProfile) {
       await page('Page.navigate', {url});
-      const expression = '(' + accountMenu.toString() + ')(' + JSON.stringify(url) + ',' + JSON.stringify(boundProfile) + ')';
-      for (let poll = 0; poll < 30; poll++) {
-        const identity = await evaluate(expression);
-        if (identity && identity.state !== 'waiting') return identity;
-        await delay(400, undefined, {signal});
-      }
-      throw Error('Own profile menu unavailable');
+      return verify(url,boundProfile);
     }
-    return await read({signal, page, evaluate, identify});
+    return await read({signal, page, evaluate, identify, verify});
   } finally { connection.close(); }
 }
 
 export async function collectFollowPage(previous, stopSignal, source = 'follow', boundProfile = null) {
-  return withReadingPage(stopSignal, async ({signal, page, evaluate, identify}) => {
+  return withReadingPage(stopSignal, async ({signal, page, evaluate, identify, verify}) => {
+    // Windowless pages do not receive intersection notifications. Let both
+    // feeds use their scroll fallback to reach the previous collection.
+    async function prepareScroll(url) {
+      await page('Page.enable');
+      await page('Page.addScriptToEvaluateOnNewDocument', {source:
+        'if (self === top && location.href === ' + JSON.stringify(url) + ') {' +
+        'delete window.IntersectionObserver; delete window.IntersectionObserverEntry; }'});
+      await page('Emulation.setFocusEmulationEnabled', {enabled:true});
+    }
+    if (source === 'follow') await prepareScroll(followUrl);
     const account = await identify(followUrl, boundProfile);
     if (account.state !== 'ready') return account;
     const profile = source === 'self' ? account.profile : null;
+    const feedUrl = profile ? new URL(profile, followUrl).href : followUrl;
     if (profile) {
-      // Chrome does not deliver intersection notifications in a windowless
-      // target. Let this profile page use its own scroll-based loading path.
-      const profileUrl = new URL(profile, followUrl).href;
-      await page('Page.enable');
-      await page('Page.addScriptToEvaluateOnNewDocument', {source:
-        'if (self === top && location.href === ' + JSON.stringify(profileUrl) + ') {' +
-        'delete window.IntersectionObserver; delete window.IntersectionObserverEntry; }'});
-      await page('Emulation.setFocusEmulationEnabled', {enabled:true});
-      await page('Page.navigate', {url:profileUrl});
+      await prepareScroll(feedUrl);
+      await page('Page.navigate', {url:feedUrl});
     }
     const seen = new Map();
     const expression = '(' + readFollowPage.toString() + ')(' + JSON.stringify(profile) + ')';
@@ -276,7 +296,10 @@ export async function collectFollowPage(previous, stopSignal, source = 'follow',
       for (let poll = 0; poll < (round ? 6 : 30); poll++) {
         const result = await evaluate(expression);
         if (result?.state === 'login') return {state:'login'};
-        if (result?.state === 'empty' && !seen.size) return {state:'ready', rows:[], profile, gap:previous.size > 0};
+        if (result?.state === 'empty' && !seen.size) {
+          const final = await verify(feedUrl,account.profile);
+          return final.state === 'ready' ? {...final, rows:[], gap:previous.size > 0} : final;
+        }
         for (const row of result?.rows ?? []) seen.set(eventKey(row), row);
         if (seen.size > size) break;
         if (profile && !seen.size && poll % 6 === 2) await evaluate(
@@ -288,6 +311,8 @@ export async function collectFollowPage(previous, stopSignal, source = 'follow',
       if (overlap || (!previous.size && seen.size >= 20) || (round && seen.size === size)) break;
       await evaluate('window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:"instant"})');
     }
+    const final = await verify(feedUrl, account.profile);
+    if (final.state !== 'ready') return final;
     return {state:'ready', rows:[...seen.values()], profile:account.profile, gap:previous.size > 0 && ![...seen.keys()].some(key => previous.has(key))};
   });
 }
@@ -295,7 +320,7 @@ export async function collectFollowPage(previous, stopSignal, source = 'follow',
 // Never accept a redirect, a recommendation for another answer, or metadata
 // from a different signed-in account as an update to the original.
 async function enrichOriginals(urls, stopSignal, boundProfile) {
-  return withReadingPage(stopSignal, async ({signal, evaluate, identify}) => {
+  return withReadingPage(stopSignal, async ({signal, evaluate, identify, verify}) => {
     const rows = [];
     for (const url of urls) {
       if (url !== urls[0]) await delay(1200, undefined, {signal});
@@ -309,6 +334,8 @@ async function enrichOriginals(urls, stopSignal, boundProfile) {
           // The writer is rendered before the personal follow control.
           // Give it time to load; never turn a missing button into "false".
           if (result?.row && (result.row.authorFollowed !== null || poll >= 4)) {
+            const final = await verify(url,boundProfile);
+            if (final.state !== 'ready') return {state:final.state,rows:[]};
             rows.push(result.row);
             break;
           }

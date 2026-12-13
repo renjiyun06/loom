@@ -20,7 +20,7 @@ import {createConversationReader} from './conversation-reader.mjs';
 import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from './session-requests-reader.mjs';
 import {readBusinessSources} from './business-sources.mjs';
 import {readerView} from '../tools/world-monitor-reader.mjs';
-import {readFollow, readZhihuBrief} from './zhihu-brief.mjs';
+import {readFollow, readZhihuBrief, saveFollowFeedback} from './zhihu-brief.mjs';
 import {openGithubFeed} from '../tools/github-trending-store.mjs';
 import {readReplyCompletions} from './reply-completions.mjs';
 import {recentChats} from './recent-chats.mjs';
@@ -104,6 +104,8 @@ const assets = new Map([
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
   ['/phone-recommend.js', ['phone-recommend.js', 'text/javascript; charset=utf-8']],
   ['/phone-recommend.css', ['phone-recommend.css', 'text/css; charset=utf-8']],
+  ['/phone-follow.js', ['phone-follow.js', 'text/javascript; charset=utf-8']],
+  ['/phone-follow.css', ['phone-follow.css', 'text/css; charset=utf-8']],
   ['/world-monitor-reader.js', ['world-monitor-reader.js', 'text/javascript; charset=utf-8']],
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
   ['/pickers.js', ['pickers.js', 'text/javascript; charset=utf-8']],
@@ -923,6 +925,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       } finally { feed.close(); }
     } else if (method === 'GET' && url.pathname === '/api/zhihu/brief') {
       respond(response, 200, await readZhihuBrief(hasWorldMonitor ? readFollow : null));
+    } else if (url.pathname === '/api/zhihu/brief/feedback') {
+      if (method !== 'POST') throw new WebError(405,'请使用 POST 提交反馈。');
+      if (!hasWorldMonitor) throw new WebError(503,'此站点尚未启用知乎关注。');
+      const status = await saveFollowFeedback(await jsonBody(request,2048,'知乎关注反馈'));
+      if (status === 400) throw new WebError(400,'知乎关注反馈无效。');
+      if (status === 409) throw new WebError(409,'关注内容已变化，请刷新后重试。');
+      if (status !== 200) throw new WebError(503,'反馈未保存，请稍后重试。');
+      respond(response, 200, {ok:true});
     } else if (recommendation) {
       if (!hasWorldMonitor) throw new WebError(503, '此站点尚未启用知乎推荐。');
       respond(response, 200, await zhihuRecommendations(request, url.searchParams, recommendation[1]));

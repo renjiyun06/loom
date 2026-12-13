@@ -14,8 +14,10 @@
     <link rel="stylesheet" href="/scrollbars.css">
     <link rel="stylesheet" href="/business.css">
     <link rel="stylesheet" href="/phone-recommend.css">
+    <link rel="stylesheet" href="/phone-follow.css">
     <script src="/session-activity.js" defer></script>
     <script src="/phone-recommend.js" defer></script>
+    <script src="/phone-follow.js" defer></script>
     <script src="/pickers.js" defer></script>
     <script src="/code-token.js" defer></script>
     <script src="/call-queue.js" defer></script>
@@ -274,8 +276,8 @@ SOFTWARE.</metadata>
                 <button type="button" id="phoneActivityTab" aria-pressed="true" aria-controls="phoneActivityView"><span>活动</span></button>
                 <button type="button" id="phoneQueueTab" aria-pressed="false" aria-controls="phoneQueuePanel"><span>调用队列</span></button>
                 <button type="button" id="phoneBusinessTab" aria-pressed="false" aria-controls="phoneBusinessPanel"><span>业务组件</span></button>
-                <button type="button" id="phoneBriefTab" aria-pressed="false" aria-controls="phoneBriefPanel"><span>简报</span></button>
                 <button type="button" id="phoneArtifactsTab" aria-pressed="false" aria-controls="phoneArtifactsPanel"><span>制品</span></button>
+                <button type="button" id="phoneBriefTab" aria-pressed="false" aria-controls="phoneBriefPanel"><span>知乎关注</span></button>
                 <button type="button" id="phoneRecommendTab" aria-pressed="false" aria-controls="phoneRecommendPanel"><span>知乎推荐</span></button>
                 <button type="button" id="phoneGithubTab" aria-pressed="false" aria-controls="phoneGithubPanel"><span>GitHub 热门</span></button>
               </div>
@@ -289,15 +291,11 @@ SOFTWARE.</metadata>
               <div class="phone-activity-content" id="phoneActivityContent" role="region" aria-label="活动记录" inert>
                 <div class="phone-activity-view" id="phoneActivityView"></div>
                 <div class="phone-queue-panel" id="phoneQueuePanel" hidden></div>
-                  <section id="phoneBriefPanel" class="phone-brief-panel" aria-label="知乎简报" hidden>
-                    <header><h2>知乎简报</h2><button type="button" class="quiet">刷新</button></header>
-                    <p role="status" hidden></p>
-                    <ul aria-label="World Monitor 的知乎关注动态"></ul>
-                  </section>
                 <section id="phoneArtifactsPanel" class="phone-artifacts-panel" aria-label="会话制品" hidden>
                   <p class="artifact-status" role="status" hidden></p>
                   <ul class="artifact-list" aria-label="已交付的制品"></ul>
                 </section>
+                <section id="phoneBriefPanel" class="phone-recommend phone-follow" aria-label="知乎关注" hidden></section>
                 <section id="phoneRecommendPanel" class="phone-recommend" aria-label="知乎推荐" hidden></section>
                 <section id="phoneGithubPanel" class="phone-recommend" aria-label="GitHub 热门" hidden></section>
                 <div class="phone-business-panel" id="phoneBusinessPanel" hidden>

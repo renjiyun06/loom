@@ -1271,52 +1271,8 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", brief:"知乎简报",
+  const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", brief:"知乎关注",
     artifacts:"制品", recommend:"知乎推荐", github:"GitHub 热门"};
-
-  function createPhoneBrief(panel, api, onUnauthorized) {
-    const refresh = panel.querySelector("button"), list = panel.querySelector("ul"), notice = panel.querySelector("[role=status]");
-    const dates = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
-    let visible = false, pending;
-    function status(message) {
-      notice.textContent = message;
-      notice.hidden = !message;
-    }
-    async function read() {
-      if (!visible || pending) return;
-      const request = pending = new AbortController();
-      const timeout = setTimeout(() => request.abort(), 15000);
-      refresh.disabled = true;
-      if (!list.childElementCount) status("正在读取简报…");
-      try {
-        const {items, notices} = await api("zhihu/brief", {signal:request.signal});
-        if (request !== pending) return;
-        list.replaceChildren(...items.map(item => {
-          const li = element("li"), link = element("a", "", item.title);
-          Object.assign(link, {href:item.url, target:"_blank", rel:"noopener noreferrer", referrerPolicy:"no-referrer"});
-          li.append(element("small", "", [item.label, item.at && dates.format(item.at)].filter(Boolean).join(" · ")), link);
-          if (item.note) li.append(element("p", "", item.note));
-          return li;
-        }));
-        status(notices.join(" ") || (items.length ? "" : "暂无更新。"));
-      } catch (error) {
-        if (request !== pending) return;
-        if (error.status === 401) { onUnauthorized(); return; }
-        status("简报暂时无法读取，请点刷新重试。");
-      } finally {
-        clearTimeout(timeout);
-        if (request === pending) { pending = null; refresh.disabled = false; }
-      }
-    }
-    refresh.addEventListener("click", read);
-    function show(open) {
-      if (visible === open) return;
-      visible = open;
-      if (open) read();
-      else { pending?.abort(); pending = null; refresh.disabled = false; }
-    }
-    return {show, reset() { show(false); list.replaceChildren(); status(""); }};
-  }
 
   function createPhoneArtifacts(panel, api, openArtifact, onUnauthorized) {
     const list = panel.querySelector("ul"), notice = panel.querySelector("[role=status]");
@@ -1397,7 +1353,7 @@ globalThis.LoomSessionActivity = (() => {
     const recommend = recommendPanel && globalThis.LoomPhoneRecommend?.create(recommendPanel, api, onUnauthorized);
     const githubPanel = phone?.content.querySelector("#phoneGithubPanel");
     const github = githubPanel && globalThis.LoomPhoneRecommend?.create(githubPanel, api, onUnauthorized, "github");
-    const brief = briefPanel && createPhoneBrief(briefPanel, api, onUnauthorized);
+    const brief = briefPanel && globalThis.LoomPhoneFollow?.create(briefPanel, api, onUnauthorized);
     const artifacts = artifactPanel && createPhoneArtifacts(artifactPanel, api, phone.openArtifact, onUnauthorized);
     function syncArtifacts() {
       const owner = phoneMode && phonePanelOpen && phoneView === "artifacts" ? currentChat : null;
@@ -1449,7 +1405,7 @@ globalThis.LoomSessionActivity = (() => {
       }
     }
     const phoneTabs = {activity:phone?.activityTab, queue:phone?.queueTab, business:phone?.businessTab,
-      brief:phone?.briefTab, artifacts:phone?.artifactsTab, recommend:phone?.recommendTab, github:phone?.githubTab};
+      artifacts:phone?.artifactsTab, brief:phone?.briefTab, recommend:phone?.recommendTab, github:phone?.githubTab};
     function selectPhoneView(view) {
       if (!phone || phoneView === view) return;
       phoneView = view;

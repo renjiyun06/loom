@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import test from 'node:test';
-import {accountMenu, enrichInWorker, readFollowPage} from '../src/tools/world-monitor-follow-browser.mjs';
+import {accountMenu, enrichInWorker, readFollowPage, stableMenu} from '../src/tools/world-monitor-follow-browser.mjs';
+
+test('a column may show another profile while loading, but only a stable owner can be read', async () => {
+  const owner='/people/owner', transient='/people/placeholder';
+  const probe = async sequence => {
+    let i=0;
+    const result=await stableMenu(async()=>{
+      const profile=sequence[Math.min(i++,sequence.length-1)];
+      return profile?.startsWith('/') ? {state:'ready',profile} : {state:profile};
+    },owner,undefined,async()=>{});
+    return [result,i];
+  };
+  assert.deepEqual(await probe(['waiting',...Array(6).fill(transient),owner,owner]),
+    [{state:'ready',profile:owner},9]);
+  assert.deepEqual(await probe([owner,transient,owner,owner]),[{state:'ready',profile:owner},4]);
+  assert.deepEqual(await probe([transient]),[{state:'accountChanged'},30]);
+  assert.deepEqual(await probe([owner,'login']),[{state:'login'},2]);
+  await assert.rejects(probe([...Array(29).fill('waiting'),owner]), /unavailable/);
+});
 
 const require = createRequire(new URL('../third_party/worldmonitor/package.json', import.meta.url));
 const {JSDOM} = require('jsdom');

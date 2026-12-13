@@ -1,6 +1,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {openFollowStore} from '../src/tools/world-monitor-follow.mjs';
+import {collectFollow, openFollowStore} from '../src/tools/world-monitor-follow.mjs';
+
+test('a manual retry must positively confirm the bound account before showing saved activity',async t=>{
+  const store=openFollowStore(':memory:');
+  t.after(()=>store.close());
+  const profile='/people/owner', signal=new AbortController().signal;
+  const row={actorKey:profile,actor:'A',action:'赞同了回答',url:'https://www.zhihu.com/question/1/answer/2'};
+  store.record({profile,rows:[row]});
+  for(const attempt of [
+    async()=>({state:'accountChanged'}),async()=>{throw Error('offline')},
+    async()=>({state:'login'}),async()=>({state:'ready',rows:[]}),
+    async()=>({state:'ready',profile:'/people/other',rows:[row]})
+  ]) {
+    await collectFollow(store,signal,'follow',attempt);
+    assert.equal(store.snapshot().state,'accountChanged');
+    assert.equal(store.snapshot().activity.length,0);
+    assert.equal(store.get('profile'),profile);
+  }
+  await collectFollow(store,signal,'follow',async()=>({state:'ready',profile,rows:[]}));
+  assert.equal(store.snapshot().state,'ready');
+  assert.equal(store.snapshot().activity.length,1);
+});
 import {createHiddenReadingTarget, eventKey} from '../src/tools/world-monitor-follow-browser.mjs';
 
 test('a windowless browser uses a temporary blank frame, then reads in the original profile', async () => {

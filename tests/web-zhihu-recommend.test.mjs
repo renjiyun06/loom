@@ -29,11 +29,12 @@ async function setup(t, enabled = true) {
   const cookie = '__Host-loom-web=' + loginSessions.issue(origin);
   const authorization = 'Bearer ' + loginSessions.issue(publicOrigin);
   const upstream = t.mock.method(globalThis, 'fetch', async () => Response.json(snapshot));
-  function request(suffix = '', {body, lan = false, headers = {}, method = body === undefined ? 'GET' : 'POST'} = {}) {
+  function request(suffix = '', {body, lan = false, headers = {}, method = body === undefined ? 'GET' : 'POST',
+    route='/api/zhihu/recommend'} = {}) {
     const site = lan ? origin : publicOrigin;
     return new Promise((resolve, reject) => {
       const req = http.request({hostname:'127.0.0.1', port:server.address().port, method,
-        path:'/api/zhihu/recommend' + suffix, headers:{host:new URL(site).host, origin:site,
+        path:route + suffix, headers:{host:new URL(site).host, origin:site,
           ...(lan ? {cookie} : {authorization}), 'content-type':'application/json', ...headers}}, res => {
         const chunks = [];
         res.on('data', chunk => chunks.push(chunk));
@@ -46,6 +47,32 @@ async function setup(t, enabled = true) {
   }
   return {request, upstream};
 }
+
+test('follow feedback uses the private local route, validates input and preserves account isolation',async t=>{
+  const {request,upstream}=await setup(t);
+  const route='/api/zhihu/brief/feedback';
+  const vote=(data,opts)=>request('',{route,body:JSON.stringify(data),...opts});
+  const topic={target:'topic',id:'https://www.zhihu.com/question/10',value:'useful'};
+  assert.equal((await vote(topic,{headers:{authorization:''}})).status,401);
+  assert.equal((await vote(topic,{headers:{origin:'https://invalid.example'}})).status,403);
+  assert.equal((await vote(topic,{headers:{'content-type':'text/plain'}})).status,415);
+  for(const data of [null,{}, {...topic,id:'https://example.org/'}, {...topic,target:'account'},
+    {...topic,value:'like'}, {...topic,refresh:true}]) assert.equal((await vote(data)).status,400);
+  assert.equal(upstream.mock.callCount(),0);
+  for(const data of [topic,{target:'post',id:topic.id+'/answer/100',value:'less'},
+      {target:'person',id:'curator:/people/user',value:null}]){
+    assert.deepEqual((await vote(data,{lan:data!==topic})).data,{ok:true});
+    const [to,opts]=upstream.mock.calls.at(-1).arguments;
+    assert.equal(to,'http://127.0.0.1:3000/api/loom-zhihu-follow/feedback');
+    assert.deepEqual(opts.headers,{'x-loom-follow':'1','content-type':'application/json'});
+    assert.equal(opts.method,'POST');
+    assert.deepEqual(JSON.parse(opts.body),data);
+  }
+  upstream.mock.mockImplementationOnce(async()=>new Response('',{status:400}));
+  assert.equal((await vote(topic)).status,409);
+  upstream.mock.mockImplementationOnce(async()=>{throw Error('offline')});
+  assert.equal((await vote(topic)).status,503);
+});
 
 test('phone and LAN recommendation requests forward only the supported route, filters and JSON', async t => {
   const {request, upstream} = await setup(t);

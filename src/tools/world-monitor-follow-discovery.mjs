@@ -107,7 +107,8 @@ function itemView(item) {
   const {url,kind,title,author,scope,insight,feedback} = item;
   const signals = [...item.actions.values()].sort((a,b)=>b.at-a.at)
     .slice(0,6).map(s=>s.name + s.action);
-  return {url,kind,title,author,scope,signals,insight,feedback,text:item.text.slice(0,220)};
+  return {url,kind,title,author,scope,signals,insight,feedback,text:item.text.slice(0,220),
+    ...(item.authorKey && {authorId:'author:'+item.authorKey})};
 }
 
 function recommend(topic, sources, feedback, now) {

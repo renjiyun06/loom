@@ -4048,6 +4048,8 @@ async function run() {
     ['/scrollbars.css', ['scrollbars.css', 'text/css']],
     ['/phone-recommend.css', ['phone-recommend.css', 'text/css']],
     ['/phone-recommend.js', ['phone-recommend.js', 'application/javascript']],
+    ['/phone-follow.css', ['phone-follow.css', 'text/css']],
+    ['/phone-follow.js', ['phone-follow.js', 'application/javascript']],
     ['/world-monitor-reader.js', ['world-monitor-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
@@ -5188,7 +5190,7 @@ async function run() {
     return;
   }
   async function checkDrawerTabs() {
-    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneBriefTab', 'phoneArtifactsTab', 'phoneRecommendTab', 'phoneGithubTab'];
+    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneArtifactsTab', 'phoneBriefTab', 'phoneRecommendTab', 'phoneGithubTab'];
     const tabs = await shell.$$eval('.phone-drawer-tabs button', buttons => buttons.map(button => {
       const box = button.getBoundingClientRect();
       const label = button.querySelector('span').getBoundingClientRect();
@@ -5230,8 +5232,8 @@ async function run() {
           await shell.waitForSelector('#phoneBriefPanel a', {visible:true});
           assert.equal(await shell.$eval('#phoneBriefPanel a', el => el.getAttribute('href')), 'https://www.zhihu.com/question/1/answer/2');
           assert.match(await shell.$eval('#phoneBriefPanel', el => el.innerText), /回答里的新观点/);
-          await shell.tap('#phoneBriefPanel button');
-          await shell.waitForSelector('#phoneBriefPanel button:enabled');
+          await shell.tap('#phoneBriefPanel [data-action=refresh]');
+          await shell.waitForSelector('#phoneBriefPanel [data-action=refresh]:enabled');
         }
       }
       assert.equal(briefReads, readsBefore + 2);

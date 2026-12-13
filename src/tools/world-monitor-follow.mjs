@@ -88,6 +88,21 @@ function selectNotes(text, sources) {
   return items;
 }
 
+// Refreshing a locked feed is also the account check. A timeout or login
+// page must not make the old owner's saved activity visible again.
+export async function collectFollow(store,signal,source,collect=collectInWorker) {
+  store.set('attempt', Date.now());
+  try {
+    const batch = await collect(store.previous(), signal, source, store.get('profile'));
+    if (signal.aborted) return;
+    if (batch.state === 'ready' && batch.profile) store.record(batch);
+    else if (store.get('state') !== 'accountChanged')
+      store.set('state', ['login','accountChanged'].includes(batch.state) ? batch.state : 'unavailable');
+  } catch {
+    if (!signal.aborted && store.get('state') !== 'accountChanged') store.set('state', 'unavailable');
+  }
+}
+
 export function startFollowService(synthesize, PendingError, source = 'follow') {
   if (!['follow','self'].includes(source)) throw Error('Unknown Zhihu activity source');
   const directory = path.join(root, 'state/worldmonitor/private');
@@ -95,17 +110,6 @@ export function startFollowService(synthesize, PendingError, source = 'follow') 
   const store = openFollowStore(path.join(directory, 'zhihu-' + source + '.sqlite'), {discovery:source === 'follow'});
   const stop = new AbortController();
   let collecting, analyzing, discovering, login, closed = false;
-  async function collect() {
-    store.set('attempt', Date.now());
-    try {
-      const batch = await collectInWorker(store.previous(), stop.signal, source, store.get('profile'));
-      if (closed) return;
-      if (batch.state === 'login' || batch.state === 'accountChanged') store.set('state', batch.state);
-      else store.record(batch);
-    } catch {
-      if (!closed) store.set('state', 'unavailable');
-    }
-  }
   async function analyze() {
     let sources = store.get('pendingBrief');
     if (!sources) {
@@ -137,7 +141,7 @@ export function startFollowService(synthesize, PendingError, source = 'follow') 
     const state = store.get('state');
     const retryAfter = state === 'unavailable' ? 2 * minute : interval;
     if (!manual && (state === 'login' || state === 'accountChanged' || Date.now()-(store.get('attempt') ?? 0) < retryAfter)) return;
-    collecting = collect().finally(() => { collecting = null; if (!closed) checkBrief(); });
+    collecting = collectFollow(store,stop.signal,source).finally(() => { collecting = null; if (!closed) checkBrief(); });
   }
   function checkBrief() {
     if (closed || store.get('state') === 'accountChanged') return;

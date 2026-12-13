@@ -1,5 +1,6 @@
 // Opening the drawer reads World Monitor's saved Zhihu follow snapshot.
 const limit = 3;
+const endpoint = 'http://127.0.0.1:3000/api/loom-zhihu-follow';
 
 function originalUrl(value) {
   try {
@@ -14,11 +15,51 @@ function originalUrl(value) {
 }
 
 export async function readFollow() {
-  const response = await fetch('http://127.0.0.1:3000/api/loom-zhihu-follow', {
+  const response = await fetch(endpoint, {
     headers:{'x-loom-follow':'1'}, redirect:'error', signal:AbortSignal.timeout(4500),
   });
   if (!response.ok) throw Error('Follow feed unavailable');
   return response.json();
+}
+
+// Let the local follow service check membership against its current view.
+// Do not proxy browser controls, cookies, login, refresh or arbitrary targets.
+export async function saveFollowFeedback(input) {
+  const {target,id,value}=input??{};
+  if (typeof id!=='string' || !id || id.length>350 || !['useful','less',null].includes(value) ||
+      !['post','topic','person'].includes(target) || Object.keys(input).length!==3) return 400;
+  if (target==='person' ? !/^(author|curator):\/(?:people|org)\/[\w%.~-]+$/.test(id)
+      : target==='topic' ? !/^https:\/\/www\.zhihu\.com\/question\/\d+$/.test(id)
+      : originalUrl(id)!==id) return 400;
+  try {
+    const result=await fetch(endpoint+'/feedback',{
+      method:'POST', headers:{'x-loom-follow':'1','content-type':'application/json'},
+      body:JSON.stringify({target,id,value}), redirect:'error',signal:AbortSignal.timeout(8000),
+    });
+    await result.body?.cancel();
+    if (result.status===400) return 409;
+    return result.ok ? 200 : 503;
+  } catch { return 503; }
+}
+
+// Expose only the bounded discussion/people view, not the activity archive,
+// account key, prompt or article bodies from the browser worker.
+function discoveryView({posts=[],people=[],analysisState} = {}) {
+  const items = list => list.map(({url,kind,title,author,authorId,scope,signals,feedback,text,insight}) => {
+    const row={url,kind,title,author,authorId,scope,signals,feedback,text};
+    if (insight) {
+      const {claim,evidence,delta,comparedUrl,news}=insight;
+      row.insight={claim,evidence,delta,comparedUrl,
+        ...(news && {news:{url:news.url,title:news.title,reason:news.reason}})};
+    }
+    return row;
+  });
+  return {analysisState,
+    posts:posts.map(({id,url,title,kind,reason,unusual,feedback,items:list})=>
+      ({id,url,title,kind,reason,unusual,feedback,items:items(list)})),
+    people:people.map(({id,role,name,url,followed,reason,feedback,items:list})=>
+      ({id,role,name,url,followed,reason,feedback,items:items(list)})),
+  };
 }
 
 function followItems(snapshot) {
@@ -44,12 +85,15 @@ export async function readZhihuBrief(follow) {
   let snapshot;
   try { snapshot = await follow(); }
   catch { return {items:[], notices:['知乎关注暂时无法读取。']}; }
-  if (snapshot.state === 'accountChanged') return {items:[], notices:['知乎账号已变更，请先核对关注来源。']};
+  if (snapshot.state === 'accountChanged') return {state:snapshot.state,items:[],
+    notices:['知乎账号已变更。请在电脑上切回原账号，在 World Monitor 的「知乎关注」中刷新。']};
   const items = followItems(snapshot);
   const notices = [];
   if (snapshot.state === 'login') notices.push('知乎关注需要重新登录。');
   else if (snapshot.state === 'unavailable') notices.push('知乎关注暂时无法更新。');
   else if (!snapshot.lastSuccess && !items.length) notices.push('知乎关注正在等待首次采集。');
-  if (snapshot.state !== 'ready' && items.length) notices.push('关注条目来自上次成功采集。');
-  return {items, notices};
+  if (snapshot.state !== 'ready' && (items.length || snapshot.discovery?.posts?.length || snapshot.discovery?.people?.length))
+    notices.push('关注条目来自上次成功采集。');
+  return {items, notices, state:snapshot.state, lastSuccess:snapshot.lastSuccess,
+    ...(snapshot.discovery && {discovery:discoveryView(snapshot.discovery)})};
 }

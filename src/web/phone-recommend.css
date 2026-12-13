@@ -32,7 +32,19 @@
   }
   button { min-height: 2.25rem; font-size: var(--type-small); line-height: var(--control-line); padding-inline: .5rem; }
   header button { min-width: 2.5rem; padding-inline: .25rem; }
-  [data-action="latest"] { font-variant-numeric: tabular-nums; color: var(--muted); }
+  .recommend-position {
+    color: var(--muted);
+    font-size: var(--type-small);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  [data-action="fresh"] {
+    margin-right: auto;
+    padding-inline: .75rem;
+    background: var(--active);
+    color: var(--ink);
+    font-weight: var(--weight-emphasis);
+  }
   .recommend-scroll {
     min-height: 0;
     flex: 1;
@@ -42,8 +54,7 @@
   }
   p, ul { margin: 0; }
   ul { list-style: none; padding: 0; }
-  .recommend-rules li + li { border-top: var(--border-width) solid var(--line); }
-  .recommend-meta, .recommend-sources, .recommend-status {
+  .recommend-meta, .recommend-status {
     font-size: var(--type-caption);
     line-height: var(--leading-body);
     color: var(--muted);
@@ -54,24 +65,20 @@
     max-height: 25%;
     overflow: auto;
   }
-  .recommend-empty { padding: 1.25rem .75rem; text-align: center; font-size: var(--type-small); color: var(--muted); }
-  .recommend-rules button {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: .15rem;
-    text-align: left;
-    width: 100%;
-    padding: .5rem .75rem;
-    color: var(--ink);
-    white-space: normal;
-    border: 0;
-    border-radius: 0;
-  }
-  .recommend-rules strong { font-size: var(--type-body); font-weight: var(--weight-emphasis); }
-  .recommend-criteria {
-    line-height: var(--reading-leading);
+  .recommend-empty, .recommend-end .recommend-card {
+    display: flex;
+    height: 100%;
+    justify-content: center;
+    align-items: center;
+    padding: .75rem;
+    text-align: center;
+    font-size: var(--type-small);
     color: var(--muted);
-    white-space: pre-wrap;
+  }
+  .recommend-end strong {
+    color: var(--ink);
+    font-size: var(--type-body);
+    font-weight: var(--weight-emphasis);
   }
   .recommend-articles {
     display: flex;
@@ -102,7 +109,6 @@
     border-radius: var(--radius-card);
   }
   .recommend-card > * { flex: none; }
-  .recommend-sources { margin-bottom: -.25rem; }
   .recommend-articles a {
     display: block;
     color: var(--ink);

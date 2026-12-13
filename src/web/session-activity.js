@@ -1538,7 +1538,7 @@ globalThis.LoomSessionActivity = (() => {
       hide({keepDrawer = false} = {}) {
         chatVisible = false;
         brief?.show(false);
-        recommend?.show(false);
+        recommend?.show(false, {keepDrawer});
         syncArtifacts();
         if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();

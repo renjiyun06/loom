@@ -83,7 +83,16 @@ test('combined recommendations merge matches before paging, without creating a r
   const {id}=first.items[1];
   db.markRead({id,read:true});
   assert.equal(db.snapshot().items[0].read,true);
-  assert.equal(all({unread:true}).items.length,3);
+  const unread=all({unread:true,limit:1});
+  assert.deepEqual(unread.unreadIds,[first.items[0].id,...second.items.map(p=>p.id)]);
+  assert.equal(unread.combinedTotal,3);
+  assert.equal(unread.items.length,1);
+  assert.equal(unread.more,true);
+  const rest=all({unread:true,before:unread.items[0].id});
+  assert.equal(rest.combinedTotal,3);
+  assert.deepEqual(rest.items,second.items);
+  assert.equal(rest.unreadIds,undefined);
+  assert.equal(first.unreadIds,undefined);
   assert.throws(()=>db.setFeedback('all',{id:batch.posts[2].id,feedback:'less'}),{status:400});
   const [math,tech,life]=first.rules;
   db.removeRule(math.id);
@@ -246,6 +255,7 @@ test('a different account sees no private rules or posts and cannot pollute the 
   db.record({...feed(answer(2)), profile:'/people/other'}, start + day);
   const locked = db.snapshot();
   assert.deepEqual(db.snapshot({rule:'all'}),locked);
+  assert.deepEqual(db.snapshot({rule:'all',unread:true}),locked);
   assert.equal(db.get('profile'), profile);
   assert.equal(locked.state, 'accountChanged');
   assert.equal(locked.lastSuccess, null);

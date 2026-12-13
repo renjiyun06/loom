@@ -264,9 +264,18 @@ export function openRecommendations(file) {
     const count = Math.max(1,Math.min(1000, Math.trunc(Number(limit)) || 40));
     const cursor = Number(before)||Number.MAX_SAFE_INTEGER;
     const filter = unread ? 'AND p.read=0' : '';
-    let posts = [], combinedTotal;
+    let posts = [], combinedTotal, unreadIds;
     if (combined) {
-      combinedTotal = db.prepare('SELECT count(DISTINCT post) total FROM matches WHERE hit=1 OR legacy=1').get().total;
+      // The phone freezes the unread order on entry. An older post may pass
+      // screening later, so neither a count nor the newest ID identifies arrivals.
+      if (unread && !before) {
+        unreadIds = db.prepare(`SELECT DISTINCT m.post FROM matches m JOIN posts p ON p.id=m.post
+          WHERE (m.hit=1 OR m.legacy=1) AND p.read=0 ORDER BY m.post DESC`).all().map(row=>row.post);
+        combinedTotal = unreadIds.length;
+      } else {
+        combinedTotal = db.prepare(`SELECT count(DISTINCT m.post) total FROM matches m JOIN posts p ON p.id=m.post
+          WHERE (m.hit=1 OR m.legacy=1) ${filter}`).get().total;
+      }
       // Group before LIMIT so overlapping hits occupy one slot, even across pages.
       posts = db.prepare(`SELECT ${postFields},p.combinedFeedback feedback,
         CASE WHEN max(m.hit)=1 THEN p.summary END AS summary, json_group_array(m.rule) sources
@@ -290,7 +299,8 @@ export function openRecommendations(file) {
     return {state, lastAttempt:get('attempt'), lastSuccess:locked?null:get('success'),
       scanned:locked?0:get('scanned') ?? 0, added:locked?0:get('added') ?? 0,
       pending,deferred, analysisState:pending ? get('analysisFailed') ? 'unavailable' : 'pending' : 'ready',
-      rules:stats, rule:selected, ...(combined && {combinedTotal}), items, more:posts.length>count};
+      rules:stats, rule:selected, ...(combined && {combinedTotal}), ...(unreadIds && {unreadIds}),
+      items, more:posts.length>count};
   }
   return {get,set,record,saveRule,removeRule,markRead,setFeedback,recent,decision,needsOriginals,recordOriginals,
     nextBatch,deferBatch,commit,snapshot,prune,close:()=>db.close()};

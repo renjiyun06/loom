@@ -1892,16 +1892,22 @@ button[aria-expanded="true"] > .activity-card-chevron {
     grid-area: controls;
     display: none;
     align-items: stretch;
+    min-width: 0;
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    touch-action: pan-x pinch-zoom;
     border-top: var(--border-width) solid var(--line);
     background: var(--surface);
   }
   .phone-drawer-tabs button {
     display: inline-flex;
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     align-items: center;
     justify-content: center;
-    min-width: 0;
-    padding: 0 .2rem;
+    white-space: nowrap;
+    /* Leave part of the next label visible on common phone widths. */
+    padding: 0 clamp(.5rem, 8vw - 1.125rem, 1.125rem);
     border: 0;
     background: transparent;
     color: var(--muted);
@@ -1913,7 +1919,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
     -webkit-user-select: none;
     cursor: pointer;
   }
-  .phone-drawer-tabs [aria-pressed="true"] { color: var(--ink); font-weight: var(--weight-emphasis); }
+  .phone-drawer-tabs [aria-pressed="true"] { color: var(--ink); font-weight: var(--weight-emphasis); background: var(--active); }
   .phone-activity-drawer[data-panel-open] .phone-drawer-tabs { display: flex; }
   .phone-activity-toggle {
     grid-area: controls;

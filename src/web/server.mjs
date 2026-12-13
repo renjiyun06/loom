@@ -101,6 +101,8 @@ const assets = new Map([
   ['/vendor/three-scene.r180.js', ['vendor/three-scene.r180.js', 'text/javascript; charset=utf-8']],
   ['/business.css', ['business.css', 'text/css; charset=utf-8']],
   ['/session-activity.js', ['session-activity.js', 'text/javascript; charset=utf-8']],
+  ['/phone-recommend.js', ['phone-recommend.js', 'text/javascript; charset=utf-8']],
+  ['/phone-recommend.css', ['phone-recommend.css', 'text/css; charset=utf-8']],
   ['/world-monitor-reader.js', ['world-monitor-reader.js', 'text/javascript; charset=utf-8']],
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
   ['/pickers.js', ['pickers.js', 'text/javascript; charset=utf-8']],
@@ -307,6 +309,30 @@ async function jsonBody(request, limit, description) {
   const bytes = await bodyOf(request, limit);
   try { return JSON.parse(bytes); }
   catch { throw new WebError(400, `${description}请求无效。`); }
+}
+
+// Keep browser login and homepage collection local to the dashboard. Never
+// forward the web session's headers or an arbitrary destination to the worker.
+async function zhihuRecommendations(request, params, action = '') {
+  if (request.method !== (action ? 'POST' : 'GET')) throw new WebError(405, '不支持的推荐流操作。');
+  const target = new URL('http://127.0.0.1:3000/api/loom-zhihu-recommend' + action);
+  for (const key of ['rule', 'limit', 'before', 'unread']) {
+    if (params.has(key)) target.searchParams.set(key, params.get(key));
+  }
+  const headers = {'x-loom-follow':'1'};
+  let body;
+  if (action) {
+    const input = await jsonBody(request, 8192, '推荐流');
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new WebError(400, '推荐流请求无效。');
+    headers['content-type'] = 'application/json';
+    body = JSON.stringify(input);
+  }
+  const result = await fetch(target, {method:request.method, headers, body, redirect:'error',
+    signal:AbortSignal.timeout(8000)}).catch(() => null);
+  const data = await result?.json().catch(() => null);
+  if (result?.status === 400 && typeof data?.error === 'string') throw new WebError(400, data.error);
+  if (!result?.ok || !data) throw new WebError(503, '知乎推荐暂时无法连接，请稍后重试。');
+  return data;
 }
 
 async function settingsFrom(request) {
@@ -743,12 +769,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     ].includes(scoped[2])))) throw new WebError(404, '找不到这个对话入口。');
     const chat = scoped ? bridge.forChat(chatId) : bridge;
     url.pathname = routePath;
+    const recommendation = /^\/api\/zhihu\/recommend(\/(?:preview|save|delete|read))?$/.exec(routePath);
     const channel = publicRequest ? 'public' : 'lan';
     if (method === 'GET' && ['/api/sessions', '/api/overview/events', '/api/chat-activity/events', '/api/chat-activity',
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues', '/api/code-token',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
       '/api/business/sources', '/api/business/recent-chats', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders', '/api/business/project-reminders',
-      '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
+      '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/zhihu/recommend',
+      '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
@@ -882,6 +910,9 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       respond(response, 200, page);
     } else if (method === 'GET' && url.pathname === '/api/zhihu/brief') {
       respond(response, 200, await readZhihuBrief(hasWorldMonitor ? readFollow : null));
+    } else if (recommendation) {
+      if (!hasWorldMonitor) throw new WebError(503, '此站点尚未启用知乎推荐。');
+      respond(response, 200, await zhihuRecommendations(request, url.searchParams, recommendation[1]));
     } else if (method === 'GET' && url.pathname === '/api/business/mobius') {
       const params = url.searchParams;
       const spec = Object.fromEntries(params);

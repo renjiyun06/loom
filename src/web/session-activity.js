@@ -1271,7 +1271,7 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", brief:"知乎简报", artifacts:"制品"};
+  const phoneViewLabels = {activity:"活动记录", queue:"调用队列", business:"业务组件", brief:"知乎简报", artifacts:"制品", recommend:"知乎推荐"};
 
   function createPhoneBrief(panel, api, onUnauthorized) {
     const refresh = panel.querySelector("button"), list = panel.querySelector("ul"), notice = panel.querySelector("[role=status]");
@@ -1392,6 +1392,8 @@ globalThis.LoomSessionActivity = (() => {
     let currentChat = "main";
     const artifactPanel = phone?.content.querySelector("#phoneArtifactsPanel");
     const briefPanel = phone?.content.querySelector("#phoneBriefPanel");
+    const recommendPanel = phone?.content.querySelector("#phoneRecommendPanel");
+    const recommend = recommendPanel && globalThis.LoomPhoneRecommend?.create(recommendPanel, api, onUnauthorized);
     const brief = briefPanel && createPhoneBrief(briefPanel, api, onUnauthorized);
     const artifacts = artifactPanel && createPhoneArtifacts(artifactPanel, api, phone.openArtifact, onUnauthorized);
     function syncArtifacts() {
@@ -1430,6 +1432,7 @@ globalThis.LoomSessionActivity = (() => {
       const activity = phoneView === "activity";
       syncTranscript();
       brief?.show(chatVisible && phoneMode && phonePanelOpen && phoneView === "brief");
+      recommend?.show(chatVisible && phoneMode && phonePanelOpen && phoneView === "recommend");
       syncArtifacts();
       phone.onBusinessToggle(phoneMode && phonePanelOpen && phoneView === "business");
       phone.onQueueToggle?.(chatVisible && phoneMode && phonePanelOpen && phoneView === "queue");
@@ -1441,18 +1444,17 @@ globalThis.LoomSessionActivity = (() => {
         if (phoneMode) setPanelOpen(false);
       }
     }
+    const phoneTabs = {activity:phone?.activityTab, queue:phone?.queueTab, business:phone?.businessTab,
+      brief:phone?.briefTab, artifacts:phone?.artifactsTab, recommend:phone?.recommendTab};
     function selectPhoneView(view) {
       if (!phone || phoneView === view) return;
       phoneView = view;
       const activity = view === "activity";
       phone.drawer.dataset.view = view;
-      phone.activityTab.setAttribute("aria-pressed", String(activity));
-      phone.businessTab.setAttribute("aria-pressed", String(view === "business"));
-      phone.queueTab?.setAttribute("aria-pressed", String(view === "queue"));
-      phone.briefTab?.setAttribute("aria-pressed", String(view === "brief"));
+      for (const [name, tab] of Object.entries(phoneTabs)) tab?.setAttribute("aria-pressed", String(view === name));
       if (briefPanel) briefPanel.hidden = view !== "brief";
-      phone.artifactsTab?.setAttribute("aria-pressed", String(view === "artifacts"));
       if (artifactPanel) artifactPanel.hidden = view !== "artifacts";
+      if (recommendPanel) recommendPanel.hidden = view !== "recommend";
       phone.content.setAttribute("aria-label", phoneViewLabels[view]);
       phoneActivityView.hidden = !activity;
       phone.content.querySelector("#phoneBusinessPanel").hidden = view !== "business";
@@ -1463,16 +1465,28 @@ globalThis.LoomSessionActivity = (() => {
     const drawer = phone && bindPhoneDrawer(phone, body, open => {
       phonePanelOpen = open;
       if (!open) selectPhoneView("activity");
+      else phone.activityTab.parentElement.scrollLeft = 0;
       syncPhonePanel();
     });
-    for (const [view, tab] of Object.entries({activity:phone?.activityTab, queue:phone?.queueTab, business:phone?.businessTab, brief:phone?.briefTab, artifacts:phone?.artifactsTab})) {
+    for (const [view, tab] of Object.entries(phoneTabs)) {
       if (!tab) continue;
       tab.addEventListener("pointerdown", event => {
-        if (document.activeElement?.matches("textarea")) event.preventDefault();
+        if (phone.composer.contains(document.activeElement) && document.activeElement.matches("textarea")) event.preventDefault();
+      });
+      tab.addEventListener("keydown", event => {
+        if (event.isComposing || !["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+        event.preventDefault();
+        const tabs = Object.values(phoneTabs).filter(Boolean);
+        const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs.at(-1) :
+          tabs[tabs.indexOf(tab) + (event.key === "ArrowRight" ? 1 : -1)];
+        next?.focus();
       });
       tab.addEventListener("click", () => {
         if (!phonePanelOpen) return;
         selectPhoneView(view);
+        const strip = tab.parentElement;
+        const left = tab.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+        strip.scrollLeft += left < 0 ? left : Math.max(0, left + tab.offsetWidth - strip.clientWidth);
         syncPhonePanel();
       });
     }
@@ -1524,6 +1538,7 @@ globalThis.LoomSessionActivity = (() => {
       hide({keepDrawer = false} = {}) {
         chatVisible = false;
         brief?.show(false);
+        recommend?.show(false);
         syncArtifacts();
         if (!keepDrawer && phoneMode) drawer.collapse();
         transcript.hide();
@@ -1531,6 +1546,7 @@ globalThis.LoomSessionActivity = (() => {
       reset() {
         chatVisible = false;
         brief?.reset();
+        recommend?.reset();
         artifacts?.sync(null, false);
         if (phoneMode) drawer.collapse();
         selectPhoneView("activity");

@@ -4046,6 +4046,8 @@ async function run() {
   });
   const assets = new Map([['/', ['index.html', 'text/html']], ['/styles.css', ['styles.css', 'text/css']],
     ['/scrollbars.css', ['scrollbars.css', 'text/css']],
+    ['/phone-recommend.css', ['phone-recommend.css', 'text/css']],
+    ['/phone-recommend.js', ['phone-recommend.js', 'application/javascript']],
     ['/world-monitor-reader.js', ['world-monitor-reader.js', 'application/javascript']],
     ['/business.css', ['business.css', 'text/css']],
     ['/business-page.js', ['business-page.js', 'application/javascript']],
@@ -5186,7 +5188,7 @@ async function run() {
     return;
   }
   async function checkDrawerTabs() {
-    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneBriefTab', 'phoneArtifactsTab'];
+    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneBriefTab', 'phoneArtifactsTab', 'phoneRecommendTab'];
     const tabs = await shell.$$eval('.phone-drawer-tabs button', buttons => buttons.map(button => {
       const box = button.getBoundingClientRect();
       const label = button.querySelector('span').getBoundingClientRect();
@@ -5236,7 +5238,7 @@ async function run() {
       assert.equal(worldReads, 0);
     }
     assert.deepEqual(errors,[]);
-    console.log('Equal label spacing, continuous tap targets and all five drawer panels passed at 320, 390 and 414 pixels.');
+    console.log('Drawer label spacing, continuous tap targets and existing panels passed at 320, 390 and 414 pixels.');
     return;
   }
   async function expectInitialPage(navigate) {

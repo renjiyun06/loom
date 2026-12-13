@@ -111,6 +111,19 @@ function itemView(item) {
     ...(item.authorKey && {authorId:'author:'+item.authorKey})};
 }
 
+// Only an explicit pick of this exact original belongs to its card. The
+// question's participants and the six signal labels are not a relation index.
+function discussionItem(item) {
+  const picks = new Map();
+  for (const {key,name,action} of item.actions.values()) {
+    if (key === item.authorKey || !picked.test(action)) continue;
+    const person = record(picks,key,()=>({id:'curator:'+key,name,actions:new Set()}));
+    person.actions.add(action);
+  }
+  return {...itemView(item),pickers:[...picks.values()].map(({id,name,actions})=>
+    ({id,name,action:[...actions].join('、')}))};
+}
+
 function recommend(topic, sources, feedback, now) {
   const feedbackFor = (target,id) => feedback.get(target+':'+id) ?? null;
   const items = [...topic.items.values()];
@@ -149,11 +162,11 @@ function recommend(topic, sources, feedback, now) {
   if (question && !visible.includes(question)) visible[3] = question;
   for (const item of items) if (item.feedback && !visible.includes(item)) visible.push(item);
   const view = {id:topic.id,url:topic.id,title:picked.title,kind:q ? '问题' : picked.kind,reason:paths.join(' · '),
-    peopleCount:n,postCount:items.length,updatedAt:topic.at,unusual:topic.unusual,feedback:topic.feedback,items:visible.map(itemView)};
+    peopleCount:n,postCount:items.length,updatedAt:topic.at,unusual:topic.unusual,feedback:topic.feedback,items:visible.map(discussionItem)};
   return {score,at:topic.at,items,view};
 }
 
-function peopleFor({authors,sources},feedback,now,owner) {
+function peopleFor({authors,sources},feedback,now,owner,posts) {
   function candidate(person,role,items) {
     const writer = role === 'author';
     const id = role + ':' + person.key;
@@ -205,7 +218,37 @@ function peopleFor({authors,sources},feedback,now,owner) {
   const result = [];
   for (let i=0; i<Math.max(...groups.map(group=>group.length)); i++)
     for (const group of groups) if (group[i]) result.push(group[i].view);
-  return result;
+  // Keep the desktop lists ranked independently. A person on a specific
+  // post can still have useful history outside the top eight in their role.
+  const wanted = new Set();
+  for (const post of posts) for (const item of post.items) {
+    if (item.authorId) wanted.add(item.authorId);
+    for (const picker of item.pickers) wanted.add(picker.id);
+  }
+  for (const person of result) wanted.delete(person.id);
+  const related = [];
+  for (const {view} of [...writers,...curators]) {
+    if (wanted.delete(view.id)) related.push(view);
+  }
+  // Already-followed authors still belong on their own post. Single picks
+  // describe one action, not an established record of finding useful posts.
+  for (const id of wanted) {
+    const [role,key] = id.split(':');
+    if (key===owner) continue;
+    const author=role==='author';
+    const person=(author ? authors : sources).get(key);
+    if (!person) continue;
+    const items=author ? person.works : [...person.choices.values()].filter(i=>i.authorKey!==key);
+    if (!items.length) continue;
+    const {view}=candidate(person,role,items);
+    if (author) view.reason='近 30 天的关注动态中收录了这位作者的 '+items.length+' 篇内容。';
+    else {
+      view.followed=authors.get(key)?.followed ?? true;
+      if (items.length===1) view.reason='近 30 天只记录到这一次选帖。';
+    }
+    related.push(view);
+  }
+  return {people:result,related};
 }
 
 function limited(list,n) {
@@ -263,6 +306,7 @@ export function discover(rows,details,feedback,now,owner) {
     }
   }
   ranked.sort(desc);
-  return {view:{windowDays,historyDays,since,activityCount,postCount,posts:limited(ranked,18).map(r=>r.view),
-    people:peopleFor(graph,feedback,now,owner)},...readingPlan(ranked,details,now)};
+  const posts = limited(ranked,18).map(r=>r.view);
+  return {view:{windowDays,historyDays,since,activityCount,postCount,posts,
+    ...peopleFor(graph,feedback,now,owner,posts)},...readingPlan(ranked,details,now)};
 }

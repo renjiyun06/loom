@@ -27,10 +27,10 @@ export function openDiscovery(db,get,set) {
 
   function feedback({target,id,value} = {}, now = Date.now()) {
     if (get('state') === 'accountChanged' || !['useful','less',null].includes(value) || typeof id !== 'string' || id.length > 350) return false;
-    const {posts,people} = plan(now).view;
-    const known = target === 'person' ? people.some(p=>p.id === id) :
+    const {posts,people,related} = plan(now).view;
+    const known = target === 'person' ? [...people,...related].some(p=>p.id === id) :
       target === 'topic' ? posts.some(p=>p.kind === '问题' && p.id === id) :
-      target === 'post' && [...posts,...people].some(p=>p.items.some(i=>i.url === id));
+      target === 'post' && [...posts,...people,...related].some(p=>p.items.some(i=>i.url === id));
     if (!known) return false;
     if (value === null) db.prepare('DELETE FROM preference WHERE target=? AND id=?').run(target,id);
     else db.prepare('INSERT OR REPLACE INTO preference VALUES (?,?,?)').run(target,id,value);

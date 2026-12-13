@@ -30,6 +30,29 @@ test('a question joins routes without copying votes, duplicate actors, malformed
   assert.ok(!JSON.stringify(posts).includes('actorKey'));
 });
 
+test('a card identifies picks by permalink and profile, including people outside the rankings',t=>{
+  const writer={author:'作者',authorKey:'/people/writer',authorFollowed:true};
+  const rows=[act('A',a(1,1),0,{...writer,actor:'同名'}),
+    act('A',a(1,1),0,{...writer,actor:'同名',action:'收藏了回答'}),
+    act('B',a(1,2),0,{actor:'同名'}),act('C',q(1),0,{kind:'问题',action:'关注了问题'}),
+    act('writer',a(1,1),0,writer)];
+  const {posts,people,related}=view(rows);
+  const item=url=>posts[0].items.find(i=>i.url===url);
+  const id='curator:/people/A';
+  assert.deepEqual(item(a(1,1)).pickers,[{id,name:'同名',action:'赞同了回答、收藏了回答'}]);
+  assert.deepEqual(item(a(1,2)).pickers.map(p=>p.id),['curator:/people/B']);
+  assert.deepEqual(item(q(1)).pickers,[]);
+  assert.equal(people.length,0);
+  assert.ok(related.find(p=>p.id===item(a(1,1)).authorId).followed);
+  assert.ok(related.find(p=>p.id===id));
+  const store=openFollowStore(':memory:',{discovery:true});
+  t.after(()=>store.close());
+  store.record({profile:owner,rows},now);
+  assert.ok(store.reading.feedback({target:'person',id,value:'useful'},now));
+  assert.equal(store.reading.snapshot(now).related.find(p=>p.id===id).feedback,'useful');
+  assert.equal(store.reading.feedback({target:'person',id:'curator:/people/C',value:'less'},now),false);
+});
+
 test('a rare overlap requires prior disjoint histories, not two new names or a shared older discussion',()=>{
   const rows = [act('A',a(1,1)),act('B',a(1,2))];
   for (let i=0;i<5;i++) rows.push(act('A',a(10+i,2),10*day),act('B',a(20+i,1),12*day));

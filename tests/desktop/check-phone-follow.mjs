@@ -18,19 +18,26 @@ const api = {
 const question = 'https://www.zhihu.com/question/100';
 const report = {url:'https://example.org/test', title:'测评结果发布', reason:'两边提到了同一场测评。'};
 const first = {kind:'回答', url:question+'/answer/21', title:'这次压缩快了多少？', author:'小白', scope:'body',
+  authorId:'author:/people/writer', pickers:[{id:'curator:/people/reader',name:'小林',action:'赞同了回答'}],
   signals:['小林赞同了回答'], feedback:null, text:'实测新版少用了十秒。', insight:{
     claim:'速度提升，代价是文件增大。', evidence:'实测新版少用了十秒。', delta:'补充了实测数据。',
     comparedUrl:question+'/answer/11', news:report}};
-const other = {kind:'回答', url:first.insight.comparedUrl, title:first.title, author:'小黄', scope:'excerpt',
-  signals:['小李收藏了回答'], feedback:null, text:'这是一组官方测试结果。'};
+const other = {kind:'回答', url:first.insight.comparedUrl, title:first.title, author:'小白', scope:'excerpt',
+  authorId:'author:/people/another', pickers:[{id:'curator:/people/different',name:'小林',action:'收藏了回答'}],
+  signals:['小林收藏了回答'], feedback:null, text:'这是一组官方测试结果。'};
 const next = {kind:'文章', url:'https://zhuanlan.zhihu.com/p/200', title:'怎样理解相似三角形？', author:'小林',
-  scope:'excerpt', signals:['小林发表了文章'], text:'用几何作图解释相似比。', feedback:null};
+  scope:'excerpt', authorId:'author:/people/reader', pickers:[], signals:['小林发表了文章'], text:'用几何作图解释相似比。', feedback:null};
 const author = {id:'author:/people/writer', role:'author', url:'https://www.zhihu.com/people/writer',
   name:first.author, followed:false, reason:'1 人赞同或收藏过 1 篇作品', days:1, postCount:1, peopleCount:1,
   items:[first], feedback:null};
 const curator = {id:'curator:/people/reader', role:'curator', url:'https://www.zhihu.com/people/reader',
   name:'小林', followed:true, reason:'赞同或收藏了 2 篇帖子', days:2, postCount:2, peopleCount:1,
-  items:[first,other], feedback:null};
+  items:[first,next], feedback:null};
+// Other participants in this question have identical display names.
+const another = {...author,id:other.authorId,url:'https://www.zhihu.com/people/another',
+  items:[other],reason:'另一位同名作者的记录'};
+const different = {...curator,id:other.pickers[0].id,url:'https://www.zhihu.com/people/different',
+  items:[other],reason:'另一位同名筛选者的记录'};
 
 async function check(browser, width) {
   const now = Date.now();
@@ -41,7 +48,7 @@ async function check(browser, width) {
   const note = '一句话简报。';
   const ready = {state:'ready', notices:[], lastSuccess:now,
     items:[{url:first.url, title:first.title, note, at:now, label:'知乎关注 · 小林赞同了回答'}],
-    discovery:{analysisState:'ready', posts, people:[author,curator], windowDays:7, historyDays:30}};
+    discovery:{analysisState:'ready', posts, people:[another,different,author], related:[curator], windowDays:7, historyDays:30}};
   const changed = {state:'accountChanged', items:[], notices:['知乎账号已变更，请先核对关注来源。']};
   const page = await browser.newPage(), errors = [], votes = [];
   let reads = 0, data = ready;
@@ -80,7 +87,15 @@ async function check(browser, width) {
     await page.click(selector);
     await page.waitForSelector(selector+'[aria-pressed=true]');
   }
-  const view = name => page.tap(panel+' [data-view="'+name+'"]');
+  async function reveal(selector) {
+    const handle=await page.waitForSelector(selector,{visible:true});
+    await handle.evaluate(el=>el.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'}));
+    await page.waitForFunction(el=>{
+      const r=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    },{},handle);
+    return handle;
+  }
   const at = async value => {
     await page.waitForFunction((sel,value) => {
       const card = document.querySelector(sel);
@@ -103,9 +118,11 @@ async function check(browser, width) {
       path:join(process.env.LOOM_PHONE_SCREENSHOTS,'phone-follow-'+width+'-'+name+'.png')});
   }
   async function vote(target,id,value,fail=false) {
-    const selector = active+' .recommend-feedback[data-target="'+target+'"] button[data-action="useful"]';
+    const prefix=target==='person' ? active+' [data-person="'+id+'"]' : active;
+    const selector = prefix+' > .recommend-feedback[data-target="'+target+'"] button[data-action="useful"]';
+    const choice=await reveal(selector);
     const response = page.waitForResponse(r=>r.url().endsWith('/api/zhihu/brief/feedback'));
-    await page.tap(selector);
+    await choice.tap();
     assert.equal((await response).status(), fail ? 503 : 200);
     assert.deepEqual(votes.at(-1), {target,id,value});
     await page.waitForSelector(selector+'[aria-pressed="'+(!fail && value==='useful')+'"]:enabled');
@@ -121,39 +138,68 @@ async function check(browser, width) {
   const text = await page.$eval(active,el=>el.innerText);
   assert.ok(text.includes(first.insight.claim));
   assert.ok(text.includes(first.insight.delta));
+  assert.equal(await page.$(panel+' :is([data-view],.follow-tabs,[role=tablist])'),null);
+  assert.ok(!text.includes(another.reason) && !text.includes(different.reason));
+  const writer = active+' > .follow-author', picks = active+' > .follow-curators';
+  for (const [selector,yes,no] of [[writer,author,another],[picks,curator,different]]) {
+    const section = await page.$eval(selector,el=>el.innerText);
+    assert.ok(section.includes(yes.reason),selector+' missing linked profile');
+    assert.ok(!section.includes(no.reason),selector+' mixed in the other answer');
+  }
   await layout('posts');
+  const original=await page.$(active);
+  await swipe(rail,0,-145);
+  await page.waitForFunction(el=>el.scrollTop>15,{},original);
+  await at(first.title);
+  assert.ok(await original.evaluate(el=>!el.parentElement.inert),'Vertical scrolling stays on the same discussion');
+  await original.evaluate(el=>el.scrollTo({top:0,behavior:'instant'}));
   await swipe(rail,-190);
   await at(next.title);
   assert.match(await page.$eval(active,el=>el.innerText),/节选/);
+  assert.match(await page.$eval(picks,el=>el.innerText),/暂未记录/);
+  assert.equal(await page.$(picks+' [data-person]'),null);
+  assert.ok(!await page.$eval(active,(el,reason)=>el.innerText.includes(reason),curator.reason),
+    'A person writing an article does not make them a curator of this article');
   await swipe(rail,190);
   await at(first.title);
   assert.deepEqual(votes,[],'Swiping is not feedback');
   await vote('topic',question,'useful',true);
   await vote('topic',question,'useful');
   await vote('topic',question,null);
-  await page.tap(active+' details summary');
-  await page.waitForSelector(active+' details[open]');
+  await (await reveal(active+' > .follow-originals > summary')).tap();
+  await page.waitForSelector(active+' > .follow-originals[open]');
   assert.ok(await page.$eval(active,(el,s)=>el.innerText.includes(s),first.insight.evidence));
   const links=await page.$$eval(active+' a',nodes=>nodes.map(n=>n.href));
   for(const url of [first.url,other.url,report.url]) assert.ok(links.includes(url),url);
   await layout('evidence');
   await vote('post',first.url,'useful');
-  await page.tap(active+' [data-action=author]');
-  await at(author.reason);
+  await (await reveal(active+' .follow-related > summary')).tap();
+  await page.waitForSelector(active+' .follow-related .follow-person',{visible:true});
+  assert.deepEqual(await page.$$eval(active+' .follow-related [data-person]',els=>els.map(el=>el.dataset.person)),
+    [another.id,different.id]);
+  assert.ok(!await page.$eval(picks,(el,s)=>el.innerText.includes(s),different.reason));
+  await (await reveal(active+' > .follow-originals > summary')).tap();
+  await reveal(writer+' .recommend-feedback button');
   await layout('author');
   await vote('person',author.id,'useful');
-  await page.tap(active+' [data-action=back]');
-  await at(first.title);
-  await view('curator');
-  await at(curator.reason);
+  await reveal(picks+' .recommend-feedback button');
+  await layout('curator');
   await vote('person',curator.id,'useful');
-  await view('author');
-  await at(author.reason);
-  await view('brief');
-  await page.waitForSelector(panel+' .follow-brief > li',{visible:true});
-  assert.ok(await page.$eval(panel,(el,s)=>el.innerText.includes(s),note));
-  await view('posts');
+  await vote('person',curator.id,null);
+  await (await reveal(picks+' .follow-works > summary')).tap();
+  await page.waitForSelector(picks+' .follow-works .follow-evidence',{visible:true});
+  assert.deepEqual(await page.$$eval(picks+' .follow-works .follow-evidence > a',els=>els.map(el=>el.href)),[next.url]);
+  await (await reveal(active+' details.follow-digest > summary')).tap();
+  await page.waitForSelector(active+' .follow-brief > li',{visible:true});
+  assert.ok(await page.$eval(active,(el,s)=>el.innerText.includes(s),note));
+  assert.ok(await original.evaluate(el=>!el.parentElement.inert && el.isConnected),
+    'All three dimensions remain inside one card');
+  const oldReads=reads;
+  const reloaded=page.waitForResponse(r=>r.url().endsWith('/api/zhihu/brief'));
+  await (await reveal(active+' [data-action=refresh]')).tap();
+  await reloaded;
   await at(first.title);
+  assert.equal(reads,oldReads+1);
   data=changed;
   await drawerTab('#phoneActivityTab');
   await page.waitForSelector(panel+'[hidden]');
@@ -169,5 +215,5 @@ async function check(browser, width) {
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true});
 try {
   for (const width of [320,390]) await check(browser,width);
-  console.log('Zhihu follow phone cards, evidence, feedback, navigation and account isolation passed.');
+  console.log('Zhihu follow single-card scrolling, exact relationships, evidence, feedback and account isolation passed.');
 } finally { await browser.close(); }

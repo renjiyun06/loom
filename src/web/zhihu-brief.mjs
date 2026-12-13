@@ -44,9 +44,10 @@ export async function saveFollowFeedback(input) {
 
 // Expose only the bounded discussion/people view, not the activity archive,
 // account key, prompt or article bodies from the browser worker.
-function discoveryView({posts=[],people=[],analysisState} = {}) {
-  const items = list => list.map(({url,kind,title,author,authorId,scope,signals,feedback,text,insight}) => {
+function discoveryView({posts=[],people=[],related=[],analysisState} = {}) {
+  const items = list => list.map(({url,kind,title,author,authorId,scope,signals,feedback,text,insight,pickers}) => {
     const row={url,kind,title,author,authorId,scope,signals,feedback,text};
+    if (pickers) row.pickers=pickers.map(({id,name,action})=>({id,name,action}));
     if (insight) {
       const {claim,evidence,delta,comparedUrl,news}=insight;
       row.insight={claim,evidence,delta,comparedUrl,
@@ -54,11 +55,12 @@ function discoveryView({posts=[],people=[],analysisState} = {}) {
     }
     return row;
   });
+  const person = ({id,role,name,url,followed,reason,feedback,items:list}) =>
+    ({id,role,name,url,followed,reason,feedback,items:items(list)});
   return {analysisState,
     posts:posts.map(({id,url,title,kind,reason,unusual,feedback,items:list})=>
       ({id,url,title,kind,reason,unusual,feedback,items:items(list)})),
-    people:people.map(({id,role,name,url,followed,reason,feedback,items:list})=>
-      ({id,role,name,url,followed,reason,feedback,items:items(list)})),
+    people:people.map(person),related:related.map(person),
   };
 }
 

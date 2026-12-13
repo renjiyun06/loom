@@ -32,14 +32,19 @@ test('account change hides old personal activity, and empty successful sources s
 
 test('mobile discovery forwards the public reading view only and a locked account returns no cards',async()=>{
   const insight={claim:'主张',evidence:'原文',delta:'不同之处',comparedUrl:url(9),private:'secret'};
-  const work={url:url(3),title:'标题',authorId:'author:/people/author',insight,body:'secret'};
+  const pick={id:'curator:/people/reader',name:'读者',action:'赞同了回答'};
+  const work={url:url(3),title:'标题',authorId:'author:/people/author',insight,body:'secret',
+    pickers:[{...pick,private:'secret'}]};
   const posts=[{id:url(3),items:[work],private:'secret'}];
   const people=[{id:work.authorId,role:'author',items:[work]}];
-  const discovery={posts,people,analysisState:'pending',private:'secret'};
+  const related=[{id:pick.id,role:'curator',items:[work],private:'secret'}];
+  const discovery={posts,people,related,analysisState:'pending',private:'secret'};
   const snap={state:'ready',activity:[],discovery,profile:'secret'};
   const open=await readZhihuBrief(async()=>snap);
   assert.equal(open.discovery.posts[0].items[0].insight.delta,'不同之处');
   assert.equal(open.discovery.people[0].items[0].authorId,work.authorId);
+  assert.deepEqual(open.discovery.posts[0].items[0].pickers,[pick]);
+  assert.equal(open.discovery.related[0].id,pick.id);
   assert.ok(!JSON.stringify(open).includes('secret'));
   const locked=await readZhihuBrief(async()=>({...snap,state:'accountChanged'}));
   assert.equal(locked.state,'accountChanged');

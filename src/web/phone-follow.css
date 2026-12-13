@@ -1,27 +1,31 @@
 .phone-follow {
-  .follow-tabs {
-    display: flex;
-    align-items: center;
-    padding: .15rem .5rem;
-    gap: .125rem;
-    overflow-x: auto;
-    scrollbar-width: none;
-    flex: none;
-  }
-  .follow-tabs button { flex: none; min-height: 2rem; white-space: nowrap; }
-  .follow-tabs [aria-pressed="true"] {
-    background: var(--active);
-    color: var(--ink);
-    font-weight: var(--weight-emphasis);
-  }
-  .follow-tabs [data-action="refresh"] { margin-inline-start: auto; }
   .follow-note {
     color: var(--muted);
     font-size: var(--type-caption);
     line-height: var(--leading-body);
   }
-  .recommend-card > button { align-self: flex-start; padding-inline: 0; }
-  .follow-hint { margin-top: auto; }
+  .follow-author, .follow-curators, .follow-footer {
+    display: grid;
+    gap: .375rem;
+    border-top: var(--border-width) solid var(--line);
+    padding-top: .625rem;
+  }
+  .follow-author h3, .follow-curators h3 {
+    margin: 0;
+    font-weight: var(--weight-regular);
+    font-size: var(--type-caption);
+    color: var(--muted);
+  }
+  .follow-person { display: grid; gap: .375rem; }
+  .follow-person + .follow-person {
+    padding-top: .625rem;
+    border-top: var(--border-width) solid var(--line);
+  }
+  .follow-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .625rem; }
+  .follow-name a { color: var(--ink); font-size: var(--type-body); font-weight: var(--weight-emphasis); }
+  .recommend-card .recommend-feedback { border-top: none; padding-block: 0; }
+  .follow-footer { gap: .125rem; padding-bottom: .375rem; }
+  .follow-footer button { justify-self: start; padding-inline: 0; }
   .follow-details {
     font-size: var(--type-small);
     line-height: var(--reading-leading);
@@ -32,22 +36,19 @@
     padding-block: .375rem;
     color: var(--muted);
   }
-  .follow-details a { display: block; color: var(--ink); padding-block: .2rem; }
-  .follow-details a[href] { text-decoration: underline; text-underline-offset: .18em; }
+  :is(.follow-evidence, .follow-originals) > a { display: block; color: var(--ink); padding-block: .2rem; }
+  :is(.follow-evidence, .follow-originals) > a[href] { text-decoration: underline; text-underline-offset: .18em; }
   .follow-evidence { display: grid; gap: .35rem; margin-top: .4rem; }
   .follow-evidence + .follow-evidence {
     padding-top: .625rem;
     border-top: var(--border-width) solid var(--line);
   }
   .follow-quote { border-inline-start: .125rem solid var(--line); padding-inline-start: .625rem; }
-  .follow-brief li {
+  .follow-brief > li {
     display: grid;
-    padding: .625rem .875rem;
+    padding: .625rem 0;
     gap: .25rem;
     border-top: var(--border-width) solid var(--line);
   }
   .follow-brief a { color: var(--ink); font-size: var(--type-body); font-weight: var(--weight-emphasis); }
-}
-@container recommend (width < 340px) {
-  .phone-follow .follow-tabs button { padding-inline: .35rem; }
 }

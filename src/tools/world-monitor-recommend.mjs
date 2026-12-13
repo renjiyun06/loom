@@ -11,8 +11,7 @@ const storeUrl = new URL('./world-monitor-recommend-store.mjs', import.meta.url)
 storeUrl.search = new URL(import.meta.url).search;
 const {openRecommendations,field,inputError,item} = await import(storeUrl.href);
 
-const minute = 60_000;
-const interval = 60*minute;
+const collectionIntervalMs = 10 * 60_000;
 const maxPosts = 8, maxChars = 24_000;
 
 function decode(content,posts,ruleCount) {
@@ -208,7 +207,7 @@ export function startRecommendationService(classify,PendingError,{
   function refresh(manual=false) {
     if (signal.aborted || collecting || reading || signingIn) return;
     const attempt=store.get('attempt');
-    if (!manual && (blocked() || (attempt && now()-attempt<(store.get('state')==='unavailable'?10*minute:interval)))) return;
+    if (!manual && (blocked() || (attempt != null && now()-attempt < collectionIntervalMs))) return;
     collecting=readHome().finally(()=>{collecting=null;originals();processQueue();});
   }
 

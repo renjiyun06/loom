@@ -66,7 +66,7 @@ test('overlong originals are read without gaps and final decisions include every
   assert.deepEqual(analysis.result,[[]]);
 });
 
-test('hourly collection coalesces refreshes, deduplicates, retries pending work and shares read state',async t=>{
+test('ten-minute collection coalesces refreshes, deduplicates, retries pending work and shares read state',async t=>{
   let time=Date.now(), polls=0, runs=0, reads=0;
   const first=Promise.withResolvers();
   const call=fixture(t,{now:()=>time,collect:async(signal,owner,limit)=>{
@@ -92,7 +92,7 @@ test('hourly collection coalesces refreshes, deduplicates, retries pending work 
   assert.ok(!('detail' in items[0]));
   call('read',{id:items[0].id,read:true});
   assert.equal(call(undefined,undefined,{rule:rules[1].id}).items[0].read,true);
-  time+=3599999;
+  time+=10*60_000-1;
   await delay(35);
   assert.equal(polls,1);
   time++;
@@ -101,6 +101,28 @@ test('hourly collection coalesces refreshes, deduplicates, retries pending work 
   assert.equal(runs,2);
   assert.equal(reads,1);
   assert.equal(call().rules[1].unread,0);
+});
+
+test('each ten-minute cycle processes new originals without re-reading earlier matches',async t=>{
+  let time=0, polls=0;
+  const read=[];
+  const second={...row,url:'https://www.zhihu.com/question/999/answer/222'};
+  const call=fixture(t,{now:()=>time,
+    collect:async()=>++polls===1 ? feed : {...feed,rows:[second,row]},
+    readOriginals:async urls=>{read.push(...urls);return readOriginals(urls);},
+    classify:async()=>reply([0])});
+  await until(()=>call().items.length===1);
+  time=599_999;
+  await delay(35);
+  assert.equal(polls,1);
+  time=600_000;
+  await until(()=>call().items.length===2);
+  assert.equal(call().lastAttempt,time);
+  assert.deepEqual(call().items.map(p=>p.url),[second.url,row.url]);
+  time=1_200_000;
+  await until(()=>polls===3&&!call().collecting);
+  assert.deepEqual(read,[row.url,second.url]);
+  assert.equal(call().added,0);
 });
 
 test('feedback applies to the selected match independently of shared reading state',async t=>{

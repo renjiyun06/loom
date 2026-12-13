@@ -12,14 +12,10 @@ globalThis.LoomPhoneRecommend = (() => {
     if (text) node.textContent = text;
     return node;
   }
-  function button(action, label, run, icon) {
-    const node = el("button", "quiet");
+  function button(action, label, run) {
+    const node = el("button", "quiet", label);
     node.type = "button";
     node.dataset.action = action;
-    if (icon) {
-      node.append(LoomIcons.create(icon));
-      node.setAttribute("aria-label", label);
-    } else node.append(label);
     node.addEventListener("click", run);
     return node;
   }
@@ -38,20 +34,14 @@ globalThis.LoomPhoneRecommend = (() => {
   }
 
   function create(panel, api, onUnauthorized) {
-    const header = el("header"), status = el("p", "recommend-status"), body = el("div", "recommend-scroll");
-    const source = el("h2"), counter = el("span", "recommend-position");
-    const previous = button("previous", "上一篇", () => go(index - 1), "chevron-left");
-    const next = button("next", "下一篇", () => go(index + 1), "chevron-right");
-    const fresh = button("fresh", "", () => load("fresh"));
-    fresh.setAttribute("aria-live", "polite");
-    header.append(source, fresh, previous, counter, next);
-    header.hidden = true;
+    const status = el("p", "recommend-status"), body = el("div", "recommend-scroll");
+    const fresh = button("fresh", "查看新推荐", () => load("fresh"));
     status.setAttribute("role", "status");
-    panel.replaceChildren(header, status, body);
+    panel.replaceChildren(status, body);
 
     let visible = false, request, timer, rail, index = 0, railWidth = 0;
     // This visit owns a stable deck. Only keep ids for pages we haven't read yet.
-    let baseline, remaining = [], posts = [], arrivals = [];
+    let baseline, remaining = [], posts = [];
     const writes = new Set();
     const reading = new WeakSet();
     function message(text) {
@@ -67,10 +57,9 @@ globalThis.LoomPhoneRecommend = (() => {
       rail = baseline = null;
       posts = [];
       remaining = [];
-      arrivals = [];
       index = 0;
-      header.hidden = true;
-      source.textContent = fresh.textContent = counter.textContent = "";
+      fresh.hidden = true;
+      fresh.remove();
       body.replaceChildren();
       message("");
     }
@@ -225,26 +214,16 @@ globalThis.LoomPhoneRecommend = (() => {
     new ResizeObserver(() => {
       if (rail?.clientWidth && rail.getBoundingClientRect().width !== railWidth) align(index);
     }).observe(body);
-    function updateHeader() {
-      const post = posts[index];
-      const count = posts.length + remaining.length;
-      source.textContent = post?.sources?.join(" · ") || "知乎推荐";
-      fresh.hidden = !arrivals.length;
-      source.hidden = !fresh.hidden;
-      if (!fresh.hidden) fresh.textContent = arrivals.length + " 篇新推荐";
-      previous.disabled = index === 0;
-      next.disabled = index >= rail.childElementCount - 1;
-      counter.textContent = Math.min(index + 1, count) + " / " + count;
-      counter.setAttribute("aria-label", post ? "本轮第 " + (index + 1) + " 篇，共 " + count + " 篇" : "本轮已看完");
-    }
     function turn(at) {
       if (!rail?.children[at] || at === index) return;
       markRead(posts[index]);
+      // Moving away from a focused link would otherwise lose keyboard navigation.
+      if (rail.children[index].contains(document.activeElement)) rail.focus({preventScroll:true});
       rail.children[index].inert = true;
       index = at;
       rail.children[index].inert = false;
-      updateHeader();
       if (needsPage()) load("append");
+      else if (at === posts.length) load("poll");
     }
     function go(at) {
       if (!rail?.children[at]) return;
@@ -253,6 +232,8 @@ globalThis.LoomPhoneRecommend = (() => {
     }
     function createRail() {
       const list = el("ul", "recommend-articles");
+      list.tabIndex = 0;
+      list.setAttribute("aria-label", "知乎推荐，左右滑动或按左右方向键翻页");
       const settled = () => {
         if (!visible || list !== rail || !railWidth || list.getBoundingClientRect().width !== railWidth) return;
         const at = Math.round(list.scrollLeft / railWidth);
@@ -287,13 +268,13 @@ globalThis.LoomPhoneRecommend = (() => {
         const end = el("li", "recommend-end");
         end.inert = true;
         const card = el("div", "recommend-card");
-        card.append(el("strong", "", "本轮已看完"), el("p", "", "右滑可以回看刚才的内容。"));
+        card.append(el("strong", "", "本轮已看完"), el("p", "", "右滑可以回看刚才的内容。"), fresh);
         end.append(card);
         rail.append(end);
       }
-      updateHeader();
     }
     function start(data) {
+      const fromEnd = document.activeElement === fresh;
       clear();
       baseline = new Set(data.unreadIds);
       if (!data.items.length) {
@@ -307,11 +288,11 @@ globalThis.LoomPhoneRecommend = (() => {
       const loaded = new Set(data.items.map(p => p.id));
       remaining = data.unreadIds.filter(id => !loaded.has(id));
       rail = createRail();
-      header.hidden = false;
       body.replaceChildren(rail);
       append(data.items);
       align(0);
       rail.firstElementChild.inert = false;
+      if (fromEnd) rail.focus({preventScroll:true});
       restore();
     }
     function addPage(data) {
@@ -347,8 +328,7 @@ globalThis.LoomPhoneRecommend = (() => {
         } else {
           if (appendPage) addPage(data);
           else if (mode === "poll" && rail) {
-            arrivals = data.unreadIds.filter(id => !baseline.has(id));
-            updateHeader();
+            fresh.hidden = !data.unreadIds.some(id => !baseline.has(id));
           } else {
             // A late decision on an older post can be the only arrival.
             // On an explicit tap bring the newest arrival to the front.

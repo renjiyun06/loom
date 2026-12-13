@@ -160,7 +160,13 @@ try {
     assert.equal(store.snapshot({rule:'all'}).items[0].feedback, value);
   };
   const url = () => page.$eval(active + ' a', link => link.href);
-  const position = () => page.$eval(panel + ' .recommend-position', node => node.textContent);
+  const nextCard = () => swipe(rail,-175,0);
+  const onlyCards = async () => {
+    assert.equal(await page.$(panel + ' :is(header, h2, .recommend-position, [data-action=previous], [data-action=next])'), null);
+    assert.doesNotMatch(await page.$eval(panel, el=>el.innerText), /数学|AI 科技|\d+ 篇新推荐|本轮第/);
+    assert.ok(await page.$eval(rail, list => Math.abs(list.getBoundingClientRect().top -
+      list.closest('#phoneRecommendPanel').getBoundingClientRect().top) < 2), 'No empty header space');
+  };
   const waitUrl = expected => page.waitForFunction((sel, href) =>
     document.querySelector(sel)?.href === href, {}, active + ' a', expected);
   const leave = async () => {
@@ -190,15 +196,13 @@ try {
   assert.deepEqual(calls.map(c=>c.action),['recommend','recommend']);
   await atCard(0);
   await noRules();
-  assert.equal(await position(),'1 / 45');
+  await onlyCards();
   assert.equal(await url(),first.url);
-  assert.equal(await page.$eval(panel + ' h2', el => el.textContent),math.name + ' · ' + tech.name);
   assert.deepEqual(await page.$eval(post + ' .recommend-summary', node =>
     [node.textContent, node.scrollHeight <= node.clientHeight + 1, node.scrollWidth <= node.clientWidth + 1]),
     [summary, true, true]);
   assert.equal(await page.$eval(rail + ' li:nth-child(2) p', el=>el.textContent),'待全文复核');
   assert.ok(!await page.$eval(panel, (el, excerpt) => el.textContent.includes(excerpt), rows[0].excerpt));
-  assert.ok(await page.$(panel + ' [data-action=previous]:disabled'));
   await checkLayout('feed');
   await activeUnread();
   assert.deepEqual(await page.$$eval(active + ' button', buttons => buttons.map(el => el.textContent.trim()).sort()),
@@ -298,7 +302,7 @@ try {
   await enter();
   await atCard(0);
   await noRules();
-  assert.equal(await position(),'1 / 43');
+  await onlyCards();
   assert.equal(await url(),rows[2].url);
   assert.equal(await page.$(post),null);
   assert.ok(await page.$eval(active, el=>el.scrollTop>10));
@@ -309,9 +313,9 @@ try {
   await atCard(0);
   await readAt(1);
   assert.equal(await url(),rows[2].url,'Read cards are still available this visit');
-  await action('next');
+  await nextCard();
   await atCard(1);
-  await action('next');
+  await nextCard();
   await atCard(2);
   await activeUnread();
 
@@ -319,9 +323,11 @@ try {
   // ID is below the cursor, and several other posts have just become read.
   store.recordOriginals([delayed.url],[{url:delayed.url,body:summary}]);
   store.commit(store.nextBatch(),[[1]],[summary]);
-  const fresh = panel + ' [data-action=fresh]:not([hidden])';
-  await page.waitForSelector(fresh,{timeout:9500});
-  assert.equal(await page.$eval(fresh,el=>el.textContent),'1 篇新推荐');
+  const fresh = rail + ' .recommend-end:not([inert]) [data-action=fresh]:not([hidden])';
+  await page.waitForResponse(res => new URL(res.url()).searchParams.get('limit')==='1' &&
+    res.request().method()==='GET', {timeout:9500});
+  await onlyCards();
+  assert.equal(await page.$(panel+' [data-action=fresh]'),null);
   assert.equal(await url(),rows[4].url,'Polling cannot move the current card');
   await checkLayout('new');
   await jump(28);
@@ -333,12 +339,21 @@ try {
   await swipe(rail,-175,0);
   await atCard(30);
   assert.equal(await url(),rows[32].url);
+  await onlyCards();
+  assert.equal(await page.$(fresh),null);
+  await jump(42);
+  await atCard(42);
+  await nextCard();
+  await end();
+  await page.waitForSelector(fresh,{visible:true});
+  assert.equal(await page.$eval(fresh,el=>el.textContent),'查看新推荐');
+  await checkLayout('new-at-end');
   await action('fresh');
   await waitUrl(delayed.url);
   await atCard(0);
   assert.equal(await page.$(fresh),null);
-  assert.equal(await position(),'1 / '+unread().length);
-  assert.ok(unread().some(p=>p.url===rows[32].url),'Checking arrivals must not mark the interrupted article read');
+  await onlyCards();
+  assert.ok(unread().some(p=>p.url===rows[33].url),'Jumping to the end must not mark skipped cards read');
   await jump(28);
   await atCard(28);
   await page.waitForSelector(rail+' .recommend-end');
@@ -353,7 +368,7 @@ try {
   await waitUrl(newest);
   await atCard(0);
   readGate=Promise.withResolvers();
-  await action('next');
+  await nextCard();
   await atCard(1);
   const nextUrl = await url();
   await leave();
@@ -373,10 +388,11 @@ try {
   });
   await atCard(0);
   await activeUnread();
-  await page.focus(panel+' [data-action=next]');
+  await page.focus(active + ' a');
   await page.keyboard.press('ArrowRight');
   await atCard(1);
   await readAt(0);
+  assert.ok(await page.$(rail + ':focus'));
   await page.keyboard.press('ArrowLeft');
   await atCard(0);
   await readAt(1);
@@ -388,11 +404,12 @@ try {
   for (const p of unread().slice(1)) store.markRead({id:p.id,read:true});
   await enter();
   await atCard(0);
-  assert.equal(await position(),'1 / 1');
+  await onlyCards();
   await swipe(rail,-200,0);
   await end();
   await readAt(0);
   assert.equal(unread().length,0);
+  assert.equal(await page.$(fresh),null);
   await checkLayout('end');
   await swipe(rail,200,0);
   await atCard(0);

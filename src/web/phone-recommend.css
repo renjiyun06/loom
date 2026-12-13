@@ -8,38 +8,8 @@
   background: var(--surface);
   color: var(--ink);
   container: recommend / size;
-}
-.phone-recommend {
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: .25rem;
-    flex: none;
-    min-height: 2.875rem;
-    padding: .3rem .4rem .15rem .15rem;
-    border-bottom: var(--border-width) solid var(--line);
-  }
-  h2 {
-    margin: 0;
-    flex: 1;
-    min-width: 0;
-    font-size: var(--type-body);
-    font-weight: var(--weight-emphasis);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   button { min-height: 2.25rem; font-size: var(--type-small); line-height: var(--control-line); padding-inline: .5rem; }
-  header button { min-width: 2.5rem; padding-inline: .25rem; }
-  .recommend-position {
-    color: var(--muted);
-    font-size: var(--type-small);
-    font-variant-numeric: tabular-nums;
-    text-align: center;
-  }
-  [data-action="fresh"] {
-    margin-right: auto;
+  .recommend-end [data-action="fresh"] {
     padding-inline: .75rem;
     background: var(--active);
     color: var(--ink);
@@ -169,6 +139,5 @@
   }
 }
 @container recommend (height < 220px) {
-  .phone-recommend header { min-height: 2.25rem; padding-block: 0; }
   .phone-recommend .recommend-articles li { padding-block: .25rem; }
 }

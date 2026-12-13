@@ -8,6 +8,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {testGeometryPlayback} from './geometry-playback.mjs';
 import {testBoardWriting} from './board-writing.mjs';
 import {testBoardTracks} from './board-tracks.mjs';
+import {testBoardAutoplay} from './board-autoplay.mjs';
 import {testBoardConstruction} from './board-construction.mjs';
 import {testConstructionRules} from './geometry-construction.mjs';
 import {testBoardLabels} from './board-labels.mjs';
@@ -128,6 +129,7 @@ try {
   const page = await browser.newPage();
   await page.setViewport({width: 1100, height: 880});
   await page.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
+  await testBoardAutoplay(browser, origin, run({operation: 'readReplay', id: geoReplay}), waves[0]);
   // First the board is visible only in the list. Its source message is published below.
   const originalTexts = messages.map(message => message.text);
   for (const message of messages) message.text = '先前的画板见列表。';

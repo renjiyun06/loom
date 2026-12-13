@@ -35,34 +35,60 @@ async function loadReplay(r) {
   }
   return loadReplay(r);
 }
+// Keep first-visible order even when the board documents or 3D frames load out of order.
+const visibleBoards = new Set();
 const canAutoPlay = view => view.autoReplayEnabled && view.inView && !view.drag && !view.replay &&
-  (!view.record.doc?.spatial || (view.spatialApi && !view.spatialApi.editing)) &&
-  view.noteForm.hidden && !view.matches(':focus-within');
-async function playOnFirstView(r) {
-  if (document.hidden || r.autoReplayPending || !needsFirstReplay(r) || ![...r.views].some(canAutoPlay)) return;
+  !view.spatialApi?.editing && view.noteForm.hidden && !view.matches(':focus-within');
+function nextAutoReplay() {
+  // Manual starts bypass this check. A pause or scrolling away does not end a replay.
+  if (document.hidden || document.querySelector('loom-chat-board:is([data-replaying], [data-loading-replay])')) return;
+  for (const view of visibleBoards) {
+    const r = view.record;
+    if (!canAutoPlay(view)) continue;
+    if (!r.doc && r.loading && !r.error) return;
+    if (!needsFirstReplay(r)) continue;
+    if (view.spatialLoading) return;
+    if (!r.doc?.spatial || view.spatialApi) return r;
+  }
+}
+let autoplayScheduled = false;
+function scheduleAutoReplay() {
+  if (autoplayScheduled) return;
+  autoplayScheduled = true;
+  queueMicrotask(playNextBoard);
+}
+async function playNextBoard() {
+  autoplayScheduled = false;
+  const r = nextAutoReplay();
+  if (!r || r.autoReplayPending) return;
   r.autoReplayPending = true;
   try {
     const snapshot = await loadReplay(r);
-    if (document.hidden || !needsFirstReplay(r)) return;
-    const visible = [...r.views].filter(canAutoPlay);
-    if (!visible.length) return;
+    if (nextAutoReplay() !== r) return;
+    const visible = [...r.views].filter(view => canAutoPlay(view) && (!r.doc?.spatial || view.spatialApi));
     // A board may appear twice in the conversation. Only its first visible copy narrates.
     visible.forEach((view, index) => view.playSnapshot(snapshot, false, index === 0));
+    // A historical 3D snapshot may no longer have a compatible player in the latest view.
+    if (!r.replaySeen) r.autoReplayFailed = true;
   } catch {
     r.autoReplayFailed = true;
   } finally {
     r.autoReplayPending = false;
+    scheduleAutoReplay();
     for (const view of r.views) view.draw();
   }
 }
 const firstViewObserver = new IntersectionObserver(entries => {
-  for (const {target, intersectionRatio} of entries) target.inView = intersectionRatio >= 0.1;
+  for (const {target, intersectionRatio} of entries) {
+    target.inView = target.isConnected && intersectionRatio >= 0.1;
+    if (target.inView) visibleBoards.add(target);
+    else visibleBoards.delete(target);
+  }
   for (const {target} of entries) {
     target.syncSpatial();
-    if (!target.inView || !target.isConnected) continue;
-    playOnFirstView(target.record);
-    if (!target.surface.childElementCount) target.draw();
+    if (target.inView && !target.surface.childElementCount) target.draw();
   }
+  scheduleAutoReplay();
 }, {threshold: 0.1});
 const activeKey = (chat) => 'loom-board:' + chat;
 export function draftReferences(chat) {
@@ -351,6 +377,7 @@ class ChatBoard extends BoardScene {
     this.observer?.disconnect();
     firstViewObserver.unobserve(this);
     this.inView = false;
+    if (visibleBoards.delete(this)) scheduleAutoReplay();
     this.record?.views.delete(this);
     this.cancelDrag();
   }
@@ -363,6 +390,9 @@ class ChatBoard extends BoardScene {
   }
   init(r, phoneLayout, extraControls = []) {
     this.record = r;
+    this.addEventListener('focusout', event => {
+      if (!this.contains(event.relatedTarget)) scheduleAutoReplay();
+    });
     this.phoneLayout = phoneLayout;
     this.selected = draftReferences(r.chat).find((ref) => ref.id === r.id)?.selected ?? null;
     this.mode = 'select';
@@ -757,7 +787,7 @@ class ChatBoard extends BoardScene {
   async startReplay() {
     const r = this.record;
     if (this.replay || !r.replayId || this.replayButton.disabled) return;
-    this.loadingReplay = true;
+    this.setAttribute('data-loading-replay', '');
     this.syncReplayControls();
     try {
       if (r.dirty || r.saving) await flush(r);
@@ -768,14 +798,16 @@ class ChatBoard extends BoardScene {
       this.tip = '回放加载失败，请再试一次。';
       this.status();
     } finally {
-      this.loadingReplay = false;
+      this.removeAttribute('data-loading-replay');
       this.syncReplayControls();
+      scheduleAutoReplay();
     }
   }
   releaseSpatial() {
     clearTimeout(this.spatialIdle); this.spatialIdle = null;
     this.spatialApi?.dispose();
     this.spatialFrame?.remove();
+    this.spatialLoading = false;
     this.spatialFrame = this.spatialApi = this.spatialSource = null;
     if (this.spatialImage) this.spatialImage.hidden = !this.record.doc?.spatialPoster;
   }
@@ -789,7 +821,7 @@ class ChatBoard extends BoardScene {
     const unavailable = spatial && (!this.spatialApi || this.spatialApi.recording);
     if (spatial) this.editBtn.disabled = !this.spatialApi || Boolean(this.record.conflict);
     this.replayButton.hidden = !this.record.replayId;
-    this.replayButton.disabled = Boolean(this.loadingReplay || unavailable);
+    this.replayButton.disabled = this.hasAttribute('data-loading-replay') || unavailable;
   }
   syncSpatial() {
     if (!this.spatialSlot || this.replay) return;
@@ -831,8 +863,11 @@ class ChatBoard extends BoardScene {
     const frame = el('iframe');
     frame.className = 'board-spatial-frame';
     frame.title = doc.title + ' · 交互式三维画板';
+    this.spatialLoading = true;
     frame.onload = () => {
       if (this.spatialFrame !== frame) return;
+      this.spatialLoading = false;
+      scheduleAutoReplay();
       const api = frame.contentWindow.loomSpatialStudio;
       if (!api) { this.tip = '此浏览器无法启动三维画板，请检查 WebGL 是否可用。'; this.status(); return; }
       const project = r.doc?.spatial;
@@ -848,7 +883,6 @@ class ChatBoard extends BoardScene {
       this.spatialImage.hidden = true;
       this.syncSpatial();
       this.syncReplayControls();
-      playOnFirstView(r);
     };
     frame.src = '/spatial/index.html?view=board';
     this.spatialFrame = frame; this.spatialSlot.append(frame);
@@ -903,6 +937,7 @@ class ChatBoard extends BoardScene {
     if (this.spatialFrame) this.spatialFrame.inert = false;
     this.replay = null;
     this.removeAttribute('data-replaying');
+    scheduleAutoReplay();
     this.surface.setAttribute('tabindex', '0');
     if (this.isConnected) {
       this.update();
@@ -1069,7 +1104,7 @@ class ChatBoard extends BoardScene {
     const r = this.record;
     this.syncSpatial();
     this.syncReplayControls();
-    playOnFirstView(r);
+    if (this.inView) scheduleAutoReplay();
     if (r.doc) {
       if (!this.replay) this.surface.setAttribute('aria-label', r.doc.title);
       if (!this.initialTools) {
@@ -1174,8 +1209,9 @@ class ChatBoard extends BoardScene {
   }
   draw() {
     if (this.replay || (this.hasAttribute('data-spatial-inline') && !this.hasAttribute('data-spatial-annotations'))) return;
-    // Inline boards reserve their first frame for playback. List cards draw the latest revision immediately.
-    if (this.autoReplayEnabled && !this.surface.childElementCount && needsFirstReplay(this.record) && !this.matches(':focus-within')) return;
+    // Keep the first frame for an imminent replay. Waiting boards show their editable preview.
+    if (this.autoReplayEnabled && !this.surface.childElementCount && needsFirstReplay(this.record) &&
+        !this.matches(':focus-within') && (!this.inView || nextAutoReplay() === this.record)) return;
     const percent = Math.round((this.scale / paperUnit) * 100);
     const percentText = percent < 1 ? '<1%' : percent + '%';
     if (this.zoomValue.textContent !== percentText || !this.zoomValue.hasAttribute('aria-label')) {
@@ -1512,8 +1548,8 @@ document.addEventListener('visibilitychange', () => {
   for (const r of records.values()) {
     for (const view of r.views) view.syncSpatial();
     if (document.hidden) continue;
-    playOnFirstView(r);
     for (const view of r.views) if (view.inView && !view.surface.childElementCount) view.draw();
   }
+  scheduleAutoReplay();
 });
 setInterval(visibleRefresh, 15000);

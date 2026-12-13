@@ -121,14 +121,21 @@ try {
   assert.equal(await page.$(panel + ' [data-action="refresh"]'), null);
   await page.waitForSelector(rule(life.id), {timeout:9000});
   assert.deepEqual(calls.map(call => call.action), ['recommend', 'recommend'], 'Retry only the saved-data read');
-  await view('list');
-  assert.deepEqual(await page.$$eval(panel + ' header button', buttons => buttons.map(b => b.dataset.action)), ['new']);
+  const checkCollection = async () => {
+    await view('list');
+    assert.equal(await page.$(panel + ' :is(header, [data-action=new], [data-action=refresh])'), null);
+    assert.ok(await page.$eval(panel, el => Math.abs(el.querySelector('.recommend-scroll').getBoundingClientRect().top -
+      el.getBoundingClientRect().top) < 1), 'No title row or reserved space above the list');
+  };
+  await checkCollection();
   assert.ok(await page.$('#phoneRecommendTab[aria-pressed=true]'));
   assert.deepEqual(await page.$$eval('#phoneActivityContent > :not([hidden])', sections => sections.map(n => n.id)),
     ['phoneRecommendPanel']);
   for (const r of [math, tech, life]) {
-    const text = await page.$eval(rule(r.id), el => el.innerText);
-    assert.ok(text.includes(r.name) && text.includes(r.criteria), text);
+    assert.deepEqual(await page.$eval(rule(r.id), el => [
+      el.querySelector('strong').textContent, el.querySelector('.recommend-criteria').textContent,
+      el.textContent, el.querySelector('svg') === null,
+    ]), [r.name, r.criteria, r.name + r.criteria, true]);
   }
   await checkLayout('list');
   await page.tap(rule(math.id));
@@ -173,24 +180,28 @@ try {
   await page.waitForSelector(post + '[data-read=true]');
   await action('back');
   await view('list');
-  await action('new');
+  await page.tap(rule(life.id));
+  await view('feed');
+  await action('edit');
   await view('editor');
   const criteria = '只看包含可复现的几何计算代码的回答。';
   const nameField = panel + ' input[name=name]';
   const ruleField = panel + ' textarea[name=criteria]';
-  await page.type(nameField, '计算几何');
-  await page.type(ruleField, criteria);
+  for (const [field, value] of [[nameField, '计算几何'], [ruleField, criteria]]) {
+    await page.$eval(field, el => { el.focus(); el.select(); });
+    await page.keyboard.type(value);
+  }
   await checkLayout('editor');
   await action('preview');
   await page.waitForSelector(panel + ' .recommend-preview a');
   assert.equal(calls.find(c => c.action === 'preview').input.criteria, criteria);
-  assert.equal(store.snapshot().rules.length, 3, 'Preview must not save a stream');
+  assert.deepEqual(store.snapshot().rules.find(r => r.id === life.id), life, 'Preview must not change the stream');
   await checkLayout('preview');
   await action('save');
   await view('feed');
-  const added = store.snapshot().rules.at(-1);
-  assert.equal(added.name, '计算几何');
-  assert.equal(added.criteria, criteria);
+  const edited = store.snapshot().rules.find(r => r.id === life.id);
+  assert.equal(edited.name, '计算几何');
+  assert.equal(edited.criteria, criteria);
   await action('edit');
   await view('editor');
   await checkLayout('edit');
@@ -200,19 +211,31 @@ try {
   await view('feed');
   await action('back');
   await view('list');
-  assert.equal(store.snapshot().rules.length, 4);
-  assert.ok(await page.$eval(rule(added.id), el => el.innerText.includes('排除广告。')));
-  await page.tap(rule(added.id));
+  assert.equal(store.snapshot().rules.length, 3);
+  assert.ok(await page.$eval(rule(life.id), el => el.innerText.includes('排除广告。')));
+  await page.tap(rule(life.id));
   await view('feed');
   await action('edit');
   await view('editor');
   page.once('dialog', dialog => dialog.dismiss());
   await action('delete');
-  assert.equal(store.snapshot().rules.length, 4, 'Dismissing deletion keeps the stream');
+  assert.equal(store.snapshot().rules.length, 3, 'Dismissing deletion keeps the stream');
   page.once('dialog', dialog => dialog.accept());
   await action('delete');
-  await view('list');
-  assert.equal(store.snapshot().rules.length, 3);
+  await checkCollection();
+  assert.equal(store.snapshot().rules.length, 2);
+  for (const r of [math, tech]) {
+    await page.tap(rule(r.id));
+    await view('feed');
+    await action('edit');
+    await view('editor');
+    page.once('dialog', dialog => dialog.accept());
+    await action('delete');
+    await checkCollection();
+  }
+  assert.equal(store.snapshot().rules.length, 0);
+  assert.equal(await page.$(panel + ' button'), null);
+  assert.doesNotMatch(await page.$eval(panel, el => el.innerText), /新建推荐流|刷新/);
   await page.focus('#phoneRecommendTab');
   await page.keyboard.press('Home');
   await page.waitForSelector('#phoneActivityTab:focus');

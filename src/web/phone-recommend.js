@@ -12,13 +12,14 @@ globalThis.LoomPhoneRecommend = (() => {
     if (text) node.textContent = text;
     return node;
   }
-  function button(action, label, run, icon, iconOnly = false) {
+  function button(action, label, run, icon) {
     const node = el("button", "quiet");
     node.type = "button";
     node.dataset.action = action;
-    if (icon) node.append(LoomIcons.create(icon));
-    if (iconOnly) node.setAttribute("aria-label", label);
-    else node.append(label);
+    if (icon) {
+      node.append(LoomIcons.create(icon));
+      node.setAttribute("aria-label", label);
+    } else node.append(label);
     node.addEventListener("click", run);
     return node;
   }
@@ -41,7 +42,7 @@ globalThis.LoomPhoneRecommend = (() => {
   function create(panel, api, onUnauthorized) {
     const header = el("header"), status = el("p", "recommend-status"), body = el("div", "recommend-scroll");
     status.setAttribute("role", "status");
-    panel.replaceChildren(header, status, body);
+    panel.replaceChildren(status, body);
     let visible = false, selected, snapshot, editor, request, timer, saving;
     let listTop = 0, unread = false, before;
     function message(text) {
@@ -63,9 +64,9 @@ globalThis.LoomPhoneRecommend = (() => {
     }
     function title(view, label, ...actions) {
       panel.dataset.view = view;
-      header.replaceChildren(el("h2", "", label), ...actions);
-      if (view !== "list") header.prepend(button("back", view === "editor" ? "取消编辑" : "返回推荐流列表",
-        back, "arrow-left", true));
+      header.replaceChildren(button("back", view === "editor" ? "取消编辑" : "返回推荐流列表",
+        back, "arrow-left"), el("h2", "", label), ...actions);
+      if (!header.parentNode) panel.prepend(header);
     }
     function current() { return snapshot?.rules.find(rule => rule.id === selected); }
     function positionKey() { return "loom.phone.recommend." + selected + (unread ? ".unread" : ".all"); }
@@ -90,23 +91,20 @@ globalThis.LoomPhoneRecommend = (() => {
     body.addEventListener("scroll", remember, {passive:true});
 
     function collection() {
-      const add = button("new", "新建推荐流", () => edit(), "plus");
-      add.disabled = snapshot?.state === "accountChanged" || !snapshot;
-      title("list", "知乎推荐", add);
+      panel.dataset.view = "list";
+      header.remove();
       const list = el("ul", "recommend-rules");
       for (const rule of snapshot?.rules || []) {
         const li = el("li");
         const row = button("open", "", () => open(rule.id));
         row.dataset.rule = rule.id;
-        const count = rule.unread ? rule.unread + " 未读" : rule.total ? "已读完" : "暂无内容";
-        row.append(el("strong", "", rule.name), el("small", "", count),
-          LoomIcons.create("chevron-right"), el("span", "recommend-criteria", rule.criteria));
+        row.append(el("strong", "", rule.name), el("span", "recommend-criteria", rule.criteria));
         li.append(row);
         list.append(li);
       }
       body.replaceChildren(list);
-      if (snapshot && !snapshot.rules.length && !add.disabled)
-        body.append(el("p", "recommend-empty", "还没有推荐流。点「新建推荐流」写下想看的内容。"));
+      if (snapshot && !snapshot.rules.length && snapshot.state !== "accountChanged")
+        body.append(el("p", "recommend-empty", "还没有推荐流。可以在聊天里告诉我想看什么。"));
       body.scrollTop = listTop;
     }
     function article(post) {
@@ -192,11 +190,10 @@ globalThis.LoomPhoneRecommend = (() => {
     }
     function back() {
       if (saving) return;
-      if (editor && (editor.name.value !== (editor.rule?.name || "") || editor.criteria.value !== (editor.rule?.criteria || "")) &&
+      if (editor && (editor.name.value !== editor.rule.name || editor.criteria.value !== editor.rule.criteria) &&
           !confirm("放弃未保存的修改？")) return;
-      const id = editor && selected;
-      const filter = editor && unread;
-      open(id || null, Boolean(filter));
+      if (editor) open(selected, unread);
+      else open(null);
     }
     async function load({append = false, latest = false} = {}) {
       if (!visible || editor) return;
@@ -234,10 +231,10 @@ globalThis.LoomPhoneRecommend = (() => {
       stop();
       remember();
       message("");
-      const name = Object.assign(el("input"), {name:"name", maxLength:24, value:rule?.name || "",
+      const name = Object.assign(el("input"), {name:"name", maxLength:24, value:rule.name,
         placeholder:"例如，数学", autocomplete:"off", enterKeyHint:"next"});
       const criteria = Object.assign(el("textarea"), {name:"criteria", maxLength:500, rows:4,
-        value:rule?.criteria || "", placeholder:"例如，想看有推导过程的数学回答，排除课程推广。"});
+        value:rule.criteria, placeholder:"例如，想看有推导过程的数学回答，排除课程推广。"});
       const result = el("div", "recommend-preview");
       result.setAttribute("aria-live", "polite");
       const previewButton = button("preview", "预览", () => preview());
@@ -250,9 +247,9 @@ globalThis.LoomPhoneRecommend = (() => {
         node.append(input);
         return node;
       };
-      title("editor", rule ? "编辑推荐流" : "新建推荐流", previewButton, save);
-      fields.append(label("名称", name), label("筛选标准", criteria), hint, result);
-      if (rule) fields.append(button("delete", "删除推荐流", () => change("delete")));
+      title("editor", "编辑推荐流", previewButton, save);
+      fields.append(label("名称", name), label("筛选标准", criteria), hint, result,
+        button("delete", "删除推荐流", () => change("delete")));
       editor = {name, criteria, rule, result, previewButton};
       body.replaceChildren(fields);
       body.scrollTop = 0;
@@ -316,13 +313,13 @@ globalThis.LoomPhoneRecommend = (() => {
       editor.previewing = previewButton.disabled = false;
       const fields = panel.querySelectorAll("button, input, textarea");
       fields.forEach(node => node.disabled = true);
-      const payload = remove ? {id:rule.id} : {id:rule?.id, name:name.value.trim(), criteria:criteria.value.trim()};
+      const payload = remove ? {id:rule.id} : {id:rule.id, name:name.value.trim(), criteria:criteria.value.trim()};
       const task = saving = send(action, payload, {limit:pageSize});
       message(remove ? "正在删除…" : "正在保存…");
       try {
         const data = await task;
         if (task !== saving) return;
-        if (rule && (remove || rule.criteria !== payload.criteria)) {
+        if (remove || rule.criteria !== payload.criteria) {
           try {
             for (const suffix of [".all", ".unread"]) localStorage.removeItem("loom.phone.recommend." + rule.id + suffix);
           } catch { /* No saved positions. */ }
@@ -353,6 +350,7 @@ globalThis.LoomPhoneRecommend = (() => {
     }
     function reset() {
       show(false);
+      header.remove();
       header.replaceChildren();
       body.replaceChildren();
       message("");

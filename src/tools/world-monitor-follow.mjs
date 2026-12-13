@@ -3,6 +3,7 @@ import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {root} from './paths.mjs';
 import {collectInWorker, eventKey, openFollowLogin} from './world-monitor-follow-browser.mjs';
+import {openDiscovery} from './world-monitor-follow-reading.mjs';
 
 const minute = 60_000;
 const interval = 5 * minute;
@@ -14,7 +15,7 @@ function actionTime(label, observed) {
   return null;
 }
 
-export function openFollowStore(file) {
+export function openFollowStore(file, {discovery = false} = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000');
   db.exec('CREATE TABLE IF NOT EXISTS activity (id TEXT PRIMARY KEY, url TEXT NOT NULL, observed INTEGER NOT NULL, ' +
@@ -25,9 +26,10 @@ export function openFollowStore(file) {
   const write = db.prepare('INSERT OR REPLACE INTO settings VALUES (?,?)');
   const get = key => JSON.parse(read.get(key)?.value ?? 'null');
   const set = (key, value) => write.run(key, JSON.stringify(value));
+  const reading = discovery ? openDiscovery(db,get,set) : null;
   const insert = db.prepare('INSERT INTO activity(id,url,observed,actionAt,position,data) VALUES (?,?,?,?,?,?) ' +
     'ON CONFLICT(id) DO UPDATE SET data=excluded.data, actionAt=coalesce(activity.actionAt,excluded.actionAt)');
-  return {get,set,close:() => db.close(), previous:() => new Set(get('cursor') ?? []),
+  return {get,set,reading,close:() => db.close(), previous:() => new Set(get('cursor') ?? []),
     record(batch, now = Date.now()) {
       db.exec('BEGIN IMMEDIATE');
       try {
@@ -43,12 +45,15 @@ export function openFollowStore(file) {
         set('state', 'ready');
         if (batch.gap) set('gap', now);
         db.exec('COMMIT');
+        reading?.invalidate();
       } catch (error) { db.exec('ROLLBACK'); throw error; }
     },
     snapshot() {
+      if (get('state') === 'accountChanged') return {activity:[], originals:[], state:'accountChanged',
+        lastSuccess:null, lastAttempt:get('attempt'), lastGap:null, brief:null, briefState:null};
       const activity = db.prepare('SELECT observed,actionAt,data FROM activity ORDER BY coalesce(actionAt,observed) DESC, observed DESC, position LIMIT 100')
         .all().map(({observed,actionAt,data}) => {
-          const {actorKey, ...row} = JSON.parse(data);
+          const {actorKey, authorKey, authorFollowed, ...row} = JSON.parse(data);
           return {...row, observed, actionAt};
         });
       const groups = new Map();
@@ -87,9 +92,9 @@ export function startFollowService(synthesize, PendingError, source = 'follow') 
   if (!['follow','self'].includes(source)) throw Error('Unknown Zhihu activity source');
   const directory = path.join(root, 'state/worldmonitor/private');
   mkdirSync(directory, {recursive:true});
-  const store = openFollowStore(path.join(directory, 'zhihu-' + source + '.sqlite'));
+  const store = openFollowStore(path.join(directory, 'zhihu-' + source + '.sqlite'), {discovery:source === 'follow'});
   const stop = new AbortController();
-  let collecting, analyzing, login, closed = false;
+  let collecting, analyzing, discovering, login, closed = false;
   async function collect() {
     store.set('attempt', Date.now());
     try {
@@ -135,7 +140,13 @@ export function startFollowService(synthesize, PendingError, source = 'follow') 
     collecting = collect().finally(() => { collecting = null; if (!closed) checkBrief(); });
   }
   function checkBrief() {
+    if (closed || store.get('state') === 'accountChanged') return;
     if (!analyzing && !closed) analyzing = analyze().catch(() => {}).finally(() => { analyzing = null; });
+    if (store.reading && !collecting && !discovering && !closed) {
+      discovering = store.reading.run({signal:stop.signal,synthesize,PendingError})
+        .catch(() => { if (!closed) store.set('discoveryState','unavailable'); })
+        .finally(() => { discovering = null; });
+    }
   }
   const timer = setInterval(() => { refresh(); checkBrief(); }, minute);
   timer.unref();
@@ -145,8 +156,10 @@ export function startFollowService(synthesize, PendingError, source = 'follow') 
     snapshot() {
       const data = store.snapshot();
       if (data.brief) delete data.brief.sourceKey;
+      if (store.reading && data.state !== 'accountChanged') data.discovery = store.reading.snapshot();
       return {...data, collecting:Boolean(collecting)};
     },
+    feedback:input => Boolean(store.reading?.feedback(input)),
     refresh:() => refresh(true),
     async openLogin() {
       if (closed || !['login','accountChanged'].includes(store.get('state'))) return;

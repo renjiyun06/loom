@@ -7,3 +7,122 @@
 :is([data-panel="zhihu-follow"], [data-panel="zhihu-self"]) .item-title {
   overflow-wrap: anywhere;
 }
+
+.zh-tabs.panel-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  mask-image: none;
+  padding: 0;
+}
+
+.zh-tabs .panel-tab {
+  flex: 1;
+  min-height: 36px;
+  justify-content: center;
+  padding-inline: 4px;
+}
+
+.zh-discovery {
+  padding-top: 3px;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+  font-size: calc(var(--fs-sm) * var(--wm-panel-effective-scale, 1));
+}
+
+.zh-row .item-title {
+  font-weight: var(--fw-strong);
+}
+
+.zh-row .item-snippet {
+  line-height: inherit;
+}
+
+.zh-lead {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.zh-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 5px;
+}
+
+.zh-toggle {
+  font: inherit;
+  color: var(--text);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.zh-toggle::before {
+  display: inline-block;
+  content: '›';
+  margin-right: 5px;
+  color: var(--accent);
+}
+
+.zh-toggle[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+
+.zh-discovery :is(.panel-filter, .zh-toggle) {
+  min-height: 28px;
+}
+
+.zh-discovery .panel-filter[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: currentColor;
+}
+
+.zh-discovery .panel-filter[aria-disabled="true"] {
+  opacity: .6;
+  cursor: wait;
+}
+
+.zh-evidence {
+  margin-top: 6px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  user-select: text;
+}
+
+.zh-source + .zh-source {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+
+.zh-source > * {
+  margin-top: 4px;
+}
+
+.zh-signals {
+  color: var(--text-dim);
+}
+
+.zh-link {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+.zh-discovery :is(.zh-link, .zh-toggle, .item-title):focus-visible,
+.zh-tabs .panel-tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+@media (pointer: coarse) {
+  .zh-discovery :is(.panel-filter, .zh-toggle), .zh-tabs .panel-tab {
+    min-height: 36px;
+  }
+}

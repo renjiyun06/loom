@@ -996,7 +996,20 @@ function loomBootstrapPlugin(): Plugin {
             const action = activityRoute[2];
             if (action === 'refresh' && req.method === 'POST') service.refresh();
             else if (action === 'login' && req.method === 'POST') await service.openLogin();
-            else if (action !== undefined || req.method !== 'GET') return void res.writeHead(405).end();
+            else if (activityRoute[1] === 'follow' && action === 'feedback' && req.method === 'POST') {
+              if (req.headers['content-type']?.split(';')[0] !== 'application/json') return void res.writeHead(415).end();
+              const chunks: Buffer[] = [];
+              let size = 0;
+              for await (const chunk of req) {
+                size += chunk.length;
+                if (size > 2048) return void res.writeHead(413).end();
+                chunks.push(chunk);
+              }
+              let input;
+              try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+              catch { return void res.writeHead(400).end(); }
+              if (!input || !service.feedback(input)) return void res.writeHead(400).end();
+            } else if (action !== undefined || req.method !== 'GET') return void res.writeHead(405).end();
             res.writeHead(200, {'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(service.snapshot()));
           } catch { res.writeHead(503).end(); }
           return;

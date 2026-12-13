@@ -4,15 +4,82 @@ import {sessionBrowser} from './session-browser.mjs';
 
 const followUrl = 'https://www.zhihu.com/follow';
 
-// Serialized into the browser. Only accept the selected feed's own cards and
-// permalinks, never recommendations, quoted links or a profile sidebar.
-export function readFollowPage(profile = null) {
+// Serialized into the browser. Keep the actor, the writer and the subject
+// of the post distinct, even on pages containing several other answers.
+export function readFollowPage(profile = null, original = null) {
   const clean = (value, limit = 250) => (value ?? '').replace(/[\u200b-\u200d]/g, '').replace(/\s+/g, ' ').trim().slice(0, limit);
   if (/\/(signin|account\/unhuman|captcha)(\/|$)/.test(location.pathname) ||
       document.querySelector('.SignFlow, .Captcha-container, .VerificationCode, iframe[src*="captcha"]') ||
       /安全验证|访问异常/.test(document.title)) return {state:'login'};
-  if (location.origin !== 'https://www.zhihu.com') return {state:'waiting'};
   if (document.querySelector('.AppHeader-login, .AppHeader-unlogin')) return {state:'login'};
+  function identity(link) {
+    if (!link) return null;
+    try {
+      const url = new URL(link.href || link.content, location.href);
+      const key = url.pathname.replace(/\/$/, '');
+      if (url.origin === 'https://www.zhihu.com' && /^\/(people|org)\/[\w.~-]+$/.test(key) &&
+          !/^\/people\/(0|anonymous)$/.test(key)) return key;
+    } catch {}
+    return null;
+  }
+  function writer(item, card) {
+    // The follow page places the byline outside .ContentItem, with a
+    // separate, empty avatar link before the actual name.
+    const info = [...item.querySelectorAll('.AuthorInfo')].find(node =>
+      !node.closest('.RichText, .CommentItem') && node.closest('.ContentItem, article.Post-Main, .QuestionHeader') === item)
+      ?? card?.querySelector('.FeedSource-byline');
+    const links = [...(info?.querySelectorAll('.UserLink-link[href]') ?? [])];
+    const link = links.find(a => clean(a.textContent)) ?? links[0];
+    const author = clean(link?.textContent) || clean(info?.querySelector('meta[itemprop="name"]')?.content);
+    const authorKey = identity(link ?? info?.querySelector('meta[itemprop="url"]'));
+    const control = (info?.closest('.Post-Author, .PinItem-author') ?? info)?.querySelector('button.FollowButton');
+    const label = clean(control?.textContent).replace(/\s/g,'');
+    const authorFollowed = !authorKey ? null : /^(已关注|互相关注|取消关注)$/.test(label) ? true :
+      /^\+?关注(他|她|它)?$/.test(label) ? false : null;
+    return {author, authorKey, authorFollowed};
+  }
+  function publication(item) {
+    const meta = item.querySelector('meta[itemprop="datePublished"], meta[itemprop="dateCreated"]');
+    const label = item.querySelector('.ContentItem-time a[data-tooltip]')?.dataset.tooltip;
+    return meta?.content || /^发布于\s*(\d{4}-\d\d-\d\d \d\d:\d\d)/.exec(label)?.[1] || '';
+  }
+  // Content metadata may also contain a link to the writer or a quoted
+  // post. Only consider permalinks on the requested item itself.
+  function pathsFor(item, anchor) {
+    const links = [...item.querySelectorAll('meta[itemprop="url"]')].filter(node =>
+      !node.closest('.RichText') && node.closest('.ContentItem, article.Post-Main') === item).map(node => node.content);
+    if (anchor && !anchor.closest('.RichText') && anchor.closest('.ContentItem, article.Post-Main') === item) links.unshift(anchor.href);
+    return links.flatMap(value => {
+      try {
+        const u = new URL(value, location.href);
+        if (!['www.zhihu.com','zhuanlan.zhihu.com','zhihu.com'].includes(u.hostname)) return [];
+        return [u.pathname.replace(/\/$/, '')];
+      } catch { return []; }
+    });
+  }
+  if (original) {
+    const path = location.pathname.replace(/\/$/, '');
+    if (location.origin + path !== original || document.readyState === 'loading') return {state:'waiting'};
+    let item, text;
+    if (path.startsWith('/p/')) {
+      item = document.querySelector('article.Post-Main');
+      const links = item && pathsFor(item).filter(url => /^\/p\/\d+$/.test(url));
+      if (links?.length && !links.includes(path)) return {state:'waiting'};
+      text = item?.querySelector('.Post-RichText');
+    } else if (path.includes('/answer/') || path.startsWith('/pin/')) {
+      const selector = path.startsWith('/pin/') ? '.ContentItem.PinItem' : '.ContentItem.AnswerItem';
+      item = [...document.querySelectorAll(selector)].find(el =>
+        pathsFor(el,el.querySelector('.ContentItem-time a[href]')).includes(path));
+      text = item?.querySelector('.RichContent-inner .RichText, .CopyrightRichText-richText, .PinItem-content .RichText');
+    } else if (/^\/question\/\d+$/.test(path)) {
+      item = document.querySelector('.QuestionHeader');
+      text = item?.querySelector('.QuestionHeader-detail .RichText');
+    }
+    if (!item) return {state:'waiting'};
+    const body = clean(text?.innerText || text?.textContent, 6000);
+    return {state:'ready', row:{url:original, ...writer(item), body, published:publication(item)}};
+  }
+  if (location.origin !== 'https://www.zhihu.com') return {state:'waiting'};
   const root = profile ? document.querySelector('#Profile-activities') : document;
   const owner = profile && clean(document.querySelector('.ProfileHeader-name')?.textContent, 90);
   if (profile) {
@@ -32,24 +99,17 @@ export function readFollowPage(profile = null) {
       action = clean(label?.textContent);
       when = clean(label?.nextElementSibling?.textContent);
     } else {
-      actors = [...source.querySelectorAll('.UserLink a[href]')].map(a => ({actor:clean(a.textContent, 90), actorKey:new URL(a.href).pathname}));
+      actors = [...source.querySelectorAll('.UserLink a[href]')]
+        .map(a => ({actor:clean(a.textContent, 90), actorKey:identity(a)})).filter(a => a.actor && a.actorKey);
       const line = source.cloneNode(true);
       line.querySelectorAll('.UserLink, img, svg').forEach(node => node.remove());
-      [action, when] = clean(line.textContent).split(/\s*[·•]\s*/);
+      [action, when] = clean(line.textContent).replace(/^[、，,\s]+/, '').split(/\s*[·•]\s*/);
     }
     if (!action || !actors.length) continue;
     const heading = item.querySelector('.ContentItem-title');
     const anchor = item.matches('.PinItem') ? item.querySelector('.ContentItem-time a[href*="/pin/"]') :
       heading?.querySelector('a[href*="/answer/"], a[href*="zhuanlan.zhihu.com/p/"]') ?? heading?.querySelector('a[href]');
-    const links = [...item.querySelectorAll('meta[itemprop="url"]')].map(node => node.content);
-    if (anchor) links.push(anchor.href);
-    const paths = links.flatMap(value => {
-      try {
-        const u = new URL(value, location.href);
-        if (!['www.zhihu.com','zhuanlan.zhihu.com','zhihu.com'].includes(u.hostname)) return [];
-        return [u.pathname.replace(/\/$/, '')];
-      } catch { return []; }
-    });
+    const paths = pathsFor(item, anchor);
     const path = paths.find(p => /^\/question\/\d+\/answer\/\d+$/.test(p)) ??
       paths.find(p => /^\/(pin|p|question|zvideo)\/\d+$/.test(p));
     if (!path) continue;
@@ -58,16 +118,18 @@ export function readFollowPage(profile = null) {
     const url = (kind === '文章' ? 'https://zhuanlan.zhihu.com' : 'https://www.zhihu.com') + path;
     const excerpt = clean(item.querySelector('.RichContent-inner .RichText, .RichContent-inner')?.textContent, 380);
     const title = clean(heading?.textContent) || excerpt.slice(0, 65) || kind;
-    const author = clean(item.querySelector('.AuthorInfo meta[itemprop="name"]')?.content ||
-      item.querySelector('.AuthorInfo .UserLink-link')?.textContent ||
-      card.querySelector('.FeedSource-byline .UserLink-link')?.textContent);
-    const published = item.querySelector('meta[itemprop="datePublished"]')?.content || '';
+    const by = writer(item, card);
+    if (!by.author && !by.authorKey && actors.length === 1 && /^(发布|回答|添加|发表|提出|写了)/.test(action)) {
+      by.author = actors[0].actor;
+      by.authorKey = actors[0].actorKey;
+    }
+    const published = publication(item);
     // Zhihu renders profile operation times in this browser's local time.
     const stamp = profile && /^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/.test(when) ? Date.parse(when.replace(' ','T')) : null;
     for (const {actor, actorKey} of actors) {
       rows.push({actor, actorKey, ...(Number.isFinite(stamp) ? {operationTime:stamp} : {}),
         action:clean(action, 80), when:clean(when, 60), title, excerpt, url, kind,
-        author:author || (/^(发布|回答|添加|发表)/.test(action) ? actor : ''), published});
+        ...by, published});
     }
   }
   if (rows.length) return {state:'ready', rows};
@@ -77,15 +139,18 @@ export function readFollowPage(profile = null) {
 
 // Resolve the current account via the menu actually presented by Zhihu. Do
 // not derive identity from a suggested person's link, an avatar, or cookies.
-function accountMenu() {
-  if (location.origin !== 'https://www.zhihu.com') return {state:'waiting'};
+export function accountMenu(expected, boundProfile) {
   if (/\/(signin|account\/unhuman|captcha)(\/|$)/.test(location.pathname) ||
-      document.querySelector('.AppHeader-login, .AppHeader-unlogin, .SignFlow, .Captcha-container, iframe[src*="captcha"]') ||
+      document.querySelector('.AppHeader-login, .AppHeader-unlogin, .SignFlow, .Captcha-container, .VerificationCode, iframe[src*="captcha"]') ||
       /安全验证|访问异常/.test(document.title)) return {state:'login'};
+  if (location.origin + location.pathname.replace(/\/$/, '') !== expected || document.readyState === 'loading') return {state:'waiting'};
   const link = [...document.querySelectorAll('a.AppHeaderProfileMenu-item')].find(a => a.textContent.trim() === '我的主页');
   if (link) {
     const url = new URL(link.href);
-    if (url.origin === location.origin && /^\/people\/[^/?#]+$/.test(url.pathname)) return {state:'ready', profile:url.pathname};
+    if (url.origin === 'https://www.zhihu.com' && /^\/people\/[\w.~-]+$/.test(url.pathname)) {
+      if (boundProfile && url.pathname !== boundProfile) return {state:'accountChanged'};
+      return {state:'ready', profile:url.pathname};
+    }
   }
   const button = document.querySelector('button.AppHeader-profileEntry');
   if (button?.getAttribute('aria-expanded') === 'false') button.click();
@@ -160,7 +225,7 @@ export async function createHiddenReadingTarget(connection) {
   }
 }
 
-export async function collectFollowPage(previous, stopSignal, source = 'follow', boundProfile = null) {
+async function withReadingPage(stopSignal, read) {
   const signal = AbortSignal.any([stopSignal, AbortSignal.timeout(65_000)]);
   const connection = await connect('background', signal);
   // Closing this socket also releases its hidden target, even on timeout.
@@ -174,17 +239,26 @@ export async function collectFollowPage(previous, stopSignal, source = 'follow',
       return reply.result.value;
     };
     await page('Emulation.setDeviceMetricsOverride', {width:1280,height:900,deviceScaleFactor:1,mobile:false});
-    let profile = null;
-    await page('Page.navigate', {url:followUrl});
-    if (source === 'self') {
+    async function identify(url, boundProfile) {
+      await page('Page.navigate', {url});
+      const expression = '(' + accountMenu.toString() + ')(' + JSON.stringify(url) + ',' + JSON.stringify(boundProfile) + ')';
       for (let poll = 0; poll < 30; poll++) {
-        const identity = await evaluate('(' + accountMenu.toString() + ')()');
-        if (identity?.state === 'login') return {state:'login'};
-        if (identity?.profile) { profile = identity.profile; break; }
+        const identity = await evaluate(expression);
+        if (identity && identity.state !== 'waiting') return identity;
         await delay(400, undefined, {signal});
       }
-      if (!profile) throw Error('Own profile menu unavailable');
-      if (boundProfile && profile !== boundProfile) return {state:'accountChanged'};
+      throw Error('Own profile menu unavailable');
+    }
+    return await read({signal, page, evaluate, identify});
+  } finally { connection.close(); }
+}
+
+export async function collectFollowPage(previous, stopSignal, source = 'follow', boundProfile = null) {
+  return withReadingPage(stopSignal, async ({signal, page, evaluate, identify}) => {
+    const account = await identify(followUrl, boundProfile);
+    if (account.state !== 'ready') return account;
+    const profile = source === 'self' ? account.profile : null;
+    if (profile) {
       // Chrome does not deliver intersection notifications in a windowless
       // target. Let this profile page use its own scroll-based loading path.
       const profileUrl = new URL(profile, followUrl).href;
@@ -214,15 +288,57 @@ export async function collectFollowPage(previous, stopSignal, source = 'follow',
       if (overlap || (!previous.size && seen.size >= 20) || (round && seen.size === size)) break;
       await evaluate('window.scrollTo({top:document.scrollingElement.scrollHeight,behavior:"instant"})');
     }
-    return {state:'ready', rows:[...seen.values()], profile, gap:previous.size > 0 && ![...seen.keys()].some(key => previous.has(key))};
-  } finally { connection.close(); }
+    return {state:'ready', rows:[...seen.values()], profile:account.profile, gap:previous.size > 0 && ![...seen.keys()].some(key => previous.has(key))};
+  });
+}
+
+// Never accept a redirect, a recommendation for another answer, or metadata
+// from a different signed-in account as an update to the original.
+async function enrichOriginals(urls, stopSignal, boundProfile) {
+  return withReadingPage(stopSignal, async ({signal, evaluate, identify}) => {
+    const rows = [];
+    for (const url of urls) {
+      if (url !== urls[0]) await delay(1200, undefined, {signal});
+      try {
+        const account = await identify(url, boundProfile);
+        if (account.state !== 'ready') return {state:account.state, rows:[]};
+        const expression = '(' + readFollowPage.toString() + ')(null,' + JSON.stringify(url) + ')';
+        for (let poll = 0; poll < 8; poll++) {
+          const result = await evaluate(expression);
+          if (result?.state === 'login') return {state:'login', rows:[]};
+          // The writer is rendered before the personal follow control.
+          // Give it time to load; never turn a missing button into "false".
+          if (result?.row && (result.row.authorFollowed !== null || poll >= 4)) {
+            rows.push(result.row);
+            break;
+          }
+          await delay(400, undefined, {signal});
+        }
+      } catch {
+        // An unavailable/deleted original need not discard other valid reads.
+        signal.throwIfAborted();
+      }
+    }
+    return {state:'ready', rows};
+  });
 }
 
 // Vite can spend its first minute compiling the dashboard. Keep the browser's
 // navigation, deadline and socket on an event loop independent of that work.
 export function collectInWorker(previous, signal, source = 'follow', boundProfile = null) {
+  return readInWorker({task:'zhihu-follow', previous:[...previous], source, boundProfile}, signal);
+}
+
+export function enrichInWorker(urls, signal, boundProfile) {
+  const safe = [...new Set(urls)].filter(url => typeof url === 'string' &&
+    /^https:\/\/(?:www\.zhihu\.com\/(?:question\/\d+(?:\/answer\/\d+)?|pin\/\d+)|zhuanlan\.zhihu\.com\/p\/\d+)$/.test(url)).slice(0, 3);
+  if (!safe.length || !boundProfile) return Promise.resolve({state:'ready', rows:[]});
+  return readInWorker({task:'zhihu-originals', urls:safe, boundProfile}, signal);
+}
+
+function readInWorker(data, signal) {
   signal.throwIfAborted();
-  const worker = new Worker(new URL(import.meta.url), {workerData:{task:'zhihu-follow', previous:[...previous], source, boundProfile}, execArgv:[]});
+  const worker = new Worker(new URL(import.meta.url), {workerData:data, execArgv:[]});
   return new Promise((resolve, reject) => {
     const cancel = () => { void worker.terminate(); };
     signal.addEventListener('abort', cancel, {once:true});
@@ -238,4 +354,6 @@ export function collectInWorker(previous, signal, source = 'follow', boundProfil
 if (parentPort && workerData?.task === 'zhihu-follow') {
   const outcome = await collectFollowPage(new Set(workerData.previous), new AbortController().signal, workerData.source, workerData.boundProfile);
   parentPort.postMessage(outcome);
+} else if (parentPort && workerData?.task === 'zhihu-originals') {
+  parentPort.postMessage(await enrichOriginals(workerData.urls, new AbortController().signal, workerData.boundProfile));
 }

@@ -10,13 +10,11 @@
   container: recommend / size;
 }
 .phone-recommend {
-  header, .recommend-meta {
+  header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: .25rem;
-  }
-  header {
     flex: none;
     min-height: 2.875rem;
     padding: .3rem .4rem .15rem .15rem;
@@ -122,9 +120,20 @@
     font-size: var(--type-caption);
     color: var(--muted);
   }
-  .recommend-meta { margin-top: auto; }
-  .recommend-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .recommend-meta button { font-size: inherit; margin-right: -.45rem; }
+  .recommend-meta { margin-top: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .recommend-feedback {
+    display: flex;
+    gap: .5rem;
+    padding-block: .25rem .1rem;
+    border-top: var(--border-width) solid var(--line);
+  }
+  .recommend-feedback button { flex: 1; min-width: 0; padding-inline: .25rem; }
+  .recommend-feedback [aria-pressed="false"] svg { display: none; }
+  .recommend-feedback [aria-pressed="true"] {
+    color: var(--ink);
+    background: var(--active);
+    font-weight: var(--weight-emphasis);
+  }
 }
 @container recommend (height < 220px) {
   .phone-recommend header { min-height: 2.25rem; padding-block: 0; }

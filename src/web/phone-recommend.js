@@ -117,6 +117,56 @@ globalThis.LoomPhoneRecommend = (() => {
         body.append(el("p", "recommend-empty", "还没有推荐流。可以在聊天里告诉我想看什么。"));
       body.scrollTop = listTop;
     }
+    async function save(post, change) {
+      const rule = selected;
+      try {
+        const data = await send("read", {id:post.id, ...change}, {rule, limit:1}, {keepalive:true});
+        if (rule !== selected || !snapshot?.items.includes(post) || data.rule !== rule) {
+          // A refresh or stream switch can race the write. Refresh only if
+          // the current view could now have a stale copy of this article.
+          if (visible && selected && (rule === selected || change.read)) load();
+          return false;
+        }
+        snapshot.rules = data.rules;
+        Object.assign(post, change);
+        return true;
+      } catch (error) {
+        if (visible && selected === rule) failed(error);
+        return false;
+      }
+    }
+    const reading = new WeakSet();
+    async function markRead(post) {
+      if (post.read || reading.has(post)) return;
+      reading.add(post);
+      if (await save(post, {read:true})) {
+        const row = rail?.querySelector('[data-post="' + post.id + '"]');
+        if (row) row.dataset.read = "true";
+      }
+      reading.delete(post);
+    }
+    function feedbackButtons(post) {
+      const group = el("div", "recommend-feedback");
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", "评价这条推荐");
+      const options = [["less", "不感兴趣"], ["useful", "正合我意"]];
+      const choices = options.map(([value, label]) => {
+        const choice = button(value, label, async () => {
+          const feedback = post.feedback === value ? null : value;
+          for (const node of choices) node.disabled = true;
+          await save(post, {feedback});
+          for (const node of choices) {
+            node.setAttribute("aria-pressed", String(post.feedback === node.dataset.action));
+            node.disabled = false;
+          }
+        });
+        choice.prepend(LoomIcons.create("check"));
+        choice.setAttribute("aria-pressed", String(post.feedback === value));
+        return choice;
+      });
+      group.append(...choices);
+      return group;
+    }
     function article(post) {
       const row = el("li");
       row.dataset.post = post.id;
@@ -125,33 +175,14 @@ globalThis.LoomPhoneRecommend = (() => {
       card.addEventListener("scroll", () => {
         if (rail?.children[index] === row) remember();
       }, {passive:true});
-      const meta = el("div", "recommend-meta");
-      const mark = button("read", post.read ? "标为未读" : "标为已读", () => update(!post.read));
-      async function update(read) {
-        if (mark.disabled || post.read === read) return;
-        mark.disabled = true;
-        try {
-          const data = await send("read", {id:post.id, read}, {rule:selected, limit:1}, {keepalive:true});
-          if (!body.contains(row)) {
-            // The reader may return to the collection before the write lands.
-            if (snapshot && visible) load();
-            return;
-          }
-          if (data.rule !== selected) return load();
-          snapshot.rules = data.rules;
-          post.read = read;
-          row.dataset.read = read;
-          mark.textContent = read ? "标为未读" : "标为已读";
-        } catch (error) { if (body.contains(row)) failed(error); }
-        finally { mark.disabled = false; }
-      }
-      meta.append(el("span", "", [post.author, post.kind, post.seenAt && time.format(post.seenAt)].filter(Boolean).join(" · ")), mark);
+      const meta = el("div", "recommend-meta",
+        [post.author, post.kind, post.seenAt && time.format(post.seenAt)].filter(Boolean).join(" · "));
       const link = original(post);
-      link.addEventListener("click", () => update(true));
+      link.addEventListener("click", () => markRead(post));
       const summary = post.summary?.trim();
       const text = el("p", "recommend-summary", summary || (post.kind === "视频" ? "视频暂无文字总结" : "待全文复核"));
       text.toggleAttribute("data-pending", !summary);
-      card.append(link, text, meta);
+      card.append(link, text, meta, feedbackButtons(post));
       row.append(card);
       row.inert = true;
       return row;
@@ -180,10 +211,17 @@ globalThis.LoomPhoneRecommend = (() => {
       // Append before the last swipe, leaving the current snap target in place.
       if (rail && snapshot.more && index >= rail.childElementCount - 3 && !request) load({append:true});
     }
+    function turn(at) {
+      if (!rail?.children[at] || at === index) return;
+      markRead(snapshot.items[index]);
+      activate(at);
+    }
     function go(at, offset) {
       if (!rail?.children[at]) return;
       align(at);
-      if (offset != null) rail.children[at].firstElementChild.scrollTop = offset;
+      // Restoring a position or jumping to the newest card is not a page turn.
+      if (offset == null) return turn(at);
+      rail.children[at].firstElementChild.scrollTop = offset;
       activate(at);
     }
     function feed(data, append, anchor) {
@@ -203,11 +241,28 @@ globalThis.LoomPhoneRecommend = (() => {
       header.append(previous, counter, next);
       rail = el("ul", "recommend-articles");
       rail.append(...data.items.map(article));
-      rail.addEventListener("scroll", event => {
-        if (event.target !== rail || !railWidth || rail.getBoundingClientRect().width !== railWidth) return;
-        const at = Math.round(rail.scrollLeft / railWidth);
-        if (at !== index && rail.children[at]) activate(at);
-      }, {passive:true});
+      const list = rail;
+      const settled = () => {
+        if (!visible || list !== rail || !railWidth || list.getBoundingClientRect().width !== railWidth) return;
+        const at = Math.round(list.scrollLeft / railWidth);
+        if (Math.abs(list.scrollLeft - at * railWidth) <= 1) turn(at);
+      };
+      // Only a completed snap counts. Reversing a drag must leave the article unread.
+      if ("onscrollend" in list) list.addEventListener("scrollend", settled);
+      else {
+        let timeout, touching = false;
+        const schedule = () => {
+          clearTimeout(timeout);
+          if (!touching) timeout = setTimeout(settled, 100);
+        };
+        const touch = event => {
+          touching = event.touches.length > 0;
+          schedule();
+        };
+        for (const type of ["touchstart", "touchend", "touchcancel"])
+          list.addEventListener(type, touch, {passive:true});
+        list.addEventListener("scroll", schedule, {passive:true});
+      }
       body.replaceChildren(rail);
       const at = anchor ? data.items.findIndex(item => item.id === anchor.id) : -1;
       if (at < 0) go(0, 0);

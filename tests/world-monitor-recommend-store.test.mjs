@@ -91,6 +91,39 @@ test('one original can match several rules with shared read state and independen
   assert.equal(db.snapshot({rule, unread:true}).items.length, 2);
 });
 
+test('feedback persists per stream, can be changed or cleared and does not affect read state', t => {
+  const folder = mkdtempDisposableSync(join(tmpdir(), 'loom-recommend-feedback-'));
+  const file = join(folder.path, 'test.sqlite');
+  let db = openRecommendations(file);
+  t.after(() => { db.close(); folder.remove(); });
+  collect(db,feed(answer(1)),start);
+  decide(db,db.nextBatch(),[[0,1]]);
+  const {items:[{id}],rules:[math,tech,life]} = db.snapshot();
+  const first = rule => db.snapshot({rule:rule.id}).items[0];
+  db.setFeedback(math.id,{id,feedback:'useful'});
+  assert.equal(first(tech).feedback,null);
+  db.setFeedback(tech.id,{id,feedback:'less'});
+  db.close();
+  db = openRecommendations(file);
+  assert.equal(first(math).feedback,'useful');
+  assert.equal(first(tech).feedback,'less');
+  assert.equal(first(tech).read,false);
+  const before = db.snapshot();
+  for (const rule of [undefined,'','missing',life.id])
+    assert.throws(()=>db.setFeedback(rule,{id,feedback:'less'}),{status:400});
+  for (const input of [null,{id},{id,feedback:'bad'},{id,feedback:false},
+    {id:String(id),feedback:null},{id:id+1,feedback:'less'}])
+    assert.throws(()=>db.setFeedback(math.id,input),{status:400});
+  assert.deepEqual(db.snapshot(),before);
+  db.markRead({id,read:true});
+  db.setFeedback(math.id,{id,feedback:'less'});
+  assert.equal(first(math).feedback,'less');
+  db.setFeedback(math.id,{id,feedback:null});
+  assert.equal(first(math).feedback,null);
+  assert.equal(first(tech).feedback,'less');
+  assert.equal(first(math).read,true);
+});
+
 test('late decisions skip edited or deleted rules, leaving unaffected matches intact', t => {
   const db = open(t);
   collect(db,feed(answer(1), answer(2)), start);
@@ -222,6 +255,9 @@ test('legacy hits remain readable but all card-only decisions and truncated deta
   let db=openRecommendations(file);
   t.after(()=>{ db.close(); folder.remove(); });
   const migrated=db.snapshot();
+  assert.equal(migrated.items[0].feedback,null);
+  db.setFeedback('a',{id:2,feedback:'useful'});
+  assert.throws(()=>db.setFeedback('a',{id:4,feedback:'useful'}),{status:400});
   assert.equal(migrated.pending,4);
   assert.deepEqual(migrated.rules.map(r=>[r.id,r.name,r.criteria,r.total,r.unread]),[['a','旧规则','旧标准',2,0]]);
   assert.deepEqual(migrated.items.map(p=>[p.id,p.summary,p.read]),[[2,null,true],[1,null,true]]);
@@ -236,6 +272,7 @@ test('legacy hits remain readable but all card-only decisions and truncated deta
   db.close();
   db=openRecommendations(file);
   const result=db.snapshot({},start);
+  assert.deepEqual(result.items.map(p=>p.feedback),[null,'useful']);
   assert.equal(result.pending,0);
   assert.equal(result.deferred,2);
   assert.deepEqual(result.items.map(p=>[p.id,p.summary]),[[3,'复核原落选。'],[2,null]]);

@@ -103,6 +103,22 @@ test('hourly collection coalesces refreshes, deduplicates, retries pending work 
   assert.equal(call().rules[1].unread,0);
 });
 
+test('feedback applies to the selected match independently of shared reading state',async t=>{
+  const call=fixture(t,{classify:async()=>reply([0,1])});
+  await until(()=>call().items.length===1);
+  const {rules:[a,b],items:[{id}]}=call();
+  const vote=feedback=>call('read',{id,feedback},{rule:a.id}).items[0];
+  assert.throws(()=>call('read',{id,feedback:'less'}),{status:400});
+  assert.throws(()=>call('read',{id,read:true,feedback:'less'},{rule:a.id}),{status:400});
+  assert.equal(vote('useful').feedback,'useful');
+  assert.equal(call().items[0].read,false);
+  assert.equal(call('read',{id,read:true},{rule:b.id}).items[0].feedback,null);
+  assert.equal(call().items[0].feedback,'useful');
+  assert.equal(vote('less').feedback,'less');
+  assert.equal(vote(null).feedback,null);
+  assert.equal(call().items[0].read,true);
+});
+
 test('no fallback from missing originals, including custom previews and historical backfill',async t=>{
   let time=Date.now(),reads=0,classified=0;
   const other={...row,url:'https://zhuanlan.zhihu.com/p/2',kind:'文章'};

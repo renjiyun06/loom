@@ -17,10 +17,10 @@ export function field(value, length, label) {
   return value.trim();
 }
 
-const postFields = 'p.id,p.url,p.title,p.kind,p.author,p.excerpt,p.seenAt,p.read';
+const postFields = 'p.id,p.url,p.title,p.kind,p.author,p.excerpt,p.seenAt,p.read,m.feedback';
 export function item(post) {
   const {id,url,title,kind,author,excerpt,summary,seenAt,read} = post;
-  return {id,url,title,kind,author,excerpt,summary:summary ?? null,seenAt,read:Boolean(read)};
+  return {id,url,title,kind,author,excerpt,summary:summary ?? null,seenAt,read:Boolean(read),feedback:post.feedback ?? null};
 }
 
 export function openRecommendations(file) {
@@ -37,7 +37,8 @@ export function openRecommendations(file) {
     CREATE TABLE IF NOT EXISTS matches (
       rule TEXT NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
       post INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
-      hit INTEGER, legacy INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (rule,post));
+      hit INTEGER, legacy INTEGER NOT NULL DEFAULT 0, feedback TEXT CHECK(feedback IN ('less','useful')),
+      PRIMARY KEY (rule,post));
     CREATE INDEX IF NOT EXISTS stream ON matches(rule,hit,post DESC);
     CREATE INDEX IF NOT EXISTS byPost ON matches(post,hit);
     CREATE INDEX IF NOT EXISTS pending ON matches(post DESC) WHERE hit IS NULL;`);
@@ -61,6 +62,8 @@ export function openRecommendations(file) {
       set('batch',null);
       set('analysisFailed',false);
     }
+    if (!db.prepare('PRAGMA table_info(matches)').all().some(column=>column.name==='feedback'))
+      db.exec("ALTER TABLE matches ADD COLUMN feedback TEXT CHECK(feedback IN ('less','useful'))");
     // An empty list after deleting the last rule is deliberate.
     if (get('initialized')) return;
     for (const [name,criteria] of starterRules)
@@ -134,6 +137,14 @@ export function openRecommendations(file) {
     if (!Number.isSafeInteger(id) || typeof read !== 'boolean' ||
       !db.prepare('UPDATE posts SET read=? WHERE id=?').run(Number(read),id).changes)
       throw inputError('没有找到这篇内容');
+  }
+  function setFeedback(rule,input) {
+    const {id,feedback} = input ?? {};
+    if (!Number.isSafeInteger(id) || id < 1 || !['less','useful',null].includes(feedback))
+      throw inputError('无效的推荐反馈');
+    const update = db.prepare('UPDATE matches SET feedback=? WHERE rule=? AND post=? AND (hit=1 OR legacy=1)');
+    if (!update.run(feedback,field(rule,64,'分类编号'),id).changes)
+      throw inputError('这条推荐流中没有该内容');
   }
   function recent(now = Date.now()) {
     return db.prepare("SELECT * FROM posts WHERE seenAt>=? AND kind<>'视频' ORDER BY id DESC LIMIT 50").all(now-historyWindow);
@@ -253,6 +264,6 @@ export function openRecommendations(file) {
       pending,deferred, analysisState:pending ? get('analysisFailed') ? 'unavailable' : 'pending' : 'ready',
       rules:stats, rule:selected, items:posts.slice(0,count).map(item), more:posts.length>count};
   }
-  return {get,set,record,saveRule,removeRule,markRead,recent,decision,needsOriginals,recordOriginals,
+  return {get,set,record,saveRule,removeRule,markRead,setFeedback,recent,decision,needsOriginals,recordOriginals,
     nextBatch,deferBatch,commit,snapshot,prune,close:()=>db.close()};
 }

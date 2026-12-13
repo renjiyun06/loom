@@ -985,7 +985,11 @@ function loomBootstrapPlugin(): Plugin {
         [source, activityModule?.startFollowService(callLoomText, LoomTextPending, source)] as const));
       // A Vite config reload reuses Node's ESM cache for the external Loom service.
       const recommendUrl = pathToFileURL(resolve(server.config.root, '../../src/tools/world-monitor-recommend.mjs'));
-      if (activityModule) recommendUrl.searchParams.set('mtime', String(statSync(recommendUrl).mtimeMs));
+      if (activityModule) {
+        const storeUrl = new URL('./world-monitor-recommend-store.mjs', recommendUrl);
+        recommendUrl.searchParams.set('mtime', String(statSync(recommendUrl).mtimeMs));
+        recommendUrl.searchParams.set('storeMtime', String(statSync(storeUrl).mtimeMs));
+      }
       const recommendations = activityModule &&
         (await import(/* @vite-ignore */ recommendUrl.href)).startRecommendationService(callLoomText, LoomTextPending);
       server.httpServer?.once('close', () => {

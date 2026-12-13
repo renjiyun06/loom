@@ -52,7 +52,13 @@ function respond(request) {
     body:JSON.stringify({error:'暂时无法读取推荐流。'})});
   switch (action) {
     case 'recommend': break;
-    case 'read': store.markRead(input); break;
+    case 'read':
+      if (Object.hasOwn(input, 'feedback')) store.setFeedback(query.rule, input);
+      else {
+        assert.equal(input.read, true, 'The phone must never mark an article unread');
+        store.markRead(input);
+      }
+      break;
     default: assert.fail('Unexpected action ' + action);
   }
   const data = store.snapshot(query);
@@ -71,6 +77,10 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(5000);
   await page.setViewport({width:320, height:740, isMobile:true, hasTouch:true});
+  if (process.env.LOOM_PHONE_NO_SCROLLEND) await page.evaluateOnNewDocument(() => {
+    for (let p = HTMLElement.prototype; p; p = Object.getPrototypeOf(p))
+      if (Object.hasOwn(p, 'onscrollend')) delete p.onscrollend;
+  });
   await page.setRequestInterception(true);
   page.on('request', respond);
   await page.goto('https://loom.invalid/#chat');
@@ -160,36 +170,89 @@ try {
     assert.equal((await page.$$(active)).length, 1);
   };
   const noEditor = async () => {
-    assert.equal(await page.$(panel + ' :is([data-action=edit], [data-action=unread], input, textarea)'), null);
-    assert.doesNotMatch(await page.$eval(panel, el => el.innerText), /只看未读|编辑规则/);
+    assert.equal(await page.$(panel + ' :is([data-action=edit], [data-action=unread], [data-action=read], input, textarea)'), null);
+    assert.doesNotMatch(await page.$eval(panel, el => el.innerText), /只看未读|编辑规则|标记?为已读|标记?为未读/);
+  };
+  const readAt = n => page.waitForSelector(rail + ' li:nth-child(' + (n + 1) + ')[data-read=true]');
+  const activeUnread = async () => assert.ok(await page.$(rail + ' li:not([inert])[data-read=false]'));
+  const checkFeedback = async value => {
+    for (const id of ['less', 'useful']) {
+      await page.waitForSelector(active + ' [data-action=' + id + '][aria-pressed=' + (value === id) + ']:enabled');
+    }
+  };
+  const vote = async (id, value = id) => {
+    const response = page.waitForResponse(res => res.url().includes('/api/zhihu/recommend/read?') &&
+      JSON.parse(res.request().postData()).feedback === value);
+    await page.tap(active + ' [data-action=' + id + ']');
+    assert.ok((await response).ok());
+    await atCard(0);
+    await checkFeedback(value);
+    assert.equal(store.snapshot({rule:math.id}).items[0].feedback, value);
   };
   await noEditor();
   await atCard(0);
   assert.equal(await page.$eval(panel + ' [data-action=latest]', el => el.textContent), '1 / 45');
   assert.ok(await page.$(panel + ' [data-action=previous]:disabled'));
   await checkLayout('feed');
+  await activeUnread();
+  assert.deepEqual(await page.$$eval(active + ' button', buttons => buttons.map(el => el.textContent.trim()).sort()),
+    ['不感兴趣', '正合我意'].sort());
+  await checkFeedback(null);
+  await vote('less');
+  await vote('useful');
+  await vote('useful', null);
+  await vote('useful');
+  await activeUnread();
+  await checkLayout('feedback');
+  await action('back');
+  await checkCollection();
+  await page.tap(rule(math.id));
+  await atCard(0);
+  await checkFeedback('useful');
+  assert.equal(store.snapshot().rules[0].unread, rows.length, 'Giving feedback and leaving the stream do not mark read');
+  // Crossing the midpoint and dragging back before release is not a page turn.
+  const box = await (await page.$(rail)).boundingBox();
+  const x = box.x + box.width * .9, y = box.y + box.height * .5;
+  const drag = await page.touchscreen.touchStart(x, y);
+  for (let step = 1; step <= 8; step++) await drag.move(x - step * box.width * .09, y);
+  await page.waitForFunction(sel => {
+    const list = document.querySelector(sel);
+    return list.scrollLeft > list.clientWidth / 2;
+  }, {}, rail);
+  for (let step = 7; step >= 0; step--) await drag.move(x - step * box.width * .09, y);
+  await drag.end();
+  await atCard(0);
+  await activeUnread();
+  assert.equal(calls.filter(c => c.input.read).length, 0);
   await swipe(rail, -175, 0);
   await atCard(1);
+  await readAt(0);
+  await activeUnread();
+  await checkFeedback(null);
+  assert.equal(store.snapshot({rule:tech.id}).rules[1].unread, 0, 'Read status crosses streams');
   assert.equal(await page.$eval(active + ' p', el => el.textContent), '待全文复核');
   await swipe(rail, -175, 0);
   await atCard(2);
+  await readAt(1);
   await swipe(rail, 0, -70);
   await page.waitForFunction(sel => document.querySelector(sel).scrollTop > 10, {}, active);
   await atCard(2);
   await checkLayout('long');
+  await activeUnread();
   await action('back');
   await checkCollection();
   await page.tap(rule(math.id));
   await atCard(2);
   assert.ok(await page.$eval(active, el => el.scrollTop > 10), 'Remember the position inside a long summary');
+  await activeUnread();
+  assert.equal(store.snapshot().rules[0].unread, rows.length - 2, 'Vertical scrolling and reopening must not mark read');
   await swipe(rail, 175, 0);
   await atCard(1);
+  await readAt(2);
   await swipe(rail, 175, 0);
   await atCard(0);
-  assert.equal(store.snapshot().rules[0].unread, rows.length, 'Swiping must not mark articles read');
-  await page.tap(post + ' [data-action=read]');
-  await page.waitForSelector(post + '[data-read=true]');
-  assert.equal(store.snapshot({rule:tech.id}).rules[1].unread, 0);
+  assert.equal(store.snapshot().rules[0].unread, rows.length - 3);
+  await checkFeedback('useful');
   await action('next');
   await atCard(1);
   await action('previous');
@@ -213,31 +276,46 @@ try {
   assert.equal(await page.$eval(panel + ' li[data-post]:nth-child(2) p', el => el.textContent), summary);
   await atCard(34);
   assert.equal(await page.$eval(active, el => Number(el.parentNode.dataset.post)), ids[34]);
+  await activeUnread();
   await action('back');
   await view('list');
   await page.tap(rule(tech.id));
   await page.waitForSelector(post + '[data-read=true]');
-  await page.tap(post + ' [data-action=read]');
-  await page.waitForSelector(post + '[data-read=false]');
-  // Exercise reading an original without navigating or contacting Zhihu.
-  await page.$eval(post + ' a', link => link.addEventListener('click', e => e.preventDefault(), {once:true}));
-  await page.tap(post + ' a');
-  await page.waitForSelector(post + '[data-read=true]');
+  await checkFeedback(null);
+  assert.equal(store.snapshot({rule:tech.id}).items[0].feedback, null, 'Feedback belongs only to its stream');
   await action('back');
   await view('list');
   await page.tap(rule(math.id));
   await atCard(34);
+  await activeUnread();
   await swipe(rail, 175, 0);
   await atCard(33);
+  await readAt(34);
   await page.setViewport({width:390, height:844, isMobile:true, hasTouch:true});
+  // A snap can still be aligned at the old width before the resize event arrives.
+  await page.waitForFunction((sel, oldWidth) => window.innerWidth === 390 &&
+    document.querySelector(sel).clientWidth > oldWidth, {}, rail, box.width);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await atCard(33);
+  await activeUnread();
+  assert.equal(store.snapshot({rule:math.id, limit:50}).items[33].read, false, 'Resize must not mark read');
+  await action('next');
+  await atCard(34);
+  await readAt(33);
   await jump(44);
   await atCard(44);
   assert.ok(await page.$(panel + ' [data-action=next]:disabled'));
   await checkLayout('end');
+  await activeUnread();
+  // Exercise reading an original without navigating or contacting Zhihu.
+  await page.$eval(active + ' a', link => link.addEventListener('click', e => e.preventDefault(), {once:true}));
+  await page.tap(active + ' a');
+  await readAt(44);
+  assert.equal(store.snapshot({rule:math.id, limit:50}).items[44].read, true);
   await action('latest');
   await atCard(0);
   await page.waitForSelector(post + '[data-read=true]');
+  await checkFeedback('useful');
   await action('back');
   await view('list');
   // Old vertical lists stored just an id and offset, with no card index.
@@ -273,7 +351,7 @@ try {
   await page.keyboard.press('Enter');
   await page.waitForSelector('#phoneActivityView', {visible:true});
   assert.deepEqual(errors, []);
-  console.log('Touch drawer scrolling, recommendation cards, paging, reading positions and shared read state passed.');
+  console.log('Touch drawer, recommendation cards, paging, reading positions, swipe-to-read and feedback passed.');
 } finally {
   await browser.close();
   store.close();

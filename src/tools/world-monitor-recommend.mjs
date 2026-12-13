@@ -4,7 +4,12 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {root} from './paths.mjs';
 import {openFollowLogin} from './world-monitor-follow-browser.mjs';
 import {collectRecommendations,readRecommendationOriginals} from './world-monitor-recommend-browser.mjs';
-import {openRecommendations,field,inputError,item} from './world-monitor-recommend-store.mjs';
+
+// Vite can reload the dashboard inside the same Node process. Keep the store
+// and the service on the same revision when the SQLite schema changes.
+const storeUrl = new URL('./world-monitor-recommend-store.mjs', import.meta.url);
+storeUrl.search = new URL(import.meta.url).search;
+const {openRecommendations,field,inputError,item} = await import(storeUrl.href);
 
 const minute = 60_000;
 const interval = 60*minute;
@@ -257,7 +262,13 @@ export function startRecommendationService(classify,PendingError,{
         query={...query,rule:store.saveRule(body,now()),before:undefined};
         processQueue();
       } else if (action==='delete') store.removeRule(body.id);
-      else if (action==='read') store.markRead(body);
+      else if (action==='read') {
+        // Read flags belong to the original. Feedback describes its fit for one stream.
+        if (Object.hasOwn(body,'feedback')) {
+          if (Object.hasOwn(body,'read')) throw inputError('请分别提交阅读状态和推荐反馈');
+          store.setFeedback(query.rule,body);
+        } else store.markRead(body);
+      }
       else throw inputError('未知操作');
     }
     return snapshot(query);

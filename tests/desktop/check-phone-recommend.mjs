@@ -44,6 +44,8 @@ function respond(request) {
   const input = JSON.parse(request.postData() || '{}');
   calls.push({action, input});
   assert.equal(request.method(), action === 'recommend' ? 'GET' : 'POST');
+  if (calls.length === 1) return request.respond({status:503, contentType:'application/json',
+    body:JSON.stringify({error:'暂时无法读取推荐流。'})});
   switch (action) {
     case 'recommend': break;
     case 'read': store.markRead(input); break;
@@ -85,6 +87,11 @@ try {
   async function checkLayout(name) {
     assert.deepEqual(await page.$$eval('html, #phoneActivityDrawer, #phoneRecommendPanel', nodes =>
       nodes.filter(n => n.scrollWidth > n.clientWidth + 1).map(n => n.id || n.tagName)), []);
+    assert.deepEqual(await page.$$eval(panel + ' *', nodes => nodes.filter(n => {
+      const {color, fontWeight} = getComputedStyle(n);
+      const [r, g, b] = color.match(/\d+/g);
+      return r !== g || g !== b || Number(fontWeight) > 500;
+    }).map(n => n.tagName + '.' + n.className)), [], 'Use the neutral palette and regular or emphasis weight');
     if (process.env.LOOM_PHONE_SCREENSHOTS) await page.screenshot({
       path:join(process.env.LOOM_PHONE_SCREENSHOTS, 'phone-recommend-' + name + '.png'),
     });
@@ -110,11 +117,15 @@ try {
   }
   assert.equal(calls.length, 0, 'Recommendation data should load on demand');
   await page.tap('#phoneRecommendTab');
+  await page.waitForFunction(sel => document.querySelector(sel).textContent.includes('暂时无法读取'), {}, panel);
+  assert.equal(await page.$(panel + ' [data-action="refresh"]'), null);
+  await page.waitForSelector(rule(life.id), {timeout:9000});
+  assert.deepEqual(calls.map(call => call.action), ['recommend', 'recommend'], 'Retry only the saved-data read');
   await view('list');
+  assert.deepEqual(await page.$$eval(panel + ' header button', buttons => buttons.map(b => b.dataset.action)), ['new']);
   assert.ok(await page.$('#phoneRecommendTab[aria-pressed=true]'));
   assert.deepEqual(await page.$$eval('#phoneActivityContent > :not([hidden])', sections => sections.map(n => n.id)),
     ['phoneRecommendPanel']);
-  await page.waitForSelector(rule(life.id));
   for (const r of [math, tech, life]) {
     const text = await page.$eval(rule(r.id), el => el.innerText);
     assert.ok(text.includes(r.name) && text.includes(r.criteria), text);
@@ -182,6 +193,7 @@ try {
   assert.equal(added.criteria, criteria);
   await action('edit');
   await view('editor');
+  await checkLayout('edit');
   assert.equal(await page.$eval(ruleField, el => el.value), criteria);
   await page.type(ruleField, '排除广告。');
   await action('save');

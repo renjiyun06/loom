@@ -29,7 +29,7 @@ globalThis.LoomPhoneRecommend = (() => {
     return link;
   }
   function noticeFor(data) {
-    if (data.state === "accountChanged") return "知乎账号已变更，请在电脑上切回原账号后刷新。";
+    if (data.state === "accountChanged") return "知乎账号已变更，请在电脑上切回原账号。";
     if (data.state === "login") return "请在电脑上登录知乎，暂时显示已收录的内容。";
     if (data.state === "unavailable") return "采集暂时中断，仍可阅读已收录的内容。";
     if (data.pending) return data.analysisState === "unavailable" ? "筛选暂时中断，稍后会自动重试。" :
@@ -92,14 +92,14 @@ globalThis.LoomPhoneRecommend = (() => {
     function collection() {
       const add = button("new", "新建推荐流", () => edit(), "plus");
       add.disabled = snapshot?.state === "accountChanged" || !snapshot;
-      title("list", "知乎推荐", button("refresh", "刷新推荐流", () => load(), "rotate-cw", true), add);
+      title("list", "知乎推荐", add);
       const list = el("ul", "recommend-rules");
       for (const rule of snapshot?.rules || []) {
         const li = el("li");
         const row = button("open", "", () => open(rule.id));
         row.dataset.rule = rule.id;
         const count = rule.unread ? rule.unread + " 未读" : rule.total ? "已读完" : "暂无内容";
-        row.append(el("strong", "", rule.name), el("small", rule.unread ? "has-unread" : "", count),
+        row.append(el("strong", "", rule.name), el("small", "", count),
           LoomIcons.create("chevron-right"), el("span", "recommend-criteria", rule.criteria));
         li.append(row);
         list.append(li);
@@ -225,8 +225,9 @@ globalThis.LoomPhoneRecommend = (() => {
         render(data, append, anchor);
       } catch (error) {
         if (controller !== request) return;
-        failed(error);
-        if (!body.childElementCount) body.append(button("refresh", "重新加载", () => load()));
+        if (error.status && error.status < 500) return failed(error);
+        message(error.fromLoom ? error.message : "暂时无法读取推荐流，稍后会自动重试。");
+        timer = setTimeout(() => load({append, latest}), 5000);
       } finally { if (request === controller) request = null; }
     }
     function edit(rule) {

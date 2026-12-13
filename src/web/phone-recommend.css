@@ -27,16 +27,15 @@
     margin: 0;
     flex: 1;
     min-width: 0;
-    font-size: var(--type-heading);
-    font-weight: var(--weight-semibold);
+    font-size: var(--type-body);
+    font-weight: var(--weight-emphasis);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  button { min-height: 2.25rem; font-size: var(--type-small); padding-inline: .5rem; }
-  button:is([data-action="refresh"], [data-action="back"]) { min-width: 2.5rem; font-size: var(--type-heading); }
-  header [data-action="new"], [data-action="edit"] { color: var(--ink); font-weight: var(--weight-medium); }
-  [data-action="save"] { padding-inline: .9rem; }
+  button { min-height: 2.25rem; font-size: var(--type-small); line-height: var(--control-line); padding-inline: .5rem; }
+  [data-action="back"] { min-width: 2.5rem; }
+  [data-action="save"] { padding-inline: .9rem; font-weight: var(--weight-emphasis); }
   [aria-pressed="true"] { color: var(--ink); background: var(--active); border-color: var(--line); }
   .recommend-scroll {
     min-height: 0;
@@ -72,12 +71,11 @@
     border: 0;
     border-radius: 0;
   }
-  .recommend-rules strong { font-size: var(--type-body); font-weight: var(--weight-semibold); }
+  .recommend-rules strong { font-size: var(--type-body); font-weight: var(--weight-emphasis); }
   .recommend-rules small { font-variant-numeric: tabular-nums; }
-  .has-unread { color: var(--working-ink); font-weight: var(--weight-medium); }
   .recommend-criteria {
     grid-column: 1 / -1;
-    line-height: var(--leading-message);
+    line-height: var(--reading-leading);
     color: var(--muted);
     white-space: pre-wrap;
   }
@@ -85,9 +83,9 @@
   .recommend-articles a {
     display: block;
     color: var(--ink);
-    font-size: var(--type-reading);
-    line-height: var(--leading-message);
-    font-weight: var(--weight-semibold);
+    font-size: var(--type-body);
+    line-height: var(--reading-leading);
+    font-weight: var(--weight-emphasis);
     text-decoration: none;
   }
   [data-read="true"] a { font-weight: var(--weight-regular); color: var(--muted); }
@@ -123,8 +121,7 @@
     font-size: var(--type-input);
     resize: none;
   }
-  [data-action="preview"] { color: var(--ink); }
-  [data-action="delete"] { color: var(--status-failed-text); justify-self: start; }
+  [data-action="delete"] { justify-self: start; }
   .recommend-preview { display: grid; gap: .25rem; }
   .recommend-preview a { padding: .45rem 0; border-top: var(--border-width) solid var(--line); text-decoration: none; }
 }

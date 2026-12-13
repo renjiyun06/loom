@@ -21,6 +21,7 @@ import {sessionRequestDetail, sessionRequestsPage, sessionRequestTopology} from 
 import {readBusinessSources} from './business-sources.mjs';
 import {readerView} from '../tools/world-monitor-reader.mjs';
 import {readFollow, readZhihuBrief} from './zhihu-brief.mjs';
+import {openGithubFeed} from '../tools/github-trending-store.mjs';
 import {readReplyCompletions} from './reply-completions.mjs';
 import {recentChats} from './recent-chats.mjs';
 import {createReplyPush, validPushSubscription} from './reply-push.mjs';
@@ -775,7 +776,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       '/api/activity', '/api/activity/detail', '/api/call-queue', '/api/session-call-queues', '/api/code-token',
       '/api/session-requests', '/api/session-requests/detail', '/api/session-requests/topology',
       '/api/business/sources', '/api/business/recent-chats', '/api/business/handoffs', '/api/business/project-snapshot', '/api/business/joke-runs', '/api/business/session-browsers', '/api/business/material-index', '/api/business/global-reminders', '/api/business/project-reminders',
-      '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/zhihu/recommend',
+      '/api/world-monitor/status', '/api/world-monitor/reader', '/api/zhihu/brief', '/api/zhihu/recommend', '/api/github/trending',
       '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
@@ -908,6 +909,18 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       catch { throw new WebError(503, '活动记录暂时无法读取，请稍后重试。'); }
       if (!page) throw new WebError(404, '找不到这个会话。');
       respond(response, 200, page);
+    } else if (url.pathname === '/api/github/trending' || url.pathname === '/api/github/trending/read') {
+      const write = url.pathname.endsWith('/read');
+      if (method !== (write ? 'POST' : 'GET')) throw new WebError(405, '不支持的 GitHub 推荐操作。');
+      const input = write ? await jsonBody(request,8192,'GitHub 推荐') : null;
+      const feed = openGithubFeed(businessRoot);
+      try {
+        if (write) feed.react(input);
+        respond(response,200,write ? {ok:true} : feed.snapshot(Object.fromEntries(url.searchParams)));
+      } catch (error) {
+        if (error.status === 400) throw new WebError(400,error.message);
+        throw error;
+      } finally { feed.close(); }
     } else if (method === 'GET' && url.pathname === '/api/zhihu/brief') {
       respond(response, 200, await readZhihuBrief(hasWorldMonitor ? readFollow : null));
     } else if (recommendation) {

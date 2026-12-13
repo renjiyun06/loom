@@ -149,5 +149,13 @@ export async function refreshReader(file, {fetchData = fetch, makeBrief = synthe
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await refreshReader(fileURLToPath(new URL('../../state/worldmonitor/reader.json', import.meta.url)));
+  // The supervisor already runs this worker every five minutes with access
+  // to the text bridge. Keep failures and persisted progress independent.
+  const results=await Promise.allSettled([
+    refreshReader(fileURLToPath(new URL('../../state/worldmonitor/reader.json', import.meta.url))),
+    import('./github-trending-feed.mjs').then(({refreshGithub})=>
+      refreshGithub(fileURLToPath(new URL('../../',import.meta.url)))),
+  ]);
+  if (results[1].status==='rejected') console.warn('GitHub edition will retry on a future tick');
+  if (results[0].status==='rejected') throw results[0].reason;
 }

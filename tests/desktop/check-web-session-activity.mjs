@@ -5188,7 +5188,7 @@ async function run() {
     return;
   }
   async function checkDrawerTabs() {
-    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneBriefTab', 'phoneArtifactsTab', 'phoneRecommendTab'];
+    const ids = ['phoneActivityTab', 'phoneQueueTab', 'phoneBusinessTab', 'phoneBriefTab', 'phoneArtifactsTab', 'phoneRecommendTab', 'phoneGithubTab'];
     const tabs = await shell.$$eval('.phone-drawer-tabs button', buttons => buttons.map(button => {
       const box = button.getBoundingClientRect();
       const label = button.querySelector('span').getBoundingClientRect();

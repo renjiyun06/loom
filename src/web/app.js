@@ -479,7 +479,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
       }
     },
     businessTab: $("phoneBusinessTab"), briefTab: $("phoneBriefTab"), artifactsTab: $("phoneArtifactsTab"),
-    recommendTab: $("phoneRecommendTab"), openArtifact: openArtifactViewer,
+    recommendTab: $("phoneRecommendTab"), githubTab: $("phoneGithubTab"), openArtifact: openArtifactViewer,
     onBusinessToggle(open) {
       if (drawerBusinessOpen === open) return;
       drawerBusinessOpen = open;

@@ -1,9 +1,8 @@
 "use strict";
 
-// The drawer shares rules, matches and read flags with World Monitor. Only
-// scroll anchors live on this device. Never put article text in web storage.
+// Both feeds use the same drawer interactions, with independent reading state.
+// Only scroll anchors live on this device. Never put article text in web storage.
 globalThis.LoomPhoneRecommend = (() => {
-  const endpoint = "zhihu/recommend";
   const time = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
   const pageSize = 30;
   function el(tag, cls, text) {
@@ -19,11 +18,39 @@ globalThis.LoomPhoneRecommend = (() => {
     node.addEventListener("click", run);
     return node;
   }
-  function original(post) {
-    const link = el("a", "", post.title);
-    if (/^https:\/\/(?:www|zhuanlan)\.zhihu\.com\//.test(post.url))
-      Object.assign(link, {href:post.url, target:"_blank", rel:"noopener noreferrer", referrerPolicy:"no-referrer"});
-    return link;
+  function externalLink(label, href) {
+    return Object.assign(el("a", "", label), {href, target:"_blank", rel:"noopener noreferrer", referrerPolicy:"no-referrer"});
+  }
+  function original(post, github) {
+    const title = github ? post.fullName : post.title;
+    const valid = github
+      ? /^[\w-]+\/[\w.-]+$/.test(title) && !/\/\.{1,2}$/.test(title) && post.url === "https://github.com/" + title
+      : /^https:\/\/(?:www|zhuanlan)\.zhihu\.com\//.test(post.url);
+    return valid ? externalLink(title, post.url) : el("a", "", title);
+  }
+  function githubContent(card, post) {
+    const paragraph = (cls, label, text) => {
+      const p = el("p", cls);
+      p.append(el("span", "github-label", label), text);
+      return p;
+    };
+    const [first, ...others] = post.useCases;
+    if (post.updateNote) card.append(paragraph("github-update", "本次更新", post.updateNote));
+    card.append(el("p", "recommend-summary", post.summary),
+      paragraph("github-use-case", "用法", first),
+      paragraph("github-limitations", "限制", post.limitations));
+    const details = el("details", "github-details");
+    details.append(el("summary", "", "原理和来源"), el("p", "", post.problemSolved), el("p", "", post.howItWorks));
+    for (const example of others) details.append(paragraph("github-use-case", "还可以", example));
+    const sources = el("div", "github-sources");
+    for (const source of new Set(post.sources)) {
+      let url;
+      try { url = new URL(source); } catch { continue; }
+      if (url.protocol !== "https:" || url.username || url.password) continue;
+      sources.append(externalLink(url.host + url.pathname + url.hash, url.href));
+    }
+    if (sources.childElementCount) details.append(sources);
+    card.append(details);
   }
   function noticeFor(data) {
     if (data.state === "accountChanged") return "知乎账号已变更，请在电脑上切回原账号。";
@@ -33,7 +60,9 @@ globalThis.LoomPhoneRecommend = (() => {
     return "";
   }
 
-  function create(panel, api, onUnauthorized) {
+  function create(panel, api, onUnauthorized, stream = "zhihu") {
+    const github = stream === "github";
+    const endpoint = github ? "github/trending" : "zhihu/recommend";
     const status = el("p", "recommend-status"), body = el("div", "recommend-scroll");
     const fresh = button("fresh", "查看新推荐", () => load("fresh"));
     status.setAttribute("role", "status");
@@ -68,13 +97,14 @@ globalThis.LoomPhoneRecommend = (() => {
     }
     // Restore the vertical offset only when this same unfinished post comes
     // around. An old position must never bypass newer unread recommendations.
-    const positionKey = "loom.phone.recommend.all.all";
+    const positionKey = github ? "loom.phone.github.trending" : "loom.phone.recommend.all.all";
     function remember() {
       const post = posts[index], card = rail?.children[index]?.firstElementChild;
       if (!post || post.read || !card?.clientHeight) return;
       try {
         const offset = Math.round(card.scrollTop);
-        if (offset > 0) localStorage.setItem(positionKey, JSON.stringify({id:post.id, offset}));
+        const expanded = github && card.querySelector(".github-details").open;
+        if (offset > 0 || expanded) localStorage.setItem(positionKey, JSON.stringify({id:post.id, offset, expanded}));
         else if (JSON.parse(localStorage.getItem(positionKey))?.id === post.id) localStorage.removeItem(positionKey);
       } catch { /* Browsing still works with storage disabled. */ }
     }
@@ -83,7 +113,11 @@ globalThis.LoomPhoneRecommend = (() => {
         const saved = JSON.parse(localStorage.getItem(positionKey));
         if (!saved || !Number.isFinite(saved.offset)) return;
         const at = posts.findIndex(post => post.id === saved.id);
-        if (at >= 0) rail.children[at].firstElementChild.scrollTop = saved.offset;
+        if (at >= 0) {
+          const card = rail.children[at].firstElementChild;
+          if (github && saved.expanded) card.querySelector(".github-details").open = true;
+          card.scrollTop = saved.offset;
+        }
       } catch { /* No saved position. */ }
     }
     async function save(post, change) {
@@ -193,14 +227,22 @@ globalThis.LoomPhoneRecommend = (() => {
       card.addEventListener("scroll", () => {
         if (rail?.children[index] === row) remember();
       }, {passive:true});
-      const meta = el("div", "recommend-meta",
-        [post.author, post.kind, post.seenAt && time.format(post.seenAt)].filter(Boolean).join(" · "));
-      const link = original(post);
-      link.addEventListener("click", () => markRead(post));
-      const summary = post.summary?.trim();
-      const text = el("p", "recommend-summary", summary || (post.kind === "视频" ? "视频暂无文字总结" : "待全文复核"));
-      text.toggleAttribute("data-pending", !summary);
-      card.append(link, text, meta, feedbackButtons(post));
+      const link = original(post, github);
+      if (link.href) link.addEventListener("click", () => markRead(post));
+      card.append(link);
+      if (github) {
+        githubContent(card, post);
+        card.querySelector(".github-details").addEventListener("toggle", () => {
+          if (rail?.children[index] === row) remember();
+        });
+      } else {
+        const meta = el("div", "recommend-meta",
+          [post.author, post.kind, post.seenAt && time.format(post.seenAt)].filter(Boolean).join(" · "));
+        const text = el("p", "recommend-summary", post.summary?.trim() || (post.kind === "视频" ? "视频暂无文字总结" : "待全文复核"));
+        text.toggleAttribute("data-pending", !post.summary?.trim());
+        card.append(text, meta);
+      }
+      card.append(feedbackButtons(post));
       row.append(card);
       row.inert = true;
       return row;
@@ -233,7 +275,7 @@ globalThis.LoomPhoneRecommend = (() => {
     function createRail() {
       const list = el("ul", "recommend-articles");
       list.tabIndex = 0;
-      list.setAttribute("aria-label", "知乎推荐，左右滑动或按左右方向键翻页");
+      list.setAttribute("aria-label", panel.getAttribute("aria-label") + "，左右滑动或按左右方向键翻页");
       const settled = () => {
         if (!visible || list !== rail || !railWidth || list.getBoundingClientRect().width !== railWidth) return;
         const at = Math.round(list.scrollLeft / railWidth);
@@ -322,7 +364,7 @@ globalThis.LoomPhoneRecommend = (() => {
         if (appendPage) query.before = remaining[0] + 1;
         const data = await getPage(query, signal);
         if (signal.aborted) return;
-        if (data.state === "accountChanged" || !data.rules.length) {
+        if (!github && (data.state === "accountChanged" || !data.rules.length)) {
           clear();
           message(noticeFor(data) || "暂时没有推荐，可以在聊天里告诉我想看什么。");
         } else {

@@ -1,6 +1,11 @@
 'use strict';
 (() => {
 const $ = id => document.getElementById(id);
+for (const type of ['pointerover','pointerdown','pointermove']) {
+  document.addEventListener(type, event => {
+    document.documentElement.toggleAttribute('data-touch-input', event.pointerType !== 'mouse');
+  }, {capture:true, passive:true});
+}
 const canvas = $('view');
 const inline=document.documentElement.classList.contains('inline-board') || new URLSearchParams(location.search).get('view')==='board';
 let boardChanged=null,playbackChanged=null,boardActive=true,needsRender=true,wheelTimer;

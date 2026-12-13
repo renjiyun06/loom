@@ -43,7 +43,7 @@ export function createRecentChatOrder({tabs, ids, current, recent, render, menuO
       const result = await recent(AbortSignal.any([active.signal, AbortSignal.timeout(8000)]));
       if (request !== active) return;
       // Hold the hit targets still while the user points at or navigates the tabs.
-      if (!order.length || !(menuOpen() || tabs.matches(':hover, :active') || tabs.querySelector(':focus-visible'))) {
+      if (!order.length || !(menuOpen() || tabs.matches(':active, :root:not([data-touch-input]) :hover') || tabs.querySelector(':focus-visible'))) {
         renderTabs(new Map(result.sessions.map(row => [row.id, row])));
       }
     } catch {

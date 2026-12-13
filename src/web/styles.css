@@ -82,7 +82,6 @@ loom-chat-board .board-strip .board-play {
   width: 4.875rem; min-width: 4.875rem; background: var(--accent); color: var(--surface);
   border-radius: .4375rem;
 }
-loom-chat-board .board-strip .board-play:hover { background: var(--muted); }
 loom-chat-board .board-strip .board-play:focus-visible { outline-offset: -3px; outline-color: var(--surface); }
 .board-play-now, .board-queue-label, [data-replay-queued] .board-play-label { display: none; }
 [data-replay-queued] .board-play-now { display: inline; }
@@ -134,7 +133,6 @@ loom-board-replay[data-sound-prompt] :is(.board-replay-more[aria-expanded=false]
 [data-replaying] [data-tracing] :is(.diagram-paper, .diagram-label, .diagram-arrowhead) { opacity: var(--detail-opacity); }
 [data-replaying] .board-stroke[data-tracing] { fill-opacity: var(--detail-opacity); }
 [data-replaying] :is(.board-point, .board-annotation)[data-tracing] { opacity: var(--point-opacity); }
-loom-chat-board button:hover:where(:not(.board-sound-toggle)) { background: var(--active); }
 loom-chat-board :is(button[aria-pressed=true]:where(:not(.board-sound-toggle)), button[aria-expanded=true]:where(:not(.board-rail-expand, .board-tools-toggle))) { background: var(--active); }
 loom-chat-board :is(button[aria-pressed=true]:where(:not(.board-sound-toggle)), button[aria-expanded=true]:where(:not(.board-rail-expand, .board-tools-toggle)), button:focus-visible) {
   outline: var(--border-width) solid var(--focus-line); outline-offset: var(--focus-offset);
@@ -384,6 +382,25 @@ button, input, textarea { font: inherit; }
 button { appearance: none; box-shadow: none; cursor: pointer; }
 button:disabled { cursor: default; }
 a { color: var(--accent); text-underline-offset: .15em; }
+
+/* Tint the existing surface, including selected and dark controls. A touch can
+   leave :hover set until the next tap, even on devices with a mouse attached. */
+@media (any-hover: hover) and (any-pointer: fine) {
+  :root:not([data-touch-input]) :is(
+    button, summary, [role="button"], a[href]:is(.workspace-link, .quiet, [download]),
+    input:is([type="button"], [type="submit"], [type="reset"]), .settings-dialog input[type="checkbox"]
+  ):hover:not(:disabled, [aria-disabled="true"], .bc-code-token),
+  :root:not([data-touch-input]) .bc-code-token:enabled:hover span {
+    box-shadow: inset 0 0 0 100vmax color-mix(in srgb, currentColor 9%, transparent);
+    @media (forced-colors: active) {
+      outline: var(--border-width) solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+  :root:not([data-touch-input]) .message-voice-player input[type="range"]:enabled:hover {
+    --thumb-halo: 0 0 0 .22em color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
 
 :focus-visible {
   outline: var(--border-width) solid var(--focus-line);
@@ -1209,6 +1226,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 }
 .message-voice-player input[type="range"]::-webkit-slider-thumb {
   appearance: none;
+  box-shadow: var(--thumb-halo, none);
   width: 1em;
   height: 1em;
   margin-top: -.34em;
@@ -1217,6 +1235,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   background: var(--accent);
 }
 .message-voice-player input[type="range"]::-moz-range-thumb {
+  box-shadow: var(--thumb-halo, none);
   width: 1em;
   height: 1em;
   border: 0;
@@ -1454,7 +1473,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
 .session-chevron { flex: none; }
 /* Align the chevron with the lowercase session name in the same font. */
 .session-chevron svg { vertical-align: middle; translate: 0 -.035em; }
-.chat-picker button:focus-visible, .chat-options button:is(:focus, :hover):enabled { outline: none; box-shadow: none; background: var(--active); }
+.chat-picker button:focus-visible, .chat-options button:focus-visible:enabled { outline: none; background: var(--active); }
 .chat-options {
   position: absolute; z-index: 5; inset-inline-start: 0; bottom: calc(100% + .25rem);
   display: grid; gap: .1rem; min-width: 8rem; max-width: min(18rem, 80vw);
@@ -1735,7 +1754,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   #sessionPause > svg { display: block; width: 1rem; height: 1rem; }
   #sessionPause > span { display: none; }
   .composer-actions :is(#conversationMode, #sessionPause) { padding-inline: .2rem; }
-  #sendButton { background: transparent; box-shadow: none; }
+  #sendButton { background: transparent; }
   .tool-buttons .voice-strip-controls .recording .composer-icon { width: min(var(--voice-button-width), 20%); }
   .tool-buttons .voice-strip-controls .recording-wave span { max-width: 3%; }
   @container chat-composer (max-width: 21rem) {

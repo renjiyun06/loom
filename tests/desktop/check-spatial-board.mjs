@@ -200,6 +200,11 @@ try {
   assert.equal(audio.status(),200);
   const wav=await audio.buffer();
   assert.equal(wav.toString('ascii',0,4),'RIFF');
+  const voiceButton=replaySelector+' .board-sound-toggle';
+  const voicePaint=()=>page.$eval(voiceButton,b=>getComputedStyle(b).boxShadow);
+  const restingVoice=await voicePaint();
+  await page.tap(voiceButton);
+  assert.equal(await voicePaint(),restingVoice,'A touch should not leave a hover tint on the narration button');
   assert.equal(await page.$eval(replaySelector+' .board-replay-caption',e=>e.textContent),authored[0].caption);
   assert.equal(await page.$eval(replaySelector+' .board-step-count',e=>e.textContent),'1 / 2');
   await clickControl('下一步');

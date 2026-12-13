@@ -254,6 +254,14 @@ try {
     const speedControl = gallery + ' .board-speed';
     if (await listPage.$eval(gallery + ' .board-replay-more', b => b.checkVisibility()))
       await listPage.click(gallery + ' .board-replay-more');
+    const sound = gallery + ' .board-sound-toggle';
+    const soundPaint = () => listPage.$eval(sound, b => getComputedStyle(b).boxShadow);
+    await listPage.mouse.move(0, 0);
+    const idleSound = await soundPaint();
+    await listPage.hover(sound);
+    assert.notEqual(await soundPaint(), idleSound, 'Give the narration button the same hover feedback as other controls');
+    await listPage.mouse.move(0, 0);
+    assert.equal(await soundPaint(), idleSound);
     assert.equal(await listPage.$eval(speedControl, el => el.textContent), '1.5×');
     for (const rate of ['2', '1', '1.25', '1.5']) {
       await listPage.click(speedControl);

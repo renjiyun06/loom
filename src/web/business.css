@@ -207,8 +207,8 @@
   .bc-node[data-state="running"] .bc-shape { animation: bc-working var(--motion-working) ease-in-out infinite; }
   @keyframes bc-working { 50% { stroke: var(--working-pulse); } }
 }
-@media (hover: hover) {
-  .bc-node:hover:not([data-state="running"], :has(.bc-voice-button:hover)) { --node-line: var(--focus-line); --node-surface: var(--active); }
+@media (any-hover: hover) and (any-pointer: fine) {
+  :root:not([data-touch-input]) .bc-node:hover:not([data-state="running"], :has(button:hover)) { --node-line: var(--focus-line); --node-surface: var(--active); }
 }
 .bc-node:focus-visible .bc-shape { stroke: var(--focus-line); stroke-dasharray: 4 2; }
 .bc-edge.is-playing > .bc-edge-label { visibility: hidden; }
@@ -301,7 +301,7 @@
   padding: 0 4px; border: 0; border-radius: 4px; background: transparent;
   color: var(--muted); font-size: var(--type-body); text-align: start; touch-action: manipulation;
 }
-.bc-detail-toggle:hover, .bc-detail-toggle:focus-visible { background: var(--active); color: var(--ink); }
+.bc-detail-toggle:focus-visible { background: var(--active); color: var(--ink); }
 .bc-detail-toggle .chat-activity-current { flex: 1; min-width: 0; }
 .bc-detail-toggle .chat-summary-row, .bc-session-footer .chat-summary-row { gap: 4px; padding: 0; }
 .bc-tab-row {
@@ -329,7 +329,7 @@
   justify-content: flex-end; padding-inline-end: 12px;
 }
 .bc-reader-toggle[aria-expanded="true"] .queue-chevron { transform: rotate(180deg); }
-.bc-reader-toggle:is(:hover, :focus-visible) { background: transparent; }
+.bc-reader-toggle:focus-visible { background: transparent; }
 .bc-joke-controls { display: flex; align-items: center; height: 100%; }
 .bc-joke-controls button { flex: 1; justify-content: center; height: 36px; padding: 4px; }
 .bc-joke-play svg { width: 20px; height: 20px; }
@@ -427,7 +427,6 @@
 .bc-decision-periods { display:flex; align-items:center; gap:.25em; margin:0 0 .5em; border-bottom:var(--border-width) solid var(--line); }
 .bc-decision-periods button { flex:1; appearance:none; padding:.35em .25em; color:var(--muted); font:inherit; cursor:pointer; background:transparent; border:0; border-bottom:2px solid transparent; }
 .bc-decision-periods button[aria-pressed="true"] { border-bottom-color:currentColor; color:var(--ink); font-weight:var(--weight-emphasis); }
-.bc-decision-periods button:hover { background:var(--subtle); }
 .bc-decision-model { color:var(--muted); font-size:var(--bc-panel-caption); margin-inline-start:.5em; }
 .bc-decisions table { width:100%; border-collapse:collapse; font-size:var(--bc-panel-caption); font-variant-numeric:tabular-nums; }
 .bc-decisions :is(th,td) { text-align:right; padding:.55em .2em; white-space:nowrap; }
@@ -463,7 +462,7 @@
 .bc-material-index { display: flex; flex-direction: column; font-size: var(--bc-panel-text); line-height: 1.55; }
 .bc-material-index[hidden], .bc-material-index [hidden] { display: none; }
 .bc-material-index button { cursor: pointer; font: inherit; color: var(--ink); background: transparent; border: 0; border-radius: .3em; padding: .25em .4em; text-align: start; }
-.bc-material-index button:is(:hover,:focus-visible) { background: var(--active); }
+.bc-material-index button:focus-visible { background: var(--active); }
 .bc-material-index .mi-scroll { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; padding: 0 .8em .7em; }
 .bc-material-index :is(h3,p) { margin: .35em 0; }
 .bc-material-index h3 { font-size: var(--bc-panel-subheading); margin-top: .7em; }
@@ -518,7 +517,7 @@ details[open] > .mi-disclosure > .ui-icon { transform: rotate(90deg); }
 .mi-query input:focus-visible { outline: none; }
 .phone-business-stage .mi-query input { font-size: var(--type-input); }
 .mi-query button { flex: none; background: var(--accent); color: var(--surface); padding: .25em .7em; }
-.mi-query button:is(:hover,:focus-visible) { background: var(--ink); color: var(--surface); }
+.mi-query button:focus-visible { background: var(--ink); color: var(--surface); }
 .mi-scope { justify-self: start; max-width: 100%; font-size: inherit; }
 .mi-scope button { min-height: 2em; }
 .mi-scope > button { max-width: 100%; color: var(--muted); }

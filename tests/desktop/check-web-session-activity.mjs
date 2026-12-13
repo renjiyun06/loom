@@ -15,7 +15,15 @@ const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles, proc
 
 async function assertNoTooltips(page) {
   const tips = await page.$$eval('body [title]:not([title=""]), [role="tooltip"], svg title', nodes =>
-    nodes.filter(node => !node.closest('[hidden]')).map(node => node.id || node.className || node.tagName));
+    nodes.filter(node => {
+      if (node.closest('[hidden]')) return false;
+      // The mode picker already names the selected modes when its label shows a count.
+      if (node.id === 'conversationMode') {
+        const selected = [...document.querySelectorAll('#modeOptions [aria-selected="true"]')];
+        return node.title !== selected.map(option => option.dataset.label).join('、');
+      }
+      return true;
+    }).map(node => node.id || node.className || node.tagName));
   assert.deepEqual(tips, [], 'Unexpected hover tips');
 }
 
@@ -37,13 +45,14 @@ async function controlPaint(page, selector) {
   }));
 }
 
-async function assertNoMouseFeedback(page, selector) {
+async function assertMouseFeedback(page, selector) {
   await page.mouse.move(0, 0);
   const rest = await controlPaint(page, selector);
   await page.hover(selector);
-  assert.deepEqual(await controlPaint(page, selector), rest, selector + ' changes appearance on hover');
+  const hovered = await controlPaint(page, selector);
+  assert.notDeepEqual(hovered, rest, selector + ' should visibly respond to a mouse');
   await page.mouse.down();
-  assert.deepEqual(await controlPaint(page, selector), rest, selector + ' changes appearance while pressed');
+  assert.deepEqual(await controlPaint(page, selector), hovered, selector + ' should stay highlighted while pressed');
   // Release outside the control so this visual check does not invoke its action.
   await page.mouse.move(0, 0);
   await page.mouse.up();
@@ -799,7 +808,7 @@ async function verifyActivityCards(errors) {
     await page.waitForSelector(card('main') + ' .queue-panel li:nth-child(2)', {visible:true});
     assert.equal(await page.$eval(switcher('main'), node => node.getAttribute('aria-expanded')), 'false');
     await page.click(queueToggle);
-    await assertNoMouseFeedback(page, switcher('main'));
+    await assertMouseFeedback(page, switcher('main'));
     assert.deepEqual(await page.evaluate(() => fixture.reads), [], 'Collapsed cards must load only the shared overview');
     assert.equal(await page.$$eval('.activity-card-section-toggle[aria-expanded="false"]', nodes => nodes.length), 85);
     assert.deepEqual(await settings('main'), ['GPT-6.2-Astra', 'Ultra', 'Fast', '上下文 37%']);
@@ -2237,7 +2246,9 @@ async function verifyCanvasVoice(page) {
   const nodeFill = () => page.$eval(outline, shape => getComputedStyle(shape).fill);
   const restingFill = await nodeFill();
   await page.mouse.move(point.x, point.y);
-  assert.deepEqual(await micPaint(), [plain, plain]);
+  const [buttonPaint, iconPaint] = await micPaint();
+  assert.notDeepEqual(buttonPaint, plain);
+  assert.deepEqual(iconPaint, plain);
   assert.equal(await nodeFill(), restingFill, 'Hovering the microphone should not highlight the session card');
   await page.mouse.down();
   await page.mouse.move(point.x + 12, point.y, {steps: 3});
@@ -2606,7 +2617,7 @@ async function verifyWorkspaceVoice(page, origin) {
       stage.right - rect.right < 12 && stage.bottom - rect.bottom < 12;
   }));
   for (const id of ['businessZoomOut', 'businessZoomIn', 'businessFit', 'businessReset', 'businessDepth', 'recordButton']) {
-    await assertNoMouseFeedback(page, '#businessTools #' + id);
+    await assertMouseFeedback(page, '#businessTools #' + id);
   }
   const canvasMic = await micRect();
   await openVoice();
@@ -2620,7 +2631,7 @@ async function verifyWorkspaceVoice(page, origin) {
   assert.deepEqual(chatStyle, toolbarStyle, 'Chat and Business should display the same expanded recorder');
   assert.deepEqual(await waveWidths(), chatWaveWidths, 'The two waveforms should occupy the same space on desktop');
   for (const id of ['cancelRecording', 'toggleRecording', 'confirmRecording']) {
-    await assertNoMouseFeedback(page, inline + ' #' + id);
+    await assertMouseFeedback(page, inline + ' #' + id);
   }
   await page.click(inline + ' #cancelRecording');
   await page.click('#businessRecordButton');
@@ -5336,6 +5347,7 @@ async function run() {
   const textDecoration = selector => shell.$eval(playable + ' ' + selector, node => getComputedStyle(node).textDecorationLine);
   assert.equal(await textDecoration('.voice-mute[aria-pressed="false"]'), 'none');
   assert.equal(await textDecoration('.voice-download'), 'none');
+  await assertMouseFeedback(shell, playable + ' .voice-mute');
   await shell.click(playable + ' .voice-speed ~ .picker-field');
   await shell.click('.field-options:not([hidden]) [data-id="4"]');
   assert.equal(await shell.$eval(playable + ' audio', audio => audio.playbackRate), 1.5);
@@ -5364,7 +5376,7 @@ async function run() {
   await shell.click(playable + ' .voice-options-toggle');
   assert.ok(await shell.$eval(playable + ' audio', audio => audio.paused && audio.currentTime === 0 && audio.preload === 'none'));
   assert.ok(audioReads.every(path => path === '/api/audio/playable' || path === '/api/audio/legacy'));
-  await assertNoMouseFeedback(shell, playable + ' .voice-options-toggle');
+  await assertMouseFeedback(shell, playable + ' .voice-options-toggle');
   await shell.$eval('#messageScroll', scroll => {scroll.scrollTop = scroll.scrollHeight;});
   const target = '[data-id="target-user"]';
   const desktopFooter = await shell.evaluate(referenceId => {
@@ -5426,9 +5438,17 @@ async function run() {
       (style.content === '""' && style.width === style.height && parseFloat(style.width) > 0 && parseFloat(style.width) <= 4)
     ).map(() => node.className || node.tagName)));
   assert.deepEqual(pointSeparators, [], 'Model information should use spacing rather than dot separators');
-  for (const selector of ['#navActivity', '#openSettings']) {
-    await assertNoMouseFeedback(shell, selector);
+  for (const selector of ['#navChat', '#navActivity', '#navBusiness', '#openGlobalSettings', '#repoLink', '#openSettings']) {
+    await assertMouseFeedback(shell, selector);
   }
+  // A touchscreen laptop still reports a hover-capable mouse. Keep the mouse
+  // over the link while switching input to reproduce a sticky browser :hover.
+  const linkRest = await controlPaint(shell, '#repoLink');
+  await shell.hover('#repoLink');
+  await shell.$eval('#repoLink', link => link.dispatchEvent(new PointerEvent('pointerover', {pointerType: 'touch'})));
+  assert.deepEqual(await controlPaint(shell, '#repoLink'), linkRest);
+  await shell.mouse.move(0, 0);
+  await assertMouseFeedback(shell, '#repoLink');
   await assertNeutralChrome(shell, '.workspace-nav, .workspace-link, #composer, #openSettings, #newConversation');
   await assertNoTooltips(shell);
   await assertComposerLayout(shell);
@@ -5738,7 +5758,7 @@ async function run() {
   await waitQueueTitle(a.title);
   await assertCompactRail(shell);
   await assertRailHeader('#queueToggle', false, '进行中', a.title, '等待 1 项');
-  await assertNoMouseFeedback(shell, '#queueToggle');
+  await assertMouseFeedback(shell, '#queueToggle');
   assert.equal(await shell.$eval('#queueCount', n => n.textContent), '等待 1 项');
   await shell.focus('#queueToggle');
   await shell.keyboard.press('Enter');
@@ -6344,6 +6364,14 @@ async function run() {
       assert.deepEqual(await controlPaint(shell, button), rest, 'A touch-down should not change the settings button');
       await ax.send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
       assert.deepEqual(await controlPaint(shell, button), rest);
+      await shell.tap(button);
+      await shell.waitForSelector('#globalSettingsDialog[open]');
+      await shell.tap('#closeGlobalSettings');
+      await shell.waitForSelector('#globalSettingsDialog', {hidden: true});
+      await openPhoneHeader(shell);
+      assert.deepEqual(await controlPaint(shell, button), rest, 'Tapping settings must not leave a mouse highlight');
+      await shell.tap('#phoneHeaderGrip');
+      await shell.waitForSelector('#phoneHeaderGrip[aria-expanded="false"]');
     }
     if (width === 320 || width === 390) await assertPhoneHistory(width);
     if (width === 390) await assertPhoneBusiness();
@@ -6367,7 +6395,11 @@ async function run() {
     }
     await assertPhoneMessagesReachable(shell, touch);
     await assertComposerLayout(shell, true);
-    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]), [1, 1, width === 390 ? 2 : 0]);
+    // The 390px case visits Business twice. Activity disconnects there and
+    // reconnects on each return, always leaving exactly one active stream.
+    const businessVisits = width === 390 ? 2 : 0;
+    assert.deepEqual(await shell.evaluate(() => [activityFeed.opens, activityFeed.clients.size, activityFeed.overviewOpens]),
+      [1 + businessVisits, 1, businessVisits]);
     await assertUsage(shell, expected);
     await assertModelStatus(shell, model.label, fast === true, true);
     await assertNoTooltips(shell);

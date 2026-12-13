@@ -1,6 +1,15 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+// A convertible can report hover support while the user taps its screen.
+// Ignore compatibility mouse events and restore hover with the next real mouse input.
+function syncPointerInput(event) {
+  document.documentElement.toggleAttribute("data-touch-input", event.pointerType !== "mouse");
+}
+for (const type of ["pointerover", "pointerdown", "pointermove"]) {
+  document.addEventListener(type, syncPointerInput, {capture: true, passive: true});
+}
+
 // The chat reader restores positions for switches within this document itself.
 const opensChat = !location.hash || location.hash === "#chat";
 if (opensChat) history.scrollRestoration = "manual";

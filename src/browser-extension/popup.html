@@ -12,6 +12,9 @@
       font: 14px/1.6 "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
     }
     button { font: inherit; color: #333; background: none; border: 0; cursor: pointer; }
+    @media (hover: hover) and (pointer: fine) {
+      button:enabled:hover { background: #ededed; border-radius: 4px; }
+    }
   </style>
   <script defer src="popup.js"></script>
 </head>

@@ -983,9 +983,53 @@ function loomBootstrapPlugin(): Plugin {
       const activityModule = process.env.LOOM_LAYOUT_SECRET ? await import(/* @vite-ignore */ moduleUrl) : null;
       const activityServices = new Map(['follow', 'self'].map(source =>
         [source, activityModule?.startFollowService(callLoomText, LoomTextPending, source)] as const));
-      server.httpServer?.once('close', () => { for (const service of activityServices.values()) service?.close(); });
+      // A Vite config reload reuses Node's ESM cache for the external Loom service.
+      const recommendUrl = pathToFileURL(resolve(server.config.root, '../../src/tools/world-monitor-recommend.mjs'));
+      if (activityModule) recommendUrl.searchParams.set('mtime', String(statSync(recommendUrl).mtimeMs));
+      const recommendations = activityModule &&
+        (await import(/* @vite-ignore */ recommendUrl.href)).startRecommendationService(callLoomText, LoomTextPending);
+      server.httpServer?.once('close', () => {
+        for (const service of activityServices.values()) service?.close();
+        recommendations?.close();
+      });
       server.middlewares.use(async (req, res, next) => {
         const route = req.url?.split('?')[0];
+        const feed = route?.match(/^\/api\/loom-zhihu-recommend(?:\/(.*))?$/);
+        if (feed) {
+          res.setHeader('Cache-Control', 'private, no-store');
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          if (!recommendations) return void res.writeHead(404).end();
+          if (!isLocalDashboardRequest(req) || req.headers['x-loom-follow'] !== '1') return void res.writeHead(403).end();
+          const action = feed[1];
+          if (action === undefined ? req.method !== 'GET' :
+            req.method !== 'POST' || !['read','preview','save','delete','refresh','login'].includes(action))
+            return void res.writeHead(405).end();
+          try {
+            const params = new URL(req.url!, 'http://localhost').searchParams;
+            const query = { rule: params.get('rule'), limit: params.get('limit'), before: params.get('before'),
+              unread: params.get('unread') === '1' };
+            let input = {};
+            if (action) {
+              if (req.headers['content-type']?.split(';')[0] !== 'application/json') return void res.writeHead(415).end();
+              const chunks: Buffer[] = [];
+              let size = 0;
+              for await (const chunk of req) {
+                size += chunk.length;
+                if (size > 8192) return void res.writeHead(413).end();
+                chunks.push(chunk);
+              }
+              try { input = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+              catch { return void res.writeHead(400).end(); }
+              if (!input || typeof input !== 'object' || Array.isArray(input)) return void res.writeHead(400).end();
+            }
+            res.end(JSON.stringify(recommendations.request(action, query, input)));
+          } catch (error) {
+            if (error instanceof Error && 'status' in error && error.status === 400)
+              return void res.writeHead(400).end(JSON.stringify({error:error.message}));
+            res.writeHead(503).end(JSON.stringify({error:'暂时无法读取知乎推荐'}));
+          }
+          return;
+        }
         const activityRoute = route?.match(/^\/api\/loom-zhihu-(follow|self)(?:\/(.*))?$/);
         if (activityRoute) {
           res.setHeader('Cache-Control', 'private, no-store');

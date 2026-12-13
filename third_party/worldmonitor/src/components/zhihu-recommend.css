@@ -1,0 +1,212 @@
+[data-panel="zhihu-recommend"] .panel-content {
+  --zr-meta: calc(var(--fs-sm) * var(--wm-panel-effective-scale, 1));
+  --zr-body: calc(var(--fs-body) * var(--wm-panel-effective-scale, 1));
+  overflow-anchor: none;
+  overflow-wrap: anywhere;
+  scroll-padding-top: 72px;
+}
+
+.zr-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--panel-bg);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--zr-meta);
+}
+
+.zr-tabs.panel-tabs {
+  mask-image: none;
+  padding: 0 4px;
+  background: var(--panel-bg);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.zr-tabs .panel-tab {
+  padding: 6px 8px;
+  min-height: 32px;
+  gap: .5em;
+}
+
+.zr-tabs span,
+.zr-byline span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.zr-tabs span {
+  max-width: 11em;
+}
+
+.zr-tabs small {
+  font-size: 1em;
+  font-weight: var(--fw-regular);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.zr-toolbar, .zr-byline, .zr-buttons, .zr-confirm:not([hidden]), .zr-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.zr-toolbar {
+  padding: 5px 8px;
+}
+
+.zr-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-end: auto;
+  min-height: 26px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.zr-toolbar input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.zr-status, .zr-note, .zr-byline {
+  color: var(--text-dim);
+  font-size: var(--zr-meta);
+  line-height: 1.5;
+}
+
+.zr-status {
+  margin-top: 7px;
+}
+
+.zr-byline {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+}
+
+.zr-toggle {
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 0 3px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: transparent;
+}
+
+.zr-list .item-title {
+  font-weight: var(--fw-strong);
+  line-height: 1.55;
+}
+
+.zr-list [data-read="true"] .item-title {
+  color: var(--text-dim);
+  font-weight: var(--fw-regular);
+}
+
+.zr-list .item-snippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--zr-body);
+  line-height: 1.5;
+}
+
+.zr-list article, .zr-preview {
+  user-select: text;
+}
+
+.zr-list [data-action="more"] {
+  width: 100%;
+  margin-top: 6px;
+}
+
+.zr-form {
+  display: grid;
+  gap: 8px;
+  font-size: var(--zr-body);
+  line-height: 1.5;
+}
+
+.zr-form label {
+  display: grid;
+  gap: 3px;
+  font-weight: var(--fw-strong);
+  color: var(--text-secondary);
+}
+
+.zr-form :is(input, textarea) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 5px 7px;
+  font: inherit;
+  font-weight: var(--fw-regular);
+  resize: vertical;
+  user-select: text;
+}
+
+.zr-form [data-action="delete"] {
+  margin-inline-start: auto;
+}
+
+.zr-form .zr-save {
+  color: var(--bg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.zr-confirm span {
+  width: 100%;
+}
+
+.zr-warning, .zr-form [data-action="confirm-delete"] {
+  color: var(--red-strong);
+}
+
+.zr-preview:empty, .zr-warning:empty {
+  display: none;
+}
+
+.zr-preview > * {
+  padding-block: 5px;
+  border-top: 1px solid var(--border);
+}
+
+[data-panel="zhihu-recommend"] .panel-content :is(button, a, textarea, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+[data-panel="zhihu-recommend"] .panel-filter {
+  font-size: var(--zr-meta);
+  min-height: 26px;
+}
+
+@media (hover: hover) {
+  .zr-toggle:hover, .zr-list a.item-title:hover {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+@media (pointer: coarse) {
+  [data-panel="zhihu-recommend"] .panel-content :is(button, .zr-toolbar label) {
+    min-height: 36px;
+  }
+  .zr-form :is(input, textarea) {
+    font-size: max(16px, var(--zr-body));
+  }
+}

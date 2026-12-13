@@ -225,7 +225,7 @@ export async function createHiddenReadingTarget(connection) {
   }
 }
 
-async function withReadingPage(stopSignal, read) {
+export async function withReadingPage(stopSignal, read) {
   const signal = AbortSignal.any([stopSignal, AbortSignal.timeout(65_000)]);
   const connection = await connect('background', signal);
   // Closing this socket also releases its hidden target, even on timeout.
@@ -336,9 +336,9 @@ export function enrichInWorker(urls, signal, boundProfile) {
   return readInWorker({task:'zhihu-originals', urls:safe, boundProfile}, signal);
 }
 
-function readInWorker(data, signal) {
+export function readInWorker(data, signal, moduleUrl = import.meta.url) {
   signal.throwIfAborted();
-  const worker = new Worker(new URL(import.meta.url), {workerData:data, execArgv:[]});
+  const worker = new Worker(new URL(moduleUrl), {workerData:data, execArgv:[]});
   return new Promise((resolve, reject) => {
     const cancel = () => { void worker.terminate(); };
     signal.addEventListener('abort', cancel, {once:true});

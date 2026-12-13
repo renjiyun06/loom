@@ -162,7 +162,8 @@ function recommend(topic, sources, feedback, now) {
   if (question && !visible.includes(question)) visible[3] = question;
   for (const item of items) if (item.feedback && !visible.includes(item)) visible.push(item);
   const view = {id:topic.id,url:topic.id,title:picked.title,kind:q ? '问题' : picked.kind,reason:paths.join(' · '),
-    peopleCount:n,postCount:items.length,updatedAt:topic.at,unusual:topic.unusual,feedback:topic.feedback,items:visible.map(discussionItem)};
+    peopleCount:n,postCount:items.length,answerCount:count,updatedAt:topic.at,unusual:topic.unusual,
+    ...(pair && {overlap:pair}),feedback:topic.feedback,items:visible.map(discussionItem)};
   return {score,at:topic.at,items,view};
 }
 
@@ -200,7 +201,7 @@ function peopleFor({authors,sources},feedback,now,owner,posts) {
       6*(wins-misses)/(items.length+2) + Math.min(3,first) + 2*Math.min(3,wins) - 2*Math.min(3,misses) +
       weight(vote)*15 - Math.log2(1+(now-at)/day);
     return {score,at,view:{id,role,name:person.name,url:'https://www.zhihu.com'+person.key,
-      followed:writer ? person.followed : true,reason:reason.join(' · '),days:days.size,postCount:items.length,
+      followed:writer ? person.followed : true,reason:reason.join(' · '),days:days.size,postCount:items.length,topicCount:unique,
       peopleCount:signals.size,items:ordered.filter((item,i)=>i<3 || item.feedback).map(itemView),feedback:vote}};
   }
   const writers = [], curators = [];

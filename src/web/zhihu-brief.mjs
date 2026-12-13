@@ -44,9 +44,9 @@ export async function saveFollowFeedback(input) {
 
 // Expose only the bounded discussion/people view, not the activity archive,
 // account key, prompt or article bodies from the browser worker.
-function discoveryView({posts=[],people=[],related=[],analysisState} = {}) {
-  const items = list => list.map(({url,kind,title,author,authorId,scope,signals,feedback,text,insight,pickers}) => {
-    const row={url,kind,title,author,authorId,scope,signals,feedback,text};
+function discoveryView({posts=[],people=[],related=[],analysisState,historyDays} = {}) {
+  const items = list => list.map(({url,kind,title,author,authorId,scope,signals,text,insight,pickers}) => {
+    const row={url,kind,title,author,authorId,scope,signals,text};
     if (pickers) row.pickers=pickers.map(({id,name,action})=>({id,name,action}));
     if (insight) {
       const {claim,evidence,delta,comparedUrl,news}=insight;
@@ -55,11 +55,14 @@ function discoveryView({posts=[],people=[],related=[],analysisState} = {}) {
     }
     return row;
   });
-  const person = ({id,role,name,url,followed,reason,feedback,items:list}) =>
-    ({id,role,name,url,followed,reason,feedback,items:items(list)});
-  return {analysisState,
-    posts:posts.map(({id,url,title,kind,reason,unusual,feedback,items:list})=>
-      ({id,url,title,kind,reason,unusual,feedback,items:items(list)})),
+  // The mobile reader explains activity from the underlying counts. Desktop
+  // ranking notes and vote state are not part of the reading copy.
+  const person = ({id,role,name,url,followed,postCount,topicCount,peopleCount,items:list}) =>
+    ({id,role,name,url,followed,postCount,topicCount,peopleCount,items:items(list)});
+  return {analysisState,historyDays,
+    posts:posts.map(({id,url,title,kind,peopleCount,answerCount,overlap,items:list})=>
+      ({id,url,title,kind,peopleCount,answerCount,items:items(list),
+        ...(Array.isArray(overlap) && overlap.length === 2 && overlap.every(n=>typeof n==='string') && {overlap})})),
     people:people.map(person),related:related.map(person),
   };
 }

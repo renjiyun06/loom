@@ -35,13 +35,19 @@ test('mobile discovery forwards the public reading view only and a locked accoun
   const pick={id:'curator:/people/reader',name:'读者',action:'赞同了回答'};
   const work={url:url(3),title:'标题',authorId:'author:/people/author',insight,body:'secret',
     pickers:[{...pick,private:'secret'}]};
-  const posts=[{id:url(3),items:[work],private:'secret'}];
-  const people=[{id:work.authorId,role:'author',items:[work]}];
+  const posts=[{id:url(3),peopleCount:7,answerCount:9,overlap:['甲','乙'],reason:'secret',items:[work],private:'secret'}];
+  const people=[{id:work.authorId,role:'author',postCount:4,topicCount:3,reason:'secret',feedback:'secret',items:[work]}];
   const related=[{id:pick.id,role:'curator',items:[work],private:'secret'}];
-  const discovery={posts,people,related,analysisState:'pending',private:'secret'};
+  const discovery={posts,people,related,historyDays:30,analysisState:'pending',private:'secret'};
   const snap={state:'ready',activity:[],discovery,profile:'secret'};
   const open=await readZhihuBrief(async()=>snap);
   assert.equal(open.discovery.posts[0].items[0].insight.delta,'不同之处');
+  assert.equal(open.discovery.historyDays,30);
+  assert.equal(open.discovery.posts[0].peopleCount,7);
+  assert.equal(open.discovery.posts[0].answerCount,9);
+  assert.deepEqual(open.discovery.posts[0].overlap,['甲','乙']);
+  assert.equal(open.discovery.people[0].postCount,4);
+  assert.equal(open.discovery.people[0].topicCount,3);
   assert.equal(open.discovery.people[0].items[0].authorId,work.authorId);
   assert.deepEqual(open.discovery.posts[0].items[0].pickers,[pick]);
   assert.equal(open.discovery.related[0].id,pick.id);

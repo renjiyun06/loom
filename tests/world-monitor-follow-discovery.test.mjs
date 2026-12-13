@@ -25,6 +25,7 @@ test('a question joins routes without copying votes, duplicate actors, malformed
   assert.equal(postCount,3);
   assert.equal(posts.length,1);
   assert.equal(posts[0].peopleCount,2);
+  assert.equal(posts[0].answerCount,2);
   assert.deepEqual(posts[0].items.find(i=>i.url===a(1,2)).signals,['B赞同了回答']);
   assert.equal(posts[0].unusual,false);
   assert.ok(!JSON.stringify(posts).includes('actorKey'));
@@ -57,8 +58,10 @@ test('a rare overlap requires prior disjoint histories, not two new names or a s
   const rows = [act('A',a(1,1)),act('B',a(1,2))];
   for (let i=0;i<5;i++) rows.push(act('A',a(10+i,2),10*day),act('B',a(20+i,1),12*day));
   assert.equal(view(rows).posts[0].unusual,true);
+  assert.deepEqual(view(rows).posts[0].overlap,['A','B']);
   rows.push(act('A',a(20,3),11*day));
   assert.equal(view(rows).posts[0].unusual,false);
+  assert.equal(view(rows).posts[0].overlap,undefined);
 });
 
 test('separate creators from selectors by profile, never recommend an already-followed writer or self',()=>{
@@ -70,6 +73,7 @@ test('separate creators from selectors by profile, never recommend an already-fo
   const writers = people.filter(p=>p.role==='author');
   assert.equal(writers.length,2);
   assert.equal(writers[0].postCount,2);
+  assert.equal(writers[0].topicCount,2);
   assert.equal(writers[0].peopleCount,2);
   assert.equal(writers[0].days,2);
   assert.equal(writers[1].followed,null);

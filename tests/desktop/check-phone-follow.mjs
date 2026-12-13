@@ -1,4 +1,4 @@
-// Use runtime/node/node.exe. Intercept every request; never open a real account or send a vote.
+// Use runtime/node/node.exe. Intercept every request; never open a real account.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
@@ -19,20 +19,20 @@ const question = 'https://www.zhihu.com/question/100';
 const report = {url:'https://example.org/test', title:'测评结果发布', reason:'两边提到了同一场测评。'};
 const first = {kind:'回答', url:question+'/answer/21', title:'这次压缩快了多少？', author:'小白', scope:'body',
   authorId:'author:/people/writer', pickers:[{id:'curator:/people/reader',name:'小林',action:'赞同了回答'}],
-  signals:['小林赞同了回答'], feedback:null, text:'实测新版少用了十秒。', insight:{
+  signals:['小林赞同了回答'], text:'实测新版少用了十秒。', insight:{
     claim:'速度提升，代价是文件增大。', evidence:'实测新版少用了十秒。', delta:'补充了实测数据。',
     comparedUrl:question+'/answer/11', news:report}};
 const other = {kind:'回答', url:first.insight.comparedUrl, title:first.title, author:'小白', scope:'excerpt',
   authorId:'author:/people/another', pickers:[{id:'curator:/people/different',name:'小林',action:'收藏了回答'}],
-  signals:['小林收藏了回答'], feedback:null, text:'这是一组官方测试结果。'};
+  signals:['小林收藏了回答'], text:'这是一组官方测试结果。'};
 const next = {kind:'文章', url:'https://zhuanlan.zhihu.com/p/200', title:'怎样理解相似三角形？', author:'小林',
-  scope:'excerpt', authorId:'author:/people/reader', pickers:[], signals:['小林发表了文章'], text:'用几何作图解释相似比。', feedback:null};
+  scope:'excerpt', authorId:'author:/people/reader', pickers:[], signals:['小林发表了文章'], text:'用几何作图解释相似比。'};
 const author = {id:'author:/people/writer', role:'author', url:'https://www.zhihu.com/people/writer',
   name:first.author, followed:false, reason:'1 人赞同或收藏过 1 篇作品', days:1, postCount:1, peopleCount:1,
-  items:[first], feedback:null};
+  items:[first]};
 const curator = {id:'curator:/people/reader', role:'curator', url:'https://www.zhihu.com/people/reader',
   name:'小林', followed:true, reason:'赞同或收藏了 2 篇帖子', days:2, postCount:2, peopleCount:1,
-  items:[first,next], feedback:null};
+  items:[first,next]};
 // Other participants in this question have identical display names.
 const another = {...author,id:other.authorId,url:'https://www.zhihu.com/people/another',
   items:[other],reason:'另一位同名作者的记录'};
@@ -42,15 +42,15 @@ const different = {...curator,id:other.pickers[0].id,url:'https://www.zhihu.com/
 async function check(browser, width) {
   const now = Date.now();
   const posts = [{id:question, url:question, kind:'问题', title:first.title, reason:'2 人参与，涉及 2 篇回答',
-    peopleCount:2, postCount:2, updatedAt:now, unusual:false, feedback:null, items:[first,other]},
+    peopleCount:2, answerCount:2, postCount:2, updatedAt:now, unusual:false, items:[first,other]},
     {id:next.url, url:next.url, kind:next.kind, title:next.title, reason:next.signals[0],
-      peopleCount:1, postCount:1, updatedAt:now, unusual:false, feedback:null, items:[next]}];
+      peopleCount:1, answerCount:0, postCount:1, updatedAt:now, unusual:false, items:[next]}];
   const note = '一句话简报。';
   const ready = {state:'ready', notices:[], lastSuccess:now,
     items:[{url:first.url, title:first.title, note, at:now, label:'知乎关注 · 小林赞同了回答'}],
     discovery:{analysisState:'ready', posts, people:[another,different,author], related:[curator], windowDays:7, historyDays:30}};
   const changed = {state:'accountChanged', items:[], notices:['知乎账号已变更，请先核对关注来源。']};
-  const page = await browser.newPage(), errors = [], votes = [];
+  const page = await browser.newPage(), errors = [], writes = [];
   let reads = 0, data = ready;
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(6000);
@@ -67,6 +67,10 @@ async function check(browser, width) {
       return request.respond({contentType:pathname.endsWith('.css')?'text/css':'application/javascript',
         body:readFileSync(join(root,'src/web',file))});
     }
+    if (/^\/api\/(zhihu|github)\//.test(pathname) && request.method() !== 'GET') {
+      writes.push(request.method()+' '+pathname);
+      return json({error:'Unexpected write'},405);
+    }
     if (api[pathname]) return json(api[pathname]);
     if (pathname === '/api/zhihu/recommend' && request.method()==='GET')
       return json({state:'ready',rules:[{name:'数学'}],unreadIds:[2],items:[
@@ -81,12 +85,6 @@ async function check(browser, width) {
       reads++;
       return json(data);
     }
-    if (pathname === '/api/zhihu/brief/feedback') {
-      assert.equal(request.method(),'POST');
-      votes.push(JSON.parse(request.postData()));
-      return votes.length===1 ? json({error:'保存失败'},503) : json({ok:true});
-    }
-    if (request.method() === 'POST' && /^\/api\/(zhihu|github)\//.test(pathname)) errors.push('Unexpected POST '+pathname);
     return request.respond({status:404});
   });
   const panel = '#phoneBriefPanel', rail = panel+' .recommend-articles';
@@ -101,9 +99,12 @@ async function check(browser, width) {
     return {fontFamily,fontSize,fontWeight,lineHeight,color,textDecorationLine,backgroundColor,
       borderTop,borderRadius,padding,gap};
   });
-  async function cardStyle(card, target='') {
+  async function cardStyle(card) {
     await page.waitForSelector(card,{visible:true});
-    const feedback = card+' > .recommend-feedback'+target;
+    return {card:await style(card),title:await style(card+' > a'),body:await style(card+' > .recommend-summary')};
+  }
+  async function choiceStyle(card) {
+    const feedback = card+' > .recommend-feedback';
     assert.deepEqual(await page.$$eval(feedback+' > button', buttons=>buttons.map(button=>[
       button.dataset.action,button.querySelector('svg.ui-icon use')?.getAttribute('href')
     ])),[['less','#lucide-check'],['useful','#lucide-check']],feedback);
@@ -111,8 +112,7 @@ async function check(browser, width) {
       const [left,right] = [...group.querySelectorAll(':scope > button')].map(b=>b.getBoundingClientRect());
       return left.width>0 && right.width>0 && left.right<=right.left && left.top===right.top;
     }),feedback+' should show less on the left and useful on the right');
-    return {card:await style(card),title:await style(card+' > a'),body:await style(card+' > .recommend-summary'),
-      feedback:await style(feedback),less:await style(feedback+' > [data-action=less]'),
+    return {feedback:await style(feedback),less:await style(feedback+' > [data-action=less]'),
       useful:await style(feedback+' > [data-action=useful]')};
   }
   async function foldStyle(summary) {
@@ -153,18 +153,24 @@ async function check(browser, width) {
     if (process.env.LOOM_PHONE_SCREENSHOTS) await page.screenshot({
       path:join(process.env.LOOM_PHONE_SCREENSHOTS,'phone-follow-'+width+'-'+name+'.png')});
   }
-  async function vote(target,id,value,fail=false) {
-    const prefix=target==='person' ? active+' [data-person="'+id+'"]' : active;
-    const selector = prefix+' > .recommend-feedback[data-target="'+target+'"] button[data-action="useful"]';
-    const choice=await reveal(selector);
-    const response = page.waitForResponse(r=>r.url().endsWith('/api/zhihu/brief/feedback'));
-    await choice.tap();
-    assert.equal((await response).status(), fail ? 503 : 200);
-    assert.deepEqual(votes.at(-1), {target,id,value});
-    await page.waitForSelector(selector+'[aria-pressed="'+(!fail && value==='useful')+'"]:enabled');
-    assert.equal(await page.$eval(selector+' svg.ui-icon',el=>getComputedStyle(el).display!=='none'),
-      !fail && value==='useful',target+' checkmark');
-    if (fail) await page.waitForFunction(sel=>/未保存|失败|重试|未确认/.test(document.querySelector(sel).innerText),{},panel);
+  const personIds = selector => page.$$eval(selector+' [data-person]',els=>els.map(el=>el.dataset.person));
+  async function checkReadOnly() {
+    assert.equal(await page.$(panel+' .recommend-feedback'),null);
+    assert.deepEqual(await page.$$eval(panel+' :is(button,[role=button])',buttons=>
+      buttons.filter(b=>b.dataset.action!=='refresh').map(b=>b.outerHTML)),[],
+      'Refresh is the only button in Zhihu Follow');
+    assert.doesNotMatch(await page.$eval(panel,el=>el.textContent),/反馈只影响|再点可撤销/);
+    assert.deepEqual(writes,[]);
+  }
+  async function expandAll() {
+    // Some disclosures create more disclosures on their first toggle, including on the other card.
+    await page.$eval(panel,async root=>{
+      for (let group; (group=root.querySelector('details:not([open])'));) {
+        const opened = new Promise(resolve=>group.addEventListener('toggle',resolve,{once:true}));
+        group.open = true;
+        await opened;
+      }
+    });
   }
   await page.goto('https://loom.invalid/#chat');
   await swipe('#phoneActivityToggle',0,-155);
@@ -174,10 +180,12 @@ async function check(browser, width) {
   await drawerTab('#phoneRecommendTab');
   const recommend = '#phoneRecommendPanel li:not([inert]) article';
   const reference = await cardStyle(recommend);
+  const choices = await choiceStyle(recommend);
   const meta = await style(recommend+' > .recommend-meta');
   await drawerTab('#phoneGithubTab');
   const github = '#phoneGithubPanel li:not([inert]) article';
   assert.deepEqual(await cardStyle(github),reference);
+  assert.deepEqual(await choiceStyle(github),choices);
   const fold = await foldStyle(github+' .github-details > summary');
   assert.equal(fold.icon.transform,'none');
   await page.focus(github+' .github-details > summary');
@@ -189,7 +197,16 @@ async function check(browser, width) {
   assert.equal(reads,0,'Opening either reference feed must not load follow data');
   await drawerTab('#phoneBriefTab');
   await at(first.title);
-  assert.deepEqual(await cardStyle(active,'[data-target=post]'),reference);
+  await checkReadOnly();
+  assert.deepEqual(await cardStyle(active),reference);
+  const order = ['a','.recommend-summary:not(.follow-why)','.recommend-summary:not(.follow-why)','.recommend-note','.follow-why','.follow-originals',
+    '.follow-author','.follow-curators','.follow-footer'];
+  assert.deepEqual(await page.$eval(active,(card,order)=>[...card.children].map(child=>
+    order.find(selector=>child.matches(selector)) || child.outerHTML),order),order);
+  const why = await page.$eval(active+' > .follow-why',el=>el.innerText);
+  assert.match(why,/为什么推荐/);
+  assert.match(why,/2\s*(?:人|位|名|个人)/);
+  assert.ok(why.includes(first.pickers[0].name) && why.includes('赞同了这篇回答'));
   assert.deepEqual(await style(active+' > .recommend-note'),meta);
   assert.deepEqual(await style(active+' > .follow-author .follow-name a'),reference.title);
   assert.deepEqual(await foldStyle(active+' > .follow-originals > summary'),fold);
@@ -199,12 +216,11 @@ async function check(browser, width) {
   assert.ok(text.includes(first.insight.claim));
   assert.ok(text.includes(first.insight.delta));
   assert.equal(await page.$(panel+' :is([data-view],.follow-tabs,[role=tablist])'),null);
-  assert.ok(!text.includes(another.reason) && !text.includes(different.reason));
   const writer = active+' > .follow-author', picks = active+' > .follow-curators';
-  for (const [selector,yes,no] of [[writer,author,another],[picks,curator,different]]) {
-    const section = await page.$eval(selector,el=>el.innerText);
-    assert.ok(section.includes(yes.reason),selector+' missing linked profile');
-    assert.ok(!section.includes(no.reason),selector+' mixed in the other answer');
+  for (const [selector,profile] of [[writer,author],[picks,curator]]) {
+    assert.deepEqual(await personIds(selector),[profile.id]);
+    assert.equal(await page.$eval(selector+' .follow-name a',el=>el.href),profile.url);
+    assert.ok(!text.includes(profile.reason),'Use profile data instead of the old stock explanation');
   }
   await layout('posts');
   const original=await page.$(active);
@@ -216,16 +232,12 @@ async function check(browser, width) {
   await swipe(rail,-190);
   await at(next.title);
   assert.match(await page.$eval(active,el=>el.innerText),/节选/);
-  assert.match(await page.$eval(picks,el=>el.innerText),/暂未记录/);
-  assert.equal(await page.$(picks+' [data-person]'),null);
-  assert.ok(!await page.$eval(active,(el,reason)=>el.innerText.includes(reason),curator.reason),
+  assert.match(await page.$eval(picks,el=>el.innerText),/暂未记录|还没|暂时|尚未/);
+  assert.deepEqual(await personIds(picks),[],
     'A person writing an article does not make them a curator of this article');
   await swipe(rail,190);
   await at(first.title);
-  assert.deepEqual(votes,[],'Swiping is not feedback');
-  await vote('topic',question,'useful',true);
-  await vote('topic',question,'useful');
-  await vote('topic',question,null);
+  await checkReadOnly();
   await (await reveal(active+' > .follow-originals > summary')).tap();
   await page.waitForSelector(active+' > .follow-originals[open]');
   assert.deepEqual(await foldStyle(active+' > .follow-originals > summary'),expanded);
@@ -234,20 +246,17 @@ async function check(browser, width) {
   const links=await page.$$eval(active+' a',nodes=>nodes.map(n=>n.href));
   for(const url of [first.url,other.url,report.url]) assert.ok(links.includes(url),url);
   await layout('evidence');
-  await vote('post',first.url,'useful');
   await (await reveal(active+' .follow-related > summary')).tap();
   await page.waitForSelector(active+' .follow-related .follow-person',{visible:true});
-  assert.deepEqual(await page.$$eval(active+' .follow-related [data-person]',els=>els.map(el=>el.dataset.person)),
-    [another.id,different.id]);
-  assert.ok(!await page.$eval(picks,(el,s)=>el.innerText.includes(s),different.reason));
+  assert.deepEqual(await personIds(active+' .follow-related .follow-author'),[another.id]);
+  assert.deepEqual(await personIds(active+' .follow-related .follow-curators'),[different.id]);
+  assert.deepEqual(await personIds(writer),[author.id]);
+  assert.deepEqual(await personIds(picks),[curator.id]);
   await (await reveal(active+' > .follow-originals > summary')).tap();
-  await reveal(writer+' .recommend-feedback button');
+  await reveal(writer+' .follow-name a');
   await layout('author');
-  await vote('person',author.id,'useful');
-  await reveal(picks+' .recommend-feedback button');
+  await reveal(picks+' .follow-name a');
   await layout('curator');
-  await vote('person',curator.id,'useful');
-  await vote('person',curator.id,null);
   await (await reveal(picks+' .follow-works > summary')).tap();
   await page.waitForSelector(picks+' .follow-works .follow-evidence',{visible:true});
   assert.deepEqual(await page.$$eval(picks+' .follow-works .follow-evidence > a',els=>els.map(el=>el.href)),[next.url]);
@@ -258,20 +267,26 @@ async function check(browser, width) {
   assert.ok(await page.$eval(active,(el,s)=>el.innerText.includes(s),note));
   assert.ok(await original.evaluate(el=>!el.parentElement.inert && el.isConnected),
     'All three dimensions remain inside one card');
+  await expandAll();
+  assert.deepEqual(await personIds(active+' > .follow-footer .follow-people'),[another.id,different.id]);
+  await checkReadOnly();
+  await layout('expanded');
   const oldReads=reads;
   const reloaded=page.waitForResponse(r=>r.url().endsWith('/api/zhihu/brief'));
   await (await reveal(active+' [data-action=refresh]')).tap();
   await reloaded;
   await at(first.title);
   assert.equal(reads,oldReads+1);
+  await checkReadOnly();
   data=changed;
   await drawerTab('#phoneActivityTab');
   await page.waitForSelector(panel+'[hidden]');
   await drawerTab('#phoneBriefTab');
   await page.waitForFunction(sel=>document.querySelector(sel).innerText.includes('账号'),{},panel);
   const locked=await page.$eval(panel,el=>el.textContent);
-  for(const privateText of [first.title,author.reason,curator.reason,note]) assert.ok(!locked.includes(privateText));
+  for(const privateText of [first.title,next.title,author.name,curator.name,first.insight.claim,note]) assert.ok(!locked.includes(privateText));
   assert.equal(await page.$(panel+' a'),null);
+  await checkReadOnly();
   assert.deepEqual(errors,[]);
   await page.close();
 }
@@ -283,5 +298,5 @@ try {
     const context = await browser.createBrowserContext();
     try { await check(context,width); } finally { await context.close(); }
   }
-  console.log('Mobile feed style parity, single-card scrolling, exact relationships, evidence, feedback and account isolation passed.');
+  console.log('Mobile feed style parity, read-only follow cards, scrolling, exact relationships, evidence and account isolation passed.');
 } finally { await browser.close(); }

@@ -2,12 +2,7 @@
 
 globalThis.LoomPhoneFollow = (() => {
   const {el, button, paragraph} = LoomPhoneCards;
-  const labels = {
-    post:{less:"没帮助", useful:"有用"},
-    topic:{less:"少看此题", useful:"追这个问题"},
-    person:{less:"少看此人", useful:"留意"},
-  };
-  const scope = {body:"据正文", excerpt:"据节选", title:"仅标题"};
+  const scope = {body:"根据正文整理", excerpt:"根据节选整理", title:"只有标题"};
   const dates = new Intl.DateTimeFormat("zh-CN", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
   const line = (...parts) => parts.filter(Boolean).join(" · ");
   function link(url, title, kind = "post", cls = "recommend-source") {
@@ -36,7 +31,7 @@ globalThis.LoomPhoneFollow = (() => {
     panel.replaceChildren(status, body);
 
     let visible = false, data, request, deck, notice = "";
-    const profiles = new Map(), votes = new Map(), writes = new Set();
+    const profiles = new Map();
     function message(value = "") {
       status.textContent = line(notice, value);
       status.hidden = !status.textContent;
@@ -45,61 +40,8 @@ globalThis.LoomPhoneFollow = (() => {
       deck = data = null;
       notice = "";
       profiles.clear();
-      votes.clear();
       body.replaceChildren();
       message();
-    }
-
-    // A post may occur in a discussion and in several people's histories.
-    // Share its vote by permalink, without moving the cards during this visit.
-    function feedback(target, id, current) {
-      const key = target + ":" + id;
-      if (!votes.has(key)) votes.set(key, {value:current, busy:false, buttons:[]});
-      const state = votes.get(key);
-      const group = el("div", "recommend-feedback");
-      group.dataset.target = target;
-      group.setAttribute("role", "group");
-      group.setAttribute("aria-label", ({post:"帖子评价",topic:"问题偏好",person:"人物偏好"})[target]);
-      function sync() {
-        for (const control of state.buttons) {
-          const active = state.value === control.dataset.action;
-          control.disabled = state.busy;
-          control.setAttribute("aria-pressed", String(active));
-          control.title = active ? "再次点选可撤销" : "仅调整 Loom 的推荐";
-        }
-      }
-      async function choose(value) {
-        if (state.busy) return;
-        if (state.value === value) value = null;
-        state.busy = true;
-        sync();
-        message();
-        const send = api("zhihu/brief/feedback", {
-          method:"POST", headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({target,id,value}), keepalive:true, signal:AbortSignal.timeout(12000),
-        });
-        writes.add(send);
-        try {
-          const result = await send;
-          if (!result?.ok) throw Error();
-          state.value = value;
-        } catch (error) {
-          if (error.status === 401) onUnauthorized();
-          else if (votes.get(key) === state) {
-            if (error.status === 409) load("内容已变化，反馈未保存。");
-            else message("反馈未保存，请重试。");
-          }
-        } finally {
-          state.busy = false;
-          sync();
-          writes.delete(send);
-        }
-      }
-      const choices = LoomPhoneCards.choices(labels[target], state.value, choose);
-      state.buttons.push(...choices);
-      group.append(...choices);
-      sync();
-      return group;
     }
 
     function fold(label, cls, populate) {
@@ -109,26 +51,66 @@ globalThis.LoomPhoneFollow = (() => {
     }
 
     function describe(container, item) {
-      const claim = item.insight?.claim || (item.scope !== "title" && item.text);
-      const prefix = claim && !item.insight?.claim ? "原文节选" : scope[item.scope];
-      const pickCount = item.pickers?.length;
+      const insight = item.insight;
+      const claim = insight?.claim || (item.scope !== "title" && item.text);
+      const source = claim && !insight?.claim ? "原文节选" : scope[item.scope];
       if (claim) container.append(el("p", "recommend-summary", claim));
-      if (item.insight?.delta) container.append(paragraph("recommend-summary", "新增", item.insight.delta));
-      container.append(el("p", "recommend-note", line(item.author, item.kind, prefix,
-        pickCount && pickCount + " 人选过这篇")));
+      if (insight?.delta) {
+        const update = insight.comparedUrl === item.url;
+        const label = update ? "这次更新" : insight.comparedUrl ? "观点对比" : "新信息";
+        const delta = !update && item.kind === "回答" && insight.comparedUrl
+          ? insight.delta.replaceAll("对照帖", "另一篇回答") : insight.delta;
+        container.append(paragraph("recommend-summary", label, delta));
+      }
+      container.append(el("p", "recommend-note", line(item.author, item.kind, source)));
     }
 
-    function evidence(item, lead) {
+    function pickAction(picks) {
+      const liked = picks.every(p => p.action.includes("赞同"));
+      const saved = picks.every(p => p.action.includes("收藏"));
+      return liked && saved ? "赞同并收藏了" : liked ? "赞同了" : saved ? "收藏了" : "赞同或收藏了";
+    }
+
+    // The question and an individual answer have different audiences.
+    function explain(entry, lead) {
+      const picks = lead?.pickers || [];
+      const n = entry.peopleCount, count = picks.length;
+      const wider = entry.kind === "问题" && n > 1 && n > count;
+      const about = wider ? "关注动态里有 " + n + " 人参与了这个问题" : "";
+      if (count) {
+        const subject = count === 1 ? "「" + picks[0].name + "」" : " " + count + " 人";
+        const target = lead.kind === "回答" ? "这篇回答" : lead.kind === "文章" ? "这篇文章" : "这条内容";
+        return (wider ? about + "，其中" : "你关注的") +
+          subject + pickAction(picks) + target + "。";
+      }
+      if (wider) return about + "。";
+      if (lead?.signals?.length) return lead.signals[0] + "。";
+      return "";
+    }
+
+    function contextFor(section, entry) {
+      const {overlap,answerCount,items} = entry;
+      if (overlap?.length === 2 && overlap[0] !== overlap[1]) {
+        section.append(el("p", "recommend-summary", "在最近的关注动态里，这是第一次看到「" +
+          overlap.join("」和「") + "」参与同一个讨论。"));
+      }
+      const shown = items.filter(item => item.kind === "回答").length;
+      if (answerCount > shown && shown) section.append(el("p", "recommend-note",
+        "关注动态里出现了 " + answerCount + " 篇回答，这里列出 " + shown + " 篇。"));
+    }
+
+    function evidence(item, lead, sameQuestion = false) {
       const block = el("div", "follow-evidence"), insight = item.insight;
-      block.append(link(item.url, line(item.author, item.kind, item.title)));
-      if (item.signals?.length) block.append(el("p", "recommend-note", item.signals.join(" · ")));
+      const title = sameQuestion && item.kind === "回答" && item.author
+        ? item.author + "的回答" : line(item.author, item.kind, item.title);
+      block.append(link(item.url, title));
       if (!lead) describe(block, item);
       if (insight?.evidence) block.append(el("p", "follow-quote", insight.evidence));
-      if (insight?.comparedUrl === item.url) block.append(el("p", "recommend-note", "与上次采集的正文对比"));
-      else if (insight?.comparedUrl) block.append(link(insight.comparedUrl, "对照原文"));
+      if (insight?.comparedUrl && insight.comparedUrl !== item.url)
+        block.append(link(insight.comparedUrl, "查看用来比较的原文"));
       const news = insight?.news;
       if (news) block.append(link(news.url, "相关报道 · " + news.title, "news"), el("p", "", news.reason));
-      if (!lead) block.append(feedback("post", item.url, item.feedback));
+      if (item.signals?.length) block.append(el("p", "recommend-note", item.signals.join("、")));
       return block;
     }
 
@@ -139,36 +121,49 @@ globalThis.LoomPhoneFollow = (() => {
       title.append(link(info.url, info.name, "person", "recommend-title"));
       const relation = action || (info.followed == null ? "" : info.followed ? "已关注" : "未关注");
       if (relation) title.append(el("span", "recommend-note", relation));
-      block.append(title, el("p", "recommend-summary", info.reason));
-      const other = info.items.filter(work => work.url !== original);
-      if (other.length) {
-        block.append(fold(info.role === "author" ? "其他作品" : "还选过哪些帖子", "follow-works",
-          section => { for (const item of other) section.append(evidence(item, false)); }));
+      block.append(title);
+      const author = info.role === "author", count = info.postCount;
+      const other = info.items.filter(work => work.url !== original?.url);
+      const when = data.historyDays ? "近 " + data.historyDays + " 天" : "最近";
+      if (count > 1 || (!original && count)) {
+        const total = author ? "有 " + count + " 篇作品出现在你的关注动态里"
+          : "共赞同或收藏了 " + count + " 篇帖子";
+        const topics = info.topicCount > 1 && info.topicCount < count ? "，涉及 " + info.topicCount + " 个话题" : "";
+        const text = !author && original && !topics
+          ? "除了这篇，还赞同或收藏了 " + (count - 1) + " 篇帖子" : total + topics;
+        block.append(el("p", "recommend-summary", when + "，" + text + "。"));
       }
-      block.append(feedback("person", info.id, info.feedback));
+      if (other.length) {
+        const example = other.find(work => work.title && work.title !== original?.title);
+        const prefix = author ? "还写过" : "还选过";
+        const label = example && original && example.title.length <= 42 ? prefix + "《" + example.title + "》" : author ? "查看作品" : "查看选过的帖子";
+        block.append(fold(label, "follow-works", section => {
+          for (const item of other) section.append(evidence(item, false));
+        }));
+      }
       return block;
     }
 
     function relations(container, item) {
       const writer = profiles.get(item.authorId);
       const author = el("section", "follow-author");
-      author.append(el("h3", "recommend-note", "作者"));
-      if (writer) author.append(person(writer, "", item.url));
+      author.append(el("h3", "recommend-note", "谁写的"));
+      if (writer) author.append(person(writer, "", item));
       else if (item.author) author.append(el("p", "recommend-summary", item.author));
       else author.append(el("p", "recommend-note", "这条动态没有提供作者信息。"));
       container.append(author);
       // Never attribute a different answer's votes or a question follow to this post.
       const picks = item.pickers || [];
       const area = el("section", "follow-curators");
-      area.append(el("h3", "recommend-note", "筛选者"));
-      if (!picks.length) area.append(el("p", "recommend-note", "关注动态里暂未记录到其他人赞同或收藏这篇原文。"));
+      area.append(el("h3", "recommend-note", "谁赞同或收藏了这篇"));
+      if (!picks.length) area.append(el("p", "recommend-note", "关注动态里还没有这篇的赞同或收藏记录。"));
       const show = (box, pick) => {
         const info = profiles.get(pick.id);
-        if (info) box.append(person(info, pick.action, item.url));
+        if (info) box.append(person(info, pick.action, item));
         else box.append(el("p", "recommend-summary", line(pick.name, pick.action)));
       };
       for (const pick of picks.slice(0, 3)) show(area, pick);
-      if (picks.length > 3) area.append(fold("还有 " + (picks.length - 3) + " 位筛选者", "follow-others",
+      if (picks.length > 3) area.append(fold("还有 " + (picks.length - 3) + " 人", "follow-others",
         section => { for (const pick of picks.slice(3)) show(section, pick); }));
       container.append(area);
     }
@@ -179,19 +174,18 @@ globalThis.LoomPhoneFollow = (() => {
       const lead = items[0]?.kind === "问题" ? items.find(item => item.kind === "回答") || items[0] : items[0];
       card.append(link(lead?.url || entry.url, entry.title, "post", "recommend-title"));
       if (lead) describe(card, lead);
-      const reason = line(entry.unusual && "少见交集", entry.reason);
-      if (reason) card.append(el("p", "recommend-note", reason));
+      const reason = explain(entry, lead);
+      if (reason) card.append(paragraph("follow-why recommend-summary", "为什么推荐", reason));
       const details = fold("原文与依据", "follow-originals");
+      contextFor(details, entry);
       if (topic) details.append(link(entry.url, "查看整个问题"));
       for (const item of items) {
-        const block = evidence(item, item === lead);
+        const block = evidence(item, item === lead, topic);
         if (item !== lead && (item.author || item.authorId || item.pickers?.length))
-          block.append(fold("这篇的作者和筛选者", "follow-related", box => relations(box, item)));
+          block.append(fold("谁写了这篇，谁赞同或收藏了它", "follow-related", box => relations(box, item)));
         details.append(block);
       }
       card.append(details);
-      if (lead) card.append(feedback("post", lead.url, lead.feedback));
-      if (topic) card.append(feedback("topic", entry.id, entry.feedback));
       if (lead) relations(card, lead);
       footer(card, lead);
       row.append(card);
@@ -203,12 +197,12 @@ globalThis.LoomPhoneFollow = (() => {
       const extra = el("footer", "follow-footer");
       const ids = new Set([lead?.authorId, ...(lead?.pickers || []).map(p => p.id)]);
       const others = data.people.filter(p => !ids.has(p.id));
-      if (others.length) extra.append(fold("关注圈里其他值得留意的人", "follow-people", section => {
-        for (const info of others) section.append(person(info, info.role === "author" ? "作者" : "筛选者"));
+      if (others.length) extra.append(fold("关注动态里的其他作者和读者", "follow-people", section => {
+        for (const info of others) section.append(person(info, info.role === "author" ? "作者" : "读者"));
       }));
       if (data.brief.length && lead) extra.append(fold("本期简报", "follow-digest",
         section => section.append(brief(data.brief))));
-      extra.append(el("p", "recommend-note", "反馈只影响 Loom 推荐，再点可撤销。"), refresh());
+      extra.append(refresh());
       card.append(extra);
     }
 
@@ -243,7 +237,7 @@ globalThis.LoomPhoneFollow = (() => {
       }
       const rail = el("ul", "recommend-articles");
       rail.tabIndex = 0;
-      rail.setAttribute("aria-label", "知乎关注，左右滑动切换讨论，上下滚动查看作者和筛选者");
+      rail.setAttribute("aria-label", "知乎关注，左右滑动切换讨论，上下滚动查看作者和赞同或收藏的人");
       rail.append(...rows.map(article));
       rail.addEventListener("scroll", () => {
         if (rail !== deck?.rail || !deck.width || rail.getBoundingClientRect().width !== deck.width) return;
@@ -265,15 +259,13 @@ globalThis.LoomPhoneFollow = (() => {
       event.preventDefault();
     });
 
-    async function load(warning = "") {
+    async function load() {
       if (!visible || request) return;
       clear();
       const controller = request = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 20000);
       message("正在读取知乎关注…");
       try {
-        await Promise.allSettled([...writes]);
-        if (request !== controller) return;
         const result = await api("zhihu/brief", {signal:controller.signal});
         if (request !== controller) return;
         notice = (result.notices || []).join(" ");
@@ -282,11 +274,11 @@ globalThis.LoomPhoneFollow = (() => {
           body.append(refresh());
           return;
         }
-        const {posts = [], people = [], related = [], analysisState} = result.discovery || {};
-        data = {people, brief:result.items || []};
+        const {posts = [], people = [], related = [], historyDays, analysisState} = result.discovery || {};
+        data = {people, historyDays, brief:result.items || []};
         for (const entry of [...people, ...related]) profiles.set(entry.id, entry);
         if (analysisState === "unavailable") notice = line(notice, "原文分析暂不可用。");
-        message(warning);
+        message();
         showCards(posts);
       } catch (error) {
         if (request !== controller) return;

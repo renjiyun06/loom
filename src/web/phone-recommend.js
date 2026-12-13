@@ -110,10 +110,12 @@ globalThis.LoomPhoneRecommend = (() => {
           const row = rail.querySelector('[data-post="' + post.id + '"]');
           if (row) row.dataset.read = "true";
         }
+        return true;
       } catch (error) {
-        if (error.status === 401) return onUnauthorized();
-        if (visible && posts.includes(post))
+        if (error.status === 401) onUnauthorized();
+        else if (!Object.hasOwn(change, "feedbackReason") && visible && posts.includes(post))
           message(change.read ? "已读状态未保存，下次可能再次看到这篇。" : "反馈未保存，请再试一次。");
+        return false;
       } finally { writes.delete(write); }
     }
     async function markRead(post) {
@@ -126,22 +128,72 @@ globalThis.LoomPhoneRecommend = (() => {
       const group = el("div", "recommend-feedback");
       group.setAttribute("role", "group");
       group.setAttribute("aria-label", "评价这条推荐");
+      let editor, input, submit, hint;
+      function syncReason() {
+        if (post.feedback !== "less") {
+          editor?.remove();
+          editor = input = submit = hint = null;
+          return;
+        }
+        if (editor) return;
+        editor = el("div", "recommend-reason");
+        input = el("textarea");
+        Object.assign(input, {rows:2, maxLength:500, value:post.feedbackReason || "",
+          placeholder:"不感兴趣的理由（选填）"});
+        input.setAttribute("aria-label", input.placeholder);
+        hint = el("span");
+        hint.setAttribute("role", "status");
+        submit = button("save-reason", "保存理由", async () => {
+          const feedbackReason = input.value.trim() || null;
+          busy(true);
+          const saved = await save(post, {feedback:"less", feedbackReason});
+          busy(false);
+          if (!saved) {
+            hint.textContent = "未保存，请重试";
+            return;
+          }
+          input.value = feedbackReason || "";
+          changed();
+          hint.textContent = feedbackReason ? "理由已保存" : "理由已清除";
+        });
+        function changed() {
+          const text = input.value.trim();
+          submit.disabled = text === (post.feedbackReason || "");
+          submit.textContent = !text && post.feedbackReason ? "清除理由" : "保存理由";
+          hint.textContent = input.value.length + " / 500";
+        }
+        input.addEventListener("input", changed);
+        changed();
+        editor.append(input, hint, submit);
+        group.append(editor);
+      }
+      function busy(value) {
+        for (const node of choices) node.disabled = value;
+        if (editor) {
+          input.readOnly = value;
+          submit.disabled = value || input.value.trim() === (post.feedbackReason || "");
+        }
+      }
       const options = [["less", "不感兴趣"], ["useful", "正合我意"]];
       const choices = options.map(([value, label]) => {
         const choice = button(value, label, async () => {
           const feedback = post.feedback === value ? null : value;
-          for (const node of choices) node.disabled = true;
-          await save(post, {feedback});
-          for (const node of choices) {
+          busy(true);
+          const saved = await save(post, {feedback, feedbackReason:null});
+          busy(false);
+          if (!saved) return;
+          for (const node of choices)
             node.setAttribute("aria-pressed", String(post.feedback === node.dataset.action));
-            node.disabled = false;
-          }
+          syncReason();
+          const card = group.parentElement;
+          if (editor && posts[index] === post && card) card.scrollTop = card.scrollHeight;
         });
         choice.prepend(LoomIcons.create("check"));
         choice.setAttribute("aria-pressed", String(post.feedback === value));
         return choice;
       });
       group.append(...choices);
+      syncReason();
       return group;
     }
     function article(post) {
@@ -245,8 +297,10 @@ globalThis.LoomPhoneRecommend = (() => {
       clear();
       baseline = new Set(data.unreadIds);
       if (!data.items.length) {
-        const empty = data.pending || data.collecting ? "暂时没有未读推荐，正在等新内容。"
-          : "未读推荐已看完，有新内容时会自动显示。";
+        const empty = data.pending ? "正在筛选，有符合条件的未读内容时会自动显示。"
+          : data.deferred ? "暂时没有未读推荐，部分内容稍后会重试。"
+          : data.collecting ? "正在获取新推荐…"
+          : "暂无未读推荐，有新内容时会自动显示。";
         body.append(el("p", "recommend-empty", empty));
         return;
       }
@@ -333,7 +387,7 @@ globalThis.LoomPhoneRecommend = (() => {
       } finally { if (request === controller) request = null; }
     }
     panel.addEventListener("keydown", event => {
-      if (!rail || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!rail || event.target.matches("textarea") || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === "ArrowLeft") go(index - 1);
       else if (event.key === "ArrowRight") go(index + 1);
       else return;

@@ -130,11 +130,37 @@
   .recommend-meta { margin-top: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .recommend-feedback {
     display: flex;
+    flex-wrap: wrap;
     gap: .5rem;
     padding-block: .25rem .1rem;
     border-top: var(--border-width) solid var(--line);
   }
   .recommend-feedback button { flex: 1; min-width: 0; padding-inline: .25rem; }
+  .recommend-reason {
+    flex: 0 0 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: .25rem;
+    min-width: 0;
+    font-size: var(--type-caption);
+    color: var(--muted);
+  }
+  .recommend-reason textarea {
+    grid-column: 1 / -1;
+    min-width: 0;
+    width: 100%;
+    padding: .4rem .5rem;
+    resize: none;
+    border: var(--border-width) solid var(--line);
+    border-radius: var(--radius-card);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: max(16px, var(--type-input));
+    line-height: var(--leading-body);
+  }
+  .recommend-reason textarea:focus { outline-color: var(--focus-line); }
+  .recommend-reason button { color: var(--ink); background: var(--active); }
   .recommend-feedback [aria-pressed="false"] svg { display: none; }
   .recommend-feedback [aria-pressed="true"] {
     color: var(--ink);

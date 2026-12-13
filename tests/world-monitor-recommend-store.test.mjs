@@ -61,6 +61,7 @@ test('repeated cards and titles deduplicate by original, retaining distinct answ
 
 test('combined recommendations merge matches before paging, without creating a rule', t => {
   const db=open(t);
+  db.saveRule({name:'人生',criteria:'个人成长'},start);
   const all=opts=>db.snapshot({rule:'all',...opts});
   assert.equal(all().combinedTotal,0);
   const rows=[1,2,3,4,5].map(answer);
@@ -124,11 +125,11 @@ test('one original can match several rules with shared read state and independen
   collect(db,feed(answer(1), answer(2), answer(3)), start);
   decide(db,db.nextBatch(), [[0, 1], [1], []]);
   const {rules, items:[shared]} = db.snapshot();
-  assert.deepEqual(rules.map(r => [r.total,r.unread]), [[1,1], [2,2], [0,0]]);
+  assert.deepEqual(rules.map(r => [r.total,r.unread]), [[1,1], [2,2]]);
   const rule = rules[1].id;
   db.markRead({id:shared.id, read:true});
   assert.equal(db.snapshot({rule}).items[0].read, true);
-  assert.deepEqual(db.snapshot().rules.map(r => r.unread), [0,1,0]);
+  assert.deepEqual(db.snapshot().rules.map(r => r.unread), [0,1]);
   assert.deepEqual(urls(db.snapshot({rule, unread:true}).items), [answer(2).url]);
   db.removeRule(rules[0].id);
   assert.equal(db.snapshot({rule}).items[0].read, true);
@@ -141,6 +142,7 @@ test('feedback persists per stream, can be changed or cleared and does not affec
   const file = join(folder.path, 'test.sqlite');
   let db = openRecommendations(file);
   t.after(() => { db.close(); folder.remove(); });
+  db.saveRule({name:'人生',criteria:'个人成长'},start);
   collect(db,feed(answer(1)),start);
   decide(db,db.nextBatch(),[[0,1]]);
   const {items:[{id}],rules:[math,tech,life]} = db.snapshot();
@@ -175,8 +177,64 @@ test('feedback persists per stream, can be changed or cleared and does not affec
   assert.equal(first(math).read,true);
 });
 
+test('optional reasons are private to the stream, editable and cleared on a vote change', t => {
+  const folder = mkdtempDisposableSync(join(tmpdir(), 'loom-reason-'));
+  const file = join(folder.path, 'test.sqlite');
+  let db = openRecommendations(file);
+  t.after(() => { db.close(); folder.remove(); });
+  collect(db,feed(answer(1)),start);
+  decide(db,db.nextBatch(),[[0,1]]);
+  const {items:[{id}],rules:[math,tech]} = db.snapshot();
+  const first = rule => db.snapshot({rule}).items[0];
+  const vote = (rule,feedbackReason,feedback='less') => db.setFeedback(rule,{id,feedback,feedbackReason});
+  vote('all','  只有参数，没有论证。  ');
+  vote(tech.id,'广告');
+  assert.equal(first('all').feedbackReason,'只有参数，没有论证。');
+  assert.equal(first(math.id).feedbackReason,null);
+  assert.equal(first(tech.id).feedbackReason,'广告');
+  for (const reason of [42,{},false,'字'.repeat(501)])
+    assert.throws(()=>vote('all',reason),{status:400});
+  for (const choice of ['useful',null])
+    assert.throws(()=>vote('all','理由',choice),{status:400});
+  assert.equal(first('all').feedbackReason,'只有参数，没有论证。');
+  vote('all','字'.repeat(500));
+  db.close();
+  db = openRecommendations(file);
+  assert.equal(first('all').feedbackReason,'字'.repeat(500));
+  assert.equal(first('all').read,false);
+  vote('all','  ');
+  assert.equal(first('all').feedbackReason,null);
+  assert.equal(first('all').feedback,'less');
+  vote(tech.id,null,null);
+  assert.equal(first(tech.id).feedbackReason,null);
+  vote('all','观点没有依据');
+  db.setFeedback('all',{id,feedback:'useful'});
+  assert.equal(first('all').feedbackReason,null);
+});
+
+test('new criteria hide stale hits while rescreening, keep read flags and retain private reasons', t => {
+  const db = open(t);
+  collect(db,feed(...[1,2,3,4].map(answer)),start);
+  decide(db,db.nextBatch(),[[0],[0],[0],[]]);
+  const {rules:[math],items:[read,keep,drop]} = db.snapshot();
+  const unread = () => db.snapshot({rule:'all',unread:true});
+  db.markRead({id:read.id,read:true});
+  db.setFeedback('all',{id:drop.id,feedback:'less',feedbackReason:'只列结论'});
+  db.saveRule({...math,criteria:'解释巧妙解法'},start);
+  assert.deepEqual(unread().items,[]);
+  assert.equal(unread().pending,4);
+  const batch = db.nextBatch();
+  assert.ok(!JSON.stringify(batch).includes('只列结论'));
+  decide(db,batch,[[0],[0],[],[0]]);
+  assert.deepEqual(urls(unread().items),[keep.url,answer(4).url]);
+  assert.equal(db.snapshot().items[0].read,true);
+  db.prune(start+31*day);
+  assert.ok(db.recent(start).some(p=>p.id===drop.id && p.combinedFeedbackReason==='只列结论'));
+});
+
 test('late decisions skip edited or deleted rules, leaving unaffected matches intact', t => {
   const db = open(t);
+  db.saveRule({name:'人生',criteria:'个人成长'},start);
   collect(db,feed(answer(1), answer(2)), start);
   const old = db.nextBatch();
   const [math, tech, life] = db.snapshot().rules;
@@ -226,7 +284,7 @@ test('the disk store resumes outstanding full-text analysis, and an intentionall
   const file = join(folder.path, 'test.sqlite');
   let db = openRecommendations(file);
   t.after(() => { db.close(); folder.remove(); });
-  assert.deepEqual(db.snapshot().rules.map(r => r.name), ['数学', 'AI 科技', '人生']);
+  assert.deepEqual(db.snapshot().rules.map(r => r.name), ['数学', 'AI 科技']);
   db.record(feed(answer(1)), start);
   assert.equal(db.nextBatch(), null);
   db.recordOriginals([answer(1).url],[{url:answer(1).url, body}],start);

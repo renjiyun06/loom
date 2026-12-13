@@ -132,6 +132,11 @@ test('feedback applies to the selected match independently of shared reading sta
   const vote=feedback=>call('read',{id,feedback},{rule:a.id}).items[0];
   assert.throws(()=>call('read',{id,feedback:'less'}),{status:400});
   assert.throws(()=>call('read',{id,read:true,feedback:'less'},{rule:a.id}),{status:400});
+  assert.throws(()=>call('read',{id,read:true,feedbackReason:'重复'},{rule:'all'}),{status:400});
+  const note=call('read',{id,feedback:'less',feedbackReason:'只讲概念'},{rule:'all'}).items[0];
+  assert.equal(note.feedbackReason,'只讲概念');
+  assert.equal(note.read,false);
+  assert.equal(call().items[0].feedbackReason,null);
   assert.equal(vote('useful').feedback,'useful');
   assert.equal(call().items[0].read,false);
   assert.equal(call('read',{id,read:true},{rule:b.id}).items[0].feedback,null);
@@ -167,10 +172,10 @@ test('no fallback from missing originals, including custom previews and historic
   const result=call('preview',draft);
   assert.deepEqual([result.checked,result.total,result.matched],[1,2,1]);
   assert.equal(result.items[0].summary,summary);
-  assert.equal(call().rules.length,3);
+  assert.equal(call().rules.length,2);
   const saved=call('save',{...draft,name:'分析'});
-  assert.equal(saved.rules[3].id,saved.rule);
-  await until(()=>call().rules[3].total===1);
+  assert.equal(saved.rules[2].id,saved.rule);
+  await until(()=>call().rules[2].total===1);
   assert.equal(classified,2,'save reuses complete preview decisions');
   call('delete',{id:saved.rule});
   time+=16*60_000;

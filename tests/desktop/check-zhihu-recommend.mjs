@@ -128,16 +128,16 @@ try {
   await click('preview');
   await page.waitForSelector('.zr-preview a');
   assert.match(await page.$eval('.zr-preview', el => el.innerText), /全文筛选 43 篇.*2 篇未筛选/);
-  assert.equal(store.snapshot().rules.length, 3, 'Preview must not save the draft');
+  assert.equal(store.snapshot().rules.length, 2, 'Preview must not save the draft');
   await click('save');
-  await page.waitForSelector('.zr-tabs button:nth-child(4).active');
+  await page.waitForSelector('.zr-tabs button:nth-child(3).active');
   assert.equal(store.snapshot().rules.at(-1).criteria, criteria);
   await click('edit');
   await click('delete');
-  assert.equal(store.snapshot().rules.length, 4, 'Deleting needs confirmation');
+  assert.equal(store.snapshot().rules.length, 3, 'Deleting needs confirmation');
   await click('confirm-delete');
   await page.waitForSelector('.zr-tabs button.active');
-  assert.equal(store.snapshot().rules.length, 3);
+  assert.equal(store.snapshot().rules.length, 2);
   assert.deepEqual(errors, []);
   console.log('Zhihu recommendation tabs, paging, reading position, shared read state, preview and rule changes passed.');
 } finally {

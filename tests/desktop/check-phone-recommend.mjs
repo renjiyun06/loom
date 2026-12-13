@@ -20,9 +20,9 @@ store.record({profile:'/people/fixture',scanned:1,rows:[delayed]});
 store.record({profile:'/people/fixture', scanned:rows.length, rows});
 store.recordOriginals(rows.map(r => r.url), rows.map(r => ({url:r.url, body:r.title + summary})));
 store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0, 1] : [0]), rows.map(() => summary));
-const {rules:[math, tech, life], items:[first]} = store.snapshot();
+const {rules:[math, tech], items:[first]} = store.snapshot();
 const calls = [];
-let checking = false, readGate;
+let checking = false, readGate, failNextReason = false;
 const api = {
   '/api/state': {messages:[], nextBefore:null, busy:false},
   '/api/toolbar': {current:{model:'fixture', effort:'medium'}, modelLabel:'测试模型'},
@@ -56,6 +56,10 @@ async function respond(request) {
   switch (action) {
     case 'recommend': break;
     case 'read':
+      if (failNextReason && input.feedbackReason) {
+        failNextReason = false;
+        return request.respond({status:503, contentType:'application/json', body:JSON.stringify({error:'保存失败'})});
+      }
       if (Object.hasOwn(input, 'feedback')) store.setFeedback(query.rule, input);
       else {
         assert.equal(input.read, true, 'The phone must never mark an article unread');
@@ -168,9 +172,9 @@ try {
     await page.waitForSelector('#phoneRecommendTab[aria-pressed=true]');
   };
   const noRules = async () => {
-    assert.equal(await page.$(panel + ' :is(.recommend-rules, [data-rule], [data-action=back], [data-action=read], input, textarea)'), null);
+    assert.equal(await page.$(panel + ' :is(.recommend-rules, [data-rule], [data-action=back], [data-action=read], input, textarea:not(.recommend-reason textarea))'), null);
     assert.doesNotMatch(await page.$eval(panel, el => el.innerText), /只看未读|编辑规则|标记?为已读|标记?为未读|全部推荐/);
-    for (const rule of [math,tech,life]) assert.ok(!await page.$eval(panel,(el, criteria)=>el.textContent.includes(criteria),rule.criteria));
+    for (const rule of [math,tech]) assert.ok(!await page.$eval(panel,(el, criteria)=>el.textContent.includes(criteria),rule.criteria));
   };
   const jump = n => page.$eval(rail, (list, i) => { list.scrollLeft = list.getBoundingClientRect().width * i; }, n);
   const end = () => page.waitForSelector(rail + ' .recommend-end:not([inert])');
@@ -201,7 +205,50 @@ try {
     ['不感兴趣', '正合我意'].sort());
   await checkFeedback(null);
   await vote('less');
+  const reason = active + ' .recommend-reason textarea';
+  const submit = active + ' [data-action=save-reason]';
+  const note = '只是介绍产品功能，缺少实测和自己的判断。';
+  const storedReason = () => store.snapshot({rule:'all'}).items[0].feedbackReason;
+  const notice = text => page.waitForFunction((selector, value) =>
+    document.querySelector(selector)?.textContent === value, {}, active + ' .recommend-reason [role=status]', text);
+  assert.equal(await page.$eval(reason, el => el.maxLength), 500);
+  assert.ok(await page.$(submit + ':disabled'));
+  assert.equal(storedReason(), null);
+  await page.tap(reason);
+  await page.keyboard.sendCharacter(note);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowRight');
+  await atCard(0);
+  await activeUnread();
+  failNextReason = true;
+  await action('save-reason');
+  await notice('未保存，请重试');
+  assert.equal(await page.$eval(reason, el => el.value), note);
+  assert.equal(storedReason(), null);
+  await action('save-reason');
+  await notice('理由已保存');
+  assert.equal(storedReason(), note);
+  await checkLayout('reason');
+  await leave();
+  await enter();
+  await atCard(0);
+  await checkFeedback('less');
+  assert.equal(await page.$eval(reason, el => el.value), note);
+  await noRules();
+  await page.$eval(reason, input => { input.focus(); input.select(); });
+  await page.keyboard.press('Backspace');
+  await page.waitForSelector(submit + ':enabled');
+  assert.equal(await page.$eval(submit, el => el.textContent), '清除理由');
+  await action('save-reason');
+  await notice('理由已清除');
+  assert.equal(storedReason(), null);
+  await page.focus(reason);
+  await page.keyboard.sendCharacter('只列参数');
+  await action('save-reason');
+  await notice('理由已保存');
   await vote('useful');
+  assert.equal(storedReason(), null);
+  assert.equal(await page.$(reason), null);
   await vote('useful',null);
   await vote('useful');
   await activeUnread();
@@ -354,6 +401,7 @@ try {
   await enter();
   await page.waitForSelector(panel+' .recommend-empty');
   assert.equal(await page.$(rail),null);
+  assert.match(await page.$eval(panel+' .recommend-empty', node=>node.textContent),/正在筛选/);
   await noRules();
   await checkLayout('empty');
   const arrived=add(124);
@@ -379,7 +427,7 @@ try {
   await page.waitForSelector(panel+' .recommend-empty');
   assert.equal(await page.$(rail),null);
   await noRules();
-  for (const rule of [math,tech,life]) store.removeRule(rule.id);
+  for (const rule of [math,tech]) store.removeRule(rule.id);
   await leave();
   await enter();
   await page.waitForFunction(sel=>document.querySelector(sel).textContent.includes('暂时没有推荐'),{},panel);

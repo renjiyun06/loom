@@ -263,7 +263,7 @@ export function startRecommendationService(classify,PendingError,{
       } else if (action==='delete') store.removeRule(body.id);
       else if (action==='read') {
         // Read flags belong to the original. Feedback describes its fit for one stream.
-        if (Object.hasOwn(body,'feedback')) {
+        if (Object.hasOwn(body,'feedback') || Object.hasOwn(body,'feedbackReason')) {
           if (Object.hasOwn(body,'read')) throw inputError('请分别提交阅读状态和推荐反馈');
           store.setFeedback(query.rule,body);
         } else store.markRead(body);

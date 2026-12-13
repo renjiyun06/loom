@@ -3,9 +3,8 @@ import {DatabaseSync} from 'node:sqlite';
 
 const historyWindow = 30 * 86400_000;
 const starterRules = [
-  ['数学', '数学原理、直观解释、证明、推导和实际应用。仅借数学话题做宣传的内容不收。'],
-  ['AI 科技', '人工智能与计算机技术的工作原理、产品创新、实测、工程经验和真实使用体验。排除营销软文和只转述发布消息的内容。'],
-  ['人生', '真实的人生经历、重要选择、成长和对生活的具体反思。排除名人八卦、猎奇和空泛的成功学。'],
+  ['数学', '只推荐有启发性的数学科普。包括初中、高中数学，也欢迎其他层次讲得清楚的数学内容。读完应能获得一个具体的新理解，例如用图形看懂公式为什么成立、从一道题发现可迁移的思路、用反例纠正常见直觉，或把不同知识联系起来。重在讲清原理、思考过程或巧妙视角，基础题材也可以入选。排除只列知识点、套公式刷题、只给答案或技巧却不解释缘由、单纯应试建议和课程推广。'],
+  ['AI 科技', '只推荐科技或人工智能领域有作者本人深度见解的内容。正文须提出可辨认的独立判断，并用具体推理、实测、工程实践、数据对照或案例剖析讲清为什么，例如揭示机制、权衡、失败原因、适用边界或容易忽略的影响。按论证质量判断，不能仅凭技术名词、篇幅或作者身份入选。排除营销软文、产品吹捧、发布消息复述、参数或工具罗列、空泛趋势预测、泛泛而谈的教材式讲解和只有操作步骤的教程。实测或教程只有形成有依据的独到洞见才入选。'],
 ];
 
 export function inputError(message) {
@@ -20,7 +19,8 @@ export function field(value, length, label) {
 const postFields = 'p.id,p.url,p.title,p.kind,p.author,p.excerpt,p.seenAt,p.read';
 export function item(post) {
   const {id,url,title,kind,author,excerpt,summary,seenAt,read} = post;
-  return {id,url,title,kind,author,excerpt,summary:summary ?? null,seenAt,read:Boolean(read),feedback:post.feedback ?? null};
+  return {id,url,title,kind,author,excerpt,summary:summary ?? null,seenAt,read:Boolean(read),
+    feedback:post.feedback ?? null,feedbackReason:post.feedbackReason ?? null};
 }
 
 export function openRecommendations(file) {
@@ -31,14 +31,14 @@ export function openRecommendations(file) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
       title TEXT NOT NULL, author TEXT NOT NULL, excerpt TEXT NOT NULL, seenAt INTEGER NOT NULL,
       read INTEGER NOT NULL DEFAULT 0, detail TEXT, summary TEXT,
-      combinedFeedback TEXT CHECK(combinedFeedback IN ('less','useful')),
+      combinedFeedback TEXT CHECK(combinedFeedback IN ('less','useful')), combinedFeedbackReason TEXT,
       retryAt INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0);
     CREATE INDEX IF NOT EXISTS recent ON posts(seenAt);
     CREATE TABLE IF NOT EXISTS rules (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, criteria TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS matches (
       rule TEXT NOT NULL REFERENCES rules(id) ON DELETE CASCADE,
       post INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
-      hit INTEGER, legacy INTEGER NOT NULL DEFAULT 0, feedback TEXT CHECK(feedback IN ('less','useful')),
+      hit INTEGER, legacy INTEGER NOT NULL DEFAULT 0, feedback TEXT CHECK(feedback IN ('less','useful')), feedbackReason TEXT,
       PRIMARY KEY (rule,post));
     CREATE INDEX IF NOT EXISTS stream ON matches(rule,hit,post DESC);
     CREATE INDEX IF NOT EXISTS byPost ON matches(post,hit);
@@ -66,8 +66,13 @@ export function openRecommendations(file) {
     }
     if (!columns.includes('combinedFeedback'))
       db.exec("ALTER TABLE posts ADD COLUMN combinedFeedback TEXT CHECK(combinedFeedback IN ('less','useful'))");
-    if (!db.prepare('PRAGMA table_info(matches)').all().some(column=>column.name==='feedback'))
+    if (!columns.includes('combinedFeedbackReason'))
+      db.exec('ALTER TABLE posts ADD COLUMN combinedFeedbackReason TEXT');
+    const matchColumns = db.prepare('PRAGMA table_info(matches)').all().map(column=>column.name);
+    if (!matchColumns.includes('feedback'))
       db.exec("ALTER TABLE matches ADD COLUMN feedback TEXT CHECK(feedback IN ('less','useful'))");
+    if (!matchColumns.includes('feedbackReason'))
+      db.exec('ALTER TABLE matches ADD COLUMN feedbackReason TEXT');
     // An empty list after deleting the last rule is deliberate.
     if (get('initialized')) return;
     for (const [name,criteria] of starterRules)
@@ -78,9 +83,9 @@ export function openRecommendations(file) {
   function prune(now) {
     // Never age a saved match out of a reading list. Drop the temporary pool
     // only after all decisions for an item are complete.
-    db.prepare(`DELETE FROM posts WHERE seenAt < ? AND NOT EXISTS
+    db.prepare(`DELETE FROM posts WHERE seenAt < ? AND combinedFeedbackReason IS NULL AND NOT EXISTS
       (SELECT 1 FROM matches WHERE post=posts.id AND
-        (hit=1 OR legacy=1 OR (hit IS NULL AND posts.kind<>'视频')))`).run(now-historyWindow);
+        (hit=1 OR legacy=1 OR feedbackReason IS NOT NULL OR (hit IS NULL AND posts.kind<>'视频')))`).run(now-historyWindow);
   }
   function record(batch, now = Date.now()) {
     if (!batch?.profile || !batch.rows?.length || !Number.isInteger(batch.scanned))
@@ -146,12 +151,16 @@ export function openRecommendations(file) {
     const {id,feedback} = input ?? {};
     if (!Number.isSafeInteger(id) || id < 1 || !['less','useful',null].includes(feedback))
       throw inputError('无效的推荐反馈');
+    const note = input.feedbackReason;
+    if (note != null && (typeof note !== 'string' || note.length > 500 || (feedback !== 'less' && note.trim())))
+      throw inputError('理由仅适用于不感兴趣，最多填写 500 个字符');
+    const reason = note?.trim() || null;
     // A vote in the combined view says nothing about which rule was a good fit.
     const result = rule==='all'
-      ? db.prepare(`UPDATE posts SET combinedFeedback=? WHERE id=? AND EXISTS
-          (SELECT 1 FROM matches WHERE post=posts.id AND (hit=1 OR legacy=1))`).run(feedback,id)
-      : db.prepare('UPDATE matches SET feedback=? WHERE rule=? AND post=? AND (hit=1 OR legacy=1)')
-          .run(feedback,field(rule,64,'分类编号'),id);
+      ? db.prepare(`UPDATE posts SET combinedFeedback=?,combinedFeedbackReason=? WHERE id=? AND EXISTS
+          (SELECT 1 FROM matches WHERE post=posts.id AND (hit=1 OR legacy=1))`).run(feedback,reason,id)
+      : db.prepare('UPDATE matches SET feedback=?,feedbackReason=? WHERE rule=? AND post=? AND (hit=1 OR legacy=1)')
+          .run(feedback,reason,field(rule,64,'分类编号'),id);
     if (!result.changes) throw inputError('这条推荐流中没有该内容');
   }
   function recent(now = Date.now()) {
@@ -213,7 +222,9 @@ export function openRecommendations(file) {
     if (!first) return null;
     const rules = db.prepare(`SELECT r.id,r.criteria FROM matches m JOIN rules r ON r.id=m.rule
       WHERE m.post=? AND m.hit IS NULL ORDER BY r.rowid LIMIT 8`).all(first.post);
-    const ready = db.prepare(`SELECT p.* FROM matches m JOIN posts p ON p.id=m.post
+    // Keep private votes and notes out of the durable classification job.
+    const ready = db.prepare(`SELECT p.id,p.url,p.title,p.kind,p.author,p.detail,p.attempt
+      FROM matches m JOIN posts p ON p.id=m.post
       WHERE m.rule=? AND m.hit IS NULL AND p.detail IS NOT NULL AND p.retryAt<=?
       ORDER BY EXISTS(SELECT 1 FROM matches l WHERE l.post=m.post AND l.legacy=1) DESC,
         (p.retryAt>0) DESC,m.post DESC LIMIT ?`);
@@ -277,13 +288,13 @@ export function openRecommendations(file) {
           WHERE (m.hit=1 OR m.legacy=1) ${filter}`).get().total;
       }
       // Group before LIMIT so overlapping hits occupy one slot, even across pages.
-      posts = db.prepare(`SELECT ${postFields},p.combinedFeedback feedback,
+      posts = db.prepare(`SELECT ${postFields},p.combinedFeedback feedback,p.combinedFeedbackReason feedbackReason,
         CASE WHEN max(m.hit)=1 THEN p.summary END AS summary, json_group_array(m.rule) sources
         FROM matches m JOIN posts p ON p.id=m.post
         WHERE (m.hit=1 OR m.legacy=1) AND m.post<? ${filter}
         GROUP BY m.post ORDER BY m.post DESC LIMIT ?`).all(cursor,count+1);
     } else if (selected) {
-      posts = db.prepare(`SELECT ${postFields},m.feedback,CASE WHEN m.hit=1 THEN p.summary END AS summary
+      posts = db.prepare(`SELECT ${postFields},m.feedback,m.feedbackReason,CASE WHEN m.hit=1 THEN p.summary END AS summary
         FROM matches m JOIN posts p ON p.id=m.post
         WHERE m.rule=? AND (m.hit=1 OR m.legacy=1) AND m.post<? ${filter}
         ORDER BY m.post DESC LIMIT ?`).all(selected,cursor,count+1);

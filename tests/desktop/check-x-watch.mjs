@@ -11,7 +11,7 @@ const {outputFiles}=await build({absWorkingDir:wm,entryPoints:['src/components/X
   bundle:true,write:false,outdir:'test',format:'iife',globalName:'watch',
   banner:{js:'function testLocales(){return {}}'},define:{'import.meta.env':'{}','import.meta.glob':'testLocales'}});
 const card={id:'12345',title:'一项实验 <img src=x>',summary:'作者自述',why:'比较成本',caveat:'尚待复现',change:'新增测试',
-  kind:'实践',at:Date.now(),read:false,watched:false,less:false,github:['example/demo'],
+  kind:'实践',at:Date.now(),read:false,less:false,github:['example/demo'],
   sources:[{author:'example',url:'https://x.com/example/status/12345',published:Date.now(),sources:['following','community'],partial:true}]};
 let locked=false, offline=false, gap=false;
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true});
@@ -61,16 +61,16 @@ try {
   assert.equal(await page.$eval('.xw-title',e=>e.href),card.sources[0].url);
   await page.click('.xw-links summary');
   await waitText('.xw-links','节选');
-  await click('track');
-  await waitText('[data-action=track]','取消跟踪');
-  await tab(2);
+  assert.deepEqual(await page.$$eval('.xw-tabs button',els=>els.map(e=>e.textContent)),['精选','少看']);
+  assert.equal(await page.$('[data-action=track]'),null);
+  assert.doesNotMatch(await page.$eval('.xw-card',e=>e.textContent),/跟踪/);
   assert.ok(await page.$('.xw-card details[open]'));
   assert.ok(await page.$eval('.xw-card',e=>e.scrollWidth<=e.clientWidth+1));
   await click('read');
   await page.waitForSelector('article[data-read=true]');
   await click('less');
   await page.waitForSelector('article',{hidden:true});
-  await tab(3);
+  await tab(2);
   await click('restore');
   await page.waitForSelector('.xw-reduced',{hidden:true});
   await tab(1);
@@ -84,5 +84,5 @@ try {
   assert.doesNotMatch(await page.$eval('.xw-status',e=>e.textContent),/回补|118|关注|尚未补齐/);
   assert.equal(await page.$('article'),null);
   assert.deepEqual(errors,[]);
-  console.log('X Watch panel labels, safe rendering, sources, tracking, hiding, restoring, read and account lock passed.');
+  console.log('X Watch panel labels, safe rendering, sources, absence of tracking, hiding, restoring, read and account lock passed.');
 } finally {await browser.close();}

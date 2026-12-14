@@ -8,7 +8,7 @@ type Feed = 'following' | 'community' | 'discovery';
 type Post = { url: string; author: string; via: string; published: number; partial: boolean; sources: Feed[] };
 type Card = {
   id: string; title: string; summary: string; why: string; caveat: string; change: string;
-  kind: string; at: number; read: boolean; watched: boolean; sources: Post[];
+  kind: string; at: number; read: boolean; sources: Post[];
   news?: { title: string; url: string }; github: string[];
 };
 type Result = {
@@ -17,7 +17,7 @@ type Result = {
   coverage?: { first: boolean; at: number; inserted: number; gap: boolean; oldest: number | null } | null;
   sources: Feed[]; items: Card[]; reduced: Pick<Card,'id'|'title'>[];
 };
-type Feedback = { id: string; field: 'watched' | 'read' | 'less'; value: boolean };
+type Feedback = { id: string; field: 'read' | 'less'; value: boolean };
 const labels = { following: '关注', community: 'RAG 社区', discovery: '推荐' };
 const stamp = (at: number) => new Date(at).toLocaleString('zh-CN', {
   month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Shanghai',
@@ -30,7 +30,7 @@ const link = (name: string, url: string) => h('a', {
 
 export class XWatchPanel extends Panel {
   private data?: Result;
-  private tab: '精选' | '跟踪' | '少看' = '精选';
+  private tab: '精选' | '少看' = '精选';
   private refresh: HTMLButtonElement;
   private writing = false;
   private loading = false;
@@ -109,7 +109,6 @@ export class XWatchPanel extends Panel {
       h('p',{},c.summary), h('p',{},h('strong',{},'看点 '),c.why),
       h('p',{className:'xw-note'},c.caveat),
       h('div',{className:'xw-tools'},refs,
-        action(c.watched ? '取消跟踪' : '继续跟踪',()=>save('watched',!c.watched),'track'),
         action('少看这类',()=>save('less',true),'less'),
         action(c.read ? '标为未读' : '标为已读',()=>save('read',!c.read),'read')));
   }
@@ -131,15 +130,13 @@ export class XWatchPanel extends Panel {
       : data.analysisError ? '本轮研判未完成，稍后重试。'
       : data.pending ? 'Luna 正在研判 ' + data.pending + ' 条候选'
       : data.busy || data.state === 'checking' ? '正在读取 X 关注流…' : '');
-    const items = data.items.filter(c => this.tab !== '跟踪' || c.watched);
     this.setCount(data.items.filter(c => !c.read).length);
-    const tabs = h('div',{className:'panel-tabs xw-tabs'},...(['精选','跟踪','少看'] as const).map(name =>
+    const tabs = h('div',{className:'panel-tabs xw-tabs'},...(['精选','少看'] as const).map(name =>
       h('button',{type:'button',className:'panel-tab' + (name === this.tab ? ' active' : ''),
         'aria-pressed':String(this.tab === name), onclick:()=>{ this.tab=name; this.renderWatch(true); }},name)));
     const list = this.tab === '少看' ? data.reduced.map(c=>h('div',{className:'xw-reduced'},c.title,
-      action('恢复',()=>void this.load('feedback',{id:c.id,field:'less',value:false}),'restore'))) : items.map(c=>this.card(c));
-    const empty = this.tab === '少看' ? '没有隐藏的内容。' : this.tab === '跟踪' ? '点「继续跟踪」在这里查看后续。'
-      : '暂时没有值得跟进的新内容。';
+      action('恢复',()=>void this.load('feedback',{id:c.id,field:'less',value:false}),'restore'))) : data.items.map(c=>this.card(c));
+    const empty = this.tab === '少看' ? '没有隐藏的内容。' : '暂时没有值得跟进的新内容。';
     this.setContentNodes(tabs, h('div',{className:'xw-status',role:'status'},
       [status,blocked ? '' : gap,blocked ? '' : stampText,blocked ? '' : data.sources.map(k=>labels[k]).join(' / ')].filter(Boolean).join(' · ')),
       ...(!blocked && list.length ? list : !status ? [h('p',{className:'xw-status'},empty)] : []));

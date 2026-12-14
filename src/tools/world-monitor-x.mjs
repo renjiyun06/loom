@@ -13,8 +13,7 @@ analysisUrl.search=new URL(import.meta.url).search;
 const {analyzeX,relatedX,screenInWorker}=await import(analysisUrl.href);
 
 const minute=60000, day=1440*minute;
-const dateKey=t=>new Date(t+8*60*minute).toISOString().slice(0,10);
-const byWatch=(a,b)=>Number(b.watched)-Number(a.watched) || b.at-a.at;
+const newestFirst=(a,b)=>b.at-a.at;
 const invalid=()=>{throw Object.assign(Error('无效的 X 卡片操作'),{status:400});};
 
 function reference({id,author,published,via,sources,partial,repos}) {
@@ -22,7 +21,6 @@ function reference({id,author,published,via,sources,partial,repos}) {
 }
 
 function publish(state,batch,cards,now) {
-  const today=dateKey(now);
   const fresh=[];
   for (const c of cards) {
     const prev=c.prior && state.cards.find(v=>v.id===batch.prior[c.prior-1].id);
@@ -31,12 +29,11 @@ function publish(state,batch,cards,now) {
     const card={
       id:prev?.id || refs[0].id, created:prev?.created || now, at:now,
       title:c.title, summary:c.summary, why:c.why, caveat:c.caveat, change:c.change, kind:c.kind,
-      watched:!!prev?.watched, less:false, read:false,
+      less:false, read:false,
       sources:[...refs,...(prev?.sources ?? [])].slice(0,8),
       news:batch.news[c.news-1] ?? null,
       github:batch.repos.filter(repo=>refs.some(r=>r.repos.some(s=>s.toLowerCase()===repo.toLowerCase()))),
     };
-    if (!prev && state.cards.filter(x=>dateKey(x.created)===today).length>=5) continue;
     if (prev) state.cards.splice(state.cards.indexOf(prev),1);
     state.cards.push(card);
     fresh.push(card);
@@ -87,17 +84,21 @@ export function startXWatch(call,Pending,{
     if (state.batch?.posts.some(p=>!p.sources.includes('following'))) state.batch=null;
     persist();
   }
-  const remaining=()=>Math.max(0,5-state.cards.filter(c=>dateKey(c.created)===dateKey(now())).length);
-  const canAnalyze=()=>remaining()>0 || state.cards.some(c=>c.watched && fromFollowing(c));
+  // Discard only obsolete control fields. A pending batch still has to be
+  // judged, even if it was saved when the old daily allowance was exhausted.
+  for (const card of state.cards) delete card.watched;
+  if (state.batch) {
+    delete state.batch.remaining;
+    for (const prior of state.batch.prior) delete prior.watched;
+  }
   function snapshot() {
     const visible=verified && phase!=='accountChanged' && phase!=='login';
-    const cards=visible ? state.cards.filter(c=>!c.less && fromFollowing(c)).sort(byWatch) : [];
+    const cards=visible ? state.cards.filter(c=>!c.less && fromFollowing(c)).sort(newestFirst) : [];
     return {state:phase,busy,analysisError:error,pending:visible ? state.batch?.posts.length ?? 0 : 0,
       sources:visible ? state.sources : [],lastSuccess:visible ? state.lastSuccess : 0,
       scanned:visible ? state.scanned : 0,filtered:visible ? state.filtered : 0,
       coverage:visible ? state.coverage ?? null : null,
-      items:cards.filter(c=>c.watched || dateKey(c.created)===dateKey(now())).concat(
-        cards.filter(c=>!c.watched && dateKey(c.created)!==dateKey(now())).slice(0,15)),
+      items:cards,
       reduced:visible ? state.cards.filter(c=>c.less && fromFollowing(c)).map(c=>({id:c.id,title:c.title})) : []};
   }
 
@@ -116,7 +117,7 @@ export function startXWatch(call,Pending,{
     state.profile=result.profile;
     phase='ready';
     state.sources=['following'];
-    state.cards=state.cards.filter(c=>c.watched || c.at>time-30*day);
+    state.cards=state.cards.filter(c=>c.at>time-30*day);
     for (const [id,t] of Object.entries(state.seen)) if (t<time-30*day) delete state.seen[id];
     const events=result.rows.filter(p=>p.sources?.length===1 && p.sources[0]==='following');
     const checkpoint=state.following;
@@ -161,11 +162,9 @@ export function startXWatch(call,Pending,{
     if (!ids.size) return;
     const posts=await screen([...fresh.values()],signal);
     signal.throwIfAborted();
-    // The user may have changed a follow preference while screening.
-    if (!canAnalyze()) return;
-    const prior=state.cards.filter(fromFollowing).sort(byWatch).slice(0,30)
-      .map(({id,title,summary,watched,less})=>({id,title,summary,watched,less}));
-    const batch=posts.length ? {posts,prior,remaining:remaining(),...related(directory,posts),attempts:0} : null;
+    const prior=state.cards.filter(fromFollowing).sort(newestFirst).slice(0,30)
+      .map(({id,title,summary,less})=>({id,title,summary,less}));
+    const batch=posts.length ? {posts,prior,...related(directory,posts),attempts:0} : null;
     db.exec('BEGIN IMMEDIATE');
     try {
       for (const id of ids) finish.run(id);
@@ -182,7 +181,7 @@ export function startXWatch(call,Pending,{
     const due=!state.lastAttempt || now()-state.lastAttempt>=(phase==='ready' && !state.coverage?.gap ? 60:10)*minute;
     const manual=force && (now()-state.lastAttempt>=minute || !verified);
     const scanNow=manual || due;
-    if (!scanNow && !(verified && now()>=retryAt && (state.batch || (canAnalyze() && available.get())))) return;
+    if (!scanNow && !(verified && now()>=retryAt && (state.batch || available.get()))) return;
     busy=true;
     try {
       if (scanNow) {
@@ -191,7 +190,7 @@ export function startXWatch(call,Pending,{
         persist();
       }
       if (!verified || signal.aborted || now()<retryAt) return;
-      if (!state.batch && canAnalyze()) await prepareBatch();
+      if (!state.batch) await prepareBatch();
       if (!state.batch || signal.aborted) return;
       const batch=state.batch;
       try {
@@ -202,12 +201,14 @@ export function startXWatch(call,Pending,{
         state.batch=null;
       } catch (e) {
         if (signal.aborted) return;
-        if (e instanceof Pending) return;
+        if (e instanceof Pending) {error=false;return;}
         error=true;
-        retryAt=now()+10*minute;
-        // An invalid completion has already been rejected by the bridge.
-        // Retire only that batch after bounded retries, allowing new work in.
-        if (++batch.attempts>=3) state.batch=null;
+        // A response can be ready even if polling failed. The bridge keys
+        // jobs by exact prompt, so check again on the next ordinary tick.
+        // Back off on a second error without stalling later batches.
+        batch.attempts++;
+        retryAt=batch.attempts===2 ? now()+minute : 0;
+        if (batch.attempts>=3) state.batch=null;
       }
       persist();
     } catch {
@@ -218,12 +219,10 @@ export function startXWatch(call,Pending,{
     if (action==='refresh') void run(true);
     else if (action) {
       if (!verified || action!=='feedback' || typeof input?.value!=='boolean' ||
-          !['watched','less','read'].includes(input.field)) invalid();
+          !['less','read'].includes(input.field)) invalid();
       const card=state.cards.find(c=>c.id===input.id);
       if (!card) invalid();
       card[input.field]=input.value;
-      if (input.value && input.field==='less') card.watched=false;
-      if (input.value && input.field==='watched') card.less=false;
       persist();
     }
     return snapshot();

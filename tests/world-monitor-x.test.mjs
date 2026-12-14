@@ -148,8 +148,8 @@ test('Jev only drops confident noise, never incomplete, uncertain or unavailable
   assert.deepEqual(await screenX(rows,async()=>{throw Error('timeout');},new AbortController().signal),rows);
 });
 
-test('Luna is the only text route and invented references, duplicate evidence and over-budget results fail closed',async()=>{
-  const batch={posts:[post()],prior:[],remaining:1,news:[],repos:[]};
+test('Luna is the only text route and invented references and duplicate evidence fail closed',async()=>{
+  const batch={posts:[post()],prior:[],news:[],repos:[]};
   const output=await analyzeX(batch,async(operation,prompt)=>{
     assert.equal(operation,'classify');
     assert.deepEqual(prompt.routingPolicy.allowedProviders,['loom']);
@@ -160,7 +160,8 @@ test('Luna is the only text route and invented references, duplicate evidence an
   assert.equal(output[0].title,'项目实测');
   for (const c of [card([2]),card([1,1]),{...card(),prior:1},{...card(),news:1}])
     assert.equal(parseX(result([c]).content,batch),null);
-  assert.equal(parseX(result([card()]).content,{...batch,remaining:0}),null);
+  assert.deepEqual(parseX(result([]).content,batch),[]);
+  assert.equal(parseX(result([card(),card()]).content,batch),null);
   await assert.rejects(analyzeX(batch,async()=>({...result([card()]),model:'Loom · Terra'})));
 });
 
@@ -182,7 +183,7 @@ function setup(t,call) {
     return service=startXWatch(call,Pending,{directory:dir.path,now:()=>time,tickMs:999999,collect:async(_,bound,plan)=>{source.lastPlan=plan;return source;},screen:async rows=>rows});
   }};
 }
-test('checkpoint resumes an identical Luna job and preserves follow, read and less feedback across restarts',async t=>{
+test('checkpoint resumes an identical Luna job and preserves read and less feedback across restarts',async t=>{
   const jobs=[];
   const f=setup(t,async(_,prompt)=>{
     jobs.push(prompt.messages);
@@ -195,10 +196,11 @@ test('checkpoint resumes an identical Luna job and preserves follow, read and le
   const first=await idle(s);
   assert.deepEqual(jobs[0],jobs[1]);
   const {id}=first.items[0];
-  for (const field of ['watched','read']) s.request('feedback',{id,field,value:true});
+  assert.throws(()=>s.request('feedback',{id,field:'watched',value:true}),{status:400});
+  s.request('feedback',{id,field:'read',value:true});
   s=f.start();
   const restored=(await idle(s)).items[0];
-  assert.ok(restored.watched && restored.read);
+  assert.ok(restored.read && !('watched' in restored));
   assert.equal(jobs.length,2);
   f.source.rows=[post(2)];f.advance();
   s.request('refresh');
@@ -206,7 +208,7 @@ test('checkpoint resumes an identical Luna job and preserves follow, read and le
   assert.equal(updated.items.length,1);
   assert.equal(updated.items[0].id,id);
   assert.equal(updated.items[0].sources.length,2);
-  assert.ok(updated.items[0].watched && !updated.items[0].read);
+  assert.ok(!updated.items[0].read && !('watched' in updated.items[0]));
   assert.equal(s.request('feedback',{id,field:'less',value:true}).items.length,0);
   s=f.start();
   assert.equal((await idle(s)).reduced.length,1);
@@ -218,26 +220,90 @@ test('checkpoint resumes an identical Luna job and preserves follow, read and le
   assert.throws(()=>s.request('feedback',{id,field:'read',value:true}));
 });
 
-test('daily cap survives refresh, old posts are ignored, a new Shanghai day allows new items',async t=>{
-  let calls=0;
+test('all worthwhile posts can become cards in the same batch and day, including after restart',async t=>{
+  const counts=[];
   const f=setup(t,async(_,prompt)=>{
-    const {posts,remaining}=JSON.parse(prompt.messages[1].content);
-    calls++;
-    assert.equal(remaining,5);
-    assert.ok(posts.length<=5);
-    return result(posts.map((_,i)=>card([i+1])));
+    const {posts}=JSON.parse(prompt.messages[1].content);
+    counts.push(posts.length);
+    assert.doesNotMatch(JSON.stringify(prompt.messages),/remaining|watched|跟踪/);
+    const response=result(posts.map((_,i)=>card([i+1])));
+    assert.ok(prompt.validate(response.content));
+    return response;
   });
-  f.source.rows=[1,2,3,4,5].map(post).concat({...post(10),published:base-8*86400000});
-  const s=f.start();
-  assert.equal((await idle(s)).items.length,5);
-  f.source.rows=[post(6)];f.advance();s.request('refresh');
-  assert.equal((await idle(s)).items.length,5);
-  assert.equal(calls,1);
-  f.advance(12*3600000);s.request('refresh');
-  assert.equal((await idle(s)).items.length,6);
-  assert.equal(calls,2);
+  f.source.rows=Array.from({length:31},(_,i)=>post(i+1)).concat({...post(99),published:base-8*86400000});
+  let s=f.start();
+  assert.equal((await idle(s)).items.length,25);
+  // The next batch runs even without any fresh scrape or follow preference.
+  f.source.rows=[];
+  s=f.start();
+  const all=await idle(s);
+  assert.equal(all.items.length,31);
+  assert.equal(new Set(all.items.map(c=>c.id)).size,31);
+  assert.deepEqual(counts,[25,6]);
+  f.advance(13*hour);s.request('refresh');
+  assert.equal((await idle(s)).items.length,31);
+  assert.ok(archived(f).every(r=>r.handled));
 });
 
+test('old quota and tracking fields cannot block a saved job, change ranking or leak to the model',async t=>{
+  let n=0;
+  const f=setup(t,async(_,prompt)=>{
+    n++;
+    if (n===2) throw new Pending();
+    assert.doesNotMatch(JSON.stringify(prompt.messages),/watched|remaining/);
+    return result([card()]);
+  });
+  let s=f.start();
+  const first=(await idle(s)).items[0];
+  f.advance(); f.source.rows=[post(2)];s.request('refresh');
+  assert.equal((await idle(s)).pending,1);
+  s.close();
+  const db=new DatabaseSync(join(f.directory,'private/x-watch.sqlite'));
+  try {
+    const v=JSON.parse(db.prepare('SELECT data FROM watch WHERE id=1').get().data);
+    v.cards[0].watched=true;
+    v.cards[0].read=true;
+    v.batch.prior[0].watched=true;
+    v.batch.remaining=0;
+    db.prepare('UPDATE watch SET data=? WHERE id=1').run(JSON.stringify(v));
+  } finally {db.close();}
+  s=f.start();
+  const after=await idle(s);
+  assert.equal(after.pending,0);
+  assert.deepEqual(after.items.map(c=>c.id),[post(2).id,first.id]);
+  assert.ok(after.items[1].read && after.items.every(c=>!('watched' in c)));
+  f.advance(31*24*hour); f.source.rows=[]; s.request('refresh');
+  assert.equal((await idle(s)).items.length,0);
+});
+
+test('a transient result read failure reuses the same job on the next poll',async t=>{
+  const queries=[];
+  const f=setup(t,async(_,prompt)=>{
+    queries.push(prompt.messages);
+    if (queries.length===1) throw new Error('response unavailable');
+    return result([card()]);
+  });
+  const s=f.start();
+  const failure=await idle(s);
+  assert.equal(failure.analysisError,true);
+  const last=f.source.lastPlan;
+  f.advance(15000);
+  s.request('refresh');
+  const after=await idle(s);
+  assert.equal(f.source.lastPlan,last);
+  assert.equal(after.analysisError,false);
+  assert.equal(after.items.length,1);
+  assert.deepEqual(queries[1],queries[0]);
+});
+
+test('an empty selection creates no filler and never stops later candidates',async t=>{
+  let calls=0;
+  const f=setup(t,async()=>result(++calls===1 ? [] : [card()]));
+  const s=f.start();
+  assert.equal((await idle(s)).items.length,0);
+  f.advance(); f.source.rows=[post(2)];s.request('refresh');
+  assert.equal((await idle(s)).items[0].id,post(2).id);
+});
 
 function archived(f) {
   const db=new DatabaseSync(join(f.directory,'private/x-watch.sqlite'),{readOnly:true});
@@ -245,7 +311,7 @@ function archived(f) {
   finally{db.close();}
 }
 
-test('daily full still archives, a stalled pass is retried across restart, next day uses stored posts',async t=>{
+test('a stalled pass saves and analyzes new posts, and a restart retries without duplicates',async t=>{
   const calls=[];
   const f=setup(t,async(_,prompt)=>{
     const {posts}=JSON.parse(prompt.messages[1].content);
@@ -267,7 +333,8 @@ test('daily full still archives, a stalled pass is retried across restart, next 
   assert.ok(partial.coverage.gap);
   assert.equal(partial.coverage.inserted,2);
   assert.equal(archived(f).length,7);
-  assert.deepEqual(calls,[5]);
+  assert.deepEqual(calls,[5,1]);
+  assert.equal(partial.items.length,6);
   f.advance();
   f.source.gap=false;
   s=f.start();

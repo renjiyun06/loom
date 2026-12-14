@@ -12,7 +12,7 @@ function connect() {
   slowConnection = setTimeout(() => { retry.hidden = false; }, 8000);
 }
 
-// Chromium waits for the popup's load event. Keep remote navigation out of it.
+// Show the local loading state before starting the embedded chat.
 window.addEventListener("load", () => setTimeout(connect, 0), {once: true});
 retry.addEventListener("click", connect);
 window.addEventListener("message", event => {

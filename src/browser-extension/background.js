@@ -5,6 +5,14 @@ const watchdog = "loom-badge";
 let creating;
 let logo, latest;
 
+// Open for the whole window. The browser's automatic action behavior would
+// toggle the panel closed on a second click.
+chrome.action.onClicked.addListener(tab => {
+  chrome.sidePanel.open({windowId: tab.windowId}).catch(error => {
+    console.error("无法打开织境会话侧边栏", error);
+  });
+});
+
 // Draw at 6x, then give Edge bitmaps at the usual toolbar scale factors.
 // Native badge text has browser-controlled padding and baseline.
 function drawBadge(bitmap, text) {

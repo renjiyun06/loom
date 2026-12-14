@@ -14,7 +14,8 @@ const {outputFiles}=await build({absWorkingDir:wm,entryPoints:['src/components/X
 const card={id:'12345',title:'一项实验 <img src=x>',summary:'作者自述',why:'比较成本',reason:'可用于判断小型服务器是否够用。',
   caveat:'尚待复现',change:'新增测试',
   kind:'实践',at:Date.now(),read:false,github:['example/demo'],
-  sources:[{author:'example',url:'https://x.com/example/status/12345',published:Date.now(),sources:['following','community'],partial:true}]};
+  sources:[{author:'example',via:'resharer',url:'https://x.com/example/status/12345',published:Date.now(),sources:['following','community'],partial:true},
+    {author:'another',url:'https://x.com/another/status/54321',published:Date.now(),sources:['following']}]};
 const sample=(id,title)=>({...card,id,title,change:'',read:false,
   sources:[{...card.sources[0],url:'https://x.com/example/status/'+id}]});
 let locked=false, offline=false, pending=25, items=[card];
@@ -74,7 +75,7 @@ try {
   assert.ok(await page.evaluate(()=>{
     const rect=selector=>document.querySelector(selector).getClientRects()[0];
     const inline=(a,b)=>rect(a).right<rect(b).left && rect(a).bottom>rect(b).top && rect(a).top<rect(b).bottom;
-    return inline('.xw-kind','.xw-title') && inline('.xw-tools time','.xw-tools button') &&
+    return inline('.xw-kind','.xw-title') && inline('.xw-author','.xw-tools time') && inline('.xw-tools time','.xw-tools button') &&
       rect('.xw-reason').top>rect('.xw-card .xw-change').bottom;
   }));
   assert.equal(await page.$('.xw-card img'),null);
@@ -82,7 +83,13 @@ try {
   assert.equal(await page.$eval('.xw-title',e=>e.target),'_blank');
   assert.equal(await page.$('.panel-tabs, .xw-reduced, [data-action=restore]'),null);
   assert.doesNotMatch(await page.$eval('.panel-content',e=>e.textContent),
-    /精选|少看|跟踪|旧的隐藏卡片|关注|社区|@example|原帖与资料|节选|尚待复现|Luna|候选|采集|回补|尚未补齐/);
+    /精选|少看|跟踪|旧的隐藏卡片|关注|社区|@resharer|@another|原帖与资料|节选|尚待复现|Luna|候选|采集|回补|尚未补齐/);
+  assert.deepEqual(await page.$$eval('.xw-author',els=>els.map(e=>[e.textContent,e.href,e.target,e.rel,e.referrerPolicy])),
+    [['@example','https://x.com/example','_blank','noopener noreferrer','no-referrer']]);
+  await page.$eval('.xw-author',a=>a.addEventListener('click',e=>e.preventDefault()));
+  await page.click('.xw-author');
+  assert.deepEqual(writes,[]);
+  assert.equal(await page.$eval('article',e=>e.dataset.read),'false');
   assert.deepEqual(await page.$$eval('.xw-card button',els=>els.map(e=>e.textContent)),['标为已读']);
   const count=()=>page.$eval('.panel-count',e=>e.textContent);
   assert.equal(await count(),'1');
@@ -109,10 +116,12 @@ try {
   await waitText('.panel-content','暂时没有值得跟进的新内容。');
   assert.equal(await page.$('.xw-card, .panel-tabs, .xw-reduced'),null);
   const older=Array.from({length:12},(_,i)=>sample(String(20000+i),'实践记录 '+(i+1)));
+  older[0].sources[0].author='../unexpected';
   for (const old of older) delete old.reason;
   items=[card,...older];
   await click('refresh');
   await page.waitForSelector('.xw-title');
+  assert.equal(await page.$('[data-id="20000"] .xw-author'),null);
   assert.equal(await updates(),'');
   const position=()=>page.evaluate(()=>[document.querySelector('.panel-content').scrollTop,
     window.current.getBoundingClientRect().top,window.current.isConnected,document.activeElement===window.current]);

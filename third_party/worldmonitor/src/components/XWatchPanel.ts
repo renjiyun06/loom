@@ -4,7 +4,7 @@ import { h } from '@/utils/dom-utils';
 import { Panel } from './Panel';
 import './x-watch.css';
 
-type Post = { url: string; published: number };
+type Post = { url: string; author: string; published: number };
 type Card = {
   id: string; title: string; summary: string; why: string; reason?: string; change: string;
   kind: string; at: number; read: boolean; sources: Post[];
@@ -99,6 +99,14 @@ export class XWatchPanel extends Panel {
     const title = link(c.title, primary.url);
     title.className = 'xw-title';
     title.addEventListener('click', () => { if (node.dataset.read === 'false') setRead(true); });
+    // Match the post opened by the title, including for reposts and merged cards.
+    const author = /^\w{1,15}$/.test(primary.author || '')
+      ? link('@' + primary.author, 'https://x.com/' + primary.author) : null;
+    if (author) {
+      author.className = 'xw-author';
+      author.title = '打开 @' + primary.author + ' 的 X 主页';
+      author.setAttribute('aria-label', author.title);
+    }
     const toggle = action('',()=>setRead(node.dataset.read !== 'true'),'read');
     const reason = h('p',{className:'xw-reason',hidden:true});
     const node = h('article',{className:'xw-card',dataset:{id:c.id}},
@@ -106,7 +114,7 @@ export class XWatchPanel extends Panel {
       c.change && h('p',{className:'xw-change'},h('strong',{},'新进展 '), c.change),
       h('p',{},c.summary), h('p',{},h('strong',{},'看点 '),c.why),
       reason,
-      h('div',{className:'xw-tools'},
+      h('div',{className:'xw-tools'},author,
         h('time',{},c.change ? '更新 ' + stamp(c.at) : stamp(primary.published)),toggle));
     const paintRead = (value: boolean) => {
       if (node.dataset.read === String(value)) return;

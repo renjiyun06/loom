@@ -66,12 +66,17 @@
 .xw-tools {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
-  column-gap: 6px;
+  column-gap: 8px;
   font-variant-numeric: tabular-nums;
 }
+.xw-author {
+  color: var(--semantic-low-text, color-mix(in srgb, var(--semantic-low) 65%, var(--text)));
+  text-decoration: none;
+  line-height: 24px;
+}
 .xw-action {
+  margin-inline-start: auto;
   font: inherit;
   min-height: 24px;
   padding: 0;

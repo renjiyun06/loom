@@ -837,6 +837,27 @@ async function verifyWorldTextRestart(core) {
   };
   await waitForApplication('world-monitor', 'disabled');
   await startPool();
+  assert.deepEqual(await gt(`| type invocation missing matches recover |
+    type := LMZhihuRecommendationInvocation.
+    matches := [:instruction | type handles: {
+      'operation' -> 'summarize'. 'messages' -> {
+        {'role' -> 'system'. 'content' -> instruction} asDictionary.
+        {'role' -> 'user'. 'content' -> '{}'} asDictionary}
+    } asDictionary].
+    invocation := type new.
+    missing := {'id' -> 'test'. 'turnStatus' -> 'completed'.
+      'error' -> 'Codex completed without returning a GT object'} asDictionary.
+    recover := [:receipt |
+      invocation recordAttempt: receipt.
+      [(invocation newRecoveryAttemptAfter: receipt) class == type]
+        on: Error do: [:e | e messageText]].
+    {matches value: '你是知乎全文阅读编辑。测试'.
+     matches value: '逐段精读长文。测试'.
+     matches value: '其他摘要'.
+     recover value: missing. recover value: missing.
+     recover value: (missing copy at: 'replaceCodexSession' put: true; yourself).
+     recover value: missing. recover value: missing. recover value: missing}`,
+    'world-zhihu-empty-results'), [true,true,false,true,true,true,true,true,'知乎推荐连续三次未交回结果，转入延迟重试']);
   await gt(`LoomWorldText class compile: 'complete: payload on: worker
     ^ ''completed by '', worker'.
     Smalltalk globals at: #LoomTestWorldMethod put: (LoomWorldText class >> #dispatch).

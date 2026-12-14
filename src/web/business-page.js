@@ -723,7 +723,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     const content = element("div");
     let period = "today", data, last;
     const names = {board:"画板讲解", "world-event":"新闻类别与风险", "world-framing":"媒体报道倾向",
-      "zhihu-recommend":"知乎推荐初筛", general:"通用调用"};
+      "zhihu-recommend":"知乎推荐初筛", "x-watch":"X 动态初筛", general:"通用调用"};
     for (const [id,label] of [["today","今日"],["month","本月"],["total","累计"]]) {
       const button = element("button","",label);
       button.type = "button";

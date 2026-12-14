@@ -4468,6 +4468,7 @@ export class PanelLayoutManager implements AppModule {
     this.lazyDefaultPanel('zhihu-follow', () => import('@/components/ZhihuFollowPanel'), 'ZhihuFollowPanel');
     this.lazyImportedPanel('zhihu-self', () => import('@/components/ZhihuFollowPanel'), 'ZhihuFollowPanel', (PanelClass) => new PanelClass('zhihu-self'));
     this.lazyDefaultPanel('zhihu-recommend', () => import('@/components/ZhihuRecommendPanel'), 'ZhihuRecommendPanel');
+    this.lazyDefaultPanel('x-watch', () => import('@/components/XWatchPanel'), 'XWatchPanel');
     this.createNewsPanel('ipo', 'panels.ipo');
     this.createNewsPanel('thinktanks', 'panels.thinktanks');
     this.createNewsPanel('science', 'panels.science');

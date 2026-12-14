@@ -73,6 +73,7 @@ export const PANEL_SCOPE_BEHAVIOUR: Readonly<Record<string, PanelScopeBehaviour>
     'zhihu-follow': 'global' as const,
     'zhihu-self': 'global' as const,
     'zhihu-recommend': 'global' as const,
+    'x-watch': 'global' as const,
   } : {}),
   ipo: 'global', // IPOs, Earnings & M&A
   funding: 'global', // Funding & VC

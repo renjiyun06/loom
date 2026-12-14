@@ -333,7 +333,8 @@ const TECH_PANELS: Record<string, PanelConfig> = {
   ...(isLoomDashboard ? {
     'zhihu-follow': { name: '知乎关注', enabled: true, priority: 1 as const },
     'zhihu-self': { name: '知乎 · 我的动态', enabled: true, priority: 1 as const },
-    'zhihu-recommend': { name: '知乎推荐', enabled: true, priority: 1 as const },
+    'zhihu-recommend': { name: '知乎推荐', enabled: false, priority: 1 as const },
+    'x-watch': { name: 'X · 值得跟进', enabled: true, priority: 1 as const },
   } : {}),
   ipo: { name: 'IPO & SPAC', enabled: true, priority: 2 },
   polymarket: { name: 'Tech Predictions', enabled: true, priority: 2 },

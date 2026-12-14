@@ -992,21 +992,33 @@ function loomBootstrapPlugin(): Plugin {
       }
       const recommendations = activityModule &&
         (await import(/* @vite-ignore */ recommendUrl.href)).startRecommendationService(callLoomText, LoomTextPending);
+      const watchUrl = new URL('./world-monitor-x.mjs', recommendUrl);
+      if (activityModule) {
+        const analysisUrl = new URL('./world-monitor-x-analysis.mjs', watchUrl);
+        watchUrl.searchParams.set('mtime', String(statSync(watchUrl).mtimeMs));
+        watchUrl.searchParams.set('analysisMtime', String(statSync(analysisUrl).mtimeMs));
+      }
+      const xWatch = activityModule &&
+        (await import(/* @vite-ignore */ watchUrl.href)).startXWatch(callLoomText, LoomTextPending);
       server.httpServer?.once('close', () => {
         for (const service of activityServices.values()) service?.close();
         recommendations?.close();
+        xWatch?.close();
       });
       server.middlewares.use(async (req, res, next) => {
         const route = req.url?.split('?')[0];
-        const feed = route?.match(/^\/api\/loom-zhihu-recommend(?:\/(.*))?$/);
+        const feed = route?.match(/^\/api\/loom-(zhihu-recommend|x-watch)(?:\/(.*))?$/);
         if (feed) {
           res.setHeader('Cache-Control', 'private, no-store');
           res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          if (!recommendations) return void res.writeHead(404).end();
-          if (!isLocalDashboardRequest(req) || req.headers['x-loom-follow'] !== '1') return void res.writeHead(403).end();
-          const action = feed[1];
+          const watch = feed[1] === 'x-watch';
+          const service = watch ? xWatch : recommendations;
+          if (!service) return void res.writeHead(404).end();
+          if (!isLocalDashboardRequest(req) || req.headers[watch ? 'x-loom-watch' : 'x-loom-follow'] !== '1') return void res.writeHead(403).end();
+          const action = feed[2];
+          const actions = watch ? ['refresh','feedback'] : ['read','preview','save','delete','refresh','login'];
           if (action === undefined ? req.method !== 'GET' :
-            req.method !== 'POST' || !['read','preview','save','delete','refresh','login'].includes(action))
+            req.method !== 'POST' || !actions.includes(action))
             return void res.writeHead(405).end();
           try {
             const params = new URL(req.url!, 'http://localhost').searchParams;
@@ -1026,11 +1038,11 @@ function loomBootstrapPlugin(): Plugin {
               catch { return void res.writeHead(400).end(); }
               if (!input || typeof input !== 'object' || Array.isArray(input)) return void res.writeHead(400).end();
             }
-            res.end(JSON.stringify(recommendations.request(action, query, input)));
+            res.end(JSON.stringify(watch ? service.request(action, input) : service.request(action, query, input)));
           } catch (error) {
             if (error instanceof Error && 'status' in error && error.status === 400)
               return void res.writeHead(400).end(JSON.stringify({error:error.message}));
-            res.writeHead(503).end(JSON.stringify({error:'暂时无法读取知乎推荐'}));
+            res.writeHead(503).end(JSON.stringify({error:watch ? '暂时无法读取 X 动态' : '暂时无法读取知乎推荐'}));
           }
           return;
         }

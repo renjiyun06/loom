@@ -15,9 +15,9 @@ type Result = {
   state: 'ready' | 'checking' | 'login' | 'accountChanged' | 'unavailable';
   busy: boolean; pending: number; analysisError: boolean; lastSuccess: number; scanned: number;
   coverage?: { first: boolean; at: number; inserted: number; gap: boolean; oldest: number | null } | null;
-  sources: Feed[]; items: Card[]; reduced: Pick<Card,'id'|'title'>[];
+  sources: Feed[]; items: Card[];
 };
-type Feedback = { id: string; field: 'read' | 'less'; value: boolean };
+type ReadFeedback = { id: string; field: 'read'; value: boolean };
 const labels = { following: '关注', community: 'RAG 社区', discovery: '推荐' };
 const stamp = (at: number) => new Date(at).toLocaleString('zh-CN', {
   month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Shanghai',
@@ -30,7 +30,6 @@ const link = (name: string, url: string) => h('a', {
 
 export class XWatchPanel extends Panel {
   private data?: Result;
-  private tab: '精选' | '少看' = '精选';
   private refresh: HTMLButtonElement;
   private writing = false;
   private loading = false;
@@ -57,7 +56,7 @@ export class XWatchPanel extends Panel {
     if (!this.loading) await this.load();
   }
 
-  private async load(change?: 'refresh' | 'feedback', input?: Feedback) {
+  private async load(change?: 'refresh' | 'feedback', input?: ReadFeedback) {
     if (this.writing || this.signal.aborted) return;
     const version = ++this.version;
     this.writing = !!change;
@@ -89,11 +88,11 @@ export class XWatchPanel extends Panel {
   }
 
   private card(c: Card) {
-    const save = (field: Feedback['field'], value: boolean) => void this.load('feedback', {id:c.id,field,value});
+    const setRead = (value: boolean) => void this.load('feedback', {id:c.id,field:'read',value});
     const primary = c.sources[0]!;
     const title = link(c.title, primary.url);
     title.className = 'xw-title';
-    title.addEventListener('click', () => { if (!c.read) save('read',true); });
+    title.addEventListener('click', () => { if (!c.read) setRead(true); });
     const feeds = [...new Set(c.sources.flatMap(post => post.sources))].map(k => labels[k]);
     const refs = h('details',{className:'xw-links'},
       h('summary',{},'原帖与资料 · ' + (c.sources.length + c.github.length + Number(!!c.news))),
@@ -109,13 +108,12 @@ export class XWatchPanel extends Panel {
       h('p',{},c.summary), h('p',{},h('strong',{},'看点 '),c.why),
       h('p',{className:'xw-note'},c.caveat),
       h('div',{className:'xw-tools'},refs,
-        action('少看这类',()=>save('less',true),'less'),
-        action(c.read ? '标为未读' : '标为已读',()=>save('read',!c.read),'read')));
+        action(c.read ? '标为未读' : '标为已读',()=>setRead(!c.read),'read')));
   }
 
-  private renderWatch(reset = false) {
+  private renderWatch() {
     const data = this.data!;
-    const offset = reset ? 0 : this.content.scrollTop;
+    const offset = this.content.scrollTop;
     const expanded = new Set([...this.content.querySelectorAll('details[open]')].map(d => d.closest('article')?.dataset.id));
     const blocked = data.state === 'login' || data.state === 'accountChanged';
     const coverage = data.coverage;
@@ -131,15 +129,11 @@ export class XWatchPanel extends Panel {
       : data.pending ? 'Luna 正在研判 ' + data.pending + ' 条候选'
       : data.busy || data.state === 'checking' ? '正在读取 X 关注流…' : '');
     this.setCount(data.items.filter(c => !c.read).length);
-    const tabs = h('div',{className:'panel-tabs xw-tabs'},...(['精选','少看'] as const).map(name =>
-      h('button',{type:'button',className:'panel-tab' + (name === this.tab ? ' active' : ''),
-        'aria-pressed':String(this.tab === name), onclick:()=>{ this.tab=name; this.renderWatch(true); }},name)));
-    const list = this.tab === '少看' ? data.reduced.map(c=>h('div',{className:'xw-reduced'},c.title,
-      action('恢复',()=>void this.load('feedback',{id:c.id,field:'less',value:false}),'restore'))) : data.items.map(c=>this.card(c));
-    const empty = this.tab === '少看' ? '没有隐藏的内容。' : '暂时没有值得跟进的新内容。';
-    this.setContentNodes(tabs, h('div',{className:'xw-status',role:'status'},
+    const list = blocked ? [] : data.items.map(c=>this.card(c));
+    this.setContentNodes(h('div',{className:'xw-status',role:'status'},
       [status,blocked ? '' : gap,blocked ? '' : stampText,blocked ? '' : data.sources.map(k=>labels[k]).join(' / ')].filter(Boolean).join(' · ')),
-      ...(!blocked && list.length ? list : !status ? [h('p',{className:'xw-status'},empty)] : []));
+      ...list,
+      !list.length && !status && h('p',{className:'xw-status'},'暂时没有值得跟进的新内容。'));
     for (const d of this.content.querySelectorAll('details')) if (expanded.has(d.closest('article')?.dataset.id)) d.open=true;
     this.content.scrollTop = offset;
   }

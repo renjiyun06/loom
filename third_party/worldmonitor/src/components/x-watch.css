@@ -6,15 +6,6 @@
   line-height: 1.6;
   font-size: var(--xw-body);
 }
-.xw-tabs.panel-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--panel-bg);
-  mask-image: none;
-  padding: 0 6px;
-}
-.xw-tabs .panel-tab { padding: 6px 10px; min-height: 32px; }
 .xw-status, .xw-meta, .xw-tools, .xw-note {
   color: var(--text-dim);
   font-size: var(--xw-meta);
@@ -25,7 +16,7 @@
 .xw-card strong, .xw-title { font-weight: var(--fw-strong); }
 .xw-title { display: block; margin-top: 3px; color: var(--text); text-decoration: none; }
 .xw-card[data-read="true"] .xw-title { color: var(--text-dim); font-weight: var(--fw-regular); }
-.xw-meta, .xw-tools, .xw-reduced {
+.xw-meta, .xw-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -48,6 +39,4 @@
 .xw-links a { color: var(--accent); }
 .xw-links > a { display: block; }
 .xw-links div { line-height: 1.85; }
-.xw-reduced { padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.xw-reduced .xw-action { margin-left: auto; color: var(--accent); }
 .xw-card a:hover, .xw-links summary:hover, .xw-action:hover { color: var(--text); text-decoration: underline; }

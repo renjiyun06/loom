@@ -26,8 +26,9 @@ const settingsOnly = process.argv.includes('--model-settings-only');
 const directoryCheckpointOnly = process.argv.includes('--directory-checkpoint-only');
 const startupRecoveryOnly = process.argv.includes('--startup-recovery-only');
 const heartbeatOnly = process.argv.includes('--heartbeat-only');
+const idealProcessorsOnly = process.argv.includes('--ideal-processors-only');
 const worldTextOnly = process.argv.includes('--world-monitor-text-only');
-const mockCodex = heartbeatOnly || startupRecoveryOnly || worldTextOnly || directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
+const mockCodex = idealProcessorsOnly || heartbeatOnly || startupRecoveryOnly || worldTextOnly || directoryCheckpointOnly || settingsOnly || namedChatOnly || genericQueueOnly || sessionRequestsOnly || assistantMessagesOnly || process.argv.includes('--mock-codex');
 const supervisorBinary = process.env.LOOM_TEST_SUPERVISOR ?? path.join(root, 'runtime/supervisor/LoomSupervisor.exe');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 let child;
@@ -1046,6 +1047,60 @@ async function verifyHeartbeatRecovery(core) {
   assert.equal(read(sessionFile).pid,core.pid);
 }
 
+async function verifyIdealProcessors(core, preferences) {
+  async function check(runtime) {
+    await waitForApplication('gt-processor', 'ready');
+    await waitForApplication('web-processor', 'ready');
+    // MAXIMUM_PROCESSORS queries the preference without changing it on x64.
+    const [vm, webPid] = await gt(`{LMPlatformTools idealProcessor: 64 forThread: LMPlatformTools currentThreadHandle.
+      LoomWebProcess id}`, 'processor-preferences');
+    assert.equal(vm, preferences.gt);
+    const probe = `$ErrorActionPreference = "Stop"
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ThreadPreference {
+  [DllImport("kernel32.dll")] public static extern IntPtr OpenThread(uint access, bool inherit, int id);
+  [DllImport("kernel32.dll")] public static extern bool GetThreadIdealProcessorEx(IntPtr thread, out uint number);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr handle);
+}
+'@
+$web = Get-Process -Id ${webPid}
+$thread = $web.Threads | Sort-Object StartTime | Select-Object -First 1
+$handle = [ThreadPreference]::OpenThread(0x40, $false, $thread.Id)
+try {
+  $number = [uint32]0
+  if (-not [ThreadPreference]::GetThreadIdealProcessorEx($handle, [ref]$number)) { throw "Cannot read web preference" }
+  $parentMask = (Get-Process -Id ${runtime.supervisorPid}).ProcessorAffinity.ToInt64()
+  $gtMask = (Get-Process -Id ${runtime.pid}).ProcessorAffinity.ToInt64()
+  # PROCESSOR_NUMBER stores the processor index in byte 2, after the 16-bit group.
+  $index = ($number -shr 16) -band 255
+  @($index, $web.ProcessorAffinity.ToInt64(), $gtMask, $parentMask) | ConvertTo-Json -Compress
+} finally { [void][ThreadPreference]::CloseHandle($handle) }`;
+    const [web, webMask, gtMask, parentMask] = JSON.parse(execFileSync('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', probe], {encoding: 'utf8', windowsHide: true}));
+    assert.equal(web, preferences.web);
+    assert.equal(webMask, parentMask);
+    assert.equal(gtMask, parentMask);
+    console.log({vm, web, webPid, mask: parentMask.toString(16)});
+  }
+  await check(core);
+  fs.writeFileSync(path.join(ipc, 'stop.json'), '{}');
+  await stoppedAfter(true, 100000);
+  await check(await start(core.pid));
+  const configFile = path.join(fixture, 'config/runtime.json');
+  fs.writeFileSync(configFile, JSON.stringify({...read(configFile), idealProcessors: {gt: 64}}));
+  assert.deepEqual(await gt(`| attempted |
+    attempted := false.
+    #('gt' 'web') do: [ :role |
+      LoomApplications preferProcessorFor: role using: [ :i | attempted := true ] ].
+    { attempted. (LoomApplications statusFor: 'gt-processor') at: 'phase'.
+      (LoomApplications statusFor: 'web-processor') at: 'phase'. LoomApplications webListenerReady }`,
+    'skip-invalid-or-missing-preferences'), [false, 'failed', 'disabled', true]);
+  await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true', 'discard-processor-fixture');
+  await stoppedAfter(false);
+}
+
 async function run() {
   fs.cpSync(path.join(root, 'src'), path.join(fixture, 'src'), {recursive: true});
   fs.mkdirSync(path.join(fixture, 'tests'));
@@ -1066,6 +1121,14 @@ async function run() {
       ['/nologo', '/target:exe', '/r:System.Web.Extensions.dll', '/out:' + path.join(fixture, config.paths.codexExecutable),
         path.join(root, 'tests/desktop/FakeCodexAppServer.cs')], {windowsHide: true});
   }
+  delete config.idealProcessors;
+  if (idealProcessorsOnly) {
+    const last = os.cpus().length - 1;
+    config.idealProcessors = last >= 6 ? {gt: 6, web: 4} : {gt: 0, web: Math.min(1, last)};
+    // Use the real Node executable and GT web launcher without the live listener or credentials.
+    fs.writeFileSync(path.join(fixture, 'config/web.local.json'), '{}');
+    fs.writeFileSync(path.join(fixture, 'src/web/server.mjs'), 'setInterval(() => {}, 10000);');
+  }
   fs.writeFileSync(path.join(fixture, 'config/runtime.json'), JSON.stringify({...config, gui: false}));
   fs.copyFileSync(path.join(root, 'config/chat-entries.json'), path.join(fixture, 'config/chat-entries.json'));
   fs.copyFileSync(path.join(root, 'config/codex.json'), path.join(fixture, 'config/codex.json'));
@@ -1076,9 +1139,14 @@ async function run() {
   for (const folder of ['inputs', 'replies']) fs.mkdirSync(path.join(legacy, folder), {recursive: true});
   const id = randomUUID();
   const input = path.join(legacy, 'inputs', id + '.json');
-  if (!heartbeatOnly && !startupRecoveryOnly && !worldTextOnly && !genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
+  if (!idealProcessorsOnly && !heartbeatOnly && !startupRecoveryOnly && !worldTextOnly && !genericQueueOnly && !sessionRequestsOnly && !assistantMessagesOnly && !namedChatOnly && !settingsOnly && !directoryCheckpointOnly) fs.writeFileSync(input, '{invalid fixture');
 
   const core = await start();
+  if (idealProcessorsOnly) {
+    await verifyIdealProcessors(core, config.idealProcessors);
+    console.log('GT and web thread preferences survived saved image restart without limiting process affinity.');
+    return;
+  }
   if (heartbeatOnly) {
     await verifyHeartbeatRecovery(core);
     await gt('[ Smalltalk snapshot: false andQuit: true ] fork. true','discard-heartbeat-fixture');

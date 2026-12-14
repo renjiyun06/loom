@@ -134,6 +134,7 @@ applications class compile: 'install
  self attempt: ''desktop-renderer'' during: [ self load: ''desktop-compat.st'' ].
  self attempt: ''desktop-ime'' during: [ self load: ''windows-ime.st'' ].
  self attempt: ''platform-tools'' during: [ self load: ''platform-tools.st'' ].
+ self preferProcessorFor: ''gt'' using: [ :index | LMPlatformTools preferVMProcessor: index ].
  self attempt: ''desktop-tray-support'' during: [ self load: ''desktop-tray.st'' ].
  self attempt: ''projects'' during: [ self load: ''project-registry.st'' ].
  self attempt: ''business-programs'' during: [ self load: ''business-program-registry.st'' ].
@@ -207,6 +208,20 @@ applications class compile: 'stopWorldMonitor
      whileFalse: [ (Delay forMilliseconds: 100) wait ].
     child isTerminated ifFalse: [ self error: ''World Monitor 服务组退出超时'' ] ].
    Smalltalk globals removeKey: #LoomWorldMonitorProcess ifAbsent: [] ] ]'.
+applications class compile: 'preferProcessorFor: role using: apply
+ "Optional local scheduling hints. A bad hint must never fail the application."
+ | name |
+ Smalltalk os isWindows ifFalse: [ ^ self ].
+ name := role, ''-processor''.
+ self attempt: name during: [ | runtime settings index |
+  runtime := STONJSON fromString: (ExperimentRoot / ''config'' / ''runtime.json'') contents.
+  settings := runtime at: ''idealProcessors'' ifAbsent: [ Dictionary new ].
+  index := settings at: role ifAbsent: [ nil ].
+  index ifNil: [
+   ^ self statuses at: name put: (Dictionary new at: ''phase'' put: ''disabled''; yourself) ].
+  (index isInteger and: [ index between: 0 and: LMPlatformTools activeProcessorCount - 1 ])
+   ifFalse: [ self error: ''本机没有这个逻辑处理器编号'' ].
+  apply value: index ]'.
 applications class compile: 'initializeWeb
  | config mutex |
  config := ExperimentRoot / ''config'' / ''web.local.json''.
@@ -230,7 +245,9 @@ applications class compile: 'initializeWeb
     child terminateOnShutdown.
     (Delay forMilliseconds: 500) wait.
     child isTerminated ifTrue: [ self error: ''网页对话服务启动时已退出'' ].
-    Smalltalk globals at: #LoomWebProcess put: child ] ] ]'.
+    Smalltalk globals at: #LoomWebProcess put: child.
+    [ self preferProcessorFor: ''web'' using: [ :index |
+       LMPlatformTools preferWebProcessor: index for: child ] ] fork ] ] ]'.
 applications class compile: 'stopWeb
  | mutex |
  mutex := Smalltalk globals at: #LoomApplicationLoadMutex ifAbsentPut: [ Mutex new ].

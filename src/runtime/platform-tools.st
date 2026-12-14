@@ -1,6 +1,25 @@
 "On-demand Windows commands. GT owns their lifetime, standard I/O and timeout."
 | cls |
 cls := (Object << #LMPlatformTools slots: #(); package: 'Loom-Application') install.
+cls class compile: 'activeProcessorCount
+ ^ self ffiCall: #(uint32 GetActiveProcessorCount(uint16 0)) module: ''kernel32.dll'''.
+cls class compile: 'currentThreadHandle
+ "Windows pseudo-handle, interpreted on the calling VM thread. Never close it."
+ ^ self ffiCall: #(int64 GetCurrentThread()) module: ''kernel32.dll'''.
+cls class compile: 'idealProcessor: index forThread: handle
+ ^ self ffiCall: #(uint32 SetThreadIdealProcessor(int64 handle, uint32 index)) module: ''kernel32.dll'''.
+cls class compile: 'preferVMProcessor: index
+ "GT executes Smalltalk on a different thread from the GUI event loop."
+ (self idealProcessor: index forThread: self currentThreadHandle) = 16rFFFFFFFF
+  ifTrue: [ self error: ''Windows 未能设置 GT 执行线程的首选处理器'' ]'.
+cls class compile: 'preferWebProcessor: index for: child
+ "Only the primary thread of the server we just spawned. Never set process affinity."
+ child isTerminated ifTrue: [ self error: ''网页服务已经退出'' ].
+ ^ self powerShellJSON: ''$server = [Diagnostics.Process]::GetProcessById('', child id asInteger asString, '')
+if ($server.ProcessName -ne "node") { throw "Unexpected web process" }
+$main = $server.Threads | Sort-Object StartTime | Select-Object -First 1
+$main.IdealProcessor = '', index asInteger asString, ''
+$main.Id | ConvertTo-Json'' timeout: 5'.
 cls class compile: 'builderFor: program arguments: arguments
  ^ (GtExternalProcessBuilder new: program asFileReference fullName)
  arguments: arguments; yourself'.

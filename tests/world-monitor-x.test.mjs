@@ -15,8 +15,8 @@ const {JSDOM}=createRequire(new URL('../third_party/worldmonitor/package.json',i
 const base=Date.parse('2026-12-14T12:00:00+08:00');
 const post=(n=1)=>({id:String(12345678+n),author:'writer',published:base,text:'我的项目演示和真实结果，@member https://example.org/private',
   via:'',repos:[],sources:['following'],partial:false});
-const card=(posts=[1])=>({title:'项目实测',kind:'实践',summary:'作者发布实验结果',why:'比较开销',
-  reason:'为小型服务器的配置选择提供对照。',caveat:'单次实验',change:'',posts,prior:0,news:0});
+const card=(posts=[1])=>({title:'项目实测',kind:'实践',summary:'作者发布实验结果',why:'比较开销',excerpts:posts.map(()=>'项目演示和真实结果'),
+  rule:'判断依据',reason:'列出了该项目的实际运行开销。',caveat:'单次实验',change:'',posts,prior:0,news:0});
 const result=cards=>({model:'Loom · Luna',content:JSON.stringify({cards})});
 class Pending extends Error {}
 
@@ -154,14 +154,26 @@ test('Luna is the only text route and invented references and duplicate evidence
   const output=await analyzeX(batch,async(operation,prompt)=>{
     assert.equal(operation,'classify');
     assert.deepEqual(prompt.routingPolicy.allowedProviders,['loom']);
-    assert.match(prompt.messages[0].content,/入选理由/);
+    assert.match(prompt.messages[0].content,/选中时同时记录决定入选的规则/);
+    assert.match(prompt.messages[0].content,/可复现实验/);
+    assert.equal(JSON.parse(prompt.messages[1].content).posts[0].index,1);
     assert.doesNotMatch(prompt.messages[1].content,/writer|example.org|member|123456/);
     assert.ok(prompt.validate(result([card()]).content));
     return result([card()]);
   });
   assert.equal(output[0].title,'项目实测');
   assert.equal(output[0].reason,card().reason);
-  for (const reason of [undefined,' ',123,'比较开销。','作者发布实验结果','https://example.org','新'.repeat(65)])
+  assert.equal(output[0].rule,'判断依据');
+  const wrong={...card(),excerpts:['这段内容来自另外一条帖子']};
+  assert.equal(parseX(result([wrong]).content,batch),null);
+  const mixed={...batch,posts:[{...post(),text:'支持 Docker 自托管的 AI Agent 长期记忆系统'}]};
+  assert.equal(parseX(result([{...card(),excerpts:['支持Docker自托管的AI Agent长期记忆系统']}]).content,mixed).length,1);
+  assert.equal(parseX(result([{...card(),excerpts:['支持Docker自托管的AI Agent短期记忆系统']}]).content,mixed),null);
+  const two={...batch,posts:[post(),{...post(2),text:'这段内容来自另外一条帖子'}]};
+  assert.deepEqual(parseX(result([wrong,{...card([2]),excerpts:wrong.excerpts}]).content,two).map(c=>c.posts),[[2]]);
+  for (const rule of [undefined,'','实践','实质更新','作者知名','浏览偏好','依据不足'])
+    assert.equal(parseX(result([{...card(),rule}]).content,batch),null);
+  for (const reason of [undefined,' ',123,'比较开销。','作者发布实验结果','可用于判断服务器成本。','https://example.org','新'.repeat(65)])
     assert.equal(parseX(result([{...card(),reason}]).content,batch),null);
   for (const c of [card([2]),card([1,1]),{...card(),prior:1},{...card(),news:1}])
     assert.equal(parseX(result([c]).content,batch),null);
@@ -183,9 +195,9 @@ function setup(t,call) {
   let service,time=base;
   const source={state:'ready',profile:'account',rows:[post()],sources:['following']};
   t.after(()=>{service?.close();dir.remove();});
-  return {source, directory:dir.path, advance(ms=3600000){time+=ms;},start(){
+  return {source, directory:dir.path, advance(ms=3600000){time+=ms;},start(tickMs=999999){
     service?.close();
-    return service=startXWatch(call,Pending,{directory:dir.path,now:()=>time,tickMs:999999,collect:async(_,bound,plan)=>{source.lastPlan=plan;return source;},screen:async rows=>rows});
+    return service=startXWatch(call,Pending,{directory:dir.path,now:()=>time,tickMs,collect:async(_,bound,plan)=>{source.lastPlan=plan;return source;},screen:async rows=>rows});
   }};
 }
 test('checkpoint resumes an identical Luna job and preserves read and less feedback across restarts',async t=>{
@@ -194,7 +206,7 @@ test('checkpoint resumes an identical Luna job and preserves read and less feedb
     jobs.push(prompt.messages);
     if (jobs.length===1) throw new Pending();
     if (jobs.length===2) return result([card()]);
-    return result([{...card(),prior:1,change:'增加独立测试'}]);
+    return result([{...card(),prior:1,rule:'实质更新',reason:'新增独立团队对运行开销的测量。',change:'增加独立测试'}]);
   });
   assert.equal((await idle(f.start())).pending,1);
   let s=f.start();
@@ -213,7 +225,11 @@ test('checkpoint resumes an identical Luna job and preserves read and less feedb
   assert.equal(updated.items.length,1);
   assert.equal(updated.items[0].id,id);
   assert.equal(updated.items[0].sources.length,2);
-  assert.equal(updated.items[0].reason,card().reason);
+  assert.equal(updated.items[0].rule,'实质更新');
+  assert.equal(updated.items[0].reason,'新增独立团队对运行开销的测量。');
+  assert.equal(updated.items[0].reviewed,false);
+  assert.match(updated.criteria[updated.items[0].rule],/更新旧卡.*具体增量/);
+  assert.match(updated.criteria['可复现实验'],/优先推荐.*实验条件/);
   assert.ok(!updated.items[0].read && !('watched' in updated.items[0]));
   assert.equal(s.request('feedback',{id,field:'less',value:true}).items.length,0);
   s=f.start();
@@ -226,30 +242,41 @@ test('checkpoint resumes an identical Luna job and preserves read and less feedb
   assert.throws(()=>s.request('feedback',{id,field:'read',value:true}));
 });
 
+function legacyCards(f,edit) {
+  const db=new DatabaseSync(join(f.directory,'private/x-watch.sqlite'));
+  try {
+    const state=JSON.parse(db.prepare('SELECT data FROM watch WHERE id=1').get().data);
+    edit(state.cards);
+    db.prepare('UPDATE watch SET data=? WHERE id=1').run(JSON.stringify(state));
+  } finally {db.close();}
+}
+
 test('legacy reasons are filled only after account verification and leave order, timestamps and reads intact',async t=>{
   let requests=0, finish;
   const f=setup(t,async(_,prompt)=>{
     const input=JSON.parse(prompt.messages[1].content);
     if (!Array.isArray(input)) return result([card(),card([2])]);
     requests++;
-    const content=JSON.stringify({reasons:[{index:1,reason:'能判断小型服务器是否适用。'},{index:2,reason:'便于核算部署成本。'}]});
+    const content=JSON.stringify({reasons:[{index:1,rule:'具体做法',reason:'演示中列出了项目的运行步骤。'},
+      {index:2,rule:'依据不足',reason:'只有演示结论，无法确认测试方法。'}]});
     assert.deepEqual(prompt.routingPolicy.allowedProviders,['loom']);
-    assert.doesNotMatch(prompt.messages[1].content,/writer|example.org|member|123456|read|less/);
+    assert.match(prompt.messages[0].content,/可复现实验/);
+    assert.match(input[0].posts[0].text,/我的项目演示和真实结果/);
+    assert.doesNotMatch(prompt.messages[1].content,/writer|example.org|member|123456|read|less|旧的建议/);
     assert.ok(prompt.validate(content));
     assert.ok(!prompt.validate(content.replace('"index":2','"index":1')));
-    assert.ok(!prompt.validate(content.replace('便于核算部署成本。','比较开销')));
+    assert.ok(!prompt.validate(content.replace('具体做法','点赞数高').replace('依据不足','用户偏好')));
+    assert.ok(!prompt.validate(content.replace('演示中列出了项目的运行步骤。','比较开销').replace('依据不足','虚构条件')));
     return new Promise(resolve=>{finish=()=>resolve({model:'Loom · Luna',content});});
   });
   f.source.rows=[post(),post(2)];
   let s=f.start();
   const before=(await idle(s)).items;
   s.close();
-  const db=new DatabaseSync(join(f.directory,'private/x-watch.sqlite'));
-  try {
-    const state=JSON.parse(db.prepare('SELECT data FROM watch WHERE id=1').get().data);
-    state.cards.forEach(c=>delete c.reason);
-    db.prepare('UPDATE watch SET data=? WHERE id=1').run(JSON.stringify(state));
-  } finally {db.close();}
+  legacyCards(f,cards=>{
+    cards.forEach(c=>{delete c.rule; delete c.reviewed; c.reason='旧的建议';});
+    delete cards[1].reason;
+  });
   f.source.profile='other';
   assert.equal((await idle(f.start())).state,'accountChanged');
   assert.equal(requests,0);
@@ -263,9 +290,45 @@ test('legacy reasons are filled only after account verification and leave order,
   const after=s.request().items;
   assert.deepEqual(after.map(c=>[c.id,c.at]),before.map(c=>[c.id,c.at]));
   assert.deepEqual(after.map(c=>c.read),[true,false]);
-  assert.deepEqual(after.map(c=>c.reason),['能判断小型服务器是否适用。','便于核算部署成本。']);
+  assert.deepEqual(after.map(c=>c.rule),['具体做法','依据不足']);
+  assert.ok(after.every(c=>c.reviewed));
+  assert.deepEqual(after.map(c=>c.reason),['演示中列出了项目的运行步骤。','只有演示结论，无法确认测试方法。']);
   assert.deepEqual((await idle(f.start())).items,after);
   assert.equal(requests,1);
+});
+
+test('review resumes the same job, retries only an unsupported row and cannot overwrite a newer selection',async t=>{
+  const batches=[];
+  const held=Promise.withResolvers();
+  const review=(index,rule)=>({index,rule,reason:'旧帖列出两次测量的结果。'});
+  const reply=(...reasons)=>({model:'Loom · Luna',content:JSON.stringify({reasons})});
+  const f=setup(t,async(_,prompt)=>{
+    const input=JSON.parse(prompt.messages[1].content);
+    if (!Array.isArray(input)) return input.prior.length
+      ? result([{...card(),prior:1,change:'新增复测',rule:'实质更新',reason:'新帖提供了复测数据。'}])
+      : result([card(),card([2]),card([3])]);
+    batches.push(input);
+    if (batches.length===1) throw new Pending();
+    if (batches.length===2) return held.promise;
+    return reply(review(1,'具体做法'));
+  });
+  f.source.rows=[post(),post(2),post(3)];
+  let s=f.start();
+  const original=await idle(s);
+  s.close();
+  legacyCards(f,cards=>cards.forEach(c=>{delete c.reviewed;}));
+  s=f.start(10);
+  await t.waitFor(()=>assert.equal(batches.length,2));
+  assert.deepEqual(batches[0],batches[1]);
+  f.source.rows=[post(4)];f.advance();s.request('refresh');
+  assert.equal((await idle(s)).items[0].rule,'实质更新');
+  held.resolve(reply(review(1,'判断依据'),review(2,'判断依据'),review(3,'流量高')));
+  await t.waitFor(()=>assert.equal(s.request().items[2].reviewed,true));
+  assert.deepEqual(batches.map(b=>b.length),[3,3,1]);
+  const {items}=s.request();
+  assert.deepEqual(items.map(c=>c.id),original.items.map(c=>c.id));
+  assert.deepEqual(items.map(c=>[c.rule,c.reviewed]),[['实质更新',false],['判断依据',true],['具体做法',true]]);
+  assert.equal(items[0].reason,'新帖提供了复测数据。');
 });
 
 test('all worthwhile posts can become cards in the same batch and day, including after restart',async t=>{

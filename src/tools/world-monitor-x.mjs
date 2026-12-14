@@ -10,7 +10,7 @@ browserUrl.search=new URL(import.meta.url).search;
 const {collectX}=await import(browserUrl.href);
 const analysisUrl=new URL('./world-monitor-x-analysis.mjs',import.meta.url);
 analysisUrl.search=new URL(import.meta.url).search;
-const {analyzeX,explainX,relatedX,screenInWorker}=await import(analysisUrl.href);
+const {analyzeX,explainX,relatedX,screenInWorker,xCriteria}=await import(analysisUrl.href);
 
 const minute=60000, day=1440*minute;
 const newestFirst=(a,b)=>b.at-a.at;
@@ -28,8 +28,8 @@ function publish(state,batch,cards,now) {
     const refs=c.posts.map(i=>reference(batch.posts[i-1]));
     const card={
       id:prev?.id || refs[0].id, created:prev?.created || now, at:now,
-      title:c.title, summary:c.summary, why:c.why, reason:c.reason, caveat:c.caveat, change:c.change, kind:c.kind,
-      less:false, read:false,
+      title:c.title, summary:c.summary, why:c.why, rule:c.rule, reason:c.reason, caveat:c.caveat, change:c.change, kind:c.kind,
+      less:false, read:false, reviewed:false,
       sources:[...refs,...(prev?.sources ?? [])].slice(0,8),
       news:batch.news[c.news-1] ?? null,
       github:batch.repos.filter(repo=>refs.some(r=>r.repos.some(s=>s.toLowerCase()===repo.toLowerCase()))),
@@ -94,26 +94,45 @@ export function startXWatch(call,Pending,{
 
   // Enrich pre-existing cards after account verification. Keep the current feed
   // available throughout, and never republish, reorder or reset read flags.
-  const missing=state.cards.filter(c=>!c.reason && !c.less && fromFollowing(c)).sort(newestFirst);
-  let explaining=false;
+  const missing=state.cards.filter(c=>(!c.rule || c.reviewed===undefined) && !c.less && fromFollowing(c)).sort(newestFirst);
+  const reviews=[];
+  for (let i=0;i<missing.length;i+=25) reviews.push({group:missing.slice(i,i+25),attempts:0});
+  const archived=db.prepare('SELECT body FROM following WHERE post_id=? ORDER BY collected_at LIMIT 1');
+  function reviewInput(card) {
+    const posts=card.sources.flatMap(source=>{
+      const row=archived.get(source.id);
+      return row ? [JSON.parse(row.body)] : [];
+    });
+    return {...card,posts};
+  }
+  // Bound the review work independently of the normal feed. A slow response
+  // must neither hold up every later group nor make us forget the pending one.
+  let explaining=0;
   async function explainSaved() {
-    if (explaining || !missing.length || !verified || signal.aborted) return;
-    explaining=true;
+    if (explaining>=2 || !reviews.length || !verified || signal.aborted) return;
+    const job=reviews.shift();
+    const {group}=job;
+    explaining++;
     try {
-      while (missing.length && verified && !signal.aborted) {
-        const group=missing.slice(0,25);
-        const reasons=await explainX(group,call);
-        if (signal.aborted || !verified) return;
-        // A concurrent publication replaces the old object, even for the same id.
-        group.forEach((card,i)=>{if (state.cards.includes(card) && !card.less) card.reason=reasons[i];});
-        persist();
-        missing.splice(0,group.length);
-      }
+      const reasons=await explainX(group.map(reviewInput),call);
+      if (signal.aborted) return;
+      if (!verified) return void reviews.unshift(job);
+      // A concurrent publication replaces the old object, even for the same id.
+      group.forEach((card,i)=>{
+        if (!state.cards.includes(card) || card.less) return;
+        if (reasons[i]) Object.assign(card,reasons[i],{reviewed:true});
+        else reviews.push({group:[card],attempts:0});
+      });
+      persist();
     } catch (e) {
-      // A pending call is deduplicated by the bridge. Leave a failed group for
-      // the next startup instead of blocking all the other cards behind it.
-      if (!(e instanceof Pending)) missing.splice(0,25);
-    } finally {explaining=false;}
+      // An identical prompt retrieves the original job after a timeout. If
+      // validation repeatedly fails, isolate the affected rows in smaller jobs.
+      if (e instanceof Pending || ++job.attempts<3) reviews.unshift(job);
+      else if (group.length>5) {
+        const middle=Math.ceil(group.length/2);
+        reviews.push({group:group.slice(0,middle),attempts:0},{group:group.slice(middle),attempts:0});
+      }
+    } finally {explaining--;}
   }
 
   function snapshot() {
@@ -123,7 +142,7 @@ export function startXWatch(call,Pending,{
       sources:visible ? state.sources : [],lastSuccess:visible ? state.lastSuccess : 0,
       scanned:visible ? state.scanned : 0,filtered:visible ? state.filtered : 0,
       coverage:visible ? state.coverage ?? null : null,
-      items:cards,
+      items:cards,criteria:xCriteria,
       reduced:visible ? state.cards.filter(c=>c.less && fromFollowing(c)).map(c=>({id:c.id,title:c.title})) : []};
   }
 

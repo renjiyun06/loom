@@ -6,12 +6,13 @@ import './x-watch.css';
 
 type Post = { url: string; author: string; published: number };
 type Card = {
-  id: string; title: string; summary: string; why: string; reason?: string; change: string;
+  id: string; title: string; summary: string; why: string; change: string;
+  rule?: string; reason?: string; reviewed?: boolean;
   kind: string; at: number; read: boolean; sources: Post[];
 };
 type Result = {
   state: 'ready' | 'checking' | 'login' | 'accountChanged' | 'unavailable';
-  busy: boolean; items: Card[];
+  busy: boolean; items: Card[]; criteria?: Record<string, string>;
 };
 type ReadFeedback = { id: string; field: 'read'; value: boolean };
 type Row = { at: number; node: HTMLElement; sync: (card: Card) => void };
@@ -28,6 +29,7 @@ export class XWatchPanel extends Panel {
   // A new revision has the same id but a new publication time. Reading it is
   // independent of accepting the next batch into the visible list.
   private latest = new Map<string, Card>();
+  private criteria: Record<string, string> = {};
   private rows = new Map<string, Row>();
   private refresh: HTMLButtonElement;
   private updates = h('button', {type:'button', className:'xw-updates', hidden:true,
@@ -123,8 +125,13 @@ export class XWatchPanel extends Panel {
     };
     const sync = (current: Card) => {
       paintRead(current.read);
-      if (reason.hidden && current.reason) {
-        reason.append(h('strong',{},'入选理由 '),current.reason);
+      // Legacy reason text described a possible use. Wait for a rule and
+      // supporting evidence before presenting anything as a selection reason.
+      if (reason.hidden && current.reviewed !== undefined && current.rule && current.reason) {
+        const label = current.reviewed ? '入选理由（复核）' : '入选理由';
+        reason.append(h('strong',{title:current.reviewed
+          ? '旧卡依据留存的原帖和卡片资料重新核对' : 'Luna 选中这条动态时记录的筛选依据'},label),
+          ' ',h('span',{className:'xw-rule',title:this.criteria[current.rule]},current.rule),' · ',current.reason);
         reason.hidden = false;
       }
     };
@@ -135,6 +142,7 @@ export class XWatchPanel extends Panel {
   private receive(data: Result) {
     const blocked = data.state === 'login' || data.state === 'accountChanged';
     const items = blocked ? [] : data.items;
+    this.criteria = data.criteria ?? {};
     this.latest = new Map(items.map(c => [c.id, c]));
     const unread = items.filter(c => !c.read).length;
     if (this.countEl?.textContent !== String(unread)) this.setCount(unread);

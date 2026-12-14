@@ -11,12 +11,12 @@ const puppeteer=createRequire(join(root,'runtime/mermaid/package.json'))('puppet
 const {outputFiles}=await build({absWorkingDir:wm,entryPoints:['src/components/XWatchPanel.ts'],
   bundle:true,write:false,outdir:'test',format:'iife',globalName:'watch',
   banner:{js:'function testLocales(){return {}}'},define:{'import.meta.env':'{}','import.meta.glob':'testLocales'}});
-const card={id:'12345',title:'一项实验 <img src=x>',summary:'作者自述',why:'比较成本',reason:'可用于判断小型服务器是否够用。',
-  caveat:'尚待复现',change:'新增测试',
+const card={id:'12345',title:'一项实验 <img src=x>',summary:'作者自述',why:'比较成本',rule:'实质更新',reason:'新增两组并发负载下的实测耗时。',
+  caveat:'尚待复现',change:'新增测试',reviewed:false,
   kind:'实践',at:Date.now(),read:false,github:['example/demo'],
   sources:[{author:'example',via:'resharer',url:'https://x.com/example/status/12345',published:Date.now(),sources:['following','community'],partial:true},
     {author:'another',url:'https://x.com/another/status/54321',published:Date.now(),sources:['following']}]};
-const sample=(id,title)=>({...card,id,title,change:'',read:false,
+const sample=(id,title)=>({...card,id,title,change:'',read:false,rule:'可复现实验',
   sources:[{...card.sources[0],url:'https://x.com/example/status/'+id}]});
 let locked=false, offline=false, pending=25, items=[card];
 const writes=[];
@@ -46,7 +46,7 @@ try {
     return req.respond({contentType:'application/json',body:JSON.stringify({
       state:locked?'accountChanged':'ready',busy:false,pending,scanned:126,lastSuccess:card.at,sources:['following'],
       coverage:{first:true,at:card.at,inserted:118,gap:true,oldest:card.at-3600000},
-      items,reduced:[{id:'hidden',title:'旧的隐藏卡片'}],
+      items,criteria:{'实质更新':'更新旧卡 · 须有具体增量'},reduced:[{id:'hidden',title:'旧的隐藏卡片'}],
     })});
   });
   await page.goto('https://dashboard.invalid/');
@@ -72,7 +72,9 @@ try {
   await waitText('.xw-kind','实践');
   await waitText('.xw-change','新增测试');
   await waitText('.xw-card','比较成本');
-  await waitText('.xw-reason','入选理由 '+card.reason);
+  await waitText('.xw-reason','入选理由 实质更新 · '+card.reason);
+  assert.equal(await page.$eval('.xw-rule',el=>el.textContent),'实质更新');
+  assert.equal(await page.$eval('.xw-rule',el=>el.title),'更新旧卡 · 须有具体增量');
   assert.ok(await page.evaluate(()=>{
     const rect=selector=>document.querySelector(selector).getClientRects()[0];
     const inline=(a,b)=>rect(a).right<rect(b).left && rect(a).bottom>rect(b).top && rect(a).top<rect(b).bottom;
@@ -118,7 +120,12 @@ try {
   assert.equal(await page.$('.xw-card, .panel-tabs, .xw-reduced'),null);
   const older=Array.from({length:12},(_,i)=>sample(String(20000+i),'实践记录 '+(i+1)));
   older[0].sources[0].author='../unexpected';
-  for (const old of older) delete old.reason;
+  for (const old of older) {
+    delete old.rule;
+    delete old.reviewed;
+    old.reason='旧的用途建议';
+  }
+  older[1].rule='判断依据'; // Transitional rows without a recorded selection or review.
   items=[card,...older];
   await click('refresh');
   await page.waitForSelector('.xw-title');
@@ -134,7 +141,10 @@ try {
   });
   const beforeReasons=await position();
   assert.equal(await page.$$eval('.xw-reason:not([hidden])',els=>els.length),1);
-  for (const old of older) old.reason='能用来估算服务器的费用 <img src=x>';
+  assert.doesNotMatch(await page.$eval('.panel-content',el=>el.textContent),/旧的用途建议/);
+  for (const old of older) Object.assign(old,{reviewed:true,rule:'判断依据',reason:'附有两次测试的成本明细 <img src=x>'});
+  older[0].rule='依据不足';
+  older[0].reason='原帖未说明对照条件。';
   await poll();
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const reading=await position();
@@ -142,6 +152,8 @@ try {
   assert.deepEqual(reading.slice(2),[true,true]);
   assert.equal(await updates(),'');
   assert.equal(await page.$$eval('.xw-reason:not([hidden])',els=>els.length),13);
+  await waitText('[data-id="20000"] .xw-reason','入选理由（复核） 依据不足 · 原帖未说明对照条件。');
+  await waitText('[data-id="20001"] .xw-reason','入选理由（复核） 判断依据 · 附有两次测试的成本明细');
   assert.equal(await page.$('.xw-card img'),null);
   assert.ok(reading[0]>0);
   const first=sample('30001','自托管的网页搜索工具');

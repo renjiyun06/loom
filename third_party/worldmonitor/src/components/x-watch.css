@@ -62,6 +62,9 @@
 .xw-title { color: var(--text); text-decoration: none; }
 .xw-card[data-read="true"] .xw-title { color: var(--text-dim); font-weight: var(--fw-regular); }
 .xw-reason { color: var(--text-secondary); }
+.xw-rule { color: var(--text); font-weight: var(--fw-strong); }
+.xw-rule[title] { cursor: help; }
+.xw-reason strong { font-weight: var(--fw-regular); }
 .xw-change { color: var(--accent); }
 .xw-tools {
   display: flex;

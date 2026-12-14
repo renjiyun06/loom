@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempDisposableSync} from 'node:fs';
+import {existsSync,mkdtempDisposableSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -17,7 +17,7 @@ const readOriginals=async urls=>({state:'ready',rows:urls.map(url=>({url,body:de
 function fixture(t, options) {
   const dir=mkdtempDisposableSync(join(tmpdir(),'recommend-'));
   const service=startRecommendationService(options.classify,Pending,{
-    directory:dir.path,tickMs:10,collect:async()=>feed,readOriginals,judge:null,...options,
+    enabled:true,directory:dir.path,tickMs:10,collect:async()=>feed,readOriginals,judge:null,...options,
   });
   t.after(()=>{service.close();dir.remove();});
   return (action,body,query={})=>service.request(action,query,body);
@@ -29,6 +29,27 @@ async function until(check) {
 }
 
 const topic=skip=>({type:'choice',choice:skip>.5?'skip':'keep',probabilities:{skip,keep:1-skip}});
+
+test('production stays paused on startup, refresh and restart without opening the store',async t=>{
+  const dir=mkdtempDisposableSync(join(tmpdir(),'recommend-paused-'));
+  t.after(()=>dir.remove());
+  let calls=0;
+  const counted=async()=>{calls++};
+  for (let boot=0;boot<2;boot++) {
+    const service=startRecommendationService(counted,Pending,{
+      directory:dir.path,tickMs:5,collect:counted,readOriginals:counted,login:counted,judge:counted,
+    });
+    try {
+      assert.equal(service.request().state,'paused');
+      assert.equal(service.request('refresh').state,'paused');
+      for (const action of ['preview','login','save','delete','read'])
+        assert.throws(()=>service.request(action,{},{}),/已暂停/);
+      await delay(20);
+      assert.equal(calls,0);
+      assert.equal(existsSync(join(dir.path,'zhihu-recommend.sqlite')),false);
+    } finally {service.close();}
+  }
+});
 
 test('only confident off-topic originals bypass Terra, with no metadata or feedback sent to Jev',async t=>{
   const rows=[1,2,3].map(i=>({...row,url:row.url+i}));

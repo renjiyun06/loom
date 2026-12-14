@@ -113,10 +113,21 @@ function groups(posts) {
 }
 
 export function startRecommendationService(classify,PendingError,{
+  enabled=false,
   directory=path.join(root,'state/worldmonitor/private'),
   collect=collectRecommendations, readOriginals=readRecommendationOriginals, login=openFollowLogin,
   now=Date.now, tickMs=15_000, judge=decide,
 }={}) {
+  // Paused across dashboard reloads and machine restarts. Keep all stored
+  // rules, originals and unfinished batches untouched, including on refresh.
+  if (!enabled) return {
+    request(action) {
+      if (action && action !== 'refresh') throw inputError('知乎推荐已暂停。');
+      return {state:'paused',collecting:false,analysisState:'paused',pending:0,deferred:0,
+        rules:[],rule:null,items:[],unreadIds:[],more:false,scanned:0,added:0,lastAttempt:null,lastSuccess:null};
+    },
+    close() {},
+  };
   mkdirSync(directory,{recursive:true});
   const store=openRecommendations(path.join(directory,'zhihu-recommend.sqlite'));
   const stop=new AbortController();

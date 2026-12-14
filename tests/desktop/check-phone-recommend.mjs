@@ -22,7 +22,7 @@ store.recordOriginals(rows.map(r => r.url), rows.map(r => ({url:r.url, body:r.ti
 store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0, 1] : [0]), rows.map(() => summary));
 const {rules:[math, tech], items:[first]} = store.snapshot();
 const calls = [];
-let checking = false, readGate, failNextReason = false;
+let checking = false, paused = false, readGate, failNextReason = false;
 const api = {
   '/api/state': {messages:[], nextBefore:null, busy:false},
   '/api/toolbar': {current:{model:'fixture', effort:'medium'}, modelLabel:'测试模型'},
@@ -51,6 +51,7 @@ async function respond(request) {
   if (action==='recommend') assert.equal(query.unread,true);
   calls.push({action, input});
   assert.equal(request.method(), action === 'recommend' ? 'GET' : 'POST');
+  if (paused) return json({state:'paused', rules:[], items:[], unreadIds:[], pending:0});
   if (calls.length === 1) return request.respond({status:503, contentType:'application/json',
     body:JSON.stringify({error:'暂时无法读取推荐流。'})});
   switch (action) {
@@ -450,6 +451,12 @@ try {
   await page.waitForFunction(sel=>document.querySelector(sel).textContent.includes('暂时没有推荐'),{},panel);
   await noRules();
   assert.equal(await page.$(rail),null);
+  await leave();
+  paused = true;
+  await enter();
+  await page.waitForFunction(sel=>document.querySelector(sel).innerText.includes('知乎推荐已暂停。'),{},panel);
+  assert.equal(await page.$(rail), null);
+  await checkLayout('paused');
   await page.focus('#phoneRecommendTab');
   await page.keyboard.press('Home');
   await page.waitForSelector('#phoneActivityTab:focus');

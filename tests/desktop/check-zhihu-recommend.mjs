@@ -29,12 +29,19 @@ store.recordOriginals(rows.map(r => r.url), rows.map(r => ({url:r.url, body:r.ti
 store.commit(store.nextBatch(), rows.map((_, i) => i === 0 ? [0, 1] : [0]), rows.map(() => summary));
 const {rules:[math, tech], items:[first]} = store.snapshot();
 const criteria = '只看有几何作图演示的回答';
+let paused = false, pausedRequests = 0;
 
 function respond(request) {
   const {pathname, searchParams} = new URL(request.url());
   if (pathname === '/') return request.respond({contentType:'text/html', body:'<!doctype html><html lang="zh-CN"><body></body></html>'});
   if (!pathname.startsWith('/api/loom-zhihu-recommend')) return request.abort();
   assert.equal(request.headers()['x-loom-follow'], '1');
+  if (paused) {
+    pausedRequests++;
+    return request.respond({contentType:'application/json', body:JSON.stringify({
+      state:'paused', collecting:false, rule:null, rules:[], items:[], pending:0, deferred:0,
+    })});
+  }
   const query = {...Object.fromEntries(searchParams), unread:searchParams.get('unread') === '1'};
   const input = JSON.parse(request.postData() || '{}');
   switch (pathname.split('/').pop()) {
@@ -76,7 +83,7 @@ try {
   await page.addStyleTag({content:outputFiles.find(f => f.path.endsWith('.css')).text});
   await page.addScriptTag({content:outputFiles.find(f => f.path.endsWith('.js')).text});
   await page.evaluate(() => {
-    const panel = new zhihu.ZhihuRecommendPanel();
+    const panel = window.testPanel = new zhihu.ZhihuRecommendPanel();
     const node = panel.getElement();
     node.style.cssText = 'width:320px;height:360px';
     document.body.append(node);
@@ -138,6 +145,13 @@ try {
   await click('confirm-delete');
   await page.waitForSelector('.zr-tabs button.active');
   assert.equal(store.snapshot().rules.length, 2);
+  paused = true;
+  await page.evaluate(() => window.testPanel.fetchData());
+  assert.equal(await page.$eval('.zr-status', el => el.innerText), '知乎推荐已暂停。');
+  assert.ok(await page.$('[data-action="refresh"]:disabled'));
+  assert.equal(await page.$('.zr-tabs, article'), null);
+  await page.evaluate(() => window.testPanel.fetchData());
+  assert.equal(pausedRequests, 1, 'Background updates stop after a paused response');
   assert.deepEqual(errors, []);
   console.log('Zhihu recommendation tabs, paging, reading position, shared read state, preview and rule changes passed.');
 } finally {

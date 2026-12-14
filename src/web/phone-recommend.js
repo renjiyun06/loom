@@ -115,6 +115,12 @@ globalThis.LoomPhoneRecommend = (() => {
     function getPage(query, signal) {
       return api(endpoint + "?" + new URLSearchParams({rule:"all", unread:1, ...query}), {signal});
     }
+    function showPaused(data) {
+      if (github || data.state !== "paused") return false;
+      clear();
+      message("知乎推荐已暂停。");
+      return true;
+    }
     // Restore the vertical offset only when this same unfinished post comes
     // around. An old position must never bypass newer unread recommendations.
     const positionKey = github ? "loom.phone.github.trending" : "loom.phone.recommend.all.all";
@@ -378,7 +384,7 @@ globalThis.LoomPhoneRecommend = (() => {
         const query = {limit:mode === "poll" && rail ? 1 : pageSize};
         if (appendPage) query.before = remaining[0] + 1;
         const data = await getPage(query, signal);
-        if (signal.aborted) return;
+        if (signal.aborted || showPaused(data)) return;
         if (!github && (data.state === "accountChanged" || !data.rules.length)) {
           clear();
           message(noticeFor(data) || "暂时没有推荐，可以在聊天里告诉我想看什么。");
@@ -394,7 +400,7 @@ globalThis.LoomPhoneRecommend = (() => {
               let first = data.items.find(p => p.id === target);
               if (!first) {
                 const result = await getPage({before:target + 1, limit:1}, signal);
-                if (signal.aborted) return;
+                if (signal.aborted || showPaused(result)) return;
                 if (result.state === "accountChanged") {
                   clear();
                   message(noticeFor(result));

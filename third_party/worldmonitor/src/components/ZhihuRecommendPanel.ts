@@ -13,9 +13,9 @@ type Item = {
 };
 type Phase = 'ready' | 'pending' | 'unavailable';
 type Snapshot = {
-  state: 'waiting' | 'ready' | 'unavailable' | 'accountChanged' | 'login';
+  state: 'paused' | 'waiting' | 'ready' | 'unavailable' | 'accountChanged' | 'login';
   collecting: boolean; lastSuccess: number | null; scanned: number; added: number;
-  pending: number; deferred: number; analysisState: Phase; rules: Rule[]; rule: string | null;
+  pending: number; deferred: number; analysisState: Phase | 'paused'; rules: Rule[]; rule: string | null;
   items: Item[]; more: boolean;
 };
 type Preview = { state: Phase; checked: number; total: number; matched: number; items: Item[] };
@@ -47,6 +47,7 @@ export class ZhihuRecommendPanel extends Panel {
   private view = openView(safeStorageGet(selectionKey) ?? '', safeStorageGet(selectionKey + '/unread') === '1');
   private data?: Snapshot;
   private refresh: HTMLButtonElement;
+  private pollTimer?: number;
   private request = 0;
   private loading = false;
   private writing = false;
@@ -68,11 +69,11 @@ export class ZhihuRecommendPanel extends Panel {
         scrollTimer = window.setTimeout(() => this.remember(), 180);
       }, { signal: this.signal, passive: true });
       window.addEventListener('pagehide', () => this.remember(), { signal: this.signal });
-      const timer = window.setInterval(() => {
+      this.pollTimer = window.setInterval(() => {
         if (!document.hidden && !this.isCollapsed()) void this.fetchData();
       }, 15_000);
       this.signal.addEventListener('abort', () => {
-        clearInterval(timer);
+        clearInterval(this.pollTimer);
         clearTimeout(scrollTimer);
         this.preview?.abort();
       }, { once: true });
@@ -80,7 +81,7 @@ export class ZhihuRecommendPanel extends Panel {
   }
 
   public async fetchData() {
-    if (!this.loading && !this.editing) await this.load();
+    if (this.data?.state !== 'paused' && !this.loading && !this.editing) await this.load();
   }
 
   private async query<T>(path: string, view: View, body?: object, signal = this.signal): Promise<T> {
@@ -155,7 +156,7 @@ export class ZhihuRecommendPanel extends Panel {
     } finally {
       if (token === this.request) {
         this.writing = this.loading = false;
-        this.refresh.disabled = this.editing || Boolean(this.data?.collecting);
+        this.refresh.disabled = this.data?.state === 'paused' || this.editing || Boolean(this.data?.collecting);
       }
     }
   }
@@ -184,6 +185,11 @@ export class ZhihuRecommendPanel extends Panel {
     else this.clearDataBadge();
     this.refresh.setAttribute('aria-busy', String(data.collecting));
     this.refresh.replaceChildren(data.collecting ? h('span', { className: 'panel-summarize-spinner' }) : '↻');
+    if (data.state === 'paused') {
+      clearInterval(this.pollTimer);
+      this.setContentNodes(h('div', { className: 'zr-status', role: 'status' }, '知乎推荐已暂停。'));
+      return;
+    }
     const latest = data.lastSuccess
       ? date(data.lastSuccess) + ' 采集 ' + data.scanned + ' 条 · 新增 ' + data.added + ' 篇'
       : '等待首次采集';

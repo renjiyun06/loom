@@ -7,6 +7,7 @@ import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {createHandler} from '../../src/web/server.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const require = createRequire(path.join(root, 'runtime/mermaid/package.json'));
@@ -16,6 +17,7 @@ const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles,
 assert.ok(executablePath, 'Edge is required');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-chat-overlay-'));
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+let loomPage;
 const server = createServer((req, res) => {
   if (!req.headers.host.startsWith('127.0.0.1:')) {
     if (req.url !== '/probe') res.setHeader('Content-Security-Policy', "default-src 'self'; frame-src 'none'");
@@ -23,6 +25,7 @@ const server = createServer((req, res) => {
       '<!doctype html><body><input><article>Original page</article></body>');
   }
   const route = new URL(req.url, 'http://localhost').pathname;
+  if (route === '/') return loomPage(req, res);
   if (['/extension-badge.html', '/session-activity.js', '/extension-badge.js'].includes(route)) {
     res.setHeader('Content-Type', route.endsWith('html') ? 'text/html' : 'text/javascript');
     return res.end(read('src/web' + route).replace('<html ', '<html data-public-session="true" '));
@@ -52,6 +55,7 @@ try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   const origin = 'http://127.0.0.1:' + port;
+  loomPage = createHandler({origin, username:'fixture', passwordSalt:'00'.repeat(16), passwordHash:'00'.repeat(32)}, {});
   fs.cpSync(path.join(root, 'runtime/browser-extension'), dir, {recursive:true});
   const manifestFile = path.join(dir, 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
@@ -59,7 +63,10 @@ try {
   assert.equal(manifest.side_panel, undefined);
   assert.ok(manifest.permissions.includes('activeTab'));
   // Only in the fixture. Puppeteer cannot click the actual toolbar to grant activeTab.
-  manifest.host_permissions = ['http://example.test/*'];
+  // The temp path changes each run. Use the packaged build's stable identity
+  // so Edge evaluates the real Loom page's microphone allowlist.
+  manifest.key = JSON.parse(read('src/browser-extension/manifest.json')).key;
+  manifest.host_permissions = ['http://example.test/*', 'http://127.0.0.1/*'];
   manifest.content_security_policy.extension_pages = "script-src 'self'; object-src 'none'; frame-src " + origin;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest));
   fs.writeFileSync(path.join(dir, 'badge.html'), read('src/browser-extension/badge.html').replace('__LOOM_ORIGIN__', origin));
@@ -70,7 +77,8 @@ try {
   ` + fs.readFileSync(bg, 'utf8'));
   browser = await require('puppeteer-core').launch({executablePath, headless:true, pipe:true,
     ignoreDefaultArgs:['--disable-extensions'], args:['--disable-extensions-except=' + dir,
-      '--load-extension=' + dir, '--no-proxy-server', '--host-resolver-rules=MAP example.test 127.0.0.1']});
+      '--load-extension=' + dir, '--use-fake-device-for-media-stream',
+      '--no-proxy-server', '--host-resolver-rules=MAP example.test 127.0.0.1']});
   const target = await browser.waitForTarget(t => t.type() === 'service_worker' &&
     t.url().endsWith('/background.js'), {timeout:12000});
   const worker = await target.worker();
@@ -154,8 +162,19 @@ try {
   })), false);
   assert.equal(await probe.evaluate(async () => (await fetch('/api/state')).status), 403);
   assert.equal(await probe.$('#messageInput'), null);
+  // Only the synthetic host has a mic grant. The child needs both its iframe
+  // allow attribute and the exact extension origin in the parent policy.
+  await browser.defaultBrowserContext().overridePermissions(origin, ['microphone']);
+  await page.goto(origin);
+  const voice = await open();
+  await voice.waitForSelector('#recordButton', {visible:true, timeout:8000});
+  assert.equal(await voice.evaluate(() => document.featurePolicy.allowsFeature('microphone')), true);
+  await voice.click('#recordButton');
+  await voice.waitForSelector('#toggleRecording:enabled', {visible:true, timeout:6000});
+  await voice.click('#cancelRecording');
+  await voice.waitForSelector('#recordButton', {visible:true, timeout:4000});
   assert.deepEqual(errors, []);
-  console.log('Edge overlay passed. Same window and layout, login, focus, draft, repeated open and explicit close.');
+  console.log('Edge overlay passed. Same window and layout, login, focus, draft, close and Loom microphone recording.');
 } finally {
   server.close();
   server.closeAllConnections();

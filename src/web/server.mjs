@@ -41,13 +41,18 @@ const chatEntryIds = await fs.readFile(path.join(root, 'config', 'chat-entries.j
 // Chromium identifies unpacked extensions by their absolute directory, and portable builds by their public key.
 const extensionManifest = JSON.parse(await fs.readFile(path.join(root, 'src/browser-extension/manifest.json'), 'utf8'));
 const extensionFolder = path.join(root, 'runtime/browser-extension').replace(/^[a-z]:/, drive => drive.toUpperCase());
-const chatPanelAncestors = [
+const chatExtensionOrigins = [
   Buffer.from(extensionFolder, process.platform === 'win32' ? 'utf16le' : 'utf8'),
   Buffer.from(extensionManifest.key, 'base64'),
 ].map(identity => {
   const chars = crypto.createHash('sha256').update(identity).digest('hex').slice(0, 32);
   return 'chrome-extension://' + chars.replace(/./g, digit => 'abcdefghijklmnop'[parseInt(digit, 16)]);
-}).join(' ');
+});
+const chatPanelAncestors = chatExtensionOrigins.join(' ');
+// The toolbar overlay is a child of the current page. Its iframe allow attribute
+// cannot delegate microphone access if the Loom document limits it to self.
+const chatPermissions = 'microphone=(self ' + chatExtensionOrigins.map(origin => `"${origin}"`).join(' ') +
+  '), camera=(), geolocation=()';
 
 const assets = new Map([
   ...Object.entries({
@@ -698,6 +703,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (method === 'GET' && asset) {
       const [name, type] = asset;
       const extensionView = name === 'index.html' && url.searchParams.get('view') === 'extension-chat';
+      if (name === 'index.html' && !extensionView) response.setHeader('Permissions-Policy', chatPermissions);
       if (extensionView || name === 'extension-badge.html') {
         response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy')
           .replace("frame-ancestors 'none'", 'frame-ancestors ' + chatPanelAncestors));

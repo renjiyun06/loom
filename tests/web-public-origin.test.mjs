@@ -196,7 +196,14 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     const popup = await request(site, '/?view=extension-chat');
     const csp = popup.headers['content-security-policy'];
     assert.match(csp, /(?:^|; )frame-ancestors chrome-extension:\/\/[a-p]{32} chrome-extension:\/\/[a-p]{32}(?:;|$)/);
-    assert.match((await request(site, '/')).headers['content-security-policy'], /frame-ancestors 'none'/);
+    const home = await request(site, '/');
+    assert.match(home.headers['content-security-policy'], /frame-ancestors 'none'/);
+    const extensions = csp.match(/chrome-extension:\/\/[a-p]{32}/g);
+    assert.equal(home.headers['permissions-policy'],
+      `microphone=(self "${extensions[0]}" "${extensions[1]}"), camera=(), geolocation=()`);
+    for (const response of [popup, await request(site, '/extension-badge.html'), await request(site, '/spatial/index.html')]) {
+      assert.equal(response.headers['permissions-policy'], 'microphone=(self), camera=(), geolocation=()');
+    }
     assert.equal(popup.headers['cache-control'], 'private, max-age=300');
     assert.match(popup.body, /src="\/extension-chat\/app\.js"/);
     assert.match(popup.body, /href="\/extension-chat\/styles\.css"/);

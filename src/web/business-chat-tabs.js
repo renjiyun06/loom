@@ -27,13 +27,13 @@ export function visibleChatIds(ids, rows, current, limit, previous = [], priorRo
   return slots;
 }
 
-export function createRecentChatOrder({tabs, ids, current, recent, render, menuOpen = () => false}) {
+export function createRecentChatOrder({tabs, ids, current, recent, render, limit = BUSINESS_CHAT_LIMIT, menuOpen = () => false}) {
   let rows = new Map(), order = [], timer, request;
   function renderTabs(nextRows = rows) {
     const registered = ids();
-    order = visibleChatIds(registered, nextRows, current(), BUSINESS_CHAT_LIMIT, order, rows);
+    order = visibleChatIds(registered, nextRows, current(), limit, order, rows);
     rows = nextRows;
-    render(order, registered, BUSINESS_CHAT_LIMIT);
+    render(order, registered, limit);
   }
   async function refresh() {
     clearTimeout(timer);

@@ -25,6 +25,37 @@ test('the Business strip keeps six slots even with an old server preference', as
   assert.deepEqual(visible, ['main','a','b','c','d','f']);
 });
 
+test('the full Chat rail ignores visits past slot six but promotes new activity', async t => {
+  const ids = ['main','a','b','c','d','e','empty','quiet'];
+  const now = Date.now();
+  const sessions = ids.map((id,i) => {
+    const activityAt = id === 'empty' ? 0 : id === 'quiet' ? now - 8 * 86400000 : now - i * 1000;
+    return {id, at:activityAt, activityAt};
+  });
+  let current = 'main', visible;
+  const ranking = createRecentChatOrder({
+    tabs: {matches:() => false, querySelector:() => null}, limit:Infinity,
+    ids:() => ids, current:() => current, recent:async () => ({sessions, limit:6}),
+    render:order => { visible = order; },
+  });
+  t.after(() => ranking.pause());
+  const original = ['main','a','b','c','d','e','quiet','empty'];
+  await ranking.refresh();
+  assert.deepEqual(visible, original);
+  for (const id of ['quiet','empty','e']) {
+    current = id;
+    ranking.sync();
+    assert.deepEqual(visible, original);
+    const i = ids.indexOf(id);
+    sessions[i] = {...sessions[i], at:now+1};
+    await ranking.refresh();
+    assert.deepEqual(visible, original);
+  }
+  sessions[7] = {id:'quiet', at:now+2, activityAt:now+2};
+  await ranking.refresh();
+  assert.deepEqual(visible, ['quiet','main','a','b','c','e','d','empty']);
+});
+
 test('the active chat occupies one slot even when quiet, and old or empty chats stay in the full list', () => {
   const now = Date.now(), week = 7 * 86400000;
   const ids = ['open','today','last-week','eight-days','new',...Array.from({length:25}, (_,i) => 'other'+i)];

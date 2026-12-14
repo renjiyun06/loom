@@ -586,10 +586,9 @@ function syncRailRanking(opening) {
   railRankingLoad ??= import("./business-chat-tabs.js").then(({createRecentChatOrder}) => {
     railRanking = createRecentChatOrder({
       tabs: railSessionList, ids: () => registeredChats, current: () => chatId, recent: readRecentChats,
-      render(order, ids) {
-        const overflow = ids.filter(id => !order.includes(id));
-        railSessionButtons.render(railSessionList, order.concat(overflow), chatId);
-      },
+      // Rank the whole rail so switching chats preserves positions even beyond the first six.
+      limit: Infinity,
+      render: order => railSessionButtons.render(railSessionList, order, chatId),
     });
     if (railSessionFeedOpen) railRanking.refresh();
   }).catch(() => {

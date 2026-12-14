@@ -128,9 +128,8 @@ export class XWatchPanel extends Panel {
       // Legacy reason text described a possible use. Wait for a rule and
       // supporting evidence before presenting anything as a selection reason.
       if (reason.hidden && current.reviewed !== undefined && current.rule && current.reason) {
-        const label = current.reviewed ? '入选理由（复核）' : '入选理由';
         reason.append(h('strong',{title:current.reviewed
-          ? '旧卡依据留存的原帖和卡片资料重新核对' : 'Luna 选中这条动态时记录的筛选依据'},label),
+          ? '根据留存的原帖和卡片资料补写' : 'Luna 选中这条动态时记录的筛选依据'},'入选理由'),
           ' ',h('span',{className:'xw-rule',title:this.criteria[current.rule]},current.rule),' · ',current.reason);
         reason.hidden = false;
       }

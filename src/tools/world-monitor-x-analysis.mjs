@@ -105,7 +105,7 @@ const updateCriterion='须有新代码、证据、更正或反例等具体增量
 const labelRules=(label,rules)=>Object.entries(rules).map(([k,v])=>[k,label+' · '+v]);
 export const xCriteria=Object.freeze(Object.fromEntries([
   ...labelRules('优先推荐',priorities),...labelRules('阅读价值',readingValue),
-  [updateRule,'更新旧卡 · '+updateCriterion],['依据不足','复核时无法从留存材料确认命中哪项规则'],
+  [updateRule,'更新旧卡 · '+updateCriterion],['依据不足','留存材料无法说明帖子符合哪项筛选规则'],
 ]));
 const describe=rules=>Object.entries(rules).map(([key,value])=>'「'+key+'」'+value).join('，');
 const reasonGuide='沿用以下选题标准。优先推荐'+describe(priorities)+'。其他值得读的内容按能了解什么或试什么判断，包括'+describe(readingValue)+'。'+

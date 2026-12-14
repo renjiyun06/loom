@@ -152,8 +152,12 @@ try {
   assert.deepEqual(reading.slice(2),[true,true]);
   assert.equal(await updates(),'');
   assert.equal(await page.$$eval('.xw-reason:not([hidden])',els=>els.length),13);
-  await waitText('[data-id="20000"] .xw-reason','入选理由（复核） 依据不足 · 原帖未说明对照条件。');
-  await waitText('[data-id="20001"] .xw-reason','入选理由（复核） 判断依据 · 附有两次测试的成本明细');
+  await waitText('[data-id="20000"] .xw-reason','入选理由 依据不足 · 原帖未说明对照条件。');
+  await waitText('[data-id="20001"] .xw-reason','入选理由 判断依据 · 附有两次测试的成本明细');
+  const labels=await page.$$eval('.xw-reason strong',els=>els.map(e=>[e.textContent,e.title]));
+  assert.ok(labels.every(([label])=>label==='入选理由'));
+  assert.match(labels[0][1],/选中.*时记录/);
+  assert.match(labels[1][1],/补写/);
   assert.equal(await page.$('.xw-card img'),null);
   assert.ok(reading[0]>0);
   const first=sample('30001','自托管的网页搜索工具');

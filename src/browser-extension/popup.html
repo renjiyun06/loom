@@ -5,7 +5,7 @@
   <title>织境会话</title>
   <style>
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-    iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    #close { position: absolute; right: 8px; top: 6px; font-size: 22px; }
     #opening {
       position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
       gap: 10px; background: white; color: #595959;
@@ -19,11 +19,11 @@
   <script defer src="popup.js"></script>
 </head>
 <body>
-  <iframe title="织境会话" data-src="__LOOM_ORIGIN__/?view=extension-chat" allow="microphone; autoplay"></iframe>
   <div id="opening" role="status">
     <img src="loom.png" alt="" width="28" height="28">
     <span>正在打开织境会话…</span>
-    <button hidden>重新连接</button>
+    <button id="retry" hidden>重新连接</button>
+    <button id="close" aria-label="收起对话">×</button>
   </div>
 </body>
 </html>

@@ -1,0 +1,166 @@
+// Real packaged UI and worker, synthetic origin and credentials, private Edge profile.
+// Run src/browser-extension/build.ps1 first. No access to live Loom or user tabs.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createServer} from 'node:http';
+import {createRequire} from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const require = createRequire(path.join(root, 'runtime/mermaid/package.json'));
+const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles,
+  process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA].filter(Boolean)
+  .map(base => path.join(base, 'Microsoft/Edge/Application/msedge.exe')).find(fs.existsSync);
+assert.ok(executablePath, 'Edge is required');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-chat-overlay-'));
+const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const server = createServer((req, res) => {
+  if (!req.headers.host.startsWith('127.0.0.1:')) {
+    if (req.url !== '/probe') res.setHeader('Content-Security-Policy', "default-src 'self'; frame-src 'none'");
+    return res.writeHead(200, {'Content-Type':'text/html'}).end(
+      '<!doctype html><body><input><article>Original page</article></body>');
+  }
+  const route = new URL(req.url, 'http://localhost').pathname;
+  if (['/extension-badge.html', '/session-activity.js', '/extension-badge.js'].includes(route)) {
+    res.setHeader('Content-Type', route.endsWith('html') ? 'text/html' : 'text/javascript');
+    return res.end(read('src/web' + route).replace('<html ', '<html data-public-session="true" '));
+  }
+  res.setHeader('Content-Type', 'application/json');
+  const send = data => res.end(JSON.stringify(data));
+  if (route === '/api/login') return send({ok:true, token:'fixture-secret'});
+  if (req.headers.authorization !== 'Bearer fixture-secret') return res.writeHead(401).end('{}');
+  if (route.endsWith('/events')) {
+    res.writeHead(200, {'Content-Type':'text/event-stream'});
+    return res.write('event: badge\ndata: {"count":1}\n\n');
+  }
+  if (route === '/api/state') return send({messages:[], busy:false, nextBefore:null});
+  if (route === '/api/chat-entries') return send({sessions:['main']});
+  if (route === '/api/business/recent-chats') return send({limit:6, sessions:[{id:'main', at:1}]});
+  if (route === '/api/messages') {
+    let bytes = '';
+    req.on('data', chunk => { bytes += chunk; });
+    return req.on('end', () => send({ok:req.headers['content-type'].includes('multipart/form-data') &&
+      bytes.includes('test submission')}));
+  }
+  send({});
+});
+
+let browser;
+try {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const origin = 'http://127.0.0.1:' + port;
+  fs.cpSync(path.join(root, 'runtime/browser-extension'), dir, {recursive:true});
+  const manifestFile = path.join(dir, 'manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestFile));
+  assert.equal(manifest.action.default_popup, undefined);
+  assert.equal(manifest.side_panel, undefined);
+  assert.ok(manifest.permissions.includes('activeTab'));
+  // Only in the fixture. Puppeteer cannot click the actual toolbar to grant activeTab.
+  manifest.host_permissions = ['http://example.test/*'];
+  manifest.content_security_policy.extension_pages = "script-src 'self'; object-src 'none'; frame-src " + origin;
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+  fs.writeFileSync(path.join(dir, 'badge.html'), read('src/browser-extension/badge.html').replace('__LOOM_ORIGIN__', origin));
+  const bg = path.join(dir, 'background.js');
+  fs.writeFileSync(bg, `
+    const register = chrome.action.onClicked.addListener.bind(chrome.action.onClicked);
+    chrome.action.onClicked.addListener = listener => { register(listener); self.press = listener; };
+  ` + fs.readFileSync(bg, 'utf8'));
+  browser = await require('puppeteer-core').launch({executablePath, headless:true, pipe:true,
+    ignoreDefaultArgs:['--disable-extensions'], args:['--disable-extensions-except=' + dir,
+      '--load-extension=' + dir, '--no-proxy-server', '--host-resolver-rules=MAP example.test 127.0.0.1']});
+  const target = await browser.waitForTarget(t => t.type() === 'service_worker' &&
+    t.url().endsWith('/background.js'), {timeout:12000});
+  const worker = await target.worker();
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setViewport({width:1260, height:860});
+  await page.goto('http://example.test:' + port);
+  const press = () => worker.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+    await self.press(tab);
+  });
+  const layout = () => page.evaluate(() => {
+    const article = document.querySelector('article');
+    return [innerWidth, innerHeight, document.documentElement.clientWidth,
+      document.body.scrollWidth, article.offsetWidth, article.offsetTop];
+  });
+  const count = () => worker.evaluate(async () =>
+    [ (await chrome.windows.getAll()).length, (await chrome.tabs.query({})).length ]);
+  const before = await layout(), initial = await count();
+  const open = async () => {
+    await press();
+    return page.waitForFrame(frame => frame.url().includes('?view=extension-chat'), {timeout:8000});
+  };
+  const panel = await open();
+  await panel.waitForSelector('#password', {visible:true, timeout:8000});
+  await panel.waitForSelector('#close', {visible:true});
+  await panel.type('#password', 'fixture');
+  await panel.click('#loginButton');
+  await panel.waitForSelector('#messageInput', {visible:true, timeout:8000});
+  await panel.type('#messageInput', 'draft');
+  assert.deepEqual(await count(), initial);
+  assert.deepEqual(await layout(), before);
+  assert.ok(await page.evaluate(() => document.querySelector('iframe') === null &&
+    document.querySelector(':popover-open').shadowRoot === null));
+  assert.equal(await panel.evaluate(() => localStorage.getItem('loom-web-session')), null);
+  assert.equal(await panel.evaluate(async () => {
+    const body = new FormData();
+    body.append('text', 'test submission');
+    return (await (await fetch('/api/messages', {method:'POST', body})).json()).ok;
+  }), true);
+  await page.click('input');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.postMessage('loom-close-chat', '*'));
+  await press();
+  assert.equal(await page.evaluate(() => document.querySelectorAll(':popover-open').length), 1);
+  const tab = await browser.newPage();
+  await tab.bringToFront();
+  const other = await worker.evaluate(async () => (await chrome.windows.create({focused:true})).id);
+  assert.equal(await worker.evaluate(async () => (await chrome.windows.getLastFocused()).id), other);
+  assert.equal(await panel.evaluate(() => document.hasFocus()), false);
+  await worker.evaluate(id => chrome.windows.remove(id), other);
+  await page.bringToFront();
+  assert.equal(await panel.$eval('#messageInput', el => el.value), 'draft');
+  assert.deepEqual(await layout(), before);
+  await panel.click('#businessCloseChat');
+  await page.waitForFunction(() => !document.querySelector(':popover-open'), {timeout:4000});
+  assert.deepEqual(await layout(), before);
+  const again = await open();
+  await again.waitForSelector('#messageInput', {visible:true, timeout:6000});
+  assert.equal(await again.$eval('#messageInput', el => el.value), 'draft');
+  await page.reload();
+  const restored = await page.waitForFrame(f => f.url() === again.url(), {timeout:7000});
+  await restored.waitForSelector('#messageInput', {visible:true, timeout:6000});
+  assert.equal(await restored.$eval('#messageInput', el => el.value), 'draft');
+  await restored.click('#businessCloseChat');
+  await page.waitForFunction(() => !document.querySelector(':popover-open'));
+  assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.session.get()).length), 0);
+  await page.goto('http://example.test:' + port + '/probe');
+  // A site embedding the public URL without a toolbar click cannot start chat.
+  await page.evaluate(url => {
+    const f = document.createElement('iframe');
+    f.src = url;
+    document.body.append(f);
+  }, panel.url());
+  const probe = await page.waitForFrame(f => f.url() === panel.url(), {timeout:4000});
+  assert.equal(await probe.evaluate(() => new Promise(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = event => resolve(event.data);
+    navigator.serviceWorker.controller.postMessage({type:'loom-open', proof:'invalid'}, [channel.port2]);
+  })), false);
+  assert.equal(await probe.evaluate(async () => (await fetch('/api/state')).status), 403);
+  assert.equal(await probe.$('#messageInput'), null);
+  assert.deepEqual(errors, []);
+  console.log('Edge overlay passed. Same window and layout, login, focus, draft, repeated open and explicit close.');
+} finally {
+  server.close();
+  server.closeAllConnections();
+  await browser?.close();
+  if (path.dirname(dir) === os.tmpdir() && path.basename(dir).startsWith('loom-chat-overlay-')) {
+    fs.rmSync(dir, {recursive:true, force:true, maxRetries:3});
+  }
+}

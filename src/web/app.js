@@ -507,7 +507,8 @@ if (extensionPanel) {
   $("shell").append(extensionPanel);
   extensionPanel.append(messageScroll, chatBottom);
   $("businessCloseChat").addEventListener("click", () => {
-    if (window.parent === window) window.close();
+    if (location.protocol === "chrome-extension:") window.dispatchEvent(new Event("loom-close-chat"));
+    else if (window.parent === window) window.close();
     else window.parent.postMessage("loom-close-chat", location.ancestorOrigins[0]);
   });
 }
@@ -1674,7 +1675,7 @@ function stateFailureNotice(error, signal) {
 }
 
 function revealExtensionChat() {
-  if (extensionPanel && window.parent !== window) {
+  if (extensionPanel && location.protocol !== "chrome-extension:" && window.parent !== window) {
     window.parent.postMessage("loom-chat-ready", location.ancestorOrigins[0]);
   }
 }

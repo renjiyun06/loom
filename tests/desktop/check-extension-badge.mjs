@@ -1,7 +1,6 @@
-// Test the toolbar callback and persistent chat in an isolated Edge profile, without logging in.
+// Test the toolbar callback in an isolated Edge profile, without logging in.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,42 +12,14 @@ const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles,
   .map(base => path.join(base, 'Microsoft/Edge/Application/msedge.exe')).find(fs.existsSync);
 assert.ok(executablePath, 'Edge is required for the extension toolbar test');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-badge-test-'));
-const fixture = createServer((_, res) => {
-  res.setHeader('Content-Type', 'text/html');
-  res.end(`<!doctype html><input><button>Close</button><script>
-    const send = message => parent.postMessage(message, location.ancestorOrigins[0]);
-    document.querySelector('button').onclick = () => send('loom-close-chat');
-    send('loom-chat-ready');
-  </script>`);
-});
 let browser;
 try {
-  await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
-  const origin = 'http://127.0.0.1:' + fixture.address().port;
-  const source = name => fs.readFileSync(new URL('src/browser-extension/' + name, root), 'utf8');
-  const manifest = JSON.parse(source('manifest.json'));
-  assert.equal(manifest.action.default_popup, undefined);
-  assert.equal(manifest.side_panel.default_path, 'popup.html');
-  fs.writeFileSync(path.join(dir, 'popup.html'), source('popup.html').replace('__LOOM_ORIGIN__', origin));
-  // Puppeteer cannot click the toolbar. Forward a gesture from our extension
-  // test page to the same listener with the sender's real tab.
-  fs.writeFileSync(path.join(dir, 'background.js'), `
-    const register = chrome.action.onClicked.addListener.bind(chrome.action.onClicked);
-    chrome.action.onClicked.addListener = listener => {
-      register(listener);
-      chrome.runtime.onMessage.addListener((message, sender, reply) => {
-        if (message !== 'test-action') return;
-        listener(sender.tab);
-        reply(sender.tab.windowId);
-      });
-    };
-  ` + source('background.js'));
-  for (const name of ['manifest.json', 'popup.js']) {
+  for (const name of ['manifest.json', 'background.js', 'overlay.js']) {
     fs.copyFileSync(new URL('src/browser-extension/' + name, root), path.join(dir, name));
   }
   fs.copyFileSync(new URL('src/web/icons/icon-192.png', root), path.join(dir, 'loom.png'));
   // Drive the real worker from its allowed sender with deterministic counts.
-  fs.writeFileSync(path.join(dir, 'badge.html'), '<!doctype html><title>Badge test</title><input>');
+  fs.writeFileSync(path.join(dir, 'badge.html'), '<!doctype html><title>Badge test</title>');
   browser = await require('puppeteer-core').launch({executablePath, headless:true, pipe:true,
     ignoreDefaultArgs:['--disable-extensions'],
     args:['--disable-extensions-except=' + dir, '--load-extension=' + dir]});
@@ -92,56 +63,10 @@ try {
     assert.ok(status.title.includes(count === null ? '无法获取' : count ? count + ' 个会话' : '没有会话'));
   }
   console.log('Edge accepted 2 → 1 → idle and offline → idle. Every idle bitmap matches the unbadged logo.');
-  await checkPanel(browser, page, worker, origin);
 } finally {
-  fixture.close();
   await browser?.close();
-  for (const name of ['manifest.json', 'background.js', 'loom.png', 'badge.html', 'popup.html', 'popup.js']) {
+  for (const name of ['manifest.json', 'background.js', 'overlay.js', 'loom.png', 'badge.html']) {
     fs.rmSync(path.join(dir, name), {force:true});
   }
   fs.rmdirSync(dir);
-}
-
-// Exercise the real action listener, native side panel and cross-origin chat
-// messages. The test profile has no Loom cookies or access to live sessions.
-async function checkPanel(browser, page, worker, origin) {
-  const open = () => page.evaluate(() => chrome.runtime.sendMessage('test-action'));
-  const windowId = await open();
-  const panelURL = new URL('popup.html', page.url()).href;
-  const target = await browser.waitForTarget(t => t.url() === panelURL, {timeout: 8000});
-  const panel = await target.asPage();
-  await panel.waitForSelector('#opening', {hidden:true, timeout:8000});
-  const chat = await panel.waitForFrame(f => f.url() === origin + '/?view=extension-chat', {timeout:8000});
-  await chat.type('input', 'draft');
-  const assertOpen = async () => {
-    assert.equal(panel.isClosed(), false);
-    assert.equal(await chat.$eval('input', input => input.value), 'draft');
-    assert.equal(await panel.evaluate(() => {
-      const frame = document.querySelector('iframe');
-      return !document.hidden && !document.querySelector('#opening') &&
-        frame.clientWidth === innerWidth && frame.clientHeight === innerHeight;
-    }), true);
-  };
-  assert.equal(await panel.evaluate(() => document.hasFocus()), true);
-  await page.click('input');
-  await assertOpen();
-  await open();
-  await assertOpen();
-  const tab = await browser.newPage();
-  await tab.bringToFront();
-  await assertOpen();
-  const other = await page.evaluate(async () => (await chrome.windows.create({focused:true})).id);
-  assert.notEqual(other, windowId);
-  assert.equal(await worker.evaluate(async () => (await chrome.windows.getLastFocused()).id), other);
-  assert.equal(await panel.evaluate(() => document.hasFocus()), false);
-  await assertOpen();
-  await page.evaluate(id => chrome.windows.remove(id), other);
-  await page.bringToFront();
-  await panel.evaluate(() => window.postMessage('loom-close-chat', location.origin));
-  await assertOpen();
-  await chat.click('button').catch(error => { if (!panel.isClosed()) throw error; });
-  await page.waitForFunction(async () =>
-    !(await chrome.runtime.getContexts({contextTypes:['SIDE_PANEL']})).length, {timeout:5000});
-  assert.equal(page.isClosed(), false);
-  console.log('Edge kept the draft on page click, repeated action, tab switch and window blur. Only the chat close button dismissed the panel.');
 }

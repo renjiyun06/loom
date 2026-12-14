@@ -13,7 +13,7 @@ const {outputFiles}=await build({absWorkingDir:wm,entryPoints:['src/components/X
 const card={id:'12345',title:'一项实验 <img src=x>',summary:'作者自述',why:'比较成本',caveat:'尚待复现',change:'新增测试',
   kind:'实践',at:Date.now(),read:false,watched:false,less:false,github:['example/demo'],
   sources:[{author:'example',url:'https://x.com/example/status/12345',published:Date.now(),sources:['following','community'],partial:true}]};
-let locked=false, offline=false;
+let locked=false, offline=false, gap=false;
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true});
 try {
   const page=await browser.newPage();
@@ -34,7 +34,8 @@ try {
       card[field]=value;
     }
     return req.respond({contentType:'application/json',body:JSON.stringify({
-      state:locked?'accountChanged':'ready',busy:false,pending:0,scanned:1,lastSuccess:card.at,sources:['following','community'],
+      state:locked?'accountChanged':'ready',busy:false,pending:0,scanned:126,lastSuccess:card.at,sources:['following'],
+      coverage:{first:true,at:card.at,inserted:118,gap,oldest:card.at-3600000},
       items:card.less?[]:[card],reduced:card.less?[card]:[],
     })});
   });
@@ -52,6 +53,10 @@ try {
   const tab=async i=>page.click('.xw-tabs button:nth-child('+i+')');
   const waitText=(selector,value)=>page.waitForFunction((s,v)=>document.querySelector(s)?.textContent.includes(v),{},selector,value);
   await waitText('.xw-title','<img src=x>');
+  await waitText('.xw-status','回补 · 新增 118 条动态');
+  gap=true;
+  await page.evaluate(()=>window.testPanel.fetchData());
+  await waitText('.xw-status','尚未补齐');
   assert.equal(await page.$('.xw-card img'),null);
   assert.equal(await page.$eval('.xw-title',e=>e.href),card.sources[0].url);
   await page.click('.xw-links summary');
@@ -76,6 +81,7 @@ try {
   offline=false;locked=true;
   await page.evaluate(()=>window.testPanel.fetchData());
   await waitText('.xw-status','账号已更换');
+  assert.doesNotMatch(await page.$eval('.xw-status',e=>e.textContent),/回补|118|关注|尚未补齐/);
   assert.equal(await page.$('article'),null);
   assert.deepEqual(errors,[]);
   console.log('X Watch panel labels, safe rendering, sources, tracking, hiding, restoring, read and account lock passed.');

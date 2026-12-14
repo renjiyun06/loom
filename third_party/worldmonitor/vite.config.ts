@@ -995,8 +995,12 @@ function loomBootstrapPlugin(): Plugin {
       const watchUrl = new URL('./world-monitor-x.mjs', recommendUrl);
       if (activityModule) {
         const analysisUrl = new URL('./world-monitor-x-analysis.mjs', watchUrl);
+        const browserUrl = new URL('./world-monitor-x-browser.mjs', watchUrl);
+        const followingUrl = new URL('./world-monitor-x-following.mjs', watchUrl);
         watchUrl.searchParams.set('mtime', String(statSync(watchUrl).mtimeMs));
         watchUrl.searchParams.set('analysisMtime', String(statSync(analysisUrl).mtimeMs));
+        watchUrl.searchParams.set('browserMtime', String(statSync(browserUrl).mtimeMs));
+        watchUrl.searchParams.set('followingMtime', String(statSync(followingUrl).mtimeMs));
       }
       const xWatch = activityModule &&
         (await import(/* @vite-ignore */ watchUrl.href)).startXWatch(callLoomText, LoomTextPending);

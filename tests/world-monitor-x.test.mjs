@@ -7,6 +7,8 @@ import {createRequire} from 'node:module';
 import test from 'node:test';
 import {readXHome,sampleX} from '../src/tools/world-monitor-x-browser.mjs';
 import {analyzeX,parseX,screenX} from '../src/tools/world-monitor-x-analysis.mjs';
+import {DatabaseSync} from 'node:sqlite';
+import {parseFollowing,followingResponse,followingPlan,accumulateFollowing,hour} from '../src/tools/world-monitor-x-following.mjs';
 import {startXWatch} from '../src/tools/world-monitor-x.mjs';
 
 const {JSDOM}=createRequire(new URL('../third_party/worldmonitor/package.json',import.meta.url))('jsdom');
@@ -17,40 +19,119 @@ const card=(posts=[1])=>({title:'项目实测',kind:'实践',summary:'作者发�
 const result=cards=>({model:'Loom · Luna',content:JSON.stringify({cards})});
 class Pending extends Error {}
 
-test('home extraction uses only visible original bylines and skips promotions, private posts and quoted links',()=>{
-  const row=(id,extra='')=>'<article data-testid="tweet">'+extra+'<div data-testid="User-Name"><a href="/writer/status/'+id+'"><time datetime="2026-12-14T03:00Z"></time></a></div>'+
-    '<div data-testid="tweetText">一个实际可运行的示例应用程序 <a>github.com/example/project</a></div>'+
-    '<a href="/ignored/status/12345"><time datetime="2026-12-14T03:03Z"></time></a></article>';
-  const {window}=new JSDOM('<a data-testid="AppTabBar_Profile_Link" href="/Owner"></a><main><div role="tab" aria-selected="true">Following</div>'+
-    '<section role="region">'+row(123456,'<span data-testid="socialContext">Someone reposted</span>')+
-    '<div data-testid="placementTracking">'+row(222222)+'</div>'+row(333333,'<svg aria-label="Protected account"></svg>')+row('bad')+
-    '</section></main>',{url:'https://x.com/home',runScripts:'outside-only'});
+const timeline=entries=>({data:{home:{home_timeline_urt:{instructions:[{type:'TimelineAddEntries',entries}]}}}});
+const tweet=(n,at=base,options={})=>({rest_id:post(n).id, __typename:'Tweet',
+  core:{user_results:{result:{core:{screen_name:'writer'},privacy:{protected:!!options.locked},
+    relationship_perspectives:{following:options.followed!==false}}}},
+  legacy:{created_at:new Date(at).toUTCString(),full_text:options.text??post(n).text,
+    entities:{urls:[{expanded_url:'https://github.com/example/repo/'}]},
+    ...(options.rt ? {retweeted_status_result:{result:options.rt}} : {})}});
+const asItem=t=>({tweet_results:{result:t}});
+const entry=t=>({entryId:'tweet-'+t.rest_id,content:{itemContent:asItem(t)}});
+const endpoint=(ranked=false,next=false)=>'https://x.com/i/api/graphql/test/HomeLatestTimeline?variables='+
+  encodeURIComponent(JSON.stringify({enableRanking:ranked,...(next?{cursor:'next'}:{})}));
+const plan=followingPlan(null,base);
+test('only the Following control is selected; other timelines are never read',()=>{
+  const {window}=new JSDOM('<a data-testid="AppTabBar_Profile_Link" href="/Owner"></a><main>'+
+    '<div role="tab" aria-selected="true">For you</div><div role="tab">Following</div><div role="tab">Community</div>'+
+    '</main>',{url:'https://x.com/home',runScripts:'outside-only'});
   try {
-    const snapshot=window.eval('('+readXHome.toString()+')()');
-    assert.equal(snapshot.profile,'/owner');
-    assert.equal(snapshot.rows.length,1);
-    assert.equal(snapshot.rows[0].via,'Someone');
-    assert.equal(snapshot.rows[0].id,'123456');
-    assert.equal(snapshot.rows[0].repos[0],'example/project');
+    const clicked=[];
+    for(const el of window.document.querySelectorAll('[role=tab]')) el.onclick=()=>clicked.push(el.textContent);
+    const read=window.eval('('+readXHome.toString()+')');
+    assert.equal(read().profile,'/owner');
+    read({profile:'/other',name:'select'});
+    assert.equal(clicked.length,0);
+    read({profile:'/owner',name:'select'});
+    assert.deepEqual(clicked,['Following']);
+    assert.equal(followingResponse(endpoint().replace('HomeLatestTimeline','HomeTimeline')),undefined);
+    assert.equal(followingResponse(endpoint().replace('x.com','other.invalid')),undefined);
+    assert.equal(followingResponse(endpoint().replace('HomeLatestTimeline','CommunityTweetsTimeline')),undefined);
+    assert.equal(followingResponse('https://x.com/i/api/graphql/abc/HomeLatestTimeline'),undefined);
+    assert.deepEqual(followingResponse(endpoint(true)),{ranked:true,next:false});
   } finally {window.close();}
 });
 
-test('duplicate posts across three tabs are merged, previous tab restored, account switches discard the sample',async()=>{
-  let active='discovery', changed=false;
-  const ctx={signal:new AbortController().signal,page:async()=>{},evaluate:async code=>{
-    if (code.startsWith('window.scrollBy')) return;
-    const selected=JSON.parse(code.slice(code.lastIndexOf(')(')+2,-1));
-    if (selected) { active=selected;return {state:'selected'}; }
-    return {profile:changed && active==='community'?'/other':'/account',state:'ready',active,
-      tabs:['following','community','discovery'],rows:[{...post(),sources:undefined}]};
-  }};
-  const first=await sampleX(ctx,null,async()=>{});
-  assert.equal(first.rows.length,1);
-  assert.deepEqual(first.rows[0].sources,['discovery','following','community']);
-  assert.equal(active,'discovery');
-  changed=true;
-  assert.deepEqual(await sampleX(ctx,first.profile,async()=>{}),{state:'accountChanged'});
-  assert.equal(active,'discovery');
+test('use repost time, conversation activity, short and media posts; skip protected, ads and unrelated parents',()=>{
+  const old=base-100*hour;
+  const page=parseFollowing(timeline([
+    entry(tweet(1,base,{rt:tweet(10,old,{followed:false})})),
+    {entryId:'home-conversation-1',content:{items:[tweet(2,old),tweet(3,base-hour,{text:'Hi'})]
+      .map(t=>({item:{itemContent:asItem(t)}}))}},
+    entry(tweet(4,base-hour,{locked:true})), entry(tweet(5,base-hour,{text:''})),
+    entry(tweet(6,base-hour,{rt:tweet(7,old,{locked:true})})),
+    entry(tweet(8,base-hour,{followed:false})),
+    {...entry(tweet(9)),entryId:'promoted-tweet-12345'},
+    {entryId:'tweet-12345',content:{itemContent:{...asItem(tweet(11)),promotedMetadata:{}}}},
+  ]),base);
+  assert.deepEqual(page.times,[base,base-hour,base-hour]);
+  const a=accumulateFollowing(plan);
+  assert.equal(a.append(page).reached,false);
+  const {rows}=a.result();
+  assert.deepEqual(rows.map(r=>r.eventId),[post(1).id,post(3).id,post(5).id]);
+  assert.equal(rows[0].published,old);
+  assert.equal(rows[0].id,post(10).id);
+  assert.deepEqual(rows[0].repos,['example/repo']);
+  assert.ok(rows.every(r=>r.sources.join()==='following'));
+});
+
+test('72h bootstrap and later overlap tolerate reordered or deleted anchors, interruption and repeated pages',()=>{
+  assert.equal(plan.since,base-72*hour);
+  const a=accumulateFollowing(plan);
+  const chunk=times=>({times,rows:times.map((t,i)=>({...post(i),eventAt:t,eventId:String(t)}))});
+  const first=chunk([base,plan.since-hour,base-hour]);
+  assert.equal(a.append(first).reached,false);
+  assert.equal(a.append(first).progress,false);
+  assert.equal(a.result().rows.length,2);
+  assert.equal(a.result().gap,true);
+  assert.equal(a.append(chunk([plan.since,plan.since-1,plan.since-2,plan.since-3])).reached,true);
+  assert.equal(a.result().rows.length,3);
+  const next=followingPlan({through:base,anchors:[String(base)]},base+100*hour);
+  assert.equal(next.since,base);
+  const b=accumulateFollowing(next);
+  assert.equal(b.append(chunk([base+hour,base,base-1])).reached,false);
+  assert.equal(b.append(chunk([base-0.4*hour,base-0.5*hour,base-0.6*hour])).reached,true);
+  const c=accumulateFollowing(next);
+  assert.equal(c.append(chunk([base-0.4*hour,base-0.5*hour,base-0.6*hour])).reached,false);
+  assert.equal(c.append(chunk([base-1.1*hour,base-1.2*hour,base-1.3*hour])).reached,true);
+});
+
+test('browser reads chronological pages to the cutoff, restores sort and discards an account switch',async()=>{
+  async function run(change) {
+    let notify,ranked=true,switched=false;
+    const calls=[],bodies=[];
+    const emit=(requestId,url)=>{
+      notify('Network.responseReceived',{requestId,response:{url,status:200}});
+      notify('Network.loadingFinished',{requestId});
+    };
+    const result=await sampleX({signal:new AbortController().signal,observe:f=>{notify=f;},
+      page:async(method,args)=>{
+        if (method==='Page.navigate') {
+          emit('other',endpoint().replace('HomeLatestTimeline','HomeTimeline'));
+          emit('ranked',endpoint(true));
+        }
+        if (method==='Network.getResponseBody') {
+          bodies.push(args.requestId);
+          const rows=args.requestId==='p1'?Array.from({length:18},(_,i)=>entry(tweet(i,base-i*hour))):
+            [entry(tweet(19,base-71*hour)),...[73,74,75].map(i=>entry(tweet(i,base-i*hour)))];
+          return {body:JSON.stringify(timeline(rows))};
+        }
+      },evaluate:async expression=>{
+        const action=JSON.parse(expression.slice(expression.lastIndexOf(')(')+2,-1))?.name;
+        if (action) calls.push(action);
+        if(action==='recent'){ranked=false;emit('p1',endpoint());}
+        if(action==='scroll'){emit('p2',endpoint(false,true));if (change) switched=true;}
+        if(action==='popular' && !switched)ranked=true;
+        return {state:'ready',active:true,profile:switched?'/other':'/owner',selected:!!action};
+      }},null,plan,async()=>{});
+    if(change) return assert.deepEqual(result,{state:'accountChanged'});
+    assert.deepEqual(bodies,['p1','p2']);
+    assert.ok(ranked);
+    assert.deepEqual(calls,['menu','recent','scroll','menu','popular']);
+    assert.equal(result.rows.length,19);
+    assert.equal(result.gap,false);
+  }
+  await run(false);await run(true);
 });
 
 test('Jev only drops confident noise, never incomplete, uncertain or unavailable decisions',async()=>{
@@ -96,9 +177,9 @@ function setup(t,call) {
   let service,time=base;
   const source={state:'ready',profile:'account',rows:[post()],sources:['following']};
   t.after(()=>{service?.close();dir.remove();});
-  return {source, advance(ms=3600000){time+=ms;},start(){
+  return {source, directory:dir.path, advance(ms=3600000){time+=ms;},start(){
     service?.close();
-    return service=startXWatch(call,Pending,{directory:dir.path,now:()=>time,tickMs:999999,collect:async()=>source,screen:async rows=>rows});
+    return service=startXWatch(call,Pending,{directory:dir.path,now:()=>time,tickMs:999999,collect:async(_,bound,plan)=>{source.lastPlan=plan;return source;},screen:async rows=>rows});
   }};
 }
 test('checkpoint resumes an identical Luna job and preserves follow, read and less feedback across restarts',async t=>{
@@ -155,4 +236,72 @@ test('daily cap survives refresh, old posts are ignored, a new Shanghai day allo
   f.advance(12*3600000);s.request('refresh');
   assert.equal((await idle(s)).items.length,6);
   assert.equal(calls,2);
+});
+
+
+function archived(f) {
+  const db=new DatabaseSync(join(f.directory,'private/x-watch.sqlite'),{readOnly:true});
+  try{return db.prepare('SELECT event_id,post_id,handled FROM following ORDER BY event_at DESC').all();}
+  finally{db.close();}
+}
+
+test('daily full still archives, a stalled pass is retried across restart, next day uses stored posts',async t=>{
+  const calls=[];
+  const f=setup(t,async(_,prompt)=>{
+    const {posts}=JSON.parse(prompt.messages[1].content);
+    calls.push(posts.length);
+    return result(posts.map((_,i)=>card([i+1])));
+  });
+  f.source.rows=[1,2,3,4,5].map(post);
+  let s=f.start();
+  const initial=await idle(s);
+  assert.equal(initial.coverage.inserted,5);
+  assert.equal(f.source.lastPlan.since,base-72*hour);
+  f.advance();
+  f.source.rows=[{...post(6),published:base+hour},{...post(7),sources:['community']},{...post(8),sources:['discovery']},
+    {...post(9),text:'!'},{...post(10),published:base-80*hour}];
+  f.source.gap=true;
+  s.request('refresh');
+  const partial=await idle(s);
+  assert.equal(partial.coverage.through,base);
+  assert.ok(partial.coverage.gap);
+  assert.equal(partial.coverage.inserted,2);
+  assert.equal(archived(f).length,7);
+  assert.deepEqual(calls,[5]);
+  f.advance();
+  f.source.gap=false;
+  s=f.start();
+  const recovered=await idle(s);
+  assert.equal(f.source.lastPlan.since,base);
+  assert.equal(recovered.coverage.inserted,0);
+  assert.equal(recovered.coverage.through,base+2*hour);
+  assert.equal(archived(f).length,7);
+  f.source.rows=[];
+  f.advance(12*hour);
+  s.request('refresh');
+  const next=await idle(s);
+  assert.equal(next.items.length,6);
+  assert.deepEqual(calls,[5,1]);
+  assert.ok(archived(f).every(r=>r.handled));
+});
+
+test('a pending analysis never blocks a new hourly scan; mismatched accounts cannot append',async t=>{
+  let ready=false;
+  const f=setup(t,async()=>{if (!ready) throw new Pending(); return result([card()]);});
+  const s=f.start();
+  assert.equal((await idle(s)).pending,1);
+  f.source.rows=[post(2),{...post(2),eventId:'999999',eventAt:base+hour}];
+  f.advance();
+  s.request('refresh');
+  assert.equal((await idle(s)).coverage.inserted,2);
+  assert.equal(archived(f).length,3);
+  f.source.profile='changed'; f.source.rows=[post(3)]; f.advance(); s.request('refresh');
+  const locked=await idle(s);
+  assert.equal(locked.coverage,null);
+  assert.equal(archived(f).length,3);
+  f.source.profile='account';f.source.rows=[];ready=true;f.advance();s.request('refresh');
+  assert.equal((await idle(s)).items.length,1);
+  f.advance();s.request('refresh');
+  assert.equal((await idle(s)).items.length,2);
+  assert.ok(archived(f).every(r=>r.handled));
 });

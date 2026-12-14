@@ -2,127 +2,148 @@ import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {parentPort, workerData} from 'node:worker_threads';
 import {readInWorker, withReadingPage} from './world-monitor-follow-browser.mjs';
+import {followingResponse, parseFollowing, accumulateFollowing} from './world-monitor-x-following.mjs';
 
-// Runs only on the temporary home page. Read the byline's own permalink,
-// never a quoted post's timestamp, the account menu, direct messages or tokens.
-export function readXHome(select) {
+// Only operate the Following selector, after checking the account. The
+// timeline itself comes from the pages loaded by this tab, not the five or
+// so posts currently mounted in X's virtualised DOM.
+export function readXHome(action) {
   if (location.origin !== 'https://x.com') return {state:'waiting'};
   if (/^\/(?:login|i\/flow\/login|account\/access)/.test(location.pathname) ||
       document.querySelector('[data-testid="loginButton"],[data-testid="login"]')) return {state:'login'};
   if (location.pathname !== '/home') return {state:'waiting'};
-  const profile = document.querySelector('a[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
+  const profile=document.querySelector('a[data-testid="AppTabBar_Profile_Link"]')?.getAttribute('href');
   if (!/^\/\w{1,15}$/.test(profile || '')) return {state:'waiting'};
-  const clean = (s,n=1600) => (s || '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g,'').replace(/\s+/g,' ').trim().slice(0,n);
-  const tabs = new Map();
-  for (const node of document.querySelectorAll('main [role="tab"]')) {
-    const label = clean(node.innerText || node.textContent);
-    const key = /^(For you|为你推荐|推薦內容|推薦|推荐)$/i.test(label) ? 'discovery'
-      : /^(Following|正在关注|正在跟隨|已关注|跟隨中|关注)$/i.test(label) ? 'following'
-      : /^RAG and AI Agent Developers$/i.test(label) ? 'community' : null;
-    if (key) tabs.set(key,node);
-  }
-  const active = [...tabs].find(([,n]) => n.getAttribute('aria-selected') === 'true')?.[0];
-  if (!active) return {state:'waiting'};
-  if (select) {
-    const tab = tabs.get(select);
-    if (tab && select !== active) tab.click();
-    return {state:tab ? 'selected' : 'missing'};
-  }
-  const rows = [];
-  for (const post of document.querySelectorAll('main section[role="region"] article[data-testid="tweet"]')) {
-    if (post.closest('[data-testid="placementTracking"]') ||
-        post.querySelector('[data-testid="promotedIndicator"],[data-testid="icon-lock"],[aria-label*="Protected" i],[aria-label*="受保护"],[aria-label*="已受保護"]')) continue;
-    const byline = post.querySelector('[data-testid="User-Name"]');
-    const time = byline?.querySelector('time');
-    const match = /^\/(\w{1,15})\/status\/(\d{5,22})$/.exec(time?.closest('a')?.getAttribute('href') || '');
-    const published = Date.parse(time?.getAttribute('datetime'));
-    const body = post.querySelector('[data-testid="tweetText"]');
-    if (!match || !Number.isFinite(published) || !body || body.closest('[role="link"]')) continue;
-    const text = clean(body.innerText || body.textContent);
-    if (text.length < 12) continue;
-    const context = clean(post.querySelector('[data-testid="socialContext"]')?.textContent,80);
-    const via = /reposted|转发|轉發/i.test(context) ? context.replace(/(?:\s+reposted|转发了?|轉發了?)$/i,'').trim() : '';
-    const repos = new Set();
-    for (const a of body.querySelectorAll('a')) {
-      const repo = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)(?:\/|[?#]|$)/i.exec(
-        (a.getAttribute('title') || a.textContent || '').replace(/\s/g,''));
-      if (repo && !repo[1].includes('..')) repos.add(repo[1]);
-    }
-    rows.push({id:match[2], author:match[1], published, text, via, repos:[...repos].slice(0,3),
-      partial:!!post.querySelector('[data-testid="tweet-text-show-more-link"]') || text.length === 1600});
-  }
-  return {state:'ready',profile:profile.toLowerCase(),active,tabs:[...tabs.keys()],rows};
-}
-
-const fingerprint = value => createHash('sha256').update(value).digest('hex');
-
-export async function sampleX({page, evaluate, signal}, bound, pause = delay) {
-  const read = key => evaluate('(' + readXHome.toString() + ')(' + JSON.stringify(key ?? null) + ')');
-  // The page renders its header and feed selector only in a visible document.
-  // Keep focus local to this temporary target, without activating a user tab.
-  await page('Emulation.setFocusEmulationEnabled',{enabled:true});
-  await page('Page.navigate',{url:'https://x.com/home'});
-  const rows = new Map(), sources = [];
-  let profile, initial, snapshot;
-  async function probe() {
-    const result = await read();
-    if (result.state !== 'ready') return result;
-    const id = fingerprint(result.profile);
-    if ((bound && bound !== id) || (profile && profile !== id)) return {state:'accountChanged'};
-    profile = id;
+  const label=node=>(node.innerText || node.textContent || '').trim();
+  const tab=[...document.querySelectorAll('main [role="tab"]')].find(t=>
+    /^(Following|正在关注|正在關注|正在跟隨|已关注|跟隨中|关注)$/i.test(label(t)));
+  const active=tab?.getAttribute('aria-selected')==='true';
+  const result={state:'ready',profile:profile.toLowerCase(),active};
+  if (action?.profile!==result.profile) return result;
+  if (!active) {
+    if (action.name==='select') tab?.click();
     return result;
   }
-  const blocked = r => r.state === 'login' || r.state === 'accountChanged';
-  for (let i=0; i<30; i++) {
-    snapshot = await probe();
-    if (blocked(snapshot)) return snapshot;
-    if (snapshot.state === 'ready' && snapshot.rows.length) break;
-    await pause(500, undefined, {signal});
+  if (action.name==='scroll') {
+    window.scrollTo(0,document.documentElement.scrollHeight);
+    window.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('scroll'));
+    document.dispatchEvent(new Event('scroll'));
+  } else if (action.name==='menu') {
+    if (tab.getAttribute('aria-haspopup')==='menu' && !document.querySelector('[role=menu]')) tab.click();
+  } else if (action.name==='recent' || action.name==='popular') {
+    const pattern=action.name==='recent' ? /^(Recent|Latest|最近|最新|按时间顺序|最新发布|最新發佈)$/i : /^(Popular|热门|熱門|最热门|最熱門)$/i;
+    const option=[...document.querySelectorAll('[role=menu] [role^=menuitem]')].find(t=>pattern.test(label(t)));
+    if (option) {option.click(); result.selected=true;}
   }
-  if (!snapshot?.rows?.length) return {state:'unavailable'};
-  initial = snapshot.active;
-  const feeds = [initial,...['following','community','discovery'].filter(k=>k!==initial && snapshot.tabs.includes(k))];
-  try {
-    for (const key of feeds) {
-      const ids = new Set();
-      let same = 0;
-      if (key !== initial) {
-        if ((await read(key)).state !== 'selected') continue;
-        await pause(1200, undefined, {signal});
-      }
-      for (let i=0;i<12;i++) {
-        const part = await probe();
-        if (blocked(part)) return part;
-        if (part.active === key && part.rows?.length) {
-          const before = ids.size;
-          for (const row of part.rows) {
-            const entry = rows.get(row.id) ?? {...row,sources:[]};
-            if (!entry.sources.includes(key)) entry.sources.push(key);
-            if (row.via && !entry.via) entry.via=row.via;
-            rows.set(row.id,entry);
-            ids.add(row.id);
-            if (ids.size>=10) break;
-          }
-          same = before===ids.size ? same+1 : 0;
-          if (ids.size>=10 || same>=3) break;
-          await evaluate('window.scrollBy(0,Math.floor(innerHeight*0.85))');
-        }
-        await pause(650,undefined,{signal});
-      }
-      if (ids.size) sources.push(key);
-    }
-    const check = await probe();
-    if (blocked(check)) return check;
-    if (check.state !== 'ready' || !rows.size) return {state:'unavailable'};
-    return {state:'ready',profile,rows:[...rows.values()],sources};
-  } finally {
-    if (!signal.aborted) await read(initial).catch(()=>{});
-  }
+  return result;
 }
 
-export async function collectX(signal, bound) {
+const fingerprint=value=>createHash('sha256').update(value).digest('hex');
+
+// Chrome's offscreen targets have no animation clock or intersection
+// notifications. Enable the page's scroll fallback just in this target.
+const offscreen='if(self===top && location.href==="https://x.com/home"){'+
+  'delete window.IntersectionObserver;delete window.IntersectionObserverEntry;'+
+  'window.requestAnimationFrame=cb=>setTimeout(()=>cb(performance.now()),35);'+
+  'window.cancelAnimationFrame=id=>clearTimeout(id);}';
+
+export async function sampleX({page,evaluate,observe,signal},bound,plan,pause=delay) {
+  const batch=accumulateFollowing(plan);
+  const awaiting=new Map(), ready=[];
+  let profile,raw,ranked=false,recent=false,switched=false,failed=false;
+  let lastPage=Date.now(),stale=0,started=false,attempted=false;
+  const read=async name=>{
+    const arg=name ? {name,profile:raw} : null;
+    const status=await evaluate('('+readXHome.toString()+')('+JSON.stringify(arg)+')');
+    if (status.state!=='ready') return status;
+    const id=fingerprint(status.profile);
+    if ((bound && bound!==id) || (profile && profile!==id)) return {state:'accountChanged'};
+    profile=id;
+    raw=status.profile;
+    return status;
+  };
+  const wait=ms=>pause(ms,undefined,{signal});
+  const blocked=s=>s.state==='login' || s.state==='accountChanged';
+  async function sort(name) {
+    const menu=await read('menu');
+    if (!menu.active) return false;
+    for(let i=0;i<8;i++) {
+      await wait(160);
+      const option=await read(name);
+      if (option.selected) return true;
+      if (!option.active) return false;
+    }
+    return false;
+  }
+  observe((method,event)=>{
+    if (method==='Network.responseReceived') {
+      const source=followingResponse(event.response.url);
+      if (!source) return;
+      if (source.ranked) {ranked=true;return;}
+      if (event.response.status!==200) {failed=true;return;}
+      recent=true;
+      awaiting.set(event.requestId,source);
+    } else if (method==='Network.loadingFinished' && awaiting.has(event.requestId)) {
+      ready.push({id:event.requestId,next:awaiting.get(event.requestId).next});
+      awaiting.delete(event.requestId);
+    } else if (method==='Network.loadingFailed' && awaiting.delete(event.requestId)) failed=true;
+  });
+  await page('Page.enable');
+  await page('Network.enable',{maxResourceBufferSize:12000000,maxTotalBufferSize:36000000});
+  await page('Page.addScriptToEvaluateOnNewDocument',{source:offscreen});
+  await page('Emulation.setFocusEmulationEnabled',{enabled:true});
+  await page('Page.navigate',{url:'https://x.com/home'});
+  const deadline=Date.now()+135000;
   try {
-    return await readInWorker({task:'x-watch',bound},AbortSignal.any([signal,AbortSignal.timeout(75_000)]),import.meta.url);
+    reading: while (Date.now()<deadline && Date.now()-lastPage<16000 && !failed) {
+      const status=await read();
+      if (blocked(status)) return status;
+      if (status.state!=='ready') {await wait(400);continue;}
+      if (!status.active) {
+        if (started) return {state:'unavailable'};
+        if (!attempted) {await read('select');attempted=true;}
+        await wait(500);continue;
+      }
+      if (ranked && !recent && !switched) {
+        switched=await sort('recent');
+        if (!switched) break;
+        lastPage=Date.now();
+      }
+      while (ready.length) {
+        const request=ready.shift();
+        if (!started && request.next) continue;
+        const response=await page('Network.getResponseBody',{requestId:request.id});
+        const body=response.base64Encoded ? Buffer.from(response.body,'base64').toString() : response.body;
+        const parsed=parseFollowing(JSON.parse(body),plan.started);
+        const {reached,progress}=batch.append(parsed);
+        started=true;
+        lastPage=Date.now();
+        stale=progress ? 0 : stale+1;
+        if (reached || stale>=2 || !parsed.times.length) break reading;
+      }
+      if (started) await read('scroll');
+      await wait(500);
+    }
+  } catch {
+    signal.throwIfAborted();
+    // Only a confirmed boundary advances the checkpoint. Keep valid partial
+    // pages for the next attempt, subject to the final account check below.
+  } finally {
+    if (switched && !signal.aborted) {
+      const restored=await sort('popular').catch(()=>false);
+      if (restored) await wait(450).catch(()=>{});
+    }
+  }
+  const check=await read();
+  if (blocked(check)) return check;
+  if (!started || !check.active) return {state:'unavailable'};
+  return {state:'ready',profile,sources:['following'],...batch.result()};
+}
+
+export async function collectX(signal,bound,plan) {
+  try {
+    return await readInWorker({task:'x-watch',bound,plan},AbortSignal.any([signal,AbortSignal.timeout(165000)]),import.meta.url);
   } catch {
     signal.throwIfAborted();
     return {state:'unavailable'};
@@ -130,6 +151,7 @@ export async function collectX(signal, bound) {
 }
 
 if (parentPort && workerData?.task==='x-watch') {
-  const result=await withReadingPage(AbortSignal.timeout(62_000),ctx=>sampleX(ctx,workerData.bound));
+  const result=await withReadingPage(AbortSignal.timeout(155000),
+    ctx=>sampleX(ctx,workerData.bound,workerData.plan),155000);
   parentPort.postMessage(result);
 }

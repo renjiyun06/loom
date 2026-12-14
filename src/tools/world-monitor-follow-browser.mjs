@@ -163,6 +163,7 @@ async function connect(action, signal) {
   const socket = new WebSocket(endpoint);
   const pending = new Map();
   let serial = 0;
+  let onEvent;
   const close = () => socket.close();
   signal.addEventListener('abort', close, {once:true});
   socket.onclose = () => {
@@ -172,6 +173,7 @@ async function connect(action, signal) {
   };
   socket.onmessage = event => {
     const msg = JSON.parse(event.data);
+    if (msg.method) { onEvent?.(msg); return; }
     const waiter = pending.get(msg.id);
     if (!waiter) return;
     pending.delete(msg.id);
@@ -182,7 +184,7 @@ async function connect(action, signal) {
     socket.onopen = resolve;
     socket.onerror = () => reject(Error('Browser unavailable'));
   });
-  return {close, command(method, params = {}, sessionId) {
+  return {close, observe(listener) { onEvent = listener; }, command(method, params = {}, sessionId) {
     signal.throwIfAborted();
     return new Promise((resolve, reject) => {
       const id = ++serial;
@@ -243,8 +245,8 @@ export async function stableMenu(probe, boundProfile, signal, pause = delay) {
   throw Error('Own profile menu unavailable');
 }
 
-export async function withReadingPage(stopSignal, read) {
-  const signal = AbortSignal.any([stopSignal, AbortSignal.timeout(65_000)]);
+export async function withReadingPage(stopSignal, read, timeoutMs=65_000) {
+  const signal = AbortSignal.any([stopSignal, AbortSignal.timeout(timeoutMs)]);
   const connection = await connect('background', signal);
   // Closing this socket also releases its hidden target, even on timeout.
   try {
@@ -265,7 +267,10 @@ export async function withReadingPage(stopSignal, read) {
       await page('Page.navigate', {url});
       return verify(url,boundProfile);
     }
-    return await read({signal, page, evaluate, identify, verify});
+    const observe = listener => connection.observe(event => {
+      if (event.sessionId === sessionId) listener(event.method, event.params);
+    });
+    return await read({signal, page, evaluate, identify, verify, observe});
   } finally { connection.close(); }
 }
 

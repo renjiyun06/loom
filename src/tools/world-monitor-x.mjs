@@ -2,9 +2,12 @@ import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {root} from './paths.mjs';
-import {collectX} from './world-monitor-x-browser.mjs';
+import {followingPlan} from './world-monitor-x-following.mjs';
 
 // The dashboard can reload this service inside a long-lived Vite process.
+const browserUrl=new URL('./world-monitor-x-browser.mjs',import.meta.url);
+browserUrl.search=new URL(import.meta.url).search;
+const {collectX}=await import(browserUrl.href);
 const analysisUrl=new URL('./world-monitor-x-analysis.mjs',import.meta.url);
 analysisUrl.search=new URL(import.meta.url).search;
 const {analyzeX,relatedX,screenInWorker}=await import(analysisUrl.href);
@@ -41,6 +44,8 @@ function publish(state,batch,cards,now) {
   state.cards=[...fresh,...state.cards.filter(c=>!fresh.includes(c))];
 }
 
+const fromFollowing=card=>card.sources.some(s=>s.sources.includes('following'));
+
 function validPost(p, now) {
   return /^\d{5,22}$/.test(p.id) && /^\w{1,15}$/.test(p.author) && typeof p.text==='string' &&
     p.published>=now-7*day && p.published<=now+5*minute && p.text.trim().length>=12;
@@ -54,7 +59,18 @@ export function startXWatch(call,Pending,{
   mkdirSync(privateDir,{recursive:true});
   const db=new DatabaseSync(join(privateDir,'x-watch.sqlite'));
   db.exec('PRAGMA busy_timeout=1500; CREATE TABLE IF NOT EXISTS watch(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)');
-  // The seen ids, pending prompt, cards and feedback are one bounded checkpoint.
+  // Capture and analysis have separate lifecycles. Reposts have an event id
+  // of their own, while the existing analysis deduplicates by original id.
+  db.exec(`CREATE TABLE IF NOT EXISTS following (
+    event_id TEXT PRIMARY KEY, post_id TEXT NOT NULL, event_at INTEGER NOT NULL,
+    collected_at INTEGER NOT NULL, body TEXT NOT NULL, handled INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS following_by_time ON following(event_at DESC);
+    CREATE INDEX IF NOT EXISTS following_pending ON following(handled, event_at DESC);
+    CREATE INDEX IF NOT EXISTS following_post ON following(post_id)`);
+  const add=db.prepare('INSERT OR IGNORE INTO following VALUES (?,?,?,?,?,?)');
+  const finish=db.prepare('UPDATE following SET handled=1 WHERE post_id=?');
+  const available=db.prepare('SELECT 1 FROM following WHERE handled=0 LIMIT 1');
+  const candidates=db.prepare('SELECT body FROM following WHERE handled=0 ORDER BY event_at DESC LIMIT 25');
   // Reusing the exact prompt lets the existing text queue resume after a restart.
   const state=JSON.parse(db.prepare('SELECT data FROM watch WHERE id=1').get()?.data ?? 'null') ??
     {cards:[],seen:{},sources:[],lastAttempt:0,lastSuccess:0,scanned:0,filtered:0};
@@ -62,19 +78,32 @@ export function startXWatch(call,Pending,{
   const controller=new AbortController(), {signal}=controller;
   let verified=false, busy=false, phase='checking', error=false, retryAt=0;
   function persist() { if (!signal.aborted) save.run(JSON.stringify(state)); }
+  if (!state.following) {
+    // Old samples are not evidence of continuous coverage. Preserve cards
+    // and feedback; do not submit unfinished mixed-source batches.
+    state.following={start:now()-3*day,through:0,anchors:[]};
+    state.sources=[];
+    state.lastSuccess=state.scanned=0;
+    if (state.batch?.posts.some(p=>!p.sources.includes('following'))) state.batch=null;
+    persist();
+  }
+  const remaining=()=>Math.max(0,5-state.cards.filter(c=>dateKey(c.created)===dateKey(now())).length);
+  const canAnalyze=()=>remaining()>0 || state.cards.some(c=>c.watched && fromFollowing(c));
   function snapshot() {
     const visible=verified && phase!=='accountChanged' && phase!=='login';
-    const cards=visible ? state.cards.filter(c=>!c.less).sort(byWatch) : [];
+    const cards=visible ? state.cards.filter(c=>!c.less && fromFollowing(c)).sort(byWatch) : [];
     return {state:phase,busy,analysisError:error,pending:visible ? state.batch?.posts.length ?? 0 : 0,
       sources:visible ? state.sources : [],lastSuccess:visible ? state.lastSuccess : 0,
       scanned:visible ? state.scanned : 0,filtered:visible ? state.filtered : 0,
+      coverage:visible ? state.coverage ?? null : null,
       items:cards.filter(c=>c.watched || dateKey(c.created)===dateKey(now())).concat(
         cards.filter(c=>!c.watched && dateKey(c.created)!==dateKey(now())).slice(0,15)),
-      reduced:visible ? state.cards.filter(c=>c.less).map(c=>({id:c.id,title:c.title})) : []};
+      reduced:visible ? state.cards.filter(c=>c.less && fromFollowing(c)).map(c=>({id:c.id,title:c.title})) : []};
   }
 
   async function scan() {
-    const result=await collect(signal,state.profile);
+    const plan=followingPlan(state.following,now());
+    const result=await collect(signal,state.profile,plan);
     signal.throwIfAborted();
     const changed=state.profile && result.profile && state.profile!==result.profile;
     if (changed || result.state!=='ready' || !result.profile) {
@@ -86,32 +115,74 @@ export function startXWatch(call,Pending,{
     verified=true;
     state.profile=result.profile;
     phase='ready';
-    state.sources=result.sources;
-    state.lastSuccess=time;
-    state.scanned=result.rows.length;
+    state.sources=['following'];
     state.cards=state.cards.filter(c=>c.watched || c.at>time-30*day);
     for (const [id,t] of Object.entries(state.seen)) if (t<time-30*day) delete state.seen[id];
-    if (state.batch) return;
-    const fresh=new Map();
-    for (const p of result.rows) if (validPost(p,time) && !state.seen[p.id]) fresh.set(p.id,p);
-    const prior=state.cards.slice().sort(byWatch).slice(0,30)
-      .map(({id,title,summary,watched,less})=>({id,title,summary,watched,less}));
-    const remaining=Math.max(0,5-state.cards.filter(c=>dateKey(c.created)===dateKey(time)).length);
-    if (!fresh.size || (!remaining && !prior.some(c=>c.watched))) return;
+    const events=result.rows.filter(p=>p.sources?.length===1 && p.sources[0]==='following');
+    const checkpoint=state.following;
+    let inserted=0;
+    // Commit the page data and its coverage mark together, before contacting
+    // any model. A partial pass never advances the last confirmed boundary.
+    const prior=JSON.stringify(state);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const p of events) {
+        const at=p.eventAt ?? p.published;
+        if (at>time+5*minute || at<checkpoint.start || !Number.isFinite(at)) continue;
+        inserted+=add.run(p.eventId ?? p.id,p.id,at,time,JSON.stringify(p),
+          Number(!!state.seen[p.id] || !validPost(p,time))).changes;
+      }
+      db.prepare('DELETE FROM following WHERE collected_at<?').run(time-30*day);
+      if (!result.gap) {
+        checkpoint.through=plan.started;
+        if (events.length) checkpoint.anchors=events.slice(0,24).map(p=>p.eventId ?? p.id);
+        state.lastSuccess=time;
+      }
+      state.scanned=events.length;
+      state.coverage={first:plan.first,since:plan.since,through:checkpoint.through,gap:!!result.gap,
+        oldest:result.oldest ?? null,pages:result.pages ?? 0,inserted,at:time};
+      persist();
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      for (const key of Object.keys(state)) delete state[key];
+      Object.assign(state,JSON.parse(prior));
+      throw e;
+    }
+  }
+
+  async function prepareBatch() {
+    const fresh=new Map(), ids=new Set();
+    for (const {body} of candidates.all()) {
+      const p=JSON.parse(body);
+      ids.add(p.id);
+      if (!fresh.has(p.id) && validPost(p,now()) && !state.seen[p.id]) fresh.set(p.id,p);
+    }
+    if (!ids.size) return;
     const posts=await screen([...fresh.values()],signal);
     signal.throwIfAborted();
-    state.filtered=fresh.size-posts.length;
-    for (const id of fresh.keys()) state.seen[id]=time;
-    if (posts.length) state.batch={posts,prior,remaining,...related(directory,posts),attempts:0};
-    persist();
+    // The user may have changed a follow preference while screening.
+    if (!canAnalyze()) return;
+    const prior=state.cards.filter(fromFollowing).sort(byWatch).slice(0,30)
+      .map(({id,title,summary,watched,less})=>({id,title,summary,watched,less}));
+    const batch=posts.length ? {posts,prior,remaining:remaining(),...related(directory,posts),attempts:0} : null;
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const id of ids) finish.run(id);
+      state.filtered=fresh.size-posts.length;
+      for (const id of fresh.keys()) state.seen[id]=now();
+      state.batch=batch;
+      persist();
+      db.exec('COMMIT');
+    } catch (e) {db.exec('ROLLBACK');throw e;}
   }
 
   async function run(force=false) {
     if (busy || signal.aborted) return;
-    const due=!state.lastAttempt || now()-state.lastAttempt>=(phase==='ready'?60:10)*minute;
+    const due=!state.lastAttempt || now()-state.lastAttempt>=(phase==='ready' && !state.coverage?.gap ? 60:10)*minute;
     const manual=force && (now()-state.lastAttempt>=minute || !verified);
-    const scanNow=manual || (due && (!verified || !state.batch));
-    if (!scanNow && !(verified && state.batch && now()>=retryAt)) return;
+    const scanNow=manual || due;
+    if (!scanNow && !(verified && now()>=retryAt && (state.batch || (canAnalyze() && available.get())))) return;
     busy=true;
     try {
       if (scanNow) {
@@ -119,7 +190,9 @@ export function startXWatch(call,Pending,{
         await scan();
         persist();
       }
-      if (!verified || !state.batch || signal.aborted || now()<retryAt) return;
+      if (!verified || signal.aborted || now()<retryAt) return;
+      if (!state.batch && canAnalyze()) await prepareBatch();
+      if (!state.batch || signal.aborted) return;
       const batch=state.batch;
       try {
         const cards=await analyzeX(batch,call);

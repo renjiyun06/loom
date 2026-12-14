@@ -14,6 +14,7 @@ type Card = {
 type Result = {
   state: 'ready' | 'checking' | 'login' | 'accountChanged' | 'unavailable';
   busy: boolean; pending: number; analysisError: boolean; lastSuccess: number; scanned: number;
+  coverage?: { first: boolean; at: number; inserted: number; gap: boolean; oldest: number | null } | null;
   sources: Feed[]; items: Card[]; reduced: Pick<Card,'id'|'title'>[];
 };
 type Feedback = { id: string; field: 'watched' | 'read' | 'less'; value: boolean };
@@ -101,7 +102,7 @@ export class XWatchPanel extends Panel {
       c.news && link('相关新闻 · ' + c.news.title,c.news.url),
       ...c.github.map(repo => link('GitHub 热门 · ' + repo,'https://github.com/' + repo)));
     return h('article',{className:'xw-card',dataset:{id:c.id, read:String(c.read)}},
-      h('div',{className:'xw-meta'}, h('b',{},c.kind), feeds.join(' / '), '@' + primary.author,
+      h('div',{className:'xw-meta'}, h('b',{},c.kind), feeds.join(' / ') + ' · @' + primary.author,
         h('time',{},c.change ? '更新 ' + stamp(c.at) : stamp(primary.published))),
       title,
       c.change && h('p',{className:'xw-change'},h('strong',{},'新进展 '), c.change),
@@ -118,13 +119,18 @@ export class XWatchPanel extends Panel {
     const offset = reset ? 0 : this.content.scrollTop;
     const expanded = new Set([...this.content.querySelectorAll('details[open]')].map(d => d.closest('article')?.dataset.id));
     const blocked = data.state === 'login' || data.state === 'accountChanged';
-    const stampText = data.lastSuccess ? stamp(data.lastSuccess) + ' 更新 · ' + data.scanned + ' 条原帖' : '';
+    const coverage = data.coverage;
+    const stampText = coverage
+      ? stamp(coverage.at) + (coverage.first ? ' 回补' : ' 采集') + ' · 新增 ' + coverage.inserted + ' 条动态'
+      : data.lastSuccess ? stamp(data.lastSuccess) + ' 更新 · ' + data.scanned + ' 条动态' : '';
+    const gap = coverage?.gap
+      ? (coverage.oldest ? '已读至 ' + stamp(coverage.oldest) + '，' : '') + '尚未补齐，稍后重试。' : '';
     const status = this.notice || (data.state === 'accountChanged' ? 'X 账号已更换。请在 main 浏览器切回原账号后刷新。'
       : data.state === 'login' ? '请在 main 浏览器登录 X 后刷新。'
       : data.state === 'unavailable' ? '暂时无法读取 X，稍后自动重试。'
       : data.analysisError ? '本轮研判未完成，稍后重试。'
       : data.pending ? 'Luna 正在研判 ' + data.pending + ' 条候选'
-      : data.busy || data.state === 'checking' ? '正在读取 X 动态…' : '');
+      : data.busy || data.state === 'checking' ? '正在读取 X 关注流…' : '');
     const items = data.items.filter(c => this.tab !== '跟踪' || c.watched);
     this.setCount(data.items.filter(c => !c.read).length);
     const tabs = h('div',{className:'panel-tabs xw-tabs'},...(['精选','跟踪','少看'] as const).map(name =>
@@ -135,7 +141,7 @@ export class XWatchPanel extends Panel {
     const empty = this.tab === '少看' ? '没有隐藏的内容。' : this.tab === '跟踪' ? '点「继续跟踪」在这里查看后续。'
       : '暂时没有值得跟进的新内容。';
     this.setContentNodes(tabs, h('div',{className:'xw-status',role:'status'},
-      [status,stampText,data.sources.map(k=>labels[k]).join(' / ')].filter(Boolean).join(' · ')),
+      [status,blocked ? '' : gap,blocked ? '' : stampText,blocked ? '' : data.sources.map(k=>labels[k]).join(' / ')].filter(Boolean).join(' · ')),
       ...(!blocked && list.length ? list : !status ? [h('p',{className:'xw-status'},empty)] : []));
     for (const d of this.content.querySelectorAll('details')) if (expanded.has(d.closest('article')?.dataset.id)) d.open=true;
     this.content.scrollTop = offset;

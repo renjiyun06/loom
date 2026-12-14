@@ -836,7 +836,35 @@ async function verifyWorldTextRestart(core) {
     await waitForApplication('world-monitor-text', 'ready');
   };
   await waitForApplication('world-monitor', 'disabled');
+  await gt(`(LMInvocation << #LMZhihuRecommendationInvocation slots: #(); package: 'Loom-Application') install.
+    Smalltalk globals at: #LoomLegacyTextSender put: (Smalltalk globals at: #LMZhihuRecommendationInvocation) new. true`,
+    'seed-previous-text-class');
   await startPool();
+  assert.equal(await gt('LoomLegacyTextSender expectsTextAnswer', 'preserve-old-text-invocation'),false);
+  const file = path.join(fixture, 'state/worldmonitor/text.sqlite');
+  const before = () => fs.readdirSync(path.join(ipc,'checkpoint-requests')).filter(f=>f.endsWith('.json')).length;
+  const count = before(), first = new DatabaseSync(file,{timeout:5000});
+  try {
+    first.prepare("INSERT INTO jobs(id,tier,operation,payload,state,created,updated) VALUES(?,?,?,?,'queued',?,?)")
+      .run('durable','terra','summarize',JSON.stringify({operation:'summarize'}),Date.now(),Date.now());
+    const lookup = first.prepare("SELECT * FROM jobs WHERE id='durable'");
+    const job = await until('durable text result', () => {
+      const row=lookup.get();
+      return !['queued','running'].includes(row.state) && row;
+    },30000);
+    assert.equal(job.state,'done',job.error);
+    assert.equal(job.content,'text response summarize');
+    assert.ok(job.claim_id && job.request_id);
+    const request = read(path.join(ipc,'codex-requests',job.request_id+'.json'));
+    assert.equal(request.activityDescription.businessId,job.id);
+    assert.ok(request.senderSession);
+    const receipt = await until('text receipt',()=>read(path.join(ipc,'codex-responses',job.request_id+'.json')));
+    assert.equal(receipt.text,job.content);
+    assert.equal(before(),count,'text must not force an image at either boundary');
+    assert.equal(await gt(`[LoomWorldText commitText: 'late result' for: 'durable' claim: '${job.claim_id}' request: '${job.request_id}'. false]
+      on: Error do: [:e | true]`, 'late-result'),true);
+    assert.equal(lookup.get().content,job.content);
+  } finally { first.close(); }
   assert.deepEqual(await gt(`| type invocation missing matches recover |
     type := LMZhihuRecommendationInvocation.
     matches := [:instruction | type handles: {
@@ -867,9 +895,22 @@ async function verifyWorldTextRestart(core) {
   await stoppedAfter(true, 100000);
   assert.equal(path.resolve(read(sessionFile).image), new CheckpointStorage(fixture).verify().image);
 
-  const file = path.join(fixture, 'state/worldmonitor/text.sqlite');
+  const orphan = randomUUID(), unknown = randomUUID();
   const db = new DatabaseSync(file);
   try {
+    const durable=db.prepare("SELECT request_id FROM jobs WHERE id='durable'").get().request_id;
+    const prior=read(path.join(ipc,'codex-requests',durable+'.json'));
+    // Simulate a job newer than the image at each possible recovery boundary.
+    db.prepare("UPDATE jobs SET state='running',content=NULL WHERE id='durable'").run();
+    const seed=db.prepare("INSERT INTO jobs(id,tier,operation,payload,state,created,updated,worker,claim_id,request_id) VALUES(?,'terra','summarize',?,'running',?,?,?,?,?)");
+    seed.run('unsent','{"operation":"summarize"}',Date.now(),Date.now(),'wm-terra-02',randomUUID(),orphan);
+    seed.run('uncertain','{"operation":"summarize"}',Date.now(),Date.now(),'old-worker',randomUUID(),unknown);
+    fs.writeFileSync(path.join(ipc,'codex-requests',orphan+'.json'),JSON.stringify({...prior,id:orphan}));
+    const calls=new DatabaseSync(path.join(fixture,'state/sessions/sessions.sqlite'));
+    try {
+      calls.prepare("INSERT INTO calls(request_id,state,request_json) VALUES(?,'started',?)")
+        .run(unknown,JSON.stringify({...prior,id:unknown,queueId:randomUUID()}));
+    } finally { calls.close(); }
     const enqueue = db.prepare("INSERT INTO jobs(id,tier,operation,payload,state,created,updated) VALUES(?,?,?,?,'queued',?,?)");
     for (const [tier, operation] of [['luna', 'classify'], ['sol', 'synthesize']]) {
       enqueue.run('restart-' + tier, tier, operation, JSON.stringify({operation}), Date.now(), Date.now());
@@ -880,10 +921,18 @@ async function verifyWorldTextRestart(core) {
   await waitForApplication('world-monitor', 'disabled');
   const reader = new DatabaseSync(file, {readOnly: true, timeout: 5000});
   try {
-    const jobs = reader.prepare('SELECT tier,state,worker,content,error FROM jobs ORDER BY tier');
+    const jobs = reader.prepare("SELECT tier,state,worker,content,error FROM jobs WHERE id LIKE 'restart-%' ORDER BY tier");
     await gt('(LoomWorldText instVarNamed: #mutex) critical: [LoomWorldText dispatch]. true', 'dispatch-before-ready');
     assert.deepEqual(jobs.all().map(job => job.state), ['queued', 'queued']);
     await startPool();
+    const status=reader.prepare("SELECT * FROM jobs WHERE id=?");
+    assert.equal(status.get('durable').content,'text response summarize');
+    assert.equal(status.get('uncertain').state,'interrupted');
+    await until('only the definitely unsent job is requeued',()=>status.get('unsent').state==='done');
+    assert.match(status.get('unsent').content,/^completed by wm-terra/);
+    const refused=await until('stale sender refused',()=>read(path.join(ipc,'codex-responses',orphan+'.json')));
+    assert.equal(refused.ok,false);
+    assert.match(refused.error,/未发送/);
     assert.deepEqual(await gt(`{ (LoomWorldText class >> #dispatch) == LoomTestWorldMethod.
       (Smalltalk globals at: #LoomNativeCodexHost) ~~ LoomTestWorldHost.
       LoomWorldText codexHost == (Smalltalk globals at: #LoomNativeCodexHost).
@@ -895,7 +944,7 @@ async function verifyWorldTextRestart(core) {
       assert.equal(job.worker, 'wm-' + job.tier + '-01');
       assert.equal(job.content, 'completed by ' + job.worker);
     }
-    assert.equal(reader.prepare("SELECT count(*) AS n FROM worker_attempts WHERE state='done'").get().n, 2);
+    assert.equal(reader.prepare("SELECT count(*) AS n FROM worker_attempts WHERE state='done'").get().n, 4);
   } finally { reader.close(); }
 }
 

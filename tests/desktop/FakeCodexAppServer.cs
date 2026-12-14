@@ -189,7 +189,9 @@ selector = #closeBrowserUsedFor: ifTrue: [
                 at: 'text' put: 'corrected fixture transcript'; yourself }; yourself)
           ] ifFalse: [ loomReturn value: (input at: 'text'), ' reply' ]
         ] ifFalse: [
-          loomReturn value: (Dictionary new at: 'session' put: loomSessionId; at: 'argument' put: input; yourself) ] ] ] ].
+          loomReturn value: (selector = #completeWorldMonitorText:
+            ifTrue: [ 'text response ', (input at: 'operation') ]
+            ifFalse: [ Dictionary new at: 'session' put: loomSessionId; at: 'argument' put: input; yourself ]) ] ] ] ].
  true ] ] ] ]";
 
     static void Send(object value) {

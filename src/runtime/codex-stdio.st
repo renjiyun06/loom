@@ -417,7 +417,7 @@ transport compile: 'saveObject: object from: invocation during: current
      self error: ''有独立调用等待插队。先执行 loomRun takePriority 并交回子请求结果，再继续当前调用。'' ] ] ].
   invocation return: object.
   (current at: ''objectSaved'' ifAbsent: [ false ]) ifFalse: [
-   [ LMExecution checkpoint ] on: Error do: [ :error |
+   [ invocation persistResult: object ] on: Error do: [ :error |
     invocation discardUnsavedResult.
     error pass ].
    (self turnProgressLockDuring: current) critical: [

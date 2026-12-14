@@ -219,6 +219,11 @@ action = ''status'' ifTrue: [
  ^ (registry ensureClient: key) at: ''id'' put: id; at: ''ok'' put: true; at: ''text'' put: ''''; yourself ].
 previous := registry callResult: id.
 previous ifNotNil: [ ^ previous ].
+"A file without a saved object sender cannot start a turn after a reboot.
+ The durable queue alone decides whether to requeue an unsent attempt."
+request at: ''senderSession'' ifPresent: [ :origin |
+ (origin = session and: [ LoomPendingInvocations includesKey: id ]) ifFalse: [
+  ^ self failed: ''后台任务的调用现场已失效，未发送。'' request: id ] ].
 registry beginCall: request.
 result := [ transport ask: request settings: settings workspace: (options at: ''workspace'') fullName ]
  on: Error do: [ :error | self failed: error messageText request: id ].

@@ -99,7 +99,7 @@ clientClass compile: 'requestReceipt: prompt action: action invocation: invocati
    request removeKey: ''requiredThreadId'' ifAbsent: [ ] ].
   request at: ''objectInvocation'' put: true.
   invocation queueDescriptor ifNotNil: [ :description | request at: ''activityDescription'' put: description ] ].
- LMExecution checkpoint.
+ invocation ifNil: [ LMExecution checkpoint ] ifNotNil: [ invocation persistBeforeSending: request ].
  scheduled ifNotNil: [
   host := Smalltalk globals at: #LoomNativeCodexHost ifAbsent: [ nil ].
   (scheduled shouldStopTransport or: [ host notNil and: [

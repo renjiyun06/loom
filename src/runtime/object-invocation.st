@@ -26,6 +26,12 @@ invocation compile: 'expectsTextAnswer
    (message arguments first isKindOf: LMInvocation) and: [ message arguments first message selector = #ask: ] ] ] ]'.
 invocation compile: 'caller ^ caller'.
 invocation compile: 'newRecoveryAttemptAfter: receipt ^ self class new'.
+invocation compile: 'persistBeforeSending: request
+ "The default contract preserves the caller, arguments and request id."
+ LMExecution checkpoint'.
+invocation compile: 'persistResult: object
+ "Only callers with their own durable recovery protocol can replace this."
+ LMExecution checkpoint'.
 invocation compile: 'subrequestId ^ subrequestId'.
 invocation compile: 'subrequestId: anId subrequestId := anId'.
 invocation compile: 'attempts ^ attempts ifNil: [ #() ] ifNotNil: [ attempts asArray ]'.

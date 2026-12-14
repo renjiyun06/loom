@@ -395,7 +395,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     history.append(more, notice, list);
     scroll.append(history);
     body.append(scroll, jump);
-    const messages = createCardMessages(id, list);
+    const messages = createCardMessages(id, list, updateFollowing);
     let latest, before, pending, registeredChat, pinnedTop, loaded = false, following = true;
     function status(text) { setText(notice, text); notice.hidden = !text; }
     function bottom() {
@@ -433,12 +433,15 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     }
     more.addEventListener("click", earlier);
     jump.addEventListener("click", bottom);
-    scroll.addEventListener("scroll", () => {
-      // A scroll event from our last pin can arrive after the content has grown.
-      if (!scroll.clientHeight || scroll.scrollTop === pinnedTop) return;
+    function updateFollowing() {
       pinnedTop = undefined;
       following = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 48;
       jump.hidden = following;
+    }
+    scroll.addEventListener("scroll", () => {
+      // A scroll event from our last pin can arrive after the content has grown.
+      if (!scroll.clientHeight || scroll.scrollTop === pinnedTop) return;
+      updateFollowing();
       if (!following && scroll.scrollTop < 96) earlier();
     });
     const feed = watchFeed({onUnauthorized, interval: 2000, failureMessage: "暂时无法读取对话，正在重试。",

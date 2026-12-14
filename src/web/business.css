@@ -532,11 +532,11 @@ details[open] > .mi-disclosure > .ui-icon { transform: rotate(90deg); }
 }
 :is(.bc-activity-body, .bc-conversation-body, .bc-snapshot-body) .message-text h3 { font-size: var(--bc-panel-subheading); }
 .bc-snapshot-meta, :is(.bc-activity-body, .bc-session-footer) .chat-summary-meta,
-.bc-conversation-body :is(.message-meta, .attachment-label, .message-voice-time, .voice-options, .voice-error, .message-corrections p) {
+.bc-conversation-body :is(.message-meta, .attachment-label, .message-voice-time, .voice-options, .voice-error, .message-corrections p, .reply-feedback-count) {
   font-size: var(--bc-panel-caption);
 }
 .bc-activity-body :is(.chat-turn-message, .chat-summary-title, .activity-message, .activity-more, .activity-live),
-.bc-conversation-body :is(.load-history, .jump) { font-size: inherit; }
+.bc-conversation-body :is(.load-history, .jump, .reply-feedback-editor) { font-size: inherit; }
 .bc-conversation-body > :is(.message-scroll, .jump) { grid-area: 1 / 1; }
 .bc-conversation-body > .jump {
   position: static; place-self: end center; margin-block-end: .4rem; transform: none;

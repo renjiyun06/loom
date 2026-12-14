@@ -36,7 +36,7 @@ async function isPlayable(directory, name) {
   }
 }
 
-const recordsSql = (selection) => `
+const recordsSql = (selection, hasFeedback) => `
   SELECT m.id, m.sequence, m.audio_id AS audioId,
     json_extract(m.data, '$.role') AS role,
     json_extract(m.data, '$.text') AS text,
@@ -50,6 +50,7 @@ const recordsSql = (selection) => `
     json_extract(r.data, '$.text') AS replyText,
     json_extract(r.data, '$.completedAt') AS completedAt,
     COALESCE(json_extract(r.data, '$.ok'), 1) AS replyOk,
+    ${hasFeedback ? '(SELECT f.data FROM reply_feedback f WHERE f.message_id = r.id)' : 'NULL'} AS feedback,
     (SELECT json_group_array(json(updateRow)) FROM (
       SELECT json_object('id', p.id, 'text', json_extract(p.data,'$.text'), 'at', json_extract(p.data,'$.createdAt'),
         'afterFinal', julianday(json_extract(p.data,'$.createdAt')) > julianday(json_extract(r.data,'$.completedAt'))) AS updateRow
@@ -97,12 +98,15 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
     database = new DatabaseSync(path.join(directory, 'conversation.sqlite'), {readOnly: true});
     try {
       database.exec('PRAGMA busy_timeout = 200');
+      // Older snapshots may be read before the GT store has installed the feedback table.
+      const hasFeedback = database.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reply_feedback'").get();
+      const records = selection => database.prepare(recordsSql(selection, hasFeedback));
       const pending = `NOT EXISTS (SELECT 1 FROM replies r WHERE r.id = m.id)
         AND json_extract(m.data, '$.role') IS NOT 'assistant'`;
       queries = {
-        latest: database.prepare(recordsSql("SELECT id, sequence, audio_id, data FROM messages WHERE json_extract(data,'$.replyTo') IS NULL ORDER BY sequence DESC LIMIT ?")),
-        history: database.prepare(recordsSql("SELECT id, sequence, audio_id, data FROM messages WHERE json_extract(data,'$.replyTo') IS NULL AND sequence < ? ORDER BY sequence DESC LIMIT ?")),
-        message: database.prepare(recordsSql('SELECT id, sequence, audio_id, data FROM messages WHERE id = ?')),
+        latest: records("SELECT id, sequence, audio_id, data FROM messages WHERE json_extract(data,'$.replyTo') IS NULL ORDER BY sequence DESC LIMIT ?"),
+        history: records("SELECT id, sequence, audio_id, data FROM messages WHERE json_extract(data,'$.replyTo') IS NULL AND sequence < ? ORDER BY sequence DESC LIMIT ?"),
+        message: records('SELECT id, sequence, audio_id, data FROM messages WHERE id = ?'),
         version: database.prepare('PRAGMA data_version'),
         // Keep the first publication as the source, even when a reply to an older question arrives later.
         boardMessages: database.prepare(`
@@ -255,6 +259,7 @@ export function createConversationReader({directory, audioDirectory, runtimeDire
       messages.push({
         id: row.id + '-assistant', role: 'assistant', sequence: row.sequence, text: row.replyText ?? '',
         at: row.completedAt, ok: Boolean(row.replyOk),
+        ...(row.replyOk ? {feedback: row.feedback ? JSON.parse(row.feedback) : null} : {}),
       });
     } else if (!user.processing && !user.waitingToResume && canQueue) {
       user.queued = true;

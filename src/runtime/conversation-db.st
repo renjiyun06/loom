@@ -12,7 +12,7 @@ revision := UUID new asString.'.
 store compile: 'revision
  ^ revision'.
 store compile: 'databaseFile
- "For read-only history queries. messages and replies join by id, and attachments by message_id. The message and reply text are in their JSON data columns. For recordings, the corrected text is in LMConversation>>speechCorrectionFile:."
+ "For read-only history queries. messages and replies join by id, attachments and reply_feedback by message_id. Text and feedback are in the respective JSON data columns. For recordings, the corrected text is in LMConversation>>speechCorrectionFile:."
  ^ directory / ''conversation.sqlite'''.
 store compile: 'database: operation
  ^ mutex critical: [
@@ -31,6 +31,7 @@ self database: [ :db |
  db execute: ''CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(json_extract(data, ''''$.replyTo''''), sequence)''.
  db transaction: [
   self initializeProjectLinksOn: db.
+  self initializeReplyFeedbackOn: db.
   (db execute: ''SELECT 1 FROM metadata WHERE key=''''legacy-imported'''''') ifEmpty: [
    (self legacyRecords: ''inputs'') do: [ :each | self insertMessage: each on: db ].
    (self legacyRecords: ''replies'') do: [ :each | self saveReply: each on: db ].
@@ -43,6 +44,48 @@ store compile: 'initializeProjectLinksOn: db
    project_id TEXT NOT NULL,
    PRIMARY KEY(message_id, project_id))''.
  db execute: ''CREATE INDEX IF NOT EXISTS message_projects_project ON message_projects(project_id,message_id)'''.
+store compile: 'initializeReplyFeedbackOn: db
+ db execute: ''CREATE TABLE IF NOT EXISTS reply_feedback (
+   message_id TEXT PRIMARY KEY REFERENCES replies(id) ON DELETE CASCADE,
+   data TEXT NOT NULL)'''.
+store compile: 'replyFeedbackFor: id
+ "Feedback is local to this conversation. A cleared entry keeps its revision for other windows."
+ ^ self database: [ :db |
+  (db execute: ''SELECT data FROM reply_feedback WHERE message_id=?'' values: { id })
+   ifEmpty: [ nil ] ifNotEmpty: [ :rows | STONJSON fromString: rows first ] ]'.
+store compile: 'saveReplyFeedback: change forMessage: id
+ "Change one field at a time. Never rewrite a reply, add a message or start a model turn."
+ | field value base |
+ field := (change includesKey: ''liked'') ifTrue: [ ''liked'' ] ifFalse: [ ''text'' ].
+ value := change at: field.
+ base := change at: ''revision''.
+ (base isInteger and: [ base >= 0 and: [ change size = 2 ] ])
+  ifFalse: [ self error: ''回复反馈版本或字段无效'' ].
+ field = ''liked'' ifTrue: [
+  (value == true or: [ value == false ]) ifFalse: [ self error: ''点赞状态无效'' ] ]
+ ifFalse: [
+  (value isString and: [ value size <= 2000 and: [ (value includes: Character null) not ] ])
+    ifFalse: [ self error: ''请填写不超过 2000 字的文字反馈'' ].
+  value := value trimBoth ].
+ ^ self database: [ :db | db transaction: [ | rows feedback version |
+  rows := db execute: ''SELECT coalesce(f.data, ''''{}'''') FROM replies r
+    JOIN messages m ON m.id=r.id LEFT JOIN reply_feedback f ON f.message_id=r.id
+    WHERE r.id=? AND json_extract(m.data, ''''$.replyTo'''') IS NULL
+    AND json_extract(m.data, ''''$.role'''') IS NOT ''''assistant''''
+    AND coalesce(json_extract(r.data, ''''$.ok''''), 1)
+    AND NOT coalesce(json_extract(r.data, ''''$.cancelled''''), 0)'' values: { id }.
+  rows ifEmpty: [ nil ] ifNotEmpty: [
+   feedback := STONJSON fromString: rows first.
+   version := feedback at: ''revision'' ifAbsentPut: [ 0 ].
+   feedback at: ''liked'' ifAbsentPut: [ false ].
+   feedback at: ''text'' ifAbsentPut: [ '''' ].
+   (feedback at: field) = value ifFalse: [
+    base = version ifTrue: [
+     feedback at: field put: value; at: ''revision'' put: version + 1;
+      at: ''updatedAt'' put: DateAndTime now asUTC asString.
+     db execute: ''INSERT INTO reply_feedback(message_id,data) VALUES (?,?)
+       ON CONFLICT(message_id) DO UPDATE SET data=excluded.data'' values: {id. STONJSON toString: feedback} ] ].
+   Dictionary new at: ''ok'' put: (feedback at: field) = value; at: ''feedback'' put: feedback; yourself ] ] ]'.
 store compile: 'legacyRecords: folder
  | target |
 target := directory / folder.

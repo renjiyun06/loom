@@ -992,6 +992,7 @@ async function api(path, { failure, blob, ...options } = {}) {
     const error = new Error(data?.error || failure || "Loom 请求失败，请稍后重试。");
     error.status = response.status;
     error.code = data?.code;
+    if (response.status === 409 && data?.feedback) error.feedback = data.feedback;
     error.fromLoom = typeof data?.error === "string";
     throw error;
   }
@@ -2758,12 +2759,136 @@ async function actOnMessage(node, action) {
   }
 }
 
+// Only real final replies carry the feedback key. Progress, notifications and
+// follow-ups can share the assistant role, so the role alone is not sufficient.
+function createReplyFeedback(node, owner) {
+  const messageId = node.message.id.slice(0, -"-assistant".length);
+  const actions = $("replyFeedbackActions").content.firstElementChild.cloneNode(true);
+  const like = actions.querySelector(".reply-like");
+  const note = actions.querySelector(".reply-note");
+  const error = actions.querySelector(".error");
+  node.footer.append(actions);
+  let saved = {liked: false, text: "", revision: 0};
+  let editor, input, submit, cancel, editRevision, busy = false;
+
+  function sync(feedback) {
+    // A poll started before our POST can arrive after it. Keep the newer
+    // revision in the chat history cache as well as in the visible controls.
+    if (feedback && feedback.revision > saved.revision) {
+      // A change to the like alone does not invalidate an open text draft.
+      if (editor && editRevision === saved.revision && feedback.text === saved.text) editRevision = feedback.revision;
+      saved = feedback;
+      if (editor) updateForm();
+    }
+    if (saved.revision) node.message.feedback = saved;
+    like.setAttribute("aria-pressed", String(saved.liked));
+    setText(like.lastElementChild, saved.liked ? "已赞" : "点赞");
+    setText(note.lastElementChild, saved.text ? "已反馈" : "反馈");
+    note.classList.toggle("has-feedback", Boolean(saved.text));
+  }
+
+  function updateForm() {
+    const text = input.value.trim();
+    setText(editor.querySelector(".reply-feedback-count"), input.value.length + " / 2000");
+    setText(submit, saved.text ? (text ? "保存修改" : "清除反馈") : "保存反馈");
+    submit.disabled = busy || text === saved.text;
+    cancel.disabled = input.disabled = busy;
+  }
+
+  function closeEditor() {
+    editor.remove();
+    editor = input = submit = cancel = undefined;
+    note.setAttribute("aria-expanded", "false");
+    error.hidden = true;
+    note.focus({preventScroll: true});
+    if (node.row.isConnected) updatePosition();
+  }
+
+  function updatePosition() {
+    // Opening an editor can move the bottom without producing a scroll event.
+    // Refresh the reading position before the resize observer pins it again.
+    if (node.card) return node.card.updateFollowing();
+    appliedScrollTop = undefined;
+    updateFollowing();
+  }
+
+  async function save(change) {
+    if (busy) return;
+    busy = like.disabled = note.disabled = true;
+    error.hidden = true;
+    if (editor) updateForm();
+    try {
+      const result = await api(chatPath("messages/feedback", owner), {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({messageId, revision: change.text === undefined ? saved.revision : editRevision, ...change}),
+        signal: AbortSignal.timeout(15000),
+        failure: "反馈未保存，请重试。",
+      });
+      if (!result?.feedback) throw new Error("反馈未保存，请重试。");
+      sync(result.feedback);
+      if (change.text !== undefined) {
+        note.disabled = false;
+        closeEditor();
+      }
+    } catch (cause) {
+      if (cause.status === 401) return leaveChat(signInExpired);
+      if (cause.feedback) sync(cause.feedback);
+      if (cause.feedback && change.text !== undefined) {
+        editRevision = saved.revision;
+        setText(error, "其他窗口已修改反馈。再次保存会采用当前草稿，取消后可查看已保存的内容。");
+      } else setText(error, cause.fromLoom ? cause.message : "暂时无法确认反馈已保存，请重试。");
+      error.hidden = false;
+    } finally {
+      busy = like.disabled = note.disabled = false;
+      if (editor) updateForm();
+    }
+  }
+
+  like.addEventListener("click", () => save({liked: !saved.liked}));
+  note.addEventListener("click", () => {
+    if (editor) return closeEditor();
+    error.hidden = true;
+    editor = $("replyFeedbackEditor").content.firstElementChild.cloneNode(true);
+    input = editor.querySelector("textarea");
+    submit = editor.querySelector(".reply-feedback-save");
+    cancel = editor.querySelector(".reply-feedback-cancel");
+    editRevision = saved.revision;
+    input.value = saved.text;
+    input.addEventListener("input", updateForm);
+    input.addEventListener("keydown", event => {
+      if (event.isComposing || busy) return;
+      if (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") closeEditor();
+        else submit.click();
+      }
+    });
+    cancel.addEventListener("click", closeEditor);
+    submit.addEventListener("click", () => save({text: input.value.trim()}));
+    note.setAttribute("aria-expanded", "true");
+    updateForm();
+    node.row.append(editor);
+    input.focus({preventScroll: true});
+    editor.scrollIntoView({block: "center", inline: "nearest"});
+    updatePosition();
+  });
+  return {sync, remove() { actions.remove(); editor?.remove(); }};
+}
+
 function updateMessage(node, data) {
   node.message = data;
   const owner = node.card?.id ?? chatId;
   const media = node.card?.media ?? mediaNodes;
   const user = data.role === "user";
   node.row.dataset.role = data.role;
+  if (data.role === "assistant" && !data.replyTo && data.ok !== false && Object.hasOwn(data, "feedback")) {
+    node.feedback ??= createReplyFeedback(node, owner);
+    node.feedback.sync(data.feedback);
+  } else if (node.feedback) {
+    node.feedback.remove();
+    node.feedback = null;
+  }
   if (node.at !== data.at) {
     const date = new Date(data.at || NaN);
     node.time.hidden = !Number.isFinite(date.getTime());
@@ -2866,7 +2991,7 @@ function updateMessageState(node, processing, queued, priority, waiting = false)
   const inProgress = !node.cancelled && !waiting && (node.voiceLabel ? node.voiceInProgress : processing);
   node.state.hidden = !status && node.cancel.hidden && !queued;
   node.details.hidden = node.state.hidden;
-  node.footer.hidden = node.details.hidden && node.time.hidden;
+  node.footer.hidden = node.details.hidden && node.time.hidden && !node.feedback;
   setText(node.statusText, status);
   setText(node.dots, inProgress ? "..." : "");
   node.promote.hidden = !queued || priority;
@@ -2946,8 +3071,8 @@ function prependMessagePage(messages, card) {
   }
 }
 
-function createCardMessages(id, list) {
-  const card = {id, list, nodes: new Map(), media: new Set()};
+function createCardMessages(id, list, updateFollowing) {
+  const card = {id, list, updateFollowing, nodes: new Map(), media: new Set()};
   let refreshBefore = Infinity;
   return {
     read: (path, signal) => readMessagePage(path, signal, id),

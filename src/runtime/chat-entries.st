@@ -35,6 +35,8 @@ registry class compile: 'configure
   (id endsWith: ''.'') ifTrue: [self error: ''Chat 入口名称不能以点结尾。'']].
  entries := Smalltalk globals at: #LoomNamedChats ifAbsentPut: [Dictionary new].
  ids do: [:id | id = ''main'' ifFalse: [
-  entries at: id ifAbsentPut: [LMNamedChatConversation new initializeFor: id; yourself]]].
+  entries at: id
+   ifPresent: [ :entry | entry store initializeStorage ]
+   ifAbsentPut: [LMNamedChatConversation new initializeFor: id; yourself]]].
  Smalltalk globals at: #LoomRegisteredChatIds put: ids asArray'.
 registry

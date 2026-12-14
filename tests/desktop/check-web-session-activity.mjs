@@ -3981,8 +3981,9 @@ async function run() {
   const extensionOnly = process.argv.includes('--extension-only');
   const voiceToolsOnly = process.argv.includes('--voice-tools-only');
   const chatOnly = process.argv.includes('--chat-entries-only');
+  const feedbackOnly = process.argv.includes('--reply-feedback-only');
   const drawerOnly = process.argv.includes('--phone-drawer-only');
-  if (!extensionOnly && !chatOnly && !businessOnly && !voiceToolsOnly && !drawerOnly && !worldMonitorOnly) await verifyActivityCards(errors);
+  if (!extensionOnly && !chatOnly && !feedbackOnly && !businessOnly && !voiceToolsOnly && !drawerOnly && !worldMonitorOnly) await verifyActivityCards(errors);
   const shell = await browser.newPage();
   shell.on('pageerror', error => errors.push(error.message));
   await shell.setViewport({width: 1280, height: 760});
@@ -4150,8 +4151,10 @@ async function run() {
   const signedOutRequestReads = [];
   let worldReads = 0;
   let briefReads = 0;
+  let handleFeedback;
   shell.on('request', async request => {
     const {pathname, search, searchParams} = new URL(request.url());
+    if (handleFeedback && pathname.endsWith('/messages/feedback')) return handleFeedback(request, pathname);
     if (!signedIn && pathname.startsWith('/api/session-requests')) signedOutRequestReads.push(pathname);
     if (pathname === '/description-fixture') return request.respond({contentType:'text/html; charset=utf-8',body:'<h1>已核对的原页</h1>'});
     if (pathname === '/empty-fixture') return request.respond({contentType: 'text/html', body: '<meta name="viewport" content="width=device-width, initial-scale=1">'});
@@ -4510,6 +4513,115 @@ async function run() {
       await shell.keyboard.press('Escape');
     }
     chatEntryIds.splice(0, chatEntryIds.length, ...original);
+  }
+  if (feedbackOnly) {
+    const turn = {id:'turn-assistant', role:'assistant', sequence:1, text:'提交反馈后，你可以随时修改或清除。', at:'2026-12-14T09:21:00Z', ok:true, feedback:null};
+    canvasConversation = {messages:[
+      {id:'turn-user', role:'user', sequence:1, text:'反馈会保留吗？'},
+      {...turn, id:'update-assistant', replyTo:'turn', text:'我来检查一下。'},
+      turn,
+      {...turn, id:'later-assistant', replyTo:'turn', text:'已完成检查。'},
+      {id:'notice-assistant', role:'assistant', sequence:2, text:'会话通知', ok:true},
+      {...turn, id:'error-assistant', sequence:3, text:'执行失败', ok:false},
+    ], nextBefore:null, busy:false};
+    const cedar = {...turn, feedback:null};
+    cedarReadingFixture = {messages:[cedar], nextBefore:null, busy:false};
+    const posts = [];
+    handleFeedback = (request, pathname) => {
+      const target = pathname === '/api/messages/feedback' ? turn : cedar;
+      const {messageId, revision, ...patch} = JSON.parse(request.postData());
+      posts.push({pathname, messageId, revision, patch});
+      const feedback = target.feedback ?? {revision:0, liked:false, text:''};
+      if (revision !== feedback.revision) return request.respond({status:409, contentType:'application/json',
+        body:JSON.stringify({error:'其他窗口已修改反馈', feedback})});
+      target.feedback = {...feedback, ...patch, revision:revision + 1};
+      return request.respond({contentType:'application/json', body:JSON.stringify({ok:true, feedback:target.feedback})});
+    };
+    const visible = selector => shell.waitForSelector(selector, {visible:true, timeout:5000});
+    const field = '.reply-feedback-editor textarea';
+    const open = async () => { await shell.click('.reply-note'); await visible(field); };
+    const save = async () => {
+      await shell.click('.reply-feedback-save');
+      await shell.waitForSelector(field, {hidden:true, timeout:5000});
+    };
+    firstState.resolve();
+    await shell.goto(origin + '#chat');
+    await visible('.reply-like');
+    assert.deepEqual(await shell.$$eval('.reply-feedback', nodes => nodes.map(n => n.closest('.message').dataset.id)), [turn.id]);
+    await shell.click('.reply-like');
+    await visible('.reply-like[aria-pressed="true"]');
+    await open();
+    await shell.keyboard.type('请补充例子');
+    await shell.evaluate(messages => renderMessagePage(messages), canvasConversation.messages.map(m => m === turn ? {...m, feedback:null} : m));
+    assert.equal(await shell.$eval(field, n => n.value), '请补充例子');
+    assert.ok(await shell.$('.reply-like[aria-pressed="true"]'));
+    await save();
+    assert.deepEqual(turn.feedback, {revision:2, liked:true, text:'请补充例子'});
+    await shell.reload();
+    await visible('.reply-note.has-feedback');
+    await open();
+    assert.equal(await shell.$eval(field, n => n.value), '请补充例子');
+    await shell.keyboard.press('End');
+    await shell.keyboard.type('。');
+    turn.feedback = {revision:3, liked:false, text:'另一窗口的修改'};
+    await shell.click('.reply-feedback-save');
+    await visible('.reply-feedback .error');
+    assert.equal(await shell.$eval(field, n => n.value), '请补充例子。');
+    await save();
+    assert.deepEqual(turn.feedback, {revision:4, liked:false, text:'请补充例子。'});
+    await open();
+    await shell.$eval(field, n => n.select());
+    await shell.keyboard.press('Backspace');
+    assert.equal(await shell.$eval('.reply-feedback-save', n => n.textContent), '清除反馈');
+    await save();
+    assert.equal(turn.feedback.text, '');
+    await shell.click('#chatSession');
+    await shell.click('#chatOptions [data-id="cedar"]');
+    await shell.waitForFunction(() => chatId === 'cedar' && document.querySelectorAll('.message').length === 1);
+    await shell.click('.reply-like');
+    await visible('.reply-like[aria-pressed="true"]');
+    assert.deepEqual(posts.at(-1), {pathname:'/api/chat/cedar/messages/feedback', messageId:'turn', revision:0, patch:{liked:true}});
+    assert.equal(turn.feedback.liked, false);
+    await shell.goto(origin + '#business');
+    const mainCard = '#businessCanvas [data-node-id="session:main"] ';
+    await visible(mainCard + '.bc-activity-toggle');
+    await shell.click(mainCard + '.bc-activity-toggle');
+    await visible(mainCard + '.reply-note');
+    await shell.click(mainCard + '.reply-note');
+    await visible(mainCard + field);
+    await shell.keyboard.type('画布中的建议');
+    assert.ok(await shell.$eval(mainCard + '.reply-feedback-editor', editor => {
+      const box = editor.getBoundingClientRect(), area = editor.closest('.message-scroll').getBoundingClientRect();
+      return box.top >= area.top - 1 && box.bottom <= area.bottom + 1 && box.width <= area.width;
+    }), 'The card must not pin the bottom over the feedback editor');
+    await shell.click(mainCard + '.reply-feedback-save');
+    await shell.waitForSelector(mainCard + field, {hidden:true, timeout:5000});
+    assert.deepEqual(posts.at(-1), {pathname:'/api/messages/feedback', messageId:'turn', revision:5, patch:{text:'画布中的建议'}});
+    await shell.click(mainCard + '.bc-activity-toggle');
+    await shell.click('#businessKeyboardButton');
+    const panel = '#businessSessionChat ';
+    await visible(panel + '.reply-note.has-feedback');
+    await shell.waitForFunction(() => document.activeElement.id === 'messageInput', {timeout:5000});
+    await shell.click(panel + '.reply-note');
+    await visible(panel + field);
+    assert.equal(await shell.$eval(panel + field, n => n.value), '画布中的建议');
+    await shell.keyboard.press('Escape');
+    assert.ok(await shell.$eval(panel + '#messageInput', n => n.checkVisibility()));
+    await shell.click('#businessCloseChat');
+    await shell.goto(origin + '#chat');
+    await shell.setViewport({width:390, height:844, isMobile:true, hasTouch:true});
+    await visible('#messageList .message');
+    assert.equal(await shell.$$eval('.reply-feedback', a => a.some(n => n.checkVisibility())), false);
+    await shell.setViewport({width:360, height:720});
+    await shell.goto(origin + '?view=extension-chat');
+    await visible('.reply-note');
+    await open();
+    assert.ok(await shell.$eval('#messageScroll', n => n.scrollWidth <= n.clientWidth + 1));
+    await shell.keyboard.press('Escape');
+    assert.equal(await shell.$(field), null);
+    assert.deepEqual(errors, []);
+    console.log('Desktop reply feedback, named chat ownership, stale edits, phone exclusion and narrow extension passed.');
+    return;
   }
   if (chatOnly) {
     const checkChatMath = async () => {

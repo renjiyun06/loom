@@ -373,6 +373,7 @@ web class compile: 'recordsWithLimit: limit before: before
  ^ self store database: [ :db |
   (db execute: ''SELECT json_object(
     ''''sequence'''', m.sequence, ''''message'''', json(m.data), ''''reply'''', json(r.data),
+    ''''feedback'''', json(f.data),
     ''''progress'''', json((SELECT json_group_array(json(updateRow)) FROM (
      SELECT json_object(''''id'''', p.id, ''''text'''', json_extract(p.data,''''$.text''''), ''''at'''', json_extract(p.data,''''$.createdAt''''),
       ''''afterFinal'''', julianday(json_extract(p.data,''''$.createdAt'''')) > julianday(json_extract(r.data,''''$.completedAt''''))) AS updateRow
@@ -382,7 +383,8 @@ web class compile: 'recordsWithLimit: limit before: before
      FROM json_each(m.data,''''$.attachmentIds'''') AS ids
      JOIN attachments a ON a.id=ids.value AND a.message_id=m.id ORDER BY ids.key))))
    FROM ('', selection, '') AS m
-   LEFT JOIN replies r ON r.id=m.id ORDER BY m.sequence'' values: parameters)
+   LEFT JOIN replies r ON r.id=m.id LEFT JOIN reply_feedback f ON f.message_id=r.id
+   ORDER BY m.sequence'' values: parameters)
    collect: [ :row | STONJSON fromString: row ] ]'.
 web class compile: 'stateWithLimit: limit
  | conversation ids page |
@@ -461,7 +463,9 @@ web class compile: 'messagesFromRecords: rows displayIds: ids
       at: ''sequence'' put: sequence;
       at: ''text'' put: (reply at: ''text'' ifAbsent: [ '''' ]);
       at: ''at'' put: (reply at: ''completedAt'' ifAbsent: [ nil ]);
-      at: ''ok'' put: (reply at: ''ok'' ifAbsent: [ true ]); yourself) ].
+      at: ''ok'' put: (reply at: ''ok'' ifAbsent: [ true ]); yourself).
+     (messages last at: ''ok'') ifTrue: [
+      messages last at: ''feedback'' put: (row at: ''feedback'' ifAbsent: [ nil ]) ] ].
    messages addAll: followUps ] ].
  ^ messages asArray'.
 web class compile: 'addAudio: job id: id correction: correction awaitingReply: awaiting to: entry
@@ -497,6 +501,8 @@ web class compile: 'prioritizeMessage: id
  ^ self conversation prioritizeMessage: id'.
 web class compile: 'cancelMessage: id
  ^ self conversation cancelMessage: id'.
+web class compile: 'saveReplyFeedback: change forMessage: id
+ ^ self store saveReplyFeedback: change forMessage: id'.
 web class compile: 'submitAudioFile: path text: text
  ^ self submitAudioFile: path text: text files: #()'.
 web class compile: 'submitAudioFile: path text: text files: paths

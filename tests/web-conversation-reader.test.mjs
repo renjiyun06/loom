@@ -47,7 +47,7 @@ async function fixture(t, pageSize = 30) {
     if (originalName) await fs.writeFile(path.join(folder, originalName), 'audio fixture');
   }
 
-  return {reader, audioDirectory, audio, correction, setupRuntime, submit, reply, attachment};
+  return {reader, writer, audioDirectory, audio, correction, setupRuntime, submit, reply, attachment};
 }
 
 test('direct SQLite reads preserve history order, attachment ownership and reply publication order', async t => {
@@ -68,7 +68,7 @@ test('direct SQLite reads preserve history order, attachment ownership and reply
     messages: [
       {id: 'newer-user', role: 'user', sequence: 2, text: 'second question', at: null,
         attachments: [{id: 'zeta', name: 'z.txt'}, {id: 'alpha', name: 'a.txt'}], corrections: []},
-      {id: 'newer-assistant', role: 'assistant', sequence: 2, text: 'second answer', at: null, ok: true},
+      {id: 'newer-assistant', role: 'assistant', sequence: 2, text: 'second answer', at: null, ok: true, feedback: null},
       {id: 'newest-user', role: 'user', sequence: 3, text: 'third question', at: '2026-11-30T08:00:04Z',
         attachments: [], corrections: []},
       {id: 'newest-assistant', role: 'assistant', sequence: 3, text: 'third answer', at: '2026-11-30T08:00:08Z', ok: false},
@@ -76,12 +76,33 @@ test('direct SQLite reads preserve history order, attachment ownership and reply
     activities: [], busy: false, latestReplyId: 'old', activeMessageId: null,
     olderLatestReplyMessages: [
       {id: 'old-user', role: 'user', sequence: 1, text: 'first question', at: null, attachments: [], corrections: []},
-      {id: 'old-assistant', role: 'assistant', sequence: 1, text: 'first answer', at: null, ok: true},
+      {id: 'old-assistant', role: 'assistant', sequence: 1, text: 'first answer', at: null, ok: true, feedback: null},
     ],
   });
   assert.deepEqual((await reader.history(state.nextBefore)).messages.map(message => message.id), ['old-user', 'old-assistant']);
   assert.equal((await reader.history(state.nextBefore)).nextBefore, null);
   assert.deepEqual(await reader.history(1), {messages: [], nextBefore: null});
+});
+
+test('feedback follows the successful final reply in current and historical pages only', async t => {
+  const {reader, writer, submit, reply} = await fixture(t);
+  writer.exec('CREATE TABLE reply_feedback(message_id TEXT PRIMARY KEY REFERENCES replies(id), data TEXT NOT NULL)');
+  submit('a', 1);
+  submit('progress', 2, {role: 'assistant', replyTo: 'a', text: 'Working'});
+  reply('a', {text: 'Final', completedAt: '2026-12-14T02:00:00Z'});
+  submit('later', 3, {role: 'assistant', replyTo: 'a', text: 'Later', createdAt: '2026-12-14T03:00:00Z'});
+  submit('notice', 4, {role: 'assistant', text: 'Notice'});
+  submit('failed', 5);
+  reply('failed', {ok: false, text: 'Error'});
+  submit('cancelled', 6);
+  reply('cancelled', {cancelled: true});
+  const visible = page => page.messages.filter(m => Object.hasOwn(m, 'feedback')).map(m => [m.id, m.feedback]);
+  assert.deepEqual(visible(await reader.state()), [['a-assistant', null]]);
+  const feedback = {liked: true, text: '需要例子', revision: 2, updatedAt: '2026-12-14T05:00:00Z'};
+  writer.prepare('INSERT INTO reply_feedback VALUES (?, ?)').run('a', JSON.stringify(feedback));
+  assert.deepEqual(visible(await reader.state()), [['a-assistant', feedback]]);
+  assert.deepEqual(visible(await reader.history(4)), [['a-assistant', feedback]]);
+  assert.equal((await reader.state()).latestReplyId, 'cancelled');
 });
 
 test('user messages retain their pinned board references in current state and history', async t => {

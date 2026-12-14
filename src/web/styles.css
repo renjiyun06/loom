@@ -1114,6 +1114,63 @@ button[aria-expanded="true"] > .activity-card-chevron {
   gap: .12rem .7rem;
 }
 .message-time { white-space: nowrap; }
+.reply-feedback, .reply-feedback-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem;
+  min-width: 0;
+}
+.reply-feedback .quiet {
+  gap: .3em;
+  min-height: 1.6rem;
+  padding: .12rem .38rem;
+  color: inherit;
+  font-size: inherit;
+}
+.reply-feedback .ui-icon { width: 1.15em; height: 1.15em; }
+.reply-feedback :is([aria-pressed="true"], [aria-expanded="true"], .has-feedback) {
+  color: var(--accent);
+  background: var(--active);
+  font-weight: 600;
+}
+.reply-like[aria-pressed="true"] .ui-icon { fill: currentColor; }
+.reply-feedback .error { flex-basis: 100%; font-size: inherit; }
+.reply-feedback-editor {
+  width: min(100%, 32rem);
+  margin-top: .35rem;
+  padding: .5rem;
+  border: var(--border-width) solid var(--line);
+  border-radius: .5rem;
+  background: var(--surface);
+  font-size: var(--type-small);
+}
+.reply-feedback-editor:focus-within { border-color: var(--focus-line); }
+.reply-feedback-editor textarea:focus { outline: none; }
+.reply-feedback-editor textarea {
+  display: block;
+  resize: vertical;
+  width: 100%;
+  min-height: 4em;
+  border: none;
+  padding: .15rem .25rem;
+  background: transparent;
+  color: var(--ink);
+  line-height: 1.5;
+}
+.reply-feedback-tools { margin-top: .3rem; justify-content: flex-end; }
+.reply-feedback-tools button { font-size: inherit; }
+.reply-feedback-count {
+  margin-inline-end: auto;
+  padding-inline: .25rem;
+  color: var(--muted);
+  font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums;
+}
+/* The desktop browser side panel also uses a narrow viewport. */
+@media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
+  :root:not(.extension-chat) :is(.reply-feedback, .reply-feedback-editor) { display: none; }
+}
 .message[data-role="user"] .message-time { margin-inline-start: auto; }
 .message-body {
   min-width: 0;

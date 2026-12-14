@@ -750,6 +750,43 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.equal(JSON.parse(refreshed.body).messages[1].priority, true);
   });
 
+  await t.test('feedback writes one field on the selected chat and reports stale updates', async () => {
+    const headers = {Authorization, Origin: publicOrigin, 'Content-Type': 'application/json'};
+    const send = (data, auth = headers, path = '/api/messages/feedback') =>
+      request(publicOrigin, path, {method: 'POST', headers: auth, body: JSON.stringify(data)});
+    const calls = [];
+    const feedback = {revision: 1, liked: true, text: ''};
+    const feedbackBridge = chat => ({saveReplyFeedback(id, patch) {
+      calls.push({chat, id, patch});
+      return id === 'missing' ? null : {ok: id !== 'stale', feedback};
+    }});
+    bridge.saveReplyFeedback = feedbackBridge('main').saveReplyFeedback;
+    bridge.forChat = feedbackBridge;
+    try {
+      const like = {messageId: 'answer', revision: 0, liked: true};
+      assert.equal((await send(like, {Origin: publicOrigin})).status, 401);
+      assert.equal((await send(like, {...headers, Origin: otherPort})).status, 403);
+      for (const data of [{...like, liked: 1}, {...like, text: ''}, {...like, revision: -1},
+        {...like, messageId: '../escape'}, ...['x'.repeat(2001), '\0', '\ud800'].map(text =>
+          ({messageId: 'answer', revision: 0, text}))]) assert.equal((await send(data)).status, 400);
+      assert.deepEqual(calls, []);
+      assert.deepEqual(JSON.parse((await send(like)).body), {ok: true, feedback});
+      assert.equal((await send({messageId: 'answer', revision: 1, text: ' 建议 '}, headers,
+        '/api/chat/cedar/messages/feedback')).status, 200);
+      assert.deepEqual(calls, [
+        {chat: 'main', id: 'answer', patch: {revision: 0, liked: true}},
+        {chat: 'cedar', id: 'answer', patch: {revision: 1, text: '建议'}},
+      ]);
+      assert.equal((await send({...like, messageId: 'missing'})).status, 404);
+      const stale = await send({...like, messageId: 'stale'});
+      assert.equal(stale.status, 409);
+      assert.deepEqual(JSON.parse(stale.body).feedback, feedback);
+    } finally {
+      delete bridge.forChat;
+      delete bridge.saveReplyFeedback;
+    }
+  });
+
   await t.test('cancellation targets a single message and requires the authenticated origin', async () => {
     const headers = {Authorization, Origin: publicOrigin, 'Content-Type': 'application/json'};
     const send = (id, auth = headers) => request(publicOrigin, '/api/messages/cancel',

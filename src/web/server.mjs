@@ -259,6 +259,7 @@ function chatActions(run) {
     submitAudio: (file, text, files, priority = false, board, modes) => run(withChatSelection(board, modes, `LMWebConversation submitAudioFile: ${smalltalkJson(file)} text: ${smalltalkJson(text)} files: ${smalltalkJson(files)} priority: ${priority === true}`), 90_000),
     prioritizeMessage: id => run(`LMWebConversation prioritizeMessage: ${smalltalkJson(id)}`),
     cancelMessage: id => run(`LMWebConversation cancelMessage: ${smalltalkJson(id)}`),
+    saveReplyFeedback: (id, change) => run(`LMWebConversation saveReplyFeedback: ${smalltalkJson(change)} forMessage: ${smalltalkString(id)}`),
     attachment: id => run(`LMWebConversation attachmentInfo: ${smalltalkJson(id)}`),
     audio: id => run(`LMWebConversation audioInfo: ${smalltalkJson(id)}`),
   };
@@ -768,7 +769,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     const session = authorized(request, tokenRequest, requestOrigin);
     if (!session && !(tokenRequest && file && authorizedAsset(request, url))) throw new WebError(401, '请先登录。');
     if (scoped && (!chatEntryIds.includes(chatId) || (!file && ![
-      'state','history','messages','messages/promote','messages/cancel','settings','mode','toolbar','new-conversation','call-queue','boards'
+      'state','history','messages','messages/promote','messages/cancel','messages/feedback','settings','mode','toolbar','new-conversation','call-queue','boards'
     ].includes(scoped[2])))) throw new WebError(404, '找不到这个对话入口。');
     const chat = scoped ? bridge.forChat(chatId) : bridge;
     url.pathname = routePath;
@@ -1244,6 +1245,21 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       queueCaches.clear();
       sessionQueuesCache = {};
       respond(response, 201, {id});
+    } else if (method === 'POST' && url.pathname === '/api/messages/feedback') {
+      const input = await jsonBody(request, 16 * 1024, '回复反馈');
+      const id = targetMessageId(input);
+      const {revision, liked, text} = input;
+      if (!Number.isSafeInteger(revision) || revision < 0 || Object.keys(input).length !== 3 ||
+          !(typeof liked === 'boolean' || (typeof text === 'string' && text.length <= 2000 &&
+            !text.includes('\0') && text.isWellFormed()))) {
+        throw new WebError(400, '请提交点赞状态或不超过 2000 字的文字反馈。');
+      }
+      const change = liked === undefined ? {revision, text: text.trim()} : {revision, liked};
+      const result = await chat.saveReplyFeedback(id, change);
+      if (!result) throw new WebError(404, '找不到可反馈的最终回复。');
+      stateCaches.delete(chatId);
+      if (!result.ok) return respond(response, 409, {error: '这条反馈已在其他窗口更新，请核对后重试。', feedback: result.feedback});
+      respond(response, 200, result);
     } else if (method === 'POST' && ['/api/messages/promote', '/api/messages/cancel'].includes(url.pathname)) {
       const cancel = url.pathname === '/api/messages/cancel';
       const action = cancel ? '取消' : '插队';

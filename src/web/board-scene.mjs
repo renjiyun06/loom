@@ -74,6 +74,23 @@ export class BoardScene extends HTMLElement {
     this.fitted = true;
   }
 
+  // Plain annotations use a fixed pixel font. Their world coordinates describe
+  // only the left edge, so measure the rendered text before finalizing a fit.
+  fitAnnotationWidth() {
+    const width = this.surface.clientWidth, inset = 24;
+    if (width <= 2 * inset) return false;
+    let ratio = 1;
+    for (const label of this.surface.querySelectorAll('text.board-annotation[data-object]:not([transform])')) {
+      const box = label.getBBox();
+      if (box.x > inset && box.x + box.width > width - 10)
+        ratio = Math.min(ratio, Math.max(.35, (width - 10 - inset - box.width) / (box.x - inset)));
+    }
+    if (ratio >= 1) return false;
+    this.scale *= ratio;
+    this.center[0] += (width / 2 - inset) * (1 - ratio) / this.scale;
+    return true;
+  }
+
   screen([x, y]) {
     return [
       (x - this.center[0]) * this.scale + this.surface.clientWidth / 2,

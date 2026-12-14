@@ -70,7 +70,7 @@ function bodiesOf(bodies, geometry, marks) {
   });
 }
 
-function documentOf(doc, creating) {
+export function documentOf(doc, creating) {
   check(
     doc && typeof doc.title === 'string' && doc.title.trim() && doc.title.length <= 160,
     '画板标题无效。',
@@ -560,7 +560,7 @@ function replaySteps(document, steps, {automatic = false} = {}) {
   if (document.geometry.nodes.some(n => n.type === 'foot')) validateFootReplays(document, result, steps);
   return result;
 }
-function changes(base, doc) {
+export function changes(base, doc) {
   const before = new Map(objects(base).map((n) => [n.id, n]));
   const added = [],
     modified = [];
@@ -763,6 +763,14 @@ function transactBoard(directory, chat, req, author, phase) {
         row = rowAt.get(chat, id, req.revision);
         if (row?.revision !== req.revision) fail(404, '找不到指定画板版本。');
       }
+    }
+    // A standalone turn owns its frozen draft until the validated answer is
+    // committed. A late response must never replace a newer board or draft.
+    if (req.workspaceToken && req.operation === 'save') {
+      const completed = db.prepare(`UPDATE board_workspace SET state='idle',draft=NULL,request=NULL,
+        writes=writes+1,base=? WHERE chat=? AND id=? AND token=? AND state='running' AND base=?`)
+        .run(row.revision,chat,id,req.workspaceToken,head.revision);
+      if (!completed.changes) fail(409,'画板已变更，本次结果没有覆盖它。');
     }
     const document = JSON.parse(row.doc);
     const firstReplay = ['create', 'replay', 'read'].includes(req.operation) &&

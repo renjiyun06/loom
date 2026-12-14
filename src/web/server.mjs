@@ -29,6 +29,7 @@ import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {acknowledgeBoardChanges, boardOperation, checkedBoardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
+import {listBoards, workspaceBoard, failTurn, pendingTurns} from '../tools/board-workspace.mjs';
 import {decisionUsage} from '../tools/decision-usage.mjs';
 import {model as decisionModel} from '../tools/jev.mjs';
 import {narrationAudio} from '../tools/board-narration.mjs';
@@ -67,6 +68,8 @@ const assets = new Map([
   ['/scrollbars.css', ['scrollbars.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-space.mjs', ['board-space.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-space.css', ['board-space.css', 'text/css; charset=utf-8']],
   ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],
   ['/board-tracks.mjs', ['board-tracks.mjs', 'text/javascript; charset=utf-8']],
   ['/board-ink.mjs', ['board-ink.mjs', 'text/javascript; charset=utf-8']],
@@ -227,6 +230,7 @@ const liveActions = {
     }
   },
   businessInventory: () => gt('LMWebConversation businessInventory'),
+  dispatchBoard: token => gt(`LoomChatBoards dispatchTurn: ${smalltalkString(token)}`, 30000),
   worldTextStatus: () => gt('LoomWorldText status'),
   resizeWorldText: (group, desired) => gt(`LoomWorldText resize: ${smalltalkString(group)} to: ${desired}`, 30000),
   codeToken: () => gt('LoomCodeToken overview'),
@@ -790,7 +794,27 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
     }
-    if (url.pathname === '/api/boards') {
+    if (url.pathname === '/api/board-space' || url.pathname.startsWith('/api/board-space/')) {
+      if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
+        throw new WebError(403,'请求来源不匹配。');
+      if (url.pathname === '/api/board-space' && method === 'GET')
+        return respond(response,200,{boards:listBoards(businessRoot,chatEntryIds)});
+      const route = /^\/api\/board-space\/([^/]+)\/([a-f0-9]{24})(?:\/(submit|status|discard))?$/.exec(url.pathname);
+      if (!route || !chatEntryIds.includes(route[1])) throw new WebError(404,'找不到画板。');
+      const action = route[3] || (method === 'GET' ? 'read' : 'save');
+      if (method !== (['read','status'].includes(action) ? 'GET' : 'POST')) throw new WebError(405,'不支持的画板操作。');
+      const data = method === 'POST' ? await jsonBody(request,action === 'save' ? 8*1024*1024+65536 : 65536,'画板') : {};
+      if (!data || typeof data !== 'object') throw new WebError(400,'画板内容无效。');
+      const {token,...result} = workspaceBoard(businessRoot,route[1],route[2],action,data);
+      if (token) {
+        try { await bridge.dispatchBoard(token); }
+        catch {
+          // A timed out mailbox request may already have been claimed.
+          if (failTurn(businessRoot,token,true)) throw new WebError(503,'未能提交，草稿已保留，请重试。');
+        }
+      }
+      return respond(response,token ? 202 : 200,result);
+    } else if (url.pathname === '/api/boards') {
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
         throw new WebError(403, '请求来源不匹配。');
       if (method === 'GET') {
@@ -1351,6 +1375,12 @@ export async function start(config) {
       catch (error) { console.error('本机面板启动失败', error.message); }
     }
     replyPush.start();
+    try {
+      for (const {token} of pendingTurns(root)) {
+        bridge.dispatchBoard(token).catch(() => failTurn(root,token,true))
+          .catch(error => console.error('画板提交恢复失败', error.message));
+      }
+    } catch (error) { console.error('无法读取待办画板', error.message); }
     return server;
   } catch (error) {
     if (server?.listening) server.close();

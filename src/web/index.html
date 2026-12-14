@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/styles.css">
     <link rel="stylesheet" href="/scrollbars.css">
     <link rel="stylesheet" href="/business.css">
+    <link rel="stylesheet" href="/board-space.css">
     <link rel="stylesheet" href="/phone-recommend.css">
     <link rel="stylesheet" href="/phone-follow.css">
     <script src="/session-activity.js" defer></script>
@@ -190,6 +191,9 @@ SOFTWARE.</metadata>
         </span>
         <a class="workspace-link" id="navChat" href="#chat" aria-label="main" aria-current="page">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg>
+        </a>
+        <a class="workspace-link" id="navBoards" href="#boards" aria-label="我的画板" title="我的画板">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-shapes"></use></svg>
         </a>
         <a class="workspace-link" id="navActivity" href="#activity" aria-label="会话活动">
           <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-activity"></use></svg>
@@ -397,6 +401,36 @@ SOFTWARE.</metadata>
             </div>
           </div>
         </div>
+      </main>
+      <main class="board-space" id="boardSpace" aria-label="我的画板" hidden>
+        <header class="bs-header">
+          <a id="bsBack" href="#chat" aria-label="返回会话" title="返回会话"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-arrow-left"></use></svg></a>
+          <h1 id="bsTitle">我的画板</h1>
+          <span id="bsCount"></span>
+          <label class="bs-find">
+            <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-search"></use></svg>
+            <input id="bsSearch" type="search" aria-label="搜索画板标题" placeholder="搜索画板标题" autocomplete="off">
+          </label>
+          <span id="bsStatus" role="status"></span>
+          <button type="button" id="bsDiscard" hidden>载入原板</button>
+        </header>
+        <div id="bsCanvas" tabindex="0" role="region" aria-label="画板总览，拖动空白处平移，滚轮或双指缩放，拖动画板可重新摆放">
+          <div id="bsWorld"></div>
+        </div>
+        <div class="bs-toolbar" role="group" aria-label="总览工具">
+          <button type="button" id="bsArrange" title="将所有画板整齐排列"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-layers"></use></svg>排列整齐</button>
+          <button type="button" id="bsUndo" title="撤销排列" aria-label="撤销排列" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-rotate-ccw"></use></svg></button>
+          <button type="button" id="bsOut" title="缩小" aria-label="缩小"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-minus"></use></svg></button>
+          <button type="button" id="bsZoom" title="还原缩放">100%</button>
+          <button type="button" id="bsIn" title="放大" aria-label="放大"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-plus"></use></svg></button>
+          <button type="button" id="bsFit" title="查看全部画板" aria-label="查看全部画板"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-scan"></use></svg></button>
+        </div>
+        <div id="bsEditor"></div>
+        <div id="bsSubmitBar">
+          <textarea id="bsQuestion" rows="1" maxlength="4000" placeholder="问题或说明（可选）" aria-label="问题或说明"></textarea>
+          <button type="button" id="bsSubmit"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg>提交这一版</button>
+        </div>
+        <p id="bsNotice" role="status" hidden></p>
       </main>
       <main class="activity-page" id="activityPage" aria-label="会话活动" hidden>
         <div class="activity-workspace" tabindex="-1" aria-label="会话卡片">

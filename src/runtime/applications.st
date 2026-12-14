@@ -155,6 +155,7 @@ applications class compile: 'install
  modelLoaded
   ifTrue: [
    self attempt: ''conversation'' during: [ self initializeConversationStorage. self load: ''chat-entries.st''. LMChatEntries configure ].
+   self attempt: ''board-turns'' during: [ self load: ''board-turns.st'' ].
    self attempt: ''code-token'' during: [ self load: ''code-token.st''. (Smalltalk globals at: #LoomCodeToken) start ].
    self attempt: ''voice'' during: [ self initializeVoice ].
    self attempt: ''web-conversation'' during: [ self load: ''web-conversation.st'' ].

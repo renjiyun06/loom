@@ -344,6 +344,7 @@ const showChatOptions = chatPicker && LoomPickers.bind(chatPicker, chatSessionMe
 const showModeOptions = LoomPickers.bind(conversationMode, modeOptions, selectMode, {floating:true});
 let authenticated = false;
 let workspacePage = "chat";
+let boardSpace, boardSpaceLoad;
 let drawerBusinessOpen = false;
 let drawerQueueOpen = false;
 let readingSurface = "chat";
@@ -837,7 +838,8 @@ function syncWorkspacePage() {
   const activity = authenticated && !phoneNavigation.matches && location.hash === "#activity";
   const worldMonitor = authenticated && location.hash === "#world-monitor" && Boolean(worldMonitorPage);
   const business = authenticated && location.hash === "#business" && Boolean($("businessPage"));
-  const page = business ? "business" : activity ? "activity" : worldMonitor ? "world-monitor" : "chat";
+  const boards = authenticated && /^#boards(?:\/|$)/.test(location.hash) && Boolean($("boardSpace"));
+  const page = boards ? "boards" : business ? "business" : activity ? "activity" : worldMonitor ? "world-monitor" : "chat";
   if (authenticated && (!business || phoneNavigation.matches || (!chatBeforePanel && !restoreBusinessChat))) {
     rememberBusinessChat(null);
   }
@@ -861,6 +863,10 @@ function syncWorkspacePage() {
         active === repoLink || active === globalSettingsButton ? active : null;
       showChatOptions(false, chatSessionMenu.contains(active));
       parent.append(actions);
+      if ($("navBoards")) {
+        if (phone) links.append($("navBoards"));
+        else $("navChat").after($("navBoards"));
+      }
       links.append(globalSettingsButton, repoLink);
       updateChatLabels();
       if (focused && phoneChatTools.contains(focused)) setPhoneHeaderExpanded(true);
@@ -888,16 +894,30 @@ function syncWorkspacePage() {
     phoneHeaderGrip?.focus({preventScroll:true});
   }
   $("activityPage").hidden = !activity;
+  if ($("boardSpace")) $("boardSpace").hidden = !boards;
+  if (boards) {
+    if (boardSpace) boardSpace.show(location.hash);
+    else if (!boardSpaceLoad) {
+      boardSpaceLoad = import("./board-space.mjs").then(({createBoardSpace}) => {
+        boardSpace = createBoardSpace({api,chatPath});
+        if (workspacePage === "boards") boardSpace.show(location.hash);
+      }).catch(() => {
+        boardSpaceLoad = null;
+        $("bsNotice").textContent = "画板暂时无法加载，请刷新页面重试。";
+        $("bsNotice").hidden = false;
+      });
+    }
+  } else boardSpace?.hide();
   showWorldMonitor(worldMonitor);
   if ($("businessPage")) $("businessPage").hidden = !business;
   if (changed) setBusinessVoiceNotice("");
   syncChatPanels();
-  for (const link of [$("navChat"), $("navActivity"), $("navBusiness"), $("navWorldMonitor")]) {
+  for (const link of [$("navChat"), $("navBoards"), $("navActivity"), $("navBusiness"), $("navWorldMonitor")]) {
     if (!link) continue;
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = business ? "Loom 业务组件" : activity ? "Loom 会话活动" : worldMonitor ? "Loom World Monitor" : "Loom " + workspaceChatId;
+  document.title = boards ? "Loom 我的画板" : business ? "Loom 业务组件" : activity ? "Loom 会话活动" : worldMonitor ? "Loom World Monitor" : "Loom " + workspaceChatId;
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";

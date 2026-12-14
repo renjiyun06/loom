@@ -192,7 +192,8 @@ async function flush(r) {
       }
       if (result.revision > r.revision) {
         r.revision = result.revision;
-        window.dispatchEvent(new CustomEvent('loom-board-change', {detail: {chat: r.chat, id: r.id, revision: r.revision}}));
+        if (!r.standalone)
+          window.dispatchEvent(new CustomEvent('loom-board-change', {detail: {chat: r.chat, id: r.id, revision: r.revision}}));
       }
       if (r.doc === doc) r.dirty = false;
       r.error = '';
@@ -1128,6 +1129,11 @@ class ChatBoard extends BoardScene {
         this.toolset =
           r.doc.geometry.nodes.length && !r.doc.marks.some((m) => m.type === 'shape') ? 'geometry' : 'board';
         this.initialTools = true;
+        if (r.standalone && !r.doc.spatial) {
+          this.controls.querySelector('.board-tools-toggle').click();
+          this.drawer.hidden = false;
+          this.editBtn.setAttribute('aria-expanded', 'true');
+        }
       }
       if (!this.fitted) this.fit();
     }
@@ -1204,6 +1210,7 @@ class ChatBoard extends BoardScene {
   }
   fit() {
     this.fitDocument(this.record.doc);
+    this.checkAnnotationWidth = this.record.standalone && this.fitted;
   }
   location(e) {
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(this.surface.getScreenCTM().inverse());
@@ -1246,6 +1253,10 @@ class ChatBoard extends BoardScene {
       (this.mode === 'select' && selectedIds.includes(id)) || id === this.selected || this.parents.includes(id);
     const resizeId = !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
     this.renderDocument(doc, isSelected, resizeId, !this.drawer.hidden);
+    if (this.checkAnnotationWidth) {
+      this.checkAnnotationWidth = false;
+      if (this.fitAnnotationWidth()) return this.draw();
+    }
     this.layoutLabels();
     if (this.drag?.box) this.surface.append(this.drag.box);
   }
@@ -1531,6 +1542,37 @@ class ChatBoard extends BoardScene {
   }
 }
 customElements.define('loom-chat-board', ChatBoard);
+// Independent selections and autosaves must not become attachments on the
+// next chat message, even if that thread is showing the very same board.
+export function mountBoardEditor(slot, chat, id, api, url) {
+  const scope = 'space:' + chat + ':' + id;
+  const key = scope + '/' + id;
+  const cached = records.get(key);
+  const r = cached ?? {chat:scope,id,url,standalone:true,revision:0,undo:[],views:new Set()};
+  r.api = api;
+  records.set(key,r);
+  slot.setAttribute('data-manual-replay','');
+  slot.init(r,window.matchMedia('not all'));
+  return {
+    refresh: () => refresh(r),
+    resetSelection() {
+      slot.setMode('select');
+      removeReference(scope,id);
+    },
+    async prepare() {
+      if (!slot.noteForm.hidden || slot.replay || slot.drag) throw new Error('请先完成编辑或退出回放。');
+      const selection = await messageReference(scope);
+      if (!r.doc || r.error || r.saving || r.dirty) throw new Error(r.error || '请等画板保存完成后再提交。');
+      return {baseRevision:r.revision,selectedIds:selectionIds(selection)};
+    },
+    close() {
+      slot.spatialApi?.finishEdits();
+      slot.remove();
+      if (!r.dirty && !r.saving && !r.views.size) records.delete(key);
+    },
+  };
+}
+
 export function mountBoard(
   slot,
   chat,

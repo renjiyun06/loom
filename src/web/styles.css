@@ -303,7 +303,7 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   --chat-padding: .75rem;
 }
 @media (width > 52rem) and ((height > 32rem) or (not (pointer: coarse))) {
-  .chat, .activity-page, .desktop-business-stage {
+  .chat, .activity-page, .desktop-business-stage, .board-space {
     --font-ui: var(--font-reading);
     --code-font: Consolas, ui-monospace, monospace;
     --type-section-title: var(--type-reading);

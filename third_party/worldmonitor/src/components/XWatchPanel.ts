@@ -4,21 +4,17 @@ import { h } from '@/utils/dom-utils';
 import { Panel } from './Panel';
 import './x-watch.css';
 
-type Feed = 'following' | 'community' | 'discovery';
-type Post = { url: string; author: string; via: string; published: number; partial: boolean; sources: Feed[] };
+type Post = { url: string; published: number };
 type Card = {
-  id: string; title: string; summary: string; why: string; caveat: string; change: string;
+  id: string; title: string; summary: string; why: string; change: string;
   kind: string; at: number; read: boolean; sources: Post[];
-  news?: { title: string; url: string }; github: string[];
 };
 type Result = {
   state: 'ready' | 'checking' | 'login' | 'accountChanged' | 'unavailable';
-  busy: boolean; pending: number; analysisError: boolean; lastSuccess: number; scanned: number;
-  coverage?: { first: boolean; at: number; inserted: number; gap: boolean; oldest: number | null } | null;
-  sources: Feed[]; items: Card[];
+  busy: boolean; items: Card[];
 };
 type ReadFeedback = { id: string; field: 'read'; value: boolean };
-const labels = { following: '关注', community: 'RAG 社区', discovery: '推荐' };
+type Row = { at: number; node: HTMLElement; paintRead: (value: boolean) => void };
 const stamp = (at: number) => new Date(at).toLocaleString('zh-CN', {
   month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Shanghai',
 });
@@ -29,20 +25,28 @@ const link = (name: string, url: string) => h('a', {
 }, name);
 
 export class XWatchPanel extends Panel {
-  private data?: Result;
+  // A new revision has the same id but a new publication time. Reading it is
+  // independent of accepting the next batch into the visible list.
+  private latest = new Map<string, Card>();
+  private rows = new Map<string, Row>();
   private refresh: HTMLButtonElement;
+  private updates = h('button', {type:'button', className:'xw-updates', hidden:true,
+    dataset:{action:'updates'}, 'aria-live':'polite', title:'回到顶部查看更新',
+    onclick:() => this.showLatest()});
+  private busy = false;
   private writing = false;
   private loading = false;
   private version = 0;
-  private notice = '';
 
   constructor() {
-    super({id:'x-watch', title:t('panels.x-watch'), showCount:true, defaultRowSpan:3});
+    super({id:'x-watch', title:t('panels.x-watch'), showCount:true, trackActivity:false, defaultRowSpan:3});
     this.refresh = action('↻', () => void this.load('refresh'), 'refresh') as HTMLButtonElement;
     this.refresh.className = 'icon-btn';
     this.refresh.title = '刷新 X 动态';
     this.refresh.setAttribute('aria-label', this.refresh.title);
+    this.header.insertBefore(this.updates, this.countEl);
     this.header.insertBefore(this.refresh, this.countEl);
+    if (this.countEl) this.countEl.title = '未读数';
     this.runWhenConnected(() => {
       void this.fetchData();
       const timer = window.setInterval(() => {
@@ -70,71 +74,99 @@ export class XWatchPanel extends Panel {
       if (!res.ok) throw Error();
       const next: Result = await res.json();
       if (this.signal.aborted || version !== this.version) return;
-      if (!change && !this.notice && JSON.stringify(next) === JSON.stringify(this.data)) return;
-      this.data = next;
-      this.notice = '';
-      this.renderWatch();
+      this.busy = next.busy;
+      this.receive(next);
     } catch {
       if (this.signal.aborted || version !== this.version) return;
-      this.notice = change === 'feedback' ? '保存失败，请重试。' : '暂时无法连接 X 动态服务。';
-      if (this.data) this.renderWatch();
-      else this.showError(this.notice, () => void this.fetchData());
+      const notice = change === 'feedback' ? '保存失败，请重试。' : '暂时无法连接 X 动态服务。';
+      if (this.rows.size) this.setErrorState(true, notice);
+      else this.showError(notice, () => void this.fetchData());
     } finally {
       if (version === this.version) {
         this.loading = this.writing = false;
-        this.refresh.disabled = !!this.data?.busy;
+        this.refresh.disabled = this.busy;
       }
     }
   }
 
-  private card(c: Card) {
-    const setRead = (value: boolean) => void this.load('feedback', {id:c.id,field:'read',value});
+  private card(c: Card): Row {
+    const setRead = (value: boolean) => {
+      // A pending revision should remain unread when opening its predecessor.
+      if (this.latest.get(c.id)?.at !== c.at) paintRead(value);
+      else void this.load('feedback', {id:c.id,field:'read',value});
+    };
     const primary = c.sources[0]!;
     const title = link(c.title, primary.url);
     title.className = 'xw-title';
-    title.addEventListener('click', () => { if (!c.read) setRead(true); });
-    const feeds = [...new Set(c.sources.flatMap(post => post.sources))].map(k => labels[k]);
-    const refs = h('details',{className:'xw-links'},
-      h('summary',{},'原帖与资料 · ' + (c.sources.length + c.github.length + Number(!!c.news))),
-      ...c.sources.map(p => h('div',{},link('@' + p.author, p.url), ' · ' + stamp(p.published),
-        p.partial && ' · 节选', p.via && ' · ' + p.via + ' 转发')),
-      c.news && link('相关新闻 · ' + c.news.title,c.news.url),
-      ...c.github.map(repo => link('GitHub 热门 · ' + repo,'https://github.com/' + repo)));
-    return h('article',{className:'xw-card',dataset:{id:c.id, read:String(c.read)}},
-      h('div',{className:'xw-meta'}, h('b',{},c.kind), feeds.join(' / ') + ' · @' + primary.author,
+    title.addEventListener('click', () => { if (node.dataset.read === 'false') setRead(true); });
+    const toggle = action('',()=>setRead(node.dataset.read !== 'true'),'read');
+    const node = h('article',{className:'xw-card',dataset:{id:c.id}},
+      h('div',{className:'xw-meta'}, h('b',{},c.kind),
         h('time',{},c.change ? '更新 ' + stamp(c.at) : stamp(primary.published))),
       title,
       c.change && h('p',{className:'xw-change'},h('strong',{},'新进展 '), c.change),
       h('p',{},c.summary), h('p',{},h('strong',{},'看点 '),c.why),
-      h('p',{className:'xw-note'},c.caveat),
-      h('div',{className:'xw-tools'},refs,
-        action(c.read ? '标为未读' : '标为已读',()=>setRead(!c.read),'read')));
+      h('div',{className:'xw-tools'},toggle));
+    const paintRead = (value: boolean) => {
+      if (node.dataset.read === String(value)) return;
+      node.dataset.read = String(value);
+      toggle.textContent = value ? '标为未读' : '标为已读';
+    };
+    paintRead(c.read);
+    return {at:c.at, node, paintRead};
   }
 
-  private renderWatch() {
-    const data = this.data!;
-    const offset = this.content.scrollTop;
-    const expanded = new Set([...this.content.querySelectorAll('details[open]')].map(d => d.closest('article')?.dataset.id));
+  private receive(data: Result) {
     const blocked = data.state === 'login' || data.state === 'accountChanged';
-    const coverage = data.coverage;
-    const stampText = coverage
-      ? stamp(coverage.at) + (coverage.first ? ' 回补' : ' 采集') + ' · 新增 ' + coverage.inserted + ' 条动态'
-      : data.lastSuccess ? stamp(data.lastSuccess) + ' 更新 · ' + data.scanned + ' 条动态' : '';
-    const gap = coverage?.gap
-      ? (coverage.oldest ? '已读至 ' + stamp(coverage.oldest) + '，' : '') + '尚未补齐，稍后重试。' : '';
-    const status = this.notice || (data.state === 'accountChanged' ? 'X 账号已更换。请在 main 浏览器切回原账号后刷新。'
-      : data.state === 'login' ? '请在 main 浏览器登录 X 后刷新。'
-      : data.state === 'unavailable' ? '暂时无法读取 X，稍后自动重试。'
-      : data.analysisError ? '本轮研判未完成，稍后重试。'
-      : data.pending ? 'Luna 正在研判 ' + data.pending + ' 条候选'
-      : data.busy || data.state === 'checking' ? '正在读取 X 关注流…' : '');
-    this.setCount(data.items.filter(c => !c.read).length);
-    const list = blocked ? [] : data.items.map(c=>this.card(c));
-    this.setContentNodes(h('div',{className:'xw-status',role:'status'},
-      [status,blocked ? '' : gap,blocked ? '' : stampText,blocked ? '' : data.sources.map(k=>labels[k]).join(' / ')].filter(Boolean).join(' · ')),
-      ...list,
-      !list.length && !status && h('p',{className:'xw-status'},'暂时没有值得跟进的新内容。'));
-    for (const d of this.content.querySelectorAll('details')) if (expanded.has(d.closest('article')?.dataset.id)) d.open=true;
-    this.content.scrollTop = offset;
+    const items = blocked ? [] : data.items;
+    this.latest = new Map(items.map(c => [c.id, c]));
+    const unread = items.filter(c => !c.read).length;
+    if (this.countEl?.textContent !== String(unread)) this.setCount(unread);
+    if (!items.length) {
+      this.rows.clear();
+      this.updates.hidden = true;
+      const message = data.state === 'accountChanged' ? 'X 账号已更换。请在 main 浏览器切回原账号后刷新。'
+        : data.state === 'login' ? '请在 main 浏览器登录 X 后刷新。'
+        : data.state === 'unavailable' ? '暂时无法读取 X，稍后自动重试。'
+        : data.state === 'checking' ? '' : '暂时没有值得跟进的新内容。';
+      this.setContentNodes(message && h('p',{className:'xw-status',role:'status'},message));
+      return;
+    }
+
+    // Neither polling nor a feedback response should move the reader's card.
+    this.clearErrorState();
+    for (const [id, row] of this.rows) {
+      const current = this.latest.get(id);
+      if (!current) {
+        row.node.remove();
+        this.rows.delete(id);
+      } else if (current.at === row.at) row.paintRead(current.read);
+    }
+    if (!this.rows.size) return this.showLatest();
+    const count = items.filter(c => this.rows.get(c.id)?.at !== c.at).length;
+    this.updates.hidden = count === 0;
+    const label = '↑ ' + count + ' 条更新';
+    if (count && this.updates.textContent !== label) {
+      this.updates.replaceChildren('↑ ' + count, h('span',{},' 条更新'));
+      this.updates.setAttribute('aria-label', '查看 ' + count + ' 条更新');
+    }
+  }
+
+  private showLatest() {
+    const initial = this.rows.size === 0;
+    const next = new Map<string, Row>();
+    for (const c of this.latest.values()) {
+      let row = this.rows.get(c.id);
+      if (row?.at !== c.at) {
+        row = this.card(c);
+        if (!initial) row.node.classList.add('xw-new');
+      } else row.node.classList.remove('xw-new');
+      next.set(c.id, row);
+    }
+    this.rows = next;
+    this.updates.hidden = true;
+    this.setContentNodes(...Array.from(next.values(), row => row.node));
+    this.content.scrollTop = 0;
+    if (!initial) this.content.focus({preventScroll:true});
   }
 }

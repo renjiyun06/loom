@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
@@ -13,11 +14,14 @@ const {outputFiles}=await build({absWorkingDir:wm,entryPoints:['src/components/X
 const card={id:'12345',title:'一项实验 <img src=x>',summary:'作者自述',why:'比较成本',caveat:'尚待复现',change:'新增测试',
   kind:'实践',at:Date.now(),read:false,github:['example/demo'],
   sources:[{author:'example',url:'https://x.com/example/status/12345',published:Date.now(),sources:['following','community'],partial:true}]};
-let locked=false, offline=false, gap=false, empty=false;
+const sample=(id,title)=>({...card,id,title,change:'',read:false,
+  sources:[{...card.sources[0],url:'https://x.com/example/status/'+id}]});
+let locked=false, offline=false, pending=25, items=[card];
 const writes=[];
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true});
 try {
   const page=await browser.newPage();
+  await page.setViewport({width:850,height:760});
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(6000);
@@ -31,49 +35,58 @@ try {
     if (pathname.endsWith('/feedback')) {
       assert.equal(req.method(),'POST');
       const {id,field,value}=JSON.parse(req.postData());
-      assert.equal(id,card.id);
+      const target=items.find(c=>c.id===id);
+      assert.ok(target);
       assert.equal(field,'read');
       writes.push(value);
-      card[field]=value;
+      target[field]=value;
     }
     return req.respond({contentType:'application/json',body:JSON.stringify({
-      state:locked?'accountChanged':'ready',busy:false,pending:0,scanned:126,lastSuccess:card.at,sources:['following'],
-      coverage:{first:true,at:card.at,inserted:118,gap,oldest:card.at-3600000},
-      items:empty?[]:[card],reduced:[{id:'hidden',title:'旧的隐藏卡片'}],
+      state:locked?'accountChanged':'ready',busy:false,pending,scanned:126,lastSuccess:card.at,sources:['following'],
+      coverage:{first:true,at:card.at,inserted:118,gap:true,oldest:card.at-3600000},
+      items,reduced:[{id:'hidden',title:'旧的隐藏卡片'}],
     })});
   });
   await page.goto('https://dashboard.invalid/');
+  await page.addStyleTag({content:readFileSync(join(wm,'src/styles/main.css'),'utf8').replace(/^@import .*$/gm,'')});
   await page.addStyleTag({content:outputFiles.find(f=>f.path.endsWith('.css')).text});
   await page.addScriptTag({content:outputFiles.find(f=>f.path.endsWith('.js')).text});
   await page.evaluate(()=>{
     const p=window.testPanel=new watch.XWatchPanel();
     const el=p.getElement();
+    el.querySelector('.panel-title').textContent='X · 值得跟进';
     el.style.cssText='width:310px;height:600px';
     document.body.append(el);
     p.notifyConnected();
   });
   const click=action=>page.click('[data-action="'+action+'"]');
+  const poll=()=>page.evaluate(()=>window.testPanel.fetchData());
+  const updates=()=>page.$eval('[data-action=updates]',el=>el.checkVisibility({visibilityProperty:true})?el.textContent:'');
   const waitText=(selector,value)=>page.waitForFunction((s,v)=>document.querySelector(s)?.textContent.includes(v),{},selector,value);
   await waitText('.xw-title','<img src=x>');
-  await waitText('.xw-status','回补 · 新增 118 条动态');
-  gap=true;
-  await page.evaluate(()=>window.testPanel.fetchData());
-  await waitText('.xw-status','尚未补齐');
+  assert.equal(await updates(),'');
+  assert.equal(await page.$('.xw-status, .xw-note, .xw-links, details, .xw-new'),null);
+  await waitText('.xw-meta','实践');
+  await waitText('.xw-change','新增测试');
+  await waitText('.xw-card','比较成本');
   assert.equal(await page.$('.xw-card img'),null);
   assert.equal(await page.$eval('.xw-title',e=>e.href),card.sources[0].url);
-  await page.click('.xw-links summary');
-  await waitText('.xw-links','节选');
+  assert.equal(await page.$eval('.xw-title',e=>e.target),'_blank');
   assert.equal(await page.$('.panel-tabs, .xw-reduced, [data-action=restore]'),null);
-  assert.doesNotMatch(await page.$eval('.panel-content',e=>e.textContent),/精选|少看|跟踪|旧的隐藏卡片/);
+  assert.doesNotMatch(await page.$eval('.panel-content',e=>e.textContent),
+    /精选|少看|跟踪|旧的隐藏卡片|关注|社区|@example|原帖与资料|节选|尚待复现|Luna|候选|采集|回补|尚未补齐/);
   assert.deepEqual(await page.$$eval('.xw-card button',els=>els.map(e=>e.textContent)),['标为已读']);
   const count=()=>page.$eval('.panel-count',e=>e.textContent);
   assert.equal(await count(),'1');
-  assert.ok(await page.$('.xw-card details[open]'));
+  await page.evaluate(()=>{window.first=document.querySelector('.xw-card');});
+  pending=0;
+  await poll();
+  assert.ok(await page.evaluate(()=>window.first===document.querySelector('.xw-card')));
   assert.ok(await page.$eval('.xw-card',e=>e.scrollWidth<=e.clientWidth+1));
   await click('read');
   await page.waitForSelector('article[data-read=true]');
   assert.equal(await count(),'0');
-  assert.ok(await page.$('.xw-card details[open]'));
+  assert.ok(await page.evaluate(()=>window.first===document.querySelector('.xw-card')));
   await waitText('[data-action=read]','标为未读');
   await click('read');
   await page.waitForSelector('article[data-read=false]');
@@ -83,21 +96,83 @@ try {
   await page.click('.xw-title');
   await page.waitForSelector('article[data-read=true]');
   assert.deepEqual(writes,[true,false,true]);
-  empty=true;
-  await page.evaluate(()=>window.testPanel.fetchData());
+  items=[];
+  await poll();
   await waitText('.panel-content','暂时没有值得跟进的新内容。');
   assert.equal(await page.$('.xw-card, .panel-tabs, .xw-reduced'),null);
-  empty=false;
+  const older=Array.from({length:12},(_,i)=>sample(String(20000+i),'实践记录 '+(i+1)));
+  items=[card,...older];
   await click('refresh');
   await page.waitForSelector('.xw-title');
+  assert.equal(await updates(),'');
+  const position=()=>page.evaluate(()=>[document.querySelector('.panel-content').scrollTop,
+    window.current.getBoundingClientRect().top,window.current.isConnected,document.activeElement===window.current]);
+  await page.evaluate(()=>{
+    window.current=document.querySelectorAll('.xw-title')[6];
+    window.current.focus({preventScroll:true});
+    const content=document.querySelector('.panel-content');
+    content.scrollTop=window.current.offsetTop-content.clientHeight/2;
+  });
+  const reading=await position();
+  assert.ok(reading[0]>0);
+  const first=sample('30001','自托管的网页搜索工具');
+  items=[first,...items];
+  await poll();
+  assert.equal(await updates(),'↑ 1 条更新');
+  assert.deepEqual(await position(),reading);
+  const newer=sample('30002','代码评审中的常见误区');
+  const revision={...card,at:card.at+1000,read:false,title:'实验有了新的结果',change:'增加了基准测试'};
+  items=[newer,first,revision,...older];
+  await poll();
+  await poll();
+  assert.equal(await updates(),'↑ 3 条更新');
+  assert.deepEqual(await position(),reading);
+  assert.equal(await count(),'15');
+  assert.equal(await page.$('.xw-new, [data-id="30001"]'),null);
+  // Reading the previous version must not mark its pending replacement read.
+  await page.$eval('[data-id="12345"]',el=>{
+    el.querySelector('button').click();
+    const title=el.querySelector('a');
+    title.addEventListener('click',e=>e.preventDefault());
+    title.click();
+  });
+  assert.deepEqual(await position(),reading);
+  await click('updates');
+  assert.equal(await updates(),'');
+  assert.equal(await page.$eval('.panel-content',e=>e.scrollTop),0);
+  assert.deepEqual(await page.$$eval('.xw-new .xw-title',els=>els.map(e=>e.textContent)),
+    [newer.title,first.title,revision.title]);
+  assert.equal(await page.$eval('.xw-title',e=>e.href),newer.sources[0].url);
+  assert.equal(await page.$eval('[data-id="12345"]',e=>e.dataset.read),'false');
+  assert.deepEqual(writes,[true,false,true]);
+  // At the top, background arrivals and read feedback also stay independent.
+  await page.evaluate(()=>{
+    document.querySelector('.panel').style.width='234px';
+    document.documentElement.style.setProperty('--wm-font-scale','1.35');
+    document.documentElement.dataset.theme='light';
+  });
+  const headerHeight=()=>page.$eval('.panel-header',el=>el.getBoundingClientRect().height);
+  const narrow=await headerHeight();
+  items.unshift(sample('30003','新一轮对比测试'));
+  await poll();
+  assert.equal(await headerHeight(),narrow);
+  assert.equal(await page.$eval('.xw-updates',el=>el.getAttribute('aria-label')),'查看 1 条更新');
+  await click('read');
+  await page.waitForSelector('[data-id="30002"][data-read=true]');
+  assert.deepEqual(writes,[true,false,true,true]);
+  assert.equal(await updates(),'↑ 1 条更新');
+  assert.equal(await page.$eval('.xw-title',e=>e.textContent),newer.title);
   offline=true;
-  await page.evaluate(()=>window.testPanel.fetchData());
+  await poll();
   assert.ok(await page.$('.xw-title'));
+  assert.equal(await updates(),'↑ 1 条更新');
   offline=false;locked=true;
-  await page.evaluate(()=>window.testPanel.fetchData());
+  await poll();
   await waitText('.xw-status','账号已更换');
   assert.doesNotMatch(await page.$eval('.xw-status',e=>e.textContent),/回补|118|关注|尚未补齐/);
   assert.equal(await page.$('article'),null);
+  assert.equal(await updates(),'');
+  assert.equal(await count(),'0');
   assert.deepEqual(errors,[]);
-  console.log('X Watch single feed, safe rendering, sources, read toggling, count, title, empty state, refresh and account lock passed.');
+  console.log('X Watch compact cards, read state, source links, stable scroll/focus, batched arrivals, revisions and account lock passed.');
 } finally {await browser.close();}

@@ -6,12 +6,47 @@
   line-height: 1.6;
   font-size: var(--xw-body);
 }
-.xw-status, .xw-meta, .xw-tools, .xw-note {
+.xw-status, .xw-meta, .xw-tools {
   color: var(--text-dim);
   font-size: var(--xw-meta);
 }
-.xw-status { padding: 6px 10px; border-bottom: 1px solid var(--border); }
+.xw-status { padding: 6px 10px; }
+/* Reserve the same space before updates arrive so the title never rewraps. */
+.xw-updates[hidden] { display: block; visibility: hidden; }
+.xw-updates {
+  flex: 0 0 8.4em;
+  padding: 3px 4px;
+  font: inherit;
+  font-size: var(--fs-xs);
+  line-height: 14px;
+  font-weight: var(--fw-strong);
+  color: var(--green-text, var(--green));
+  background: color-mix(in srgb, var(--green) 12%, transparent);
+  border: 0;
+  border-radius: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.xw-updates:hover { background: color-mix(in srgb, var(--green) 22%, transparent); }
+@container (max-width: 280px) {
+  .xw-updates { flex-basis: 4.4em; }
+  .xw-updates span { display: none; }
+}
+@container (width > 300px) {
+  [data-panel="x-watch"] .panel-count { min-width: calc(3ch + 12px); text-align: center; }
+}
 .xw-card { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.xw-new { animation: xw-arrival 5s ease-out; }
+@keyframes xw-arrival {
+  0%, 60% {
+    background-color: color-mix(in srgb, var(--green) 8%, transparent);
+    box-shadow: inset 3px 0 var(--green);
+  }
+  100% { background-color: transparent; box-shadow: inset 3px 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xw-new { animation-timing-function: step-end; }
+}
 .xw-card p { margin: 4px 0 0; }
 .xw-card strong, .xw-title { font-weight: var(--fw-strong); }
 .xw-title { display: block; margin-top: 3px; color: var(--text); text-decoration: none; }
@@ -24,10 +59,8 @@
 }
 .xw-meta time { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 .xw-meta b, .xw-change { color: var(--accent); }
-.xw-tools { margin-top: 6px; }
-.xw-links { margin-right: auto; min-width: 0; }
-.xw-links[open] { flex-basis: 100%; }
-.xw-links summary, .xw-action {
+.xw-tools { margin-top: 6px; justify-content: flex-end; }
+.xw-action {
   font: inherit;
   line-height: 28px;
   padding: 0;
@@ -36,7 +69,4 @@
   cursor: pointer;
   color: inherit;
 }
-.xw-links a { color: var(--accent); }
-.xw-links > a { display: block; }
-.xw-links div { line-height: 1.85; }
-.xw-card a:hover, .xw-links summary:hover, .xw-action:hover { color: var(--text); text-decoration: underline; }
+.xw-card a:hover, .xw-action:hover { color: var(--text); text-decoration: underline; }

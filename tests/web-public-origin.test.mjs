@@ -284,14 +284,16 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     const route = '/api/business/sources';
     assert.equal((await request(lan, route)).status,401);
     recordDecision(fixture,{source:'world-event',judgments:2,cost:.000041,elapsedMs:160});
+    recordDecision(fixture,{source:'zhihu-recommend',judgments:5,cost:.00012,elapsedMs:320});
     try {
       const response = await request(lan,route,{headers:{Cookie}});
       assert.equal(response.status,200);
       const {decisions} = JSON.parse(response.body);
       assert.equal(decisions.model,'typesafe/jev-1.14');
-      assert.equal(decisions.total.calls,1);
-      assert.equal(decisions.total.cost,.000041);
+      assert.equal(decisions.total.calls,2);
+      assert.equal(decisions.total.cost,.000161);
       assert.equal(decisions.sources.find(s=>s.id==='world-event').total.judgments,2);
+      assert.equal(decisions.sources.find(s=>s.id==='zhihu-recommend').today.judgments,5);
     } finally {
       await fs.unlink(path.join(fixture,'state/decisions/usage.sqlite'));
       await fs.rmdir(path.join(fixture,'state/decisions'));

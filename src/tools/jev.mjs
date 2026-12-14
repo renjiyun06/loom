@@ -9,7 +9,7 @@ export const model = 'typesafe/jev-1.14';
 const endpoint = 'https://openrouter.ai/api/alpha/decisions';
 const probability = p => Number.isFinite(p) && p >= 0 && p <= 1;
 
-function validAnswer(question, answer) {
+export function validAnswer(question, answer) {
   if (!answer || answer.type !== question.type) return false;
   if (answer.type === 'noul') return probability(answer.noul);
   if (answer.type === 'score') return Number.isFinite(answer.score);

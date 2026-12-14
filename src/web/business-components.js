@@ -154,8 +154,8 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
   const tasks = inventory?.schedules;
   const poolY = Math.max(366, 178 + (standalone.length + (tasks?.length ?? 0)) * 104);
   const monitor = sources?.worldText && node("world-monitor", "component", "World Monitor",
-    "新闻判断、生成与检索", instancesX, poolY, 205, 76,
-    "调用语义决策判断新闻类别、风险和报道倾向，通过模型调用生成文本和检索向量。");
+    "内容筛选、生成与检索", instancesX, poolY, 205, 76,
+    "调用语义决策判断新闻类别、风险和报道倾向，初筛知乎推荐。通过模型调用生成文本和检索向量。");
   const usage = sources?.decisions;
   if (usage) {
     const card = node("decisions", "component", "语义决策", "用量暂不可用", instancesX,
@@ -166,7 +166,7 @@ export function businessComponents({sessions, topology, sources, recentCount} = 
         ["今日费用",decisionCost(usage.today)],["本月费用",decisionCost(usage.month)],["平均耗时",decisionTime(usage.today)]];
       card.subtitle = card.callMetrics.map(pair => pair.join(" ")).join(" · ");
     }
-    if (monitor) edge("world-monitor-decisions", monitor, card, "新闻判断", "bottom", "top", .5, monitor.width / (2 * card.width));
+    if (monitor) edge("world-monitor-decisions", monitor, card, "新闻与知乎", "bottom", "top", .5, monitor.width / (2 * card.width));
   }
   if (monitor) {
     const embedding = sources.worldText.embeddings;

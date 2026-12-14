@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {startRecommendationService, classifyRecommendations} from '../src/tools/world-monitor-recommend.mjs';
+import {screenRecommendations} from '../src/tools/world-monitor-recommend-screen.mjs';
 
 class Pending extends Error {}
 const row={url:'https://www.zhihu.com/question/999/answer/111',kind:'回答',
@@ -16,7 +17,7 @@ const readOriginals=async urls=>({state:'ready',rows:urls.map(url=>({url,body:de
 function fixture(t, options) {
   const dir=mkdtempDisposableSync(join(tmpdir(),'recommend-'));
   const service=startRecommendationService(options.classify,Pending,{
-    directory:dir.path,tickMs:10,collect:async()=>feed,readOriginals,...options,
+    directory:dir.path,tickMs:10,collect:async()=>feed,readOriginals,judge:null,...options,
   });
   t.after(()=>{service.close();dir.remove();});
   return (action,body,query={})=>service.request(action,query,body);
@@ -26,6 +27,98 @@ async function until(check) {
   for(let i=0;i<150;i++) { if (check()) return; await delay(10); }
   assert.fail('Timed out waiting for the recommendation service');
 }
+
+const topic=skip=>({type:'choice',choice:skip>.5?'skip':'keep',probabilities:{skip,keep:1-skip}});
+
+test('only confident off-topic originals bypass Terra, with no metadata or feedback sent to Jev',async t=>{
+  const rows=[1,2,3].map(i=>({...row,url:row.url+i}));
+  const bodies=['不相关的全文。','可能跨领域的全文。','相关的全文。'];
+  const checks=[],jobs=[];
+  const call=fixture(t,{
+    collect:async()=>({...feed,rows}),
+    readOriginals:async urls=>({state:'ready',rows:urls.map((url,i)=>({url,body:bodies[i]}))}),
+    judge:async(spec,options)=>{
+      checks.push({spec,options});
+      return {answers:{post3:topic(.01),post1:topic(.99),post2:topic(.98)}};
+    },
+    classify:async(op,job)=>{
+      jobs.push(JSON.parse(job.messages[1].content));
+      if (jobs.length===1) throw new Pending();
+      return reply([0,1],2);
+    },
+  });
+  await until(()=>call().lastSuccess && !call().pending);
+  assert.equal(checks.length,1);
+  const {spec,options}=checks[0];
+  assert.equal(options.source,'zhihu-recommend');
+  assert.ok(options.signal instanceof AbortSignal);
+  assert.deepEqual(spec.state,{interests:call().rules.map(r=>r.criteria),posts:{
+    post1:{title:row.title,text:bodies[0]},post2:{title:row.title,text:bodies[1]},post3:{title:row.title,text:bodies[2]},
+  }});
+  assert.deepEqual(Object.keys(spec.questions),['post1','post2','post3']);
+  assert.equal(jobs.length,2);
+  assert.deepEqual(jobs[0],jobs[1]);
+  assert.deepEqual(jobs[0].posts.map(p=>[p.i,p.text]),[[0,bodies[1]],[1,bodies[2]]]);
+  assert.deepEqual(call().items.map(p=>p.url),rows.slice(1).map(r=>r.url));
+  assert.deepEqual(call().rules.map(r=>r.total),[2,2]);
+  const preview=call('preview',{criteria:call().rules[0].criteria});
+  assert.deepEqual([preview.checked,preview.matched],[3,2]);
+});
+
+test('all misses need no summaries, a new custom rule still rechecks the saved original locally',async t=>{
+  let checks=0,reads=0;
+  const jobs=[];
+  const call=fixture(t,{
+    readOriginals:async urls=>{reads++;return {state:'ready',rows:urls.map(url=>({url,body:'一个完整的生活故事。'}))};},
+    judge:async()=>{checks++;return {answers:{post1:topic(1)}};},
+    classify:async(op,job)=>{jobs.push(JSON.parse(job.messages[1].content));return reply([0]);},
+  });
+  await until(()=>call().lastSuccess && !call().pending);
+  assert.equal(jobs.length,0);
+  assert.equal(call().deferred,0);
+  assert.equal(call().items.length,0);
+  const {rule}=call('save',{name:'故事',criteria:'我的私人筛选偏好'});
+  await until(()=>call(undefined,undefined,{rule}).items.length===1);
+  assert.equal(checks,1);
+  assert.equal(reads,1);
+  assert.equal(jobs.length,1);
+  assert.equal(jobs[0].posts[0].text,'一个完整的生活故事。');
+  assert.equal(call(undefined,undefined,{rule}).items[0].summary,summary);
+});
+
+test('Jev timeouts, invalid or incomplete groups, and cancellation never count as misses',async()=>{
+  const rules=[{criteria:'兴趣'}], posts=[1,2].map(id=>({...row,id,detail:'完整正文'}));
+  const controller=new AbortController();
+  const screen=judge=>screenRecommendations(judge,rules,posts,controller.signal);
+  for (const judge of [
+    async()=>{throw Error('timeout');},
+    async()=>({answers:{post1:topic(1)}}),
+    async()=>({answers:{post1:topic(1),post2:topic(1.01)}}),
+    async()=>({answers:{post1:topic(1),post2:{...topic(.5),probabilities:{skip:.99,keep:.9}}}}),
+    async()=>{controller.abort();return {answers:{post1:topic(1),post2:topic(1)}};},
+  ]) assert.equal((await screen(judge)).size,0);
+});
+
+test('screen checks only complete short texts, with bounded groups and a shared deadline',async()=>{
+  const extra=['',detail,'https://example.org','@名字','13912345678','盐选专享'];
+  const bodies=[...Array(8).fill('短文'),...extra,'甲'.repeat(3200),'乙'.repeat(3200)];
+  const posts=bodies.map((detail,id)=>({...row,id,detail,feedbackReason:'私人备注'}));
+  const seen=[],signals=[];
+  let active=0,peak=0;
+  const skipped=await screenRecommendations(async(spec,{signal})=>{
+    seen.push(Object.values(spec.state.posts));
+    signals.push(signal);
+    peak=Math.max(peak,++active);
+    await delay(5);
+    active--;
+    return {answers:Object.fromEntries(Object.keys(spec.questions).map(key=>[key,topic(1)]))};
+  },[{criteria:'主题'}],posts,new AbortController().signal);
+  assert.equal(peak,2);
+  assert.equal(new Set(signals).size,1);
+  assert.ok(seen.every(part=>part.length<=6 && part.reduce((n,p)=>n+p.title.length+p.text.length,0)<=4800));
+  assert.deepEqual(new Set(seen.flat().map(p=>p.text)),new Set(['短文',...bodies.slice(-2)]));
+  assert.deepEqual(skipped,new Set([0,1,2,3,4,5,6,7,14,15]));
+});
 
 test('the worker receives complete originals including endings, without teasers, links, IDs or profile',async()=>{
   const batch={rules:[{criteria:'数学'}],posts:[{...row,profile:feed.profile,read:true,id:9,detail}]};

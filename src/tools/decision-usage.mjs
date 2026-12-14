@@ -4,7 +4,7 @@ import path from 'node:path';
 
 const filename = directory => path.join(directory, 'state', 'decisions', 'usage.sqlite');
 const shanghaiDay = time => new Date(time + 8*3600000).toISOString().slice(0,10);
-export const decisionSources = ['board','world-event','world-framing','general'];
+export const decisionSources = ['board','world-event','world-framing','zhihu-recommend','general'];
 
 // A single upsert shared by the short-lived GT commands and long-lived news service.
 // No prompts, model outputs, account identifiers or credentials are stored here.

@@ -1179,14 +1179,14 @@ async function verifyWorldCallMetrics(page, origin) {
     const decision = selector + ' [data-node-id="decisions"]';
     assert.equal(await page.$(decision + ' .bc-tag-text'), null);
     const link = selector + ' [data-edge-id="world-monitor-decisions"]';
-    assert.equal(await page.$eval(link + ' .bc-edge-label', el => el.textContent), '新闻判断');
+    assert.equal(await page.$eval(link + ' .bc-edge-label', el => el.textContent), '新闻与知乎');
     assert.equal(await page.$eval(link + ' .bc-edge-line', el => el.hasAttribute('marker-end') && el.getTotalLength() > 0), true);
     assert.equal(await page.$eval(decision + ' .bc-reader-toggle', el => getComputedStyle(el).pointerEvents !== 'none'), true);
     assert.deepEqual(await read('decisions'), ['今日调用','8','今日判断','32','今日费用','$0.000123','本月费用','$0.45*','平均耗时','500 ms']);
     await page.$eval(decision + ' .bc-reader-toggle', b => b.click());
     await page.waitForSelector(decision + ' table', {visible:true});
     assert.equal(await page.$eval(decision + ' .bc-decision-model', el => el.textContent), 'Jev 1.14');
-    assert.match(await page.$eval(decision + ' tbody', el => el.textContent), /画板讲解.*新闻类别与风险.*媒体报道倾向/);
+    assert.match(await page.$eval(decision + ' tbody', el => el.textContent), /画板讲解.*新闻类别与风险.*媒体报道倾向.*知乎推荐初筛/);
     assert.equal(await page.$eval(decision + ' .bc-decisions', body => body.scrollWidth <= body.clientWidth+1), true);
     assert.equal(await page.$eval(decision + ' tfoot td', cell => cell.textContent), '8');
     assert.match(await page.$eval(decision + ' tfoot', footer => footer.textContent), /失败 0 次，含超时 0 次/);
@@ -4355,7 +4355,7 @@ async function run() {
       const month = {...today,calls:39,cost:.45,unpriced:1,failures:1,timeouts:1};
       const zero = {calls:0,judgments:0,elapsedMs:0,cost:0,failures:0,timeouts:0,unpriced:0};
       business.decisions = {model:'typesafe/jev-1.14',since:Date.now(),today,month,total:month,
-        sources:[{id:'board',today,month,total:month}, ...['world-event','world-framing','general'].map(id=>({id,today:zero,month:zero,total:zero}))]};
+        sources:[{id:'board',today,month,total:month}, ...['world-event','world-framing','zhihu-recommend','general'].map(id=>({id,today:zero,month:zero,total:zero}))]};
       business.worldText = {groups:[{id:'luna', model:'gpt-6-luna', desired:2, running:2, queued:12345678,
         calls:1234568992, succeeded:1234568987, failed:2, interrupted:1, elapsedMs:1000, characters:100, workers:[
           {id:'wm-luna-01', state:'running', calls:1234567890, succeeded:1234567889, failed:0, interrupted:0},

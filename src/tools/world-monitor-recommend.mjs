@@ -2,6 +2,8 @@ import {mkdirSync} from 'node:fs';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {root} from './paths.mjs';
+import {decide} from './jev.mjs';
+import {screenRecommendations} from './world-monitor-recommend-screen.mjs';
 import {openFollowLogin} from './world-monitor-follow-browser.mjs';
 import {collectRecommendations,readRecommendationOriginals} from './world-monitor-recommend-browser.mjs';
 
@@ -113,7 +115,7 @@ function groups(posts) {
 export function startRecommendationService(classify,PendingError,{
   directory=path.join(root,'state/worldmonitor/private'),
   collect=collectRecommendations, readOriginals=readRecommendationOriginals, login=openFollowLogin,
-  now=Date.now, tickMs=15_000,
+  now=Date.now, tickMs=15_000, judge=decide,
 }={}) {
   mkdirSync(directory,{recursive:true});
   const store=openRecommendations(path.join(directory,'zhihu-recommend.sqlite'));
@@ -148,7 +150,13 @@ export function startRecommendationService(classify,PendingError,{
       if (cached.length) {
         store.commit({...batch,posts:cached},cached.map(p=>reuse.get(p.id).matches),cached.map(p=>reuse.get(p.id).summary));
       }
-      const missing=posts.filter(p=>!reuse?.has(p.id));
+      let missing=posts.filter(p=>!reuse?.has(p.id));
+      if (missing.length && batch.screenIds) {
+        const candidates=missing.filter(p=>batch.screenIds.includes(p.id));
+        const skipped=await screenRecommendations(judge,rules,candidates,signal);
+        if (!active()) return;
+        missing=store.finishScreen(skipped);
+      }
       const outcomes=await Promise.allSettled(groups(missing).map(async part=>{
         const job={rules,posts:part,attempt};
         try {

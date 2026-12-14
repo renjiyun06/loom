@@ -306,6 +306,60 @@ test('the disk store resumes outstanding full-text analysis, and an intentionall
   assert.deepEqual(urls(db.nextBatch().posts), [answer(1).url]);
 });
 
+test('screened misses need no summary, survive restart and remain available for rule edits', t=>{
+  const folder=mkdtempDisposableSync(join(tmpdir(),'loom-recommend-screen-'));
+  const file=join(folder.path,'test.sqlite');
+  let db=openRecommendations(file);
+  t.after(()=>{db.close();folder.remove();});
+  collect(db,feed(answer(1),answer(2),answer(3)),start);
+  const {posts,rules,screenIds}=db.nextBatch();
+  const [a,b,c]=posts;
+  assert.deepEqual(screenIds,[a.id,b.id,c.id]);
+  const remaining=db.finishScreen(new Set([b.id]));
+  assert.deepEqual(remaining.map(p=>p.id),[a.id,c.id]);
+  db.close();
+  db=openRecommendations(file);
+  const resumed=db.nextBatch();
+  assert.deepEqual(resumed.posts,remaining);
+  assert.equal(resumed.screenIds,undefined);
+  assert.equal(db.snapshot().pending,2);
+  for (const r of rules) assert.equal(db.decision(r.id,b.id),0);
+  const missed=db.recent(start).find(p=>p.id===b.id);
+  assert.equal(missed.summary,null);
+  assert.equal(missed.detail,body);
+  decide(db,resumed,[[0],[]]);
+  assert.equal(db.nextBatch(),null);
+  db.saveRule({id:rules[0].id,name:'数学',criteria:'新的主题'},start);
+  const again=db.nextBatch();
+  assert.equal(again.screenIds,undefined);
+  assert.ok(again.posts.some(p=>p.id===b.id));
+  assert.equal(db.decision(rules[0].id,b.id),null);
+  assert.equal(db.decision(rules[1].id,b.id),0);
+});
+
+test('late Jev misses cannot overwrite edited rules or screen private criteria and retries', t=>{
+  const db=open(t);
+  collect(db,feed(answer(1)),start);
+  const {posts:[a],rules:[math,tech]}=db.nextBatch();
+  db.saveRule({id:math.id,name:'新标准',criteria:'自定义偏好'},start);
+  db.finishScreen(new Set([a.id]));
+  assert.equal(db.decision(math.id,a.id),null);
+  assert.equal(db.decision(tech.id,a.id),0);
+  const edited=db.nextBatch();
+  assert.equal(edited.screenIds,undefined);
+  decide(db,edited,[[0]]);
+  collect(db,feed(answer(2)),start);
+  assert.equal(db.nextBatch().screenIds,undefined);
+  decide(db,db.nextBatch(),[[]]);
+  db.removeRule(math.id);
+  collect(db,feed(answer(3)),start);
+  assert.ok(db.nextBatch().screenIds);
+  db.finishScreen(new Set());
+  assert.equal(db.nextBatch().screenIds,undefined);
+  db.deferBatch(db.nextBatch(),start);
+  assert.equal(db.nextBatch(3,1000,start+day).screenIds,undefined);
+});
+
 test('a different account sees no private rules or posts and cannot pollute the original history', t => {
   const db = open(t);
   collect(db,feed(answer(1)), start);

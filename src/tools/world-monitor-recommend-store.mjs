@@ -223,23 +223,48 @@ export function openRecommendations(file) {
     const rules = db.prepare(`SELECT r.id,r.criteria FROM matches m JOIN rules r ON r.id=m.rule
       WHERE m.post=? AND m.hit IS NULL ORDER BY r.rowid LIMIT 8`).all(first.post);
     // Keep private votes and notes out of the durable classification job.
-    const ready = db.prepare(`SELECT p.id,p.url,p.title,p.kind,p.author,p.detail,p.attempt
+    const ready = db.prepare(`SELECT p.id,p.url,p.title,p.kind,p.author,p.detail,p.attempt,
+        p.summary IS NULL AND p.attempt=0 AND NOT EXISTS
+          (SELECT 1 FROM matches l WHERE l.post=m.post AND (l.legacy=1 OR l.hit IS NOT NULL)) AS fresh
       FROM matches m JOIN posts p ON p.id=m.post
       WHERE m.rule=? AND m.hit IS NULL AND p.detail IS NOT NULL AND p.retryAt<=?
       ORDER BY EXISTS(SELECT 1 FROM matches l WHERE l.post=m.post AND l.legacy=1) DESC,
         (p.retryAt>0) DESC,m.post DESC LIMIT ?`);
-    const posts = [];
+    const posts = [], freshIds = [];
     let size=0, attempt=0;
-    for (const post of ready.iterate(rules[0].id,now,maxPosts)) {
+    for (const {fresh,...post} of ready.iterate(rules[0].id,now,maxPosts)) {
       // A long original goes in its own job; never trim it to fit the budget.
       if (posts.length && size+post.detail.length>maxChars) break;
       posts.push(post);
+      if (fresh) freshIds.push(post.id);
       size+=post.detail.length;
       attempt=Math.max(attempt,post.attempt);
     }
     const batch = {rules,posts,attempt};
+    // Only the built-in, public rubrics have been vetted for the external
+    // topic check. Never forward a reader's custom criteria or draft.
+    if (freshIds.length && rules.every(r=>starterRules.some(([,criteria])=>criteria===r.criteria)))
+      batch.screenIds=freshIds;
     set('batch',batch);
     return batch;
+  }
+  // Finish the screen before submitting any text jobs. On restart the remaining
+  // posts must stay grouped exactly as they were, even after a Jev timeout.
+  function finishScreen(skipped) {
+    return atomic(() => {
+      const queued=get('batch');
+      const eligible=new Set(queued.screenIds);
+      const miss=db.prepare(`UPDATE matches SET hit=0 WHERE post=? AND rule=? AND hit IS NULL AND legacy=0
+        AND EXISTS (SELECT 1 FROM rules WHERE id=matches.rule AND criteria=?)`);
+      queued.posts=queued.posts.filter(p=>{
+        if (!eligible.has(p.id) || !skipped.has(p.id)) return true;
+        for (const r of queued.rules) miss.run(p.id,r.id,r.criteria);
+        return false;
+      });
+      delete queued.screenIds;
+      set('batch',queued.posts.length ? queued : null);
+      return queued.posts;
+    });
   }
   function commit(batch, result, summaries) {
     if (!Array.isArray(result) || result.length!==batch.posts.length ||
@@ -314,5 +339,5 @@ export function openRecommendations(file) {
       items, more:posts.length>count};
   }
   return {get,set,record,saveRule,removeRule,markRead,setFeedback,recent,decision,needsOriginals,recordOriginals,
-    nextBatch,deferBatch,commit,snapshot,prune,close:()=>db.close()};
+    nextBatch,finishScreen,deferBatch,commit,snapshot,prune,close:()=>db.close()};
 }

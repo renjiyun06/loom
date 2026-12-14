@@ -722,7 +722,8 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     periods.setAttribute("aria-label","统计周期");
     const content = element("div");
     let period = "today", data, last;
-    const names = {board:"画板讲解", "world-event":"新闻类别与风险", "world-framing":"媒体报道倾向", general:"通用调用"};
+    const names = {board:"画板讲解", "world-event":"新闻类别与风险", "world-framing":"媒体报道倾向",
+      "zhihu-recommend":"知乎推荐初筛", general:"通用调用"};
     for (const [id,label] of [["today","今日"],["month","本月"],["total","累计"]]) {
       const button = element("button","",label);
       button.type = "button";
@@ -796,7 +797,7 @@ function createBusinessSessionDetails({api, sessions, renderReply, openSummaries
     }
     const textMetrics = metrics("Loom 文字会话","字符");
     const embeddingMetrics = metrics(WORLD_VECTOR_NAME,"条向量");
-    body.append(element("p","bc-model-note","平均值按成功结果计算，耗时包含排队。文字统计含已有任务，向量统计从接入 Loom 起累计。Jev 新闻判断的用量见「语义决策」。"));
+    body.append(element("p","bc-model-note","平均值按成功结果计算，耗时包含排队。文字统计含已有任务，向量统计从接入 Loom 起累计。新闻判断和知乎推荐初筛的 Jev 用量见「语义决策」。"));
     body.append(element("h4","bc-pool-heading","文字会话并发设置"));
     const notice = element("p", "bc-pool-notice");
     notice.setAttribute("role", "status");

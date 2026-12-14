@@ -148,7 +148,7 @@ test('Semantic decisions are independent of the catalog and only World Monitor l
       assert.equal(find('programs').subtitle, '2 项已接入');
     }
     const links = edges.filter(e => e.target === card.id || e.source === card.id);
-    assert.deepEqual(links.map(e => [e.source, e.target, e.label]), [['world-monitor','decisions','新闻判断']]);
+    assert.deepEqual(links.map(e => [e.source, e.target, e.label]), [['world-monitor','decisions','新闻与知乎']]);
     assert.ok(card.y > monitor.y + monitor.height);
     assert.equal(monitor.x + monitor.width * links[0].fromPort, card.x + card.width * links[0].toPort);
     assert.ok(nodes.every(n => n === card || n.x + n.width <= card.x || card.x + card.width <= n.x ||

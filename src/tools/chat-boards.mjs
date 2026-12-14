@@ -627,6 +627,14 @@ function checkMovingRims(doc, steps) {
   }
 }
 
+// Layout checks operate on a document, independently of where it is stored.
+export async function checkDocumentLayout(document,steps) {
+  if (!needsLabelCheck(document)) return;
+  const {checkBoardLabels}=await import('./board-label-check.mjs');
+  try { return await checkBoardLabels({document,steps}); }
+  catch (error) { fail(400,(document.bodies?.length || document.guideRims?.length ? '画板发布检查未通过。' : '画板标注检查未通过。')+error.message); }
+}
+
 export async function checkedBoardOperation(directory, chat, req, author = 'assistant',
   judge = (spec, signal) => decide(spec, {directory, signal, source:'board'})) {
   if (!['create','save','replay'].includes(req.operation)) return boardOperation(directory,chat,req,author);
@@ -634,11 +642,8 @@ export async function checkedBoardOperation(directory, chat, req, author = 'assi
   const prepared = transactBoard(directory, chat, request, author, 'prepare');
   if (!prepared.preview && !prepared.captions) return prepared;
   const diagnostics = {};
-  if (prepared.preview) {
-    const {checkBoardLabels}=await import('./board-label-check.mjs');
-    try { diagnostics.labelLayout=await checkBoardLabels(prepared.preview); }
-    catch (error) { fail(400,(prepared.preview.document.bodies?.length || prepared.preview.document.guideRims?.length ? '画板发布检查未通过。' : '画板标注检查未通过。')+error.message); }
-  }
+  if (prepared.preview)
+    diagnostics.labelLayout=await checkDocumentLayout(prepared.preview.document,prepared.preview.steps);
   if (prepared.captions)
     diagnostics.captionReview = await reviewBoardCaptions(prepared.captions, judge, check);
   // Recheck the base revision/immutable replay after the asynchronous preflight.
@@ -763,14 +768,6 @@ function transactBoard(directory, chat, req, author, phase) {
         row = rowAt.get(chat, id, req.revision);
         if (row?.revision !== req.revision) fail(404, '找不到指定画板版本。');
       }
-    }
-    // A standalone turn owns its frozen draft until the validated answer is
-    // committed. A late response must never replace a newer board or draft.
-    if (req.workspaceToken && req.operation === 'save') {
-      const completed = db.prepare(`UPDATE board_workspace SET state='idle',draft=NULL,request=NULL,
-        writes=writes+1,base=? WHERE chat=? AND id=? AND token=? AND state='running' AND base=?`)
-        .run(row.revision,chat,id,req.workspaceToken,head.revision);
-      if (!completed.changes) fail(409,'画板已变更，本次结果没有覆盖它。');
     }
     const document = JSON.parse(row.doc);
     const firstReplay = ['create', 'replay', 'read'].includes(req.operation) &&

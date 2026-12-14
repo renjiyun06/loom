@@ -1135,9 +1135,11 @@ class ChatBoard extends BoardScene {
           this.editBtn.setAttribute('aria-expanded', 'true');
         }
       }
-      if (!this.fitted) this.fit();
     }
+    // The active toolset can wrap to a second row in a standalone panel.
+    // Measure the drawing area after its controls have their final height.
     this.status();
+    if (r.doc && !this.fitted) this.fit();
     this.draw();
   }
   status() {
@@ -1542,10 +1544,9 @@ class ChatBoard extends BoardScene {
   }
 }
 customElements.define('loom-chat-board', ChatBoard);
-// Independent selections and autosaves must not become attachments on the
-// next chat message, even if that thread is showing the very same board.
-export function mountBoardEditor(slot, chat, id, api, url) {
-  const scope = 'space:' + chat + ':' + id;
+// Share the drawing tools, with a selection scope separate from Chat.
+export function mountBoardEditor(slot, session, id, api, url) {
+  const scope = 'space:' + session + ':' + id;
   const key = scope + '/' + id;
   const cached = records.get(key);
   const r = cached ?? {chat:scope,id,url,standalone:true,revision:0,undo:[],views:new Set()};
@@ -1560,9 +1561,9 @@ export function mountBoardEditor(slot, chat, id, api, url) {
       removeReference(scope,id);
     },
     async prepare() {
-      if (!slot.noteForm.hidden || slot.replay || slot.drag) throw new Error('请先完成编辑或退出回放。');
+      if (!slot.noteForm.hidden || slot.replay || slot.drag) throw new Error('请先完成画板上的编辑。');
       const selection = await messageReference(scope);
-      if (!r.doc || r.error || r.saving || r.dirty) throw new Error(r.error || '请等画板保存完成后再提交。');
+      if (!r.doc || r.error || r.saving || r.dirty) throw new Error(r.error || '请等画板保存完成。');
       return {baseRevision:r.revision,selectedIds:selectionIds(selection)};
     },
     close() {

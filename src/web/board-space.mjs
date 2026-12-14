@@ -2,10 +2,10 @@ import {BoardScene} from './board-scene.mjs';
 import {mountBoardEditor} from './chat-board.mjs';
 
 const $ = id => document.getElementById('bs'+id);
-const keyOf = b => b.chat+'/'+b.id;
+const keyOf = b => b.session+'/'+b.id;
 const pathOf = b => 'board-space/'+keyOf(b);
 const active = state => state==='queued' || state==='running';
-const storageKey = 'loom:board-space:1';
+const storageKey = 'loom:board-space:2';
 const post = body => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const width = 284, height = 208, gap = 28;
 const stepX = width+gap, stepY = height+gap;
@@ -39,7 +39,7 @@ class BoardPreview extends BoardScene {
 }
 customElements.define('loom-board-preview',BoardPreview);
 
-export function createBoardSpace({api,chatPath}) {
+export function createBoardSpace({api}) {
   const canvas=$('Canvas'),world=$('World'),search=$('Search');
   const gridStep=parseFloat(getComputedStyle(canvas).getPropertyValue('--business-grid-step'));
   // A panel may need more room than its thumbnail. Remember that offset only
@@ -94,7 +94,7 @@ export function createBoardSpace({api,chatPath}) {
       count++;
     }
     $('Count').textContent=filter ? count+' / '+cards.size : String(count);
-    notice(count ? '' : filter ? '没有找到匹配的画板' : '还没有画板。可以在会话里说「我们去画板上讨论」。');
+    notice(count ? '' : filter ? '没有找到匹配的画板' : '还没有独立画板。');
     paint();
   }
   function zoom(scale,at={x:canvas.clientWidth/2,y:canvas.clientHeight/2},from=at) {
@@ -249,7 +249,7 @@ export function createBoardSpace({api,chatPath}) {
       tile.panel=$('Panel').content.firstElementChild.cloneNode(true);
       tile.append(tile.panel);
       tile.panel.querySelector('.bs-collapse').onclick=()=>collapse(tile);
-      tile.editor=editBoard(tile.data,api,chatPath,tile.panel);
+      tile.editor=editBoard(tile.data,api,tile.panel);
       if (!opened.has(keyOf(tile.data))) opened.set(keyOf(tile.data),null);
       undo=null;
     }
@@ -273,7 +273,10 @@ export function createBoardSpace({api,chatPath}) {
     tile.tag.className='bs-status';
     const heading=document.createElement('div');
     heading.className='bs-heading';
-    heading.append(tile.caption,tile.tag);
+    const owner=document.createElement('span');
+    owner.className='bs-owner';
+    owner.textContent='会话 '+data.session;
+    heading.append(tile.caption,tile.tag,owner);
     tile.cover.append(heading,tile.preview);
     tile.append(tile.cover);
     tile.cover.onclick=e=>{
@@ -309,7 +312,7 @@ export function createBoardSpace({api,chatPath}) {
       const tile=cards.get(key) ?? makeCard(data);
       tile.data=data;
       tile.caption.textContent=tile.cover.title=data.title;
-      tile.tag.textContent=active(data.state)?'处理中':data.state==='failed'?'提交未完成':data.draft?'草稿':'';
+      tile.tag.textContent=active(data.state)?'处理中':data.state==='failed'?'可重试':data.draft?'草稿':'';
       tile.tag.dataset.state=data.state;
       tile.tag.hidden=!tile.tag.textContent;
       ordered.push([key,tile]);
@@ -460,26 +463,20 @@ export function createBoardSpace({api,chatPath}) {
   return {show,hide};
 }
 
-function editBoard({chat,id,title},api,chatPath,panel) {
+function editBoard({session,id,title},api,panel) {
   const field=name=>panel.querySelector('.bs-'+name);
-  const path=pathOf({chat,id}), question=field('question'), submit=field('submit'), discard=field('discard');
+  const path=pathOf({session,id}), submit=field('submit');
   const heading=field('title'), status=field('status'), message=field('message');
   function notice(text='') {
     message.textContent=text;
     message.hidden=!text;
   }
   const viewer=document.createElement('loom-chat-board');
-  const draftKey='loom:question:'+path;
   let closed=false, submitting=false, polling=false, state=null, editor;
   heading.textContent=heading.title=title;
-  submit.disabled=question.disabled=true;
-  discard.hidden=true;
-  question.value=sessionStorage.getItem(draftKey) ?? '';
-  question.oninput=()=>{
-    if (!state?.stale) notice();
-    if (question.value) sessionStorage.setItem(draftKey,question.value);
-    else sessionStorage.removeItem(draftKey);
-  };
+  field('owner').textContent='会话 '+session;
+  submit.title='交给 '+session+' 处理';
+  submit.setAttribute('aria-label',submit.title);
   function update(result) {
     if (closed || (state && result.revision<state.revision)) return;
     const returned=active(state?.state) && result.state==='idle';
@@ -487,23 +484,18 @@ function editBoard({chat,id,title},api,chatPath,panel) {
     state=result;
     if (result.document) heading.textContent=heading.title=result.document.title;
     status.dataset.state=result.state;
-    if (result.state==='failed' && !question.value && result.question) question.value=result.question;
     if (first || returned || result.state==='idle') notice();
     const locked=active(result.state) || submitting;
-    viewer.inert=locked || result.stale;
-    question.disabled=submit.disabled=locked || result.stale;
-    discard.hidden=locked || !result.stale;
-    status.textContent=locked ? '等待会话交回…' : result.stale ? '原板已更新' :
-      result.state==='failed' ? '未完成，可重试' : result.draft ? '草稿已保存' : returned ? '会话已交回' : '';
-    if (result.stale && !locked) notice('另一处修改了原画板。当前保留你的草稿，载入原板会放弃这份草稿。');
-    else if (result.state==='failed') notice('本次提交没有完成，内容仍在。可以继续编辑后重试。');
+    viewer.inert=submit.disabled=locked;
+    status.textContent=locked ? '处理中' : result.state==='failed' ? '可重试' :
+      result.draft ? '草稿已保存' : returned ? '已交回' : '';
+    if (result.state==='failed') notice('处理未完成，画板仍在。可以继续编辑或重试。');
     if (returned) {
       editor.resetSelection();
       viewer.fitted=false;
     }
   }
-  async function send(url,options) {
-    if (url.includes('?replay=')) return api(url,options);
+  async function send(_url,options) {
     const result=await api(path,options);
     update(result);
     return result;
@@ -524,46 +516,32 @@ function editBoard({chat,id,title},api,chatPath,panel) {
     if (submitting || !state || active(state.state)) return;
     submitting=true;
     submit.disabled=true;
-    question.disabled=true;
     notice();
     try {
       const selection=await editor.prepare();
       if (closed) return;
-      const text=question.value.trim();
-      if (!text && !selection.selectedIds.length && !state.draft) throw new Error('请先修改画板、选择对象或写下问题。');
+      if (!selection.selectedIds.length && !state.draft) throw new Error('请先修改画板或选中对象。');
       viewer.inert=true;
-      const result=await api(path+'/submit',post({...selection,question:text}));
-      sessionStorage.removeItem(draftKey);
-      if (closed) return;
-      question.value='';
+      const result=await api(path+'/submit',post(selection));
       update(result);
     } catch (e) {
       if (!closed) notice(e.message);
     } finally {
       submitting=false;
       if (!closed) {
-        viewer.inert=active(state.state) || state.stale;
-        submit.disabled=question.disabled=active(state.state) || state.stale;
+        viewer.inert=submit.disabled=active(state.state);
         if (!submit.disabled && state.state==='idle' && state.draft) status.textContent='草稿已保存';
         void poll();
       }
     }
   };
-  discard.onclick=async()=>{
-    if (!state?.stale || !confirm('放弃这份草稿，载入原画板的最新内容？')) return;
-    try {
-      await api(path+'/discard',post({baseRevision:state.revision}));
-      if (!closed) { notice(); await editor.refresh(); }
-    } catch (e) { if (!closed) notice(e.message); }
-  };
   field('editor').replaceChildren(viewer);
-  editor=mountBoardEditor(viewer,chat,id,send,chatPath('boards',chat));
+  editor=mountBoardEditor(viewer,session,id,send,path);
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
   return {poll,close(){
     closed=true;
     clearInterval(timer);
     editor.close();
-    question.value='';
-    question.oninput=submit.onclick=discard.onclick=null;
+    submit.onclick=null;
   }};
 }

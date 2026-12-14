@@ -899,7 +899,7 @@ function syncWorkspacePage() {
     if (boardSpace) boardSpace.show(location.hash);
     else if (!boardSpaceLoad) {
       boardSpaceLoad = import("./board-space.mjs").then(({createBoardSpace}) => {
-        boardSpace = createBoardSpace({api,chatPath});
+        boardSpace = createBoardSpace({api});
         if (workspacePage === "boards") boardSpace.show(location.hash);
       }).catch(() => {
         boardSpaceLoad = null;

@@ -1,46 +1,71 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempDisposableSync} from 'node:fs';
+import {mkdtempDisposableSync,readdirSync} from 'node:fs';
+import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {boardOperation,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
-import {workspaceBoard,listBoards,claimTurn,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
+import {createWorkspaceBoard,workspaceBoard,listBoards,claimTurn,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
 
-function workspace(t) {
+const doc={title:'书房',marks:[
+  {id:'mDesk',type:'text',x:1,y:2,text:'桌子'},
+  {id:'mOld',type:'text',x:4,y:2,text:'椅子'},
+]};
+function directory(t) {
   const tmp=mkdtempDisposableSync(join(tmpdir(),'loom-board-'));
   t.after(()=>tmp.remove());
-  const {path:root}=tmp;
-  const doc={title:'书房',marks:[{id:'mDesk',type:'text',x:1,y:2,text:'桌子'},{id:'mOld',type:'text',x:2,y:2,text:'椅子'}]};
-  const create=chat=>boardOperation(root,chat,{operation:'create',message:'first',key:'sample',document:doc});
-  const {id,document}=create('cedar');
+  return tmp.path;
+}
+async function workspace(t) {
+  const root=directory(t);
+  const {id}=await createWorkspaceBoard(root,'cedar',doc);
   const board=(op,input)=>workspaceBoard(root,'cedar',id,op,input);
-  const chat=()=>boardOperation(root,'cedar',{operation:'read',id});
-  return {root,id,document,create,board,chat};
+  return {root,id,board,document:board('read').document};
 }
 
-test('overview respects registered sources; drafts and selections stay out of chat until the result', async t=>{
-  const {root,id,document,create,board,chat}=workspace(t);
-  create('main');create('private');
-  assert.deepEqual(listBoards(root,['main','cedar']).map(r=>r.chat),['main','cedar']);
+test('a chat board never appears in the workspace, even under the same owner and title',async t=>{
+  const root=directory(t);
+  const chat=req=>boardOperation(root,'cedar',req);
+  const before=chat({operation:'create',message:'first',key:'sample',document:doc});
+  assert.deepEqual(listBoards(root),[]);
+  await assert.rejects(createWorkspaceBoard(root,'../cedar',doc),{status:400});
+  const {id}=await createWorkspaceBoard(root,'cedar',doc);
+  assert.notEqual(id,before.id);
+  await createWorkspaceBoard(root,'main',doc);
+  assert.deepEqual(listBoards(root).map(r=>r.session),['main','cedar']);
   assert.throws(()=>workspaceBoard(root,'main',id,'read'),{status:404});
+  assert.throws(()=>workspaceBoard(root,'cedar',before.id,'read'),{status:404});
+  assert.throws(()=>chat({operation:'read',id}),{status:404});
+  const {token}=workspaceBoard(root,'cedar',id,'submit',{baseRevision:1,selectedIds:['mDesk']});
+  const turn=claimTurn(root,token);
+  await finishTurn(root,token,{...turn.document,title:'新书房'});
+  const unchanged=chat({operation:'read',id:before.id});
+  assert.equal(unchanged.revision,before.revision);
+  assert.deepEqual(unchanged.document,before.document);
+  assert.deepEqual(pendingBoardChanges(root,'cedar'),[]);
+});
+
+test('only edits or selections can trigger a turn and selections belong to this draft',async t=>{
+  const {root,id,document,board}=await workspace(t);
+  assert.throws(()=>board('submit',{baseRevision:1}),{status:400});
   const next=structuredClone(document);
   next.marks[0].x=5;
   next.marks[1]={id:'mNote',type:'text',x:1,y:2,text:'桌子能挪开吗？'};
   const saved=board('save',{baseRevision:1,document:next});
   assert.ok(saved.draft);
   assert.equal(board('read').document.marks[0].x,5);
-  assert.deepEqual(chat().document,document);
-  assert.deepEqual(pendingBoardChanges(root,'cedar'),[]);
   assert.throws(()=>board('save',{baseRevision:1,document}),{status:409});
-  const input={baseRevision:saved.revision,question:'看看这里',selectedIds:['mDesk']};
+  const input={baseRevision:saved.revision,selectedIds:['mDesk','mDesk']};
+  assert.throws(()=>board('submit',{...input,question:'看看这里'}),{status:400});
   assert.throws(()=>board('submit',{...input,selectedIds:['mOld']}),{status:409});
   const {token}=board('submit',input);
   assert.throws(()=>board('submit',input),{status:409});
   assert.equal(pendingTurns(root)[0].token,token);
   const turn=claimTurn(root,token);
-  assert.equal(turn.chat,'cedar');
+  assert.equal(turn.session,'cedar');
+  assert.equal(turn.id,id);
   assert.deepEqual(turn.selectedIds,['mDesk']);
-  assert.equal(turn.question,input.question);
+  assert.equal('question' in turn,false);
   assert.deepEqual(turn.previous,document);
   assert.deepEqual(turn.userChanges,{added:['mNote'],modified:['mDesk'],removed:['mOld']});
   assert.deepEqual(turn.document,next);
@@ -51,48 +76,53 @@ test('overview respects registered sources; drafts and selections stay out of ch
   assert.equal(failTurn(root,token),false);
   assert.equal(board('status').state,'idle');
   assert.equal(board('status').draft,false);
-  assert.deepEqual(chat().document,turn.document);
+  assert.deepEqual(board('read').document,turn.document);
   assert.deepEqual(pendingTurns(root),[]);
-  assert.deepEqual(pendingBoardChanges(root,'cedar'),[]);
-  await assert.rejects(finishTurn(root,token,document),{status:409});
-  assert.throws(()=>board('submit',input),{status:409});
 });
 
-test('a question without edits can be retried; late answers cannot replace newer work',async t=>{
-  const {root,board,document,id,chat}=workspace(t);
-  assert.throws(()=>board('submit',{baseRevision:1}),{status:400});
-  const {token}=board('submit',{baseRevision:1,question:'能再解释一下吗？'});
-  assert.deepEqual(claimTurn(root,token).userChanges,{added:[],modified:[],removed:[]});
+test('failed turns keep edits and a late answer cannot replace a retry',async t=>{
+  const {root,document,board}=await workspace(t);
+  const next={...document,title:'新布局'};
+  const draft=board('save',{baseRevision:1,document:next});
+  const {token}=board('submit',{baseRevision:draft.revision});
+  claimTurn(root,token);
   assert.equal(failTurn(root,token,true),false);
   await assert.rejects(finishTurn(root,token,{title:'',marks:[]}),{status:400});
   assert.equal(failTurn(root,token),true);
-  assert.equal(board('read').question,'能再解释一下吗？');
-  const draft=board('save',{baseRevision:board('status').revision,document:{...document,title:'新布局'}});
-  const retry=board('submit',{baseRevision:draft.revision});
+  assert.deepEqual(board('read').document,next);
+  const retry=board('submit',{baseRevision:board('status').revision});
   assert.notEqual(retry.token,token);
   const current=claimTurn(root,retry.token);
+  assert.deepEqual(current.previous,document);
   await assert.rejects(finishTurn(root,token,document),{status:409});
-  boardOperation(root,'cedar',{operation:'save',id,baseRevision:1,document:{...document,title:'另一端的修改'}});
-  await assert.rejects(finishTurn(root,retry.token,current.document),{status:409});
-  failTurn(root,retry.token);
-  assert.equal(board('read').stale,true);
-  assert.equal(chat().document.title,'另一端的修改');
-  assert.equal(board('read').document.title,'新布局');
-  board('discard',{baseRevision:board('status').revision});
-  assert.equal(board('read').document.title,'另一端的修改');
+  assert.equal(board('status').state,'running');
+  await finishTurn(root,retry.token,current.document);
+  assert.deepEqual(board('read').document,next);
 });
 
-test('each successful answer is the next baseline, even after an intervening chat edit',async t=>{
-  const {root,id,board,document}=workspace(t);
+test('each answer replaces the baseline in place, without chat storage or a turn history',async t=>{
+  const {root,board,document}=await workspace(t);
+  const first=board('save',{baseRevision:1,document:{...document,title:'临时草稿'}});
   const user={...document,marks:document.marks.slice(0,1)};
-  boardOperation(root,'cedar',{operation:'save',id,baseRevision:1,document:user},'user');
-  const turn=board('submit',{baseRevision:2,question:'重新排布'});
+  const last=board('save',{baseRevision:first.revision,document:user});
+  const turn=board('submit',{baseRevision:last.revision});
   const r=claimTurn(root,turn.token);
   assert.deepEqual(r.previous,document);
   assert.deepEqual(r.userChanges.removed,['mOld']);
-  await finishTurn(root,turn.token,{...r.document,title:'新书房'});
-  const followup=board('submit',{baseRevision:board('status').revision,question:'换个想法'});
+  const answer={...r.document,title:'新书房'};
+  const result=await finishTurn(root,turn.token,answer);
+  const followup=board('submit',{baseRevision:result.revision,selectedIds:['mDesk']});
   const n=claimTurn(root,followup.token);
-  assert.equal(n.previous.title,'新书房');
+  assert.equal(n.previousRevision,result.revision);
+  assert.deepEqual(n.previous,answer);
   assert.deepEqual(n.previous,n.document);
+  await finishTurn(root,followup.token,answer);
+  assert.deepEqual(readdirSync(join(root,'state')),['board-space']);
+  const db=new DatabaseSync(join(root,'state','board-space','boards.sqlite'),{readOnly:true});
+  try {
+    assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(r=>r.name),['boards']);
+    const rows=db.prepare('SELECT document,draft,selected,token FROM boards').all();
+    assert.equal(rows.length,1);
+    assert.deepEqual({...rows[0],document:JSON.parse(rows[0].document)},{document:answer,draft:null,selected:null,token:null});
+  } finally {db.close();}
 });

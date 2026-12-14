@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
 import {root} from '../../src/tools/paths.mjs';
 import {boardOperation,pendingBoardChanges} from '../../src/tools/chat-boards.mjs';
-import {claimTurn,failTurn,finishTurn,workspaceBoard} from '../../src/tools/board-workspace.mjs';
+import {createWorkspaceBoard,claimTurn,failTurn,finishTurn,workspaceBoard} from '../../src/tools/board-workspace.mjs';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
 
@@ -17,8 +17,11 @@ const businessRoot=temp.path;
 const create=(chat,key,title)=>boardOperation(businessRoot,chat,{operation:'create',message:'test',key,
   document:{title,marks:[{id:'mA',type:'text',x:0,y:0,text:'桌子'}]}});
 create('private','hidden','未注册会话');
-create('main','other','客厅布局');
-const {id}=create('cedar','study','书房布局');
+create('main','other','聊天中的客厅');
+const {id:chatId}=create('cedar','study','聊天中的书房');
+const marks=[{id:'mA',type:'text',x:0,y:0,text:'桌子'}];
+await createWorkspaceBoard(businessRoot,'main',{title:'客厅布局',marks});
+const {id}=await createWorkspaceBoard(businessRoot,'cedar',{title:'书房布局',marks});
 const calls=[];
 const bridge={
   state:async()=>({messages:[],busy:false}),
@@ -34,6 +37,7 @@ server.on('request',createHandler({origin,username:'test',passwordSalt:'00'.repe
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true});
 const page=await browser.newPage();
 const errors=[];
+const chatBoardRequests=[];
 page.on('pageerror',e=>errors.push(e.message));
 page.setDefaultTimeout(6000);
 const snap=async name=>{
@@ -51,12 +55,14 @@ try {
   assert.equal((await fetch(api)).status,401);
   assert.equal((await fetch(api,{headers:{Authorization,Origin:'https://other.invalid'}})).status,403);
   assert.equal((await fetch(api+'/main/'+id,{headers:{Authorization}})).status,404);
+  assert.equal((await fetch(api+'/cedar/'+chatId,{headers:{Authorization}})).status,404);
   assert.equal((await fetch(api+'/cedar/'+id+'/submit',{headers:{Authorization}})).status,405);
   await page.setViewport({width:1280,height:800});
   await page.evaluateOnNewDocument(token=>localStorage.setItem('loom-web-session',token),Authorization.slice(7));
   await page.setRequestInterception(true);
   page.on('request',req=>{
     const url=new URL(req.url());
+    if (/^\/api\/(chat\/[^/]+\/)?boards?\//.test(url.pathname)) chatBoardRequests.push(url.pathname);
     if (url.origin!==origin) return req.abort();
     if (url.pathname.startsWith('/api/') && !/^\/api\/(state|board-space)(\/|$)/.test(url.pathname))
       return req.respond({contentType:'application/json',body:'{}'});
@@ -83,6 +89,8 @@ try {
   };
   await page.waitForSelector(card+' svg [data-object]');
   assert.equal(await page.$$eval('.bs-tile',cards=>cards.length),2);
+  assert.equal(await page.$eval(card+' .bs-owner',n=>n.textContent),'会话 cedar');
+  assert.equal(await page.$eval(other+' .bs-owner',n=>n.textContent),'会话 main');
   await checkCanvas();
   await snap('overview');
   const tile=await page.$(primary);
@@ -108,7 +116,8 @@ try {
   const neighbor=await box(secondary);
   await page.click(other);
   await page.waitForSelector(secondary+' .bs-editor [data-object="mA"]');
-  await page.type(secondary+' .bs-question','主会话 0-1=2');
+  await page.locator(secondary+' .bs-editor [data-object="mA"]').click();
+  await page.waitForSelector(secondary+' .bs-editor [data-board-selected]');
   assert.equal(await page.$eval('#bsZoom',n=>n.textContent),'100%');
   const openNeighbor=await box(secondary);
   assert.equal(openNeighbor.x,neighbor.x);
@@ -133,9 +142,16 @@ try {
   assert.ok(a.y+a.height<=b.y || a.x+a.width<=b.x);
   await page.click('#bsUndo');
   assert.deepEqual(await box(primary),pulled);
-  assert.equal(await page.$eval(secondary+' .bs-question',input=>input.value),'主会话 0-1=2');
+  assert.ok(await page.$(secondary+' .bs-editor [data-board-selected]'));
+  assert.equal(await page.$(primary+' .bs-editor [data-board-selected]'),null);
   await page.click(secondary+' .bs-collapse');
-  assert.equal(await page.$eval('.bs-question',input=>input.value),'');
+  // The collapsed tile still overlaps the other board's top-right controls.
+  await page.click(primary+' .bs-panel .bs-title');
+  assert.equal(await page.$$eval('.bs-panel',els=>els.length),1);
+  assert.equal(await page.$('.bs-question, .bs-panel > textarea'),null);
+  assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'会话 cedar');
+  assert.equal(await page.$eval('.bs-submit',n=>n.title),'交给 cedar 处理');
+  assert.ok(!await page.$eval('.bs-panel',n=>n.innerText.includes('提交')));
   await snap('detail');
   await page.click('.bs-submit');
   await page.waitForSelector('.bs-message:not([hidden])');
@@ -151,14 +167,13 @@ try {
   await page.reload();
   await page.waitForSelector('.bs-editor .board-stroke');
   await page.locator('.bs-editor [data-object="mA"]').click();
-  await page.type('.bs-question','可以换个位置吗？');
   await page.click('.bs-submit');
-  await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent.includes('等待'));
+  await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent==='处理中');
   assert.equal(calls.length,1);
   const [{token,turn}]=calls;
-  assert.equal(turn.chat,'cedar');
+  assert.equal(turn.session,'cedar');
   assert.equal(turn.id,id);
-  assert.equal(turn.question,'可以换个位置吗？');
+  assert.equal('question' in turn,false);
   assert.equal(turn.previous.marks.length,1);
   assert.equal(turn.userChanges.added.length,1);
   assert.ok(turn.selectedIds.includes('mA'));
@@ -168,18 +183,18 @@ try {
   turn.document.marks.push({id:'mB',type:'text',x:2,y:3,text:'放在这里'});
   await finishTurn(businessRoot,token,turn.document);
   await page.waitForSelector('.bs-editor [data-object="mB"]');
-  assert.equal(await page.$eval('.bs-question',input=>input.value),'');
+  assert.equal(await page.$('.bs-question'),null);
   assert.equal(await page.$('.bs-editor [data-board-selected]'),null);
   assert.deepEqual(pendingBoardChanges(businessRoot,'cedar'),[]);
-  await page.type('.bs-question','再换个位置？');
+  await page.locator('.bs-editor [data-object="mB"]').click();
   await page.click('.bs-submit');
   await page.waitForSelector('.bs-editor loom-chat-board[inert]');
   await page.waitForResponse(r=>r.url().endsWith('/status') && r.ok());
   assert.equal(calls.length,2);
   assert.deepEqual(calls[1].turn.previous,turn.document);
-  assert.deepEqual(calls[1].turn.selectedIds,[]);
+  assert.deepEqual(calls[1].turn.selectedIds,['mB']);
   assert.ok(failTurn(businessRoot,calls[1].token));
-  await page.waitForFunction(()=>document.querySelector('.bs-question').value==='再换个位置？');
+  await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent==='可重试');
   assert.equal(await page.$eval('.bs-submit',b=>b.disabled),false);
   await page.click('.bs-collapse');
   await page.waitForSelector('#bsWorld [data-object="mB"]');
@@ -196,7 +211,8 @@ try {
   await page.tap(card);
   await page.waitForSelector('.bs-editor [data-object="mB"]');
   assert.ok(await page.$eval('.bs-editor [data-object="mB"]',n=>n.getBoundingClientRect().right<=innerWidth));
-  assert.equal(await page.$eval('.bs-question',input=>input.value),'再换个位置？');
+  assert.equal(await page.$('.bs-question'),null);
+  assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'会话 cedar');
   await snap('phone-detail');
   const rect=await (await page.$('.bs-submit')).boundingBox();
   assert.ok(rect.x+rect.width<=390 && rect.y+rect.height<=844);
@@ -208,8 +224,9 @@ try {
   await page.tap('.bs-collapse');
   await page.waitForFunction(()=>location.hash==='#boards');
   assert.equal(page.url(),origin+'/#boards');
+  assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);
-  console.log('OK: authorization, inline editors, overlapping drags, typography, toolbar, deep links, pan, drag, zoom, arrange/undo, search, autosave, submit, return, phone.');
+  console.log('OK: authorization, standalone boards, owners, inline editors, overlapping drags, typography, toolbar, deep links, pan, drag, zoom, arrange/undo, search, autosave, submit, return, phone.');
 } catch (error) {
   console.error(page.url(),errors,(await page.evaluate(()=>document.body.innerText)).slice(0,400));
   await snap('failure');

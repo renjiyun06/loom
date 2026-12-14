@@ -230,7 +230,7 @@ const liveActions = {
     }
   },
   businessInventory: () => gt('LMWebConversation businessInventory'),
-  dispatchBoard: token => gt(`LoomChatBoards dispatchTurn: ${smalltalkString(token)}`, 30000),
+  dispatchBoard: token => gt(`LoomBoardSpace dispatchTurn: ${smalltalkString(token)}`, 30000),
   worldTextStatus: () => gt('LoomWorldText status'),
   resizeWorldText: (group, desired) => gt(`LoomWorldText resize: ${smalltalkString(group)} to: ${desired}`, 30000),
   codeToken: () => gt('LoomCodeToken overview'),
@@ -798,9 +798,9 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
         throw new WebError(403,'请求来源不匹配。');
       if (url.pathname === '/api/board-space' && method === 'GET')
-        return respond(response,200,{boards:listBoards(businessRoot,chatEntryIds)});
-      const route = /^\/api\/board-space\/([^/]+)\/([a-f0-9]{24})(?:\/(submit|status|discard))?$/.exec(url.pathname);
-      if (!route || !chatEntryIds.includes(route[1])) throw new WebError(404,'找不到画板。');
+        return respond(response,200,{boards:listBoards(businessRoot)});
+      const route = /^\/api\/board-space\/([\w.-]+)\/([a-f0-9]{24})(?:\/(submit|status))?$/.exec(url.pathname);
+      if (!route) throw new WebError(404,'找不到画板。');
       const action = route[3] || (method === 'GET' ? 'read' : 'save');
       if (method !== (['read','status'].includes(action) ? 'GET' : 'POST')) throw new WebError(405,'不支持的画板操作。');
       const data = method === 'POST' ? await jsonBody(request,action === 'save' ? 8*1024*1024+65536 : 65536,'画板') : {};
@@ -810,7 +810,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         try { await bridge.dispatchBoard(token); }
         catch {
           // A timed out mailbox request may already have been claimed.
-          if (failTurn(businessRoot,token,true)) throw new WebError(503,'未能提交，草稿已保留，请重试。');
+          if (failTurn(businessRoot,token,true)) throw new WebError(503,'暂时无法联系所属会话，画板已保留，请重试。');
         }
       }
       return respond(response,token ? 202 : 200,result);

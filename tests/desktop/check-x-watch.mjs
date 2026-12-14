@@ -53,14 +53,15 @@ try {
   await page.addStyleTag({content:readFileSync(join(wm,'src/styles/main.css'),'utf8').replace(/^@import .*$/gm,'')});
   await page.addStyleTag({content:outputFiles.find(f=>f.path.endsWith('.css')).text});
   await page.addScriptTag({content:outputFiles.find(f=>f.path.endsWith('.js')).text});
-  await page.evaluate(()=>{
+  await page.evaluate(panels=>{
+    window[Symbol.for('worldmonitor.i18nEngine')].init({lng:'zh',resources:{zh:{panels}}});
     const p=window.testPanel=new watch.XWatchPanel();
     const el=p.getElement();
-    el.querySelector('.panel-title').textContent='X · 值得跟进';
     el.style.cssText='width:310px;height:600px';
     document.body.append(el);
     p.notifyConnected();
-  });
+  },JSON.parse(readFileSync(join(wm,'src/locales/zh.json'),'utf8')).panels);
+  assert.equal(await page.$eval('.panel-title',e=>e.textContent),'X关注精选');
   const click=action=>page.click('[data-action="'+action+'"]');
   const poll=()=>page.evaluate(()=>window.testPanel.fetchData());
   const updates=()=>page.$eval('[data-action=updates]',el=>el.checkVisibility({visibilityProperty:true})?el.textContent:'');

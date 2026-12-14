@@ -2,11 +2,10 @@
   --xw-meta: calc(var(--fs-sm) * var(--wm-panel-effective-scale, 1));
   --xw-body: calc(var(--fs-body) * var(--wm-panel-effective-scale, 1));
   overflow-wrap: anywhere;
-  overflow-anchor: none;
-  line-height: 1.6;
+  line-height: 1.45;
   font-size: var(--xw-body);
 }
-.xw-status, .xw-meta, .xw-tools {
+.xw-status, .xw-tools {
   color: var(--text-dim);
   font-size: var(--xw-meta);
 }
@@ -35,7 +34,7 @@
 @container (width > 300px) {
   [data-panel="x-watch"] .panel-count { min-width: calc(3ch + 12px); text-align: center; }
 }
-.xw-card { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.xw-card { padding: 7px 8px 4px; border-bottom: 1px solid var(--border); }
 .xw-new { animation: xw-arrival 5s ease-out; }
 @keyframes xw-arrival {
   0%, 60% {
@@ -47,22 +46,34 @@
 @media (prefers-reduced-motion: reduce) {
   .xw-new { animation-timing-function: step-end; }
 }
-.xw-card p { margin: 4px 0 0; }
+.xw-card p { margin: 2px 0 0; }
+.xw-heading { text-wrap: balance; }
+.xw-kind {
+  display: inline-block;
+  margin-inline-end: 6px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--border);
+  color: var(--text-secondary);
+  font-size: var(--xw-meta);
+  vertical-align: .05em;
+}
 .xw-card strong, .xw-title { font-weight: var(--fw-strong); }
-.xw-title { display: block; margin-top: 3px; color: var(--text); text-decoration: none; }
+.xw-title { color: var(--text); text-decoration: none; }
 .xw-card[data-read="true"] .xw-title { color: var(--text-dim); font-weight: var(--fw-regular); }
-.xw-meta, .xw-tools {
+.xw-reason { color: var(--text-secondary); }
+.xw-change { color: var(--accent); }
+.xw-tools {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 3px 10px;
+  column-gap: 6px;
+  font-variant-numeric: tabular-nums;
 }
-.xw-meta time { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
-.xw-meta b, .xw-change { color: var(--accent); }
-.xw-tools { margin-top: 6px; justify-content: flex-end; }
 .xw-action {
   font: inherit;
-  line-height: 28px;
+  min-height: 24px;
   padding: 0;
   background: none;
   border: none;

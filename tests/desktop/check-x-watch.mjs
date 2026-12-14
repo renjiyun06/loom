@@ -11,7 +11,8 @@ const puppeteer=createRequire(join(root,'runtime/mermaid/package.json'))('puppet
 const {outputFiles}=await build({absWorkingDir:wm,entryPoints:['src/components/XWatchPanel.ts'],
   bundle:true,write:false,outdir:'test',format:'iife',globalName:'watch',
   banner:{js:'function testLocales(){return {}}'},define:{'import.meta.env':'{}','import.meta.glob':'testLocales'}});
-const card={id:'12345',title:'一项实验 <img src=x>',summary:'作者自述',why:'比较成本',caveat:'尚待复现',change:'新增测试',
+const card={id:'12345',title:'一项实验 <img src=x>',summary:'作者自述',why:'比较成本',reason:'可用于判断小型服务器是否够用。',
+  caveat:'尚待复现',change:'新增测试',
   kind:'实践',at:Date.now(),read:false,github:['example/demo'],
   sources:[{author:'example',url:'https://x.com/example/status/12345',published:Date.now(),sources:['following','community'],partial:true}]};
 const sample=(id,title)=>({...card,id,title,change:'',read:false,
@@ -66,9 +67,16 @@ try {
   await waitText('.xw-title','<img src=x>');
   assert.equal(await updates(),'');
   assert.equal(await page.$('.xw-status, .xw-note, .xw-links, details, .xw-new'),null);
-  await waitText('.xw-meta','实践');
+  await waitText('.xw-kind','实践');
   await waitText('.xw-change','新增测试');
   await waitText('.xw-card','比较成本');
+  await waitText('.xw-reason','入选理由 '+card.reason);
+  assert.ok(await page.evaluate(()=>{
+    const rect=selector=>document.querySelector(selector).getClientRects()[0];
+    const inline=(a,b)=>rect(a).right<rect(b).left && rect(a).bottom>rect(b).top && rect(a).top<rect(b).bottom;
+    return inline('.xw-kind','.xw-title') && inline('.xw-tools time','.xw-tools button') &&
+      rect('.xw-reason').top>rect('.xw-card .xw-change').bottom;
+  }));
   assert.equal(await page.$('.xw-card img'),null);
   assert.equal(await page.$eval('.xw-title',e=>e.href),card.sources[0].url);
   assert.equal(await page.$eval('.xw-title',e=>e.target),'_blank');
@@ -101,6 +109,7 @@ try {
   await waitText('.panel-content','暂时没有值得跟进的新内容。');
   assert.equal(await page.$('.xw-card, .panel-tabs, .xw-reduced'),null);
   const older=Array.from({length:12},(_,i)=>sample(String(20000+i),'实践记录 '+(i+1)));
+  for (const old of older) delete old.reason;
   items=[card,...older];
   await click('refresh');
   await page.waitForSelector('.xw-title');
@@ -113,7 +122,17 @@ try {
     const content=document.querySelector('.panel-content');
     content.scrollTop=window.current.offsetTop-content.clientHeight/2;
   });
+  const beforeReasons=await position();
+  assert.equal(await page.$$eval('.xw-reason:not([hidden])',els=>els.length),1);
+  for (const old of older) old.reason='能用来估算服务器的费用 <img src=x>';
+  await poll();
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const reading=await position();
+  assert.ok(Math.abs(reading[1]-beforeReasons[1])<1,'Adding reasons should preserve the visible title');
+  assert.deepEqual(reading.slice(2),[true,true]);
+  assert.equal(await updates(),'');
+  assert.equal(await page.$$eval('.xw-reason:not([hidden])',els=>els.length),13);
+  assert.equal(await page.$('.xw-card img'),null);
   assert.ok(reading[0]>0);
   const first=sample('30001','自托管的网页搜索工具');
   items=[first,...items];
@@ -174,5 +193,5 @@ try {
   assert.equal(await updates(),'');
   assert.equal(await count(),'0');
   assert.deepEqual(errors,[]);
-  console.log('X Watch compact cards, read state, source links, stable scroll/focus, batched arrivals, revisions and account lock passed.');
+  console.log('X Watch inline categories, selection reasons, source links, read state, stable scroll/focus, batched arrivals and account lock passed.');
 } finally {await browser.close();}

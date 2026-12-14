@@ -10,7 +10,7 @@ browserUrl.search=new URL(import.meta.url).search;
 const {collectX}=await import(browserUrl.href);
 const analysisUrl=new URL('./world-monitor-x-analysis.mjs',import.meta.url);
 analysisUrl.search=new URL(import.meta.url).search;
-const {analyzeX,relatedX,screenInWorker}=await import(analysisUrl.href);
+const {analyzeX,explainX,relatedX,screenInWorker}=await import(analysisUrl.href);
 
 const minute=60000, day=1440*minute;
 const newestFirst=(a,b)=>b.at-a.at;
@@ -28,7 +28,7 @@ function publish(state,batch,cards,now) {
     const refs=c.posts.map(i=>reference(batch.posts[i-1]));
     const card={
       id:prev?.id || refs[0].id, created:prev?.created || now, at:now,
-      title:c.title, summary:c.summary, why:c.why, caveat:c.caveat, change:c.change, kind:c.kind,
+      title:c.title, summary:c.summary, why:c.why, reason:c.reason, caveat:c.caveat, change:c.change, kind:c.kind,
       less:false, read:false,
       sources:[...refs,...(prev?.sources ?? [])].slice(0,8),
       news:batch.news[c.news-1] ?? null,
@@ -91,6 +91,31 @@ export function startXWatch(call,Pending,{
     delete state.batch.remaining;
     for (const prior of state.batch.prior) delete prior.watched;
   }
+
+  // Enrich pre-existing cards after account verification. Keep the current feed
+  // available throughout, and never republish, reorder or reset read flags.
+  const missing=state.cards.filter(c=>!c.reason && !c.less && fromFollowing(c)).sort(newestFirst);
+  let explaining=false;
+  async function explainSaved() {
+    if (explaining || !missing.length || !verified || signal.aborted) return;
+    explaining=true;
+    try {
+      while (missing.length && verified && !signal.aborted) {
+        const group=missing.slice(0,25);
+        const reasons=await explainX(group,call);
+        if (signal.aborted || !verified) return;
+        // A concurrent publication replaces the old object, even for the same id.
+        group.forEach((card,i)=>{if (state.cards.includes(card) && !card.less) card.reason=reasons[i];});
+        persist();
+        missing.splice(0,group.length);
+      }
+    } catch (e) {
+      // A pending call is deduplicated by the bridge. Leave a failed group for
+      // the next startup instead of blocking all the other cards behind it.
+      if (!(e instanceof Pending)) missing.splice(0,25);
+    } finally {explaining=false;}
+  }
+
   function snapshot() {
     const visible=verified && phase!=='accountChanged' && phase!=='login';
     const cards=visible ? state.cards.filter(c=>!c.less && fromFollowing(c)).sort(newestFirst) : [];
@@ -227,11 +252,12 @@ export function startXWatch(call,Pending,{
     }
     return snapshot();
   }
-  const timer=setInterval(()=>void run(),tickMs);
+  const tick=()=>void run().then(explainSaved);
+  const timer=setInterval(tick,tickMs);
   timer.unref();
   // A new process must match the original account before serving prior cards.
   state.lastAttempt=0;
-  void run();
+  tick();
   return {request,close() {
     if (signal.aborted) return;
     clearInterval(timer);

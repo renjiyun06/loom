@@ -6,7 +6,7 @@ import './x-watch.css';
 
 type Post = { url: string; published: number };
 type Card = {
-  id: string; title: string; summary: string; why: string; change: string;
+  id: string; title: string; summary: string; why: string; reason?: string; change: string;
   kind: string; at: number; read: boolean; sources: Post[];
 };
 type Result = {
@@ -14,7 +14,7 @@ type Result = {
   busy: boolean; items: Card[];
 };
 type ReadFeedback = { id: string; field: 'read'; value: boolean };
-type Row = { at: number; node: HTMLElement; paintRead: (value: boolean) => void };
+type Row = { at: number; node: HTMLElement; sync: (card: Card) => void };
 const stamp = (at: number) => new Date(at).toLocaleString('zh-CN', {
   month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false, timeZone:'Asia/Shanghai',
 });
@@ -100,20 +100,28 @@ export class XWatchPanel extends Panel {
     title.className = 'xw-title';
     title.addEventListener('click', () => { if (node.dataset.read === 'false') setRead(true); });
     const toggle = action('',()=>setRead(node.dataset.read !== 'true'),'read');
+    const reason = h('p',{className:'xw-reason',hidden:true});
     const node = h('article',{className:'xw-card',dataset:{id:c.id}},
-      h('div',{className:'xw-meta'}, h('b',{},c.kind),
-        h('time',{},c.change ? '更新 ' + stamp(c.at) : stamp(primary.published))),
-      title,
+      h('div',{className:'xw-heading'}, h('span',{className:'xw-kind'},c.kind),title),
       c.change && h('p',{className:'xw-change'},h('strong',{},'新进展 '), c.change),
       h('p',{},c.summary), h('p',{},h('strong',{},'看点 '),c.why),
-      h('div',{className:'xw-tools'},toggle));
+      reason,
+      h('div',{className:'xw-tools'},
+        h('time',{},c.change ? '更新 ' + stamp(c.at) : stamp(primary.published)),toggle));
     const paintRead = (value: boolean) => {
       if (node.dataset.read === String(value)) return;
       node.dataset.read = String(value);
       toggle.textContent = value ? '标为未读' : '标为已读';
     };
-    paintRead(c.read);
-    return {at:c.at, node, paintRead};
+    const sync = (current: Card) => {
+      paintRead(current.read);
+      if (reason.hidden && current.reason) {
+        reason.append(h('strong',{},'入选理由 '),current.reason);
+        reason.hidden = false;
+      }
+    };
+    sync(c);
+    return {at:c.at, node, sync};
   }
 
   private receive(data: Result) {
@@ -135,12 +143,20 @@ export class XWatchPanel extends Panel {
 
     // Neither polling nor a feedback response should move the reader's card.
     this.clearErrorState();
+    // Scroll anchoring normally keeps the first visible card still. If someone
+    // is using the keyboard, keep their focused link/button still instead.
+    const focused = this.content.querySelector<HTMLElement>('.xw-card :focus');
+    const top = focused?.getBoundingClientRect().top;
     for (const [id, row] of this.rows) {
       const current = this.latest.get(id);
       if (!current) {
         row.node.remove();
         this.rows.delete(id);
-      } else if (current.at === row.at) row.paintRead(current.read);
+      } else if (current.at === row.at) row.sync(current);
+    }
+    if (focused?.isConnected && top !== undefined) {
+      const delta = focused.getBoundingClientRect().top - top;
+      if (delta) this.content.scrollTop += delta;
     }
     if (!this.rows.size) return this.showLatest();
     const count = items.filter(c => this.rows.get(c.id)?.at !== c.at).length;

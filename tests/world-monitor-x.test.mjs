@@ -15,7 +15,8 @@ const {JSDOM}=createRequire(new URL('../third_party/worldmonitor/package.json',i
 const base=Date.parse('2026-12-14T12:00:00+08:00');
 const post=(n=1)=>({id:String(12345678+n),author:'writer',published:base,text:'我的项目演示和真实结果，@member https://example.org/private',
   via:'',repos:[],sources:['following'],partial:false});
-const card=(posts=[1])=>({title:'项目实测',kind:'实践',summary:'作者发布实验结果',why:'比较开销',caveat:'单次实验',change:'',posts,prior:0,news:0});
+const card=(posts=[1])=>({title:'项目实测',kind:'实践',summary:'作者发布实验结果',why:'比较开销',
+  reason:'为小型服务器的配置选择提供对照。',caveat:'单次实验',change:'',posts,prior:0,news:0});
 const result=cards=>({model:'Loom · Luna',content:JSON.stringify({cards})});
 class Pending extends Error {}
 
@@ -153,11 +154,15 @@ test('Luna is the only text route and invented references and duplicate evidence
   const output=await analyzeX(batch,async(operation,prompt)=>{
     assert.equal(operation,'classify');
     assert.deepEqual(prompt.routingPolicy.allowedProviders,['loom']);
+    assert.match(prompt.messages[0].content,/入选理由/);
     assert.doesNotMatch(prompt.messages[1].content,/writer|example.org|member|123456/);
     assert.ok(prompt.validate(result([card()]).content));
     return result([card()]);
   });
   assert.equal(output[0].title,'项目实测');
+  assert.equal(output[0].reason,card().reason);
+  for (const reason of [undefined,' ',123,'比较开销。','作者发布实验结果','https://example.org','新'.repeat(65)])
+    assert.equal(parseX(result([{...card(),reason}]).content,batch),null);
   for (const c of [card([2]),card([1,1]),{...card(),prior:1},{...card(),news:1}])
     assert.equal(parseX(result([c]).content,batch),null);
   assert.deepEqual(parseX(result([]).content,batch),[]);
@@ -208,6 +213,7 @@ test('checkpoint resumes an identical Luna job and preserves read and less feedb
   assert.equal(updated.items.length,1);
   assert.equal(updated.items[0].id,id);
   assert.equal(updated.items[0].sources.length,2);
+  assert.equal(updated.items[0].reason,card().reason);
   assert.ok(!updated.items[0].read && !('watched' in updated.items[0]));
   assert.equal(s.request('feedback',{id,field:'less',value:true}).items.length,0);
   s=f.start();
@@ -218,6 +224,48 @@ test('checkpoint resumes an identical Luna job and preserves read and less feedb
   assert.equal((await idle(s)).state,'accountChanged');
   assert.deepEqual(s.request().items,[]);
   assert.throws(()=>s.request('feedback',{id,field:'read',value:true}));
+});
+
+test('legacy reasons are filled only after account verification and leave order, timestamps and reads intact',async t=>{
+  let requests=0, finish;
+  const f=setup(t,async(_,prompt)=>{
+    const input=JSON.parse(prompt.messages[1].content);
+    if (!Array.isArray(input)) return result([card(),card([2])]);
+    requests++;
+    const content=JSON.stringify({reasons:[{index:1,reason:'能判断小型服务器是否适用。'},{index:2,reason:'便于核算部署成本。'}]});
+    assert.deepEqual(prompt.routingPolicy.allowedProviders,['loom']);
+    assert.doesNotMatch(prompt.messages[1].content,/writer|example.org|member|123456|read|less/);
+    assert.ok(prompt.validate(content));
+    assert.ok(!prompt.validate(content.replace('"index":2','"index":1')));
+    assert.ok(!prompt.validate(content.replace('便于核算部署成本。','比较开销')));
+    return new Promise(resolve=>{finish=()=>resolve({model:'Loom · Luna',content});});
+  });
+  f.source.rows=[post(),post(2)];
+  let s=f.start();
+  const before=(await idle(s)).items;
+  s.close();
+  const db=new DatabaseSync(join(f.directory,'private/x-watch.sqlite'));
+  try {
+    const state=JSON.parse(db.prepare('SELECT data FROM watch WHERE id=1').get().data);
+    state.cards.forEach(c=>delete c.reason);
+    db.prepare('UPDATE watch SET data=? WHERE id=1').run(JSON.stringify(state));
+  } finally {db.close();}
+  f.source.profile='other';
+  assert.equal((await idle(f.start())).state,'accountChanged');
+  assert.equal(requests,0);
+  f.source.profile='account';
+  s=f.start();
+  await idle(s);
+  assert.equal(requests,1);
+  s.request('feedback',{id:before[0].id,field:'read',value:true});
+  finish();
+  await delay(0);
+  const after=s.request().items;
+  assert.deepEqual(after.map(c=>[c.id,c.at]),before.map(c=>[c.id,c.at]));
+  assert.deepEqual(after.map(c=>c.read),[true,false]);
+  assert.deepEqual(after.map(c=>c.reason),['能判断小型服务器是否适用。','便于核算部署成本。']);
+  assert.deepEqual((await idle(f.start())).items,after);
+  assert.equal(requests,1);
 });
 
 test('all worthwhile posts can become cards in the same batch and day, including after restart',async t=>{

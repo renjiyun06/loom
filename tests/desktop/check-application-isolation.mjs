@@ -755,6 +755,36 @@ async function verifyDirectoryCheckpoint(core) {
 
 async function verifyStartupRecovery(core) {
   await waitForApplication('web-conversation','ready');
+  // Use a separate clock and queue to exercise cutover, retry and the idle
+  // threshold without sleeping five minutes or disturbing real waiters.
+  assert.deepEqual(await gt(`| schedule decisions batch waiter |
+    schedule := LMCheckpointSchedule new.
+    decisions := OrderedCollection new.
+    decisions add: (schedule dueAt: 500 idle: true).
+    schedule changedAt: 100.
+    decisions add: (schedule dueAt: 129 idle: true);
+      add: (schedule dueAt: 130 idle: true);
+      add: (schedule dueAt: 130 idle: false).
+    schedule changedAt: 395.
+    decisions add: (schedule dueAt: 399 idle: true);
+      add: (schedule dueAt: 400 idle: false).
+    waiter := Semaphore new.
+    batch := Dictionary new at: 'waiters' put: {waiter}; yourself.
+    schedule instVarNamed: #pending put: batch.
+    schedule seal: batch.
+    schedule changedAt: 410.
+    batch at: 'receipt' put: Dictionary new.
+    schedule finish: batch.
+    decisions add: (schedule dueAt: 425 idle: true);
+      add: (schedule dueAt: 440 idle: true).
+    batch := Dictionary new at: 'waiters' put: {Semaphore new. Semaphore new}; yourself.
+    schedule instVarNamed: #pending put: batch.
+    schedule seal: batch.
+    batch at: 'error' put: 'fixture failure'.
+    schedule finish: batch.
+    decisions add: ((batch at: 'waiters') allSatisfy: [:s | s isSignaled]);
+      add: (schedule dueAt: (schedule instVarNamed: #retryAt) idle: true).
+    decisions asArray`, 'checkpoint-clock-and-failure'), [false,false,true,false,false,true,false,true,true,true]);
   // A slow notebook reload must never hold the Web mailbox while the
   // checkpoint is waiting for the same shutdown hook.
   await gt(`| entered |
@@ -766,10 +796,24 @@ async function verifyStartupRecovery(core) {
   const saved = await submitModel('LMExecution checkpoint','waiting-checkpoint');
   await until('waiting for store',()=>gt(`(Smalltalk globals at: #LoomExecutionCheckpoint ifAbsent: [ Dictionary new ])
     at: 'handled' ifAbsent: [false]`,'checkpoint-started',4000));
+  const joined = await submitModel('LMExecution checkpoint','joined-checkpoint');
+  await until('second caller joined',()=>gt("(LoomExecutionCheckpoint at: 'waiters') size = 2", 'two-checkpoint-waiters'));
+  assert.equal(fs.existsSync(path.join(fixture,'joined-checkpoint.json')),false);
   assert.ok((await gt('LMWebConversation toolbarStatus','toolbar-during-reload',4000)).current.model);
   await webCallQueue('queue-during-reload');
   await gt('(Smalltalk globals removeKey: #LoomTestReloadGate) signal. true','release-reload');
-  assert.equal((await saved()).ok,true);
+  const leader = await saved();
+  assert.equal(leader.ok,true);
+  assert.deepEqual(await joined(),leader);
+  assert.equal(read(path.join(ipc,'checkpoint-results',leader.value+'.json')).ok,true);
+  assert.equal(await gt("LoomCheckpointSchedule instVarNamed: #dirtySince",'first-checkpoint-clean'),null);
+  // Ordinary program changes are observed. Simulate the end of the idle period.
+  await gt(`(Smalltalk globals at: #LMExecution) class compile: 'fixtureEdit ^ 3'.
+    (LoomCheckpointSchedule instVarNamed: #dirtySince) ifNil: [self error: 'unobserved change'].
+    LoomCheckpointSchedule instVarNamed: #changedAt put: DateAndTime now asUnixTime - 31. true`,
+    'observe-ordinary-change');
+  await until('one deferred save',()=>fs.readdirSync(path.join(ipc,'checkpoint-results')).filter(f=>f.endsWith('.json')).length===2,50000);
+  assert.equal(await gt("LoomCheckpointSchedule instVarNamed: #dirtySince",'deferred-checkpoint-clean'),null);
   fs.writeFileSync(path.join(ipc,'stop.json'),'{}');
   await stoppedAfter(true,100000);
   new CheckpointStorage(fixture).verify();

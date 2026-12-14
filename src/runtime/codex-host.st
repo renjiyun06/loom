@@ -39,6 +39,7 @@ LMPlatformTools writeJSON: (settings optionsForThread: nil) to: LoomIPC / ''code
 self publishStatus: ''ready''.
 self startupStage: ''modelsReadyAt''.
 self restoreWaitingCallers.
+LoomCheckpointSchedule observeChanges.
 worker := [ self runRequests ] fork.
 worker name: ''Loom Codex request queue''.
 monitor := [ self runControls ] fork.

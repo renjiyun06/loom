@@ -102,6 +102,7 @@ snapshot := [
    [ LMExecution nativeStateCritical: [
     | operation |
     ((control includesKey: ''error'') or: [ self isCurrent not ]) ifTrue: [ self error: ''Checkpoint expired before snapshot'' ].
+    LoomCheckpointSchedule seal: control.
     operation := LMExecution nativeSnapshotDuring: [
       Smalltalk imageFile fullName = (status at: ''workingImage'')
        ifTrue: [ Smalltalk snapshot: true andQuit: false ]
@@ -126,7 +127,8 @@ host compile: 'pollNativeActions
    ifTrue: [
     (request at: ''quit'') ifTrue: [ self scheduleShutdownSaving: (request at: ''save'') native: id ]
      ifFalse: [ self scheduleNativeSave: id ].
-    ^ self ] ] ]'.
+    ^ self ] ] ].
+ LoomCheckpointSchedule pollFor: self'.
 host compile: 'scheduleNativeSave: id
  nativeWorker := [
  | result |

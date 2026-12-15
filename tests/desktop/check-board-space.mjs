@@ -429,7 +429,8 @@ try {
   assert.equal(calls.length,0);
   await checkSubmit('send');
   await page.click('.bs-editor [data-tool="stroke"]');
-  const toolCursor=target=>page.$eval(primary+' .bs-editor '+target,n=>getComputedStyle(n).cursor);
+  // A redraw can replace SVG elements between locating one and reading its style.
+  const toolCursor=target=>page.evaluate(s=>getComputedStyle(document.querySelector(s)).cursor,primary+' .bs-editor '+target);
   const pencil=await toolCursor('.board-surface');
   assert.match(pencil,/^url\("data:image\/svg\+xml,.*"\) 2 22, crosshair$/);
   assert.equal(await toolCursor('[data-object="mA"]'),pencil);
@@ -444,10 +445,10 @@ try {
   await drag(area.x+135,area.y+145,90,65);
   await waitForDraft();
   assert.equal(await toolCursor('.board-stroke'),pencil);
-  const strokeStyle=()=>page.$eval(primary+' .board-stroke',n=>{
-    const s=getComputedStyle(n);
-    return [s.outlineStyle,s.strokeWidth];
-  });
+  const strokeStyle=()=>page.evaluate(selector=>{
+    const style=getComputedStyle(document.querySelector(selector));
+    return [style.outlineStyle,style.strokeWidth];
+  },primary+' .bs-editor .board-stroke');
   assert.deepEqual(await strokeStyle(),['none','2px']);
   publish('cedar',6,{type:'dynamicToolCall',tool:'inspect_layout',status:'completed'});
   await waitForSummary(primary,'inspect_layout');
@@ -688,6 +689,11 @@ try {
   await snap('phone-hand');
   const checkInline=async()=>{
     await page.waitForSelector(primary+' .board-text-editor input:focus');
+    assert.ok(await page.$eval(primary+' .board-text-editor input',input=>{
+      const s=getComputedStyle(input);
+      return s.appearance==='none' && s.backgroundColor==='rgba(0, 0, 0, 0)' && s.backgroundImage==='none' &&
+        s.borderWidth==='0px' && s.boxShadow==='none' && s.outlineStyle==='none' && s.caretColor===s.color;
+    }));
     assert.equal(await box(primary+' .board-text-tools'),null);
     assert.ok(await page.$eval(primary+' .board-tools',n=>n.checkVisibility()));
   };
@@ -696,6 +702,7 @@ try {
   await page.tap(primary+' .board-surface');
   await checkInline();
   await page.keyboard.sendCharacter('直接输入');
+  await checkInline();
   assert.deepEqual(await box(primary+' .board-surface'),phoneCanvas);
   await snap('phone-inline');
   // Switching tools by touch should accept the text and switch on that same tap.
@@ -793,7 +800,7 @@ try {
   await page.keyboard.sendCharacter('在这里写字');
   // Confirming a Chinese IME candidate must not submit the text.
   await page.$eval(textInput,n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true})));
-  assert.ok(await page.$(textInput+':focus'));
+  await checkInline();
   const inline=await box(textInput);
   assert.ok(Math.abs(inline.x-cx)<2 && inline.y<=writeY && inline.y+inline.height>=writeY);
   assert.deepEqual(await box(canvas),beforeText);

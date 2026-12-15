@@ -119,6 +119,13 @@ loom-board-preview svg {
   flex: none; margin: 0; --preview-height: 2.25rem; max-height: 24rem;
 }
 .bs-activity-toggle .chat-summary-row { padding-inline: 0; }
+/* The open drawer exposes only a grip. Keep its full hit area and indicate keyboard focus on the line. */
+#bsWorld .bs-activity-drawer[data-panel-open] > .bs-activity-toggle {
+  outline: none; box-shadow: none; background: transparent;
+}
+#bsWorld .bs-activity-drawer[data-panel-open] > .bs-activity-toggle:focus-visible::before {
+  background: currentColor; height: .3rem;
+}
 .bs-panel .bs-activity-panel { position: absolute; inset: 0; overflow: hidden; }
 /* Keep the corner resize target below the activity chevron. */
 .bs-tile[data-open] > .bs-resize[data-edge="se"] { height: calc(var(--reach) + .75rem); }

@@ -407,6 +407,10 @@ try {
     assert.equal(await box(toggle+' .chat-activity-summary'),null);
     assert.equal(await page.$(toggle+' .bs-status'),null);
     assert.equal(await page.$eval(toggle,button=>button.ariaLabel),'收起活动记录');
+    assert.deepEqual(await page.$eval(toggle,button=>{
+      const s=getComputedStyle(button);
+      return [s.borderStyle,s.outlineStyle,s.boxShadow,s.backgroundColor];
+    }),['none','none','none','rgba(0, 0, 0, 0)']);
   }
   const checkFullscreenActivity=async open=>{
     await page.waitForSelector('loom-chat-board:fullscreen .bs-activity-toggle',{visible:true});
@@ -443,6 +447,9 @@ try {
   const baseCamera=await overview();
   await drag(bar.x+bar.width/2,bar.y+bar.height/2,0,-90);
   await checkGrip();
+  await page.hover(toggle);
+  assert.ok(await page.$eval(toggle,button=>button.matches(':hover')));
+  await checkGrip();
   const grab=await box(toggle);
   await drag(grab.x+grab.width/2,grab.y+grab.height/2,0,90);
   await checkSummary();
@@ -452,6 +459,8 @@ try {
   await page.focus(toggle);
   await page.keyboard.press('ArrowUp');
   await checkGrip();
+  assert.ok(await page.$eval(toggle,button=>button.matches(':focus-visible') &&
+    getComputedStyle(button,'::before').backgroundColor===getComputedStyle(button).color));
   await page.keyboard.press('ArrowDown');
   await checkSummary();
   await page.emulateMediaFeatures([]);

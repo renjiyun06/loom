@@ -123,6 +123,13 @@ try {
   assert.equal(await page.$eval(card+' .bs-owner',n=>n.textContent),'cedar');
   assert.equal(await page.$eval(other+' .bs-owner',n=>n.textContent),'main');
   await checkCanvas();
+  assert.equal(await page.$('.bs-toolbar [title]'),null);
+  const selectTool=tile=>page.click(tile+' [data-tool="select"]');
+  const checkHand=async tile=>{
+    assert.ok(await page.$(tile+' .board-tools button:first-child[data-tool="hand"][aria-pressed="true"] use[href="#lucide-hand"]'));
+    assert.equal(await page.$(tile+' .board-controls [title]'),null);
+    assert.equal(await page.$(tile+' .bs-handle [title]'),null);
+  };
   await snap('overview');
   // Three zoom-out steps show 55%. Opening a board must preserve the
   // underlying transform, not just the rounded percentage on the button.
@@ -133,6 +140,7 @@ try {
   for (let cycle=0;cycle<2;cycle++) {
     await page.click(card+' .bs-title');
     await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
+    await checkHand(primary);
     if (!cycle) {
       // At 55% zoom the grip still tracks the pointer in screen pixels.
       const tab=primary+' .bs-activity-toggle', slot=primary+' .bs-activity-drawer';
@@ -211,6 +219,8 @@ try {
   const neighbor=await box(secondary);
   await page.click(other);
   await page.waitForSelector(secondary+' .bs-editor [data-object="mA"]');
+  await checkHand(secondary);
+  await selectTool(secondary);
   await page.locator(secondary+' .bs-editor [data-object="mA"]').click();
   await page.waitForSelector(secondary+' .bs-editor [data-board-selected]');
   assert.equal(await page.$eval('#bsZoom',n=>n.textContent),'100%');
@@ -289,7 +299,7 @@ try {
   assert.deepEqual(await box(primary),beforeEdit);
   assert.equal(await page.$('.bs-question, .bs-panel > textarea'),null);
   assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'cedar');
-  assert.equal(await page.$eval('.bs-submit',n=>n.title),'交给 cedar 处理');
+  assert.equal(await page.$eval('.bs-submit',n=>n.ariaLabel),'交给 cedar 处理');
   assert.ok(!await page.$eval('.bs-panel',n=>n.innerText.includes('提交')));
   const toggle='.bs-activity-toggle', history='.bs-activity-panel';
   const drawer='.bs-activity-drawer', arrow=toggle+' .queue-chevron';
@@ -387,6 +397,8 @@ try {
   assert.deepEqual(pendingBoardChanges(businessRoot,'cedar'),[]);
   await page.reload();
   await page.waitForSelector('.bs-editor .board-stroke');
+  await checkHand(primary);
+  await selectTool(primary);
   await page.locator('.bs-editor [data-object="mA"]').click();
   await page.click('.bs-submit');
   await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent==='处理中');
@@ -430,6 +442,8 @@ try {
   assert.equal(await page.$('.bs-question'),null);
   assert.equal(await page.$('.bs-editor [data-board-selected]'),null);
   assert.deepEqual(pendingBoardChanges(businessRoot,'cedar'),[]);
+  await checkHand(primary);
+  await selectTool(primary);
   await page.locator('.bs-editor [data-object="mB"]').click();
   await page.click('.bs-submit');
   await page.waitForSelector('.bs-editor loom-chat-board[inert]');
@@ -513,6 +527,8 @@ try {
   assert.equal(calls.length,2);
   const rect=await (await page.$('.bs-submit')).boundingBox();
   assert.ok(rect.x+rect.width<=390 && rect.y+rect.height<=844);
+  await checkHand(primary);
+  await snap('phone-hand');
   await page.tap(primary+' [data-tool="text"]');
   const phoneCanvas=await box(primary+' .board-surface');
   await page.tap(primary+' .board-surface');
@@ -560,10 +576,26 @@ try {
   await page.click(primary+' .board-zoom-value');
   for(let i=0;i<3;i++) await page.click(primary+' [aria-label="缩小画布"]');
   const canvas=primary+' .board-surface', textInput=primary+' .board-text-editor input';
-  const rectBefore=await box(canvas);
-  await page.keyboard.down('Alt');
-  await drag(rectBefore.x+120,rectBefore.y+105,26,15);
-  await page.keyboard.up('Alt');
+  await checkHand(primary);
+  const textTarget=primary+' .bs-editor [data-object="mA"]';
+  const handStart=await box(textTarget);
+  const handX=handStart.x+handStart.width/2, handY=handStart.y+handStart.height/2;
+  const unchanged=await page.$eval(primary+' loom-chat-board',v=>[v.record.revision,v.record.doc,v.record.undo.length,v.selected]);
+  const outerView=await overview();
+  const cursor=()=>page.$eval(textTarget,n=>getComputedStyle(n).cursor);
+  await page.mouse.move(handX,handY);
+  assert.equal(await cursor(),'grab');
+  await page.mouse.down();
+  await page.mouse.move(handX+26,handY+15,{steps:6});
+  assert.equal(await cursor(),'grabbing');
+  await page.mouse.up();
+  assert.equal(await cursor(),'grab');
+  const handEnd=await box(textTarget);
+  assert.ok(Math.abs(handEnd.x-handStart.x-26)<2 && Math.abs(handEnd.y-handStart.y-15)<2);
+  assert.equal(await overview(),outerView);
+  assert.deepEqual(await page.$eval(primary+' loom-chat-board',v=>[v.record.revision,v.record.doc,v.record.undo.length,v.selected]),unchanged);
+  assert.equal(await page.$(primary+' .board-marquee'),null);
+  await snap('hand');
   const primaryView=await camera(primary);
   assert.equal(primaryView[0],'51%');
   assert.equal(workspaceBoard(businessRoot,'cedar',id,'status').state,'failed');
@@ -623,6 +655,7 @@ try {
   assert.equal(await page.$eval(textInput,n=>n.value),'修改后');
   await page.keyboard.press('Escape');
   assert.equal(await page.$eval(savedText,n=>n.textContent),'修改后');
+  await selectTool(primary);
   // A double press followed by movement is still a drag.
   await page.mouse.move(existing.x+existing.width/2,existing.y+existing.height/2);
   await page.mouse.down({clickCount:2});
@@ -631,10 +664,12 @@ try {
   assert.equal(await box(textInput),null);
   assert.ok(Math.abs((await box(savedText)).x-existing.x-20)<2);
   await page.waitForFunction(s=>!document.querySelector(s).record.dirty,{},primary+' loom-chat-board');
+  await page.keyboard.press('Escape');
+  await checkHand(primary);
   assert.equal(calls.length,2);
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);
-  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, pan, drag, per-board zoom restore, in-place text, arrange/undo, search, autosave, submit, collapsed owner activity, rolling summaries, grip, scaled drag, keyboard and live history, return, phone.');
+  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, hand panning, object drag, per-board zoom restore, in-place text, arrange/undo, search, autosave, submit, collapsed owner activity, rolling summaries, grip, scaled drag, keyboard and live history, return, phone.');
 } catch (error) {
   console.error(page.url(),errors,(await page.evaluate(()=>document.body.innerText)).slice(0,400));
   await snap('failure');

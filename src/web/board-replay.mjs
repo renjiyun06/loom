@@ -48,7 +48,6 @@ function anchorEffect(layer, shape) {
 function button(label, icon, action) {
   const control = document.createElement('button');
   control.type = 'button';
-  control.title = label;
   control.setAttribute('aria-label', label);
   control.append(LoomIcons.create(icon));
   control.onclick = action;
@@ -211,8 +210,7 @@ class BoardReplay extends BoardScene {
     speed.className = 'board-speed';
     const showRate = () => {
       speed.textContent = this.rate + '×';
-      speed.title = '本次回放速度 ' + speed.textContent + '，点击切换倍速';
-      speed.setAttribute('aria-label', speed.title);
+      speed.setAttribute('aria-label', '本次回放速度 ' + speed.textContent + '，点击切换倍速');
     };
     showRate();
     speed.onclick = () => {
@@ -229,8 +227,7 @@ class BoardReplay extends BoardScene {
     const captions = button('显示字幕', 'message-square-text', () => {
       this.caption.hidden = !this.caption.hidden;
       captions.setAttribute('aria-pressed', String(!this.caption.hidden));
-      captions.title = this.caption.hidden ? '显示字幕' : '收起字幕';
-      captions.setAttribute('aria-label', captions.title);
+      captions.setAttribute('aria-label', this.caption.hidden ? '显示字幕' : '收起字幕');
     });
     captions.className = 'board-caption-toggle';
     captions.setAttribute('aria-pressed', 'false');
@@ -378,7 +375,6 @@ class BoardReplay extends BoardScene {
     const {enabled, blocked, failed} = this.narration;
     const audible = Boolean(enabled && !blocked);
     const label = failed ? '讲解加载失败，点击重试' : audible ? '关闭讲解' : '听讲解';
-    this.soundButton.title = label;
     this.soundButton.setAttribute('aria-label', label);
     this.soundButton.setAttribute('aria-pressed', String(audible));
     this.soundButton.replaceChildren(LoomIcons.create(audible ? 'volume-2' : 'volume-off'));
@@ -673,7 +669,6 @@ class BoardReplay extends BoardScene {
 
   labelToggle() {
     const label = this.playing ? '暂停' : '继续播放';
-    this.toggle.title = label;
     this.toggle.setAttribute('aria-label', label);
     const text = document.createElement('span');
     text.textContent = this.playing ? '暂停' : '继续';

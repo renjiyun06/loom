@@ -139,6 +139,8 @@ export async function testGeometryPlayback(browser, origin, run, token) {
     assert.deepEqual(saved.parents, [p, o]);
     await page.setViewport({width: 390, height: 780});
     await page.waitForSelector('#test-math[data-compact]');
+    await page.waitForSelector('#test-math [data-tool="hand"][aria-pressed="true"]');
+    await page.click('#test-math [data-tool="select"]');
     const start = await page.$eval('#test-math', (board, id) => {
       board.fit();
       board.draw();

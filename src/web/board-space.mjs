@@ -90,6 +90,7 @@ export function createBoardSpace(activityClient) {
     canvas.style.backgroundSize=pitch+'px '+pitch+'px';
     canvas.style.backgroundPosition=(x-pitch/2)+'px '+(y-pitch/2)+'px';
     $('Zoom').textContent=(k<.01 ? '<1' : Math.round(k*100))+'%';
+    $('Zoom').setAttribute('aria-label','当前缩放 '+$('Zoom').textContent+'，还原缩放');
     $('Undo').hidden=!undo || !!filter;
     $('Arrange').disabled=!!filter || !cards.size;
   }
@@ -256,7 +257,7 @@ export function createBoardSpace(activityClient) {
       tile.append(grip);
       if (edge!=='se') continue;
       grip.type='button';
-      grip.title='拖动或用方向键调整大小，双击或按回车恢复默认大小';
+      grip.setAttribute('aria-description','拖动或用方向键调整大小，双击或按回车恢复默认大小');
       grip.setAttribute('aria-label','调整画板大小');
       grip.onkeydown=e=>{
         const step=e.shiftKey ? 1 : 10;
@@ -347,7 +348,7 @@ export function createBoardSpace(activityClient) {
     heading.className='bs-heading';
     const owner=document.createElement('span');
     owner.className='bs-owner';
-    owner.textContent=owner.title=data.session;
+    owner.textContent=data.session;
     heading.append(tile.caption,tile.tag,owner);
     tile.cover.append(heading,tile.preview);
     tile.append(tile.cover);
@@ -387,7 +388,7 @@ export function createBoardSpace(activityClient) {
       }
       const tile=cards.get(key) ?? makeCard(data);
       tile.data=data;
-      tile.caption.textContent=tile.cover.title=data.title;
+      tile.caption.textContent=data.title;
       tile.tag.textContent=active(data.state)?'处理中':data.state==='failed'?'可重试':data.draft?'草稿':'';
       tile.tag.dataset.state=data.state;
       tile.tag.hidden=!tile.tag.textContent;
@@ -580,7 +581,6 @@ function editBoard(tile,activityClient,watchActivity) {
   const activity=createTranscript({api,renderReply,onUnauthorized,body,sessionId:session});
   function updateActivity(item,notice,live) {
     summary.update(item,notice || '暂无活动记录',live && body.hidden,Boolean(notice));
-    label.title=item?.title || '';
     if (!body.hidden && live) activity.refresh();
   }
   function syncActivity() {
@@ -596,16 +596,15 @@ function editBoard(tile,activityClient,watchActivity) {
     syncActivity();
     activity.disclosure(open);
   });
-  heading.textContent=heading.title=title;
-  field('owner').textContent=field('owner').title=session;
-  submit.title='交给 '+session+' 处理';
-  submit.setAttribute('aria-label',submit.title);
+  heading.textContent=title;
+  field('owner').textContent=session;
+  submit.setAttribute('aria-label','交给 '+session+' 处理');
   function update(result) {
     if (closed || (state && result.revision<state.revision)) return;
     const returned=active(state?.state) && result.state==='idle';
     const first=!state;
     state=result;
-    if (result.document) heading.textContent=heading.title=result.document.title;
+    if (result.document) heading.textContent=result.document.title;
     status.dataset.state=result.state;
     if (first || returned || result.state==='idle') notice();
     const locked=active(result.state) || submitting;

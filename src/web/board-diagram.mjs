@@ -87,9 +87,8 @@ function labelNode(mark) {
 export function renderShape(mark, screen, scale, selected, withHandle) {
   const g = groupAt(mark, screen, scale, 'shape'),
     path = shapePath(mark);
-  const title = svg('title');
-  title.textContent = mark.label;
-  g.append(title, svg('path', {d: path, class: 'diagram-paper'}));
+  if (mark.label) g.setAttribute('aria-label', mark.label);
+  g.append(svg('path', {d: path, class: 'diagram-paper'}));
   ink(g, path, mark);
   if (mark.label) g.append(labelNode(mark));
   if (selected) {

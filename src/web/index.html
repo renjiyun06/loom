@@ -138,6 +138,7 @@ SOFTWARE.</metadata>
         <g id="lucide-line-squiggle"><path d="M 7 3.5 C 12 1.5 14 6 10 7.5 C 1.5 10 2 15 5 16 C 10 18 14 6 19 9 C 24 12 19.5 22.5 15 21 C 10 18.5 15.5 10 21 19" /></g>
         <g id="lucide-maximize-2"><path d="M 15 3 H 21 V 9" /><path d="M 21 3 L 14 10" /><path d="M 3 21 L 10 14" /><path d="M 9 21 H 3 V 15" /></g>
         <g id="lucide-minimize-2"><path d="M 14 10 L 21 3" /><path d="M 20 10 H 14 V 4" /><path d="M 3 21 L 10 14" /><path d="M 4 14 H 10 V 20" /></g>
+        <g id="lucide-hand"><path d="M 18 11 V 6 C 18 4.8954 17.1046 4 16 4 C 14.8954 4 14 4.8954 14 6" /><path d="M 14 10 V 4 C 14 2.8954 13.1046 2 12 2 C 10.8954 2 10 2.8954 10 4 V 6" /><path d="M 10 10.5 V 6 C 10 4.8954 9.1046 4 8 4 C 6.8954 4 6 4.8954 6 6 V 14" /><path d="M 18 8 C 18 6.8954 18.8954 6 20 6 C 21.1046 6 22 6.8954 22 8 V 14 C 22 18.4183 18.4183 22 14 22 H 12 C 9.2 22 7.5 21.14 6.01 19.66 L 2.41 16.06 C 1.6954 15.2686 1.7274 14.0556 2.4827 13.303 C 3.2381 12.5503 4.4511 12.5226 5.24 13.24 L 7 15" /></g>
         <g id="lucide-mouse-pointer-2"><path d="M 4.037 4.688 C 3.9562 4.5016 3.9975 4.2848 4.1412 4.1412 C 4.2848 3.9975 4.5016 3.9562 4.688 4.037 L 20.688 10.537 C 20.8875 10.6183 21.0125 10.8183 20.9982 11.0332 C 20.9839 11.2482 20.8335 11.4299 20.625 11.484 L 14.501 13.064 C 13.7963 13.2452 13.2456 13.7947 13.063 14.499 L 11.484 20.625 C 11.4299 20.8335 11.2482 20.9839 11.0332 20.9982 C 10.8183 21.0125 10.6183 20.8875 10.537 20.688 Z" /></g>
         <g id="lucide-move-diagonal"><path d="M 11 19 H 5 V 13" /><path d="M 13 5 H 19 V 11" /><path d="M 19 5 L 5 19" /></g>
         <g id="lucide-move-up-right"><path d="M 13 5 H 19 V 11" /><path d="M 19 5 L 5 19" /></g>
@@ -411,14 +412,14 @@ SOFTWARE.</metadata>
             <input id="bsSearch" type="search" aria-label="搜索画板标题" placeholder="搜索画板标题" autocomplete="off">
             <span id="bsCount" role="status"></span>
           </div>
-          <a href="#chat" class="workspace-link bs-chat" aria-label="会话" title="会话"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg></a>
-          <button type="button" id="bsFindToggle" aria-label="搜索画板" title="搜索画板" aria-controls="bsFind" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-search"></use></svg></button>
-          <button type="button" id="bsArrange" aria-label="排列整齐" title="排列整齐"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-layers"></use></svg></button>
-          <button type="button" id="bsUndo" title="撤销排列" aria-label="撤销排列" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-rotate-ccw"></use></svg></button>
-          <button type="button" id="bsOut" title="缩小" aria-label="缩小"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-minus"></use></svg></button>
-          <button type="button" id="bsZoom" title="还原缩放">100%</button>
-          <button type="button" id="bsIn" title="放大" aria-label="放大"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-plus"></use></svg></button>
-          <button type="button" id="bsFit" title="查看全部画板" aria-label="查看全部画板"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-scan"></use></svg></button>
+          <a href="#chat" class="workspace-link bs-chat" aria-label="会话"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg></a>
+          <button type="button" id="bsFindToggle" aria-label="搜索画板" aria-controls="bsFind" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-search"></use></svg></button>
+          <button type="button" id="bsArrange" aria-label="排列整齐"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-layers"></use></svg></button>
+          <button type="button" id="bsUndo" aria-label="撤销排列" hidden><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-rotate-ccw"></use></svg></button>
+          <button type="button" id="bsOut" aria-label="缩小"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-minus"></use></svg></button>
+          <button type="button" id="bsZoom" aria-label="还原缩放">100%</button>
+          <button type="button" id="bsIn" aria-label="放大"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-plus"></use></svg></button>
+          <button type="button" id="bsFit" aria-label="查看全部画板"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-scan"></use></svg></button>
         </div>
         <p id="bsNotice" role="status" hidden></p>
         <template id="bsPanel">
@@ -427,7 +428,7 @@ SOFTWARE.</metadata>
               <h2 class="bs-title"></h2>
               <span class="bs-owner"></span>
               <button type="button" class="bs-submit quiet toolbar-icon" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg></button>
-              <button type="button" class="bs-collapse quiet toolbar-icon" title="收起画板" aria-label="收起画板"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-up"></use></svg></button>
+              <button type="button" class="bs-collapse quiet toolbar-icon" aria-label="收起画板"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-up"></use></svg></button>
             </header>
             <div class="bs-editor"></div>
             <p class="bs-message" role="status" hidden></p>

@@ -243,7 +243,9 @@ const geometryGroups = [
   ['测量与标记', ['length', 'angle', 'ratio', 'rightAngle', 'equalAngles', 'ticks', 'arrows']],
 ];
 const geometryTools = new Set(geometryGroups.flatMap(([, keys]) => keys));
+const defaultTool = 'hand';
 const tools = {
+  hand: '手形',
   select: '选择',
   ...shapes,
   connector: '箭头',
@@ -262,7 +264,7 @@ const tools = {
   stroke: '画笔',
 };
 const toolIcons = {
-  select: 'mouse-pointer-2', rectangle: 'rectangle-horizontal', ellipse: 'ellipse', diamond: 'diamond',
+  hand: 'hand', select: 'mouse-pointer-2', rectangle: 'rectangle-horizontal', ellipse: 'ellipse', diamond: 'diamond',
   connector: 'move-up-right', point: 'dot', segment: 'segment', line: 'move-diagonal',
   midpoint: 'git-commit-horizontal', circle: 'circle', extension: 'move-up-right', perpendicular: 'perpendicular', foot: 'foot',
   parallel: 'equal', intersection: 'intersection', text: 'type', stroke: 'pen-line',
@@ -297,7 +299,7 @@ function iconButton(label, icon, action, hint) {
   const button = btn('', action);
   button.className = 'board-icon';
   button.setAttribute('aria-label', label);
-  button.title = hint ? label + ' · ' + hint : label;
+  if (hint) button.setAttribute('aria-description', hint);
   button.append(buttonIcon(icon));
   return button;
 }
@@ -308,6 +310,7 @@ function controlGroup(label, cls) {
   return group;
 }
 const hints = {
+  hand: '拖动平移画布，不移动对象',
   select: 'Shift 点选可增减对象，Shift 框选可追加。从空白处拖动框选，中键或 Alt 拖动平移。触屏长按对象可增减选择，长按空白处拖动可框选。',
   ...Object.fromEntries(Object.keys(shapes).map((shape) => [shape, '点击放置图形，或拖出大小'])),
   connector: '依次点起点和终点，箭头会跟随节点',
@@ -393,6 +396,7 @@ class ChatBoard extends BoardScene {
   }
   cancelDrag() {
     this.drag = null;
+    this.surface?.removeAttribute('data-panning');
     if (this.record?.preview === this) {
       this.record.preview = null;
       for (const view of this.record.views) view.draw();
@@ -405,7 +409,7 @@ class ChatBoard extends BoardScene {
     });
     this.phoneLayout = phoneLayout;
     this.selected = draftReferences(r.chat).find((ref) => ref.id === r.id)?.selected ?? null;
-    this.mode = 'select';
+    this.mode = defaultTool;
     this.appearance = 'clean';
     this.parents = [];
     this.restoreView();
@@ -421,7 +425,6 @@ class ChatBoard extends BoardScene {
     this.addEventListener('fullscreenchange', () => {
       const expanded = document.fullscreenElement === this, label = expanded ? '退出全屏' : '全屏';
       full.replaceChildren(buttonIcon(expanded ? 'minimize-2' : 'maximize-2'));
-      full.title = label;
       full.setAttribute('aria-label', label);
     });
     head.append(this.editBtn, full, ...extraControls);
@@ -450,7 +453,7 @@ class ChatBoard extends BoardScene {
       group.append(button);
       this.toolButtons.push(button);
     };
-    for (const key of ['select', 'stroke', 'text', 'rectangle', 'ellipse', 'diamond', 'connector']) addTool(dock, key);
+    for (const key of [defaultTool, 'select', 'stroke', 'text', 'rectangle', 'ellipse', 'diamond', 'connector']) addTool(dock, key);
     dock.append(this.moreButton);
     this.showAuxiliary = Boolean(r.standalone);
     this.auxiliaryToggle = iconButton('显示辅助对象', 'eye', () => {
@@ -602,7 +605,6 @@ class ChatBoard extends BoardScene {
     const zoom = controlGroup('画布缩放', 'board-zoom');
     this.zoomValue = btn('100%', () => this.zoom(paperUnit / this.scale));
     this.zoomValue.className = 'board-zoom-value';
-    this.zoomValue.title = '恢复到 100%';
     zoom.append(
       iconButton('缩小画布', 'minus', () => this.zoom(0.8)),
       this.zoomValue,
@@ -626,7 +628,6 @@ class ChatBoard extends BoardScene {
       const label = collapsed ? '展开画板工具' : '收起画板工具';
       toggle.setAttribute('aria-expanded', String(!collapsed));
       toggle.setAttribute('aria-label', label);
-      toggle.title = label;
       toggle.replaceChildren(buttonIcon(collapsed ? 'chevron-down' : 'chevron-up'), '工具');
       // The last card may be flush with the bottom of the scroll area.
       if (!collapsed) items.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
@@ -661,8 +662,10 @@ class ChatBoard extends BoardScene {
     this.surface.onmousedown = e => {
       // Redrawing the SVG detaches the clicked object before a native dblclick can reach it.
       // Use the browser's click count, then wait for pointerup to rule out a drag.
-      if (e.detail === 2 && e.button === 0 && !e.shiftKey && !this.phoneLayout.matches &&
-          ['note', 'move-shape'].includes(this.drag?.action)) this.drag.doubleClick = true;
+      if (e.detail !== 2 || e.button !== 0 || e.shiftKey || this.phoneLayout.matches) return;
+      const drag = this.drag;
+      if (drag?.id && (drag.action === 'note' || drag.action === 'move-shape' || this.mode === 'hand'))
+        drag.doubleClick = true;
     };
     const touches = new Map();
     let pinch = null;
@@ -670,7 +673,7 @@ class ChatBoard extends BoardScene {
       const compact = this.phoneLayout.matches;
       this.toggleAttribute('data-compact', compact);
       if (compact && !this.hasAttribute('data-spatial-inline')) {
-        this.mode = 'select';
+        this.mode = defaultTool;
         this.parents = [];
         this.tip = '';
         this.cancelDrag();
@@ -686,7 +689,7 @@ class ChatBoard extends BoardScene {
       return {mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], distance: Math.max(1, pixels(a, b))};
     };
     this.surface.onpointerdown = (e) => {
-      if (e.pointerType === 'touch' && this.mode === 'select') {
+      if (e.pointerType === 'touch' && (this.mode === 'select' || this.mode === 'hand')) {
         touches.set(e.pointerId, this.location(e));
         if (touches.size >= 2) {
           this.cancelDrag();
@@ -751,13 +754,6 @@ class ChatBoard extends BoardScene {
       },
       {passive: false},
     );
-    this.surface.onkeydown = (e) => {
-      if (this.replay) return;
-      if (e.key === 'Escape') {
-        this.parents = [];
-        this.setMode('select');
-      }
-    };
     this.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !this.palette.hidden) {
         e.preventDefault();
@@ -775,6 +771,10 @@ class ChatBoard extends BoardScene {
       }
       if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
           e.target.closest('input, textarea, [contenteditable="true"]')) return;
+      if (e.key === 'Escape') {
+        this.setMode(this.drag?.action === 'marquee' ? 'select' : defaultTool);
+        return;
+      }
       if (e.ctrlKey || e.metaKey) {
         if (e.key.toLowerCase() !== 'z') return;
         e.preventDefault();
@@ -1016,7 +1016,7 @@ class ChatBoard extends BoardScene {
     const text = this.noteInput.value.trim(), id = this.labelId;
     this.noteForm.hidden = true;
     this.labelId = null;
-    if (this.mode === 'text') this.mode = 'select';
+    if (this.mode === 'text') this.mode = defaultTool;
     if (focus) this.surface.focus({preventScroll: true});
     if (save && !this.record.conflict) {
       const doc = structuredClone(this.record.doc);
@@ -1098,13 +1098,14 @@ class ChatBoard extends BoardScene {
     storeReferences(r.chat, [reference(r.id, r.revision, ids), ...(keepOthers ? refs.filter((ref) => ref.id !== r.id) : [])]);
   }
   setMode(key) {
-    if (this.drag?.action === 'marquee' || this.drag?.touchSelection) {
+    if (this.drag) {
       const pointer = this.drag.pointer;
-      this.drag = null;
+      this.cancelDrag();
       if (this.surface.hasPointerCapture(pointer)) this.surface.releasePointerCapture(pointer);
     }
     this.mode = key;
-    if (key !== 'select') this.selected = null;
+    this.selected = key === 'select' ?
+      draftReferences(this.record.chat).find(ref => ref.id === this.record.id)?.selected ?? null : null;
     this.parents = [];
     this.tip = geometryTools.has(key) ? hints[key] : '';
     this.update();
@@ -1234,8 +1235,7 @@ class ChatBoard extends BoardScene {
     this.termTargets = r.doc?.geometry.nodes.filter(n => ids.includes(n.id)).map(n => n.id) ?? [];
     this.linkButton.hidden = !editing || !this.termId || !(this.termTargets.length || terms[0].references?.length);
     this.linkButton.disabled = r.conflict || this.termTargets.length > 32;
-    this.linkButton.title = this.termTargets.length ? '关联公式项' : '解除关联';
-    this.linkButton.setAttribute('aria-label', this.linkButton.title);
+    this.linkButton.setAttribute('aria-label', this.termTargets.length ? '关联公式项' : '解除关联');
     this.editActions.hidden = [...this.editActions.children].every(control => control.hidden);
     this.auxiliaryToggle.hidden = !r.doc?.geometry.nodes.some(node => node.auxiliary);
     this.auxiliaryToggle.setAttribute('aria-pressed', String(this.showAuxiliary));
@@ -1243,12 +1243,14 @@ class ChatBoard extends BoardScene {
       b.disabled = !r.doc || r.conflict;
       b.setAttribute('aria-pressed', String(b.dataset.appearance === this.appearance));
     }
+    this.surface.toggleAttribute('data-hand', this.mode === 'hand');
     for (const b of this.toolButtons) b.setAttribute('aria-pressed', String(b.dataset.tool === this.mode));
     const active = geometryTools.has(this.mode);
     if (this.moreButton.dataset.mode !== this.mode) {
       this.moreButton.dataset.mode = this.mode;
       this.moreButton.setAttribute('aria-pressed', String(active));
-      this.moreButton.title = active ? tools[this.mode] + ' · 更多工具' : '更多工具';
+      if (active) this.moreButton.setAttribute('aria-description', '当前工具为' + tools[this.mode]);
+      else this.moreButton.removeAttribute('aria-description');
       this.moreButton.firstChild.replaceWith(buttonIcon(active ? toolIcons[this.mode] : 'drafting-compass'));
     }
   }
@@ -1361,19 +1363,22 @@ class ChatBoard extends BoardScene {
       r.doc.marks.some(link => link.type === 'connector' && (link.from === id || link.to === id)));
     const panOnPhone = this.phoneLayout.matches && this.mode === 'select' && (r.conflict || !(freePoint || mobileShape));
     const panGesture = e.button === 1 || (this.mode === 'select' && e.altKey);
-    if (panGesture || panOnPhone || (this.mode === 'select' && !id)) {
+    const hand = this.mode === 'hand';
+    if (hand || panGesture || panOnPhone || (this.mode === 'select' && !id)) {
       if (panGesture) e.preventDefault();
       const blankSelection = !panGesture && !id && this.mode === 'select';
       const touchSelection = blankSelection && e.pointerType === 'touch';
       this.drag = {
         action: blankSelection && !touchSelection ? 'marquee' : 'pan',
         touchSelection,
-        id: panGesture ? null : id,
+        // Keep the text target for deliberate double clicks. A hand drag never selects or edits it.
+        id: panGesture || (hand && m?.type !== 'text') ? null : id,
         start: pt,
         origin: [...this.center],
         pointer: e.pointerId,
         doc: r.doc,
       };
+      if (this.drag.action === 'pan') this.surface.setAttribute('data-panning', '');
       this.surface.setPointerCapture(e.pointerId);
       return;
     }
@@ -1601,13 +1606,13 @@ class ChatBoard extends BoardScene {
       this.update();
     } else if (changed) {
       const created = a.action === 'create-shape';
-      if (created) this.mode = 'select';
+      if (created) this.mode = defaultTool;
       this.commit(a.doc, created || a.action === 'stroke' ? a.doc.marks.at(-1).id : a.id);
     } else {
       if (!a.moved && a.id && this.mode === 'select') this.activate(a.id, {extend: a.extendSelection});
       this.update();
-      if (a.doubleClick && !a.moved && !this.record.conflict && this.record.doc === a.original) {
-        const mark = a.original.marks.find(m => m.id === a.id);
+      if (a.doubleClick && !a.moved && !this.record.conflict && this.record.doc === (a.original ?? a.doc)) {
+        const mark = this.record.doc.marks.find(m => m.id === a.id);
         if (mark.type === 'text') this.editNote(mark);
         else this.editLabel(mark);
       }
@@ -1628,7 +1633,7 @@ export function mountBoardEditor(slot, session, id, api, url) {
   return {
     refresh: () => refresh(r),
     resetSelection() {
-      slot.setMode('select');
+      slot.setMode(defaultTool);
       removeReference(scope,id);
     },
     async prepare() {

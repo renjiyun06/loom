@@ -130,7 +130,7 @@ loom-chat-board:not([data-spatial-inline], [data-replaying]) .board-surface { he
 loom-chat-board:not([data-spatial-inline]) :is(.board-tools-toggle, .board-spatial-edit) { display: none; }
 loom-chat-board:not([data-spatial-inline]) .board-controls {
   position: absolute; z-index: 1; inset: .5rem; pointer-events: none;
-  --dock-button: clamp(1.5rem, calc(12.5cqi - .5rem), 2.25rem);
+  --dock-button: clamp(1.5rem, calc((100cqi - 3rem) / 9), 2.25rem);
   --palette-bottom: calc(var(--dock-button) + 1.125rem);
 }
 loom-chat-board:not([data-spatial-inline]) .board-commands {
@@ -151,8 +151,8 @@ loom-chat-board:not([data-spatial-inline]) :is(.board-command-items, .board-edit
 .board-edit-actions { grid-area: 1 / 2; justify-self: start; max-width: 100%; flex-wrap: wrap; }
 .board-strip:has(.board-replay-open[hidden]) ~ .board-edit-actions { grid-column: 1 / 3; }
 .board-tools, .board-palette { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
-.board-tools { gap: .125rem; }
-.board-tools .board-icon { width: var(--dock-button); height: var(--dock-button); min-height: 0; border-radius: var(--radius-control); }
+.board-tools { gap: .125rem; max-width: 100%; }
+.board-tools .board-icon { width: var(--dock-button); height: var(--dock-button); min-width: 0; min-height: 0; border-radius: var(--radius-control); }
 .board-tools .ui-icon { width: 1.125rem; height: 1.125rem; }
 .board-tools .board-more { width: calc(var(--dock-button) + .625rem); position: relative; margin-left: .375rem; }
 .board-more::before {
@@ -282,6 +282,8 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
 .diagram-selection, .board-selected-path { pointer-events: none; }
 .board-selected-path { stroke-dasharray: 3 3; }
 .diagram-handle { fill: var(--surface); cursor: nwse-resize; }
+.board-surface[data-hand], .board-surface[data-hand] * { cursor: grab; }
+.board-surface[data-panning], .board-surface[data-panning] * { cursor: grabbing; }
 /* BEGIN generated design tokens */
 :root {
   --background: #fff;

@@ -251,6 +251,7 @@ try {
     await listPage.click(gallery + ' .board-replay-open');
     await listPage.waitForSelector(gallery + ' loom-board-replay');
     assert.equal(await listPage.$eval(gallery + ' loom-board-replay', player => Boolean(player.narration.enabled)), false);
+    assert.equal(await listPage.$(gallery + ' loom-board-replay button[title]'), null);
     const speedControl = gallery + ' .board-speed';
     if (await listPage.$eval(gallery + ' .board-replay-more', b => b.checkVisibility()))
       await listPage.click(gallery + ' .board-replay-more');
@@ -398,7 +399,8 @@ try {
       [layout.top, layout.right, layout.bottom].every(n => n > 0 && n <= 12), JSON.stringify(layout));
     for (const label of ['缩小画布', '放大画布', '适应画布']) assert.ok(layout.labels.includes(label));
     assert.ok(layout.labels.includes('全屏') || layout.labels.includes('退出全屏'));
-    assert.deepEqual(layout.tools, ['选择', '画笔', '文字', '矩形', '椭圆', '菱形', '箭头', '更多工具']);
+    assert.deepEqual(layout.tools, ['手形', '选择', '画笔', '文字', '矩形', '椭圆', '菱形', '箭头', '更多工具']);
+    assert.equal(await page.$(view + ' .board-controls [title]'), null);
   }
   await checkTools(panel);
   await checkTools(gallery);
@@ -449,6 +451,10 @@ try {
   await page.waitForSelector(gallery + ':not([data-replaying]) .board-point', {visible: true});
   await checkTools(panel);
   await checkTools(gallery);
+  for (const target of [gallery, panel]) {
+    assert.ok(await page.$(target + ' [data-tool="hand"][aria-pressed="true"] use[href="#lucide-hand"]'));
+  }
+  await page.click(gallery + ' [data-tool="select"]');
   await page.click(gallery + ' button[aria-label="放大画布"]');
   assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);
   const leftView = await page.$eval(panel, el => [el.scale, ...el.center]);
@@ -477,7 +483,7 @@ try {
   await checkTools(panel);
   assert.deepEqual(await page.$eval(panel + ' .board-commands .board-replay-open', b =>
     [b.checkVisibility(), b.innerText.trim(), b.querySelector('use')?.getAttribute('href'), b.ariaLabel, b.title]),
-    [true, '播放', '#lucide-play', '回放绘制过程', '回放绘制过程']);
+    [true, '播放', '#lucide-play', '回放绘制过程', '']);
   await page.focus(panel + ' .board-more');
   await page.keyboard.press('Enter');
   assert.ok(await page.$eval(panel, board => board.palette.checkVisibility()));
@@ -508,6 +514,7 @@ try {
   await page.mouse.wheel({deltaY: -60});
   await page.waitForFunction(top => document.querySelector('#messageScroll').scrollTop < top, {}, beforeReading);
   assert.equal(await percentage(), fittedPercentage);
+  await page.click(panel + ' [data-tool="select"]');
   await page.click(surface, {offset: {x: 12, y: 74}});
   assert.deepEqual(await border(panel), inputFocus);
   const beforeZoom = await chatScroll();
@@ -678,7 +685,7 @@ try {
   await page.click(boardButton('更多工具'));
   await page.click(panel + ' [data-tool="midpoint"]');
   assert.ok(await page.$eval(panel, board => board.palette.hidden && board.mode === 'midpoint' &&
-    board.moreButton.ariaPressed === 'true' && board.moreButton.title.includes('中点')));
+    board.moreButton.ariaPressed === 'true' && !board.moreButton.title && board.moreButton.getAttribute('aria-description').includes('中点')));
   // Pick B and C without clicking the overlapping altitude.
   for (const id of ['g2', 'g3']) await page.mouse.click(...(await position(node(id) + ' circle.hit')));
   await saved(3);
@@ -753,7 +760,7 @@ try {
   await checkTools(panel, false);
   assert.equal(await page.$(panel + ' select'), null);
   assert.ok(await page.$$eval(panel + ' .board-tools button', (all) =>
-    all.every(b => b.title && b.getAttribute('aria-label') && b.querySelector('svg') && !b.textContent)));
+    all.every(b => !b.title && b.getAttribute('aria-label') && b.querySelector('svg') && !b.textContent)));
   assert.equal(await page.$eval(panel + ' [data-tool="midpoint"]', e => e.checkVisibility()), false);
   const tool = async (key) => page.click(panel + ' [data-tool="' + key + '"]');
   const sketchButton = boardButton('手绘样式');
@@ -830,6 +837,7 @@ try {
   assert.equal(sent.length, 2);
   await page.reload();
   await page.waitForSelector(sketch);
+  await tool('select');
   await page.mouse.click(...(await position(node(service.id) + ' .diagram-paper')));
   await page.type('#messageInput', '这个节点做什么？');
   await page.click('#sendButton');
@@ -1101,6 +1109,19 @@ try {
   const readColored = () => run({operation: 'read', id: colored.id});
   const wirePath = () => pathOf(node('mlink') + ' .diagram-hit');
   const shapeCenter = (id) => position(node(id) + ' .diagram-paper');
+  // A touch starting on a movable object should pan without picking up the object.
+  assert.ok(await page.$(panel + ' [data-tool="hand"][aria-pressed="true"]'));
+  const [handX, handY] = await shapeCenter('ma');
+  const beforeHand = await page.$eval(panel, b => [b.record.doc, b.record.undo.length, b.selected]);
+  const beforeCenter = await page.$eval(panel, b => b.center);
+  await single('touchStart', [handX, handY]);
+  await single('touchMove', [handX + 18, handY + 12]);
+  await single('touchEnd');
+  assert.notDeepEqual(await page.$eval(panel, b => b.center), beforeCenter);
+  assert.deepEqual(await page.$eval(panel, b => [b.record.doc, b.record.undo.length, b.selected]), beforeHand);
+  assert.equal(readColored().revision, 1);
+  await page.tap(boardButton('适应画布'));
+  await tool('select');
   // Adding a second finger to a pending node move discards the preview and starts a pinch.
   const [firstX, firstY] = await shapeCenter('ma');
   await single('touchStart', [firstX, firstY]);
@@ -1118,6 +1139,7 @@ try {
   assert.equal(readColored().revision, 1);
   await page.reload();
   await assertColors();
+  await tool('select');
   assert.equal(await scale(), pinchedScale);
   let expectedRevision = 1;
   for (const id of ['ma', 'mb']) {
@@ -1200,6 +1222,7 @@ try {
   assert.deepEqual(await previousViewport(), zoomedView);
   await page.click(previousPanel + ' [aria-label="适应画布"]');
   const otherPoint = previousPanel + ' [data-object="g2"] circle.hit';
+  await page.click(previousPanel + ' [data-tool="select"]');
   await withShift(() => page.click(otherPoint));
   await page.waitForFunction((s) => document.querySelectorAll(s).length === 3, {}, selectedChip);
   await page.reload();
@@ -1246,6 +1269,7 @@ try {
   await page.reload();
   await page.waitForSelector(node('ma') + ' .diagram-paper');
   // Bring the lower points back into view after the phone pinch and pan.
+  await tool('select');
   await page.click(boardButton('适应画布'));
   const baseline = readColored();
   let editRevision = baseline.revision;
@@ -1328,6 +1352,7 @@ try {
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.waitForSelector(node('ma') + ' .diagram-paper', {visible: true});
   await page.tap(boardButton('适应画布'));
+  await page.tap(panel + ' [data-tool="select"]');
   const [touchStart, touchEnd] = await selectionCorners();
   assert.ok(await page.evaluate(p => document.elementFromPoint(...p)?.matches('.board-surface'), touchStart),
     'Object controls should leave space to start a selection above the shape');
@@ -1464,7 +1489,7 @@ try {
   assert.equal(await page.$('#messageList loom-chat-board :is(.board-source, .board-rail-expand)'), null);
   const sourceIcon = () => page.$eval(sourceButton, button =>
     [button.querySelector('use')?.getAttribute('href'), button.textContent.trim(), button.ariaLabel, button.title]);
-  const expectedSource = ['#lucide-message-square-reply', '', '回到原消息', '回到原消息'];
+  const expectedSource = ['#lucide-message-square-reply', '', '回到原消息', ''];
   assert.deepEqual(await sourceIcon(), expectedSource);
   const panelBounds = () => page.evaluate(() => ['railMonitor', 'railBoards'].map(id => {
     const rect = document.getElementById(id).getBoundingClientRect();
@@ -1522,6 +1547,8 @@ try {
   // Refit both boards in this shorter chat column before selecting their edge objects.
   await page.click(boardButton('适应画布'));
   await page.click(previousPanel + ' [aria-label="适应画布"]');
+  await tool('select');
+  await page.click(previousPanel + ' [data-tool="select"]');
   await page.click(otherPoint);
   const otherBoardSelection = await selectedRef();
   await withShift(() => page.click(node('ma') + ' .diagram-paper'));
@@ -1729,17 +1756,18 @@ try {
   await page.keyboard.press('Delete');
   await page.tap(control(planBoard, '继续播放'));
   await page.waitForSelector(planBoard + ':not([data-replaying]) .board-more', {visible: true});
-  await page.waitForFunction(sel => document.querySelector(sel + ' .board-surface')?.textContent.includes('回放期间修改'), {}, planBoard);
+  await page.waitForSelector(planBoard + ' .diagram-shape[aria-label="回放期间修改"]');
   assert.deepEqual(await visibleObjects(planBoard), [client.id]);
   assert.deepEqual(run({operation: 'read', id: plan.id}).revision, during.revision);
   await page.reload();
   await page.waitForSelector(planBoard + ' .diagram-shape');
   await page.$eval(planBoard, board => board.scrollIntoView({block: 'center', behavior: 'instant'}));
-  assert.equal(await page.$eval(planBoard, board => board.replay || board.surface.querySelector('title').textContent), '回放期间修改');
+  assert.equal(await page.$eval(planBoard, board => board.replay || board.surface.querySelector('.diagram-shape').getAttribute('aria-label')), '回放期间修改');
   await openReplay(planBoard);
   await page.tap(control(planBoard, '返回最新版'));
   await page.waitForSelector(planBoard + ':not([data-replaying]) .board-replay-open', {visible: true});
   assert.deepEqual(await visibleObjects(planBoard), [client.id]);
+  await page.tap(planBoard + ' [data-tool="select"]');
   const restoredPoint = await page.$eval(planBoard, board => {
     board.scrollIntoView({block: 'center', behavior: 'instant'});
     const box = board.surface.querySelector('.diagram-paper').getBoundingClientRect();
@@ -1750,7 +1778,7 @@ try {
   await page.waitForSelector(planBoard + ' .diagram-shape', {hidden: true});
   await page.tap(planBoard + ' button[aria-label="撤销"]');
   await page.waitForSelector(planBoard + ' .diagram-shape', {visible: true});
-  assert.equal(await page.$eval(planBoard + ' .diagram-shape title', el => el.textContent), '回放期间修改');
+  assert.equal(await page.$eval(planBoard + ' .diagram-shape', el => el.getAttribute('aria-label')), '回放期间修改');
   assert.equal(await page.$('[data-id="retired-replay"] .board-replay-open'), null);
   console.log('Passed real Mandarin audio, unified autoplay and narration on initial and repeat plays, manual sound, pause and step synchronization.');
   console.log('Passed first-visible autoplay, floating drawing tools and playback controls below the canvas, reload persistence, manual replay and return to concurrent edits on desktop and phone.');

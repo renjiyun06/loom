@@ -2210,12 +2210,8 @@ const boardObserver = railBoardList && new IntersectionObserver(entries => {
   }
 }, {root: railBoardList, rootMargin: "160px 0px"});
 
-function labelBoardControl(button, label) {
-  button.title = label;
-  setButtonLabel(button, label);
-}
 function labelBoardExpansion(button, expanded) {
-  labelBoardControl(button, expanded ? "返回画板列表" : "在栏内展开");
+  setButtonLabel(button, expanded ? "返回画板列表" : "在栏内展开");
   button.setAttribute("aria-expanded", String(expanded));
   button.replaceChildren(LoomIcons.create(expanded ? "shrink" : "panel-left"));
 }
@@ -2232,7 +2228,7 @@ function saveExpandedBoard(selection) {
 function railBoardControls(card) {
   const jump = element("button", "board-icon board-source");
   jump.type = "button";
-  labelBoardControl(jump, "回到原消息");
+  setButtonLabel(jump, "回到原消息");
   jump.append(LoomIcons.create("message-square-reply"));
   jump.setAttribute("aria-controls", "messageScroll");
   jump.onclick = () => revealBoardSource(card, jump);
@@ -2322,7 +2318,7 @@ async function revealBoardSource(card, button) {
   const jump = ++boardJump;
   const id = card.dataset.messageId;
   button.disabled = true;
-  labelBoardControl(button, "正在定位…");
+  setButtonLabel(button, "正在定位…");
   let label = "回到原消息";
   try {
     if (document.fullscreenElement?.contains(button)) {
@@ -2346,7 +2342,7 @@ async function revealBoardSource(card, button) {
     label = "重试定位原消息";
   } finally {
     button.disabled = false;
-    labelBoardControl(button, jump === boardJump ? label : "回到原消息");
+    setButtonLabel(button, jump === boardJump ? label : "回到原消息");
   }
 }
 function renderAnswer(target, text, renderDiagrams = true, boardChat) {

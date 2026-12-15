@@ -251,32 +251,10 @@ export function createBoardSpace(activityClient) {
   }
   function addGrips(tile) {
     for (const edge of ['n','e','s','w','nw','ne','sw','se']) {
-      const grip=document.createElement(edge==='se' ? 'button' : 'span');
+      const grip=document.createElement('span');
       grip.className='bs-resize';
       grip.dataset.edge=edge;
       tile.append(grip);
-      if (edge!=='se') continue;
-      grip.type='button';
-      grip.setAttribute('aria-description','拖动或用方向键调整大小，双击或按回车恢复默认大小');
-      grip.setAttribute('aria-label','调整画板大小');
-      grip.onkeydown=e=>{
-        const step=e.shiftKey ? 1 : 10;
-        const delta=({ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]})[e.key];
-        if (!delta) return;
-        e.preventDefault();
-        resizeTile(resizeStart(tile,edge),...delta);
-        remember();
-      };
-      grip.onclick=e=>{
-        if (e.detail===1 || (suppressClick && e.detail)) return;
-        const key=keyOf(tile.data), open=!!tile.editor;
-        if (!sizes[key]) return;
-        delete sizes[key][open ? 'panel' : 'cover'];
-        if (!Object.keys(sizes[key]).length) delete sizes[key];
-        sizeTile(tile,open);
-        if (open) reveal(tile);
-        undo=null; paint(); remember(); rememberOpen();
-      };
     }
   }
   function detach(tile) {

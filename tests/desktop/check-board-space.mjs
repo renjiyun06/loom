@@ -104,6 +104,17 @@ try {
     const r=await box(grip(tile,edge));
     await drag(r.x+r.width/2,r.y+r.height/2,dx,dy);
   };
+  const checkDragOnly=async tile=>{
+    const corner=grip(tile,'se'), before=await box(tile);
+    await page.hover(corner);
+    assert.deepEqual(await page.$eval(corner,el=>{
+      const style=getComputedStyle(el);
+      return [el.matches(':hover'),el.localName,el.tabIndex,style.cursor,style.backgroundColor,style.boxShadow];
+    }),[true,'span',-1,'nwse-resize','rgba(0, 0, 0, 0)','none']);
+    await page.click(corner);
+    await page.click(corner,{count:2});
+    assert.deepEqual(await box(tile),before,'Clicks on the resize corner must leave the dimensions unchanged');
+  };
   const checkCanvas=async()=>{
     const stage=await box('#boardSpace'), tools=await box('.bs-toolbar');
     assert.equal(stage.y,0);
@@ -190,11 +201,10 @@ try {
   assert.equal(Math.round(wider.width-zoomed.width),61);
   assert.equal(wider.height,zoomed.height);
   await page.click('#bsZoom');
-  assert.equal((await box(primary)).width,larger.width+50);
-  await page.focus(grip(primary,'se'));
-  await page.keyboard.press('ArrowDown');
-  assert.equal((await box(primary)).height,larger.height+10);
-  await page.keyboard.press('Enter');
+  const customCover=await box(primary);
+  assert.equal(customCover.width,larger.width+50);
+  await checkDragOnly(primary);
+  await resize(primary,'se',original.width-customCover.width,original.height-customCover.height);
   assert.deepEqual(await box(primary),original);
   assert.equal(workspaceBoard(businessRoot,'cedar',id,'status').revision,1);
   const tile=await page.$(primary);
@@ -204,6 +214,8 @@ try {
   const moved=await tile.boundingBox();
   assert.equal(Math.round(moved.x-start.x),70);
   await page.click('#bsArrange');
+  // Arranging manually sized boards centers them. Compare positions at the same camera origin.
+  await page.click('#bsZoom');
   assert.deepEqual(await tile.boundingBox(),start);
   await page.click('#bsUndo');
   assert.deepEqual(await tile.boundingBox(),moved);
@@ -217,6 +229,7 @@ try {
   assert.equal(await page.$$eval('.bs-tile:not([hidden])',tiles=>tiles.length),1);
   await page.keyboard.press('Escape');
   await page.click('#bsArrange');
+  await page.click('#bsZoom');
   const neighbor=await box(secondary);
   await page.click(other);
   await page.waitForSelector(secondary+' .bs-editor [data-object="mA"]');
@@ -268,7 +281,8 @@ try {
   assert.deepEqual(await box(primary),{...expanded,height:expanded.height-80});
   assert.deepEqual(await box(secondary),openNeighbor);
   assert.ok(await page.$(secondary+' .bs-editor [data-board-selected]'));
-  await page.click(grip(primary,'se'),{count:2});
+  await checkDragOnly(primary);
+  await resize(primary,'se',0,80);
   assert.deepEqual(await box(primary),expanded);
   await drag(expanded.x+40,expanded.y+18,-105,50);
   const pulled=await box(primary);
@@ -296,7 +310,8 @@ try {
   await page.click(card);
   await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
   assert.deepEqual(await box(primary),resized);
-  await page.click(grip(primary,'se'),{count:2});
+  await checkDragOnly(primary);
+  await resize(primary,'se',-94,-46);
   assert.deepEqual(await box(primary),beforeEdit);
   assert.equal(await page.$('.bs-question, .bs-panel > textarea'),null);
   assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'cedar');
@@ -600,6 +615,8 @@ try {
   await page.click('.bs-collapse');
   await page.waitForSelector('#bsWorld [data-object="mB"]');
   await page.click('#navChat');
+  // The simulated phone starts with a fresh layout, independent of this desktop's saved panel width.
+  await page.evaluate(()=>localStorage.removeItem('loom:board-space:2'));
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
   await page.waitForSelector('#phoneHeaderGrip',{visible:true});
   await page.tap('#phoneHeaderGrip');

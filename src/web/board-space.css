@@ -35,7 +35,6 @@
 .bs-resize {
   --reach: 6px; --inset: 3px;
   position: absolute; z-index: 2; touch-action: none; user-select: none;
-  padding: 0; border: 0; background: transparent; color: var(--muted);
 }
 .bs-resize:is([data-edge="n"],[data-edge="s"]) {
   inset-inline: 10px; height: calc(var(--reach) + var(--inset)); cursor: ns-resize;
@@ -54,7 +53,6 @@
 }
 .bs-resize[data-edge="se"] {
   width: calc(var(--reach) + 18px); height: calc(var(--reach) + 18px);
-  border-radius: var(--radius-md);
 }
 .bs-panel { cursor: auto; user-select: text; }
 .bs-heading, .bs-handle {

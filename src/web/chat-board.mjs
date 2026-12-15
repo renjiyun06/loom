@@ -4,7 +4,7 @@ import {BoardScene} from './board-scene.mjs';
 import {bodyPose} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
 import './board-replay.mjs';
-import {boardDictation} from './board-dictation.mjs';
+import {boardDictation,transcribeBoardNote} from './board-dictation.mjs';
 
 const records = new Map();
 let boardViewCount = 0;
@@ -1701,8 +1701,10 @@ export function mountBoard(
   const key = chat + '/' + id;
   if (!records.has(key))
     records.set(key, {chat, id, api, url: chatPath('boards', chat), revision: 0, undo: [], views: new Set()});
-  const note=sendBoardNote && boardDictation('chat/'+key,api,{
-    send:text=>sendBoardNote(chat,id,text),onBusy:working=>{if(!working) scheduleAutoReplay();},
+  const note=sendBoardNote && boardDictation('chat/'+key,{
+    showSending:true,
+    send:audio=>sendBoardNote(chat,id,signal=>transcribeBoardNote(api,audio,signal)),
+    onBusy:working=>{if(!working) scheduleAutoReplay();},
   });
   slot.init(records.get(key), phoneLayout, extraControls,note);
 }

@@ -3530,13 +3530,14 @@ function confirmRecording() {
   }
 }
 
-async function postChatMessage(destination, text, attachments, {audio, signal, onlyBoard} = {}) {
+async function postChatMessage(destination, text, attachments, {audio, signal, onlyBoard, transcribe} = {}) {
   const body = new FormData();
-  body.set("text", text);
   if (destination === chatId && selectedModeIds) body.set("modes", JSON.stringify(selectedModeIds));
   const ref = (boardLoad || sessionStorage.getItem("loom-board:" + destination))
     ? await (await boardModule()).messageReference(destination, onlyBoard) : null;
+  if (onlyBoard && !ref) throw new Error("请重新打开画板。");
   if (ref) body.set("board", JSON.stringify(ref));
+  body.set("text", transcribe ? await transcribe(signal) : text);
   const changes = onlyBoard ? [] : visibleBoardChanges(destination);
   body.set("boardChanges", JSON.stringify(changes));
   if (audio) body.set("audio", audio);
@@ -3550,15 +3551,15 @@ async function postChatMessage(destination, text, attachments, {audio, signal, o
   return result;
 }
 
-// The board has its own editable draft. Don't attach the Chat composer's
-// unsent text, files, selections or pending edits from unrelated boards.
-async function sendBoardNote(destination, id, text) {
+// Pin this board before transcription. Keep the Chat composer's unsent
+// text, files, selections and edits from unrelated boards out of the message.
+async function sendBoardNote(destination, id, transcribe) {
   if (destination !== chatId || !canSendMessage(destination)) throw new Error("当前会话暂时无法发送，请稍后重试。");
   const draft = chatDraft(destination);
   const request = draft.pending = new AbortController();
   updateComposer();
   try {
-    await postChatMessage(destination, text, [], {onlyBoard:id, signal:request.signal});
+    await postChatMessage(destination, "", [], {onlyBoard:id, transcribe, signal:request.signal});
     if (destination === chatId) {
       busy = true;
       callQueue?.refresh();

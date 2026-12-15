@@ -1,142 +1,71 @@
-// A board can appear in several Chat views. They share one unsent note, scoped
-// by source/session/board. Stopping the microphone only populates that note.
-const drafts=new Map();
+// One capture per page. Multiple views of the same Chat board share its controls.
+const sessions=new Map();
 let capture;
-const storageKey=key=>'loom:board-note:'+key;
 
-// The mask follows textarea (UTF-16) offsets. New typing, replacements and
-// pasted text are protected. Only unedited speech can be corrected on send.
-function edit(draft,text,selection) {
-  const old=draft.text;
-  let start=0,end=0;
-  const head=selection?.start??old.length,tail=old.length-(selection?.end??0);
-  while(start<head && old[start]===text[start]) start++;
-  while(end<Math.min(tail,Math.min(old.length,text.length)-start) && old.at(-1-end)===text.at(-1-end)) end++;
-  // A replacement may share a high/low surrogate with the old character.
-  if (start && /[\uD800-\uDBFF]/.test(text[start-1])) start--;
-  if (end && /[\uDC00-\uDFFF]/.test(text[text.length-end])) end--;
-  const mask=draft.mask.padEnd(old.length,'0');
-  draft.mask=mask.slice(0,start)+'0'.repeat(text.length-start-end)+mask.slice(old.length-end);
-  draft.text=text;
+function render(session) {
+  for (const view of session.views) view();
 }
 
-function speechRanges(draft) {
-  const start=draft.text.length-draft.text.trimStart().length;
-  const end=draft.text.trimEnd().length;
-  return Array.from(draft.mask.slice(start,end).matchAll(/1+/g),
-    match=>[match.index,match.index+match[0].length]);
-}
-
-function replaceInstruction(draft,text,ranges=[]) {
-  draft.text=text;
-  const mask=Array(text.length).fill('0');
-  for (const [start,end] of ranges) mask.fill('1',start,end);
-  draft.mask=mask.join('');
-}
-
-function load(key) {
-  if (!drafts.has(key)) {
-    let saved;
-    try { saved=JSON.parse(sessionStorage.getItem(storageKey(key))); } catch {}
-    drafts.set(key,{key,text:saved?.text??'',mask:saved?.mask??'',audioId:saved?.audioId,sent:saved?.sent,
-      restored:saved?.restored,views:new Set()});
-  }
-  return drafts.get(key);
-}
-
-function render(draft) {
-  const {key,text,mask,audioId,sent,restored}=draft;
-  try {
-    if (text || audioId || sent || restored) sessionStorage.setItem(storageKey(key),JSON.stringify({text,mask,audioId,sent,restored}));
-    else sessionStorage.removeItem(storageKey(key));
-  } catch {}
-  for (const view of draft.views) view();
-}
-
-function stopCapture(cancel) {
+function stopCapture(confirm=false) {
   const current=capture;
   if (!current) return;
   capture=null;
-  const {draft,recorder}=current;
-  current.cancelled=cancel;
-  draft.phase=cancel?'':'transcribing';
+  const {session,recorder}=current;
+  current.confirmed=confirm && Boolean(recorder && recorder.state!=='inactive');
+  session.phase=current.confirmed?'sending':'';
   try { if (recorder && recorder.state!=='inactive') recorder.stop(); }
   catch {
-    current.cancelled=true;
-    draft.phase='';
-    if (!cancel) draft.error='录音中断，请重试。';
+    current.confirmed=false;
+    session.phase='';
   }
+  if (confirm && !current.confirmed) session.error='录音中断，请重新录音。';
   LoomVoiceRecorder.release(current);
-  render(draft);
+  render(session);
 }
-window.addEventListener('pagehide',()=>stopCapture(true));
-window.addEventListener('hashchange',()=>stopCapture(true));
+window.addEventListener('pagehide',()=>stopCapture());
+window.addEventListener('hashchange',()=>stopCapture());
 window.addEventListener('loom-chat-mic',event=>{if (capture) event.preventDefault();});
 
-async function transcribe(draft,api,blob) {
-  const controller=new AbortController(), signal=controller.signal;
-  draft.controller=controller;
-  draft.phase='transcribing';
-  render(draft);
-  try {
-    if (blob) {
-      if (!blob.size) throw new Error('没有录到声音，请重试。');
-      const receipt=await api('board-dictation',{method:'POST',body:blob,signal});
-      if (signal.aborted) return;
-      draft.audioId=receipt.audioId;
-      render(draft);
+// Chat boards send text with the board reference. Independent boards hand
+// the audio directly to their worker and never wait for transcription here.
+export async function transcribeBoardNote(api,audio,signal) {
+  const {audioId}=await api('board-dictation',{method:'POST',body:audio,signal});
+  if (!audioId) throw new Error('录音未能转写，请重新录音。');
+  const deadline=Date.now()+10*60*1000;
+  while (Date.now()<deadline) {
+    signal.throwIfAborted();
+    let result;
+    try { result=await api('board-dictation/'+audioId,{signal}); }
+    catch (error) {
+      if (!(error.network || error.status>=500)) throw error;
+      // Poll the existing job after a temporary disconnect. Never re-upload.
     }
-    if (!draft.audioId) throw new Error('录音未能转写，请重试。');
-    const deadline=Date.now()+10*60*1000;
-    while (!signal.aborted) {
-      let result;
-      try { result=await api('board-dictation/'+draft.audioId,{signal}); }
-      catch (error) {
-        // A temporary disconnect must never upload the same audio again.
-        if (!(error.network || error.status>=500) || Date.now()>deadline) throw error;
-        await new Promise(resolve=>setTimeout(resolve,2500));
-        continue;
-      }
-      if (signal.aborted) return;
-      if (result.state==='completed') {
-        if (!result.text?.trim()) throw new Error('没听清，请重新录音或输入文字。');
-        const speech=result.text.trim().replace(/\r\n?/g,'\n');
-        const prefix=draft.text?draft.text+'\n':'';
-        draft.mask=draft.mask.padEnd(prefix.length,'0')+'1'.repeat(speech.length);
-        draft.text=prefix+speech;
-        draft.sent=null;
-        break;
-      }
-      if (result.error || ['unknown','failed'].includes(result.state))
-        throw new Error(result.error || '转写未完成，请重新录音或输入文字。');
-      if (Date.now()>deadline) throw new Error('转写超时，请核对录音后再试。');
-      await new Promise(resolve=>setTimeout(resolve,1500));
+    if (result?.state==='completed') {
+      const text=result.text?.trim().replace(/\r\n?/g,'\n');
+      if (!text) throw new Error('没听清，请重新录音。');
+      if (text.length>8000) throw new Error('录音过长，请缩短后重试。');
+      return text;
     }
-  } catch (error) {
-    if (!signal.aborted) draft.error=error.message;
-  } finally {
-    if (draft.controller===controller) {
-      draft.controller=null;
-      draft.audioId=null;
-      draft.phase='';
-      render(draft);
-    }
+    if (result?.error || ['unknown','failed'].includes(result?.state))
+      throw new Error(result.error || '转写未完成，请重新录音。');
+    await new Promise(resolve=>setTimeout(resolve,1500));
   }
+  throw new Error('转写超时，请重新录音。');
 }
 
-async function start(draft,api) {
-  if (draft.phase) return;
-  draft.error='';
+async function start(session,send) {
+  if (session.phase) return;
+  session.error='';
   if (capture || !window.dispatchEvent(new Event('loom-board-mic',{cancelable:true}))) {
-    draft.error='请先结束另一段录音。';
-    return render(draft);
+    session.error='请先结束另一段录音。';
+    return render(session);
   }
-  const current=capture={draft,levels:new Uint8Array(48)};
-  draft.phase='starting';
-  render(draft);
+  const current=capture={session,levels:new Uint8Array(48)};
+  session.phase='starting';
+  render(session);
   try {
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder)
-      throw new Error('请用 HTTPS 或本机地址打开麦克风，也可以直接输入文字。');
+      throw new Error('请用 HTTPS 或本机地址打开麦克风。');
     LoomVoiceRecorder.prepare(current);
     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
     if (capture!==current) return LoomVoiceRecorder.releaseStream(stream);
@@ -144,27 +73,37 @@ async function start(draft,api) {
     const recorder=current.recorder=LoomVoiceRecorder.create(stream);
     const chunks=[];
     recorder.ondataavailable=e=>{if (e.data.size) chunks.push(e.data);};
-    recorder.onerror=()=>{
-      if (capture!==current) return;
-      draft.error='录音中断，请重试。';
-      stopCapture(true);
+    const interrupted=()=>{
+      if (capture!==current && !current.confirmed) return;
+      session.error='录音中断，请重新录音。';
+      current.confirmed=false;
+      if (capture===current) stopCapture();
+      else {session.phase='';render(session);}
     };
-    recorder.onstop=()=>{
-      if (capture===current) stopCapture(false);
-      if (!current.cancelled)
-        void transcribe(draft,api,new Blob(chunks,{type:chunks[0]?.type || recorder.mimeType || 'audio/webm'}));
+    recorder.onerror=interrupted;
+    recorder.onstop=async()=>{
+      // A lost microphone or a cancelled recording is never a confirmation.
+      if (capture===current) return interrupted();
+      if (!current.confirmed) return;
+      current.confirmed=false;
+      try {
+        const audio=new Blob(chunks,{type:chunks[0]?.type || recorder.mimeType || 'audio/webm'});
+        if (!audio.size) throw new Error('没有录到声音，请重新录音。');
+        await send(audio);
+      } catch (error) {session.error=error.message;}
+      finally {session.phase='';render(session);}
     };
     recorder.start();
-    current.phase=draft.phase='recording';
+    current.phase=session.phase='recording';
     LoomVoiceRecorder.startMeter(current,current.levels,()=>{
-      for (const view of draft.views) view.wave(current.levels);
+      for (const view of session.views) view.wave(current.levels);
     });
-    render(draft);
+    render(session);
   } catch (error) {
     if (capture!==current) return;
-    draft.error=error.name==='NotAllowedError'?'麦克风未获授权，可直接输入文字。':
-      error.name==='Error'?error.message:'麦克风不可用，可直接输入文字。';
-    stopCapture(true);
+    session.error=error.name==='NotAllowedError'?'麦克风未获授权。':
+      error.name==='Error'?error.message:'麦克风不可用。';
+    stopCapture();
   }
 }
 
@@ -173,20 +112,21 @@ function button(label,icon,click) {
   result.type='button';
   result.className='board-icon';
   result.setAttribute('aria-label',label);
-  if (icon) result.append(LoomIcons.create(icon));
-  else result.textContent=label;
+  result.append(LoomIcons.create(icon));
   result.onclick=click;
   return result;
 }
 
-export function boardDictation(key,api,{send,onBusy}={}) {
-  const draft=load(key);
+export function boardDictation(key,{send,onBusy,showSending=false}) {
+  if (!sessions.has(key)) sessions.set(key,{views:new Set()});
+  const session=sessions.get(key);
   const mic=button('给画板添加语音说明','mic',async()=>{
     const focused=mic===document.activeElement;
-    await start(draft,api);
+    await start(session,send);
     if (focused && document.activeElement===document.body) controls?.toggle.focus({preventScroll:true});
   });
   mic.classList.add('board-mic');
+  const micIcon=mic.firstChild;
   const trigger=document.createElement('div');
   trigger.className='workspace-voice board-voice';
   trigger.append(mic);
@@ -196,7 +136,7 @@ export function boardDictation(key,api,{send,onBusy}={}) {
     cancel.classList.add('board-mic-cancel');
     toggle.classList.add('board-mic-toggle');
     confirm.classList.add('board-mic-stop');
-    confirm.setAttribute('aria-label','完成录音并转写');
+    confirm.setAttribute('aria-label','完成录音并提交画板');
     cancel.setAttribute('aria-label','取消本段语音');
     const frame=document.createElement('div'),group=document.createElement('div');
     frame.className='board-voice-frame';
@@ -208,80 +148,48 @@ export function boardDictation(key,api,{send,onBusy}={}) {
       wave.replaceChildren(...items);
       return items;
     });
-    cancel.onclick=()=>{if(capture?.draft===draft) stopCapture(true);};
-    confirm.onclick=()=>{if(capture?.draft===draft) stopCapture(false);};
+    cancel.onclick=()=>{if(capture?.session===session) stopCapture();};
+    confirm.onclick=()=>{if(capture?.session===session) stopCapture(true);};
     toggle.onclick=()=>{
-      if(capture?.draft!==draft || !capture.recorder) return;
+      if(capture?.session!==session || !capture.recorder) return;
       try {
         LoomVoiceRecorder.togglePause(capture);
-        draft.phase=capture.phase;
-        draft.error='';
-      } catch { draft.error='无法暂停或继续录音，请重试。'; }
-      render(draft);
+        session.phase=capture.phase;
+        session.error='';
+      } catch { session.error='无法暂停或继续录音，请重试。'; }
+      render(session);
     };
     trigger.append(frame);
     return {frame,strip,bars,cancel,toggle,confirm,pause,resume};
   }
-  const panel=document.createElement('div'), status=document.createElement('span');
+  const panel=document.createElement('div'),status=document.createElement('span');
   panel.className='board-dictation';
   panel.hidden=true;
   status.setAttribute('role','status');
-  const input=document.createElement('textarea');
-  input.setAttribute('aria-label','画板说明');
-  input.placeholder='补充说明，随画板一起发送';
-  input.rows=1;
-  input.maxLength=8000;
-  let selection;
-  input.onbeforeinput=event=>{
-    selection=event.inputType.startsWith('insert')?{start:input.selectionStart,end:input.selectionEnd}:null;
-  };
-  input.oninput=()=>{
-    edit(draft,input.value,selection);
-    selection=null;
-    draft.sent=null;
-    draft.error='';
-    render(draft);
-  };
-  const cancel=button('清除画板说明','x',()=>{
-    if (draft.phase) {
-      draft.controller?.abort();
-      return;
-    }
-    replaceInstruction(draft,'');
-    draft.error='';
-    draft.sent=null;
-    render(draft);
-  });
-  const submit=button('将说明和这块画板发到会话','send',async()=>{
-    if (draft.phase || !draft.text.trim() || !send) return;
-    draft.phase='sending';
-    draft.error='';
-    render(draft);
-    try {
-      await send(draft.text.trim());
-      replaceInstruction(draft,'');
-    } catch (error) {draft.error=error.message;}
-    finally {draft.phase='';render(draft);}
-  });
-  submit.classList.add('board-note-send');
-  panel.append(status,input,cancel);
-  if (send) panel.append(submit);
+  const dismiss=button('关闭录音提示','x',()=>{session.error='';render(session);});
+  panel.append(status,dismiss);
   let locked=false,lastBusy=false;
   function update() {
-    const {phase,text,error}=draft;
-    const paused=phase==='paused', starting=phase==='starting';
+    const {phase,error}=session;
+    const paused=phase==='paused',starting=phase==='starting';
     const active=phase==='recording' || paused || starting;
-    const working=active || phase==='transcribing';
+    const working=Boolean(phase);
     if (lastBusy!==working) {
       lastBusy=working;
       onBusy?.(working);
     }
-    const message=phase==='transcribing'?'正在转写…':phase==='sending'?'正在发送…':
-      text.length>8000?'说明超过 8000 字，请删减后发送。':error;
-    panel.hidden=active?!error:!(text || message || input===document.activeElement);
-    panel.toggleAttribute('data-error',Boolean(error || text.length>8000));
-    mic.disabled=locked || Boolean(phase);
-    mic.setAttribute('aria-label',text?'追加语音说明':'给画板添加语音说明');
+    panel.hidden=!error;
+    panel.toggleAttribute('data-error',Boolean(error));
+    status.textContent=error || '';
+    mic.disabled=locked || working;
+    mic.setAttribute('aria-label',phase==='sending'?'正在发送画板':'给画板添加语音说明');
+    if (showSending && phase==='sending') {
+      if (mic.firstChild===micIcon) mic.replaceChildren(LoomLoading.icon());
+      mic.setAttribute('aria-busy','true');
+    } else if (mic.firstChild!==micIcon) {
+      mic.replaceChildren(micIcon);
+      mic.removeAttribute('aria-busy');
+    }
     mic.hidden=active;
     trigger.toggleAttribute('data-recording',active);
     if (active) {
@@ -289,7 +197,8 @@ export function boardDictation(key,api,{send,onBusy}={}) {
       const {strip,toggle,confirm,pause,resume}=controls;
       strip.setAttribute('aria-busy',String(starting));
       strip.setAttribute('aria-label',starting?'正在打开麦克风':paused?'录音已暂停':'录音中');
-      toggle.disabled=confirm.disabled=starting;
+      toggle.disabled=starting;
+      confirm.disabled=starting || locked;
       toggle.setAttribute('aria-label',paused?'继续录音':'暂停录音');
       pause.toggleAttribute('hidden',paused);
       resume.toggleAttribute('hidden',!paused);
@@ -300,53 +209,18 @@ export function boardDictation(key,api,{send,onBusy}={}) {
       controls=null;
       if (focused && !mic.disabled) mic.focus({preventScroll:true});
     }
-    status.textContent=message || '';
-    status.hidden=!message;
-    cancel.hidden=active;
-    cancel.disabled=locked || phase==='sending';
-    const label=phase==='transcribing'?'取消转写':'清除画板说明';
-    cancel.setAttribute('aria-label',label);
-    if (input.value!==text) input.value=text;
-    input.hidden=working;
-    input.readOnly=locked || phase==='sending';
-    submit.hidden=working;
-    submit.disabled=Boolean(phase || !text.trim() || text.length>8000);
   }
   update.wave=levels=>{if(controls) LoomVoiceRecorder.drawWaveform(controls.bars,levels);};
   return {trigger,panel,
     connect(){
-      draft.views.add(update);
-      if (draft.audioId && !draft.controller) void transcribe(draft,api);
+      session.views.add(update);
       update();
     },
     disconnect(){
-      draft.views.delete(update);
-      if (!draft.views.size && capture?.draft===draft) stopCapture(true);
+      session.views.delete(update);
+      if (!session.views.size && capture?.session===session) stopCapture();
     },
-    get text(){return draft.text.trim();},
-    get speechRanges(){return speechRanges(draft);},
-    get working(){return Boolean(draft.phase);},
+    get working(){return Boolean(session.phase);},
     lock(value){locked=value;update();},
-    submitted(revision){draft.sent=revision;render(draft);},
-    sync(result){
-      // The server keeps the submitted note through failure and reload. A
-      // successful return clears only the note belonging to that submission.
-      if (result.instructionRevision && result.instructionRevision!==draft.restored) {
-        draft.restored=result.instructionRevision;
-        const text=result.correctedInstruction??result.instruction;
-        if (!draft.text && !draft.phase) replaceInstruction(draft,text,result.speechRanges);
-        if (draft.text.trim()===text) draft.sent=result.instructionRevision;
-      }
-      if (draft.sent && draft.sent===result.instructionRevision && result.correctedInstruction)
-        replaceInstruction(draft,result.correctedInstruction);
-      if (result.state==='failed') draft.sent=null;
-      if (result.state==='idle' && result.instructionRevision===null) {
-        if (draft.sent && result.revision>draft.sent) {
-          replaceInstruction(draft,'');draft.sent=null;draft.error='';
-        }
-        draft.restored=null;
-      }
-      render(draft);
-    },
   };
 }

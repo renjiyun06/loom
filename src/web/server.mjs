@@ -407,18 +407,36 @@ function fileName(name) {
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(sanitized) ? `_${sanitized}` : sanitized;
 }
 
-async function stageDictation(request,bridge) {
-  const type=(request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+const dictationLimit=32*1024*1024;
+async function stageDictation(contentType,read,bridge) {
+  const type=(contentType || '').split(';')[0].trim().toLowerCase();
   const ext=new Map([['audio/webm','webm'],['audio/mp4','m4a'],['audio/ogg','ogg'],
     ['audio/wav','wav'],['audio/mpeg','mp3'],['audio/x-m4a','m4a']]).get(type);
   if (!ext) throw new WebError(415,'请选择 WebM、M4A、OGG、WAV 或 MP3 录音。');
-  const bytes=await bodyOf(request,32*1024*1024);
+  const bytes=await read();
+  if (bytes.length>dictationLimit) throw new WebError(413,'录音过长，请缩短后重试。');
   if (!bytes.length) throw new WebError(400,'没有录到声音。');
   await fs.mkdir(uploadRoot,{recursive:true});
   const file=path.join(uploadRoot,'dictation-'+crypto.randomUUID()+'.'+ext);
   await fs.writeFile(file,bytes,{flag:'wx'});
   try { return await bridge.startBoardDictation(file); }
   finally { await fs.unlink(file).catch(()=>{}); }
+}
+
+async function submitBoardRecording(request,origin,bridge,directory,session,id) {
+  const bytes=await bodyOf(request,dictationLimit+192*1024);
+  let form,selection;
+  try {
+    form=await new Request(origin,{method:'POST',headers:{'content-type':request.headers['content-type']},body:bytes}).formData();
+    selection=JSON.parse(form.get('selection'));
+  } catch {throw new WebError(400,'画板录音格式无效。');}
+  const audio=form.get('audio');
+  if (!selection || typeof selection!=='object' || Array.isArray(selection) ||
+      form.getAll('selection').length!==1 || form.getAll('audio').length!==1 || !(audio instanceof Blob))
+    throw new WebError(400,'画板录音格式无效。');
+  const {submittedAt}=workspaceBoard(directory,session,id,'prepareVoice',selection);
+  const {audioId}=await stageDictation(audio.type,async()=>Buffer.from(await audio.arrayBuffer()),bridge);
+  return workspaceBoard(directory,session,id,'submit',selection,{audioId,submittedAt});
 }
 
 async function stageMessage(request, origin, bridge, resolveBoards) {
@@ -816,7 +834,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (dictation) {
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
         throw new WebError(403,'请求来源不匹配。');
-      if (method==='POST' && !dictation[1]) return respond(response,202,await stageDictation(request,bridge));
+      if (method==='POST' && !dictation[1])
+        return respond(response,202,await stageDictation(request.headers['content-type'],()=>bodyOf(request,dictationLimit),bridge));
       if (method==='GET' && dictation[1]) return respond(response,200,await bridge.boardDictation(dictation[1]));
       throw new WebError(405,'不支持的转写操作。');
     }
@@ -829,9 +848,15 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!route) throw new WebError(404,'找不到画板。');
       const action = route[3] || (method === 'GET' ? 'read' : 'save');
       if (method !== (['read','status'].includes(action) ? 'GET' : 'POST')) throw new WebError(405,'不支持的画板操作。');
-      const data = method === 'POST' ? await jsonBody(request,action === 'save' ? 8*1024*1024+65536 : 192*1024,'画板') : {};
-      if (!data || typeof data !== 'object') throw new WebError(400,'画板内容无效。');
-      const {token,...result} = workspaceBoard(businessRoot,route[1],route[2],action,data);
+      let receipt;
+      if (action==='submit' && request.headers['content-type']?.startsWith('multipart/form-data;')) {
+        receipt=await submitBoardRecording(request,requestOrigin,bridge,businessRoot,route[1],route[2]);
+      } else {
+        const data = method === 'POST' ? await jsonBody(request,action === 'save' ? 8*1024*1024+65536 : 192*1024,'画板') : {};
+        if (!data || typeof data !== 'object') throw new WebError(400,'画板内容无效。');
+        receipt=workspaceBoard(businessRoot,route[1],route[2],action,data);
+      }
+      const {token,...result}=receipt;
       if (token) {
         try { await bridge.dispatchBoard(token); }
         catch {

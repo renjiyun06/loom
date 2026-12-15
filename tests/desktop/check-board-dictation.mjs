@@ -10,7 +10,7 @@ import {join} from 'node:path';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
 import {root} from '../../src/tools/paths.mjs';
 import {boardOperation,pendingBoardChanges} from '../../src/tools/chat-boards.mjs';
-import {createWorkspaceBoard,claimTurn,correctBoardSpeech,failTurn,finishTurn,workspaceBoard} from '../../src/tools/board-workspace.mjs';
+import {createWorkspaceBoard,claimTurn,attachBoardSpeech,correctBoardSpeech,failTurn,finishTurn,workspaceBoard} from '../../src/tools/board-workspace.mjs';
 import {boardContext} from '../../src/tools/board-context.mjs';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
@@ -26,7 +26,7 @@ const c=chat('main'),other=chat('second');
 boardOperation(businessRoot,'main',{operation:'save',id:other.id,baseRevision:1,document:{...other.document,title:'另一块'}},'user');
 const messages=[{id:'msg',role:'assistant',sequence:1,text:['```loom-board',c.id,'```'].join('\n')}];
 const turns=[],sent=[],audio=[],errors=[];
-let transcript='只移动桌字';
+let transcript='只移动桌字',transcribing=false;
 const bridge={
   state:()=>({messages,busy:false,boardIndex:[{id:c.id,messageId:'msg',sequence:1}]}),
   callQueue:()=>({waiting:[]}),toolbarStatus:()=>({}),
@@ -40,6 +40,7 @@ const bridge={
   },
   boardDictation(audioId){
     assert.ok(audio.some(item=>item.audioId===audioId));
+    if (transcribing) return {state:'processing'};
     return {state:'completed',text:transcript};
   },
 };
@@ -68,6 +69,8 @@ try {
   assert.equal((await fetch(path,{method:'POST',headers:{...headers,'Content-Type':'audio/webm'}})).status,400);
   await page.setViewport({width:1280,height:800});
   await page.evaluateOnNewDocument((token,id)=>{
+    const start=MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start=function(...args){window.currentRecorder=this;return start.apply(this,args);};
     localStorage.setItem('loom-web-session',token);
     localStorage.setItem('loom-board-played:main/'+id,'1');
   },token,c.id);
@@ -80,7 +83,7 @@ try {
     return req.continue();
   });
   const space='.bs-editor loom-chat-board', chatView='#messageList loom-chat-board';
-  const note=' .board-dictation textarea';
+  const noEditor=async()=>assert.equal(await page.$('.board-dictation textarea,.board-note-send,textarea[aria-label="画板说明"]'),null);
   const checkMic=async (selector,send='.bs-submit')=>{
     const appearance=button=>page.$eval(selector+' '+button,el=>{
       const css=getComputedStyle(el),icon=getComputedStyle(el.querySelector('svg'));
@@ -93,7 +96,10 @@ try {
     await page.waitForSelector(selector+' .board-mic-stop:enabled',{visible:true});
     await new Promise(resolve=>setTimeout(resolve,300));
   };
-  const waitText=(selector,text)=>page.waitForFunction((s,t)=>document.querySelector(s)?.value===t,{},selector+note,text);
+  const submit=(button='.board-mic-stop')=>Promise.all([
+    page.waitForResponse(r=>r.url().endsWith('/submit') && r.status()===202),
+    page.click(space+' '+button),
+  ]);
   const style=selector=>page.$eval(selector+' .recording',strip=>{
     const box=getComputedStyle(strip.parentElement.parentElement);
     const waves=[...strip.querySelectorAll('.recording-wave')].map(el=>{
@@ -133,7 +139,12 @@ try {
   await page.click(space+' .board-mic-toggle');
   await page.waitForSelector(space+' .board-mic-toggle[aria-label="暂停录音"]');
   await page.click(space+' [aria-label="取消本段语音"]');
+  await record(space);
+  await page.evaluate(()=>window.currentRecorder.stop());
+  await page.waitForSelector(space+' .board-dictation[data-error]',{visible:true});
   assert.equal(audio.length,0);
+  assert.equal(turns.length,0);
+  await noEditor();
   await page.$eval(space,b=>{
     const doc=structuredClone(b.record.doc);
     doc.marks[0].x=2;
@@ -141,57 +152,48 @@ try {
   });
   await record(space);
   await pause(space);
-  await page.click(space+' .board-mic-stop');
-  await waitText(space,transcript);
-  assert.equal(audio.length,1);
-  assert.ok(!existsSync(audio[0].file));
-  assert.equal(turns.length,0);
-  assert.equal(sent.length,0);
-  await snap('dictated');
-  transcript='往左一点';
-  await record(space);
-  await page.click(space+' .board-mic-stop');
-  await waitText(space,'只移动桌字\n往左一点');
-  await page.focus(space+note);
-  await page.keyboard.press('End');
-  await page.keyboard.sendCharacter('。');
-  await page.reload();
-  await page.waitForSelector(space+' .bs-submit:enabled');
-  await waitText(space,'只移动桌字\n往左一点。');
-  assert.equal(turns.length,0);
-  const submit=()=>Promise.all([
-    page.waitForResponse(r=>r.url().endsWith('/submit') && r.status()===202),
-    page.click(space+' .bs-submit'),
-  ]);
   await submit();
   await page.waitForSelector(space+' .bs-submit[aria-busy=true]');
-  assert.equal(turns[0].turn.instruction,'只移动桌字\n往左一点。');
-  assert.deepEqual(turns[0].turn.speechFragments,['只移动桌字','往左一点']);
+  await noEditor();
+  assert.equal(audio.length,1);
+  assert.ok(!existsSync(audio[0].file));
+  assert.equal(turns.length,1);
+  assert.equal(turns[0].turn.dictationId,audio[0].audioId);
+  assert.equal(turns[0].turn.instruction,'');
+  await snap('submitted');
+  await page.reload();
+  await page.waitForSelector(space+' .bs-submit[aria-busy=true]',{visible:true});
+  await noEditor();
+  assert.equal(turns.length,1);
+  assert.equal(audio.length,1);
+  const speech=attachBoardSpeech(businessRoot,turns[0].token,transcript);
+  assert.deepEqual(speech,{instruction:transcript,speechFragments:[transcript]});
   assert.deepEqual(turns[0].turn.selectedIds,['mDesk']);
   assert.equal(turns[0].turn.document.marks[0].x,2);
   assert.equal(sent.length,0);
   failTurn(businessRoot,turns[0].token);
   await page.waitForSelector(space+' .bs-submit[data-icon=rotate-cw]');
-  await waitText(space,turns[0].turn.instruction);
+  await noEditor();
   await page.$eval(space,b=>{
     const doc=structuredClone(b.record.doc);
     doc.marks[0].x=3;
     b.commit(doc,'mDesk');
   });
   await page.waitForSelector(space+' .bs-submit[data-icon=send]:enabled');
-  await waitText(space,turns[0].turn.instruction);
-  await submit();
-  assert.equal(turns[1].turn.instruction,turns[0].turn.instruction);
+  await noEditor();
+  await submit('.bs-submit');
+  assert.equal(turns[1].turn.instruction,speech.instruction);
   assert.equal(turns[1].turn.document.marks[0].x,3);
-  assert.deepEqual(turns[1].turn.speechFragments,turns[0].turn.speechFragments);
-  const corrected=correctBoardSpeech(businessRoot,turns[1].token,['只移动桌子','往左一点']);
-  assert.equal(corrected,'只移动桌子\n往左一点。');
-  await waitText(space,corrected);
+  assert.deepEqual(turns[1].turn.speechFragments,speech.speechFragments);
+  assert.equal(audio.length,1);
+  const corrected=correctBoardSpeech(businessRoot,turns[1].token,['只移动桌子']);
+  assert.equal(corrected,'只移动桌子');
+  await noEditor();
   assert.equal(sent.length,0);
   await snap('corrected');
   await finishTurn(businessRoot,turns[1].token,turns[1].turn.document);
   await page.waitForSelector(space+' .bs-submit[data-icon=send]:enabled');
-  await waitText(space,'');
+  await noEditor();
   assert.equal(workspaceBoard(businessRoot,'cedar',id,'read').instruction,'');
   const latest=boardContext(businessRoot,{session:'cedar',action:'read',ref:{source:'space',id}});
   assert.equal(latest.boardContext.lastTurn.instruction,corrected);
@@ -203,14 +205,21 @@ try {
   assert.deepEqual(boardStyle,await style('#inlineVoice'));
   await page.click('#cancelRecording');
   await page.type('#composer textarea','keep this draft');
+  transcript='往左一点';
+  transcribing=true;
   await record(chatView);
+  const polled=page.waitForResponse(r=>r.url().includes('/board-dictation/') && r.ok());
   await page.click(chatView+' .board-mic-stop');
-  await waitText(chatView,transcript);
-  await checkMic(chatView,'.board-note-send');
+  await polled;
+  await page.waitForSelector(chatView+' .board-mic:disabled[aria-busy=true]',{visible:true});
+  await noEditor();
   assert.equal(sent.length,0);
-  await snap('chat-dictated');
-  await page.click(chatView+' .board-note-send');
-  await waitText(chatView,'');
+  const posted=page.waitForResponse(r=>r.url().includes('/messages') && r.ok() && r.request().method()==='POST');
+  transcribing=false;
+  await posted;
+  await page.waitForSelector(chatView+' .board-mic:enabled',{visible:true});
+  await noEditor();
+  await snap('chat-sent');
   assert.equal(sent.length,1);
   assert.equal(sent[0][0],transcript);
   assert.equal(sent[0][3].id,c.id);
@@ -235,8 +244,9 @@ try {
   await page.evaluate(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('blocked','NotAllowedError');};});
   await page.click(space+' .board-mic');
   await page.waitForSelector(space+' .board-dictation[data-error]',{visible:true});
-  await page.type(space+note,'keep');
-  await snap('phone-draft');
+  await noEditor();
+  await snap('phone-denied');
+  assert.equal(audio.length,2);
   assert.equal(turns.length,2);
   await page.goto(origin+'/');
   await page.waitForSelector('#composer');
@@ -250,21 +260,27 @@ try {
   await pause(studio);
   await snap('spatial-paused');
   await page.click(studio+' .board-mic-toggle');
-  await page.click(studio+' .board-mic-stop');
-  await waitText(studio,transcript);
-  await page.$eval(studio+note,input=>{input.focus();input.setSelectionRange(2,3);});
-  await page.keyboard.sendCharacter('🪑挪');
-  await waitText(studio,'书卓🪑挪到窗边');
-  await page.click(studio+' .bs-submit');
+  await submit();
   await page.waitForSelector(studio+' .bs-submit[aria-busy=true]');
-  assert.deepEqual(turns[2].turn.speechFragments,['书卓','到窗边']);
-  const corrected3d=correctBoardSpeech(businessRoot,turns[2].token,['书桌','到窗边']);
-  assert.equal(corrected3d,'书桌🪑挪到窗边');
+  await noEditor();
+  assert.equal(turns[2].turn.dictationId,audio[2].audioId);
+  assert.deepEqual(turns[2].turn.selectedIds,[]);
   failTurn(businessRoot,turns[2].token);
-  await waitText(studio,corrected3d);
+  await page.waitForSelector(studio+' .bs-submit[data-icon=send]:enabled');
+  assert.match(await page.$eval(studio+' .bs-message',el=>el.textContent),/请重新录音/);
+  await record(studio);
+  await submit();
+  assert.equal(turns.length,4);
+  assert.equal(turns[3].turn.dictationId,audio[3].audioId);
+  attachBoardSpeech(businessRoot,turns[3].token,transcript);
+  const corrected3d=correctBoardSpeech(businessRoot,turns[3].token,['书桌移到窗边']);
+  assert.equal(corrected3d,'书桌移到窗边');
+  await finishTurn(businessRoot,turns[3].token,turns[3].turn.document);
+  await page.waitForSelector(studio+' .bs-submit[data-icon=send]:enabled');
+  await noEditor();
   assert.equal(sent.length,1);
   assert.deepEqual(errors,[]);
-  console.log('Passed Chat style parity, waveform, pause/resume, cancel, confirmation while paused, editable speech, correction, reload, retry, Chat isolation and phone fallback.');
+  console.log('Passed Chat style parity, waveform, pause/resume, cancel, interruption, one-click confirmation (paused and recording), no transcript editor, correction, reload, retry, Chat isolation, 3D and phone fallback.');
 } catch (error) {
   console.error(errors,await page.$$eval('loom-chat-board',nodes=>nodes.map(n=>[n.className,n.querySelector('.board-dictation')?.innerText,n.querySelector('textarea[aria-label="画板说明"]')?.value])));
   await snap('failure');

@@ -556,7 +556,8 @@ function editBoard(tile,activityClient,watchActivity) {
   }
   const viewer=document.createElement('loom-chat-board');
   let closed=false, submitting=false, polling=false, state=null, editor;
-  const note=boardDictation(path,api,{onBusy:()=>syncSubmit()});
+  const note=boardDictation(path,{send:submitBoard,onBusy:()=>syncSubmit()});
+  let retry;
   const toggle=field('activity-toggle'), body=field('activity-panel');
   const label=toggle.querySelector('.chat-activity-summary');
   body.id='bs-activity-'+id;
@@ -586,7 +587,7 @@ function editBoard(tile,activityClient,watchActivity) {
   field('owner').textContent=session;
   function syncSubmit() {
     const busy=submitting || active(state?.state);
-    const failed=state?.state==='failed';
+    const failed=state?.state==='failed' && !state.recordingFailed;
     const icon=busy ? 'working' : failed ? 'rotate-cw' : 'send';
     viewer.setViewOnly(busy);
     note.lock(!state || busy);
@@ -604,12 +605,16 @@ function editBoard(tile,activityClient,watchActivity) {
     const returned=active(state?.state) && result.state==='idle';
     const first=!state;
     state=result;
-    note.sync(result);
-    if (result.document) heading.textContent=result.document.title;
+    if (result.document) {
+      heading.textContent=result.document.title;
+      retry=result.instruction ? {instruction:result.instruction,speechRanges:result.speechRanges??[]} : null;
+    }
     if (first || returned || result.state==='idle') notice();
     syncSubmit();
     syncActivity();
-    if (result.state==='failed') notice('处理未完成，画板仍在。可以继续编辑或重试。');
+    if (result.recordingFailed) notice('录音未能转写，请重新录音。');
+    else if (retry && !active(result.state)) notice('上次处理未完成。提交时会沿用上次说明，也可以重新录音。');
+    else if (result.state==='failed') notice('处理未完成，画板仍在。可以继续编辑或重试。');
     if (returned) {
       announcement.textContent=session+' 已完成画板处理';
       editor.resetSelection();
@@ -633,10 +638,9 @@ function editBoard(tile,activityClient,watchActivity) {
     } catch (e) { if (!closed) notice('同步暂时中断，正在重试。'); }
     finally {polling=false;}
   }
-  submit.onclick=async()=>{
-    if (submitting || !state || active(state.state) || note.working) return;
-    const instruction=note.text,speechRanges=note.speechRanges;
-    if (instruction.length>8000) return notice('请将说明缩短到 8000 字以内。');
+  submit.onclick=()=>submitBoard();
+  async function submitBoard(audio) {
+    if (submitting || !state || active(state.state) || (!audio && note.working)) return;
     submitting=true;
     notice();
     try {
@@ -645,11 +649,18 @@ function editBoard(tile,activityClient,watchActivity) {
       syncSubmit();
       const selection=await pending;
       if (closed) return;
-      if (!selection.selectedIds.length && !state.draft && !instruction)
-        throw new Error('请先修改画板、选中对象或补充说明。');
-      const result=await api(path+'/submit',post({...selection,instruction,speechRanges}));
-      note.submitted(result.revision);
-      update(result);
+      let options;
+      if (audio) {
+        const body=new FormData();
+        body.set('selection',JSON.stringify(selection));
+        body.set('audio',audio,'录音.webm');
+        options={method:'POST',body};
+      } else {
+        if (!selection.selectedIds.length && !state.draft && !retry)
+          throw new Error('请先修改画板、选中对象或录音。');
+        options=post({...selection,...retry});
+      }
+      update(await api(path+'/submit',options));
     } catch (e) {
       if (!closed) notice(e.message);
     } finally {
@@ -659,7 +670,7 @@ function editBoard(tile,activityClient,watchActivity) {
         void poll();
       }
     }
-  };
+  }
   field('editor').replaceChildren(viewer);
   editor=mountBoardEditor(viewer,session,id,send,path,[note.trigger,submit],note);
   syncSubmit();

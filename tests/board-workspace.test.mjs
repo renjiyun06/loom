@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {acknowledgeBoardChanges,boardOperation,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
 import {boardContext} from '../src/tools/board-context.mjs';
-import {createWorkspaceBoard,workspaceBoard,listBoards,claimTurn,correctBoardSpeech,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
+import {createWorkspaceBoard,workspaceBoard,listBoards,claimTurn,attachBoardSpeech,correctBoardSpeech,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
 
 const doc={title:'书房',marks:[
   {id:'mDesk',type:'text',x:1,y:2,text:'桌子'},
@@ -260,6 +260,62 @@ test('context belongs to the named session, source and pinned revision, with no 
   assert.deepEqual(original.boardContext.confirmedConstraints,[]);
   assert.throws(()=>query({action:'remember',ref:pinned,update:{goal:'覆盖'},messageId:'late'}),{status:409});
   assert.equal(board('status').revision,1);
+});
+
+test('recording confirmation freezes the board before transcription and accepts one worker receipt',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const selection={baseRevision:1,selectedIds:['mDesk']}, audioId=crypto.randomUUID();
+  assert.throws(()=>board('submit',{...selection,dictationId:audioId}),{status:400});
+  assert.throws(()=>board('prepareVoice',{...selection,speechRanges:[]}),{status:400});
+  assert.throws(()=>board('prepareVoice',{...selection,selectedIds:['missing']}),{status:409});
+  const recording={...board('prepareVoice',selection),audioId};
+  assert.equal(board('status').state,'idle');
+  const submit=()=>workspaceBoard(root,'cedar',id,'submit',selection,recording);
+  board('save',{baseRevision:1,document});
+  assert.throws(submit,{status:409});
+  selection.baseRevision=board('status').revision;
+  const {token}=submit();
+  assert.equal(board('status').state,'queued');
+  assert.throws(submit,{status:409});
+  assert.throws(()=>attachBoardSpeech(root,token,'too early'),{status:409});
+  const turn=claimTurn(root,token);
+  assert.deepEqual(turn.selectedIds,selection.selectedIds);
+  assert.equal(turn.submittedAt,recording.submittedAt);
+  assert.equal(turn.dictationId,audioId);
+  assert.ok(!JSON.stringify(board('read')).includes(audioId));
+  await assert.rejects(finishTurn(root,token,document),{status:409});
+  for (const value of ['  ',null,'文'.repeat(8001)])
+    assert.throws(()=>attachBoardSpeech(root,token,value),{status:400});
+  const text='把桌字\n移到左边';
+  assert.deepEqual(attachBoardSpeech(root,token,' 把桌字\r\n移到左边 '),{instruction:text,speechFragments:[text]});
+  assert.throws(()=>attachBoardSpeech(root,token,text),{status:409});
+  await assert.rejects(finishTurn(root,token,document),{status:409});
+  const corrected=correctBoardSpeech(root,token,['把桌子\n移到左边']);
+  await finishTurn(root,token,document);
+  const ref={source:'space',id};
+  assert.equal(boardContext(root,{action:'read',session:'cedar',ref}).boardContext.lastTurn.instruction,corrected);
+  assert.equal(board('read').instruction,'');
+});
+
+test('a failed recording is recoverable without allowing a late transcript to affect the next turn',async t=>{
+  const {root,id,board}=await workspace(t);
+  const record=()=>{
+    const selection={baseRevision:board('status').revision};
+    const receipt=workspaceBoard(root,'cedar',id,'submit',selection,{...board('prepareVoice',selection),audioId:crypto.randomUUID()});
+    claimTurn(root,receipt.token);
+    return receipt.token;
+  };
+  const first=record();
+  failTurn(root,first);
+  assert.equal(board('read').recordingFailed,true);
+  const second=record();
+  assert.throws(()=>attachBoardSpeech(root,first,'过期结果'),{status:409});
+  attachBoardSpeech(root,second,'语音');
+  failTurn(root,second);
+  const failed=board('read');
+  assert.equal(failed.recordingFailed,undefined);
+  assert.equal(failed.instruction,'语音');
+  assert.deepEqual(failed.speechRanges,[[0,2]]);
 });
 
 test('submit freezes speech, selection, document and work together. Only success publishes progress',async t=>{

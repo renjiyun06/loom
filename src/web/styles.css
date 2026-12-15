@@ -62,17 +62,9 @@ loom-chat-board[data-compact] .board-surface { cursor: grab; }
   font: var(--type-small)/1.4 var(--font-ui); border-top: var(--border-width) solid var(--line);
   background: var(--surface); user-select: text;
 }
-.board-dictation textarea {
-  flex: 1; min-width: 0; margin: 0; padding: .3rem .45rem; resize: none; touch-action: pan-y;
-  field-sizing: content; max-height: 6rem; font: var(--type-input)/1.5 var(--font-ui); color: var(--ink);
-  border: var(--border-width) solid var(--line); border-radius: var(--radius-control); background: var(--background);
-}
-.board-dictation textarea:focus { border-color: var(--focus-line); outline: none; }
-.board-dictation [role=status] { flex: 1; color: var(--muted); }
-.board-dictation[data-error] [role=status] { flex-basis: 100%; color: var(--ink); }
+.board-dictation [role=status] { flex: 1; color: var(--ink); }
 loom-chat-board :is(.board-mic,.board-dictation button):disabled { opacity: var(--disabled-opacity); }
 @media (pointer:coarse) {
-  .board-dictation textarea { font-size: max(16px,var(--type-input)); }
   loom-chat-board .board-dictation .board-icon { width: 2.5rem; height: 2.5rem; }
 }
 loom-chat-board button {

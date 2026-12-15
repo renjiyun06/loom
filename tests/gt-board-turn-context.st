@@ -2,10 +2,18 @@
 | space client turn first second verify plain speech |
 verify := [ :ok :why | ok ifFalse: [ self error: why ] ].
 space := LoomBoardSpace newAnonymousSubclass.
+space class compile: 'dictation: id
+ id = ''lost'' ifTrue: [ ^ {''state'' -> ''failed''} asDictionary ].
+ id = ''audio'' ifFalse: [ self error: ''wrong audio'' ].
+ ^ {''state'' -> ''completed''. ''text'' -> ''云西 2 号''} asDictionary'.
 space class compile: 'request: spec
  (spec at: ''operation'') = ''context'' ifTrue: [ ^ spec ].
+ (spec at: ''operation'') = ''transcribe'' ifTrue: [
+   ((spec at: ''token'') = ''spoken'' and: [ (spec at: ''text'') = ''云西 2 号'' ])
+     ifFalse: [ self error: ''wrong transcription'' ].
+   ^ {''instruction'' -> (spec at: ''text''). ''speechFragments'' -> {spec at: ''text''}} asDictionary ].
  ((spec at: ''operation'') = ''correct'' and: [ (spec at: ''token'') = ''spoken'' and: [
-   (spec at: ''corrections'') = #(''云汐'') ] ]) ifFalse: [ self error: ''wrong correction'' ].
+   (spec at: ''corrections'') = #(''云汐 2 号'') ] ]) ifFalse: [ self error: ''wrong correction'' ].
  ^ {''instruction'' -> ''云汐 2 号''} asDictionary'.
 client := Object newAnonymousSubclass.
 client compile: 'reviseBoard: input usingContext: context
@@ -14,13 +22,19 @@ client compile: 'correctAndReviseBoard: input usingContext: context publishCorre
  | query |
  query := context searchChat: ''角柜'' before: 7.
  (query at: ''lookup'') = ''search'' ifFalse: [ self error: ''missing pre-correction history'' ].
- publish value: #(''云汐'').
+ publish value: #(''云汐 2 号'').
  ^ context'.
 turn := {'session' -> 'main'. 'id' -> 'board'} asDictionary.
+space resolveSpeech: turn token: 'plain'.
 first := space revise: turn using: client new token: 'plain'.
 plain := first linkedChat.
 verify value: ((plain at: 'lookup') = 'linked' and: [ (plain at: 'token') = 'plain' ]) value: 'plain history'.
-turn at: 'instruction' put: '云西 2 号'; at: 'speechFragments' put: #('云西').
+verify value: ([ space resolveSpeech: {'dictationId' -> 'lost'} asDictionary token: 'lost'. false ]
+ on: Error do: [ :e | e messageText = '画板录音转写未完成。' ]) value: 'failed recording must not be submitted as a blank turn'.
+turn at: 'dictationId' put: 'audio'.
+space resolveSpeech: turn token: 'spoken'.
+verify value: ((turn includesKey: 'dictationId') not and: [ (turn at: 'speechFragments') = #('云西 2 号') ])
+ value: 'missing background transcript'.
 second := space revise: turn using: client new token: 'spoken'.
 speech := second searchChat: '角柜' before: 7.
 verify value: (first ~~ second and: [ (speech at: 'token') = 'spoken' ]) value: 'reused context'.
@@ -33,4 +47,4 @@ verify value: (((second readChat: 'message') at: 'query') = 'message') value: 'r
 verify value: ((second boardHistory at: 'ref') = {'source' -> 'space'. 'id' -> 'board'} asDictionary)
  value: 'board reference'.
 verify value: (((second readBoardRevision: 2) at: 'revision') = 2) value: 'board revision'.
-'OK: independent board contexts, history scope, voice correction callback'
+'OK: independent board contexts, history scope, background speech and correction callback'

@@ -93,12 +93,27 @@ boards class compile: 'dispatchTurn: token
    workers at: token put: process.
    process resume ] ].
  ^ true'.
+boards class compile: 'dictation: audioId
+ ^ LoomGtVoice boardDictation: audioId'.
+boards class compile: 'resolveSpeech: turn token: token
+ "Only the board worker waits for the voice queue. No browser or model connection is needed."
+ | audioId deadline status receipt |
+ audioId := turn removeKey: ''dictationId'' ifAbsent: [ ^ self ].
+ deadline := DateAndTime now + (Duration minutes: 10).
+ [ status := self dictation: audioId.
+   (status at: ''state'') = ''completed'' ] whileFalse: [
+    ((#(''failed'' ''unknown'') includes: (status at: ''state'')) or: [ DateAndTime now >= deadline ])
+     ifTrue: [ self error: ''画板录音转写未完成。'' ].
+    (Delay forSeconds: 1) wait ].
+ receipt := self request: {''operation'' -> ''transcribe''. ''token'' -> token. ''text'' -> (status at: ''text'')} asDictionary.
+ turn at: ''instruction'' put: (receipt at: ''instruction''); at: ''speechFragments'' put: (receipt at: ''speechFragments'')'.
 boards class compile: 'processTurn: token
  | turn client answer fields |
  [
   turn := self workspace: ''claim'' token: token document: nil.
   "A claimed turn without its saved worker must not be sent a second time."
   turn ifNil: [ ^ self workspace: ''fail'' token: token document: nil ].
+  self resolveSpeech: turn token: token.
   client := LoomCodex session: (turn at: ''session'') asSymbol.
   fields := Dictionary new at: ''title'' put: ''继续画板''; at: ''source'' put: ''我的画板'';
    at: ''summary'' put: (turn at: ''title''); at: ''businessType'' put: ''board'';

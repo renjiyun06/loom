@@ -177,6 +177,65 @@ export function createBoardSpace(activityClient) {
   }
   $('FindToggle').onclick=()=>find($('Find').hidden);
   search.onkeydown=e=>{if (e.key==='Escape') { e.preventDefault();find(false); }};
+
+  // Load only titles and owners on demand. Archived boards never mount previews or editors.
+  const archives=$('ArchiveDialog');
+  if (archives) {
+    const list=$('ArchiveList'), query=$('ArchiveSearch'), hint=$('ArchiveHint');
+    const date=new Intl.DateTimeFormat('zh-CN',{dateStyle:'medium',timeStyle:'short'});
+    let items=[], request=0;
+    function render() {
+      const term=query.value.trim().toLowerCase();
+      const matches=items.filter(row=>(row.title+' '+row.session).toLowerCase().includes(term));
+      hint.textContent=matches.length?'':items.length?'没有找到匹配的画板':'还没有归档画板。';
+      list.replaceChildren();
+      for (const data of matches) {
+        const li=document.createElement('li'), info=document.createElement('div');
+        const title=document.createElement('strong'), meta=document.createElement('small');
+        title.textContent=data.title;
+        meta.textContent=data.session+' · '+date.format(data.archivedAt)+(data.draft?' · 含草稿':'');
+        info.append(title,meta);
+        const button=document.createElement('button');
+        button.type='button';
+        button.className='quiet';
+        button.textContent='恢复';
+        button.setAttribute('aria-label','恢复 '+data.title+'（'+data.session+'）');
+        button.onclick=async()=>{
+          const serial=request;
+          button.disabled=true;
+          try {
+            await api(pathOf(data)+'/restore',post({baseRevision:data.revision}));
+            if (!route) return;
+            if (serial===request && archives.open) {
+              archives.close();
+              if (filter) find(false);
+              requested=keyOf(data);
+            }
+            await reload();
+          } catch (e) {
+            button.disabled=false;
+            if (serial===request) hint.textContent=e.message;
+          }
+        };
+        li.append(info,button);
+        list.append(li);
+      }
+    }
+    $('ArchiveClose').onclick=()=>archives.close();
+    query.oninput=render;
+    $('Archives').onclick=async()=>{
+      const serial=++request;
+      items=[]; query.value=''; list.replaceChildren();
+      hint.textContent='正在读取归档…';
+      archives.showModal();
+      try {
+        const result=await api('board-space/archived');
+        if (!archives.open || serial!==request) return;
+        items=result.boards;
+        render();
+      } catch (e) { if (serial===request) hint.textContent=e.message; }
+    };
+  }
   function drain() {
     while (waiting.size && loading<4) {
       const tile=waiting.values().next().value;
@@ -300,7 +359,7 @@ export function createBoardSpace(activityClient) {
       tile.panel=$('Panel').content.firstElementChild.cloneNode(true);
       tile.append(tile.panel);
       tile.panel.querySelector('.bs-collapse').onclick=()=>collapse(tile);
-      tile.editor=editBoard(tile,activityClient,watchActivity);
+      tile.editor=editBoard(tile,activityClient,watchActivity,reload);
       if (!opened.has(keyOf(tile.data))) opened.set(keyOf(tile.data),null);
       undo=null;
     }
@@ -376,12 +435,23 @@ export function createBoardSpace(activityClient) {
     }
     const next=new Map(ordered);
     for (const [key,tile] of cards) if (!next.has(key)) {
+      // Another device or the owning session may archive while a local edit is in progress.
+      if (tile.editor?.hasLocalEdits()) {
+        ordered.push([key,tile]);
+        continue;
+      }
+      if (front===tile) raise(null);
+      waiting.delete(tile);
+      undo=null;
+      opened.delete(key);
+      if (route==='#boards/'+key) {
+        route='#boards';
+        history.replaceState(history.state,'',route);
+      }
       observer.unobserve(tile); previewResize.unobserve(tile.preview);
       detach(tile); tile.remove();
     }
-    for (const key of Object.keys(positions)) if (!next.has(key)) {
-      delete positions[key]; delete sizes[key]; opened.delete(key);
-    }
+    // Keep the same local frame if a board is restored. Arrange may assign it a new position.
     cards.clear();
     for (const [key,tile] of ordered) {
       cards.set(key,tile);
@@ -405,7 +475,14 @@ export function createBoardSpace(activityClient) {
         }
         expand(tile,true);
       }
-      else notice('找不到这块画板。');
+      else {
+        const key=requested;
+        notice('找不到这块画板。');
+        api('board-space/'+key+'/status').then(data=>{
+          if (data.archivedAt && route==='#boards/'+key && !cards.has(key))
+            notice('这块画板已归档，可在右下角的归档盒中恢复。');
+        }).catch(()=>{});
+      }
       requested=null;
     }
     rememberOpen();remember();drain();
@@ -428,6 +505,7 @@ export function createBoardSpace(activityClient) {
   }
   function hide() {
     route=null;
+    if (archives?.open) archives.close();
     generation++;
     pointers.clear(); gesture=null;
     for (const tile of cards.values()) if (tile.editor) detach(tile);
@@ -539,7 +617,7 @@ export function createBoardSpace(activityClient) {
   return {show,hide};
 }
 
-function editBoard(tile,activityClient,watchActivity) {
+function editBoard(tile,activityClient,watchActivity,reload) {
   const {session,id,title}=tile.data, {panel}=tile, {api,renderReply,onUnauthorized}=activityClient;
   const field=name=>panel.querySelector('.bs-'+name);
   const path=pathOf({session,id}), heading=field('title'), message=field('message');
@@ -555,7 +633,8 @@ function editBoard(tile,activityClient,watchActivity) {
     message.hidden=!text;
   }
   const viewer=document.createElement('loom-chat-board');
-  let closed=false, submitting=false, polling=false, state=null, editor;
+  const archive=field('archive');
+  let closed=false, submitting=false, archiving=false, polling=false, state=null, editor;
   const note=boardDictation(path,{send:submitBoard,onBusy:()=>syncSubmit()});
   let retry;
   const toggle=field('activity-toggle'), body=field('activity-panel');
@@ -589,9 +668,10 @@ function editBoard(tile,activityClient,watchActivity) {
     const busy=submitting || active(state?.state);
     const failed=state?.state==='failed' && !state.recordingFailed;
     const icon=busy ? 'working' : failed ? 'rotate-cw' : 'send';
-    viewer.setViewOnly(busy);
-    note.lock(!state || busy);
-    submit.disabled=!state || busy || note.working;
+    viewer.setViewOnly(busy || archiving);
+    note.lock(!state || busy || archiving);
+    submit.disabled=!state || busy || archiving || note.working;
+    if (archive) archive.disabled=submit.disabled;
     submit.setAttribute('aria-busy',String(busy));
     if (submit.dataset.icon===icon) return;
     submit.dataset.icon=icon;
@@ -627,20 +707,40 @@ function editBoard(tile,activityClient,watchActivity) {
     return result;
   }
   async function poll() {
-    if (closed || polling || submitting || document.hidden) return;
+    if (closed || polling || submitting || archiving || document.hidden) return;
     polling=true;
     try {
       const result=await api(path+'/status');
-      if (closed || submitting) return;
+      if (closed || submitting || archiving) return;
+      if (result.archivedAt) { await reload(); return; }
       if (!state || result.revision!==state.revision) {
         await editor.refresh();
       } else if (result.state!==state.state || result.correctedInstruction!==state.correctedInstruction) update(result);
     } catch (e) { if (!closed) notice('同步暂时中断，正在重试。'); }
     finally {polling=false;}
   }
+  if (archive) archive.onclick=async()=>{
+    if (archive.disabled) return;
+    archiving=true;
+    try {
+      const pending=editor.prepare();
+      syncSubmit();
+      const {baseRevision}=await pending;
+      if (closed) return;
+      await api(path+'/archive',post({baseRevision}));
+      if (!closed) {
+        await reload();
+        $('Archives').focus({preventScroll:true});
+      }
+    } catch (e) { if (!closed) notice(e.message); }
+    finally {
+      archiving=false;
+      if (!closed) syncSubmit();
+    }
+  };
   submit.onclick=()=>submitBoard();
   async function submitBoard(audio) {
-    if (submitting || !state || active(state.state) || (!audio && note.working)) return;
+    if (submitting || archiving || !state || active(state.state) || (!audio && note.working)) return;
     submitting=true;
     notice();
     try {
@@ -677,7 +777,13 @@ function editBoard(tile,activityClient,watchActivity) {
   // Validation and retry notices must stay with the toolbar in fullscreen.
   viewer.prepend(message);
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
-  return {poll,syncActivity,close(){
+  function hasLocalEdits() {
+    const pending=submitting || note.working || viewer.record.dirty || viewer.record.saving ||
+      viewer.drag || !viewer.noteForm.hidden || viewer.spatialApi?.editing;
+    if (pending) notice('这块画板已归档。请先在归档盒中恢复，再继续编辑。');
+    return Boolean(pending);
+  }
+  return {poll,syncActivity,hasLocalEdits,close(){
     closed=true;
     drawer.disconnect();
     syncActivity();

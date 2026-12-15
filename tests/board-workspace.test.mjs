@@ -46,6 +46,103 @@ test('a chat board never appears in the workspace, even under the same owner and
   assert.deepEqual(pendingBoardChanges(root,'cedar'),[]);
 });
 
+test('owner archives only its independent board, retaining failed draft, published context and exact history',async t=>{
+  const {root,board,document,id}=await workspace(t);
+  const other=await createWorkspaceBoard(root,'main',doc);
+  const chat=boardOperation(root,'cedar',{operation:'create',message:'m',key:'same',document:doc});
+  const ref={source:'space',session:'cedar',id,revision:1};
+  const query=(action,extra)=>boardContext(root,{session:'cedar',ref,action,...extra});
+  const archive=()=>query('archive');
+  query('remember',{update:{summary:'保留书桌'},messageId:'note'});
+  const history=query('history');
+  const edited={...document,title:'未发布的草稿'};
+  const draft=board('save',{baseRevision:1,document:edited});
+  const {token}=board('submit',{baseRevision:draft.revision,instruction:'重试这次修改'});
+  assert.throws(archive,{status:409});
+  claimTurn(root,token);
+  assert.throws(archive,{status:409});
+  failTurn(root,token);
+  const before=board('read');
+  assert.throws(()=>query('archive',{ref:{...ref,source:'chat',id:chat.id}}),{status:400});
+  assert.throws(()=>query('archive',{session:'main'}),{status:403});
+  assert.throws(()=>query('archive',{session:'main',ref:{...ref,session:'main'}}),{status:404});
+  assert.throws(()=>query('archive',{ref:{...ref,revision:undefined}}),{status:400});
+  assert.throws(()=>query('archive',{ref:{...ref,revision:21}}),{status:409});
+  assert.throws(()=>board('archive',{baseRevision:1}),{status:409});
+  const receipt=archive();
+  assert.ok(receipt.archivedAt>0 && receipt.archived);
+  assert.deepEqual(archive(),receipt);
+  assert.equal(board('status').archivedAt,receipt.archivedAt);
+  assert.deepEqual(listBoards(root).map(b=>b.id),[other.id]);
+  assert.equal(listBoards(root,true)[0].title,edited.title);
+  assert.deepEqual(query('spaceIndex').recent.map(b=>b.id),[other.id]);
+  assert.deepEqual(query('index').recent.map(b=>b.id),[chat.id]);
+  assert.equal(query('archived',{session:'main'}).total,0);
+  assert.equal(query('archived',{query:edited.title}).total,0);
+  const archived=query('archived',{query:'保留书桌'}).recent[0];
+  assert.equal(archived.id,id);
+  assert.equal(archived.archivedAt,receipt.archivedAt);
+  assert.deepEqual(query('read').document,document);
+  assert.equal(query('read').boardContext.archivedAt,receipt.archivedAt);
+  assert.deepEqual(query('history').versions,history.versions);
+  assert.throws(()=>query('restore',{session:'main'}),{status:403});
+  for (const action of ['read','history','version'])
+    assert.throws(()=>query(action,{session:'main',revision:1}),{status:404});
+  assert.throws(()=>query('remember',{messageId:'blocked',update:{summary:'不能改'}}),{status:409});
+  for (const operation of ['save','submit','prepareVoice'])
+    assert.throws(()=>board(operation,{baseRevision:before.revision,document,instruction:'覆盖'}),{status:423});
+  assert.equal(query('restore',{ref:archived}).archived,false);
+  assert.deepEqual(board('read'),before);
+  assert.deepEqual(query('history'),history);
+  assert.equal(query('archived').total,0);
+  assert.equal(query('spaceIndex').total,2);
+  assert.equal(query('read').boardContext.summary,'保留书桌');
+  assert.deepEqual(pendingTurns(root),[]);
+});
+
+test('an explicit archive at the end of a board turn shares its commit and preserves normal version reads',async t=>{
+  const {root,board,document,id}=await workspace(t);
+  const {token}=board('submit',{baseRevision:1,instruction:'画好后归档'});
+  claimTurn(root,token);
+  await assert.rejects(finishTurn(root,token,document,{summary:4},true),{status:400});
+  assert.equal(listBoards(root).length,1);
+  assert.deepEqual(listBoards(root,true),[]);
+  const done=await finishTurn(root,token,{...document,title:'完成版'},{summary:'已完成'},true);
+  assert.deepEqual(listBoards(root),[]);
+  const ref=boardContext(root,{session:'cedar',action:'archived',query:'书房'}).recent[0];
+  assert.equal(ref.id,id);
+  assert.equal(ref.matchedRevision,2); // The submitted document still has its original title.
+  assert.equal(ref.title,'完成版');
+  assert.equal(ref.revision,done.revision);
+  assert.equal(boardContext(root,{session:'cedar',action:'history',ref}).total,3);
+  assert.throws(()=>board('restore',{baseRevision:1}),{status:409});
+  assert.equal(board('restore',{baseRevision:done.revision}).archived,false);
+  assert.equal(board('read').document.title,'完成版');
+  await assert.rejects(finishTurn(root,token,document,{},true),{status:409});
+  assert.equal(listBoards(root)[0].id,id);
+});
+
+test('old stores remain readable before their first archive and support owner-only archive pagination',async t=>{
+  const {root,id}=await workspace(t);
+  const db=new DatabaseSync(join(root,'state','board-space','boards.sqlite'));
+  try { db.exec('ALTER TABLE boards DROP COLUMN archivedAt'); } finally {db.close();}
+  const query=(action,extra)=>boardContext(root,{session:'cedar',action,...extra});
+  assert.equal(query('archived').total,0);
+  const ref=query('spaceIndex').recent[0];
+  assert.equal(ref.id,id);
+  query('archive',{ref});
+  for (let i=0;i<30;i++) {
+    const item=await createWorkspaceBoard(root,'cedar',doc);
+    workspaceBoard(root,'cedar',item.id,'archive',{baseRevision:item.revision});
+  }
+  const first=query('archived'),last=query('archived',{offset:first.nextOffset});
+  assert.equal(first.total,31);
+  assert.equal(first.nextOffset,30);
+  assert.equal(last.nextOffset,null);
+  assert.equal(new Set([...first.recent,...last.recent].map(b=>b.id)).size,31);
+  assert.deepEqual(listBoards(root),[]);
+});
+
 test('only the running board can look up completed owner Chat messages, including corrected voice',async t=>{
   const {root,id,board}=await workspace(t);
   const past=new Date(Date.now()-60000).toISOString(),future=new Date(Date.now()+3600000).toISOString();

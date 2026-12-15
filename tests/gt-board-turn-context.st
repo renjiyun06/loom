@@ -1,5 +1,5 @@
 "Use a fresh client for each call. No live Chat, board edits or model calls."
-| space client turn first second verify plain speech |
+| space client turn first second verify plain speech context ref |
 verify := [ :ok :why | ok ifFalse: [ self error: why ] ].
 space := LoomBoardSpace newAnonymousSubclass.
 space class compile: 'dictation: id
@@ -47,4 +47,27 @@ verify value: (((second readChat: 'message') at: 'query') = 'message') value: 'r
 verify value: ((second boardHistory at: 'ref') = {'source' -> 'space'. 'id' -> 'board'} asDictionary)
  value: 'board reference'.
 verify value: (((second readBoardRevision: 2) at: 'revision') = 2) value: 'board revision'.
-'OK: independent board contexts, history scope, background speech and correction callback'
+context := LMReplyContext newAnonymousSubclass.
+context compile: 'boardRequest: action spec: spec
+ ^ spec copy at: ''action'' put: action; yourself'.
+context := context new.
+ref := {'session' -> 'main'. 'id' -> 'board'. 'source' -> 'space'. 'revision' -> 1} asDictionary.
+verify value: ((context archiveBoard: ref) = {'action' -> 'archive'. 'ref' -> ref} asDictionary) value: 'archive target'.
+verify value: ((context restoreBoard: ref) = {'action' -> 'restore'. 'ref' -> ref} asDictionary) value: 'restore target'.
+verify value: (((context searchArchivedBoards: '') at: 'offset') = 0) value: 'first archive page'.
+verify value: ((context searchArchivedBoards: '书桌' offset: 30) =
+ {'action' -> 'archived'. 'query' -> '书桌'. 'offset' -> 30} asDictionary) value: 'archive query and cursor'.
+"Exercise the worker boundary with a local receipt in place of a live token and model."
+space class compile: 'workspace: kind token: fixture document: unused
+ kind = ''claim'' ifFalse: [ self error: ''mock turn failed'' ].
+ ^ fixture at: ''turn'''.
+space class compile: 'revise: input using: unused token: fixture
+ (fixture at: ''archive'') ifTrue: [ input at: ''archive'' put: true ].
+ ^ input at: ''document'''.
+space class compile: 'request: spec
+ (spec at: ''token'') at: ''result'' put: (spec at: ''archive'')'.
+#(false true) do: [ :flag | | fixture |
+ fixture := { 'archive' -> flag. 'turn' -> (ref copy at: 'title' put: '测试'; at: 'document' put: Dictionary new; yourself) } asDictionary.
+ space processTurn: fixture.
+ verify value: ((fixture at: 'result') = flag) value: 'worker archive flag' ].
+'OK: independent board contexts, history scope, background speech, correction callback and archive requests'

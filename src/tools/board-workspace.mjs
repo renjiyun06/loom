@@ -5,7 +5,7 @@ import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {root} from './paths.mjs';
 import {BoardError,changes,checkDocumentLayout,documentOf} from './chat-boards.mjs';
-import {boardContext,boardSummary,reviseWork} from './board-context.mjs';
+import {boardContext,boardSummary,reviseWork,setBoardArchived} from './board-context.mjs';
 import {startBoardHistory,recordBoardTurn} from './board-versions.mjs';
 
 // Editors use just the current baseline and a single replaceable draft.
@@ -40,12 +40,13 @@ function transaction(directory,operation) {
         id TEXT PRIMARY KEY,session TEXT NOT NULL,document TEXT NOT NULL,draft TEXT,
         base INTEGER NOT NULL DEFAULT 1,revision INTEGER NOT NULL DEFAULT 1,updated INTEGER NOT NULL,
         state TEXT NOT NULL DEFAULT 'idle',token TEXT UNIQUE,selected TEXT,
-        work TEXT,submission TEXT);
+        work TEXT,submission TEXT,archivedAt INTEGER);
       BEGIN IMMEDIATE`);
     // Upgrade existing boards in place under the same write lock as the first operation.
     const columns=db.prepare('PRAGMA table_info(boards)').all().map(c=>c.name);
     if (!columns.includes('work')) db.exec('ALTER TABLE boards ADD COLUMN work TEXT');
     if (!columns.includes('submission')) db.exec('ALTER TABLE boards ADD COLUMN submission TEXT');
+    if (!columns.includes('archivedAt')) db.exec('ALTER TABLE boards ADD COLUMN archivedAt INTEGER');
     const result=operation(db);
     db.exec('COMMIT');
     return result;
@@ -69,24 +70,32 @@ export async function createWorkspaceBoard(directory,session,input) {
   });
 }
 
-export function listBoards(directory) {
+export function listBoards(directory,archived=false) {
   if (!existsSync(filename(directory))) return [];
   return transaction(directory,db=>db.prepare(`SELECT id,session,revision,state,
+    ${archived?'archivedAt,':''}
     json_extract(coalesce(draft,document),'$.title') AS title, draft IS NOT NULL AS draft
-    FROM boards ORDER BY updated DESC,rowid DESC`).all().map(row=>({...row,draft:Boolean(row.draft)})));
+    FROM boards WHERE archivedAt IS ${archived?'NOT ':''}NULL
+    ORDER BY ${archived?'archivedAt':'updated'} DESC,rowid DESC`).all().map(row=>({...row,draft:Boolean(row.draft)})));
 }
 
 export function workspaceBoard(directory,session,id,operation,input={},recording=null) {
   if (!/^[a-f0-9]{24}$/.test(id) || !existsSync(filename(directory))) fail(404,'找不到画板。');
   return transaction(directory,db=>{
-    const lookup=db.prepare(`SELECT id,session,revision,state,draft IS NOT NULL AS draft,
+    if (operation==='archive' || operation==='restore')
+      return setBoardArchived(db,session,id,operation==='archive',{baseRevision:input.baseRevision});
+    const lookup=db.prepare(`SELECT id,session,revision,state,archivedAt,draft IS NOT NULL AS draft,
       json_extract(submission,'$.correctedInstruction') AS correctedInstruction,
       json_extract(submission,'$.revision')+1 AS instructionRevision
       FROM boards WHERE id=? AND session=?`);
     const status=()=>{
       const row=lookup.get(id,session);
       if (!row) fail(404,'找不到画板。');
-      const {correctedInstruction,instructionRevision,...fields}=row;
+      const {correctedInstruction,instructionRevision,archivedAt,...fields}=row;
+      if (archivedAt!=null) {
+        if (operation==='status') return {...fields,archivedAt,draft:Boolean(row.draft)};
+        fail(423,'画板已归档，请恢复后再编辑。');
+      }
       return {...fields,draft:Boolean(row.draft),...(correctedInstruction?{correctedInstruction,instructionRevision}:{})};
     };
     const current=status();
@@ -209,7 +218,8 @@ export function correctBoardSpeech(directory,token,corrections) {
   });
 }
 
-export async function finishTurn(directory,token,answer,workUpdate) {
+export async function finishTurn(directory,token,answer,workUpdate,archive=false) {
+  if (typeof archive!=='boolean') fail(400,'画板归档选项无效。');
   const document=documentOf(answer,false);
   await checkDocumentLayout(document);
   // Verify the exact claim again after asynchronous validation. Replacing the
@@ -230,8 +240,8 @@ export async function finishTurn(directory,token,answer,workUpdate) {
     const now=Date.now(),snapshot=JSON.stringify(document),notes=JSON.stringify(work);
     recordBoardTurn(db,before,submission,work.lastTurn,snapshot,notes,now);
     const row=db.prepare(`UPDATE boards SET document=?,work=?,submission=NULL,draft=NULL,token=NULL,selected=NULL,
-      state='idle',base=revision+1,revision=revision+1,updated=?
-      WHERE token=? AND state='running' RETURNING id,revision`).get(snapshot,notes,now,token);
+      state='idle',base=revision+1,revision=revision+1,updated=?,archivedAt=?
+      WHERE token=? AND state='running' RETURNING id,revision`).get(snapshot,notes,now,archive?now:null,token);
     if (!row) fail(409,'这次处理已结束，画板未被覆盖。');
     return row;
   });
@@ -245,7 +255,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     else if (operation==='claim') console.log(JSON.stringify(claimTurn(root,token)));
     else if (operation==='transcribe') console.log(JSON.stringify(attachBoardSpeech(root,token,request.text)));
     else if (operation==='correct') console.log(JSON.stringify({instruction:correctBoardSpeech(root,token,request.corrections)}));
-    else if (operation==='finish') console.log(JSON.stringify(await finishTurn(root,token,document,workUpdate)));
+    else if (operation==='finish') console.log(JSON.stringify(await finishTurn(root,token,document,workUpdate,request.archive)));
     else if (operation==='context') console.log(JSON.stringify(boardContext(root,request)));
     else if (operation==='fail') console.log(JSON.stringify(failTurn(root,token)));
     else fail(400,'不支持的画板请求。');

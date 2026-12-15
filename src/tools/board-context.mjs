@@ -48,8 +48,28 @@ function openStore(directory,source,write,fn) {
   } finally {db.close();}
 }
 
-function hasWork(db) {
-  return db.prepare('PRAGMA table_info(boards)').all().some(column=>column.name==='work');
+function hasColumn(db,name) {
+  return db.prepare('PRAGMA table_info(boards)').all().some(column=>column.name===name);
+}
+// Read-only lookups must also work before the first edit of an older store.
+const archiveColumn=db=>hasColumn(db,'archivedAt')?'archivedAt':'NULL';
+
+// Called inside the caller's write transaction. A conversation sees the published
+// revision, whereas the editor sees the current draft revision. Neither changes here.
+export function setBoardArchived(db,session,id,archive,{revision,baseRevision}) {
+  const published=revision!==undefined, expected=published?revision:baseRevision;
+  if (!Number.isSafeInteger(expected) || expected<1) fail(400,'请提供画板版本。');
+  const board=db.prepare(`SELECT base,revision,state,${archiveColumn(db)} AS archivedAt
+    FROM boards WHERE session=? AND id=?`).get(session,id);
+  if (!board) fail(404,'找不到当前会话的画板。');
+  if (['queued','running'].includes(board.state)) fail(409,'画板正在处理，请完成后再归档。');
+  if (expected!==(published?board.base:board.revision)) fail(409,'画板已经变化，请先核对最新版。');
+  if (archive!==(board.archivedAt!=null)) {
+    if (!hasColumn(db,'archivedAt')) db.exec('ALTER TABLE boards ADD COLUMN archivedAt INTEGER');
+    board.archivedAt=archive?Date.now():null;
+    db.prepare('UPDATE boards SET archivedAt=? WHERE session=? AND id=?').run(board.archivedAt,session,id);
+  }
+  return {source:'space',session,id,revision:expected,archived:archive,archivedAt:board.archivedAt};
 }
 function hasChatContext(db) {
   return Boolean(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='board_context'").get());
@@ -60,8 +80,10 @@ function remember(db,{ref,session,messageId,update}) {
   if (!messageId || !update || !Number.isSafeInteger(revision)) fail(400,'缺少来源消息、版本或说明。');
   let row;
   if (source==='space') {
-    if (!hasWork(db)) db.exec('ALTER TABLE boards ADD COLUMN work TEXT');
-    row=db.prepare('SELECT base AS revision,state,work FROM boards WHERE session=? AND id=?').get(session,id);
+    if (!hasColumn(db,'work')) db.exec('ALTER TABLE boards ADD COLUMN work TEXT');
+    row=db.prepare(`SELECT base AS revision,state,work,${archiveColumn(db)} AS archivedAt
+      FROM boards WHERE session=? AND id=?`).get(session,id);
+    if (row?.archivedAt!=null) fail(409,'画板已归档，请恢复后再更新说明。');
     if (row && ['queued','running'].includes(row.state)) fail(409,'画板处理中，请完成后再更新说明。');
   } else {
     touchChatBoard(db,session,id,revision);
@@ -105,17 +127,17 @@ function visibleChat(db) {
     (SELECT 1 FROM pending_changes p WHERE p.chat=boards.chat AND p.id=boards.id))`;
 }
 
-function spaceIndex(db,session,query,rows) {
-  const work=hasWork(db)?'work':'NULL';
+function spaceIndex(db,session,query,rows,archived) {
+  const work=hasColumn(db,'work')?'work':'NULL', archive=archiveColumn(db);
   // Search historical documents only on an explicit workspace lookup. An
   // object might have been renamed or removed since the discussion.
-  const history=!session && query && hasVersions(db);
+  const history=(!session || archived) && query && hasVersions(db);
   const match=history?`(SELECT max(v.revision) FROM board_versions v WHERE v.id=b.id AND
     (instr(lower(v.document),lower(:q)) OR instr(lower(v.work),lower(:q)) OR instr(lower(v.details),lower(:q))))`:'NULL';
-  const sql=`SELECT id,session,base AS revision,updated,${work} AS work,json_extract(document,'$.title') AS title,
+  const sql=`SELECT id,session,base AS revision,updated,${work} AS work,${archive} AS archivedAt,json_extract(document,'$.title') AS title,
     ${query?`CASE WHEN instr(lower(document),lower(:q)) OR instr(lower(${work}),lower(:q))
       THEN base ELSE ${match} END`:'base'} AS matchedRevision
-    FROM boards b ${session?'WHERE session=:session':''} ORDER BY id`;
+    FROM boards b WHERE ${archive} IS ${archived?'NOT ':''}NULL ${session?'AND session=:session':''} ORDER BY id`;
   const args={};
   if (session) args.session=session;
   if (query) args.q=query;
@@ -123,7 +145,8 @@ function spaceIndex(db,session,query,rows) {
     if (row.matchedRevision==null) continue;
     const info=compact(boardSummary('space',row.session,row.id,row.revision,row.title,row.work));
     if (row.matchedRevision!==row.revision) info.matchedRevision=row.matchedRevision;
-    rows.push({info,updated:JSON.parse(row.work)?.discussedAt ?? row.updated});
+    if (archived) info.archivedAt=row.archivedAt;
+    rows.push({info,updated:row.archivedAt ?? JSON.parse(row.work)?.discussedAt ?? row.updated});
   }
 }
 
@@ -143,19 +166,21 @@ function chatIndex(db,session,query,rows) {
       updated:JSON.parse(row.work)?.discussedAt ?? row.updated ?? 0});
 }
 
-function inspectBoard(db,owner,{action,ref,revision,before}) {
+function inspectBoard(db,owner,{action,ref,revision,before,session}) {
   const {source,id}=ref;
   const archive=action==='version' || action==='history';
   if (action==='version' && (!Number.isSafeInteger(revision) || revision<1) ||
       action==='history' && before!=null && (!Number.isSafeInteger(before) || before<1))
     fail(400,'画板版本无效。');
   const page=action==='history'?{before}:{revision};
-  let row;
+  let row,archivedAt;
   if (source==='space') {
     const fields=archive?"json_extract(document,'$.title') AS title":'document';
-    const board=db.prepare(`SELECT id,base,${fields},${hasWork(db)?'work':'NULL'} AS work FROM boards
+    const board=db.prepare(`SELECT id,base,${fields},${hasColumn(db,'work')?'work':'NULL'} AS work,
+      ${archiveColumn(db)} AS archivedAt FROM boards
       WHERE session=? AND id=?`).get(owner,id);
-    if (!board) return;
+    if (!board || (board.archivedAt!=null && owner!==session)) return;
+    archivedAt=board.archivedAt;
     if (!archive && ref.revision!=null && ref.revision!==board.base) fail(409,'独立画板已更新，请重新核对版本。');
     row=archive?spaceVersions(db,board,page):board;
   } else {
@@ -167,10 +192,11 @@ function inspectBoard(db,owner,{action,ref,revision,before}) {
     if (action!=='history' && hasChatContext(db))
       row.work=db.prepare('SELECT work FROM board_context WHERE chat=? AND id=?').get(owner,id)?.work;
   }
-  if (action==='history') return {source,session:owner,id,...row};
+  const visibility=archivedAt==null?{}:{archivedAt};
+  if (action==='history') return {source,session:owner,id,...visibility,...row};
   const document=JSON.parse(row.document);
   const number=row.version?.revision ?? row.base ?? row.revision;
-  return {document,boardContext:boardSummary(source,owner,id,number,document.title,row.work??null),
+  return {document,boardContext:{...boardSummary(source,owner,id,number,document.title,row.work??null),...visibility},
     ...(row.version?{version:row.version}:{})};
 }
 
@@ -186,26 +212,31 @@ export function boardContext(directory,request) {
     if (!row?.submission) fail(403,'只能在本次画板处理期间查阅所属对话。');
     return readBoardChat(directory,row.session,JSON.parse(row.submission),request);
   }
-  if (['read','remember','history','version'].includes(action)) {
+  const changeArchive=action==='archive' || action==='restore';
+  if (changeArchive || ['read','remember','history','version'].includes(action)) {
     const owner=ref?.session??session;
     if (!['chat','space'].includes(ref?.source) || !/^[a-f0-9]{24}$/.test(ref.id) ||
         typeof owner!=='string' || !owner) fail(400,'画板引用无效。');
     // Other sessions share only their independent Boards. Never use a
     // foreign owner to open Chat data or write task notes.
-    if (owner!==session && (ref.source!=='space' || action==='remember'))
+    if (changeArchive && ref.source!=='space') fail(400,'只能归档或恢复独立画板。');
+    const write=changeArchive || action==='remember';
+    if (owner!==session && (ref.source!=='space' || write))
       fail(403,'跨会话查询仅支持读取「我的画板」中已发布的内容。');
-    const result=openStore(directory,ref.source,action==='remember',db=>
-      action==='remember'?remember(db,request):inspectBoard(db,owner,request));
+    const result=openStore(directory,ref.source,write,db=>{
+      if (changeArchive) return setBoardArchived(db,session,ref.id,action==='archive',{revision:ref.revision});
+      return action==='remember'?remember(db,request):inspectBoard(db,owner,request);
+    });
     return result ?? fail(404,'找不到指定画板。');
   }
-  if (!['index','spaceIndex'].includes(action) || typeof query!=='string' ||
+  if (!['index','spaceIndex','archived'].includes(action) || typeof query!=='string' ||
       !Number.isSafeInteger(offset) || offset<0) fail(400,'无效的画板查询。');
-  const rows=[],allSpace=action==='spaceIndex';
-  openStore(directory,'space',false,db=>spaceIndex(db,allSpace?null:session,query.trim(),rows));
-  if (!allSpace) openStore(directory,'chat',false,db=>chatIndex(db,session,query.trim(),rows));
+  const rows=[],spaceOnly=action!=='index';
+  openStore(directory,'space',false,db=>spaceIndex(db,action==='spaceIndex'?null:session,query.trim(),rows,action==='archived'));
+  if (!spaceOnly) openStore(directory,'chat',false,db=>chatIndex(db,session,query.trim(),rows));
   rows.sort((a,b)=>b.updated-a.updated);
-  const recent=rows.slice(offset,offset+(allSpace || query.trim()?30:6)).map(row=>row.info);
-  if (allSpace) return {recent,total:rows.length,nextOffset:offset+recent.length<rows.length?offset+recent.length:null};
+  const recent=rows.slice(offset,offset+(spaceOnly || query.trim()?30:6)).map(row=>row.info);
+  if (spaceOnly) return {recent,total:rows.length,nextOffset:offset+recent.length<rows.length?offset+recent.length:null};
   // References are pinned at send time. Do not substitute a newer revision,
   // even when a second browser already changed the board.
   const refs=pinned?[pinned,...(pinned.alsoSelected??[]),...(pinned.alsoChanged??[])]:[];

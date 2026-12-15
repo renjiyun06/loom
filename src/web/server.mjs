@@ -842,9 +842,9 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (url.pathname === '/api/board-space' || url.pathname.startsWith('/api/board-space/')) {
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
         throw new WebError(403,'请求来源不匹配。');
-      if (url.pathname === '/api/board-space' && method === 'GET')
-        return respond(response,200,{boards:listBoards(businessRoot)});
-      const route = /^\/api\/board-space\/([\w.-]+)\/([a-f0-9]{24})(?:\/(submit|status))?$/.exec(url.pathname);
+      if (method==='GET' && ['/api/board-space','/api/board-space/archived'].includes(url.pathname))
+        return respond(response,200,{boards:listBoards(businessRoot,url.pathname.endsWith('/archived'))});
+      const route = /^\/api\/board-space\/([\w.-]+)\/([a-f0-9]{24})(?:\/(submit|status|archive|restore))?$/.exec(url.pathname);
       if (!route) throw new WebError(404,'找不到画板。');
       const action = route[3] || (method === 'GET' ? 'read' : 'save');
       if (method !== (['read','status'].includes(action) ? 'GET' : 'POST')) throw new WebError(405,'不支持的画板操作。');

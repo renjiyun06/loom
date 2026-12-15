@@ -94,6 +94,21 @@ loom-board-preview svg {
 #bsFind { right: 0; bottom: calc(100% + .4rem); width: min(18rem, 88vw); }
 #bsSearch { flex: 1; min-width: 0; background: none; border: 0; outline: none; padding: 0; color: var(--ink); font-size: var(--type-input); }
 #bsFind:focus-within { border-color: var(--focus-line); outline: none; }
+#bsArchiveDialog[open] { display: flex; flex-direction: column; gap: .75rem; }
+#bsArchiveSearch {
+  width: 100%; padding: .5rem .75rem; border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-md); color: var(--ink); background: var(--surface); font-size: var(--type-input);
+}
+#bsArchiveHint { margin: 0; color: var(--muted); font-size: var(--type-caption); }
+#bsArchiveHint:empty, #bsArchiveList:empty { display: none; }
+#bsArchiveList { margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; max-height: 55dvh; }
+#bsArchiveList li { display: flex; align-items: center; gap: .75rem; padding: .6rem 0; }
+#bsArchiveList li + li { border-top: var(--border-width) solid var(--line); }
+#bsArchiveList div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#bsArchiveList strong { display: block; font-weight: var(--weight-emphasis); }
+#bsArchiveList small { color: var(--muted); font-size: var(--type-caption); }
+#bsArchiveList button { flex: none; padding-inline: .75rem; border: var(--border-width) solid var(--line); }
+.bs-archive:disabled { opacity: var(--disabled-opacity); }
 #bsNotice {
   left: 50%; top: 40%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 1rem);
   color: var(--muted); pointer-events: none; margin: 0;
@@ -134,6 +149,6 @@ loom-board-preview svg {
   .bs-panel .bs-activity-drawer { --preview-height: var(--rail-summary-height); }
   .bs-resize { --reach: 11px; --inset: 5px; }
   .bs-resize[data-edge="se"] { width: 2.25rem; height: 2.25rem; }
-  .bs-chat, .bs-collapse { width: 2.75rem; height: 2.75rem; }
+  .bs-chat, .bs-collapse, .bs-archive { width: 2.75rem; height: 2.75rem; }
   .bs-toolbar > * { flex: 1 1 auto; min-width: 0; }
 }

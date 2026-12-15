@@ -33,6 +33,14 @@ LMReplyContext compile: 'searchBoardSpace: text
 LMReplyContext compile: 'searchBoardSpace: text offset: offset
  "Search published Boards across their owning sessions, without opening other Chats."
  ^ self boardRequest: ''spaceIndex'' spec: {''query'' -> text. ''offset'' -> offset} asDictionary'.
+LMReplyContext compile: 'searchArchivedBoards: text
+ ^ self searchArchivedBoards: text offset: 0'.
+LMReplyContext compile: 'searchArchivedBoards: text offset: offset
+ ^ self boardRequest: ''archived'' spec: {''query'' -> text. ''offset'' -> offset} asDictionary'.
+LMReplyContext compile: 'archiveBoard: ref
+ ^ self boardRequest: ''archive'' spec: {''ref'' -> ref} asDictionary'.
+LMReplyContext compile: 'restoreBoard: ref
+ ^ self boardRequest: ''restore'' spec: {''ref'' -> ref} asDictionary'.
 LMReplyContext compile: 'readBoard: ref
  ^ self boardRequest: ''read'' spec: {''ref'' -> ref} asDictionary'.
 LMReplyContext compile: 'boardHistory: ref
@@ -120,6 +128,7 @@ boards class compile: 'processTurn: token
    at: ''businessId'' put: (turn at: ''id''); yourself.
   answer := LMCallDescription value: fields during: [ self revise: turn using: client token: token ].
   self request: {''operation'' -> ''finish''. ''token'' -> token. ''document'' -> answer.
+   ''archive'' -> (turn at: ''archive'' ifAbsent: [ false ]).
    ''workUpdate'' -> (turn at: ''workUpdate'' ifAbsent: [ nil ])} asDictionary
  ] on: Error do: [ :error |
   [ self workspace: ''fail'' token: token document: nil ] on: Error do: [ :ignored | nil ] ]'.
@@ -135,6 +144,7 @@ boards class compile: 'revise: turn using: client token: token
   收到 correctAndReviseBoard:usingContext:publishCorrection: 时，第一步先纠正画板语音。speechFragments 按原顺序列出 instruction 中仍属于语音转写的片段。参考完整说明、盘面文字、选区、本板任务说明、上次结果和相关讨论，修正有把握的同音词、专名及明显识别错误，去掉无意义的语气词和口吃。保留原意、语序、数值、否定、刻意重复和不确定的词，不润色，不补写。每段对应一个字符串，保留片段边界的空格和换行。若整段将变空就保留原文。即使无需修改，也立即用 loomMessage arguments third value: 纠正后的字符串数组 发布，程序按原位拼回手动编辑的内容。用返回的完整说明（已同步到 turn 的 instruction）在本次调用中继续完成画板。禁止发送聊天消息。
   turn 还含 title、session（所属命名会话）、id、revision、previousRevision、previous（上次交回的完整画板）和 document（本次盘面）。交回前在原 turn 上执行 turn at: ''workUpdate'' put: fields。fields 是字典，summary 用一句话说明本次结果。需要时更新 goal（目标字符串）、confirmedConstraints（用户明确确认的要求字符串数组）和 pending（待办字符串数组），省略的字段沿用，数组整项替换。每项至多 1000 字，数组各至多 20 项。成功发布时一并保存，勿把说明写入画板文档。
   基于 document 定点续画或在相关位置解释、回答，保留用户布局、未涉及的对象、三维数据和标题。按 LoomBusinessPrograms at: ''chat-board'' 的 document 格式，坐标 y 向上，新增标记用唯一 m 开头的 ID。若意图不清，在板上简短提问。可在运行时复制并编辑 document，避免重写大型数据。
+  仅当用户本次明确要求归档这块画板时，在原 turn 上执行 turn at: ''archive'' put: true。只要求归档时原样交回 document。成功发布本轮时程序会一并归档，原板和历史仍可恢复。
   用 loomReturn value: 完整的画板 document 字典。程序负责校验、冲突保护和发布。不要主动 save，不发送聊天消息，不返回文字或聊天回复包装。"
  | context |
  context := LMBoardTurnContext new initializeFor: turn in: self token: token; yourself.
@@ -143,7 +153,9 @@ boards class compile: 'revise: turn using: client token: token
        self publishSpeech: parts for: turn token: token ] ].
  ^ client reviseBoard: turn usingContext: context'.
 LoomBusinessPrograms register: 'board-space' name: '我的画板'
- description: '在独立画布中创建归属当前命名会话的画板。画板直接交回所属会话处理，结果留在原板。'
+ description: '创建、续画、归档和恢复属于当前命名会话的独立画板。'
  receiver: #LoomBoardSpace selector: #create:session: application: 'board-turns'
- instructions: '需要在「我的画板」放一块新板时，调用 LoomBoardSpace create: document session: loomSessionId。document 是含 title、marks 和可选 geometry 的画板字典，格式同 chat-board。返回 id、session、title 和 revision。独立链接为 #boards/<session>/<id>。不使用聊天画板围栏，不关联消息。普通提交和语音提交的第二个参数都能只读查所属 Chat 和本板历史。收到 correctAndReviseBoard:usingContext:publishCorrection: 时先用第三个参数发布语音纠正稿，再和 reviseBoard:usingContext: 一样按调用方注释交回完整画板字典。'.
+ instructions: '需要在「我的画板」放一块新板时，调用 LoomBoardSpace create: document session: loomSessionId。document 是含 title、marks 和可选 geometry 的画板字典，格式同 chat-board。返回 id、session、title 和 revision。独立链接为 #boards/<session>/<id>。不使用聊天画板围栏，不关联消息。
+ 在所属 Chat 中用 context searchBoardSpace: 关键词 找到本会话的独立画板。用户明确要求归档且目标清楚时，传完整条目给 context archiveBoard: ref。用 context searchArchivedBoards: 关键词 查本会话归档，空字符串列出全部，按 nextOffset 翻页。用 context restoreBoard: ref 恢复。保留原 ID、草稿和历史。其他会话的画板只读。
+ 普通提交和语音提交的第二个参数都能只读查所属 Chat 和本板历史。收到 correctAndReviseBoard:usingContext:publishCorrection: 时先用第三个参数发布语音纠正稿，再和 reviseBoard:usingContext: 一样按调用方注释交回完整画板字典。'.
 boards

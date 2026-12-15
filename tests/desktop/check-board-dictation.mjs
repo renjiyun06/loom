@@ -278,6 +278,17 @@ try {
   await finishTurn(businessRoot,turns[3].token,turns[3].turn.document);
   await page.waitForSelector(studio+' .bs-submit[data-icon=send]:enabled');
   await noEditor();
+  // An explicit voice request can archive in the same commit as the reply.
+  transcript='把这块画板归档';
+  await record(studio);
+  assert.ok(await page.$('.bs-panel:has('+studio+') .bs-archive:disabled'));
+  await submit();
+  const last=turns[4];
+  attachBoardSpeech(businessRoot,last.token,transcript);
+  correctBoardSpeech(businessRoot,last.token,[transcript]);
+  await finishTurn(businessRoot,last.token,last.turn.document,{summary:'已归档'},true);
+  await page.waitForSelector(studio,{hidden:true});
+  assert.ok(workspaceBoard(businessRoot,'cedar',spatial.id,'status').archivedAt);
   assert.equal(sent.length,1);
   assert.deepEqual(errors,[]);
   console.log('Passed Chat style parity, waveform, pause/resume, cancel, interruption, one-click confirmation (paused and recording), no transcript editor, correction, reload, retry, Chat isolation, 3D and phone fallback.');

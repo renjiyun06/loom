@@ -108,7 +108,6 @@ loom-board-preview svg {
 #bsArchiveList strong { display: block; font-weight: var(--weight-emphasis); }
 #bsArchiveList small { color: var(--muted); font-size: var(--type-caption); }
 #bsArchiveList button { flex: none; padding-inline: .75rem; border: var(--border-width) solid var(--line); }
-.bs-archive:disabled { opacity: var(--disabled-opacity); }
 #bsNotice {
   left: 50%; top: 40%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 1rem);
   color: var(--muted); pointer-events: none; margin: 0;
@@ -150,6 +149,6 @@ loom-board-preview svg {
   .bs-panel .bs-activity-drawer { --preview-height: var(--rail-summary-height); }
   .bs-resize { --reach: 11px; --inset: 5px; }
   .bs-resize[data-edge="se"] { width: 2.25rem; height: 2.25rem; }
-  .bs-chat, .bs-collapse, .bs-archive { width: 2.75rem; height: 2.75rem; }
+  .bs-chat, .bs-collapse { width: 2.75rem; height: 2.75rem; }
   .bs-toolbar > * { flex: 1 1 auto; min-width: 0; }
 }

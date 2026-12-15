@@ -633,8 +633,7 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     message.hidden=!text;
   }
   const viewer=document.createElement('loom-chat-board');
-  const archive=field('archive');
-  let closed=false, submitting=false, archiving=false, polling=false, state=null, editor;
+  let closed=false, submitting=false, polling=false, state=null, editor;
   const note=boardDictation(path,{send:submitBoard,onBusy:()=>syncSubmit()});
   let retry;
   const tray=field('activity-drawer'), toggle=field('activity-toggle'), body=field('activity-panel');
@@ -669,10 +668,9 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     const busy=submitting || active(state?.state);
     const failed=state?.state==='failed' && !state.recordingFailed;
     const icon=busy ? 'working' : failed ? 'rotate-cw' : 'send';
-    viewer.setViewOnly(busy || archiving);
-    note.lock(!state || busy || archiving);
-    submit.disabled=!state || busy || archiving || note.working;
-    if (archive) archive.disabled=submit.disabled;
+    viewer.setViewOnly(busy);
+    note.lock(!state || busy);
+    submit.disabled=!state || busy || note.working;
     submit.setAttribute('aria-busy',String(busy));
     if (submit.dataset.icon===icon) return;
     submit.dataset.icon=icon;
@@ -708,11 +706,11 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     return result;
   }
   async function poll() {
-    if (closed || polling || submitting || archiving || document.hidden) return;
+    if (closed || polling || submitting || document.hidden) return;
     polling=true;
     try {
       const result=await api(path+'/status');
-      if (closed || submitting || archiving) return;
+      if (closed || submitting) return;
       if (result.archivedAt) { await reload(); return; }
       if (!state || result.revision!==state.revision) {
         await editor.refresh();
@@ -720,28 +718,9 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     } catch (e) { if (!closed) notice('同步暂时中断，正在重试。'); }
     finally {polling=false;}
   }
-  if (archive) archive.onclick=async()=>{
-    if (archive.disabled) return;
-    archiving=true;
-    try {
-      const pending=editor.prepare();
-      syncSubmit();
-      const {baseRevision}=await pending;
-      if (closed) return;
-      await api(path+'/archive',post({baseRevision}));
-      if (!closed) {
-        await reload();
-        $('Archives').focus({preventScroll:true});
-      }
-    } catch (e) { if (!closed) notice(e.message); }
-    finally {
-      archiving=false;
-      if (!closed) syncSubmit();
-    }
-  };
   submit.onclick=()=>submitBoard();
   async function submitBoard(audio) {
-    if (submitting || archiving || !state || active(state.state) || (!audio && note.working)) return;
+    if (submitting || !state || active(state.state) || (!audio && note.working)) return;
     submitting=true;
     notice();
     try {

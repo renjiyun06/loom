@@ -5,7 +5,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 const catalog = new URL('../../assets/icons/lucide/', import.meta.url);
 const page = new URL('../web/index.html', import.meta.url);
 const names = [
-  'activity', 'archive', 'archive-arrow-down', 'arrow-down', 'arrow-left', 'arrow-right', 'brain', 'check', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up',
+  'activity', 'archive', 'arrow-down', 'arrow-left', 'arrow-right', 'brain', 'check', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up',
   'circle', 'circle-alert', 'circle-question-mark', 'clock', 'code-xml', 'component', 'database',
   'ellipsis-vertical', 'eye', 'eye-off', 'file', 'file-pen-line', 'file-text', 'folder', 'globe', 'image', 'inbox', 'keyboard',
   'layers', 'list-checks', 'mail', 'message-square', 'message-square-reply', 'message-square-text', 'mic', 'minus',

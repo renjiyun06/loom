@@ -11,6 +11,7 @@ import {boardOperation,pendingBoardChanges} from '../../src/tools/chat-boards.mj
 import {createWorkspaceBoard,claimTurn,failTurn,finishTurn,workspaceBoard} from '../../src/tools/board-workspace.mjs';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
+import {boardContext} from '../../src/tools/board-context.mjs';
 import spatialFormat from '../../src/web/spatial/project-format.js';
 
 const puppeteer=createRequire(join(root,'runtime/mermaid/package.json'))('puppeteer-core');
@@ -551,7 +552,7 @@ try {
   assert.ok(await page.$eval(submit,b=>getComputedStyle(b).boxShadow!=='none'));
   await Promise.all([page.waitForResponse(r=>r.url().endsWith('/submit') && r.ok()),page.click(submit)]);
   assert.deepEqual(await checkSubmit('working'),idleButton);
-  assert.ok(await page.$(primary+' .bs-archive:disabled'));
+  assert.equal(await page.$(primary+' [aria-label="归档画板"]'),null);
   await snap('processing');
   await page.$eval(submit,b=>b.click());
   assert.equal(calls.length,1);
@@ -958,13 +959,20 @@ try {
   await page.keyboard.press('Escape');
   await checkHand(primary);
   assert.equal(calls.length,3);
-  // Archiving a draft removes the entire tile, even on reload. No board submission is generated.
-  const archiveButton=primary+' .bs-archive:enabled';
+  // Archive via the owning session. The editor header only offers collapse.
+  const checkHeader=async()=>assert.deepEqual(await page.$$eval(primary+' .bs-handle button',
+    buttons=>buttons.map(b=>b.ariaLabel)),['收起画板']);
+  const archiveFromSession=async()=>{
+    const ref=boardContext(businessRoot,{session:'cedar',action:'spaceIndex'}).recent.find(b=>b.id===id);
+    assert.ok(boardContext(businessRoot,{session:'cedar',action:'archive',ref}).archived);
+    await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+    await page.waitForSelector(primary,{hidden:true});
+  };
   const restoreButton='#bsArchiveList button';
   const current=workspaceBoard(businessRoot,'cedar',id,'read');
   assert.ok(current.draft);
-  await page.click(archiveButton);
-  await page.waitForSelector(primary,{hidden:true});
+  await checkHeader();
+  await archiveFromSession();
   assert.ok(workspaceBoard(businessRoot,'cedar',id,'status').archivedAt);
   assert.equal((await (await fetch(api,{headers:{Authorization}})).json()).boards.length,1);
   await page.reload();
@@ -982,10 +990,8 @@ try {
   await page.waitForSelector(savedText,{visible:true});
   assert.equal(await page.$eval(savedText,n=>n.textContent),'修改后');
   assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read'),current);
-  // A session can also archive remotely. Focus refresh and old links may not reopen that board.
-  workspaceBoard(businessRoot,'cedar',id,'archive',{baseRevision:current.revision});
-  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-  await page.waitForSelector(primary,{hidden:true});
+  // Focus refresh and old links may not reopen an archived board.
+  await archiveFromSession();
   await page.setViewport({width:390,height:780,isMobile:true,hasTouch:true});
   await page.goto(origin+'/#boards/cedar/'+id);
   await page.waitForFunction(()=>document.querySelector('#bsNotice').textContent.includes('已归档'));
@@ -994,9 +1000,9 @@ try {
   await page.waitForSelector(restoreButton,{visible:true});
   await snap('archive-phone');
   await page.tap(restoreButton);
-  await page.waitForSelector(archiveButton,{visible:true});
-  await page.tap(archiveButton);
-  await page.waitForSelector(primary,{hidden:true});
+  await page.waitForSelector(primary+' .bs-collapse',{visible:true});
+  await checkHeader();
+  await archiveFromSession();
   assert.equal(new URL(page.url()).hash,'#boards');
   const spatial=await createWorkspaceBoard(businessRoot,'cedar',{title:'三维布局',marks,spatial:spatialFormat.blankSpatialProject()});
   await page.goto(origin+'/#boards/cedar/'+spatial.id);

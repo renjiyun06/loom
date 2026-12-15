@@ -281,7 +281,7 @@ try {
   // An explicit voice request can archive in the same commit as the reply.
   transcript='把这块画板归档';
   await record(studio);
-  assert.ok(await page.$('.bs-panel:has('+studio+') .bs-archive:disabled'));
+  assert.equal(await page.$('.bs-panel:has('+studio+') [aria-label="归档画板"]'),null);
   await submit();
   const last=turns[4];
   attachBoardSpeech(businessRoot,last.token,transcript);

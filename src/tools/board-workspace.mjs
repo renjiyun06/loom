@@ -6,9 +6,10 @@ import {pathToFileURL} from 'node:url';
 import {root} from './paths.mjs';
 import {BoardError,changes,checkDocumentLayout,documentOf} from './chat-boards.mjs';
 import {boardContext,boardSummary,reviseWork} from './board-context.mjs';
+import {startBoardHistory,recordBoardTurn} from './board-versions.mjs';
 
-// One row per independent board. The last returned document is the baseline
-// for the next move. Edits replace a single draft. There is no turn log.
+// Editors use just the current baseline and a single replaceable draft.
+// Only completed exchanges become visible in the independent board history.
 const filename=directory=>join(directory,'state','board-space','boards.sqlite');
 const busy=state=>state==='queued' || state==='running';
 const fail=(status,message)=>{throw new BoardError(status,message);};
@@ -44,8 +45,10 @@ export async function createWorkspaceBoard(directory,session,input) {
   await checkDocumentLayout(document);
   const id=randomBytes(12).toString('hex');
   return transaction(directory,db=>{
+    const now=Date.now(),snapshot=JSON.stringify(document);
     db.prepare('INSERT INTO boards(id,session,document,updated) VALUES(?,?,?,?)')
-      .run(id,session,JSON.stringify(document),Date.now());
+      .run(id,session,snapshot,now);
+    startBoardHistory(db,{id,base:1,document:snapshot},now);
     return {id,session,title:document.title,revision:1};
   });
 }
@@ -95,7 +98,7 @@ export function workspaceBoard(directory,session,id,operation,input={}) {
     if (!selectedIds.every(key=>ids.has(key))) fail(409,'所选对象已经变化，请重新选择。');
     const token=randomUUID();
     const {work,base}=db.prepare('SELECT work,base FROM boards WHERE id=?').get(id);
-    const submission={instruction:instruction.trim(),revision:current.revision,
+    const submission={instruction:instruction.trim(),revision:current.revision,submittedAt:Date.now(),
       boardContext:boardSummary('space',session,id,base,doc.title,work)};
     db.prepare(`UPDATE boards SET token=?,selected=?,submission=?,state='queued',revision=revision+1 WHERE id=?`)
       .run(token,JSON.stringify([...new Set(selectedIds)]),JSON.stringify(submission),id);
@@ -139,12 +142,15 @@ export async function finishTurn(directory,token,answer,workUpdate) {
     const work=reviseWork(before.work,workUpdate,{sourceRevision:before.revision+1,sourceTurnId:token});
     delete work.discussedAt;
     const submitted=JSON.parse(before.draft ?? before.document);
-    work.lastTurn={revision:before.revision+1,submittedRevision:before.revision-1,
+    work.lastTurn={revision:before.revision+1,submittedRevision:before.revision,
+      editedRevision:submission?.revision??before.revision-1,
       instruction:submission?.instruction ?? '',selectedIds:JSON.parse(before.selected),
       userChanges:changes(JSON.parse(before.document),submitted),changes:changes(submitted,document)};
+    const now=Date.now(),snapshot=JSON.stringify(document),notes=JSON.stringify(work);
+    recordBoardTurn(db,before,submission,work.lastTurn,snapshot,notes,now);
     const row=db.prepare(`UPDATE boards SET document=?,work=?,submission=NULL,draft=NULL,token=NULL,selected=NULL,
       state='idle',base=revision+1,revision=revision+1,updated=?
-      WHERE token=? AND state='running' RETURNING id,revision`).get(JSON.stringify(document),JSON.stringify(work),Date.now(),token);
+      WHERE token=? AND state='running' RETURNING id,revision`).get(snapshot,notes,now,token);
     if (!row) fail(409,'这次处理已结束，画板未被覆盖。');
     return row;
   });

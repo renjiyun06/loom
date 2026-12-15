@@ -1,9 +1,9 @@
-// Chat and the independent workspace keep separate board identities and document
-// lifetimes. Only the last published workspace baseline is visible from Chat.
+// Chat and Boards keep separate identities and lifetimes. Drafts stay local.
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {BoardError,touchChatBoard} from './chat-boards.mjs';
+import {chatVersions,hasVersions,spaceVersions} from './board-versions.mjs';
 
 const fail=(status,text)=>{throw new BoardError(status,text);};
 const validText=value=>typeof value==='string' && value.length<=1000;
@@ -94,62 +94,108 @@ function compact(info) {
   return result;
 }
 
-function index(db,source,session,query,rows) {
-  const space=source==='space',notes=!space && hasChatContext(db);
-  const pending=!space && db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pending_changes'").get();
-  // A second edit can arrive before the pinned send is acknowledged. Only
-  // that acknowledged revision, or a later assistant version, is shared.
-  const sql=space ? `SELECT id,base AS revision,updated,${hasWork(db)?'work':'NULL'} AS work,
-      json_extract(document,'$.title') AS title FROM boards WHERE session=?
-      ${query?"AND (instr(lower(document),lower(?)) OR instr(lower(coalesce(work,'')),lower(?)))":''}`
-    : `SELECT b.id,b.revision,${notes?'c.updated,c.work':'0 AS updated,NULL AS work'},
+// A second edit can arrive before the pinned send is acknowledged. Reuse the
+// same visibility predicate for search, timeline and explicit version reads.
+function visibleChat(db) {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='pending_changes'").get()) return '1';
+  const shared=hasChatContext(db)?`OR revision<=(SELECT shared FROM board_context c
+    WHERE c.chat=boards.chat AND c.id=boards.id)`:'';
+  return `(author='assistant' ${shared} OR NOT EXISTS
+    (SELECT 1 FROM pending_changes p WHERE p.chat=boards.chat AND p.id=boards.id))`;
+}
+
+function spaceIndex(db,session,query,rows) {
+  const work=hasWork(db)?'work':'NULL';
+  // Search historical documents only on an explicit workspace lookup. An
+  // object might have been renamed or removed since the discussion.
+  const history=!session && query && hasVersions(db);
+  const match=history?`(SELECT max(v.revision) FROM board_versions v WHERE v.id=b.id AND
+    (instr(lower(v.document),lower(:q)) OR instr(lower(v.work),lower(:q)) OR instr(lower(v.details),lower(:q))))`:'NULL';
+  const sql=`SELECT id,session,base AS revision,updated,${work} AS work,json_extract(document,'$.title') AS title,
+    ${query?`CASE WHEN instr(lower(document),lower(:q)) OR instr(lower(${work}),lower(:q))
+      THEN base ELSE ${match} END`:'base'} AS matchedRevision
+    FROM boards b ${session?'WHERE session=:session':''} ORDER BY id`;
+  const args={};
+  if (session) args.session=session;
+  if (query) args.q=query;
+  for (const row of db.prepare(sql).iterate(args)) {
+    if (row.matchedRevision==null) continue;
+    const info=compact(boardSummary('space',row.session,row.id,row.revision,row.title,row.work));
+    if (row.matchedRevision!==row.revision) info.matchedRevision=row.matchedRevision;
+    rows.push({info,updated:JSON.parse(row.work)?.discussedAt ?? row.updated});
+  }
+}
+
+function chatIndex(db,session,query,rows) {
+  const notes=hasChatContext(db);
+  const sql=`SELECT b.id,b.revision,${notes?'c.updated,c.work':'0 AS updated,NULL AS work'},
        json_extract(b.doc,'$.title') AS title FROM boards b
        JOIN (SELECT id,max(revision) AS revision FROM boards
-         ${notes?'LEFT JOIN board_context USING(chat,id)':''}
-         WHERE chat=? ${pending?`AND (author='assistant' ${notes?'OR revision<=shared':''}
-          OR id NOT IN (SELECT id FROM pending_changes WHERE chat=?))`:''}
-         GROUP BY id) h USING(id,revision)
+         WHERE chat=? AND ${visibleChat(db)} GROUP BY id) h USING(id,revision)
        ${notes?'LEFT JOIN board_context c ON c.chat=b.chat AND c.id=b.id':''}
        WHERE b.chat=? ${query?"AND (instr(lower(b.doc),lower(?)) OR instr(lower(coalesce(work,'')),lower(?)))":''}
        ORDER BY b.rowid DESC`;
-  const args=space?[session]:pending?[session,session,session]:[session,session];
+  const args=[session,session];
   if (query) args.push(query,query);
   for (const row of db.prepare(sql).iterate(...args))
-    rows.push({info:compact(boardSummary(source,session,row.id,row.revision,row.title,row.work)),
+    rows.push({info:compact(boardSummary('chat',session,row.id,row.revision,row.title,row.work)),
       updated:JSON.parse(row.work)?.discussedAt ?? row.updated ?? 0});
 }
 
-export function boardContext(directory,request) {
-  const {session,action='index',ref,pinned,query=''}=request;
-  if (typeof session!=='string' || !session) fail(400,'画板缺少所属会话。');
-  if (action==='read' || action==='remember') {
-    if (!['chat','space'].includes(ref?.source) || !/^[a-f0-9]{24}$/.test(ref.id) ||
-        (ref.session!=null && ref.session!==session)) fail(400,'画板引用无效。');
-    const {source,id,revision}=ref;
-    const result=openStore(directory,source,action==='remember',db=>{
-      if (action==='remember') return remember(db,request);
-      if (source==='space') {
-        const row=db.prepare(`SELECT base,document,${hasWork(db)?'work':'NULL'} AS work FROM boards
-            WHERE session=? AND id=?`).get(session,id);
-        if (!row) return;
-        if (revision!=null && revision!==row.base) fail(409,'独立画板已更新，请重新核对版本。');
-        const document=JSON.parse(row.document);
-        return {document,boardContext:boardSummary(source,session,id,row.base,document.title,row.work)};
-      }
-      const row=db.prepare(`SELECT doc,revision FROM boards WHERE chat=? AND id=?
-         AND (? IS NULL OR revision=?) ORDER BY revision DESC LIMIT 1`).get(session,id,revision??null,revision??null);
-      if (!row) return;
-      const document=JSON.parse(row.doc);
-      const work=hasChatContext(db) && db.prepare('SELECT work FROM board_context WHERE chat=? AND id=?').get(session,id)?.work;
-      return {document,boardContext:boardSummary(source,session,id,row.revision,document.title,work||null)};
-    });
-    return result ?? fail(404,'找不到当前会话的画板。');
+function inspectBoard(db,owner,{action,ref,revision,before}) {
+  const {source,id}=ref;
+  const archive=action==='version' || action==='history';
+  if (action==='version' && (!Number.isSafeInteger(revision) || revision<1) ||
+      action==='history' && before!=null && (!Number.isSafeInteger(before) || before<1))
+    fail(400,'画板版本无效。');
+  const page=action==='history'?{before}:{revision};
+  let row;
+  if (source==='space') {
+    const fields=archive?"json_extract(document,'$.title') AS title":'document';
+    const board=db.prepare(`SELECT id,base,${fields},${hasWork(db)?'work':'NULL'} AS work FROM boards
+      WHERE session=? AND id=?`).get(owner,id);
+    if (!board) return;
+    if (!archive && ref.revision!=null && ref.revision!==board.base) fail(409,'独立画板已更新，请重新核对版本。');
+    row=archive?spaceVersions(db,board,page):board;
+  } else {
+    const visible=visibleChat(db);
+    row=archive?chatVersions(db,owner,id,visible,page):db.prepare(`SELECT doc AS document,revision FROM boards
+      WHERE chat=? AND id=? AND (? IS NULL OR revision=?) AND ${visible} ORDER BY revision DESC LIMIT 1`)
+      .get(owner,id,ref.revision??null,ref.revision??null);
+    if (!row) return;
+    if (action!=='history' && hasChatContext(db))
+      row.work=db.prepare('SELECT work FROM board_context WHERE chat=? AND id=?').get(owner,id)?.work;
   }
-  if (action!=='index' || typeof query!=='string') fail(400,'无效的画板查询。');
-  const rows=[];
-  for (const source of ['space','chat']) openStore(directory,source,false,db=>index(db,source,session,query.trim(),rows));
+  if (action==='history') return {source,session:owner,id,...row};
+  const document=JSON.parse(row.document);
+  const number=row.version?.revision ?? row.base ?? row.revision;
+  return {document,boardContext:boardSummary(source,owner,id,number,document.title,row.work??null),
+    ...(row.version?{version:row.version}:{})};
+}
+
+export function boardContext(directory,request) {
+  const {session,action='index',ref,pinned,query='',offset=0}=request;
+  if (typeof session!=='string' || !session) fail(400,'画板缺少所属会话。');
+  if (['read','remember','history','version'].includes(action)) {
+    const owner=ref?.session??session;
+    if (!['chat','space'].includes(ref?.source) || !/^[a-f0-9]{24}$/.test(ref.id) ||
+        typeof owner!=='string' || !owner) fail(400,'画板引用无效。');
+    // Other sessions share only their independent Boards. Never use a
+    // foreign owner to open Chat data or write task notes.
+    if (owner!==session && (ref.source!=='space' || action==='remember'))
+      fail(403,'跨会话查询仅支持读取「我的画板」中已发布的内容。');
+    const result=openStore(directory,ref.source,action==='remember',db=>
+      action==='remember'?remember(db,request):inspectBoard(db,owner,request));
+    return result ?? fail(404,'找不到指定画板。');
+  }
+  if (!['index','spaceIndex'].includes(action) || typeof query!=='string' ||
+      !Number.isSafeInteger(offset) || offset<0) fail(400,'无效的画板查询。');
+  const rows=[],allSpace=action==='spaceIndex';
+  openStore(directory,'space',false,db=>spaceIndex(db,allSpace?null:session,query.trim(),rows));
+  if (!allSpace) openStore(directory,'chat',false,db=>chatIndex(db,session,query.trim(),rows));
   rows.sort((a,b)=>b.updated-a.updated);
-  const recent=rows.slice(0,query.trim()?30:6).map(row=>row.info);
+  const recent=rows.slice(offset,offset+(allSpace || query.trim()?30:6)).map(row=>row.info);
+  if (allSpace) return {recent,total:rows.length,nextOffset:offset+recent.length<rows.length?offset+recent.length:null};
   // References are pinned at send time. Do not substitute a newer revision,
   // even when a second browser already changed the board.
   const refs=pinned?[pinned,...(pinned.alsoSelected??[]),...(pinned.alsoChanged??[])]:[];

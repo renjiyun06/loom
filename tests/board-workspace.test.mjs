@@ -101,8 +101,8 @@ test('failed turns keep edits and a late answer cannot replace a retry',async t=
   assert.deepEqual(board('read').document,next);
 });
 
-test('each answer replaces the baseline in place, without chat storage or a turn history',async t=>{
-  const {root,board,document}=await workspace(t);
+test('each answer replaces the baseline in place and preserves published exchanges outside Chat',async t=>{
+  const {root,id,board,document}=await workspace(t);
   const first=board('save',{baseRevision:1,document:{...document,title:'临时草稿'}});
   const user={...document,marks:document.marks.slice(0,1)};
   const last=board('save',{baseRevision:first.revision,document:user});
@@ -121,11 +121,26 @@ test('each answer replaces the baseline in place, without chat storage or a turn
   assert.deepEqual(readdirSync(join(root,'state')),['board-space']);
   const db=new DatabaseSync(join(root,'state','board-space','boards.sqlite'),{readOnly:true});
   try {
-    assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(r=>r.name),['boards']);
+    assert.deepEqual(db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(r=>r.name),['board_versions','boards']);
     const rows=db.prepare('SELECT document,draft,selected,token FROM boards').all();
     assert.equal(rows.length,1);
     assert.deepEqual({...rows[0],document:JSON.parse(rows[0].document)},{document:answer,draft:null,selected:null,token:null});
   } finally {db.close();}
+  const query=(action,extra)=>boardContext(root,{session:'cedar',action,ref:{source:'space',id},...extra});
+  const history=query('history');
+  assert.deepEqual(history.versions.map(v=>[v.revision,v.kind,v.author]),[
+    [7,'reply','assistant'],[6,'submission','user'],[5,'reply','assistant'],[4,'submission','user'],[1,'initial','assistant']]);
+  assert.equal(history.nextBefore,null);
+  assert.deepEqual(query('version',{revision:1}).document,document);
+  const sent=query('version',{revision:4});
+  assert.deepEqual(sent.document,user);
+  assert.deepEqual(sent.version.changes.removed,['mOld']);
+  assert.equal(sent.version.previousRevision,1);
+  assert.equal(sent.version.editedRevision,3);
+  assert.deepEqual(query('version',{revision:5}).document,answer);
+  assert.deepEqual(query('version',{revision:6}).version.selectedIds,['mDesk']);
+  assert.throws(()=>query('version',{revision:2}),{status:404});
+  assert.equal(query('spaceIndex',{query:'临时草稿'}).total,0);
 });
 
 test('context belongs to the named session, source and pinned revision, with no implicit current board',async t=>{
@@ -140,7 +155,8 @@ test('context belongs to the named session, source and pinned revision, with no 
   assert.equal(space.id,id);
   assert.equal(ref.id,c.id);
   assert.equal(query({session:'other'}).total,0);
-  assert.throws(()=>query({action:'read',session:'other',ref:space}),{status:400});
+  assert.throws(()=>query({action:'read',session:'other',ref}),{status:403});
+  assert.throws(()=>query({action:'read',session:'other',ref:{...space,session:'other'}}),{status:404});
   assert.throws(()=>query({action:'read',ref:{...space,source:'chat'}}),{status:404});
   query({action:'remember',ref,update:{goal:'整理书房'},messageId:'chat1'});
   query({action:'remember',ref:space,update:{confirmedConstraints:['保留椅子']},messageId:'chat2'});
@@ -225,4 +241,143 @@ test('a later unsubmitted chat edit stays out of shared context even when acknow
   assert.equal(boardContext(root,{session}).recent[0].revision,2);
   assert.equal(boardContext(root,{session,query:'版本3'}).total,0);
   assert.equal(pendingBoardChanges(root,session)[0].revision,3);
+  const ref=boardContext(root,{session}).recent[0];
+  const query=(action,extra)=>boardContext(root,{action,session,ref,...extra});
+  assert.deepEqual(query('history').versions.map(v=>[v.revision,v.author]),[[2,'user'],[1,'assistant']]);
+  assert.equal(query('version',{revision:2}).document.title,'版本2');
+  assert.throws(()=>query('version',{revision:3}),{status:404});
+  assert.throws(()=>query('read',{ref:{...ref,revision:3}}),{status:404});
+  for (const action of ['history','read','version'])
+    assert.throws(()=>query(action,{session:'main',revision:1}),{status:403});
+});
+
+test('all Boards are searchable by owner-independent text while foreign Chats and task writes stay private',async t=>{
+  const {root,board,document,id}=await workspace(t);
+  const second=await createWorkspaceBoard(root,'main',doc);
+  boardOperation(root,'cedar',{operation:'create',message:'m',key:'s',document:{...doc,title:'只有聊天'}});
+  const lookup=(query,offset=0)=>boardContext(root,{session:'main',action:'spaceIndex',query,offset});
+  assert.equal(lookup('只有聊天').total,0);
+  const candidates=lookup('书房');
+  assert.equal(candidates.total,2);
+  assert.deepEqual(new Set(candidates.recent.map(r=>r.id)),new Set([id,second.id]));
+  const ref=candidates.recent.find(r=>r.session==='cedar');
+  const query=(action,extra)=>boardContext(root,{session:'main',ref,action,...extra});
+  assert.deepEqual(query('read').document,document);
+  assert.throws(()=>query('remember',{messageId:'m1',update:{goal:'越权'}}),{status:403});
+  assert.throws(()=>query('remember',{ref:{...ref,session:'main'},messageId:'m1',update:{goal:'换个名字'}}),{status:404});
+  assert.equal(query('read').boardContext.goal,'');
+  const edited=structuredClone(document);
+  edited.marks[0].text='独特的旧位置';
+  const draft=board('save',{baseRevision:1,document:edited});
+  const token=board('submit',{baseRevision:draft.revision,instruction:'保留南边通道',selectedIds:['mDesk']}).token;
+  claimTurn(root,token);
+  assert.equal(lookup('独特的旧位置').total,0);
+  assert.equal(lookup('保留南边通道').total,0);
+  assert.equal(query('history').total,1);
+  assert.deepEqual(query('read').document,document);
+  const answer={...document,title:'第一次方案'};
+  const result=await finishTurn(root,token,answer,{summary:'保留通道',confirmedConstraints:['南侧留空']});
+  const next=board('submit',{baseRevision:result.revision,instruction:'撤回临时方案'});
+  const turn=claimTurn(root,next.token);
+  assert.equal(turn.revision,result.revision);
+  await finishTurn(root,next.token,document,{summary:'恢复书房',confirmedConstraints:[]});
+  const old=lookup('独特的旧位置').recent[0];
+  assert.equal(old.revision,6);
+  assert.equal(old.matchedRevision,3);
+  assert.equal(lookup('保留南边通道').total,1);
+  assert.equal(lookup('第一次方案').total,1);
+  assert.throws(()=>query('read'),{status:409});
+  assert.equal(query('read',{ref:old}).document.title,'书房');
+  const sent=query('version',{revision:old.matchedRevision});
+  assert.equal(sent.document.marks[0].text,'独特的旧位置');
+  assert.equal(sent.version.instruction,'保留南边通道');
+  assert.deepEqual(sent.version.selectedIds,['mDesk']);
+  assert.ok(sent.version.createdAt>0);
+  assert.deepEqual(sent.version.changes.modified,['mDesk']);
+  assert.deepEqual(sent.boardContext.confirmedConstraints,[]);
+  const reply=query('version',{revision:4});
+  assert.deepEqual(reply.boardContext.confirmedConstraints,['南侧留空']);
+  assert.equal(reply.boardContext.lastTurn.submittedRevision,sent.version.revision);
+  assert.equal(reply.boardContext.lastTurn.editedRevision,sent.version.editedRevision);
+  assert.deepEqual(reply.version.changes.modified,['mDesk']);
+  assert.deepEqual(reply.document,answer);
+  assert.equal(query('version',{revision:5}).version.instruction,'撤回临时方案');
+  assert.equal(query('version',{revision:6}).version.previousRevision,5);
+  assert.deepEqual(query('version',{revision:6}).boardContext.confirmedConstraints,[]);
+  assert.throws(()=>query('version',{revision:null}),{status:400});
+  assert.throws(()=>query('history',{before:-1}),{status:400});
+});
+
+test('an upgraded legacy board keeps its true baseline, with no fabricated edits or abandoned attempts',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const file=join(root,'state','board-space','boards.sqlite');
+  const db=new DatabaseSync(file);
+  try {
+    db.exec('DROP TABLE board_versions; ALTER TABLE boards DROP COLUMN work; ALTER TABLE boards DROP COLUMN submission; UPDATE boards SET base=44,revision=44');
+  } finally {db.close();}
+  const ref={source:'space',session:'cedar',id,revision:44};
+  const query=(action,extra)=>boardContext(root,{action,session:'main',ref,...extra});
+  assert.equal(query('spaceIndex',{query:'书房'}).total,1);
+  assert.equal(query('history').firstRevision,44);
+  assert.equal(query('history').versions[0].kind,'baseline');
+  assert.equal(query('version',{revision:44}).version.createdAt,null);
+  assert.throws(()=>query('version',{revision:43}),{status:404});
+  const fail=board('submit',{baseRevision:44,instruction:'放弃这次修改'});
+  claimTurn(root,fail.token);
+  failTurn(root,fail.token);
+  const retry=board('submit',{baseRevision:board('status').revision,instruction:'只保留这次'});
+  claimTurn(root,retry.token);
+  await assert.rejects(finishTurn(root,fail.token,document),{status:409});
+  await assert.rejects(finishTurn(root,retry.token,document,{summary:42}),{status:400});
+  assert.equal(query('history').total,1);
+  await finishTurn(root,retry.token,{...document,title:'新布局'},{summary:'已完成'});
+  assert.deepEqual(query('history').versions.map(v=>v.revision),[48,47,44]);
+  assert.deepEqual(query('version',{revision:44}).document,document);
+  assert.equal(query('version',{revision:47}).version.instruction,'只保留这次');
+  assert.equal(query('spaceIndex',{query:'放弃这次修改'}).total,0);
+  assert.equal(query('history').versions.at(-1).author,null);
+});
+
+test('a storage failure between snapshots publishes neither half and leaves the token retryable',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const history=()=>boardContext(root,{session:'cedar',action:'history',ref:{source:'space',id}});
+  const {token}=board('submit',{baseRevision:1,instruction:'演练'});
+  claimTurn(root,token);
+  const db=new DatabaseSync(join(root,'state','board-space','boards.sqlite'));
+  try {
+    db.exec(`CREATE TRIGGER reject_reply BEFORE INSERT ON board_versions WHEN NEW.kind='reply'
+      BEGIN SELECT RAISE(ABORT,'simulated failure'); END`);
+    await assert.rejects(finishTurn(root,token,document),/simulated failure/);
+    assert.equal(board('status').state,'running');
+    assert.equal(history().total,1);
+    db.exec('DROP TRIGGER reject_reply');
+    await finishTurn(root,token,document);
+    assert.deepEqual(history().versions.map(v=>v.kind),['reply','submission','initial']);
+  } finally {db.close();}
+});
+
+test('timeline cursor and workspace pages reach every match without copying full documents into lists',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const ref={source:'space',session:'cedar',id};
+  const query=(action,extra)=>boardContext(root,{action,session:'other',ref,...extra});
+  for(let i=0;i<10;i++) {
+    const pending=board('submit',{baseRevision:board('status').revision,instruction:'测试'.repeat(200)+i});
+    claimTurn(root,pending.token);
+    await finishTurn(root,pending.token,document,{summary:'处理'+i});
+  }
+  const part=query('history');
+  assert.equal(part.total,21);
+  assert.equal(part.versions.length,20);
+  assert.equal(part.versions[1].instruction.length,180);
+  assert.equal('document' in part.versions[0],false);
+  const older=query('history',{before:part.nextBefore});
+  assert.equal(older.nextBefore,null);
+  assert.deepEqual(older.versions.map(v=>v.revision),[1]);
+  assert.equal(query('version',{revision:20}).version.instruction.length,401);
+  for(let i=0;i<30;i++) await createWorkspaceBoard(root,'test'+i,doc);
+  const first=query('spaceIndex',{query:''});
+  const more=query('spaceIndex',{query:'',offset:first.nextOffset});
+  assert.equal(first.total,31);
+  assert.equal(more.nextOffset,null);
+  assert.equal(new Set([...first.recent,...more.recent].map(b=>b.id)).size,31);
 });

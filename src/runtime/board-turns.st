@@ -28,8 +28,19 @@ LMReplyContext compile: 'boardContext
  ^ self boardRequest: ''index'' spec: {''pinned'' -> pinned} asDictionary'.
 LMReplyContext compile: 'searchBoards: text
  ^ self boardRequest: ''index'' spec: {''query'' -> text} asDictionary'.
+LMReplyContext compile: 'searchBoardSpace: text
+ ^ self searchBoardSpace: text offset: 0'.
+LMReplyContext compile: 'searchBoardSpace: text offset: offset
+ "Search published Boards across their owning sessions, without opening other Chats."
+ ^ self boardRequest: ''spaceIndex'' spec: {''query'' -> text. ''offset'' -> offset} asDictionary'.
 LMReplyContext compile: 'readBoard: ref
  ^ self boardRequest: ''read'' spec: {''ref'' -> ref} asDictionary'.
+LMReplyContext compile: 'boardHistory: ref
+ ^ self boardHistory: ref before: nil'.
+LMReplyContext compile: 'boardHistory: ref before: revision
+ ^ self boardRequest: ''history'' spec: {''ref'' -> ref. ''before'' -> revision} asDictionary'.
+LMReplyContext compile: 'readBoard: ref revision: revision
+ ^ self boardRequest: ''version'' spec: {''ref'' -> ref. ''revision'' -> revision} asDictionary'.
 LMReplyContext compile: 'rememberBoard: ref work: fields
  ^ self boardRequest: ''remember'' spec: {''ref'' -> ref. ''update'' -> fields} asDictionary'.
 boards class compile: 'dispatchTurn: token

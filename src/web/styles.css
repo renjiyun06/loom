@@ -253,12 +253,16 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-writing.selected:not(.group-member) .writing-hit { stroke: var(--focus-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .board-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .board-text-editor > * { pointer-events: auto; }
-.board-text-editor input {
+.board-annotation[data-object] { white-space: pre; pointer-events: bounding-box; }
+.board-text-editor :is(input, textarea) {
   position: absolute; field-sizing: content; min-width: 1.5em; max-width: 100%;
   margin: 0; padding: 0; border: 0; border-radius: 0; outline: none;
   font: var(--weight-semibold) 15px/1.35 var(--font-ui);
   appearance: none; background: transparent; box-shadow: none;
   color: var(--ink); caret-color: currentColor; user-select: text;
+}
+.board-text-editor textarea {
+  max-height: 100%; resize: none; white-space: pre; overflow: auto; scrollbar-width: thin;
 }
 .board-text-tools {
   position: absolute; bottom: .5rem; left: 50%; transform: translateX(-50%);

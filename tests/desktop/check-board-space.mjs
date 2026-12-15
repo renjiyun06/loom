@@ -835,8 +835,8 @@ try {
   await checkHand(primary);
   await snap('phone-hand');
   const checkInline=async()=>{
-    await page.waitForSelector(primary+' .board-text-editor input:focus');
-    assert.ok(await page.$eval(primary+' .board-text-editor input',input=>{
+    await page.waitForSelector(primary+' .board-text-editor textarea:focus');
+    assert.ok(await page.$eval(primary+' .board-text-editor textarea',input=>{
       const s=getComputedStyle(input);
       return s.appearance==='none' && s.backgroundColor==='rgba(0, 0, 0, 0)' && s.backgroundImage==='none' &&
         s.borderWidth==='0px' && s.boxShadow==='none' && s.outlineStyle==='none' && s.caretColor===s.color;
@@ -849,6 +849,8 @@ try {
   await page.tap(primary+' .board-surface');
   await checkInline();
   await page.keyboard.sendCharacter('直接输入');
+  await page.keyboard.press('Enter');
+  await page.keyboard.sendCharacter('手机换行');
   await checkInline();
   assert.deepEqual(await box(primary+' .board-surface'),phoneCanvas);
   await snap('phone-inline');
@@ -857,7 +859,7 @@ try {
   await page.waitForSelector(primary+' [data-tool="stroke"][aria-pressed="true"]');
   await waitForDraft();
   const afterTyping=workspaceBoard(businessRoot,'cedar',id,'read');
-  assert.equal(afterTyping.document.marks.at(-1).text,'直接输入');
+  assert.equal(afterTyping.document.marks.at(-1).text,'直接输入\n手机换行');
   assert.equal(afterTyping.state,'idle');
   await page.tap('.bs-collapse');
   await page.waitForSelector(card+' .bs-status[data-state="idle"]',{visible:true});
@@ -899,7 +901,7 @@ try {
   await openForEdit(primary,card);
   await page.click(primary+' .board-zoom-value');
   for(let i=0;i<3;i++) await page.click(primary+' [aria-label="缩小画布"]');
-  const canvas=primary+' .board-surface', textInput=primary+' .board-text-editor input';
+  const canvas=primary+' .board-surface', textInput=primary+' .board-text-editor textarea';
   await checkHand(primary);
   const textTarget=primary+' .bs-editor [data-object="mA"]';
   const handStart=await box(textTarget);
@@ -976,19 +978,40 @@ try {
   await page.click(primary+' [data-tool="text"]');
   await page.click(savedText);
   await page.keyboard.sendCharacter('修改后');
+  const firstRow=await box(textInput);
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await page.keyboard.up('Shift');
+  await page.keyboard.sendCharacter('  第三行');
+  await checkInline();
+  const blockBox=await box(textInput), blockText='修改后\n\n  第三行';
+  assert.equal(blockBox.y,firstRow.y);
+  assert.equal(blockBox.height,3*firstRow.height);
+  assert.equal(await page.$eval(textInput,n=>n.value),blockText);
+  await snap('text-multiline');
   await page.mouse.click(cx,cy+150);
-  await page.waitForFunction(s=>document.querySelector(s)?.textContent==='修改后',{},savedText);
-  await page.waitForFunction(s=>!document.querySelector(s).record.dirty,{},primary+' loom-chat-board');
+  await waitForDraft();
+  const readBlock=()=>workspaceBoard(businessRoot,'cedar',id,'read').document.marks.find(m=>m.id===textNode);
+  const originalBlock=readBlock();
+  assert.equal(originalBlock.text,blockText);
   await page.reload();
   await page.waitForSelector(savedText);
-  assert.equal(await page.$eval(savedText,n=>n.textContent),'修改后');
+  const blockRows=()=>page.$$eval(savedText+' tspan',nodes=>nodes.map(n=>n.textContent));
+  assert.deepEqual(await blockRows(),['修改后','  第三行']);
+  const rowGap=await page.$$eval(savedText+' tspan',([a,b])=>b.getBoundingClientRect().top-a.getBoundingClientRect().top);
+  assert.ok(Math.abs(rowGap-2*firstRow.height)<1);
   assert.deepEqual(await camera(primary),primaryView);
+  // The gap between the two rows should hit the same block, even after reopening.
   const existing=await box(savedText);
   await page.mouse.click(existing.x+existing.width/2,existing.y+existing.height/2,{count:2});
   await checkInline();
-  assert.equal(await page.$eval(textInput,n=>n.value),'修改后');
+  assert.equal(await page.$eval(textInput,n=>n.value),blockText);
+  assert.deepEqual(await box(textInput),blockBox);
+  await page.keyboard.sendCharacter('插入');
+  assert.equal(await page.$eval(textInput,n=>n.value),'修改后\n插入\n  第三行');
   await page.keyboard.press('Escape');
-  assert.equal(await page.$eval(savedText,n=>n.textContent),'修改后');
+  assert.deepEqual(await blockRows(),['修改后','  第三行']);
   await selectTool(primary);
   // A double press followed by movement is still a drag.
   await page.mouse.move(existing.x+existing.width/2,existing.y+existing.height/2);
@@ -997,7 +1020,21 @@ try {
   await page.mouse.up({clickCount:2});
   assert.equal(await box(textInput),null);
   assert.ok(Math.abs((await box(savedText)).x-existing.x-20)<2);
-  await page.waitForFunction(s=>!document.querySelector(s).record.dirty,{},primary+' loom-chat-board');
+  await waitForDraft();
+  const movedBlock=readBlock();
+  assert.notEqual(movedBlock.x,originalBlock.x);
+  assert.deepEqual({...movedBlock,x:originalBlock.x},originalBlock);
+  await page.click(savedText);
+  await page.keyboard.press('Enter');
+  await checkInline();
+  assert.deepEqual(await page.$eval(textInput,n=>[n.selectionStart,n.selectionEnd]),[blockText.length,blockText.length]);
+  await page.keyboard.sendCharacter('续写');
+  await page.keyboard.press('Enter');
+  await waitForDraft();
+  assert.deepEqual(readBlock(),{...movedBlock,text:blockText+'续写'});
+  await shortcut('z');
+  await waitForDraft();
+  assert.deepEqual(readBlock(),movedBlock);
   await page.keyboard.press('Escape');
   await checkHand(primary);
   assert.equal(calls.length,3);
@@ -1013,6 +1050,28 @@ try {
   assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read').document.marks,[]);
   await shortcut('a');
   assert.equal(await page.evaluate(()=>getSelection().toString()),'');
+  // Saving near the edge can pan this view, but must leave the world anchor intact.
+  const edgeText='右下角文字块\n第二行\n第三行\n第四行\n第五行';
+  const edgeCanvas=await box(canvas), edgeX=edgeCanvas.x+edgeCanvas.width, edgeY=edgeCanvas.y+edgeCanvas.height;
+  await page.click(primary+' [data-tool="text"]');
+  await page.mouse.click(edgeX-32,edgeY-60);
+  await checkInline();
+  const anchor=await page.$eval(primary+' loom-chat-board',v=>[v.note.x,v.note.y]);
+  await page.keyboard.sendCharacter(edgeText);
+  await page.keyboard.press('Enter');
+  await waitForDraft();
+  const edgeMark=workspaceBoard(businessRoot,'cedar',id,'read').document.marks[0];
+  assert.equal(edgeMark.text,edgeText);
+  assert.deepEqual([edgeMark.x,edgeMark.y],anchor);
+  const edgeBox=await box(written);
+  assert.ok(edgeBox.x+edgeBox.width<=edgeX+1 && edgeBox.y+edgeBox.height<=edgeY+1);
+  assert.ok(edgeBox.y+edgeBox.height<=(await box(primary+' .board-tools')).y);
+  await page.click(primary+' [aria-label="适应画布"]');
+  const fittedText=await box(written);
+  assert.ok(Math.abs(fittedText.y+fittedText.height/2-edgeCanvas.y-edgeCanvas.height/2)<firstRow.height);
+  await shortcut('z');
+  await waitForDraft();
+  assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read').document.marks,[]);
   await shortcut('z');
   await waitForDraft();
   assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read').document,beforeClear.document);
@@ -1045,7 +1104,7 @@ try {
   await page.type('#bsArchiveSearch','cedar');
   await page.click(restoreButton);
   await page.waitForSelector(savedText,{visible:true});
-  assert.equal(await page.$eval(savedText,n=>n.textContent),'修改后');
+  assert.deepEqual(await blockRows(),['修改后','  第三行']);
   assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read'),current);
   // Focus refresh and old links may not reopen an archived board.
   await archiveFromSession();

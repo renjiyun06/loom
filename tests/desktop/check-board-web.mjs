@@ -86,6 +86,7 @@ try {
   assert.equal(await paste('javascript:alert(1)'),false);
   assert.equal(await paste(address+'\n'+address),false);
   assert.equal(await paste(address,'.board-text-editor input'),false);
+  assert.equal(await paste(address,'.board-text-editor textarea'),false);
   assert.equal(await paste('  '+address+'\n'),true);
   await page.waitForSelector(card+' img',{visible:true});
   assert.equal(await page.$(card+' iframe'),null);

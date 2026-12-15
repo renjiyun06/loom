@@ -1,6 +1,6 @@
 import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
-import {BoardScene} from './board-scene.mjs';
+import {BoardScene, textLineHeight} from './board-scene.mjs';
 import {BoardWebPages, linkBounds, linkSize} from './board-web.mjs';
 import {bodyPose, bodyToWorld, markOwners, worldToBody} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
@@ -342,7 +342,7 @@ const hints = {
   foot: '先点出发点，再点底边或直线；落在边外时自动延长',
   parallel: '先点一个点，再点一条线',
   intersection: '依次点两条线、圆或圆弧；第二次点在所需交点附近',
-  text: '点击放置文字，或点已有文字修改',
+  text: '点击添加或编辑文字块，Shift+Enter 换行，Enter 完成',
   stroke: '按住并拖动画线',
 };
 const markId = () =>
@@ -485,6 +485,7 @@ class ChatBoard extends BoardScene {
     });
     head.append(this.editBtn, full, ...extraControls);
     const dock = controlGroup('绘图工具', 'board-tools');
+    this.toolDock = dock;
     this.palette = controlGroup('更多绘图工具', 'board-palette');
     this.palette.hidden = true;
     this.palette.id = 'board-palette-' + ++boardViewCount;
@@ -497,13 +498,14 @@ class ChatBoard extends BoardScene {
       if (!this.palette.contains(event.target) && !this.moreButton.contains(event.target)) this.setPaletteOpen(false);
     };
     this.toolButtons = [];
+    const touchKeyboard = matchMedia('(pointer: coarse)').matches;
     const addTool = (group, key) => {
       const button = iconButton(tools[key], toolIcons[key], () => {
         if (geometryTools.has(key)) this.showAuxiliary = true;
         this.setPaletteOpen(false);
         this.setMode(key);
         if (group !== dock) this.moreButton.focus({preventScroll: true});
-      }, hints[key]);
+      }, key === 'text' && touchKeyboard ? '点按添加或编辑文字块，回车换行，点别处完成' : hints[key]);
       button.dataset.tool = key;
       if (group !== dock) button.append(tools[key]);
       group.append(button);
@@ -598,10 +600,20 @@ class ChatBoard extends BoardScene {
     });
     this.noteForm = el('div', null, 'board-text-editor');
     this.noteForm.hidden = true;
-    this.noteInput = el('input');
-    this.noteInput.autocomplete = 'off';
-    this.noteInput.enterKeyHint = 'done';
-    this.noteInput.setAttribute('aria-description', '回车或点击其他位置完成，Esc 取消。');
+    this.labelInput = el('input');
+    this.labelInput.autocomplete = 'off';
+    this.labelInput.enterKeyHint = 'done';
+    this.labelInput.setAttribute('aria-label', '对象名称');
+    this.labelInput.setAttribute('aria-description', '回车或点击其他位置完成，Esc 取消。');
+    this.blockInput = el('textarea');
+    this.blockInput.rows = 1;
+    this.blockInput.wrap = 'off';
+    this.blockInput.autocomplete = 'off';
+    this.blockInput.enterKeyHint = touchKeyboard ? 'enter' : 'done';
+    this.blockInput.style.lineHeight = textLineHeight + 'px';
+    this.blockInput.setAttribute('aria-label', '画板文字');
+    this.blockInput.setAttribute('aria-description', touchKeyboard ? '回车换行，点别处完成。' :
+      'Shift+Enter 换行，Enter 或点击其他位置完成，Esc 取消。');
     const writingPicker = (name, choices) => {
       const picker = el('loom-select', null, 'settings-select');
       const select = el('select');
@@ -618,13 +630,15 @@ class ChatBoard extends BoardScene {
       iconButton('保存文字', 'check', () => this.finishText(true, true)),
       iconButton('取消', 'x', () => this.finishText(false, true)),
     );
-    this.noteForm.append(this.noteInput, this.textTools);
-    this.noteInput.oninput = () => this.positionText();
+    this.noteForm.append(this.labelInput, this.blockInput, this.textTools);
+    this.noteForm.oninput = () => this.positionText();
     this.noteForm.onkeydown = e => {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key !== 'Escape' && !(e.key === 'Enter' && e.target === this.noteInput)) return;
-      e.preventDefault();
       e.stopPropagation();
+      // Let the textarea handle line breaks, including native undo and selection replacement.
+      if (e.key === 'Enter' && e.target === this.blockInput && (e.shiftKey || touchKeyboard)) return;
+      e.preventDefault();
       this.finishText(e.key === 'Enter', true);
     };
     this.dismissText = e => {
@@ -851,6 +865,13 @@ class ChatBoard extends BoardScene {
         if (e.key.toLowerCase() !== 'z') return;
         e.preventDefault();
         this.undo();
+      } else if (e.key === 'Enter' && !e.repeat && e.target === this.surface && this.selected && !this.drag &&
+          !r.preview && !r.conflict && !r.doc?.spatial) {
+        const ids = selectionIds(draftReferences(r.chat).find(ref => ref.id === r.id));
+        const mark = ids.length === 1 && ids[0] === this.selected && r.doc?.marks.find(m => m.id === ids[0] && m.type === 'text');
+        if (!mark) return;
+        e.preventDefault();
+        this.resumeNote(mark);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         this.removeSelection();
@@ -1036,6 +1057,13 @@ class ChatBoard extends BoardScene {
     this.labelId = object.id;
     this.beginText(object.label, object.type === 'shape' ? 160 : 100, object.appearance);
   }
+  resumeNote(mark, point) {
+    this.editNote(mark);
+    // Double-click resumes at the clicked character. Keyboard editing appends by default.
+    const caret = point && document.caretPositionFromPoint?.(point.clientX, point.clientY);
+    const offset = caret?.offsetNode === this.blockInput ? caret.offset : this.blockInput.value.length;
+    this.blockInput.setSelectionRange(offset, offset);
+  }
   editNote(mark, showFonts = false) {
     this.labelId = null;
     this.note = {...mark};
@@ -1046,9 +1074,11 @@ class ChatBoard extends BoardScene {
     this.beginText(mark.text, 1000, this.appearance, showFonts);
   }
   beginText(value, limit, appearance, showFonts = false) {
+    this.noteInput = this.labelId ? this.labelInput : this.blockInput;
+    this.labelInput.hidden = !this.labelId;
+    this.blockInput.hidden = !!this.labelId;
     this.noteInput.value = value;
     this.noteInput.maxLength = limit;
-    this.noteInput.setAttribute('aria-label', this.labelId ? '对象名称' : '画板文字');
     this.noteInput.classList.toggle('board-handwriting', appearance === 'sketch');
     this.textTools.hidden = !showFonts;
     this.noteForm.hidden = false;
@@ -1066,27 +1096,41 @@ class ChatBoard extends BoardScene {
     const original = this.labelId ? object?.querySelector('text') : object;
     const target = object?.querySelector('.diagram-paper') ?? original ?? object;
     let x, y;
-    if (target) {
+    if (!this.labelId && !this.note.writing) {
+      // The first baseline stays fixed as the block grows, even if its first row is empty.
+      [x,y] = this.screen([this.note.x, this.note.y]);
+      if (original?.hasAttribute('transform')) {
+        ({x,y} = new DOMPoint(x,y).matrixTransform(original.getCTM()));
+      }
+      y -= 5;
+    } else if (target) {
       // Use the rendered position for moved labels and objects attached to a body.
       const rect = target.getBoundingClientRect(), canvas = this.surface.getBoundingClientRect();
       x = (rect.left - canvas.left + (this.labelId ? rect.width / 2 : 0)) * width / canvas.width;
       y = (rect.top - canvas.top + rect.height / 2) * height / canvas.height;
-      if (original) original.style.visibility = 'hidden';
-    } else if (!this.labelId) {
-      [x,y] = this.screen([this.note.x, this.note.y]);
-      y -= 5; // Ordinary text is anchored at its SVG baseline.
     } else {
       x = width / 2; y = height / 2;
     }
+    if (original) original.style.visibility = 'hidden';
     const left = x - (this.labelId ? input.offsetWidth / 2 : 0);
-    input.style.left = Math.max(0, Math.min(left, width - input.offsetWidth)) + 'px';
-    input.style.top = Math.max(0, Math.min(y - input.offsetHeight / 2, height - input.offsetHeight)) + 'px';
+    const top = y - (this.labelId ? input.offsetHeight : textLineHeight) / 2;
+    const visibleLeft = Math.max(0, Math.min(left, width - input.offsetWidth));
+    // On narrow boards the bottom toolbar can otherwise cover the last lines after saving.
+    let bottom = height;
+    if (!this.labelId && this.toolDock.offsetHeight) {
+      const side = (width - this.toolDock.offsetWidth) / 2;
+      if (visibleLeft + input.offsetWidth > side && visibleLeft < width - side) bottom = this.toolDock.offsetTop;
+    }
+    const visibleTop = Math.max(0, Math.min(top, bottom - input.offsetHeight));
+    input.style.left = visibleLeft + 'px';
+    input.style.top = visibleTop + 'px';
+    this.textPan = visibleLeft !== left || visibleTop !== top ? [visibleLeft - left, visibleTop - top] : null;
     if (!this.textTools.hidden) this.textTools.classList.toggle('at-top', y > height / 2);
   }
   finishText(save, focus = false) {
     if (this.noteForm.hidden) return;
     for (const type of ['pointerdown', 'focusin']) document.removeEventListener(type, this.dismissText, true);
-    const text = this.noteInput.value.trim(), id = this.labelId;
+    const id = this.labelId, text = id ? this.noteInput.value.trim() : this.noteInput.value;
     this.noteForm.hidden = true;
     this.labelId = null;
     if (this.mode === 'text') this.mode = defaultTool;
@@ -1099,7 +1143,7 @@ class ChatBoard extends BoardScene {
           obj.label = text;
           this.commit(doc, id);
         }
-      } else if (text) {
+      } else if (text.trim()) {
         const mark = {...this.note, text};
         this.lastWritingFont = this.fontChoice.value;
         this.lastWritingDirection = this.writingDirection.value;
@@ -1107,6 +1151,13 @@ class ChatBoard extends BoardScene {
           mark.writing = {font: this.lastWritingFont, size: mark.writing?.size ?? .55, direction: this.lastWritingDirection};
         } else delete mark.writing;
         const at = doc.marks.findIndex(n => n.id === mark.id);
+        // At the canvas edge, keep the saved block where it was being edited.
+        // Pan this view only, preserving the original coordinates and other views.
+        if (this.textPan && !mark.writing && !this.note.writing && doc.marks[at]?.text !== text) {
+          const [dx,dy] = this.textPan;
+          this.center = [this.center[0] - dx / this.scale, this.center[1] + dy / this.scale];
+          this.rememberView();
+        }
         if (at < 0) doc.marks.push(mark);
         else doc.marks[at] = mark;
         this.commit(doc, mark.id);
@@ -1752,7 +1803,7 @@ class ChatBoard extends BoardScene {
           a.link.contains(document.elementFromPoint(e.clientX, e.clientY))) a.link.click();
       if (a.doubleClick && !a.moved && !this.record.conflict && this.record.doc === (a.original ?? a.doc)) {
         const mark = this.record.doc.marks.find(m => m.id === a.id);
-        if (mark.type === 'text') this.editNote(mark);
+        if (mark.type === 'text') this.resumeNote(mark, e);
         else this.editLabel(mark);
       }
     }

@@ -6,6 +6,10 @@ import {linkBounds, linkSize} from './board-web.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 import {bodyPose, bodyToWorld, markOwners} from './board-bodies.mjs';
 
+// Plain text and its inline editor share a fixed pixel line height at every zoom.
+export const textLineHeight = 20;
+const textRows = mark => mark.text.split(/\r\n?|\n/);
+
 function markExtent(m) {
   if (m.type === 'stroke') return m.points;
   if (m.type === 'text' && !m.writing) return [[m.x,m.y]];
@@ -51,9 +55,12 @@ export class BoardScene extends HTMLElement {
     if (!doc || w < 1 || h < 1) return;
     const values = (!geometryExtent || doc.bodies?.length) && new Geometry().load(doc.geometry).evaluate();
     const pts = geometryExtent ? [...geometryExtent] : geometryBounds(values), owners = markOwners(doc.bodies);
+    const blocks = [];
     for (const m of marks) {
       const body = owners.get(m.id);
       pts.push(...(body ? attachedExtent(m,bodyPose(body,values)) : markExtent(m)));
+      if (!body && m.type === 'text' && !m.writing && /[\r\n]/.test(m.text))
+        blocks.push({y: m.y, below: (textRows(m).length - 1) * textLineHeight});
     }
     // A scene made solely of infinite lines can still be located by its construction points.
     if (!pts.length && geometryExtent) pts.push(...geometryBounds(new Geometry().load(doc.geometry).evaluate()));
@@ -77,6 +84,16 @@ export class BoardScene extends HTMLElement {
     if (!doc.geometry?.nodes?.length && marks.length && marks.every(m => m.type === 'web')) {
       const widest = Math.max(...marks.map(m => linkBounds(m, paperUnit).width));
       this.scale = Math.min(this.scale, linkSize.width / widest);
+    }
+    // Plain annotations extend below their anchors by a fixed pixel distance.
+    // Fit those rows as well, without shrinking the scene for a block taller than the viewport.
+    if (blocks.length) {
+      const available = Math.max(0, h - 2 * verticalInset);
+      for (const {y, below} of blocks) {
+        if (y < hiY && below < available) this.scale = Math.min(this.scale, (available - below) / (hiY - y));
+      }
+      const extra = Math.max(0, ...blocks.map(({y, below}) => below - (y - loY) * this.scale));
+      this.center[1] -= Math.min(extra, Math.max(0, available - (hiY - loY) * this.scale)) / (2 * this.scale);
     }
     this.fitted = true;
   }
@@ -330,7 +347,18 @@ export class BoardScene extends HTMLElement {
         const [x, y] = this.screen([mark.x, mark.y]);
         const t = svg('text', {x, y, class: 'board-annotation'});
         t.classList.toggle('board-handwriting', mark.appearance === 'sketch');
-        t.textContent = mark.text;
+        const lines = textRows(mark);
+        if (lines.length === 1) t.textContent = mark.text;
+        else {
+          t.setAttribute('aria-label', mark.text);
+          lines.forEach((line, index) => {
+            // Absolute baselines preserve blank rows without adding placeholder characters.
+            if (!line) return;
+            const span = svg('tspan', {x, y: y + index * textLineHeight});
+            span.textContent = line;
+            t.append(span);
+          });
+        }
         item(t, mark);
       } else {
         const p = svg(mark.fill ? 'polygon' : 'polyline', {

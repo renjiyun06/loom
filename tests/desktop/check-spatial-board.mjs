@@ -55,7 +55,7 @@ try {
     assert.deepEqual(visible,[]);
     assert.equal(await frame.$eval('#view',el=>el.clientWidth===innerWidth && el.clientHeight===innerHeight),true);
     assert.deepEqual(await page.$$eval(container+' button',buttons=>buttons.filter(el=>el.checkVisibility())
-      .map(el=>el.getAttribute('aria-label'))),['回放绘制过程','展开画板工具']);
+      .map(el=>el.getAttribute('aria-label'))),['展开画板工具','回放绘制过程']);
   }
   async function expand(){await page.click(container+' [aria-label="展开画板工具"]');}
   async function collapse(){await page.click(container+' [aria-label="收起画板工具"]');}
@@ -175,10 +175,11 @@ try {
   await expectCanvasOnly(reopened);
   const layout=()=>page.$eval(container,b=>{
     const frame=b.spatialFrame.getBoundingClientRect(), play=b.querySelector(b.replay?'loom-board-replay .board-play':'.board-replay-open').getBoundingClientRect();
-    return [frame.width,frame.height,play.left-frame.left,play.top-frame.bottom,play.width,play.height];
+    return [frame.width,frame.height,frame.right-play.right,frame.top-play.bottom,play.width,play.height];
   });
   const idle=await layout();
-  assert.ok(idle[3]>=0);
+  assert.ok(idle[2]>0 && idle[2]<16 && idle[3]>=0, 'Play belongs to the toolbar just above the studio');
+  assert.ok(await page.$(container+' .board-command-items .board-replay-open'));
   assert.equal(await page.$(container+' [aria-label="返回二维画板"]'),null);
   async function clickControl(label){
     const selector=container+' [aria-label="'+label+'"]';

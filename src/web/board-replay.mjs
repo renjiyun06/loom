@@ -48,6 +48,7 @@ function anchorEffect(layer, shape) {
 function button(label, icon, action) {
   const control = document.createElement('button');
   control.type = 'button';
+  control.className = 'board-icon';
   control.setAttribute('aria-label', label);
   control.append(LoomIcons.create(icon));
   control.onclick = action;
@@ -188,18 +189,24 @@ class BoardReplay extends BoardScene {
     this.caption.hidden = true;
     this.previous = button('上一步', 'chevron-left', () => this.seek(this.index - 1));
     this.toggle = button('暂停', 'pause', () => this.togglePlaying());
-    this.toggle.className = 'board-play';
+    this.toggle.classList.add('board-play');
     this.next = button('下一步', 'chevron-right', () => this.seek(this.index + 1));
     const exit = button('返回最新版', 'x', finish);
-    exit.className = 'board-replay-exit';
-    exit.append('退出');
+    exit.classList.add('board-replay-exit');
     const options = document.createElement('div');
     options.className = 'board-replay-options';
     const more = button('更多播放设置', 'ellipsis-vertical', () => {
       more.setAttribute('aria-expanded', String(controls.toggleAttribute('data-more')));
     });
-    more.className = 'board-replay-more';
+    more.classList.add('board-replay-more');
     more.setAttribute('aria-expanded', 'false');
+    this.onkeydown = event => {
+      if (event.key !== 'Escape' || !controls.hasAttribute('data-more') || !more.checkVisibility()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      more.click();
+      more.focus({preventScroll: true});
+    };
     this.rate = Number(document.documentElement.dataset.boardPlaybackRate ?? 1);
     const narrated = snapshot.steps.some(step => step.caption?.trim());
     this.narration = new StepNarration(loadAudio, () => this.updateSound(), this.rate);
@@ -222,18 +229,19 @@ class BoardReplay extends BoardScene {
       if (this.narration.enabled && !this.narration.blocked) this.narration.disable();
       else this.narration.enable();
     });
-    this.soundButton.className = 'board-sound-toggle';
+    this.soundButton.classList.add('board-sound-toggle');
     this.soundButton.hidden = !narrated;
     const captions = button('显示字幕', 'message-square-text', () => {
       this.caption.hidden = !this.caption.hidden;
       captions.setAttribute('aria-pressed', String(!this.caption.hidden));
       captions.setAttribute('aria-label', this.caption.hidden ? '显示字幕' : '收起字幕');
     });
-    captions.className = 'board-caption-toggle';
+    captions.classList.add('board-caption-toggle');
     captions.setAttribute('aria-pressed', 'false');
     captions.hidden = !narrated;
     options.append(speed, this.soundButton, captions);
-    controls.append(this.progress, this.toggle, this.previous, this.position, this.next, more, options, exit);
+    // The last slot is also where the editor puts Play, even when the settings fold away.
+    controls.append(this.progress, exit, more, options, this.previous, this.position, this.next, this.toggle);
     this.append(controls, this.caption);
     this.index = 0;
     this.elapsed = 0;
@@ -398,7 +406,13 @@ class BoardReplay extends BoardScene {
 
   redraw() {
     if (!this.isConnected || !this.surface.clientWidth || !this.surface.clientHeight) return;
-    this.fitDocument(this.snapshot.document, this.frameBounds, this.frameMarks);
+    // Reserve space for the toolbar and point labels. On short boards move the
+    // drawing down instead of spending more than half its height on margins.
+    const toolbar = this.closest('.board-command-items'), height = this.surface.clientHeight;
+    const top = toolbar ? Math.min(height / 3, toolbar.offsetHeight + 44) : 31;
+    const margin = Math.min(top, height / 4);
+    this.fitDocument(this.snapshot.document, this.frameBounds, this.frameMarks, margin);
+    this.center[1] += (top - margin) / this.scale;
     this.frameValues = this.stillValues;
     this.renderDocument(this.snapshot.document, undefined, null, true, !!this.movingNodes.length);
     this.labelFrame = null;
@@ -670,9 +684,7 @@ class BoardReplay extends BoardScene {
   labelToggle() {
     const label = this.playing ? '暂停' : '继续播放';
     this.toggle.setAttribute('aria-label', label);
-    const text = document.createElement('span');
-    text.textContent = this.playing ? '暂停' : '继续';
-    this.toggle.replaceChildren(LoomIcons.create(this.playing ? 'pause' : 'play'), text);
+    this.toggle.replaceChildren(LoomIcons.create(this.playing ? 'pause' : 'play'));
   }
 
   togglePlaying() {

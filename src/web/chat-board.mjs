@@ -622,7 +622,7 @@ class ChatBoard extends BoardScene {
     const controls = el('div', null, 'board-controls'), stage = el('div', null, 'board-stage');
     const items = el('div', null, 'board-command-items');
     // The spatial studio supplies its own drawing tools inside the frame.
-    items.id = 'board-commands-' + boardViewCount;
+    head.id = 'board-commands-' + boardViewCount;
     const toggle = iconButton('展开画板工具', 'chevron-down', () => {
       const collapsed = controls.toggleAttribute('data-collapsed');
       if (collapsed) this.setSpatialTools(false);
@@ -631,22 +631,25 @@ class ChatBoard extends BoardScene {
       toggle.setAttribute('aria-expanded', String(!collapsed));
       toggle.setAttribute('aria-label', label);
       toggle.replaceChildren(buttonIcon(collapsed ? 'chevron-down' : 'chevron-up'), '工具');
-      // The last card may be flush with the bottom of the scroll area.
-      if (!collapsed) items.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
+      if (!collapsed && r.standalone) head.scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
     });
     toggle.append('工具');
     toggle.classList.add('board-tools-toggle');
-    toggle.setAttribute('aria-controls', items.id);
+    toggle.setAttribute('aria-controls', head.id);
     toggle.setAttribute('aria-expanded', 'false');
     controls.setAttribute('data-collapsed', '');
-    this.controls = controls;
+    this.commandItems = items;
     this.replayButton = iconButton('回放绘制过程', 'play', () => this.startReplay());
-    this.replayButton.className = 'board-play board-replay-open';
-    this.replayButton.append(el('span', '播放', 'board-play-label'), el('span', '立即播放', 'board-play-now'));
-    const strip = el('div', null, 'board-strip');
-    strip.append(this.replayButton, el('span', '等待自动播放', 'board-queue-label'), toggle);
+    this.replayButton.classList.add('board-play', 'board-replay-open');
     items.append(zoom, head);
-    commands.append(strip, items, this.editActions);
+    // Standalone spatial boards retain their separate tools row below the studio.
+    if (r.standalone) {
+      const strip = el('div', null, 'board-studio-strip');
+      strip.append(toggle);
+      commands.append(strip);
+    } else items.append(toggle);
+    items.append(el('span', '等待自动播放', 'board-queue-label'), this.replayButton);
+    commands.append(items, this.editActions);
     controls.append(commands, dock, this.palette);
     this.spatialSlot = el('div', null, 'board-spatial-viewport');
     this.spatialSlot.hidden = true;
@@ -934,7 +937,7 @@ class ChatBoard extends BoardScene {
     this.toggleAttribute('data-replaying', true);
     this.surface.setAttribute('tabindex', '-1');
     this.surface.setAttribute('aria-label', snapshot.document.title + ' · 绘制过程回放');
-    this.controls.after(this.replay);
+    this.commandItems.append(this.replay);
     try {
       const record = this.record;
       const speechUrl = record.url + '?replay=' + snapshot.replayId + '&speech=';
@@ -1649,6 +1652,7 @@ export function mountBoardEditor(slot, session, id, api, url, extraControls) {
   r.api = api;
   records.set(key,r);
   slot.setAttribute('data-manual-replay','');
+  slot.setAttribute('data-standalone','');
   slot.init(r,window.matchMedia('not all'),extraControls);
   return {
     refresh: () => refresh(r),

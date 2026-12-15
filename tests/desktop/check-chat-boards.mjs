@@ -56,7 +56,9 @@ try {
     text,
   }));
   let hasEarlierPage = true, activeMessageId = null;
-  messages[0].text += '\n\n' + replayFence(geoReplay);
+  // Scrolling the first speaker into view must stay clear of the 96px history trigger.
+  // The source button below exercises loading that earlier page separately.
+  messages[0].text = [...replaySpec.steps.map(step => step.caption), fence, replayFence(geoReplay)].join('\n\n');
   const oldMessage = {id: 'old-assistant', role: 'assistant', sequence: 1, text: fence};
   const boardIndex = [{id, sequence: 1, messageId: oldMessage.id}];
   const sent = [];
@@ -336,9 +338,11 @@ try {
     const state = await page.$eval(selector, board => {
       const player = board.replay, surface = board.surface.getBoundingClientRect();
       const buttons = [...player.querySelectorAll('button')].filter(b => b.checkVisibility());
-      return [player.getBoundingClientRect().top >= surface.bottom - 0.5,
+      const strip = player.querySelector('.board-strip').getBoundingClientRect();
+      return [player.closest('.board-command-items') === board.replayButton.parentElement,
+        strip.top > surface.top && strip.top - surface.top < 16 && strip.right <= surface.right && strip.left >= surface.left,
         buttons.includes(player.toggle), buttons.some(b => b.ariaLabel === '返回最新版'),
-        buttons.every(b => b.getBoundingClientRect().top >= surface.bottom - 0.5),
+        buttons.every(b => Math.abs(b.getBoundingClientRect().top - strip.top) < 1),
         player.caption.hidden, !board.replayButton.checkVisibility()];
     });
     assert.ok(state.every(Boolean), JSON.stringify(state));
@@ -398,6 +402,7 @@ try {
     assert.ok(layout.closed && layout.inside && Math.abs(layout.offset) <= 1 &&
       [layout.top, layout.right, layout.bottom].every(n => n > 0 && n <= 12), JSON.stringify(layout));
     for (const label of ['缩小画布', '放大画布', '适应画布']) assert.ok(layout.labels.includes(label));
+    assert.equal(layout.labels.includes('回放绘制过程'), hasReplay);
     assert.ok(layout.labels.includes('全屏') || layout.labels.includes('退出全屏'));
     assert.deepEqual(layout.tools, ['手形', '选择', '画笔', '文字', '矩形', '椭圆', '菱形', '箭头', '更多工具']);
     assert.equal(await page.$(view + ' .board-controls [title]'), null);
@@ -443,12 +448,49 @@ try {
   await page.keyboard.press('Escape');
   assert.ok(await page.$eval(gallery, board => board.palette.hidden && document.activeElement === board.moreButton));
   await page.click(gallery + ' .board-more');
-  await page.click(gallery + ' .board-replay-open');
+  const playbackSlot = selector => page.$eval(selector, board => {
+    const surface = board.surface.getBoundingClientRect();
+    const button = (board.replay?.toggle ?? board.replayButton).getBoundingClientRect();
+    return [surface.width, surface.height, surface.right - button.right, button.top - surface.top, button.width, button.height];
+  });
+  const initialSlot = await playbackSlot(gallery);
+  const playBox = await (await page.$(gallery + ' .board-replay-open')).boundingBox();
+  const clickPlayback = () => page.mouse.click(playBox.x + playBox.width / 2, playBox.y + playBox.height / 2);
+  await clickPlayback();
   await checkReplayStrip(gallery + '[data-replaying]');
+  assert.deepEqual(await playbackSlot(gallery), initialSlot, 'Pause replaces Play without shifting the drawing');
   assert.equal(await page.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled)), true);
   assert.equal(await page.$$eval('loom-chat-board[data-replaying]', boards => boards.length), 1);
+  await clickPlayback();
+  assert.ok(await page.$(gallery + ' .board-play[aria-label="继续播放"]'));
+  assert.deepEqual(await playbackSlot(gallery), initialSlot);
+  // On a short rail preview a tall triangle must still fill the drawing area and keep A visible.
+  await page.$eval(gallery, board => {
+    board.surface.style.height = '280px';
+    board.style.width = '316px';
+    board.replay.seek(1);
+  });
+  await page.waitForFunction(selector => {
+    const board = document.querySelector(selector);
+    const toolbar = board.querySelector('.board-command-items').getBoundingClientRect();
+    const top = board.surface.querySelector('[data-object="g1"] [data-label-ax]').getBoundingClientRect();
+    const base = board.surface.querySelector('[data-object="g2"] circle').getBoundingClientRect();
+    return top.height > 0 && top.top >= toolbar.bottom && base.top - top.top >= board.surface.clientHeight / 2;
+  }, {}, gallery);
+  const smallSlot = await playbackSlot(gallery);
+  await page.click(gallery + ' .board-replay-more');
+  assert.deepEqual(await playbackSlot(gallery), smallSlot);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval(gallery + ' .board-replay-more', b => b.ariaExpanded), 'false');
+  await page.$eval(gallery, board => {
+    board.surface.style.removeProperty('height');
+    board.style.removeProperty('width');
+  });
+  await clickPlayback();
+  assert.ok(await page.$(gallery + ' .board-play[aria-label="暂停"]'));
   await page.keyboard.press('Escape');
   await page.waitForSelector(gallery + ':not([data-replaying]) .board-point', {visible: true});
+  assert.deepEqual(await playbackSlot(gallery), initialSlot);
   await checkTools(panel);
   await checkTools(gallery);
   for (const target of [gallery, panel]) {
@@ -483,7 +525,7 @@ try {
   await checkTools(panel);
   assert.deepEqual(await page.$eval(panel + ' .board-commands .board-replay-open', b =>
     [b.checkVisibility(), b.innerText.trim(), b.querySelector('use')?.getAttribute('href'), b.ariaLabel, b.title]),
-    [true, '播放', '#lucide-play', '回放绘制过程', '']);
+    [true, '', '#lucide-play', '回放绘制过程', '']);
   await page.focus(panel + ' .board-more');
   await page.keyboard.press('Enter');
   assert.ok(await page.$eval(panel, board => board.palette.checkVisibility()));
@@ -1678,8 +1720,10 @@ try {
     await waitForTools(selector);
     const trigger = selector + ' .board-replay-open';
     await page.waitForSelector(trigger, {visible: true});
+    const slot = await playbackSlot(selector);
     await page.click(trigger);
     await checkReplayStrip(selector + '[data-replaying]');
+    assert.deepEqual(await playbackSlot(selector), slot);
     await page.waitForFunction(sel => [...document.querySelectorAll(sel + ' [data-object]')]
       .some(object => getComputedStyle(object).visibility === 'visible'), {}, selector);
     assert.equal(await page.$('dialog[open]'), null);
@@ -1781,7 +1825,7 @@ try {
   assert.equal(await page.$eval(planBoard + ' .diagram-shape', el => el.getAttribute('aria-label')), '回放期间修改');
   assert.equal(await page.$('[data-id="retired-replay"] .board-replay-open'), null);
   console.log('Passed real Mandarin audio, unified autoplay and narration on initial and repeat plays, manual sound, pause and step synchronization.');
-  console.log('Passed first-visible autoplay, floating drawing tools and playback controls below the canvas, reload persistence, manual replay and return to concurrent edits on desktop and phone.');
+  console.log('Passed first-visible autoplay, floating drawing tools and in-place top-right playback controls, reload persistence, manual replay and return to concurrent edits on desktop and phone.');
   console.log('Passed live board appends at the bottom, while reading earlier boards and with one board expanded.');
   console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');
   console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');

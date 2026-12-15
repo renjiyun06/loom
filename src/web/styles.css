@@ -29,8 +29,11 @@ loom-chat-board .board-surface:focus { outline: none; }
 .board-spatial-viewport img {object-fit:contain; pointer-events:none;}
 loom-chat-board[data-spatial-inline] .board-surface {display:none;}
 loom-chat-board[data-spatial-inline] :is(.board-zoom, .board-tools, .board-palette) { display: none; }
-[data-spatial-inline] .board-controls[data-collapsed] :is(.board-command-items, .board-edit-actions) { display: none; }
-[data-spatial-inline] .board-command-items { display: flex; justify-content: flex-end; padding: .25rem .5rem; }
+/* Leave the studio's canvas and its own tool panel clear below the chat toolbar. */
+[data-spatial-inline]:not([data-standalone]) .board-stage { padding-top: calc(var(--board-tool-size) + 1.5rem); }
+[data-spatial-inline] .board-controls[data-collapsed] :is(.board-head, .board-edit-actions) { display: none; }
+[data-spatial-inline][data-standalone] .board-controls[data-collapsed] .board-head { display: flex; }
+[data-spatial-inline][data-standalone] .board-command-items { justify-content: flex-end; padding: .25rem .5rem; }
 loom-chat-board[data-spatial-annotations] .board-surface {
   display:block; position:absolute; inset:0; z-index:1; height:100%; pointer-events:none; background:transparent;
 }
@@ -38,11 +41,14 @@ loom-chat-board[data-spatial-annotations]:not([data-replaying]) .board-surface [
 :is(loom-chat-board:fullscreen,.rail-board-card[data-expanded]) .board-spatial-viewport {flex:1; min-height:0;}
 .board-canvas { position: relative; display: flex; flex-direction: column; min-height: 0; }
 .board-controls, loom-board-replay { display: block; flex: none; min-width: 0; }
-.board-strip {
-  position: relative; display: flex; align-items: center; gap: .25rem; flex-wrap: wrap;
+.board-studio-strip {
+  display: flex; align-items: center; justify-content: flex-end;
   min-height: 3rem; padding: .25rem .5rem; border-top: var(--border-width) solid var(--line);
 }
-.board-tools-toggle, .board-replay-more, .board-replay-options { margin-inline-start: auto; }
+loom-chat-board .board-controls .board-tools-toggle {
+  width: auto; gap: .3rem; padding-inline: .5rem; font: var(--type-small)/1 var(--font-ui); white-space: nowrap;
+}
+loom-chat-board .board-studio-strip .board-tools-toggle { height: 2.25rem; }
 loom-chat-board .board-zoom-value {
   width: 3.25rem; padding-inline: 0; font: var(--type-caption)/1 var(--font-ui); font-variant-numeric: tabular-nums;
   overflow: hidden; text-overflow: ellipsis;
@@ -57,62 +63,59 @@ loom-chat-board button {
 }
 loom-chat-board .board-icon { width: var(--board-tool-size); height: var(--board-tool-size); padding: 0; }
 .board-icon .ui-icon { width: 1rem; height: 1rem; stroke-width: 1.65; }
-[data-replaying] :is(.board-controls, .board-text-editor, .board-foot) { display: none; }
+[data-replaying] :is(.board-tools, .board-edit-actions, .board-text-editor, .board-foot),
+[data-replaying] .board-command-items > :not(loom-board-replay) { display: none; }
 [data-replaying] .board-stage .board-surface, [data-replaying] .board-stage .board-surface * { pointer-events: none; }
-loom-chat-board .board-strip button {
-  height: 2.25rem; min-width: 2.25rem; padding-inline: .5rem; gap: .3rem;
-  white-space: nowrap; font: var(--type-small)/1 var(--font-ui);
-}
-loom-chat-board .board-strip .ui-icon { width: 1rem; height: 1rem; flex: none; }
-loom-chat-board .board-strip .board-tools-toggle { width: auto; }
-loom-chat-board .board-strip .board-play {
-  width: 4.875rem; min-width: 4.875rem; background: var(--accent); color: var(--surface);
-  border-radius: .4375rem;
-}
-loom-chat-board .board-strip .board-play:focus-visible { outline-offset: -3px; outline-color: var(--surface); }
-.board-play-now, .board-queue-label, [data-replay-queued] .board-play-label { display: none; }
-[data-replay-queued] .board-play-now { display: inline; }
-[data-replay-queued] .board-queue-label { display: inline; margin-left: .25rem; font-size: var(--type-caption); color: var(--muted); }
+.board-queue-label { display: none; }
+[data-replay-queued] .board-queue-label { display: inline; margin-inline: .375rem; font-size: var(--type-caption); color: var(--muted); }
+.board-strip, .board-replay-options { display: flex; gap: .125rem; align-items: center; }
+.board-strip { position: relative; }
 .board-step-progress {
-  position: absolute; inset: 0 0 auto; height: 2px; background: var(--working-ink);
-  transform: scaleX(0); transform-origin: left;
+  position: absolute; inset: auto .25rem -.15rem; height: 2px; background: var(--working-ink);
+  transform: scaleX(0); transform-origin: left; pointer-events: none; border-radius: 1px;
 }
-.board-step-count { color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.board-replay-options { display: flex; align-items: center; gap: .125rem; }
-loom-chat-board .board-strip .board-speed { min-width: 3.375rem; font-variant-numeric: tabular-nums; }
-loom-chat-board .board-replay-more, .board-replay-exit .ui-icon { display: none; }
+.board-step-count {
+  color: var(--muted); font: var(--type-caption)/1 var(--font-ui); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+loom-chat-board .board-speed {
+  width: 3.5rem; height: var(--board-tool-size); padding: 0; font: var(--type-small)/1 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+loom-chat-board .board-replay-more { display: none; }
+.board-play { position: relative; margin-inline-start: .375rem; }
+.board-play::before {
+  content: ""; position: absolute; left: -.25rem; height: 60%; border-left: var(--border-width) solid var(--line);
+}
 loom-board-replay[data-sound-prompt] :is(.board-replay-more, .board-sound-toggle) { position: relative; }
 loom-board-replay[data-sound-prompt] :is(.board-replay-more[aria-expanded=false], .board-sound-toggle)::after {
   content: ""; position: absolute; inset: .25rem .2rem auto auto; width: .375rem; height: .375rem;
   background: var(--working-ink); border-radius: 50%;
 }
 .board-replay-caption {
-  display: block; max-height: min(8rem, 25vh); overflow: auto; overflow-wrap: anywhere;
-  padding: .5rem .875rem; border-top: var(--border-width) solid var(--line); background: var(--subtle);
-  font: var(--type-small)/1.65 var(--font-ui);
+  position: absolute; bottom: 0; left: 0; right: 0; max-height: min(8rem, 30%); overflow: auto; overflow-wrap: anywhere;
+  padding: .5rem .875rem; background: var(--surface); border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-dialog); box-shadow: var(--shadow-dialog); font: var(--type-small)/1.65 var(--font-ui);
 }
-@container board (max-width: 510px) {
-  .board-strip { gap: .125rem; padding-inline: .25rem; }
-  loom-chat-board .board-strip button { height: 2.5rem; min-width: 2.375rem; padding-inline: .375rem; }
-  loom-chat-board .board-strip .board-play { min-width: 4rem; width: 4rem; }
-  loom-chat-board .board-strip .board-replay-more { display: inline-flex; }
-  .board-replay-options { display: none; order: 1; flex: 1 0 100%; justify-content: space-evenly; border-top: var(--border-width) solid var(--line); }
-  [data-more] .board-replay-options { display: flex; }
-  [data-replay-queued] .board-play-label { display: inline; }
-  [data-replay-queued] .board-play-now { display: none; }
-}
-@container board (max-width: 305px) {
-  .board-strip { gap: 0; padding-inline: .125rem; }
-  loom-chat-board .board-strip button { min-width: 1.875rem; padding-inline: .25rem; }
-  loom-chat-board .board-strip .board-play { min-width: 2.25rem; width: 2.25rem; }
-  .board-play span, [data-replay-queued] .board-play-label { display: none; }
-}
-@container board (max-width: 240px) {
-  loom-chat-board .board-strip button, loom-chat-board .board-strip .board-play { min-width: 1.625rem; width: 1.625rem; padding: 0; }
-  loom-chat-board .board-strip .board-tools-toggle, loom-chat-board .board-strip .board-replay-exit { font-size: 0; gap: 0; }
-  .board-replay-exit .ui-icon { display: inline; }
-  .board-step-count { font-size: .7rem; }
+@container board (max-width: 32rem) {
   [data-replay-queued] .board-queue-label { display: none; }
+  [data-replay-queued] .board-replay-open::after {
+    content: ""; position: absolute; top: .15rem; right: .15rem; width: .375rem; height: .375rem;
+    border-radius: 50%; background: var(--working-ink);
+  }
+}
+@container board (max-width: 26rem) {
+  loom-chat-board .board-replay-more { display: inline-flex; }
+  .board-replay-options {
+    display: none; position: absolute; top: calc(100% + .75rem); left: -.25rem; padding: .2rem;
+    border-radius: var(--radius-dialog); background: var(--surface); border: var(--border-width) solid var(--line);
+    box-shadow: var(--shadow-dialog);
+  }
+  [data-more] .board-replay-options { display: flex; }
+}
+@container board (max-width: 17rem) {
+  .board-strip { gap: 0; }
+  .board-step-count { font-size: .7rem; }
+  loom-chat-board .board-controls .board-tools-toggle { font-size: 0; gap: 0; padding-inline: .25rem; }
 }
 [data-replaying] :is([data-tracing] .diagram-ink, .board-curve[data-tracing] > :nth-child(2), .board-stroke[data-tracing]) {
   stroke-dasharray: var(--ink-length); stroke-dashoffset: calc(var(--ink-length) * var(--remaining));
@@ -125,31 +128,25 @@ loom-chat-board :is(button[aria-pressed=true]:where(:not(.board-sound-toggle)), 
   outline: var(--border-width) solid var(--focus-line); outline-offset: var(--focus-offset);
 }
 loom-chat-board button:disabled { opacity: .45; }
-/* The studio and the replay player keep their own transport below the scene. */
-loom-chat-board:not([data-spatial-inline], [data-replaying]) .board-surface { height: calc(var(--board-preview-height) + 3rem); }
-loom-chat-board:not([data-spatial-inline]) :is(.board-tools-toggle, .board-spatial-edit) { display: none; }
-loom-chat-board:not([data-spatial-inline]) .board-controls {
+/* Keep the same surface and the same top-right slot when Play becomes Pause. */
+loom-chat-board:not([data-spatial-inline]) .board-surface { height: calc(var(--board-preview-height) + 3rem); }
+loom-chat-board:not([data-spatial-inline]) :is(.board-studio-strip, .board-tools-toggle, .board-spatial-edit) { display: none; }
+loom-chat-board:not([data-spatial-inline][data-standalone]) .board-controls {
   position: absolute; z-index: 1; inset: .5rem; pointer-events: none;
   --dock-button: clamp(1.5rem, calc((100cqi - 3rem) / 9), 2.25rem);
   --palette-bottom: calc(var(--dock-button) + 1.125rem);
 }
-loom-chat-board:not([data-spatial-inline]) .board-commands {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: .375rem;
+loom-chat-board:not([data-spatial-inline][data-standalone]) .board-commands {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .375rem;
 }
-loom-chat-board:not([data-spatial-inline]) .board-strip {
-  grid-area: 1 / 1; min-height: 0; padding: 0; border: 0; flex-wrap: nowrap;
-}
-loom-chat-board:not([data-spatial-inline]) .board-replay-open { pointer-events: auto; }
-loom-chat-board:not([data-spatial-inline]) .board-strip:has(.board-replay-open[hidden]) { display: none; }
-loom-chat-board:not([data-spatial-inline]) :is(.board-command-items, .board-edit-actions, .board-tools, .board-palette, .board-text-tools) {
+loom-chat-board:not([data-spatial-inline][data-standalone]) :is(.board-command-items, .board-edit-actions, .board-tools, .board-palette, .board-text-tools) {
   pointer-events: auto; padding: .2rem; background: var(--surface);
   border: var(--border-width) solid var(--line); border-radius: var(--radius-dialog); box-shadow: var(--shadow-dialog);
 }
-.board-commands .board-command-items { display: flex; grid-area: 1 / 3; }
+.board-commands .board-command-items { display: flex; align-items: center; grid-area: 1 / 2; }
 .board-head { border-inline-start: var(--border-width) solid var(--line); padding-inline-start: .2rem; margin-inline-start: .2rem; }
-[data-spatial-inline] .board-head { border: 0; }
-.board-edit-actions { grid-area: 1 / 2; justify-self: start; max-width: 100%; flex-wrap: wrap; }
-.board-strip:has(.board-replay-open[hidden]) ~ .board-edit-actions { grid-column: 1 / 3; }
+[data-spatial-inline] .board-head { border: 0; padding: 0; margin: 0; }
+.board-edit-actions { grid-area: 1 / 1; justify-self: start; max-width: 100%; flex-wrap: wrap; }
 .board-tools, .board-palette { position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); }
 .board-tools { gap: .125rem; max-width: 100%; }
 .board-tools .board-icon { width: var(--dock-button); height: var(--dock-button); min-width: 0; min-height: 0; border-radius: var(--radius-control); }
@@ -176,28 +173,22 @@ loom-chat-board .board-tools button[aria-pressed=true]:focus-visible { outline: 
 .board-palette .board-icon { width: 100%; min-height: 2.125rem; height: auto; gap: .3rem; border-radius: var(--radius-control); }
 .board-palette-group .board-icon { flex-direction: column; gap: .15rem; padding-block: .25rem; white-space: nowrap; }
 @media (hover: hover) {
-  loom-chat-board .board-controls :is(.board-icon, .board-zoom-value):enabled:hover:where(:not([aria-pressed=true])) { background: var(--active); }
-}
-@container board (max-width: 32rem) {
-  loom-chat-board:not([data-spatial-inline]) .board-queue-label { display: none; }
+  loom-chat-board .board-controls :is(.board-icon, .board-zoom-value, .board-speed):enabled:hover:where(:not([aria-pressed=true])) { background: var(--active); }
 }
 @container board (max-width: 26rem) {
   .board-commands .board-command-items { --board-tool-size: 1.65rem; }
   .board-head, .board-zoom { gap: 0; }
   .board-commands .board-zoom-value { width: 2.75rem; }
-  loom-chat-board:not([data-spatial-inline]) .board-strip .board-play { width: 2.25rem; min-width: 2.25rem; padding: 0; }
-  loom-chat-board:not([data-spatial-inline]) .board-strip .board-play span { display: none; }
   .board-commands:has(.board-rail-expand) .board-edit-actions { grid-area: 2 / 1 / 3 / -1; }
 }
 @container board (max-width: 21rem) {
-  .board-commands .board-strip ~ .board-edit-actions { grid-area: 2 / 1 / 3 / -1; }
+  .board-commands .board-edit-actions { grid-area: 2 / 1 / 3 / -1; }
 }
 @container board (max-width: 17rem) {
   .board-commands .board-zoom-value { display: none; }
-  .board-commands .board-command-items { --board-tool-size: 1.5rem; }
-  loom-chat-board:not([data-spatial-inline]) .board-controls { inset-inline: .25rem; }
-  loom-chat-board:not([data-spatial-inline]) .board-commands { gap: .125rem; }
-  loom-chat-board:not([data-spatial-inline]) .board-strip .board-play { width: 1.875rem; min-width: 1.875rem; height: 2.25rem; }
+  .board-commands .board-command-items { --board-tool-size: clamp(1.25rem, calc((100cqi - 2rem) / 7), 1.5rem); }
+  loom-chat-board:not([data-spatial-inline][data-standalone]) .board-controls { inset-inline: .25rem; }
+  loom-chat-board:not([data-spatial-inline][data-standalone]) .board-commands { gap: .125rem; }
   .board-tools { gap: 0; }
   .board-tools .board-more { width: var(--dock-button); margin-left: 0; }
   .board-more::before { display: none; }
@@ -218,7 +209,6 @@ loom-chat-board:fullscreen { display: flex; flex-direction: column; margin: 0; b
 loom-chat-board:fullscreen .board-rail-expand { display: none; }
 :is(loom-chat-board:fullscreen, .rail-board-card[data-expanded]) :is(.board-stage, .board-canvas) { flex: 1; }
 :is(loom-chat-board:fullscreen, .rail-board-card[data-expanded]) .board-surface:not([data-spatial-annotations] .board-surface) { flex: 1; min-height: 0; height: 0; }
-:is(loom-chat-board:fullscreen, .rail-board-card[data-expanded]) loom-board-replay { max-height: 55%; overflow: auto; }
 .board-curve, .board-stroke { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 2; pointer-events: stroke; }
 polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; }
 .board-curve.construction { stroke: var(--board-color, var(--muted)); stroke-width: 1.3; stroke-dasharray: 6 5; }
@@ -717,7 +707,7 @@ html:not([data-world-monitor]) #navWorldMonitor { display: none; }
 .rail-board-card:last-child { padding-block-end: 0; }
 .rail-board-card loom-chat-board { margin: 0; }
 /* Fit the last preview between the panel title and the composer baseline on short screens. */
-.rail-board-card:not([data-expanded]) loom-chat-board:not([data-spatial-inline], [data-replaying], :fullscreen) .board-surface {
+.rail-board-card:not([data-expanded]) loom-chat-board:not([data-spatial-inline], :fullscreen) .board-surface {
   max-height: max(230px, 100cqh - var(--summary-height) - var(--chat-bottom-inset) - .25rem - 2 * var(--border-width));
 }
 .rail-board-card loom-chat-board:empty { min-height: calc(var(--board-preview-height) + 3rem); }

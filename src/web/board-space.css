@@ -119,10 +119,8 @@ loom-board-preview svg {
 .bs-editor :is(.board-stage,.board-canvas,.board-spatial-viewport) { flex: 1; min-height: 0; }
 .bs-editor .board-surface:not([data-spatial-annotations] .board-surface) { flex: 1; min-height: 0; height: 0; }
 .bs-editor loom-board-replay { max-height: 55%; overflow: auto; }
-.bs-editor .bs-submit[aria-busy=true] {
-  opacity: 1; color: var(--working-ink); background: var(--working-surface);
-}
-.bs-editor .bs-submit[data-icon="rotate-cw"] { color: var(--business-error-ink); }
+.bs-editor .bs-submit[aria-busy=true] { opacity: 1; }
+#bsWorld .bs-submit[data-suppress-hover] { background: transparent; box-shadow: none; }
 /* Spatial editors collapse their tool row. Keep the send control accessible above the scene. */
 .bs-editor [data-spatial-inline] .board-controls[data-collapsed] .board-command-items {
   display: flex; position: absolute; top: .5rem; right: .5rem; z-index: 2;

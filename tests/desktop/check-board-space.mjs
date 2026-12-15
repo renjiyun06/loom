@@ -316,6 +316,17 @@ try {
     const b=await box(submit), full=await box('.bs-editor [aria-label="全屏"]'), view=await box('.bs-editor .board-surface');
     assert.ok(b.x>=full.x+full.width-1 && Math.abs(b.y-full.y)<1 && Math.abs(b.width-full.width)<1);
     assert.ok(b.y>view.y && b.y-view.y<18 && view.x+view.width-b.x-b.width<18);
+    const style=await page.$eval(submit,button=>{
+      const css=getComputedStyle(button);
+      return {color:css.color,stroke:getComputedStyle(button.querySelector('svg')).stroke,
+        ink:getComputedStyle(button.parentNode).color,background:css.backgroundColor,
+        shadow:css.boxShadow,focused:button.matches(':focus')};
+    });
+    assert.equal(style.color,style.ink);
+    assert.equal(style.stroke,style.ink);
+    assert.equal(style.background,'rgba(0, 0, 0, 0)');
+    assert.equal(style.shadow,'none');
+    assert.equal(style.focused,false);
     assert.ok(await page.$eval(submit,(button,icon)=>{
       const r=button.getBoundingClientRect();
       return !button.title && (icon==='working' ?
@@ -434,6 +445,8 @@ try {
   await selectTool(primary);
   await page.locator('.bs-editor [data-object="mA"]').click();
   const idleButton=await checkSubmit('send');
+  await page.hover(submit);
+  assert.ok(await page.$eval(submit,b=>getComputedStyle(b).boxShadow!=='none'));
   await Promise.all([page.waitForResponse(r=>r.url().endsWith('/submit') && r.ok()),page.click(submit)]);
   assert.deepEqual(await checkSubmit('working'),idleButton);
   await snap('processing');
@@ -468,9 +481,12 @@ try {
   await page.click(toggle);
   await page.waitForSelector(history+' .chat-turn[data-turn-id="cedar"]',{visible:true});
   turn.document.marks.push({id:'mB',type:'text',x:2,y:3,text:'放在这里'});
+  await page.mouse.move(idleButton.x+idleButton.width/2,idleButton.y+idleButton.height/2);
   await finishTurn(businessRoot,token,turn.document);
   await page.waitForSelector('.bs-editor [data-object="mB"]');
   await checkSubmit('send');
+  await page.mouse.move(idleButton.x+idleButton.width/2+2,idleButton.y+idleButton.height/2);
+  assert.ok(await page.$eval(submit,b=>getComputedStyle(b).boxShadow!=='none'));
   assert.equal(await page.$eval(history,n=>n.hidden),false);
   await page.click(toggle);
   publish('cedar',8,{type:'dynamicToolCall',tool:'after_return',status:'completed'});

@@ -567,6 +567,10 @@ function editBoard(tile,activityClient,watchActivity) {
   const announcement=field('announcement'), submit=document.createElement('button');
   submit.type='button';
   submit.className='board-icon bs-submit';
+  // Re-enabling the editor can trigger :hover under a stationary pointer.
+  submit.onpointermove=e=>{
+    if (e.pointerType==='mouse') submit.removeAttribute('data-suppress-hover');
+  };
   function notice(text='') {
     message.textContent=text;
     message.hidden=!text;
@@ -609,6 +613,7 @@ function editBoard(tile,activityClient,watchActivity) {
     submit.setAttribute('aria-busy',String(busy));
     if (submit.dataset.icon===icon) return;
     submit.dataset.icon=icon;
+    if (busy) submit.setAttribute('data-suppress-hover','');
     submit.setAttribute('aria-label',busy ? session+' 正在处理画板' : (failed?'重新交给 ':'交给 ')+session+' 处理');
     submit.replaceChildren(busy ? window.LoomLoading.icon() : window.LoomIcons.create(icon));
     // The locked editor is inert. Announce progress outside it without using the activity strip.

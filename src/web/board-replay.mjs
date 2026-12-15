@@ -180,8 +180,6 @@ class BoardReplay extends BoardScene {
     this.setAttribute('aria-label', '画板绘制过程回放');
     const controls = document.createElement('div');
     controls.className = 'board-strip';
-    this.progress = document.createElement('div');
-    this.progress.className = 'board-step-progress';
     this.position = document.createElement('span');
     this.position.className = 'board-step-count';
     this.caption = document.createElement('output');
@@ -241,7 +239,7 @@ class BoardReplay extends BoardScene {
     captions.hidden = !narrated;
     options.append(speed, this.soundButton, captions);
     // The last slot is also where the editor puts Play, even when the settings fold away.
-    controls.append(this.progress, exit, more, options, this.previous, this.position, this.next, this.toggle);
+    controls.append(exit, more, options, this.previous, this.position, this.next, this.toggle);
     this.append(controls, this.caption);
     this.index = 0;
     this.elapsed = 0;
@@ -542,8 +540,6 @@ class BoardReplay extends BoardScene {
   }
 
   paint() {
-    const fraction = Math.min(1, this.elapsed / this.duration);
-    this.progress.style.transform = 'scaleX(' + ((this.index + fraction) / this.snapshot.steps.length) + ')';
     if (this.scenePlayer) return this.scenePlayer.paint(this.snapshot.steps[this.index], this.elapsed);
     if (this.movingNodes.length) this.paintGeometry();
     const frame = this.frameValues ?? this.stillValues;

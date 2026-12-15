@@ -340,6 +340,8 @@ try {
       const buttons = [...player.querySelectorAll('button')].filter(b => b.checkVisibility());
       const strip = player.querySelector('.board-strip').getBoundingClientRect();
       return [player.closest('.board-command-items') === board.replayButton.parentElement,
+        !player.querySelector('.board-step-progress, progress, [role="progressbar"]'),
+        player.position.checkVisibility() && player.position.textContent === (player.index + 1) + ' / ' + player.snapshot.steps.length,
         strip.top > surface.top && strip.top - surface.top < 16 && strip.right <= surface.right && strip.left >= surface.left,
         buttons.includes(player.toggle), buttons.some(b => b.ariaLabel === '返回最新版'),
         buttons.every(b => Math.abs(b.getBoundingClientRect().top - strip.top) < 1),

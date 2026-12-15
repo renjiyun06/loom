@@ -70,10 +70,6 @@ loom-chat-board .board-icon { width: var(--board-tool-size); height: var(--board
 [data-replay-queued] .board-queue-label { display: inline; margin-inline: .375rem; font-size: var(--type-caption); color: var(--muted); }
 .board-strip, .board-replay-options { display: flex; gap: .125rem; align-items: center; }
 .board-strip { position: relative; }
-.board-step-progress {
-  position: absolute; inset: auto .25rem -.15rem; height: 2px; background: var(--working-ink);
-  transform: scaleX(0); transform-origin: left; pointer-events: none; border-radius: 1px;
-}
 .board-step-count {
   color: var(--muted); font: var(--type-caption)/1 var(--font-ui); font-variant-numeric: tabular-nums; white-space: nowrap;
 }

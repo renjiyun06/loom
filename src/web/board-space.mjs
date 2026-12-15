@@ -574,7 +574,7 @@ function editBoard(tile,activityClient,watchActivity) {
   const label=toggle.querySelector('.chat-activity-summary');
   body.id='bs-activity-'+id;
   toggle.setAttribute('aria-controls',body.id);
-  const {createRollingSummary,createTranscript,bindDisclosure}=window.LoomSessionActivity;
+  const {createRollingSummary,createTranscript,bindActivityDrawer}=window.LoomSessionActivity;
   const summary=createRollingSummary();
   label.replaceChildren(summary.element);
   const activity=createTranscript({api,renderReply,onUnauthorized,body,sessionId:session});
@@ -589,10 +589,10 @@ function editBoard(tile,activityClient,watchActivity) {
     if (visible && !body.hidden) activity.show();
     else activity.hide();
   }
-  bindDisclosure(toggle,body,open=>{
-    label.hidden=open;
-    if (open) toggle.setAttribute('aria-label','收起活动记录');
-    else toggle.removeAttribute('aria-label');
+  const drawer=bindActivityDrawer({
+    drawer:field('activity-drawer'),toggle,content:body,frame:panel,
+  },body,open=>{
+    body.hidden=!open;
     syncActivity();
     activity.disclosure(open);
   });
@@ -664,6 +664,7 @@ function editBoard(tile,activityClient,watchActivity) {
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
   return {poll,syncActivity,close(){
     closed=true;
+    drawer.disconnect();
     syncActivity();
     clearInterval(timer);
     editor.close();

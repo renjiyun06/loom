@@ -1992,7 +1992,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
   .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
 }
-:where(.chat, .bc-standing-chat) {
+:where(.chat, .bc-standing-chat, .bs-panel) {
   .phone-composer-slot[inert] { max-height: 0; visibility: hidden; overflow: clip; }
   .phone-activity-drawer[data-dragging] + .phone-composer-slot { visibility: visible; overflow: clip; }
   .phone-activity-drawer {

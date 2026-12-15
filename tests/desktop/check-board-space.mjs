@@ -133,6 +133,17 @@ try {
   for (let cycle=0;cycle<2;cycle++) {
     await page.click(card+' .bs-title');
     await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
+    if (!cycle) {
+      // At 55% zoom the grip still tracks the pointer in screen pixels.
+      const tab=primary+' .bs-activity-toggle', slot=primary+' .bs-activity-drawer';
+      const row=await box(tab), center=row.x+row.width/2, y=row.y+row.height/2;
+      await page.mouse.move(center,y);
+      await page.mouse.down();
+      await page.mouse.move(center,y-48,{steps:4});
+      assert.ok(Math.abs(row.y-(await box(slot)).y-48)<2);
+      await page.mouse.up();
+      await page.waitForSelector(tab+'[aria-expanded="true"]');
+    }
     assert.equal(await overview(),viewAt55);
     assert.deepEqual(await box(secondary),neighborAt55);
     await page.click(primary+' .bs-collapse');
@@ -281,6 +292,38 @@ try {
   assert.equal(await page.$eval('.bs-submit',n=>n.title),'交给 cedar 处理');
   assert.ok(!await page.$eval('.bs-panel',n=>n.innerText.includes('提交')));
   const toggle='.bs-activity-toggle', history='.bs-activity-panel';
+  const drawer='.bs-activity-drawer', arrow=toggle+' .queue-chevron';
+  async function settleDrawer(open) {
+    await page.waitForFunction((selector,open)=>{
+      const el=document.querySelector(selector);
+      return el.hasAttribute('data-panel-open')===open &&
+        el.querySelector('button').ariaExpanded===String(open) &&
+        el.querySelector('.bs-activity-panel').hidden!==open && !el.getAnimations().length;
+    },{},drawer,open);
+  }
+  async function checkSummary() {
+    await settleDrawer(false);
+    const bar=await box(toggle), icon=await box(toggle+' .activity-icon'), chevron=await box(arrow);
+    const left=icon.x-bar.x, right=bar.x+bar.width-chevron.x-chevron.width;
+    assert.ok(Math.abs(left-right)<2 && right<=10,JSON.stringify({left,right}));
+    assert.ok(await page.$eval(toggle,button=>{
+      const rect=button.querySelector('.queue-chevron').getBoundingClientRect();
+      return button.querySelector('.sr-only').textContent.includes('展开活动记录') &&
+        ![...button.querySelectorAll('span')].some(n=>n.textContent.includes('活动记录') && n.offsetWidth>1) &&
+        button.contains(document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2));
+    }));
+  }
+  async function checkGrip() {
+    await settleDrawer(true);
+    const handle=await box(toggle), body=await box(history);
+    assert.ok(handle.width<=52 && handle.height<=26);
+    assert.ok(Math.abs(handle.x+handle.width/2-body.x-body.width/2)<1);
+    assert.ok(Math.abs(handle.y+handle.height/2-body.y)<1);
+    assert.equal(await box(arrow),null);
+    assert.equal(await box(toggle+' .chat-activity-summary'),null);
+    assert.equal(await box(toggle+' .bs-status'),null);
+    assert.equal(await page.$eval(toggle,button=>button.ariaLabel),'收起活动记录');
+  }
   assert.equal(await page.$eval(toggle,n=>n.getAttribute('aria-expanded')),'false');
   assert.equal(await page.$eval(history,n=>n.hidden),true);
   const bar=await box(toggle);
@@ -294,7 +337,23 @@ try {
       assert.ok(inset>0 && inset<=12,JSON.stringify({canvas,zoom,dock}));
   };
   await checkFloatingTools();
+  await checkSummary();
   await snap('detail');
+  const baseCamera=await overview();
+  await drag(bar.x+bar.width/2,bar.y+bar.height/2,0,-90);
+  await checkGrip();
+  const grab=await box(toggle);
+  await drag(grab.x+grab.width/2,grab.y+grab.height/2,0,90);
+  await checkSummary();
+  assert.equal(await overview(),baseCamera);
+  assert.deepEqual(await box(primary),beforeEdit);
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
+  await page.focus(toggle);
+  await page.keyboard.press('ArrowUp');
+  await checkGrip();
+  await page.keyboard.press('ArrowDown');
+  await checkSummary();
+  await page.emulateMediaFeatures([]);
   const more='.bs-editor .board-more', palette='.bs-editor .board-palette';
   const beforeMenu=await box('.bs-editor .board-surface');
   await page.click(more);
@@ -340,7 +399,7 @@ try {
   assert.equal(turn.userChanges.added.length,1);
   assert.ok(turn.selectedIds.includes('mA'));
   await page.waitForSelector(toggle+' .chat-summary-row',{visible:true});
-  await page.click(toggle);
+  await page.click(arrow);
   await page.waitForSelector(history+' .chat-turn[data-turn-id="cedar"] strong',{visible:true});
   assert.equal(await page.$eval(history+' strong',n=>n.textContent),'书桌');
   assert.ok(!await page.$eval(history,n=>n.innerText.includes('主会话')));
@@ -349,9 +408,10 @@ try {
   publish('cedar',7,{type:'dynamicToolCall',tool:'runtime_eval',status:'inProgress',arguments:{code:'TEST_PRIVATE'}});
   await page.waitForFunction(()=>document.querySelector('.bs-activity-panel .chat-turn-live')?.innerText.includes('runtime_eval'));
   assert.ok(!await page.$eval(history,n=>n.textContent.includes('TEST_PRIVATE')));
+  await checkGrip();
   await snap('activity');
   await page.keyboard.press('Escape');
-  assert.equal(await page.$eval(history,n=>n.hidden),true);
+  await checkSummary();
   await page.waitForFunction(()=>document.querySelector('.bs-activity-toggle .chat-summary-title')?.textContent==='runtime_eval');
   await page.reload();
   await page.waitForSelector('.bs-editor loom-chat-board[inert]');
@@ -425,12 +485,22 @@ try {
     await page.waitForFunction(s=>document.querySelector(s).scrollTop>0,{},palette);
   }
   await page.tap(more);
-  await page.tap(toggle);
+  await checkSummary();
+  await page.tap(arrow);
   await page.waitForSelector(history+' .chat-turn[data-turn-id="cedar"]',{visible:true});
+  await checkGrip();
   const activityBox=await box(history);
   assert.ok(activityBox.height>150 && activityBox.x+activityBox.width<=390 && activityBox.y+activityBox.height<=844);
   await snap('phone-activity');
   await page.tap(toggle);
+  await checkSummary();
+  for (const dy of [-100,100]) {
+    const h=await box(toggle), x=h.x+h.width/2, y=h.y+h.height/2;
+    await page.touchscreen.touchStart(x,y);
+    for (const t of [.25,.5,1]) await page.touchscreen.touchMove(x,y+dy*t);
+    await page.touchscreen.touchEnd();
+    if (dy<0) await checkGrip(); else await checkSummary();
+  }
   const phonePanel=await box(primary);
   const px=phonePanel.x+phonePanel.width-9,py=phonePanel.y+phonePanel.height-9;
   await page.touchscreen.touchStart(px,py);
@@ -462,7 +532,7 @@ try {
   assert.equal(page.url(),origin+'/#boards');
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);
-  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, pan, drag, zoom, arrange/undo, search, autosave, submit, collapsed owner activity, rolling summaries and live history, return, phone.');
+  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, pan, drag, zoom, arrange/undo, search, autosave, submit, collapsed owner activity, rolling summaries, grip, scaled drag, keyboard and live history, return, phone.');
 } catch (error) {
   console.error(page.url(),errors,(await page.evaluate(()=>document.body.innerText)).slice(0,400));
   await snap('failure');

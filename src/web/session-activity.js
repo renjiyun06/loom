@@ -1113,8 +1113,8 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  function bindPhoneDrawer({drawer, toggle, content, messages, composerSlot, composer, onFoldChange, onVoiceHold}, panel, setPanelOpen) {
-    // The shared grip rests at three positions: summary only, composer, and tabbed panel.
+  function bindActivityDrawer({drawer, toggle, content, frame, messages, composerSlot, composer, onFoldChange, onVoiceHold}, panel, setPanelOpen) {
+    // Boards share Chat's grip and gestures, without the extra composer stop.
     const folded = 0, input = 1, tabs = 2;
     const summaryPrefix = toggle.querySelector(".sr-only");
     const swipeDescription = toggle.getAttribute("aria-description");
@@ -1150,18 +1150,29 @@ globalThis.LoomSessionActivity = (() => {
     // Gesture distance starts at the height of the collapsed summary. When
     // expanded, the transcript also occupies that first row under the grip.
     function drawerTravel() {
-      return Math.max(0, drawer.getBoundingClientRect().height - parseFloat(getComputedStyle(drawer).minHeight));
+      const style = getComputedStyle(drawer);
+      return Math.max(0, parseFloat(style.height) - parseFloat(style.minHeight));
     }
 
-    function measure() {
-      if (drawer.hidden || !content.contains(panel)) return;
-      const travel = drawerTravel();
+    function travelLimit(travel) {
+      if (frame) {
+        // A board lives in a transformed canvas. Use local CSS pixels throughout.
+        const style = getComputedStyle(drawer);
+        const height = Math.min(frame.clientHeight * .42, parseFloat(style.maxHeight));
+        return Math.max(0, Math.floor(height - parseFloat(style.minHeight)));
+      }
       // The two rows share a fixed amount of space, regardless of the grip's
       // current position. Leave messages visible even with the keyboard open.
       const room = messages.getBoundingClientRect().height + travel;
       const viewport = window.visualViewport;
       const visibleHeight = viewport && Math.abs(viewport.scale - 1) < .01 ? viewport.height : window.innerHeight;
-      const limit = Math.floor(Math.min(room * .66, visibleHeight * .55));
+      return Math.floor(Math.min(room * .66, visibleHeight * .55));
+    }
+
+    function measure() {
+      if (drawer.hidden || !content.contains(panel) || !drawer.getClientRects().length) return;
+      const travel = drawerTravel();
+      const limit = travelLimit(travel);
       if (maximum !== limit) {
         maximum = limit;
         paint(drag ? height : level === tabs ? maximum : 0);
@@ -1171,14 +1182,14 @@ globalThis.LoomSessionActivity = (() => {
       if (!height && travel < 1) present(false);
     }
     const observer = new ResizeObserver(measure);
-    observer.observe(messages);
+    observer.observe(frame || messages);
     observer.observe(drawer);
-    window.visualViewport?.addEventListener("resize", measure);
+    if (!frame) window.visualViewport?.addEventListener("resize", measure);
 
     function settle(next) {
-      level = Math.min(tabs, Math.max(composerSlot.hidden ? input : folded, next));
+      level = Math.min(tabs, Math.max(!composerSlot || composerSlot.hidden ? input : folded, next));
       if (level === folded && composer.contains(document.activeElement)) toggle.focus({preventScroll: true});
-      if (composerSlot.inert !== (level === folded)) {
+      if (composerSlot && composerSlot.inert !== (level === folded)) {
         composerSlot.inert = level === folded;
         drawer.toggleAttribute("data-folded", composerSlot.inert);
         toggle.setAttribute("aria-description", composerSlot.inert ? "长按活动条说话，也可以按 Shift 加回车录音。" + swipeDescription : swipeDescription);
@@ -1186,7 +1197,7 @@ globalThis.LoomSessionActivity = (() => {
         else toggle.removeAttribute("aria-keyshortcuts");
         onFoldChange();
       }
-      composerSlot.style.removeProperty("max-height");
+      composerSlot?.style.removeProperty("max-height");
       if (level !== tabs && panelOpen) closing = true;
       paint(level === tabs ? maximum : 0);
     }
@@ -1207,7 +1218,8 @@ globalThis.LoomSessionActivity = (() => {
       measure();
       skipClick = false;
       drag = {id: event.pointerId, x: event.clientX, y: event.clientY, start: drawerTravel(),
-        composerHeight: composer.getBoundingClientRect().height, moved: false};
+        scale: frame ? frame.getBoundingClientRect().width / frame.offsetWidth : 1,
+        composerHeight: composer?.getBoundingClientRect().height, moved: false};
       toggle.setPointerCapture(event.pointerId);
       if (level === folded) {
         drag.holdTimer = setTimeout(() => {
@@ -1226,13 +1238,13 @@ globalThis.LoomSessionActivity = (() => {
       if (!drag.moved && (Math.abs(delta) < slop || Math.abs(delta) < horizontal)) return;
       drag.moved = true;
       drawer.dataset.dragging = "true";
-      if (level === folded || (level === input && delta < 0)) {
+      if (composerSlot && (level === folded || (level === input && delta < 0))) {
         const visible = (level === folded ? 0 : drag.composerHeight) + delta;
         composerSlot.style.maxHeight = Math.max(0, Math.min(drag.composerHeight, visible)) + "px";
         paint(0);
       } else {
-        composerSlot.style.removeProperty("max-height");
-        paint(drag.start + delta);
+        composerSlot?.style.removeProperty("max-height");
+        paint(drag.start + delta / drag.scale);
       }
     }
     function release(event) {
@@ -1242,8 +1254,8 @@ globalThis.LoomSessionActivity = (() => {
       if (drag.held) { endDrag(); return; }
       move(event);
       const delta = drag.y - event.clientY;
-      const throughComposer = level === folded || (level === input && delta < 0);
-      const threshold = throughComposer ? Math.min(drag.composerHeight * .35, 32) : Math.min(maximum * .35, 56);
+      const throughComposer = composerSlot && (level === folded || (level === input && delta < 0));
+      const threshold = throughComposer ? Math.min(drag.composerHeight * .35, 32) : Math.min(maximum * drag.scale * .35, 56);
       const step = drag.moved && Math.abs(delta) >= threshold ? Math.sign(delta) : 0;
       const horizontal = !drag.moved && Math.abs(event.clientX - drag.x) >= 8;
       const tap = !drag.moved && !horizontal && event.pointerType === "touch";
@@ -1285,9 +1297,9 @@ globalThis.LoomSessionActivity = (() => {
       measure();
       settle(level + (event.key === "ArrowUp" ? 1 : -1));
     });
-    document.addEventListener("keydown", event => {
+    (frame ? drawer : document).addEventListener("keydown", event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || drawer.hidden ||
-          (!height && (level !== input || event.target !== toggle)) ||
+          (!height && (!composerSlot || level !== input || event.target !== toggle)) ||
           document.querySelector("dialog:modal")) return;
       event.preventDefault();
       endDrag();
@@ -1298,6 +1310,10 @@ globalThis.LoomSessionActivity = (() => {
     return {
       get open() {return height > 0;},
       updateLabel,
+      disconnect() {
+        endDrag();
+        observer.disconnect();
+      },
       collapse() {
         endDrag();
         settle(input);
@@ -1493,7 +1509,7 @@ globalThis.LoomSessionActivity = (() => {
       if (queuePanel) queuePanel.hidden = view !== "queue";
       drawer.updateLabel();
     }
-    const drawer = phone && bindPhoneDrawer(phone, body, open => {
+    const drawer = phone && bindActivityDrawer(phone, body, open => {
       phonePanelOpen = open;
       if (!open) selectPhoneView("activity");
       else phone.activityTab.parentElement.scrollLeft = 0;
@@ -1589,5 +1605,5 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  return {bindDisclosure, create, createChat, createTabButtons, createEventFeed, createRollingSummary, createSummaryFeed, createTranscript, stateLabel, activityGlyph};
+  return {bindActivityDrawer, create, createChat, createTabButtons, createEventFeed, createRollingSummary, createSummaryFeed, createTranscript, stateLabel, activityGlyph};
 })();

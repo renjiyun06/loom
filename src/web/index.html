@@ -431,14 +431,16 @@ SOFTWARE.</metadata>
             </header>
             <div class="bs-editor"></div>
             <p class="bs-message" role="status" hidden></p>
-            <button type="button" class="bs-activity-toggle chat-activity-toggle" aria-expanded="false">
-              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-activity"></use></svg>
-              <span>活动记录</span>
-              <span class="bs-status" role="status"></span>
-              <span class="chat-activity-summary"></span>
-              <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
-            </button>
-            <div class="bs-activity-panel chat-activity-panel" hidden></div>
+            <div class="bs-activity-drawer phone-activity-drawer" data-view="activity">
+              <button type="button" class="bs-activity-toggle phone-activity-toggle" aria-expanded="false"
+                      aria-description="点击或向上拖动展开活动记录，向下拖动收起。键盘可用上下方向键。">
+                <span class="sr-only">展开活动记录，</span>
+                <span class="chat-activity-summary"></span>
+                <span class="bs-status" role="status"></span>
+                <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-up"></use></svg>
+              </button>
+              <div class="bs-activity-panel chat-activity-panel" role="region" aria-label="活动记录" hidden inert></div>
+            </div>
           </section>
         </template>
       </main>

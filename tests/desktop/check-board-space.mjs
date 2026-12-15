@@ -885,7 +885,73 @@ try {
   await page.tap(primary+' [data-tool="stroke"]');
   await page.waitForSelector(primary+' [data-tool="stroke"][aria-pressed="true"]');
   await waitForDraft();
+  // On a phone the first swipe must draw a selection immediately. A second
+  // finger switches to navigation without saving a box, shape or pen stroke.
+  const touchBefore=workspaceBoard(businessRoot,'cedar',id,'read');
+  async function checkTouchSelection() {
+    const touch=await page.createCDPSession();
+    const fingers=(type,...points)=>touch.send('Input.dispatchTouchEvent',{
+      type,touchPoints:points.map(([x,y],i)=>({x,y,id:i+1})),
+    });
+    const canvas=await box(primary+' .board-surface');
+    const start=[canvas.x+14,canvas.y+48];
+    const end=[canvas.x+canvas.width-14,canvas.y+canvas.height-60];
+    const blank=[canvas.x+20,canvas.y+canvas.height*.43];
+    const chosen=()=>page.$$eval(primary+' .bs-editor .board-surface [data-object].selected',list=>list.map(el=>el.dataset.object));
+    const marquee=primary+' .board-marquee';
+    for (const tool of ['stroke','rectangle','select']) {
+      const button=primary+' [data-tool="'+tool+'"]';
+      await page.tap(button);
+      await page.waitForSelector(button+'[aria-pressed="true"]');
+      const scale=(await camera(primary))[1];
+      const step=[blank[0]+22,blank[1]+25];
+      await fingers('touchStart',blank);
+      await fingers('touchMove',step);
+      if (tool==='select') await page.waitForSelector(marquee,{visible:true});
+      await fingers('touchStart',step,[step[0]+60,step[1]]);
+      await fingers('touchMove',step,[step[0]+80,step[1]]);
+      // Let the pinch settle so Chromium accepts the next toolbar tap.
+      await new Promise(resolve=>setTimeout(resolve,140));
+      await fingers('touchEnd');
+      assert.equal(await page.$(marquee),null);
+      assert.ok((await camera(primary))[1]>scale);
+      assert.ok(await page.$(button+'[aria-pressed="true"]'));
+    }
+    assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read'),touchBefore);
+    await page.tap(primary+' [aria-label="适应画布"]');
+    const selectionView=await camera(primary);
+    await fingers('touchStart',end);
+    await fingers('touchMove',start);
+    await page.waitForSelector(marquee,{visible:true});
+    await snap('phone-marquee');
+    await fingers('touchEnd');
+    const selected=await chosen();
+    assert.ok(selected.includes('mA') && selected.includes('mB'),JSON.stringify(selected));
+    assert.deepEqual(await camera(primary),selectionView);
+    assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read'),touchBefore);
+    const textOnPhone=primary+' .bs-editor [data-object="mA"]';
+    const targetOnPhone=await box(textOnPhone);
+    const tx=targetOnPhone.x+targetOnPhone.width/2,ty=targetOnPhone.y+targetOnPhone.height/2;
+    await fingers('touchStart',[tx,ty]);
+    await fingers('touchMove',[tx+14,ty+17]);
+    await new Promise(resolve=>setTimeout(resolve,140));
+    await fingers('touchEnd');
+    await waitForDraft();
+    assert.deepEqual(await chosen(),selected);
+    assert.deepEqual(await camera(primary),selectionView);
+    const shifted=workspaceBoard(businessRoot,'cedar',id,'read');
+    assert.equal(shifted.revision,touchBefore.revision+1);
+    for (const key of ['mA','mB']) {
+      const position=board=>board.document.marks.find(m=>m.id===key);
+      assert.ok(position(shifted).x>position(touchBefore).x && position(shifted).y<position(touchBefore).y);
+    }
+    await page.tap(primary+' [aria-label="撤销"]');
+    await waitForDraft();
+    await touch.detach();
+  }
+  await checkTouchSelection();
   const afterTyping=workspaceBoard(businessRoot,'cedar',id,'read');
+  assert.deepEqual(afterTyping.document,touchBefore.document);
   assert.equal(afterTyping.document.marks.at(-1).text,'直接输入\n手机换行');
   assert.equal(afterTyping.state,'idle');
   await page.tap('.bs-collapse');

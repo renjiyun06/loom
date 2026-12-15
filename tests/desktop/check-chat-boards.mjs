@@ -1219,9 +1219,13 @@ try {
   }
   const phoneEdits = readColored();
   const emptyTouch = await blankPoint(panel);
+  const beforeCancel = await page.$eval(panel, b => b.center);
   await single('touchStart', emptyTouch);
   await single('touchMove', [emptyTouch[0] + 20, emptyTouch[1] + 10]);
-  await single('touchEnd');
+  await page.waitForSelector(panel + ' .board-marquee', {visible: true});
+  await single('touchCancel');
+  assert.equal(await page.$(panel + ' .board-marquee'), null);
+  assert.deepEqual(await page.$eval(panel, b => b.center), beforeCancel);
   assert.equal((await selectedRef()).selected, 'mb');
   await single('touchStart', await blankPoint(panel));
   await single('touchEnd');
@@ -1329,7 +1333,7 @@ try {
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
   await page.waitForSelector(node('ma') + ' .diagram-paper');
-  // Bring the lower points back into view after the phone pinch and pan.
+  // Bring the lower points back into view after the phone pinch.
   await tool('select');
   await page.click(boardButton('适应画布'));
   const baseline = readColored();
@@ -1462,7 +1466,6 @@ try {
   assert.ok(await page.evaluate(p => document.elementFromPoint(...p)?.matches('.board-surface'), touchStart),
     'Object controls should leave space to start a selection above the shape');
   await single('touchStart', touchStart);
-  await page.waitForFunction(s => document.querySelector(s).drag?.action === 'marquee', {}, panel);
   await single('touchMove', touchEnd);
   await page.waitForSelector(marquee, {visible: true});
   await single('touchEnd');
@@ -1913,7 +1916,7 @@ try {
     'Passed actual handwritten Chinese and English glyphs in mixed node labels and saved annotations on desktop and phone.',
   );
   console.log(
-    'Passed phone node dragging, live connector routing, blank-canvas pan, pinch cancellation and cross-device edits.',
+    'Passed phone node dragging, connector routing, direct swipe selection, touch cancellation, pinch zoom and cross-device edits.',
   );
   console.log(
     'Passed native diagram shapes, labels, bound arrows, stable hand-drawn strokes, resizing, neutral colors, pinned semantic edits, deletion and mobile pinch zoom.',

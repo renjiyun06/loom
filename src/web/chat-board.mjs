@@ -321,7 +321,7 @@ function controlGroup(label, cls) {
 }
 const hints = {
   hand: '拖动平移画布，不移动对象',
-  select: '从空白处拖动框选，Shift 点选可增减对象，Shift 框选可追加。拖动已选对象或总框内空白处可整组移动。中键或 Alt 拖动平移画面。触屏长按对象可增减选择，长按空白处拖动可框选。',
+  select: '从空白处拖动框选，拖动对象或选区可移动。Shift 点选可增减对象，Shift 框选可追加。中键或 Alt 拖动平移画面。触屏长按对象可增减选择，双指可平移或缩放。',
   ...Object.fromEntries(Object.keys(shapes).map((shape) => [shape, '点击放置图形，或拖出大小'])),
   connector: '依次点起点和终点，箭头会跟随节点',
   rotation: '先点原像，再点旋转中心。正角逆时针，负角顺时针',
@@ -499,13 +499,18 @@ class ChatBoard extends BoardScene {
     };
     this.toolButtons = [];
     const touchKeyboard = matchMedia('(pointer: coarse)').matches;
+    const touchHints = {
+      hand: '单指滑动平移画布，双指捏合缩放',
+      select: '从空白处单指滑动框选，拖动对象或选区可移动。长按对象可增减选择，双指可平移或缩放。',
+      text: '点按添加或编辑文字块，回车换行，点别处完成',
+    };
     const addTool = (group, key) => {
       const button = iconButton(tools[key], toolIcons[key], () => {
         if (geometryTools.has(key)) this.showAuxiliary = true;
         this.setPaletteOpen(false);
         this.setMode(key);
         if (group !== dock) this.moreButton.focus({preventScroll: true});
-      }, key === 'text' && touchKeyboard ? '点按添加或编辑文字块，回车换行，点别处完成' : hints[key]);
+      }, touchKeyboard ? touchHints[key] ?? hints[key] : hints[key]);
       button.dataset.tool = key;
       if (group !== dock) button.append(tools[key]);
       group.append(button);
@@ -775,7 +780,10 @@ class ChatBoard extends BoardScene {
       return {mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], distance: Math.max(1, pixels(a, b))};
     };
     this.surface.onpointerdown = (e) => {
-      if (e.pointerType === 'touch' && (this.mode === 'select' || this.mode === 'hand')) {
+      // Drag tools only preview until release. A second finger can safely take
+      // over for navigation without committing a selection, stroke or shape.
+      if (e.pointerType === 'touch' && (this.mode === 'select' || this.mode === 'hand' ||
+          this.mode === 'stroke' || this.mode in shapes)) {
         touches.set(e.pointerId, this.location(e));
         if (touches.size >= 2) {
           this.cancelDrag();
@@ -790,11 +798,11 @@ class ChatBoard extends BoardScene {
       const gesture = this.drag;
       if (!gesture || gesture.pointer !== e.pointerId) return;
       gesture.extendSelection = e.shiftKey;
-      if (e.pointerType === 'touch' && this.mode === 'select' && (gesture.touchSelection || gesture.id)) {
-        window.setTimeout(() => {
-          if (this.drag !== gesture || gesture.moved) return;
-          if (gesture.touchSelection) gesture.action = 'marquee';
-          else gesture.extendSelection = true;
+      if (e.pointerType === 'touch' && this.mode === 'select') {
+        // Measure finger jitter in screen pixels, independent of the outer Boards zoom.
+        gesture.touchStart = [e.clientX, e.clientY];
+        if (gesture.id) window.setTimeout(() => {
+          if (this.drag === gesture && !gesture.moved) gesture.extendSelection = true;
         }, 450);
       }
     };
@@ -829,7 +837,7 @@ class ChatBoard extends BoardScene {
       }
     };
     this.surface.oncontextmenu = (e) => {
-      if (this.drag?.touchSelection || (e.pointerType === 'touch' && this.drag?.id)) e.preventDefault();
+      if (this.drag?.touchStart || (e.pointerType === 'touch' && this.drag?.id)) e.preventDefault();
     };
     this.surface.addEventListener(
       'wheel',
@@ -1565,23 +1573,16 @@ class ChatBoard extends BoardScene {
       [x, y] = this.world(pt),
       id = e.target.closest('[data-object]')?.dataset.object ?? null,
       m = r.doc.marks.find((mark) => mark.id === id);
-    // Unlabelled, unconnected shapes can be parts of a drawing (for example flower petals).
-    const freePoint = r.doc.geometry.nodes.some(node => node.id === id && node.type === 'point');
-    const mobileShape = m?.type === 'web' || m?.type === 'image' || m?.type === 'shape' && (m.label ||
-      r.doc.marks.some(link => link.type === 'connector' && (link.from === id || link.to === id)));
-    const panGesture = e.button === 1 || (this.mode === 'select' && e.altKey);
+    const panGesture = e.button === 1 || (this.mode === 'select' && (e.altKey || r.conflict || this.viewOnly));
     const ids = this.mode === 'select' && !panGesture && !this.viewOnly && !r.conflict
       ? selectionIds(draftReferences(r.chat).find(ref => ref.id === r.id)) : [];
     const group = ids.length > 1 && (ids.includes(id) || (!e.shiftKey && e.target.matches('.board-group-selection')));
-    const panOnPhone = this.phoneLayout.matches && this.mode === 'select' && !group && (r.conflict || !(freePoint || mobileShape));
     const hand = this.mode === 'hand';
-    if (hand || panGesture || panOnPhone || (this.mode === 'select' && !id && !group)) {
+    const marquee = this.mode === 'select' && !panGesture && !id && !group;
+    if (hand || panGesture || marquee) {
       if (panGesture) e.preventDefault();
-      const blankSelection = !panGesture && !id && this.mode === 'select';
-      const touchSelection = blankSelection && e.pointerType === 'touch';
       this.drag = {
-        action: blankSelection && !touchSelection ? 'marquee' : 'pan',
-        touchSelection,
+        action: marquee ? 'marquee' : 'pan',
         // Keep the text target for deliberate double clicks. A hand drag never selects or edits it.
         id: panGesture || (hand && m?.type !== 'text') ? null : id,
         start: pt,
@@ -1740,8 +1741,7 @@ class ChatBoard extends BoardScene {
     if (!a || a.pointer !== e.pointerId) return;
     const pt = this.location(e),
       [x, y] = this.world(pt);
-    const threshold = e.pointerType === 'touch' && (a.action === 'move-shape' || a.action === 'move-selection' || a.touchSelection) ? 6 : 2;
-    if (!a.moved && pixels(pt, a.start) < threshold) return;
+    if (!a.moved && (a.touchStart ? pixels([e.clientX, e.clientY], a.touchStart) < 6 : pixels(pt, a.start) < 2)) return;
     a.moved = true;
     if (a.action === 'marquee') {
       if (!a.box) {
@@ -1821,7 +1821,7 @@ class ChatBoard extends BoardScene {
     this.move(e);
     this.cancelDrag();
     if (a.action === 'pan' && a.moved) this.rememberView();
-    if (a.action === 'marquee' || a.touchSelection) {
+    if (a.action === 'marquee') {
       if (a.box && this.record.doc === a.doc) this.selectInBox(a.box, a.extendSelection);
       else if (!a.moved) {
         const {chat, id} = this.record;

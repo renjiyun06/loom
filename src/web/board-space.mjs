@@ -569,7 +569,7 @@ function editBoard(tile,activityClient,watchActivity) {
   submit.className='board-icon bs-submit';
   // Re-enabling the editor can trigger :hover under a stationary pointer.
   submit.onpointermove=e=>{
-    if (e.pointerType==='mouse') submit.removeAttribute('data-suppress-hover');
+    if (!submit.disabled && e.pointerType==='mouse') submit.removeAttribute('data-suppress-hover');
   };
   function notice(text='') {
     message.textContent=text;
@@ -608,7 +608,7 @@ function editBoard(tile,activityClient,watchActivity) {
     const busy=submitting || active(state?.state);
     const failed=state?.state==='failed';
     const icon=busy ? 'working' : failed ? 'rotate-cw' : 'send';
-    viewer.inert=busy;
+    viewer.setViewOnly(busy);
     submit.disabled=!state || busy;
     submit.setAttribute('aria-busy',String(busy));
     if (submit.dataset.icon===icon) return;
@@ -616,10 +616,8 @@ function editBoard(tile,activityClient,watchActivity) {
     if (busy) submit.setAttribute('data-suppress-hover','');
     submit.setAttribute('aria-label',busy ? session+' 正在处理画板' : (failed?'重新交给 ':'交给 ')+session+' 处理');
     submit.replaceChildren(busy ? window.LoomLoading.icon() : window.LoomIcons.create(icon));
-    // The locked editor is inert. Announce progress outside it without using the activity strip.
     announcement.textContent=busy ? session+' 正在处理画板' : '';
   }
-  syncSubmit();
   function update(result) {
     if (closed || (state && result.revision<state.revision)) return;
     const returned=active(state?.state) && result.state==='idle';
@@ -633,7 +631,7 @@ function editBoard(tile,activityClient,watchActivity) {
     if (returned) {
       announcement.textContent=session+' 已完成画板处理';
       editor.resetSelection();
-      if (!viewer.savedView) viewer.fitted=false;
+      if (!viewer.savedView && !viewer.drag) viewer.fitted=false;
     }
   }
   async function send(_url,options) {
@@ -656,10 +654,12 @@ function editBoard(tile,activityClient,watchActivity) {
   submit.onclick=async()=>{
     if (submitting || !state || active(state.state)) return;
     submitting=true;
-    syncSubmit();
     notice();
     try {
-      const selection=await editor.prepare();
+      // Finish any open input before blocking edits, including while the draft flushes.
+      const pending=editor.prepare();
+      syncSubmit();
+      const selection=await pending;
       if (closed) return;
       if (!selection.selectedIds.length && !state.draft) throw new Error('请先修改画板或选中对象。');
       const result=await api(path+'/submit',post(selection));
@@ -676,6 +676,7 @@ function editBoard(tile,activityClient,watchActivity) {
   };
   field('editor').replaceChildren(viewer);
   editor=mountBoardEditor(viewer,session,id,send,path,[submit]);
+  syncSubmit();
   // Validation and retry notices must stay with the toolbar in fullscreen.
   viewer.prepend(message);
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);

@@ -145,7 +145,9 @@ function notify(r) {
   storeReferences(r.chat, refs);
 }
 async function refresh(r) {
-  const editing = () => [...r.views].some(v => v.drag || !v.noteForm.hidden || v.spatialApi?.editing);
+  // A standalone pan changes only the viewport. A returned document can arrive mid-drag.
+  const editing = () => [...r.views].some(v => (v.drag && !(r.standalone && v.drag.action === 'pan')) ||
+    !v.noteForm.hidden || v.spatialApi?.editing);
   if (r.loading || r.dirty || r.saving || editing()) return;
   r.loading = true;
   let changed = false;
@@ -662,7 +664,7 @@ class ChatBoard extends BoardScene {
     this.surface.onmousedown = e => {
       // Redrawing the SVG detaches the clicked object before a native dblclick can reach it.
       // Use the browser's click count, then wait for pointerup to rule out a drag.
-      if (e.detail !== 2 || e.button !== 0 || e.shiftKey || this.phoneLayout.matches) return;
+      if (this.viewOnly || e.detail !== 2 || e.button !== 0 || e.shiftKey || this.phoneLayout.matches) return;
       const drag = this.drag;
       if (drag?.id && (drag.action === 'note' || drag.action === 'move-shape' || this.mode === 'hand'))
         drag.doubleClick = true;
@@ -723,6 +725,7 @@ class ChatBoard extends BoardScene {
       this.scale = Math.max(1e-10, Math.min(1e8, (pinch.scale * distance) / pinch.distance));
       const p = this.world(mid);
       this.center = [this.center[0] + pinch.anchor[0] - p[0], this.center[1] + pinch.anchor[1] - p[1]];
+      if (this.viewOnly) this.savedView = true;
       this.draw();
     };
     this.surface.onpointerup = (e) => {
@@ -747,7 +750,7 @@ class ChatBoard extends BoardScene {
     this.surface.addEventListener(
       'wheel',
       (e) => {
-        if (!this.matches(':focus-within')) return;
+        if (!this.viewOnly && !this.matches(':focus-within')) return;
         e.preventDefault();
         if (this.drag?.action === 'marquee') return;
         this.zoom(Math.exp(-Math.sign(e.deltaY) * 0.15), this.location(e));
@@ -769,7 +772,7 @@ class ChatBoard extends BoardScene {
         }
         return;
       }
-      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
+      if (this.viewOnly || e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
           e.target.closest('input, textarea, [contenteditable="true"]')) return;
       if (e.key === 'Escape') {
         this.setMode(this.drag?.action === 'marquee' ? 'select' : defaultTool);
@@ -832,9 +835,9 @@ class ChatBoard extends BoardScene {
   syncReplayControls() {
     const spatial = this.hasAttribute('data-spatial-inline');
     const unavailable = spatial && (!this.spatialApi || this.spatialApi.recording);
-    if (spatial) this.editBtn.disabled = !this.spatialApi || Boolean(this.record.conflict);
+    if (spatial) this.editBtn.disabled = this.viewOnly || !this.spatialApi || Boolean(this.record.conflict);
     this.replayButton.hidden = !this.record.replayId;
-    this.replayButton.disabled = this.hasAttribute('data-loading-replay') || unavailable;
+    this.replayButton.disabled = this.viewOnly || this.hasAttribute('data-loading-replay') || unavailable;
   }
   syncSpatial() {
     if (!this.spatialSlot || this.replay) return;
@@ -904,7 +907,7 @@ class ChatBoard extends BoardScene {
   saveSpatial() {
     const r = this.record, api = this.spatialApi;
     const project = api?.project;
-    if (!project || r.conflict) return;
+    if (this.viewOnly || !project || r.conflict) return;
     if (this.spatialSource !== r.doc.spatial) {
       this.tip = '这块画板已有其他修改，请先载入最新版。'; this.status(); return;
     }
@@ -1098,7 +1101,22 @@ class ChatBoard extends BoardScene {
     if (id) ids.push(id);
     storeReferences(r.chat, [reference(r.id, r.revision, ids), ...(keepOthers ? refs.filter((ref) => ref.id !== r.id) : [])]);
   }
+  setViewOnly(value) {
+    if (Boolean(this.viewOnly) === value) return;
+    this.viewOnly = value;
+    // The spatial studio stores camera movements in the document itself.
+    this.spatialSlot.inert = value;
+    this.moreButton.disabled = value;
+    for (const button of this.toolButtons) button.disabled = value && button.dataset.tool !== defaultTool;
+    if (value) {
+      this.setPaletteOpen(false);
+      if (this.hasAttribute('data-spatial-tools')) this.setSpatialTools(false);
+      // Keep the submitted references for a possible retry. Only switch the local tool.
+      this.setMode(defaultTool);
+    } else this.update();
+  }
   setMode(key) {
+    if (this.viewOnly && key !== defaultTool) return;
     if (this.drag) {
       const pointer = this.drag.pointer;
       this.cancelDrag();
@@ -1112,6 +1130,7 @@ class ChatBoard extends BoardScene {
     this.update();
   }
   commit(doc, id) {
+    if (this.viewOnly) return;
     const r = this.record;
     if (JSON.stringify(doc) === JSON.stringify(r.doc)) {
       this.status();
@@ -1137,7 +1156,7 @@ class ChatBoard extends BoardScene {
   }
   undo() {
     const r = this.record;
-    if (!r.undo.length || r.conflict || !this.noteForm.hidden || [...r.views].some(v => v.drag)) return;
+    if (this.viewOnly || !r.undo.length || r.conflict || !this.noteForm.hidden || [...r.views].some(v => v.drag)) return;
     this.parents = [];
     const step = r.undo.pop();
     this.saveDocument(step.doc, null, step.selection);
@@ -1145,7 +1164,7 @@ class ChatBoard extends BoardScene {
   }
   removeSelection() {
     const r = this.record;
-    if (!this.selected || r.conflict || !this.noteForm.hidden || [...r.views].some(v => v.drag)) return;
+    if (this.viewOnly || !this.selected || r.conflict || !this.noteForm.hidden || [...r.views].some(v => v.drag)) return;
     const ids = new Set([this.selected]);
     if (this.mode === 'select') {
       const ref = draftReferences(r.chat).find(ref => ref.id === r.id);
@@ -1237,7 +1256,7 @@ class ChatBoard extends BoardScene {
     this.linkButton.hidden = !editing || !this.termId || !(this.termTargets.length || terms[0].references?.length);
     this.linkButton.disabled = r.conflict || this.termTargets.length > 32;
     this.linkButton.setAttribute('aria-label', this.termTargets.length ? '关联公式项' : '解除关联');
-    this.editActions.hidden = [...this.editActions.children].every(control => control.hidden);
+    this.editActions.hidden = this.viewOnly || [...this.editActions.children].every(control => control.hidden);
     this.auxiliaryToggle.hidden = !r.doc?.geometry.nodes.some(node => node.auxiliary);
     this.auxiliaryToggle.setAttribute('aria-pressed', String(this.showAuxiliary));
     for (const b of this.styles.children) {
@@ -1634,7 +1653,7 @@ export function mountBoardEditor(slot, session, id, api, url, extraControls) {
   return {
     refresh: () => refresh(r),
     resetSelection() {
-      slot.setMode(defaultTool);
+      if (slot.drag?.action !== 'pan') slot.setMode(defaultTool);
       removeReference(scope,id);
     },
     async prepare() {

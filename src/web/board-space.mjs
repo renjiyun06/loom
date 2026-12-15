@@ -2,6 +2,7 @@ import {BoardScene} from './board-scene.mjs';
 import {mountBoardEditor} from './chat-board.mjs';
 import {boardDictation} from './board-dictation.mjs';
 import {boardCardSize} from './board-web.mjs';
+import {BoardImages} from './board-images.mjs';
 
 const $ = id => document.getElementById('bs'+id);
 const keyOf = b => b.session+'/'+b.id;
@@ -24,6 +25,7 @@ function notice(message='') {
 class BoardPreview extends BoardScene {
   display(doc) {
     this.doc=null;
+    this.images.retain(doc.marks);
     if (doc.spatial && doc.spatialPoster) {
       const image=document.createElement('img');
       image.src=doc.spatialPoster;
@@ -325,6 +327,7 @@ export function createBoardSpace(activityClient) {
     sizeTile(tile,false);
   }
   function collapse(tile) {
+    if (tile.editor?.pasting()) return;
     const key=keyOf(tile.data);
     detach(tile);
     opened.delete(key);
@@ -377,6 +380,7 @@ export function createBoardSpace(activityClient) {
     tile.cover.draggable=false;
     sizeTile(tile,false);
     tile.preview=document.createElement('loom-board-preview');
+    tile.preview.images=new BoardImages(api,pathOf(data));
     tile.preview.setAttribute('aria-hidden','true');
     tile.caption=document.createElement('strong');
     tile.caption.className='bs-title';
@@ -464,7 +468,7 @@ export function createBoardSpace(activityClient) {
         history.replaceState(history.state,'',route);
       }
       observer.unobserve(tile); previewResize.unobserve(tile.preview);
-      detach(tile); tile.remove();
+      detach(tile); tile.preview.images.retain([]); tile.remove();
     }
     // Keep the same local frame if a board is restored. Arrange may assign it a new position.
     cards.clear();
@@ -651,6 +655,7 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     message.hidden=!text;
   }
   const viewer=document.createElement('loom-chat-board');
+  viewer.images=new BoardImages(api,path);
   let closed=false, submitting=false, polling=false, state=null, editor;
   const note=boardDictation(path,{send:submitBoard,onBusy:()=>syncSubmit()});
   let retry;
@@ -779,18 +784,20 @@ function editBoard(tile,activityClient,watchActivity,reload) {
   // Drawer navigation and transcript shortcuts must never edit the drawing.
   tray.addEventListener('keydown',event=>event.stopPropagation());
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
+  const pasting=()=>viewer.webPages.pasting;
   function hasLocalEdits() {
     const pending=submitting || note.working || viewer.record.dirty || viewer.record.saving ||
-      viewer.drag || !viewer.noteForm.hidden || viewer.spatialApi?.editing;
+      pasting() || viewer.drag || !viewer.noteForm.hidden || viewer.spatialApi?.editing;
     if (pending) notice('这块画板已归档。请先在归档盒中恢复，再继续编辑。');
     return Boolean(pending);
   }
-  return {poll,syncActivity,hasLocalEdits,focusCanvas:()=>viewer.surface.focus({preventScroll:true}),close(){
+  return {poll,syncActivity,hasLocalEdits,pasting,focusCanvas:()=>viewer.surface.focus({preventScroll:true}),close(){
     closed=true;
     drawer.disconnect();
     syncActivity();
     clearInterval(timer);
     editor.close();
+    viewer.images.retain([]);
     submit.onclick=null;
   }};
 }

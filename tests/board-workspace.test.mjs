@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {acknowledgeBoardChanges,boardOperation,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
 import {boardContext} from '../src/tools/board-context.mjs';
-import {createWorkspaceBoard,workspaceBoard,listBoards,claimTurn,attachBoardSpeech,correctBoardSpeech,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
+import {createWorkspaceBoard,workspaceBoard,boardImage,listBoards,claimTurn,attachBoardSpeech,correctBoardSpeech,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
 
 const doc={title:'书房',marks:[
   {id:'mDesk',type:'text',x:1,y:2,text:'桌子'},
@@ -43,6 +43,45 @@ test('web pages round-trip as addresses and bounds only on independent 2D boards
   assert.deepEqual(turn.selectedIds,[page.id]);
   await finishTurn(root,token,turn.document);
   assert.deepEqual(board('read').document.marks,[page]);
+});
+
+test('pasted pixels stay local to one independent 2D board across drafts and replies',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const png=readFileSync(new URL('../src/web/icons/icon-192.png',import.meta.url));
+  const upload=bytes=>boardImage(root,'cedar',id,{png:bytes});
+  const corrupt=Buffer.from(png);
+  corrupt[104]^=1;
+  for (const bytes of [Buffer.from('<svg/>'),png.subarray(0,-2),Buffer.alloc(180),corrupt])
+    assert.throws(()=>upload(bytes),{status:400});
+  const {asset}=upload(png);
+  assert.deepEqual(upload(png),{asset});
+  assert.match(asset,/^[a-f0-9]{64}$/);
+  assert.deepEqual(boardImage(root,'cedar',id,{asset}),png);
+  assert.throws(()=>boardImage(root,'cedar',id,{asset:'../test'}),{status:404});
+  assert.throws(()=>boardImage(root,'main',id,{asset}),{status:404});
+  const other=await createWorkspaceBoard(root,'cedar',doc);
+  assert.throws(()=>boardImage(root,'cedar',other.id,{asset}),{status:404});
+  const image={id:'mScreen',type:'image',asset,x:-1,y:4,width:3,height:2};
+  const withImage={...document,marks:[image]};
+  const save=extra=>board('save',{baseRevision:1,document:{...document,marks:[{...image,...extra}]}});
+  for (const bad of [{asset:'../file'},{asset:'0'.repeat(64)},{height:0},{x:Infinity},{width:-1}])
+    assert.throws(()=>save(bad),{status:400});
+  assert.throws(()=>workspaceBoard(root,'cedar',other.id,'save',{baseRevision:1,document:withImage}),{status:400});
+  assert.throws(()=>boardOperation(root,'cedar',{operation:'create',message:'m',key:'sample',document:withImage}),/独立二维画板/);
+  await assert.rejects(createWorkspaceBoard(root,'cedar',{...withImage,spatial:{}}),/独立二维画板/);
+  const draft=save({url:'https://ignored.invalid',data:'ignored'});
+  assert.deepEqual(board('read').document,withImage);
+  const {token}=board('submit',{baseRevision:draft.revision,selectedIds:[image.id]});
+  assert.throws(()=>upload(png),{status:409});
+  const turn=claimTurn(root,token);
+  assert.deepEqual(turn.document,withImage);
+  assert.deepEqual(readFileSync(turn.imageFiles[asset]),png);
+  assert.deepEqual(turn.userChanges.added,[image.id]);
+  await assert.rejects(finishTurn(root,token,{...withImage,marks:[{...image,asset:'0'.repeat(64)}]}),{status:400});
+  await finishTurn(root,token,turn.document);
+  assert.deepEqual(board('read').document,withImage);
+  assert.equal(board('read').imageFiles,undefined);
+  assert.deepEqual(boardImage(root,'cedar',id,{asset}),png);
 });
 
 test('a chat board never appears in the workspace, even under the same owner and title',async t=>{

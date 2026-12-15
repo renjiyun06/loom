@@ -7,7 +7,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
 import {root} from '../../src/tools/paths.mjs';
-import {createWorkspaceBoard,workspaceBoard} from '../../src/tools/board-workspace.mjs';
+import {createWorkspaceBoard,workspaceBoard,claimTurn,finishTurn} from '../../src/tools/board-workspace.mjs';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
 
@@ -25,8 +25,12 @@ const linkMetadata=createLinkMetadata(businessRoot,async url=>{
   if (url.pathname==='/blocked') throw Error('Site unavailable');
   return {title,image};
 });
+const submissions=[];
 const handler=createHandler({origin,username:'test',passwordSalt:'00'.repeat(16),
-  passwordHash:'00'.repeat(32),loginSessions,businessRoot,linkMetadata},{state:async()=>({messages:[],busy:false})});
+  passwordHash:'00'.repeat(32),loginSessions,businessRoot,linkMetadata},{
+  state:async()=>({messages:[],busy:false}),
+  dispatchBoard:async token=>submissions.push(token),
+});
 server.on('request',(req,res)=>{
   if (req.headers.host!==new URL(site).host) return handler(req,res);
   if (req.url==='/hours') visits.push(req.headers.referer);
@@ -53,9 +57,32 @@ const paste=(text,target='body')=>page.evaluate((text,target)=>{
   clipboardData.setData('text/plain',text);
   return !document.querySelector(target).dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
 },text,target);
+const pasteImage=(target='body',bad=false,width=180)=>page.evaluate(async (target,bad,width)=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=width; canvas.height=width/2;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#217395';
+  ctx.fillRect(0,0,120,90);
+  const clipboardData=new DataTransfer();
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve));
+  clipboardData.items.add(new File([bad?'invalid':blob],'截图.png',{type:'image/png'}));
+  clipboardData.setData('text/plain','https://source.invalid/');
+  return !document.querySelector(target).dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+},target,bad,width);
+async function checkPixels(selector) {
+  await page.waitForSelector(selector+'[href^="blob:"]',{visible:true});
+  assert.deepEqual(await page.$eval(selector,async el=>{
+    const image=new Image();
+    image.src=el.href.baseVal;
+    await image.decode();
+    const ctx=document.createElement('canvas').getContext('2d');
+    ctx.drawImage(image,0,0);
+    return [image.width,image.height,...ctx.getImageData(1,1,1,1).data,ctx.getImageData(160,1,1,1).data[3]];
+  }),[180,90,33,115,149,255,0]);
+}
 const saved=()=>page.waitForFunction(()=>{
-  const r=document.querySelector('.bs-editor loom-chat-board')?.record;
-  return r?.revision && !r.dirty && !r.saving;
+  const viewer=document.querySelector('.bs-editor loom-chat-board'), r=viewer?.record;
+  return r?.revision && !r.dirty && !r.saving && !viewer.webPages.pasting;
 });
 const read=()=>workspaceBoard(businessRoot,'main',id,'read').document.marks;
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1,JSON.stringify({actual:a,expected:b}));
@@ -79,14 +106,21 @@ try {
   await page.mouse.move(x,y);
   await page.mouse.move(10,10);
   assert.equal(await paste(address),false);
+  assert.equal(await pasteImage(),false);
   await page.mouse.move(x,y);
   await page.$eval('.bs-editor loom-chat-board',v=>v.setViewOnly(true));
   assert.equal(await paste(address),false);
+  assert.equal(await pasteImage(),false);
   await page.$eval('.bs-editor loom-chat-board',v=>v.setViewOnly(false));
   assert.equal(await paste('javascript:alert(1)'),false);
   assert.equal(await paste(address+'\n'+address),false);
   assert.equal(await paste(address,'.board-text-editor input'),false);
   assert.equal(await paste(address,'.board-text-editor textarea'),false);
+  assert.equal(await pasteImage('.board-text-editor textarea'),false);
+  assert.equal(await pasteImage('body',true),true);
+  await saved();
+  assert.deepEqual(read(),[]);
+  assert.match(await page.$eval('.board-paste-feedback',n=>n.textContent),/无法读取图片/);
   assert.equal(await paste('  '+address+'\n'),true);
   await page.waitForSelector(card+' img',{visible:true});
   assert.equal(await page.$(card+' iframe'),null);
@@ -190,9 +224,80 @@ try {
   await page.keyboard.up('Control');
   await saved();
   assert.deepEqual(read(),beforeClear);
+  const photo='.bs-editor .diagram-image image';
+  await page.mouse.move(right,bottom);
+  assert.equal(await pasteImage('body',false,4608),true);
+  await saved();
+  const large=await box(photo);
+  near(large.width,2*large.height);
+  assert.ok(large.width<=small.width*.6+1 && large.x+large.width<small.x+small.width &&
+    large.y+large.height<small.y+small.height);
+  assert.equal(await page.$eval(photo,async el=>{
+    const img=new Image();
+    img.src=el.href.baseVal;
+    await img.decode();
+    return img.width;
+  }),4096);
+  await page.keyboard.down('Control');
+  await page.keyboard.press('z');
+  await page.keyboard.up('Control');
+  await saved();
+  assert.deepEqual(read(),beforeClear);
+  const px=Math.round(small.x+small.width*.31),py=Math.round(small.y+small.height*.42);
+  await page.mouse.move(px,py);
+  assert.equal(await pasteImage(),true);
+  await saved();
+  const pasted=read().at(-1);
+  assert.equal(pasted.type,'image');
+  const imageAPI=origin+'/api/board-space/main/'+id+'/images';
+  const headers={Authorization:'Bearer '+loginSessions.issue(origin),Origin:origin};
+  assert.equal((await fetch(imageAPI+'/'+pasted.asset)).status,401);
+  assert.equal((await fetch(imageAPI+'/'+pasted.asset,{headers:{...headers,Origin:'https://other.invalid'}})).status,403);
+  assert.equal((await fetch(imageAPI,{method:'POST',headers,body:'not an image'})).status,415);
+  assert.ok(!requests.includes('https://source.invalid/'));
+  await checkPixels(photo);
+  const pos=await box(photo);
+  near(pos.x,px); near(pos.y,py); near(pos.width,2*pos.height);
+  await drag(px+15,py+15,21,-14);
+  await saved();
+  const shifted=await box(photo);
+  near(shifted.x,px+21); near(shifted.y,py-14);
+  const corner=await box('.diagram-image [data-resize]');
+  await drag(corner.x+corner.width/2,corner.y+corner.height/2,36,18);
+  await saved();
+  const resized=await box(photo);
+  near(resized.x,shifted.x); near(resized.y,shifted.y);
+  near(resized.width,shifted.width+36); near(resized.height,resized.width/2);
+  await page.keyboard.press('Delete');
+  await saved();
+  assert.deepEqual(read(),beforeClear);
+  await page.keyboard.down('Control');
+  await page.keyboard.press('z');
+  await page.keyboard.up('Control');
+  await saved();
+  await checkPixels(photo);
+  await page.reload();
+  await saved();
+  await checkPixels(photo);
+  const reopened=await box(photo);
+  for (const key of ['x','y','width','height']) near(reopened[key],resized[key]);
+  const submitted=page.waitForResponse(r=>r.url().endsWith('/'+id+'/submit'));
+  await page.click('.bs-editor .bs-submit');
+  assert.equal((await submitted).status(),202);
+  await page.waitForSelector('.bs-editor .bs-submit[aria-busy="true"]');
+  const [token]=submissions;
+  const turn=claimTurn(businessRoot,token);
+  assert.equal(turn.document.marks.at(-1).asset,pasted.asset);
+  const png=readFileSync(turn.imageFiles[pasted.asset]);
+  assert.equal(png.readUInt32BE(16),180);
+  await finishTurn(businessRoot,token,turn.document);
+  await page.waitForSelector('.bs-editor .bs-submit[aria-busy="false"]');
+  await checkPixels(photo);
+  await page.click('.bs-collapse');
+  await checkPixels('loom-board-preview .diagram-image image');
   assert.deepEqual(errors,[]);
   assert.deepEqual(visits,[undefined,undefined]);
-  console.log('OK: pointer paste, icon/title, new tab, shift selection, move/resize, undo, cached restoration, thumbnail, zoom and fallback.');
+  console.log('OK: link and image paste, alpha, pointer placement, selection, move/resize, undo, reload, previews, zoom and fallback.');
 } catch (error) {
   console.error(page.url(),errors,requests,(await page.evaluate(()=>document.body.innerText)).slice(0,300));
   await snap('failure');

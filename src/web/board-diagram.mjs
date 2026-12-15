@@ -91,6 +91,22 @@ export function renderShape(mark, screen, scale, selected, withHandle) {
   g.append(svg('path', {d: path, class: 'diagram-paper'}));
   ink(g, path, mark);
   if (mark.label) g.append(labelNode(mark));
+  return frame(g, mark, scale, selected, withHandle);
+}
+export function renderImage(mark, screen, scale, selected, withHandle, images) {
+  const g = groupAt(mark, screen, scale, 'image');
+  const width = mark.width * unit, height = mark.height * unit;
+  const image = svg('image', {class: 'diagram-paper', x: -width / 2, y: -height / 2, width, height,
+    'pointer-events': 'all', 'aria-label': '粘贴的图片'});
+  const unavailable = svg('text', {class: 'image-error', 'text-anchor': 'middle', 'dominant-baseline': 'central',
+    'font-size': Math.min(15, height / 3, width / 8)});
+  unavailable.textContent = '图片加载失败';
+  image.onerror = () => g.classList.add('image-unavailable');
+  g.append(image, unavailable);
+  images?.attach(mark.asset, image);
+  return frame(g, mark, scale, selected, withHandle);
+}
+function frame(g, mark, scale, selected, withHandle) {
   if (selected) {
     const gap = (3 * unit) / scale,
       x = (mark.width * unit) / 2 + gap,

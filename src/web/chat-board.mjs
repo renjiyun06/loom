@@ -149,7 +149,7 @@ function notify(r) {
 async function refresh(r) {
   // A standalone pan changes only the viewport. A returned document can arrive mid-drag.
   const editing = () => [...r.views].some(v => (v.drag && !(r.standalone && v.drag.action === 'pan')) ||
-    !v.noteForm.hidden || v.spatialApi?.editing);
+    !v.noteForm.hidden || v.spatialApi?.editing || v.webPages?.pasting);
   if (r.loading || r.dirty || r.saving || editing()) return;
   r.loading = true;
   let changed = false;
@@ -1567,7 +1567,7 @@ class ChatBoard extends BoardScene {
       m = r.doc.marks.find((mark) => mark.id === id);
     // Unlabelled, unconnected shapes can be parts of a drawing (for example flower petals).
     const freePoint = r.doc.geometry.nodes.some(node => node.id === id && node.type === 'point');
-    const mobileShape = m?.type === 'web' || m?.type === 'shape' && (m.label ||
+    const mobileShape = m?.type === 'web' || m?.type === 'image' || m?.type === 'shape' && (m.label ||
       r.doc.marks.some(link => link.type === 'connector' && (link.from === id || link.to === id)));
     const panGesture = e.button === 1 || (this.mode === 'select' && e.altKey);
     const ids = this.mode === 'select' && !panGesture && !this.viewOnly && !r.conflict
@@ -1706,7 +1706,7 @@ class ChatBoard extends BoardScene {
     } else if (stroke) action = 'stroke';
     else if (n?.type === 'point') action = 'point';
     else if (m?.type === 'text') action = 'note';
-    else if (m?.type === 'shape' || m?.type === 'web') action = e.target.closest('[data-resize]') ? 'resize' : 'move-shape';
+    else if (['shape', 'web', 'image'].includes(m?.type)) action = e.target.closest('[data-resize]') ? 'resize' : 'move-shape';
     else if (m?.type === 'stroke') action = 'move-stroke';
     if (this.mode === 'select' && m && ['shape', 'connector', 'text'].includes(m.type)) {
       this.appearance = m.appearance ?? 'clean';
@@ -1789,8 +1789,17 @@ class ChatBoard extends BoardScene {
           const web = mark.type === 'web';
           const bounds = web ? linkBounds(original, paperUnit) : original;
           const left = bounds.x - bounds.width / 2, top = bounds.y + bounds.height / 2;
-          mark.width = Math.max(web ? Math.min(bounds.width, 144 / this.scale) : 20 / this.scale, bounds.width + dx);
-          mark.height = web ? mark.width * linkSize.height / linkSize.width : Math.max(16 / this.scale, bounds.height - dy);
+          if (mark.type === 'image') {
+            // Project the drag onto the diagonal, keeping the opposite corner fixed.
+            const {width, height} = bounds;
+            const min = Math.min(1, 24 / (this.scale * Math.max(width, height)));
+            const factor = Math.max(min, 1 + (dx * width - dy * height) / (width ** 2 + height ** 2));
+            mark.width = width * factor;
+            mark.height = height * factor;
+          } else {
+            mark.width = Math.max(web ? Math.min(bounds.width, 144 / this.scale) : 20 / this.scale, bounds.width + dx);
+            mark.height = web ? mark.width * linkSize.height / linkSize.width : Math.max(16 / this.scale, bounds.height - dy);
+          }
           mark.x = left + mark.width / 2;
           mark.y = top - mark.height / 2;
         } else if (a.action === 'move-stroke')
@@ -1839,7 +1848,7 @@ class ChatBoard extends BoardScene {
       if (a.doubleClick && !a.moved && !this.record.conflict && this.record.doc === (a.original ?? a.doc)) {
         const mark = this.record.doc.marks.find(m => m.id === a.id);
         if (mark.type === 'text') this.resumeNote(mark, e);
-        else this.editLabel(mark);
+        else if (mark.type === 'shape') this.editLabel(mark);
       }
     }
   }
@@ -1864,6 +1873,7 @@ export function mountBoardEditor(slot, session, id, api, url, extraControls, dic
       removeReference(scope,id);
     },
     async prepare() {
+      if (slot.webPages.pasting) throw new Error('正在粘贴图片，请稍后再提交。');
       if (slot.replay || slot.drag) throw new Error('请先完成画板上的编辑。');
       const selection = await messageReference(scope);
       if (!r.doc || r.error || r.saving || r.dirty) throw new Error(r.error || '请等画板保存完成。');

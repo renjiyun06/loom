@@ -99,6 +99,13 @@ export function documentOf(doc, creating, {standalone = false} = {}) {
       '画板对象标识无效。',
     );
     ids.add(mark.id);
+    if (mark.type === 'image') {
+      check(standalone && doc.spatial === undefined, '图片仅适用于独立二维画板。');
+      const {id, asset, x, y, width, height} = mark;
+      check(typeof asset === 'string' && /^[a-f0-9]{64}$/.test(asset), '画板图片标识无效。');
+      check([x, y, width, height].every(coordinate) && width > 0 && height > 0, '图片的位置或大小无效。');
+      return {id, type: 'image', asset, x, y, width, height};
+    }
     if (mark.type === 'web') {
       check(standalone && doc.spatial === undefined, '网页仅适用于独立二维画板。');
       const url = boardWebURL(mark.url);

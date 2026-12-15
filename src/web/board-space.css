@@ -132,6 +132,11 @@ loom-board-preview svg {
 .bs-editor :is(.board-stage,.board-canvas,.board-spatial-viewport) { flex: 1; min-height: 0; }
 .bs-editor .board-surface:not([data-spatial-annotations] .board-surface) { flex: 1; min-height: 0; height: 0; }
 .board-web-layer { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
+.board-paste-feedback:not(:empty) {
+  position: absolute; bottom: .75rem; left: 50%; transform: translateX(-50%); pointer-events: none;
+  width: max-content; max-width: 90%; padding: .35rem .65rem; border-radius: var(--radius-md);
+  background: var(--surface); border: var(--border-width) solid var(--line); font-size: var(--type-caption);
+}
 :is([data-replaying], [data-spatial-inline]) .board-web-layer { display: none; }
 .board-web-card {
   position: absolute; top: 0; left: 0; transform-origin: 0 0; box-sizing: border-box;

@@ -29,7 +29,8 @@ import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {acknowledgeBoardChanges, boardOperation, checkedBoardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
-import {listBoards, workspaceBoard, failTurn, pendingTurns} from '../tools/board-workspace.mjs';
+import {listBoards, workspaceBoard, boardImage, failTurn, pendingTurns} from '../tools/board-workspace.mjs';
+import {boardImageLimit} from './board-images.mjs';
 import {boardWebURL} from './board-web.mjs';
 import {createLinkMetadata} from './board-link-metadata.mjs';
 import {decisionUsage} from '../tools/decision-usage.mjs';
@@ -71,6 +72,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
   ['/board-space.mjs', ['board-space.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-images.mjs', ['board-images.mjs', 'text/javascript; charset=utf-8']],
   ['/board-web.mjs', ['board-web.mjs', 'text/javascript; charset=utf-8']],
   ['/board-dictation.mjs', ['board-dictation.mjs', 'text/javascript; charset=utf-8']],
   ['/board-space.css', ['board-space.css', 'text/css; charset=utf-8']],
@@ -854,6 +856,19 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         const target = boardWebURL(data?.url);
         if (!target) throw new WebError(400, '请使用不含登录信息的 HTTP 或 HTTPS 网址。');
         return respond(response, 200, await linkMetadata(target, data.resolve === true));
+      }
+      const image = /^\/api\/board-space\/([\w.-]+)\/([a-f0-9]{24})\/images(?:\/([a-f0-9]{64}))?$/.exec(url.pathname);
+      if (image) {
+        const [,session,id,asset]=image;
+        if (method==='GET' && asset) {
+          const png=boardImage(businessRoot,session,id,{asset});
+          response.writeHead(200,{'Content-Type':'image/png','Content-Length':png.length}).end(png);
+          return;
+        }
+        if (method!=='POST' || asset) throw new WebError(405,'不支持的画板图片操作。');
+        if (request.headers['content-type']!=='image/png') throw new WebError(415,'请上传 PNG 图片。');
+        const png=await bodyOf(request,boardImageLimit);
+        return respond(response,200,boardImage(businessRoot,session,id,{png}));
       }
       const route = /^\/api\/board-space\/([\w.-]+)\/([a-f0-9]{24})(?:\/(submit|status|archive|restore))?$/.exec(url.pathname);
       if (!route) throw new WebError(404,'找不到画板。');

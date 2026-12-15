@@ -74,6 +74,10 @@ export class BoardWebPages {
     this.layer = document.createElement('div');
     this.layer.className = 'board-web-layer';
     board.surface.after(this.layer);
+    this.feedback = document.createElement('div');
+    this.feedback.className = 'board-paste-feedback';
+    this.feedback.setAttribute('role', 'status');
+    this.layer.after(this.feedback);
     const track = ({clientX, clientY}) => { this.pointer = {clientX, clientY}; };
     for (const area of [board.surface, this.layer]) {
       area.addEventListener('pointermove', track);
@@ -106,8 +110,17 @@ export class BoardWebPages {
   disconnect() {
     document.removeEventListener('paste', this.paste);
     this.pointer = null;
+    this.pasting = null;
+    this.report('');
     this.cards.clear();
     this.layer.replaceChildren();
+  }
+
+  // A footer would resize the canvas and displace the world point under the pointer.
+  report(text, temporary = false) {
+    clearTimeout(this.dismiss);
+    this.feedback.textContent = text;
+    if (temporary) this.dismiss = setTimeout(() => this.report(''), 4500);
   }
 
   paste = event => {
@@ -118,28 +131,64 @@ export class BoardWebPages {
     const hit = document.elementFromPoint(pointer.clientX, pointer.clientY);
     if (!surface.contains(hit) && !this.layer.contains(hit)) return;
     const data = event.clipboardData;
-    const url = boardWebURL(data.getData('text/plain').trim()) || boardWebURL(data.getData('text/uri-list').trim());
-    if (!url) return;
+    // Browsers often put both the pixels and the source URL on the clipboard.
+    const file = [...data.files].find(file => file.type.startsWith('image/')) ??
+      [...data.items].find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
+    const url = !file && (boardWebURL(data.getData('text/plain').trim()) || boardWebURL(data.getData('text/uri-list').trim()));
+    if (!file && !url) return;
     const matrix = surface.getScreenCTM(), bounds = surface.getBoundingClientRect();
     if (!matrix || matrix.a <= 0 || matrix.d <= 0 || !bounds.width || !bounds.height) return;
     const [left, top] = board.world(board.location(pointer));
+    event.preventDefault();
+    if (this.pasting) return;
+    if (record.doc.marks.length >= 500) return this.report('画板对象数量已达上限。', true);
+    this.report('');
+    surface.focus({preventScroll: true});
+    if (file) {
+      void this.pasteImage(file, left, top, matrix, bounds);
+      return;
+    }
     const {width: w, height: h} = linkSize;
     const factor = Math.min(1, bounds.width / (2*w), bounds.height / (2*h)) / board.scale;
     const width = w * factor / matrix.a, height = h * factor / matrix.d;
     const mark = {id: this.markId(), type: 'web', url: url.href,
       x: left + width/2, y: top - height/2, width, height};
-    event.preventDefault();
-    if (record.doc.marks.length >= 500) {
-      board.tip = '画板对象数量已达上限。';
-      board.status();
-      return;
-    }
     if (!['hand', 'select'].includes(board.mode)) board.setMode('hand');
-    surface.focus({preventScroll: true});
     this.pasted = mark.id;
     board.rememberView();
     board.commit({...record.doc, marks: [...record.doc.marks, mark]}, mark.id);
   };
+
+  async pasteImage(file, left, top, matrix, bounds) {
+    const {board, pointer} = this, {record, scale, images} = board;
+    this.report('正在粘贴图片…');
+    const pending = this.pasting = images.upload(file);
+    try {
+      const {asset, width: w, height: h, png} = await pending;
+      if (this.pasting !== pending || !board.isConnected) return;
+      if (board.viewOnly || board.replay || board.drag || record.preview || record.conflict ||
+          record.doc.spatial || !board.noteForm.hidden || record.doc.marks.length >= 500)
+        throw new Error('画板正在编辑或已更新，请重新粘贴。');
+      const factor = Math.min(1, bounds.width * .6 / w, bounds.height * .6 / h);
+      const sx = scale * matrix.a, sy = scale * matrix.d;
+      const width = w * factor / sx, height = h * factor / sy;
+      // Keep the resize handle within reach even when pasting at the lower right.
+      left -= Math.max(0, pointer.clientX + w * factor + 10 - bounds.right) / sx;
+      top += Math.max(0, pointer.clientY + h * factor + 10 - bounds.bottom) / sy;
+      const mark = {id: this.markId(), type: 'image', asset,
+        x: left + width/2, y: top - height/2, width, height};
+      board.setMode('select');
+      board.rememberView();
+      images.remember(asset, png);
+      board.commit({...record.doc, marks: [...record.doc.marks, mark]}, mark.id);
+      this.report('');
+    } catch (error) {
+      if (this.pasting !== pending) return;
+      this.report(error.message || '图片粘贴失败，请重试。', true);
+    } finally {
+      if (this.pasting === pending) this.pasting = null;
+    }
+  }
 
   draw(marks, selected) {
     const {board, cards} = this;

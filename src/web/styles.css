@@ -234,7 +234,9 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .foot-angle { stroke-width: 1.5; }
 .board-point { cursor: pointer; fill: var(--board-color, var(--ink)); stroke: var(--background); stroke-width: 2; }
 .board-point.derived { fill: var(--background); stroke: var(--board-color, var(--ink)); }
-.board-point.free, .board-annotation, .diagram-shape, .board-stroke { cursor: grab; }
+.board-point.free, .board-annotation, .diagram-shape, .diagram-image, .board-stroke { cursor: grab; }
+.diagram-image .image-error { display: none; fill: var(--muted); pointer-events: none; }
+.diagram-image.image-unavailable .image-error { display: inline; }
 .board-point .hit { fill: transparent; stroke: none; }
 .board-point text, .board-annotation { font: var(--weight-semibold) 15px var(--font-ui); fill: var(--board-color, var(--ink)); paint-order: stroke; stroke: var(--background); stroke-width: 3px; }
 .board-point text { font-size: .9375rem; }

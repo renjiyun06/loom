@@ -1,7 +1,7 @@
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {lineStroke} from './board-ink.mjs';
 import {layoutBoardLabels} from './board-labels.mjs';
-import {svg, renderShape, renderConnector, paperUnit} from './board-diagram.mjs';
+import {svg, renderShape, renderImage, renderConnector, paperUnit} from './board-diagram.mjs';
 import {linkBounds, linkSize} from './board-web.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 import {bodyPose, bodyToWorld, markOwners} from './board-bodies.mjs';
@@ -291,6 +291,7 @@ export class BoardScene extends HTMLElement {
       else if (keepMissing) item(svg('g'), node, !['line', 'segment', 'circle', 'parallel', 'perpendicular'].includes(node.type));
     }
     const project = (p) => this.screen(p);
+    this.images?.retain(doc.marks);
     const nodes = new Map(doc.marks.filter((m) => m.type === 'shape').map((m) => [m.id, m]));
     for (const mark of doc.marks)
       if (mark.type === 'connector') {
@@ -310,6 +311,8 @@ export class BoardScene extends HTMLElement {
           ),
           mark,
         );
+      } else if (mark.type === 'image') {
+        item(renderImage(mark, project, this.scale, isSelected(mark.id), mark.id === resizeId, this.images), mark);
       } else if (mark.type === 'web') {
         const bounds = linkBounds(mark, paperUnit);
         const [x,y] = project([bounds.x, bounds.y]), w = bounds.width * this.scale, h = bounds.height * this.scale;

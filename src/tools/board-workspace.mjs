@@ -1,8 +1,10 @@
 import {DatabaseSync} from 'node:sqlite';
-import {randomBytes,randomUUID} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync} from 'node:fs';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {existsSync,mkdirSync,readFileSync,renameSync,writeFileSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {crc32} from 'node:zlib';
+import {boardImageEdge,boardImageLimit} from '../web/board-images.mjs';
 import {root} from './paths.mjs';
 import {BoardError,changes,checkDocumentLayout,documentOf} from './chat-boards.mjs';
 import {boardContext,boardSummary,reviseWork,setBoardArchived} from './board-context.mjs';
@@ -13,6 +15,56 @@ import {startBoardHistory,recordBoardTurn} from './board-versions.mjs';
 const filename=directory=>join(directory,'state','board-space','boards.sqlite');
 const busy=state=>state==='queued' || state==='running';
 const fail=(status,message)=>{throw new BoardError(status,message);};
+
+// Immutable files are shared by the draft, undo stack and all revisions of this board.
+const imageFile=(directory,id,asset)=>join(directory,'state','board-space','images',id,asset+'.png');
+// Accept the browser's non-interlaced, 8-bit RGB/RGBA output. Check the PNG
+// chunks before publishing an immutable asset, without inflating it in Node.
+function validPNG(png) {
+  if (!Buffer.isBuffer(png) || png.length>boardImageLimit || png.length<57 ||
+      png.toString('hex',0,16)!=='89504e470d0a1a0a0000000d49484452' ||
+      ![png.readUInt32BE(16),png.readUInt32BE(20)].every(n=>n>0 && n<=boardImageEdge) ||
+      png[24]!==8 || ![2,6].includes(png[25]) || png[26] || png[27] || png[28]) return false;
+  let data=false;
+  for (let offset=8;offset+12<=png.length;) {
+    const length=png.readUInt32BE(offset),end=offset+8+length;
+    if (end+4>png.length || crc32(png.subarray(offset+4,end))!==png.readUInt32BE(end)) return false;
+    const type=png.toString('latin1',offset+4,offset+8);
+    if (type==='IEND') return data && !length && end+4===png.length;
+    if (type==='IDAT' && length) data=true;
+    if (type==='IHDR' && offset!==8) return false;
+    offset=end+4;
+  }
+  return false;
+}
+
+export function boardImage(directory,session,id,{asset,png}) {
+  const status=workspaceBoard(directory,session,id,'status');
+  if (status.archivedAt) fail(423,'画板已归档，请恢复后再打开。');
+  if (asset!==undefined) {
+    if (typeof asset!=='string' || !/^[a-f0-9]{64}$/.test(asset)) fail(404,'找不到画板图片。');
+    const file=imageFile(directory,id,asset);
+    if (!existsSync(file)) fail(404,'找不到画板图片。');
+    return readFileSync(file);
+  }
+  if (busy(status.state)) fail(409,'正在等待会话交回画板。');
+  if (!validPNG(png)) fail(400,'画板图片格式或大小无效。');
+  const hash=createHash('sha256').update(png).digest('hex');
+  const file=imageFile(directory,id,hash);
+  if (!existsSync(file)) {
+    mkdirSync(dirname(file),{recursive:true});
+    const temporary=file+'.'+randomUUID()+'.tmp';
+    writeFileSync(temporary,png,{flag:'wx'});
+    renameSync(temporary,file);
+  }
+  return {asset:hash};
+}
+
+function checkImages(directory,id,document) {
+  for (const mark of document.marks)
+    if (mark.type==='image' && (!id || !existsSync(imageFile(directory,id,mark.asset))))
+      fail(400,'请使用已粘贴到这块画板的图片。');
+}
 
 // Ranges use the same UTF-16 positions as the textarea. Only these fragments
 // are eligible for correction; never ask the model to reproduce typed text.
@@ -59,6 +111,7 @@ export async function createWorkspaceBoard(directory,session,input) {
   if (typeof session!=='string' || !/^[A-Za-z0-9_][\w.-]{0,127}$/.test(session))
     fail(400,'画板需要所属会话。');
   const document=documentOf(input,true,{standalone:true});
+  checkImages(directory,null,document);
   await checkDocumentLayout(document);
   const id=randomBytes(12).toString('hex');
   return transaction(directory,db=>{
@@ -111,7 +164,9 @@ export function workspaceBoard(directory,session,id,operation,input={},recording
     if (busy(current.state)) fail(409,'正在等待会话交回画板。');
     if (current.revision!==input.baseRevision) fail(409,'画板已经变化，请先载入最新版。');
     if (operation==='save') {
-      const draft=JSON.stringify(documentOf(input.document,false,{standalone:true}));
+      const document=documentOf(input.document,false,{standalone:true});
+      checkImages(directory,id,document);
+      const draft=JSON.stringify(document);
       db.prepare(`UPDATE boards SET draft=nullif(?,document),revision=revision+1,updated=?,state='idle',
         work=json_insert(coalesce(work,'{}'),'$.discussedAt',updated) WHERE id=?`)
         .run(draft,Date.now(),id);
@@ -160,6 +215,9 @@ export function claimTurn(directory,token) {
     if (!row) return null;
     const previous=JSON.parse(row.document);
     const document=JSON.parse(row.draft ?? row.document);
+    // Only the owning worker receives paths, never the draft, browser or history.
+    const images=document.marks.filter(m=>m.type==='image');
+    const imageFiles=Object.fromEntries(images.map(m=>[m.asset,imageFile(directory,row.id,m.asset)]));
     db.prepare("UPDATE boards SET state='running' WHERE token=?").run(token);
     const submission=JSON.parse(row.submission) ?? {instruction:'',revision:row.revision-1,
       boardContext:boardSummary('space',row.session,row.id,row.base,document.title,row.work)};
@@ -168,7 +226,7 @@ export function claimTurn(directory,token) {
       delete submission.speechRanges;
     }
     return {session:row.session,id:row.id,title:document.title,...submission,previousRevision:row.base,previous,document,
-      userChanges:changes(previous,document),selectedIds:JSON.parse(row.selected)};
+      ...(images.length?{imageFiles}:{}),userChanges:changes(previous,document),selectedIds:JSON.parse(row.selected)};
   });
 }
 
@@ -227,6 +285,7 @@ export async function finishTurn(directory,token,answer,workUpdate,archive=false
   return transaction(directory,db=>{
     const before=db.prepare("SELECT * FROM boards WHERE token=? AND state='running'").get(token);
     if (!before) fail(409,'这次处理已结束，画板未被覆盖。');
+    checkImages(directory,before.id,document);
     const submission=JSON.parse(before.submission);
     if (submission?.dictationId || (submission?.speechRanges?.length && !submission.correctedInstruction))
       fail(409,'画板语音说明尚未纠正。');

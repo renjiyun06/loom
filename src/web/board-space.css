@@ -120,10 +120,7 @@ loom-board-preview svg {
 }
 .bs-editor :is(.board-stage,.board-canvas,.board-spatial-viewport) { flex: 1; min-height: 0; }
 .bs-editor .board-surface:not([data-spatial-annotations] .board-surface) { flex: 1; min-height: 0; height: 0; }
-.bs-editor :is(.board-controls,loom-board-replay) { max-height: 55%; overflow: auto; }
-.bs-panel:has(.bs-activity-panel:not([hidden])) .bs-editor .board-controls {
-  max-height: max(3rem, calc(100% - 4rem));
-}
+.bs-editor loom-board-replay { max-height: 55%; overflow: auto; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .bs-tile[data-open] { width: calc(100% - 1rem); }
   .bs-chat { display: grid; width: var(--business-tool-size); height: var(--business-tool-size); color: var(--ink); }

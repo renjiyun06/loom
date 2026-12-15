@@ -99,7 +99,6 @@ export async function testBoardWriting(browser, origin, run, token, document) {
     );
     assert.ok(frames.every((f) => f.coverage > 0 && f.visible && f.next === 'hidden'));
     assert.ok(frames[0].coverage < frames[1].coverage && frames[1].coverage < frames[2].coverage);
-    await page.click('.board-tools-toggle');
     await page.click('button[aria-label="字体"]');
     const fontTrigger = 'select[aria-label="书写字体"] ~ .picker-field';
     async function pickFont(value) {

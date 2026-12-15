@@ -259,7 +259,32 @@ try {
   assert.equal(await page.$eval(history,n=>n.hidden),true);
   const bar=await box(toggle);
   assert.ok(Math.abs(bar.y+bar.height-beforeEdit.y-beforeEdit.height)<2);
+  const checkFloatingTools=async()=>{
+    const canvas=await box('.bs-editor .board-surface'), zoom=await box('.bs-editor .board-command-items');
+    const dock=await box('.bs-editor .board-tools'), stage=await box('.bs-editor .board-stage');
+    assert.equal(canvas.height,stage.height);
+    assert.ok(Math.abs(dock.x+dock.width/2-canvas.x-canvas.width/2)<1 && dock.width<canvas.width);
+    for(const inset of [zoom.y-canvas.y,canvas.x+canvas.width-zoom.x-zoom.width,canvas.y+canvas.height-dock.y-dock.height])
+      assert.ok(inset>0 && inset<=12,JSON.stringify({canvas,zoom,dock}));
+  };
+  await checkFloatingTools();
   await snap('detail');
+  const more='.bs-editor .board-more', palette='.bs-editor .board-palette';
+  const beforeMenu=await box('.bs-editor .board-surface');
+  await page.click(more);
+  assert.deepEqual(await box('.bs-editor .board-surface'),beforeMenu);
+  assert.deepEqual(await page.$$eval(palette+' .board-palette-title',nodes=>nodes.map(n=>n.textContent)),['几何作图','变换','测量与标记']);
+  const menu=await box(palette), dock=await box('.bs-editor .board-tools');
+  assert.ok(menu.y>=beforeMenu.y && menu.y+menu.height<dock.y);
+  await snap('tools');
+  await page.click(palette+' [data-tool="rotation"]');
+  assert.equal(await page.$eval(palette,n=>n.hidden),true);
+  assert.equal(await page.$eval('.bs-editor .board-parameter input',n=>n.value),'60');
+  await page.click('.bs-editor [data-tool="select"]');
+  await page.click(more);
+  await page.click('.bs-panel .bs-handle');
+  assert.equal(await page.$eval(more,n=>n.ariaExpanded),'false');
+  assert.deepEqual(await box('.bs-editor .board-surface'),beforeMenu);
   await page.click('.bs-submit');
   await page.waitForSelector('.bs-message:not([hidden])');
   assert.equal(calls.length,0);
@@ -348,7 +373,21 @@ try {
   assert.ok(await page.$eval('.bs-editor [data-object="mB"]',n=>n.getBoundingClientRect().right<=innerWidth));
   assert.equal(await page.$('.bs-question'),null);
   assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'cedar');
+  await checkFloatingTools();
   await snap('phone-detail');
+  await page.tap(more);
+  await page.waitForSelector(palette,{visible:true});
+  await snap('phone-tools');
+  const phoneMenu=await box(palette), phoneView=await box('.bs-editor .board-command-items');
+  assert.ok(phoneMenu.y>=phoneView.y+phoneView.height);
+  if(await page.$eval(palette,n=>n.scrollHeight>n.clientHeight)){
+    const x=phoneMenu.x+phoneMenu.width/2, y=phoneMenu.y+phoneMenu.height*.75;
+    await page.touchscreen.touchStart(x,y);
+    for(const dy of [25,60,100]) await page.touchscreen.touchMove(x,y-dy);
+    await page.touchscreen.touchEnd();
+    await page.waitForFunction(s=>document.querySelector(s).scrollTop>0,{},palette);
+  }
+  await page.tap(more);
   await page.tap(toggle);
   await page.waitForSelector(history+' .chat-turn[data-turn-id="cedar"]',{visible:true});
   const activityBox=await box(history);
@@ -362,6 +401,7 @@ try {
   await new Promise(resolve=>setTimeout(resolve,140));
   await page.touchscreen.touchEnd();
   assert.deepEqual(await box(primary),{...phonePanel,width:phonePanel.width-48,height:phonePanel.height-70});
+  await checkFloatingTools();
   assert.equal(workspaceBoard(businessRoot,'cedar',id,'status').state,'failed');
   assert.equal(calls.length,2);
   const rect=await (await page.$('.bs-submit')).boundingBox();

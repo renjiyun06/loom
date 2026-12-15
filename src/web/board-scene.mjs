@@ -43,7 +43,7 @@ export function geometryBounds(values, include) {
 }
 
 export class BoardScene extends HTMLElement {
-  fitDocument(doc, geometryExtent, marks = doc?.marks) {
+  fitDocument(doc, geometryExtent, marks = doc?.marks, verticalInset = 31) {
     const w = this.surface.clientWidth,
       h = this.surface.clientHeight;
     if (!doc || w < 1 || h < 1) return;
@@ -69,7 +69,7 @@ export class BoardScene extends HTMLElement {
     this.center = [(loX + hiX) / 2, (loY + hiY) / 2];
     this.scale = Math.max(
       1e-10,
-      Math.min(200, (w - 64) / Math.max(1, hiX - loX), (h - 62) / Math.max(1, hiY - loY)),
+      Math.min(200, (w - 64) / Math.max(1, hiX - loX), (h - 2 * verticalInset) / Math.max(1, hiY - loY)),
     );
     this.fitted = true;
   }

@@ -163,9 +163,7 @@ async function testProofTools(browser, origin, run, token) {
       mountBoard(board,'main',id,api,()=>'/api/boards');
     },id);
     await page.waitForSelector('.board-point');
-    if (await page.$eval('.board-tools-toggle',b=>b.getAttribute('aria-expanded')==='false'))
-      await page.click('.board-tools-toggle');
-    await page.click('button[aria-label="作图"]');
+    await page.click('.board-more');
     const markTool='button[aria-label="标等角"]', measureTool='button[aria-label="量角"]';
     async function clickPoint(id) {
       const at=await page.$eval('[data-object="'+id+'"] circle.hit',circle=>{
@@ -184,6 +182,7 @@ async function testProofTools(browser, origin, run, token) {
     assert.deepEqual(saved.parents,parents);
     assert.equal(saved.type,'equalAngles');
     assert.equal(saved.count,1);
+    await page.click('.board-more');
     await page.click(measureTool);
     for (const id of parents.slice(0,3)) await clickPoint(id);
     await page.waitForSelector('[data-measure-kind="angle"] text');

@@ -233,18 +233,13 @@ function btn(name, fn) {
   n.onclick = fn;
   return n;
 }
-const geometryTools = new Set([
-  'point',
-  'segment',
-  'line',
-  'midpoint',
-  'circle', 'arc', 'extension',
-  'perpendicular',
-  'foot',
-  'parallel',
-  'intersection', 'rotation', 'translation', 'reflection', 'dilation',
-  'length', 'equalAngles', 'angle', 'ratio', 'ticks', 'arrows', 'rightAngle',
-]);
+const geometryGroups = [
+  ['几何作图', ['point', 'segment', 'line', 'midpoint', 'circle', 'arc', 'extension', 'intersection',
+    'perpendicular', 'foot', 'parallel']],
+  ['变换', ['rotation', 'translation', 'reflection', 'dilation']],
+  ['测量与标记', ['length', 'angle', 'ratio', 'rightAngle', 'equalAngles', 'ticks', 'arrows']],
+];
+const geometryTools = new Set(geometryGroups.flatMap(([, keys]) => keys));
 const tools = {
   select: '选择',
   ...shapes,
@@ -253,7 +248,7 @@ const tools = {
   segment: '线段',
   line: '直线',
   midpoint: '中点',
-  circle: '圆', arc: '圆弧', compass: '截取半径作圆', extension: '延长线段',
+  circle: '圆', arc: '圆弧', extension: '延长线段',
   perpendicular: '垂线',
   foot: '作垂足',
   parallel: '平行线',
@@ -380,6 +375,7 @@ class ChatBoard extends BoardScene {
     }
   }
   disconnectedCallback() {
+    this.setPaletteOpen(false);
     this.stopReplay();
     this.releaseSpatial();
     this.phoneLayout?.removeEventListener('change', this.syncLayout);
@@ -411,17 +407,9 @@ class ChatBoard extends BoardScene {
     this.center = [0, 0];
     this.scale = paperUnit;
     const head = controlGroup('画板操作', 'board-head');
-    this.editBtn = iconButton('作图', 'pencil-ruler', () => {
-      if (this.hasAttribute('data-spatial-inline')) {
-        this.setSpatialTools(!this.hasAttribute('data-spatial-tools'));
-        return;
-      }
-      this.drawer.hidden = !this.drawer.hidden;
-      this.editBtn.setAttribute('aria-expanded', String(!this.drawer.hidden));
-      this.update();
-      if (this.drawer.hidden) this.setMode('select');
-      else this.drawer.querySelector('[data-tool][aria-pressed="true"]')?.focus({preventScroll: true});
-    });
+    this.editBtn = iconButton('作图', 'pencil-ruler', () =>
+      this.setSpatialTools(!this.hasAttribute('data-spatial-tools')));
+    this.editBtn.classList.add('board-spatial-edit');
     this.editBtn.setAttribute('aria-expanded', 'false');
     const full = iconButton('全屏', 'maximize-2', () => {
       if (document.fullscreenElement === this) document.exitFullscreen();
@@ -434,27 +422,58 @@ class ChatBoard extends BoardScene {
       full.setAttribute('aria-label', label);
     });
     head.append(this.editBtn, full, ...extraControls);
-    this.drawer = controlGroup('作图', 'board-tools');
-    this.drawer.hidden = true;
-    this.toolset = 'board';
-    const families = controlGroup('作图工具组', 'board-tool-group');
-    for (const [id, label, icon] of [['board', '白板工具', 'shapes'], ['geometry', '几何工具', 'drafting-compass']]) {
-      const b = iconButton(label, icon, () => { this.toolset = id; this.setMode('select'); });
-      b.dataset.toolset = id;
-      families.append(b);
-    }
-    const instruments = controlGroup('绘图工具', 'board-tool-group board-instruments');
-    for (const [key, name] of Object.entries(tools)) {
-      const b = iconButton(name, toolIcons[key], () => this.setMode(key), hints[key]);
-      b.dataset.tool = key;
-      instruments.append(b);
-    }
-    this.styles = controlGroup('画板样式', 'board-tool-group');
+    const dock = controlGroup('绘图工具', 'board-tools');
+    this.palette = controlGroup('更多绘图工具', 'board-palette');
+    this.palette.hidden = true;
+    this.palette.id = 'board-palette-' + ++boardViewCount;
+    this.moreButton = iconButton('更多工具', 'drafting-compass', () => this.setPaletteOpen(this.palette.hidden));
+    this.moreButton.classList.add('board-more');
+    this.moreButton.setAttribute('aria-controls', this.palette.id);
+    this.moreButton.setAttribute('aria-expanded', 'false');
+    this.moreButton.append(buttonIcon('chevron-up'));
+    this.dismissPalette = event => {
+      if (!this.palette.contains(event.target) && !this.moreButton.contains(event.target)) this.setPaletteOpen(false);
+    };
+    this.toolButtons = [];
+    const addTool = (group, key) => {
+      const button = iconButton(tools[key], toolIcons[key], () => {
+        if (geometryTools.has(key)) this.showAuxiliary = true;
+        this.setPaletteOpen(false);
+        this.setMode(key);
+        if (group !== dock) this.moreButton.focus({preventScroll: true});
+      }, hints[key]);
+      button.dataset.tool = key;
+      if (group !== dock) button.append(tools[key]);
+      group.append(button);
+      this.toolButtons.push(button);
+    };
+    for (const key of ['select', 'stroke', 'text', 'rectangle', 'ellipse', 'diamond', 'connector']) addTool(dock, key);
+    dock.append(this.moreButton);
+    this.showAuxiliary = Boolean(r.standalone);
+    this.auxiliaryToggle = iconButton('显示辅助对象', 'eye', () => {
+      this.showAuxiliary = !this.showAuxiliary;
+      this.update();
+    });
+    this.auxiliaryToggle.append('辅助对象');
+    this.styles = controlGroup('画板样式', 'board-styles');
     for (const [id, label, icon] of [['clean', '规整样式', 'slash'], ['sketch', '手绘样式', 'line-squiggle']]) {
-      const b = iconButton(label, icon, () => this.setAppearance(id));
+      const b = iconButton(label, icon, () => {
+        this.setAppearance(id);
+        this.setPaletteOpen(false);
+        this.moreButton.focus({preventScroll: true});
+      });
       b.dataset.appearance = id;
+      b.append(label);
       this.styles.append(b);
     }
+    this.palette.append(this.styles);
+    for (const [name, keys] of geometryGroups) {
+      const group = controlGroup(name, 'board-palette-group');
+      group.append(el('span', name, 'board-palette-title'));
+      for (const key of keys) addTool(group, key);
+      this.palette.append(group);
+    }
+    this.palette.append(this.auxiliaryToggle);
     this.parameter = el('label', null, 'board-parameter');
     this.parameterName = el('span');
     this.parameterInput = el('input');
@@ -492,7 +511,6 @@ class ChatBoard extends BoardScene {
       else delete term.references;
       this.commit(doc, term.id);
     });
-    this.drawer.append(families, instruments, this.parameter, this.styles, this.guideButton, this.linkButton);
     this.labelBtn = iconButton('改名称', 'file-pen-line', () => {
       const mark = r.doc?.marks.find((m) => m.id === this.selected);
       if (mark?.type === 'shape') {
@@ -509,7 +527,6 @@ class ChatBoard extends BoardScene {
       this.noteInput.focus();
       this.noteInput.select();
     });
-    this.drawer.append(this.labelBtn);
     this.tryWritingBtn = iconButton('试写', 'pen-line', () => this.tryWriting(), '按当前字体试写所选文字');
     this.editWritingBtn = iconButton('字体', 'type', () => {
       const mark = r.doc?.marks.find(m => m.id === this.selected);
@@ -520,13 +537,8 @@ class ChatBoard extends BoardScene {
     this.undoBtn.setAttribute('aria-keyshortcuts', 'Control+Z Meta+Z');
     this.deleteBtn.setAttribute('aria-keyshortcuts', 'Delete Backspace');
     this.editActions = controlGroup('编辑操作', 'board-edit-actions');
-    this.editActions.append(this.editWritingBtn, this.tryWritingBtn, this.undoBtn, this.deleteBtn);
-    this.drawer.onkeydown = (e) => {
-      if (e.key === 'Escape') {
-        this.editBtn.click();
-        this.editBtn.focus();
-      }
-    };
+    this.editActions.append(this.parameter, this.guideButton, this.linkButton, this.labelBtn,
+      this.editWritingBtn, this.tryWritingBtn, this.undoBtn, this.deleteBtn);
     this.surface = svg('svg', {
       class: 'board-surface',
       role: 'group',
@@ -632,17 +644,15 @@ class ChatBoard extends BoardScene {
       }),
     );
     foot.append(this.statusNode, this.retry);
-    const commands = controlGroup('画板工具栏', 'board-commands');
+    const commands = controlGroup('画板操作', 'board-commands');
     const controls = el('div', null, 'board-controls'), stage = el('div', null, 'board-stage');
     const items = el('div', null, 'board-command-items');
-    items.id = 'board-commands-' + ++boardViewCount;
-    this.drawer.id = items.id + '-tools';
+    // The spatial studio supplies its own drawing tools inside the frame.
+    items.id = 'board-commands-' + boardViewCount;
     const toggle = iconButton('展开画板工具', 'chevron-down', () => {
       const collapsed = controls.toggleAttribute('data-collapsed');
-      if (this.hasAttribute('data-spatial-inline')) {
-        if (collapsed) this.setSpatialTools(false);
-        this.syncReplayControls();
-      }
+      if (collapsed) this.setSpatialTools(false);
+      this.syncReplayControls();
       const label = collapsed ? '展开画板工具' : '收起画板工具';
       toggle.setAttribute('aria-expanded', String(!collapsed));
       toggle.setAttribute('aria-label', label);
@@ -653,7 +663,7 @@ class ChatBoard extends BoardScene {
     });
     toggle.append('工具');
     toggle.classList.add('board-tools-toggle');
-    toggle.setAttribute('aria-controls', items.id + ' ' + this.drawer.id);
+    toggle.setAttribute('aria-controls', items.id);
     toggle.setAttribute('aria-expanded', 'false');
     controls.setAttribute('data-collapsed', '');
     this.controls = controls;
@@ -662,9 +672,9 @@ class ChatBoard extends BoardScene {
     this.replayButton.append(el('span', '播放', 'board-play-label'), el('span', '立即播放', 'board-play-now'));
     const strip = el('div', null, 'board-strip');
     strip.append(this.replayButton, el('span', '等待自动播放', 'board-queue-label'), toggle);
-    items.append(zoom, this.editActions, head);
-    commands.append(strip, items);
-    controls.append(commands, this.drawer);
+    items.append(zoom, head);
+    commands.append(strip, items, this.editActions);
+    controls.append(commands, dock, this.palette);
     this.spatialSlot = el('div', null, 'board-spatial-viewport');
     this.spatialSlot.hidden = true;
     this.spatialImage = el('img');
@@ -698,8 +708,8 @@ class ChatBoard extends BoardScene {
         this.cancelDrag();
         touches.clear();
         pinch = null;
-        this.noteForm.hidden = this.drawer.hidden = true;
-        this.editBtn.setAttribute('aria-expanded', 'false');
+        this.noteForm.hidden = true;
+        this.setPaletteOpen(false);
       }
       this.update();
     };
@@ -781,6 +791,13 @@ class ChatBoard extends BoardScene {
       }
     };
     this.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !this.palette.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.setPaletteOpen(false);
+        this.moreButton.focus({preventScroll: true});
+        return;
+      }
       if (this.replay) {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -801,6 +818,16 @@ class ChatBoard extends BoardScene {
     });
     if (this.isConnected) this.connectedCallback();
     this.update();
+  }
+  setPaletteOpen(open) {
+    if (!this.palette || open === !this.palette.hidden) return;
+    this.palette.hidden = !open;
+    this.moreButton.setAttribute('aria-expanded', String(open));
+    for (const type of ['pointerdown', 'focusin']) {
+      if (open) document.addEventListener(type, this.dismissPalette, true);
+      else document.removeEventListener(type, this.dismissPalette, true);
+    }
+    if (open) this.palette.scrollTop = 0;
   }
   async startReplay() {
     const r = this.record;
@@ -848,6 +875,7 @@ class ChatBoard extends BoardScene {
     this.toggleAttribute('data-spatial-annotations', visible && Boolean(doc.marks.length || doc.geometry.nodes.length));
     const wasSpatial=this.hasAttribute('data-spatial-inline');
     this.toggleAttribute('data-spatial-inline', visible);
+    if (visible) this.setPaletteOpen(false);
     if (wasSpatial && !visible) {
       this.setSpatialTools(false);this.editBtn.disabled=false;this.replayButton.disabled=false;
     }
@@ -929,6 +957,7 @@ class ChatBoard extends BoardScene {
       this.setSpatialTools(false);
       this.spatialFrame.inert = true;
     }
+    this.setPaletteOpen(false);
     this.replay = document.createElement('loom-board-replay');
     this.replay.toggleAttribute('data-automatic', !focusControls);
     this.toggleAttribute('data-replaying', true);
@@ -1123,21 +1152,7 @@ class ChatBoard extends BoardScene {
     this.syncSpatial();
     this.syncReplayControls();
     if (this.inView) scheduleAutoReplay();
-    if (r.doc) {
-      if (!this.replay) this.surface.setAttribute('aria-label', r.doc.title);
-      if (!this.initialTools) {
-        this.toolset =
-          r.doc.geometry.nodes.length && !r.doc.marks.some((m) => m.type === 'shape') ? 'geometry' : 'board';
-        this.initialTools = true;
-        if (r.standalone && !r.doc.spatial) {
-          this.controls.querySelector('.board-tools-toggle').click();
-          this.drawer.hidden = false;
-          this.editBtn.setAttribute('aria-expanded', 'true');
-        }
-      }
-    }
-    // The active toolset can wrap to a second row in a standalone panel.
-    // Measure the drawing area after its controls have their final height.
+    if (r.doc && !this.replay) this.surface.setAttribute('aria-label', r.doc.title);
     this.status();
     if (r.doc && !this.fitted) this.fit();
     this.draw();
@@ -1152,7 +1167,7 @@ class ChatBoard extends BoardScene {
 
     this.deleteBtn.disabled = r.conflict || !this.noteForm.hidden;
     this.undoBtn.disabled = !r.undo.length || r.conflict || !this.noteForm.hidden;
-    this.undoBtn.hidden = !r.undo.length && this.drawer.hidden;
+    this.undoBtn.hidden = !r.undo.length;
     const object = r.doc?.geometry.nodes.find((n) => n.id === this.selected);
     const mark = r.doc?.marks.find((m) => m.id === this.selected);
     this.labelBtn.disabled =
@@ -1168,8 +1183,6 @@ class ChatBoard extends BoardScene {
       this.noteInput.after(this.fontChoice, this.writingDirection);
     }
     this.writingDirection.hidden = !this.fontChoice.value;
-    this.editActions.hidden = this.deleteBtn.hidden && this.undoBtn.hidden;
-    const geometric = this.toolset === 'geometry';
     const editing = this.mode === 'select', type = editing ? object?.type : this.mode;
     const param = {arc: ['sweep', '圆弧转角（°）', 180], rotation: ['angle', '角度（°）', 60], dilation: ['factor', '位似比', 0.5],
       equalAngles: editing && ['count', '等角弧数', 1], ticks: ['count', '刻痕数', 1], arrows: ['count', '箭头数', 1]}[type];
@@ -1197,21 +1210,26 @@ class ChatBoard extends BoardScene {
     this.linkButton.disabled = r.conflict || this.termTargets.length > 32;
     this.linkButton.title = this.termTargets.length ? '关联公式项' : '解除关联';
     this.linkButton.setAttribute('aria-label', this.linkButton.title);
-    this.styles.hidden = geometric && this.mode !== 'text' && mark?.type !== 'text';
-    for (const b of this.drawer.querySelectorAll('[data-toolset]'))
-      b.setAttribute('aria-pressed', String(b.dataset.toolset === this.toolset));
+    this.editActions.hidden = [...this.editActions.children].every(control => control.hidden);
+    this.auxiliaryToggle.hidden = !r.doc?.geometry.nodes.some(node => node.auxiliary);
+    this.auxiliaryToggle.setAttribute('aria-pressed', String(this.showAuxiliary));
     for (const b of this.styles.children) {
       b.disabled = !r.doc || r.conflict;
       b.setAttribute('aria-pressed', String(b.dataset.appearance === this.appearance));
     }
-    for (const b of this.drawer.querySelectorAll('[data-tool]')) {
-      const tool = b.dataset.tool;
-      b.hidden = geometryTools.has(tool) ? !geometric : (tool in shapes || tool === 'connector') && geometric;
-      b.setAttribute('aria-pressed', String(tool === this.mode));
+    for (const b of this.toolButtons) b.setAttribute('aria-pressed', String(b.dataset.tool === this.mode));
+    const active = geometryTools.has(this.mode);
+    if (this.moreButton.dataset.mode !== this.mode) {
+      this.moreButton.dataset.mode = this.mode;
+      this.moreButton.setAttribute('aria-pressed', String(active));
+      this.moreButton.title = active ? tools[this.mode] + ' · 更多工具' : '更多工具';
+      this.moreButton.firstChild.replaceWith(buttonIcon(active ? toolIcons[this.mode] : 'drafting-compass'));
     }
   }
   fit() {
-    this.fitDocument(this.record.doc);
+    // Reserve space above and below for the dock, point labels and selection handles.
+    const inset = Math.min(this.surface.clientHeight / 3, this.moreButton.offsetHeight + 40);
+    this.fitDocument(this.record.doc, undefined, undefined, Math.max(31, inset));
     this.checkAnnotationWidth = this.record.standalone && this.fitted;
   }
   location(e) {
@@ -1254,7 +1272,7 @@ class ChatBoard extends BoardScene {
     const isSelected = (id) => linked.has(id) ||
       (this.mode === 'select' && selectedIds.includes(id)) || id === this.selected || this.parents.includes(id);
     const resizeId = !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
-    this.renderDocument(doc, isSelected, resizeId, !this.drawer.hidden);
+    this.renderDocument(doc, isSelected, resizeId, this.showAuxiliary);
     if (this.checkAnnotationWidth) {
       this.checkAnnotationWidth = false;
       if (this.fitAnnotationWidth()) return this.draw();
@@ -1291,7 +1309,7 @@ class ChatBoard extends BoardScene {
     const freePoint = r.doc.geometry.nodes.some(node => node.id === id && node.type === 'point');
     const mobileShape = m?.type === 'shape' && (m.label ||
       r.doc.marks.some(link => link.type === 'connector' && (link.from === id || link.to === id)));
-    const panOnPhone = this.phoneLayout.matches && (r.conflict || !(freePoint || mobileShape));
+    const panOnPhone = this.phoneLayout.matches && this.mode === 'select' && (r.conflict || !(freePoint || mobileShape));
     const panGesture = e.button === 1 || (this.mode === 'select' && e.altKey);
     if (panGesture || panOnPhone || (this.mode === 'select' && !id)) {
       if (panGesture) e.preventDefault();

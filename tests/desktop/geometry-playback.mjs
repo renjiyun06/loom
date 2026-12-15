@@ -123,8 +123,7 @@ export async function testGeometryPlayback(browser, origin, run, token) {
     assert.deepEqual(ordinary, {midway: ['0°', '5'], highlighted: true, guide: '', end: ['90°', '6', 'none'],
       start: ['90°', '4'], resized: '6', saved: '4'});
     // Make a new image through the editor, then read the persisted mathematical construction.
-    await page.click('#test-math .board-tools-toggle');
-    await page.click('#test-math .board-head button');
+    await page.click('#test-math .board-more');
     await page.click('#test-math [data-tool="rotation"]');
     await page.$eval('#test-math .board-parameter input', el => { el.value = '-45'; });
     for (const point of [p, o]) {

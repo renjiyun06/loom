@@ -109,9 +109,7 @@ export async function testBoardConstruction(browser, origin, run, token) {
     assert.deepEqual(frames.touch, [true, true, '', '']);
     assert.deepEqual(frames.resize, frames.middle);
     assert.ok(frames.afterSeek && !frames.reduced[0]);
-    if (await page.$eval('.board-tools-toggle', el => el.getAttribute('aria-expanded') === 'false'))
-      await page.click('.board-tools-toggle');
-    await page.click('button[aria-label="作图"]');
+    await page.click('.board-more');
     await page.click('[data-tool="foot"]');
     for (const id of [p, ab]) {
       const [x,y] = await page.$eval('[data-object="'+id+'"] .hit', el => {

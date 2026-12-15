@@ -375,23 +375,33 @@ try {
   await page.$eval('#messageScroll', list => { list.scrollTop = list.scrollHeight; });
   await page.waitForFunction(() => !document.querySelector('loom-chat-board[data-replaying]'));
   await page.waitForSelector(panel + ' .board-point', {visible: true});
-  async function expandTools(view) {
-    const selector = view + ' .board-tools-toggle';
-    await page.waitForSelector(selector, {visible: true});
-    if (await page.$eval(selector, b => b.ariaExpanded === 'false')) await page.click(selector);
+  async function waitForTools(view) {
+    await page.waitForSelector(view + ' .board-more', {visible: true});
   }
-  async function checkCollapsed(view, hasReplay = true) {
-    const state = await page.$eval(view, board => {
-      const toggle = board.querySelector('.board-tools-toggle');
-      const box = toggle.getBoundingClientRect(), stage = board.querySelector('.board-canvas').getBoundingClientRect();
-      return [toggle.ariaExpanded, [...board.querySelectorAll('button')].filter(b => b.checkVisibility()).map(b => b.ariaLabel),
-        stage.right - box.right < 12 && box.top >= stage.bottom &&
-          (board.replayButton.hidden || board.replayButton.getBoundingClientRect().top >= stage.bottom)];
+  async function checkTools(view, hasReplay = true) {
+    await waitForTools(view);
+    const layout = await page.$eval(view, board => {
+      const rect = selector => board.querySelector(selector).getBoundingClientRect();
+      const canvas = rect('.board-surface'), dock = rect('.board-tools'), zoom = rect('.board-command-items');
+      return {
+        replay: board.replayButton.checkVisibility(),
+        closed: board.moreButton.ariaExpanded === 'false' && !board.palette.checkVisibility(),
+        right: canvas.right - zoom.right, top: zoom.top - canvas.top,
+        bottom: canvas.bottom - dock.bottom, offset: (canvas.left + canvas.right - dock.left - dock.right) / 2,
+        inside: dock.width < canvas.width && zoom.bottom < dock.top && rect('.board-stage').height === canvas.height,
+        labels: [...board.querySelectorAll('.board-command-items button')].filter(b => b.checkVisibility()).map(b => b.ariaLabel),
+        tools: [...board.querySelectorAll('.board-tools button')].filter(b => b.checkVisibility()).map(b => b.ariaLabel),
+      };
     });
-    assert.deepEqual(state, ['false', hasReplay ? ['回放绘制过程', '展开画板工具'] : ['展开画板工具'], true]);
+    assert.equal(layout.replay, hasReplay);
+    assert.ok(layout.closed && layout.inside && Math.abs(layout.offset) <= 1 &&
+      [layout.top, layout.right, layout.bottom].every(n => n > 0 && n <= 12), JSON.stringify(layout));
+    for (const label of ['缩小画布', '放大画布', '适应画布']) assert.ok(layout.labels.includes(label));
+    assert.ok(layout.labels.includes('全屏') || layout.labels.includes('退出全屏'));
+    assert.deepEqual(layout.tools, ['选择', '画笔', '文字', '矩形', '椭圆', '菱形', '箭头', '更多工具']);
   }
-  await checkCollapsed(panel);
-  await checkCollapsed(gallery);
+  await checkTools(panel);
+  await checkTools(gallery);
   assert.equal(await page.$eval('#railBoardList', list => list.children.length), 1);
   assert.equal(await page.$('[data-id="old-assistant"]'), null);
   const railLayout = await page.evaluate(() => {
@@ -424,25 +434,21 @@ try {
   assert.ok(titleBars.every(bar => bar.height === titleBars[0].height &&
     Math.abs(bar.inset - titleBars[0].inset) <= 1 && Math.abs(bar.center) <= 1.5), JSON.stringify(titleBars));
   const oldScroll = await page.$eval('#messageScroll', el => el.scrollTop);
-  await expandTools(gallery);
-  const galleryToggle = gallery + ' .board-tools-toggle';
-  assert.equal(await page.$eval(galleryToggle, button => getComputedStyle(button).outlineStyle), 'none');
-  await page.hover('#railBoardsTitle');
-  assert.deepEqual(await page.$eval(galleryToggle, button => [
-    button.ariaExpanded, button.querySelector('use').getAttribute('href'), getComputedStyle(button).backgroundColor,
-  ]), ['true', '#lucide-chevron-up', 'rgba(0, 0, 0, 0)']);
-  await page.keyboard.down('Shift');
+  await page.click(gallery + ' .board-more');
+  assert.ok(await page.$eval(gallery, board => board.palette.checkVisibility() && board.moreButton.ariaExpanded === 'true'));
   await page.keyboard.press('Tab');
-  await page.keyboard.up('Shift');
-  await page.keyboard.press('Tab');
-  assert.ok(await page.$eval(galleryToggle, button => button.matches(':focus-visible') && getComputedStyle(button).outlineStyle !== 'none'));
+  assert.ok(await page.$eval(gallery, board => board.palette.contains(document.activeElement)));
+  await page.keyboard.press('Escape');
+  assert.ok(await page.$eval(gallery, board => board.palette.hidden && document.activeElement === board.moreButton));
+  await page.click(gallery + ' .board-more');
   await page.click(gallery + ' .board-replay-open');
   await checkReplayStrip(gallery + '[data-replaying]');
   assert.equal(await page.$eval(gallery + ' loom-board-replay', p => Boolean(p.narration.enabled)), true);
   assert.equal(await page.$$eval('loom-chat-board[data-replaying]', boards => boards.length), 1);
   await page.keyboard.press('Escape');
   await page.waitForSelector(gallery + ':not([data-replaying]) .board-point', {visible: true});
-  await checkCollapsed(panel);
+  await checkTools(panel);
+  await checkTools(gallery);
   await page.click(gallery + ' button[aria-label="放大画布"]');
   assert.equal(await page.$eval('#messageScroll', el => el.scrollTop), oldScroll);
   const leftView = await page.$eval(panel, el => [el.scale, ...el.center]);
@@ -468,36 +474,15 @@ try {
   hasEarlierPage = false;
   await page.click('#jumpButton');
   const boardButton = (label) => panel + ' button[aria-label="' + label + '"]';
-  async function checkBottomToolbar() {
-    const layout = await page.$eval(panel, board => {
-      const stage = board.querySelector('.board-stage').getBoundingClientRect();
-      const toolbar = board.querySelector('[aria-label="画板工具栏"]');
-      const bounds = board.controls.getBoundingClientRect();
-      const tools = board.querySelector('.board-tools');
-      return {
-        right: stage.right - bounds.right,
-        bottom: stage.bottom - bounds.bottom,
-        gap: bounds.top - board.surface.getBoundingClientRect().bottom,
-        labels: [...toolbar.querySelectorAll('button')].filter(b => b.checkVisibility()).map(b => b.ariaLabel),
-        toolsBelowCanvas: tools.hidden || tools.getBoundingClientRect().top >= board.querySelector('.board-surface').getBoundingClientRect().bottom - 1,
-      };
-    });
-    assert.ok(layout.right >= 0 && layout.right <= 8 && layout.bottom >= 0 && layout.bottom <= 8 &&
-      Math.abs(layout.gap) <= 1, JSON.stringify(layout));
-    assert.ok(layout.toolsBelowCanvas);
-    for (const label of ['缩小画布', '放大画布', '适应画布', '作图']) assert.ok(layout.labels.includes(label));
-    assert.ok(layout.labels.includes('全屏') || layout.labels.includes('退出全屏'));
-  }
-  await expandTools(panel);
-  await checkBottomToolbar();
+  await checkTools(panel);
   assert.deepEqual(await page.$eval(panel + ' .board-commands .board-replay-open', b =>
     [b.checkVisibility(), b.innerText.trim(), b.querySelector('use')?.getAttribute('href'), b.ariaLabel, b.title]),
     [true, '播放', '#lucide-play', '回放绘制过程', '回放绘制过程']);
-  await page.focus(panel + ' .board-tools-toggle');
+  await page.focus(panel + ' .board-more');
   await page.keyboard.press('Enter');
-  await checkCollapsed(panel);
+  assert.ok(await page.$eval(panel, board => board.palette.checkVisibility()));
   await page.keyboard.press('Space');
-  await checkBottomToolbar();
+  await checkTools(panel);
   const percentage = () => page.$eval(panel + ' .board-zoom-value', (e) => e.textContent);
   const fittedPercentage = await percentage();
   const border = (selector) => page.$eval(selector, (e) => {
@@ -523,7 +508,7 @@ try {
   await page.mouse.wheel({deltaY: -60});
   await page.waitForFunction(top => document.querySelector('#messageScroll').scrollTop < top, {}, beforeReading);
   assert.equal(await percentage(), fittedPercentage);
-  await page.click(surface, {offset: {x: 12, y: 12}});
+  await page.click(surface, {offset: {x: 12, y: 74}});
   assert.deepEqual(await border(panel), inputFocus);
   const beforeZoom = await chatScroll();
   await page.mouse.wheel({deltaY: -60});
@@ -556,15 +541,11 @@ try {
   await page.click(boardButton('全屏'));
   await page.waitForSelector(boardButton('退出全屏'), {visible: true});
   assert.equal(await page.$eval(panel, (e) => document.fullscreenElement === e), true);
-  await checkBottomToolbar();
-  await page.click(boardButton('作图'));
-  await checkBottomToolbar();
-  await page.click(panel + ' .board-tools-toggle');
-  await checkCollapsed(panel);
-  await expandTools(panel);
-  await page.focus(panel + ' [data-tool="select"]');
+  await checkTools(panel);
+  await page.click(boardButton('更多工具'));
+  await page.focus(panel + ' [data-tool="rotation"]');
   await page.keyboard.press('Escape');
-  assert.equal(await page.$eval(boardButton('作图'), e => e.ariaExpanded), 'false');
+  await checkTools(panel);
   await page.click(boardButton('退出全屏'));
   await page.waitForFunction(() => !document.fullscreenElement);
   assert.deepEqual(
@@ -694,14 +675,10 @@ try {
     moved = run({operation: 'read', id});
   assert.notDeepEqual(original.values.g10, moved.values.g10);
   assert.deepEqual(moved.userChanges.modified, ['g1']);
-  await page.click(panel + ' .board-head button');
+  await page.click(boardButton('更多工具'));
   await page.click(panel + ' [data-tool="midpoint"]');
-  const toolStyle = await page.$eval(panel + ' [data-tool="midpoint"]', (e) => {
-    const s = getComputedStyle(e);
-    return [s.outlineWidth, s.outlineColor, s.color];
-  });
-  assert.deepEqual(toolStyle.slice(0, 2), inputFocus);
-  assert.equal(toolStyle[2], await page.$eval(panel, e => getComputedStyle(e).color));
+  assert.ok(await page.$eval(panel, board => board.palette.hidden && board.mode === 'midpoint' &&
+    board.moreButton.ariaPressed === 'true' && board.moreButton.title.includes('中点')));
   // Pick B and C without clicking the overlapping altitude.
   for (const id of ['g2', 'g3']) await page.mouse.click(...(await position(node(id) + ' circle.hit')));
   await saved(3);
@@ -716,6 +693,7 @@ try {
   assert.equal(await updated.evaluate(key => localStorage.getItem(key), omissionKey), '3');
   await mobileContext.close();
   await page.bringToFront();
+  await page.click(boardButton('更多工具'));
   await page.click(panel + ' [data-tool="segment"]');
   for (const id of ['g1', 'g11']) await page.mouse.click(...(await position(node(id) + ' circle.hit')));
   await saved(4);
@@ -724,7 +702,7 @@ try {
   assert.equal(read.document.geometry.nodes.at(-2).label, 'M');
   await page.click(panel + ' [data-tool="text"]');
   const b = await page.$eval(panel + ' .board-surface', (el) => el.getBoundingClientRect().toJSON());
-  await page.mouse.click(b.x + 35, b.y + 35);
+  await page.mouse.click(b.x + 35, b.y + 75);
   await page.type(panel + ' .board-note input', 'midpoint');
   await page.keyboard.press('Enter');
   await saved(5);
@@ -771,13 +749,11 @@ try {
     {},
     panel,
   );
-  await expandTools(panel);
-  await page.click(panel + ' .board-head button');
-  assert.equal(await page.$eval(boardButton('白板工具'), (e) => e.getAttribute('aria-pressed')), 'true');
+  await checkTools(panel, false);
   assert.equal(await page.$(panel + ' select'), null);
   assert.ok(await page.$$eval(panel + ' .board-tools button', (all) =>
     all.every(b => b.title && b.getAttribute('aria-label') && b.querySelector('svg') && !b.textContent)));
-  assert.equal(await page.$eval(panel + ' [data-tool="midpoint"]', (e) => e.hidden), true);
+  assert.equal(await page.$eval(panel + ' [data-tool="midpoint"]', e => e.checkVisibility()), false);
   const tool = async (key) => page.click(panel + ' [data-tool="' + key + '"]');
   const sketchButton = boardButton('手绘样式');
   async function canvasPoint(fx, fy) {
@@ -803,6 +779,7 @@ try {
   await place('rectangle', 'Client', 0.22, 0.45);
   await saved(3);
   await tool('ellipse');
+  await page.click(boardButton('更多工具'));
   await page.click(sketchButton);
   await page.mouse.click(...(await canvasPoint(0.74, 0.5)));
   await page.type(panel + ' .board-note input', 'Service');
@@ -867,22 +844,19 @@ try {
     }),
   );
   for (const [red, green, blue] of palette) assert.ok(red === green && green === blue);
-  await expandTools(panel);
-  await page.click(panel + ' .board-head button');
   await page.click(boardButton('删除所选'));
   await saved(9);
   const selectedRef = () =>
     page.evaluate(async () => (await import('/chat-board.mjs')).messageReference('main'));
   const beforeNavigation = await selectedRef();
   const previousPanel = '[data-id="board0-assistant"] loom-chat-board';
-  await expandTools(previousPanel);
-  await page.click(previousPanel + ' .board-head button');
+  await page.click(previousPanel + ' .board-more');
   await page.click(previousPanel + ' [data-tool="midpoint"]');
   await page.click(previousPanel + ' [data-tool="select"]');
   const corner = await page.$eval(previousPanel + ' .board-surface', (el) => {
     el.scrollIntoView({block: 'center', behavior: 'instant'});
     const r = el.getBoundingClientRect();
-    return [r.left + 12, r.top + 12];
+    return [r.left + 12, r.top + 74];
   });
   await page.mouse.move(...corner);
   const beforePan = await page.$eval(previousPanel, b => b.center);
@@ -903,20 +877,11 @@ try {
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.reload();
   await page.waitForSelector(panel + ' .diagram-paper', {visible: true});
-  const visibleControls = () =>
-    page.$eval(panel, (b) =>
-      [...b.querySelectorAll('button,input,select,.board-head,.board-foot')]
-        .filter((e) => e.checkVisibility())
-        .map((e) => e.ariaLabel),
-    );
-  // This board started blank, so there is no creation replay to offer.
-  assert.deepEqual(await visibleControls(), ['展开画板工具']);
-  await checkCollapsed(panel, false);
-  await page.tap(panel + ' .board-tools-toggle');
-  await page.waitForSelector(boardButton('适应画布'), {visible: true});
-  await page.tap(panel + ' .board-tools-toggle');
-  await page.waitForSelector(boardButton('展开画板工具'), {visible: true});
-  await checkCollapsed(panel, false);
+  await checkTools(panel, false);
+  await page.tap(panel + ' .board-more');
+  await page.waitForSelector(panel + ' .board-palette', {visible: true});
+  await page.tap(panel + ' .board-more');
+  await checkTools(panel, false);
   assert.equal(
     await page.$eval(panel + ' .board-surface', (e) => e.getAttribute('aria-label')),
     readDiagram().document.title,
@@ -936,7 +901,7 @@ try {
   assert.ok((await scale()) > oldScale * 1.6);
   assert.equal(readDiagram().revision, 9);
   assert.equal(await selectedRef(), null);
-  const panStart = await canvasPoint(0.08, 0.9);
+  const panStart = await blankPoint(panel);
   const cameraBefore = await page.$eval(panel, (e) => e.center);
   const single = (type, p) =>
     cdp.send('Input.dispatchTouchEvent', {type, touchPoints: p ? [{x: p[0], y: p[1], id: 1}] : []});
@@ -1014,11 +979,10 @@ try {
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
   await checkReplayStrip(panel + '[data-replaying]');
-  await page.waitForSelector(panel + ':not([data-replaying]) .board-tools-toggle', {visible: true});
+  await page.waitForSelector(panel + ':not([data-replaying]) .board-more', {visible: true});
   await page.waitForSelector(node('mlabel') + ' .diagram-label tspan', {visible: true});
-  await expandTools(panel);
-  await page.click(panel + ' .board-head button');
   await tool('text');
+  await page.click(boardButton('更多工具'));
   await page.click(sketchButton);
   await page.mouse.click(...(await canvasPoint(0.28, 0.24)));
   await page.keyboard.sendCharacter('中英 ABC 龘');
@@ -1123,7 +1087,7 @@ try {
   await waitForInk(node('mpen') + '[data-tracing]');
   await waitForInk(node('ma') + '[data-tracing] .diagram-ink');
   await waitForInk(node('mlink') + '[data-tracing] .diagram-ink');
-  await page.waitForSelector(panel + ':not([data-replaying]) .board-tools-toggle', {visible: true});
+  await page.waitForSelector(panel + ':not([data-replaying]) .board-more', {visible: true});
   await assertColors();
   const readColored = () => run({operation: 'read', id: colored.id});
   const wirePath = () => pathOf(node('mlink') + ' .diagram-hit');
@@ -1191,9 +1155,7 @@ try {
   await page.reload();
   await assertColors();
   assert.deepEqual(await page.$eval(panel, (e) => e.record.doc.marks), phoneEdits.document.marks);
-  await expandTools(panel);
-  await page.click(panel + ' .board-head button');
-  await page.click(boardButton('几何工具'));
+  await page.click(boardButton('更多工具'));
   await tool('point');
   await page.mouse.click(...(await canvasPoint(0.8, 0.8)));
   await saved(expectedRevision + 1);
@@ -1265,7 +1227,7 @@ try {
   await page.tap(selectedChip + ' button');
   assert.equal(await selectedRef(), null);
   assert.equal(await page.$eval('#draftBoardContext', e => e.hidden), true);
-  // Exercise the closed toolbar, board-scoped shortcuts and native text editing.
+  // Exercise the floating controls, board-scoped shortcuts and native text editing.
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
   await page.waitForSelector(node('ma') + ' .diagram-paper');
@@ -1314,8 +1276,7 @@ try {
   assert.ok(!readColored().document.marks.some(m => m.id === 'ma'));
   assert.ok(!readColored().document.geometry.nodes.some(n => n.id === 'g1'));
   assert.ok(readColored().document.marks.some(m => m.id === 'mb'));
-  await checkCollapsed(panel);
-  await expandTools(panel);
+  await checkTools(panel);
   await page.click(boardButton('撤销'));
   await saved(++editRevision);
   assert.deepEqual(readColored().document, baseline.document);
@@ -1351,6 +1312,8 @@ try {
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.waitForSelector(node('ma') + ' .diagram-paper', {visible: true});
   const [touchStart, touchEnd] = await selectionCorners();
+  assert.ok(await page.evaluate(p => document.elementFromPoint(...p)?.matches('.board-surface'), touchStart),
+    'Object controls should leave space to start a selection above the shape');
   await single('touchStart', touchStart);
   await page.waitForFunction(s => document.querySelector(s).drag?.action === 'marquee', {}, panel);
   await single('touchMove', touchEnd);
@@ -1371,7 +1334,6 @@ try {
   assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
   assert.equal(readColored().revision, editRevision);
   await page.tap(node('ma') + ' .diagram-paper');
-  await expandTools(panel);
   await page.tap(boardButton('删除所选'));
   await saved(++editRevision);
   assert.ok(!readColored().document.marks.some(m => m.id === 'ma'));
@@ -1380,8 +1342,6 @@ try {
   assert.deepEqual(readColored().document, baseline.document);
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.waitForSelector(node('ma') + ' .diagram-paper', {visible: true});
-  await expandTools(panel);
-  await page.click(boardButton('作图'));
   await tool('stroke');
   for (const height of [0.65, 0.75]) {
     const [x, y] = await canvasPoint(0.3, height);
@@ -1482,7 +1442,7 @@ try {
   const lastBoard = '#railBoardList > article:last-child loom-chat-board';
   const sourceButton = lastBoard + ' .board-head button[aria-controls="messageScroll"]';
   const expandButton = lastBoard + ' .board-head button[aria-controls="railBoardList"]';
-  await expandTools(lastBoard);
+  await waitForTools(lastBoard);
   assert.equal(await page.$('#railBoardList :is(h3, header)'), null);
   assert.equal(await page.$('#messageList loom-chat-board :is(.board-source, .board-rail-expand)'), null);
   const sourceIcon = () => page.$eval(sourceButton, button =>
@@ -1496,14 +1456,14 @@ try {
   const railView = () => page.$eval(lastBoard, board => {
     const list = document.getElementById('railBoardList');
     const chat = document.getElementById('messageScroll').getBoundingClientRect();
-    const surface = board.surface.getBoundingClientRect(), toolbar = board.querySelector('.board-commands').getBoundingClientRect();
-    return {height: surface.height, right: surface.right - toolbar.right, bottom: toolbar.top - surface.bottom,
+    const surface = board.surface.getBoundingClientRect(), toolbar = board.querySelector('.board-command-items').getBoundingClientRect();
+    return {height: surface.height, right: surface.right - toolbar.right, top: toolbar.top - surface.top,
       listTop: list.scrollTop, chatWidth: chat.width, chatTop: document.getElementById('messageScroll').scrollTop,
       full: !!document.fullscreenElement, scale: board.scale, visibleCards: [...list.children].filter(c => c.checkVisibility()).length};
   });
   const beforeExpand = await railView();
   const beforePanels = await panelBounds();
-  assert.ok(beforeExpand.right >= 0 && beforeExpand.right < 12 && beforeExpand.bottom >= 0 && beforeExpand.bottom < 12);
+  assert.ok(beforeExpand.right >= 0 && beforeExpand.right < 12 && beforeExpand.top >= 0 && beforeExpand.top < 12);
   await page.click(expandButton);
   const expanded = await railView();
   await assertBottomAligned(lastBoard);
@@ -1567,10 +1527,10 @@ try {
   await assertPanelChoices([false, true, false]);
   await page.click('#railBoardsTitle');
   await waitForBoardBottom();
-  await expandTools(lastBoard);
+  await waitForTools(lastBoard);
   await page.click(expandButton);
   await page.reload();
-  await expandTools(lastBoard);
+  await waitForTools(lastBoard);
   await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
   assert.equal((await railView()).visibleCards, 1);
   await assertPanelChoices([false, true, true]);
@@ -1581,7 +1541,7 @@ try {
   await chooseChat('main');
   await assertPanelChoices([false, true, false]);
   await page.click('#railBoardsTitle');
-  await expandTools(lastBoard);
+  await waitForTools(lastBoard);
   await page.waitForSelector(expandButton + '[aria-expanded="true"]', {visible: true});
   await page.click(expandButton);
   await page.click('#chatActivityToggle');
@@ -1590,7 +1550,7 @@ try {
   await assertPanelChoices([true, false, true]);
   await waitForBoardBottom();
   assert.equal((await railView()).visibleCards, 4);
-  await expandTools(lastBoard);
+  await waitForTools(lastBoard);
   await page.click(expandButton);
   const expandedCard = '#railBoardList > [data-expanded]';
   async function expectExpandedBoard(id) {
@@ -1609,20 +1569,20 @@ try {
   publishBoard(offlineBoard, 15);
   await page.goto(origin);
   await expectExpandedBoard(offlineBoard.id);
-  await expandTools(lastBoard);
+  await waitForTools(lastBoard);
   await page.click(expandButton);
   await waitForBoardBottom();
   await checkBoardColumn();
   const olderBoard = '#railBoardList loom-chat-board[data-board-id="' + nextBoard.id + '"]';
   await page.$eval(olderBoard, el => el.scrollIntoView({block: 'center'}));
-  await expandTools(olderBoard);
+  await waitForTools(olderBoard);
   await page.click(olderBoard + ' .board-rail-expand');
   publishBoard(run({...spec, key: 'pinned-board-test', message: 'pinned-board-test'}), 16);
   await page.waitForFunction(() => document.querySelector('#railBoardList').children.length === 7);
   await expectExpandedBoard(nextBoard.id);
   await page.reload();
   await expectExpandedBoard(nextBoard.id);
-  await expandTools(olderBoard);
+  await waitForTools(olderBoard);
   await page.click(olderBoard + ' .board-rail-expand');
   const oldFrame = run({operation: 'readReplay', id: geoReplay});
   assert.deepEqual(oldFrame.document, board.document);
@@ -1668,7 +1628,7 @@ try {
   const geometryBoard = '[data-id="board0-assistant"] loom-chat-board';
   const planBoard = '[data-id="legacy-plan"] loom-chat-board';
   const openReplay = async selector => {
-    await expandTools(selector);
+    await waitForTools(selector);
     const trigger = selector + ' .board-replay-open';
     await page.waitForSelector(trigger, {visible: true});
     await page.click(trigger);
@@ -1748,7 +1708,7 @@ try {
   const during = saveRemote(plan.id, editedPlan.revision, livePlan);
   await page.keyboard.press('Delete');
   await page.tap(control(planBoard, '继续播放'));
-  await page.waitForSelector(planBoard + ':not([data-replaying]) .board-tools-toggle', {visible: true});
+  await page.waitForSelector(planBoard + ':not([data-replaying]) .board-more', {visible: true});
   await page.waitForFunction(sel => document.querySelector(sel + ' .board-surface')?.textContent.includes('回放期间修改'), {}, planBoard);
   assert.deepEqual(await visibleObjects(planBoard), [client.id]);
   assert.deepEqual(run({operation: 'read', id: plan.id}).revision, during.revision);
@@ -1773,7 +1733,7 @@ try {
   assert.equal(await page.$eval(planBoard + ' .diagram-shape title', el => el.textContent), '回放期间修改');
   assert.equal(await page.$('[data-id="retired-replay"] .board-replay-open'), null);
   console.log('Passed real Mandarin audio, unified autoplay and narration on initial and repeat plays, manual sound, pause and step synchronization.');
-  console.log('Passed first-visible autoplay, controls below the canvas, reload persistence, manual replay and return to concurrent edits on desktop and phone.');
+  console.log('Passed first-visible autoplay, floating drawing tools and playback controls below the canvas, reload persistence, manual replay and return to concurrent edits on desktop and phone.');
   console.log('Passed live board appends at the bottom, while reading earlier boards and with one board expanded.');
   console.log('Passed independent panel preferences across reloads and expanded board restoration per chat.');
   console.log('Passed historical board navigation, live dual-view drag and cancellation, independent scroll, append order and chat switches.');

@@ -184,9 +184,8 @@ export async function testConstructionRules(browser, origin, run, token) {
       mountBoard(board,'main',id,async (url,opts) => (await fetch(url,opts)).json(),() => '/api/boards');
     },editorId);
     await page.waitForSelector('.board-point');
-    await page.click('.board-tools-toggle');
-    await page.click('button[aria-label="作图"]');
     async function construct(tool, ids, revision) {
+      await page.click('.board-more');
       await page.click('[data-tool="'+tool+'"]');
       for (const id of ids) {
         const xy = await page.$eval('[data-object="'+id+'"] .hit', el => {

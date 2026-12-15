@@ -1844,7 +1844,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   border: 1px solid #dbdbdb;
   border-radius: 5px;
 }
-#recordButton, .recording .composer-icon, loom-chat-board .board-mic, loom-chat-board .board-dictation button { color: #737373; }
+#recordButton, .recording .composer-icon { color: #737373; }
 #recordButton { width: 2.125rem; min-height: 2.25rem; }
 .recording .composer-icon { width: 1.75rem; min-height: 2rem; border-radius: 4px; }
 .tool-buttons > .recording .composer-icon svg { width: .875rem; height: .875rem; }

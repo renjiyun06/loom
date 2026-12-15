@@ -81,6 +81,13 @@ try {
   });
   const space='.bs-editor loom-chat-board', chatView='#messageList loom-chat-board';
   const note=' .board-dictation textarea';
+  const checkMic=async (selector,send='.bs-submit')=>{
+    const appearance=button=>page.$eval(selector+' '+button,el=>{
+      const css=getComputedStyle(el),icon=getComputedStyle(el.querySelector('svg'));
+      return [css.color,css.opacity,icon.stroke,icon.strokeWidth,icon.width,icon.height];
+    });
+    assert.deepEqual(await appearance('.board-mic:enabled'),await appearance(send+':enabled'));
+  };
   const record=async selector=>{
     await page.click(selector+' .board-mic');
     await page.waitForSelector(selector+' .board-mic-stop:enabled',{visible:true});
@@ -113,6 +120,8 @@ try {
   };
   await page.goto(origin+'/#boards/cedar/'+id);
   await page.waitForSelector(space+' .bs-submit:enabled',{visible:true});
+  await checkMic(space);
+  await snap('toolbar');
   await record(space);
   assert.ok(await page.$(space+' .bs-submit:disabled'));
   const boardStyle=await style(space);
@@ -197,6 +206,7 @@ try {
   await record(chatView);
   await page.click(chatView+' .board-mic-stop');
   await waitText(chatView,transcript);
+  await checkMic(chatView,'.board-note-send');
   assert.equal(sent.length,0);
   await snap('chat-dictated');
   await page.click(chatView+' .board-note-send');
@@ -210,6 +220,7 @@ try {
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
   await page.goto(origin+'/#boards/cedar/'+id);
   await page.waitForSelector(space+' .bs-submit:enabled');
+  await checkMic(space);
   await record(space);
   await pause(space);
   await snap('phone-paused');
@@ -232,6 +243,8 @@ try {
   await page.goto(origin+'/#boards/cedar/'+spatial.id);
   const studio=space+'[data-spatial-inline]';
   await page.waitForSelector(studio+' .board-controls[data-collapsed] .board-mic:enabled',{visible:true});
+  await checkMic(studio);
+  await snap('spatial-toolbar');
   transcript='书卓移到窗边';
   await record(studio);
   await pause(studio);

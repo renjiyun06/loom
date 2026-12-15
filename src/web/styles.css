@@ -262,8 +262,9 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
   color: var(--ink); caret-color: currentColor; user-select: text;
 }
 .board-text-editor textarea {
-  max-height: 100%; resize: none; white-space: pre; overflow: auto; scrollbar-width: thin;
+  max-height: 100%; resize: none; white-space: pre; overflow: auto; scrollbar-width: none;
 }
+.board-text-editor textarea::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .board-text-tools {
   position: absolute; bottom: .5rem; left: 50%; transform: translateX(-50%);
   width: max-content; max-width: calc(100% - 1rem); gap: .25rem;

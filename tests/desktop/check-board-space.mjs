@@ -839,15 +839,31 @@ try {
     assert.ok(await page.$eval(primary+' .board-text-editor textarea',input=>{
       const s=getComputedStyle(input);
       return s.appearance==='none' && s.backgroundColor==='rgba(0, 0, 0, 0)' && s.backgroundImage==='none' &&
-        s.borderWidth==='0px' && s.boxShadow==='none' && s.outlineStyle==='none' && s.caretColor===s.color;
+        s.borderWidth==='0px' && s.boxShadow==='none' && s.outlineStyle==='none' && s.caretColor===s.color &&
+        s.scrollbarWidth==='none';
     }));
     assert.equal(await box(primary+' .board-text-tools'),null);
     assert.ok(await page.$eval(primary+' .board-tools',n=>n.checkVisibility()));
+  };
+  const checkOverflow=async()=>{
+    const longLine='文字块'.repeat(40);
+    await page.keyboard.sendCharacter(longLine+'\n短行'.repeat(40)+'\n'+longLine);
+    await checkInline();
+    const field=primary+' .board-text-editor textarea';
+    assert.ok(await page.$eval(field,n=>n.scrollWidth>n.clientWidth && n.scrollHeight>n.clientHeight &&
+      n.clientWidth===n.offsetWidth && n.clientHeight===n.offsetHeight));
+    // The caret can still reveal either end without visible scrollbars.
+    await shortcut('Home');
+    await page.waitForFunction(s=>{const n=document.querySelector(s);return !n.scrollTop && !n.scrollLeft;},{},field);
+    await shortcut('End');
+    await page.waitForFunction(s=>{const n=document.querySelector(s);return n.scrollTop>0 && n.scrollLeft>0;},{},field);
+    await shortcut('a');
   };
   await page.tap(primary+' [data-tool="text"]');
   const phoneCanvas=await box(primary+' .board-surface');
   await page.tap(primary+' .board-surface');
   await checkInline();
+  await checkOverflow();
   await page.keyboard.sendCharacter('直接输入');
   await page.keyboard.press('Enter');
   await page.keyboard.sendCharacter('手机换行');
@@ -949,6 +965,7 @@ try {
   const writeY=cy+85;
   await page.mouse.click(cx,writeY);
   await checkInline();
+  await checkOverflow();
   await page.keyboard.sendCharacter('在这里写字');
   await shortcut('a');
   assert.deepEqual(await page.$eval(textInput,n=>[n.selectionStart,n.selectionEnd]),[0,'在这里写字'.length]);

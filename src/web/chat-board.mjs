@@ -4,6 +4,7 @@ import {BoardScene} from './board-scene.mjs';
 import {bodyPose} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
 import './board-replay.mjs';
+import {boardDictation} from './board-dictation.mjs';
 
 const records = new Map();
 let boardViewCount = 0;
@@ -212,9 +213,9 @@ async function flush(r) {
     notify(r);
   }
 }
-export async function messageReference(chat) {
+export async function messageReference(chat,onlyId) {
   for (const board of records.values()) {
-    if (board.chat !== chat) continue;
+    if (board.chat !== chat || (onlyId && board.id!==onlyId)) continue;
     for (const view of board.views) {
       view.finishText(true);
       view.spatialApi?.finishEdits();
@@ -222,7 +223,13 @@ export async function messageReference(chat) {
     if ([...board.views].some((view) => view.drag?.moved && view.drag.action !== 'pan'))
       throw new Error('请先完成正在进行的画板操作。');
     if (board.dirty || board.saving) await flush(board);
+    if (onlyId) {
+      if (!board.doc || board.error || !board.revision) throw new Error(board.error || '请等画板载入完成。');
+      const ref=draftReferences(chat).find(item=>item.id===onlyId);
+      return reference(onlyId,board.revision,selectionIds(ref));
+    }
   }
+  if (onlyId) throw new Error('请重新打开画板。');
   const [primary, ...others] = draftReferences(chat);
   return primary ? {...primary, ...(others.length ? {alsoSelected: others} : {})} : null;
 }
@@ -374,6 +381,7 @@ class ChatBoard extends BoardScene {
   }
   connectedCallback() {
     if (this.record) {
+      this.dictation?.connect();
       this.record.views.add(this);
       this.phoneLayout.addEventListener('change', this.syncLayout);
       this.syncLayout();
@@ -383,6 +391,7 @@ class ChatBoard extends BoardScene {
     }
   }
   disconnectedCallback() {
+    this.dictation?.disconnect();
     if (this.noteForm) this.finishText(true);
     this.setPaletteOpen(false);
     this.stopReplay();
@@ -404,8 +413,9 @@ class ChatBoard extends BoardScene {
       for (const view of this.record.views) view.draw();
     }
   }
-  init(r, phoneLayout, extraControls = []) {
+  init(r, phoneLayout, extraControls = [], dictation) {
     this.record = r;
+    this.dictation = dictation;
     this.addEventListener('focusout', event => {
       if (!this.contains(event.relatedTarget)) scheduleAutoReplay();
     });
@@ -647,7 +657,10 @@ class ChatBoard extends BoardScene {
       const strip = el('div', null, 'board-studio-strip');
       strip.append(toggle);
       commands.append(strip);
-    } else items.append(toggle);
+    } else {
+      if (dictation) items.append(dictation.mic);
+      items.append(toggle);
+    }
     items.append(el('span', '等待自动播放', 'board-queue-label'), this.replayButton);
     commands.append(items, this.editActions);
     controls.append(commands, dock, this.palette);
@@ -660,6 +673,7 @@ class ChatBoard extends BoardScene {
     canvas.append(this.surface, this.spatialSlot, this.noteForm);
     stage.append(canvas, controls);
     this.replaceChildren(stage, foot);
+    if (dictation) this.append(dictation.panel);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
       this.draw();
@@ -1644,7 +1658,7 @@ class ChatBoard extends BoardScene {
 }
 customElements.define('loom-chat-board', ChatBoard);
 // Share the drawing tools, with a selection scope separate from Chat.
-export function mountBoardEditor(slot, session, id, api, url, extraControls) {
+export function mountBoardEditor(slot, session, id, api, url, extraControls, dictation) {
   const scope = 'space:' + session + ':' + id;
   const key = scope + '/' + id;
   const cached = records.get(key);
@@ -1653,7 +1667,7 @@ export function mountBoardEditor(slot, session, id, api, url, extraControls) {
   records.set(key,r);
   slot.setAttribute('data-manual-replay','');
   slot.setAttribute('data-standalone','');
-  slot.init(r,window.matchMedia('not all'),extraControls);
+  slot.init(r,window.matchMedia('not all'),extraControls,dictation);
   return {
     refresh: () => refresh(r),
     resetSelection() {
@@ -1682,11 +1696,13 @@ export function mountBoard(
   chatPath,
   phoneLayout = window.matchMedia('(max-width: 52rem), (pointer: coarse) and (max-height: 32rem)'),
   extraControls,
+  sendBoardNote,
 ) {
   const key = chat + '/' + id;
   if (!records.has(key))
     records.set(key, {chat, id, api, url: chatPath('boards', chat), revision: 0, undo: [], views: new Set()});
-  slot.init(records.get(key), phoneLayout, extraControls);
+  const note=sendBoardNote && boardDictation('chat/'+key,api,{send:text=>sendBoardNote(chat,id,text)});
+  slot.init(records.get(key), phoneLayout, extraControls,note);
 }
 function visibleRefresh() {
   if (!document.hidden) for (const r of records.values()) if (r.views.size) refresh(r);

@@ -125,7 +125,7 @@ loom-board-preview svg {
   padding: .2rem; background: var(--surface); border: var(--border-width) solid var(--line);
   border-radius: var(--radius-dialog); box-shadow: var(--shadow-dialog);
 }
-.bs-editor [data-spatial-inline] .board-controls[data-collapsed] .board-head > :not(.bs-submit) { display: none; }
+.bs-editor [data-spatial-inline] .board-controls[data-collapsed] .board-head > :not(.bs-submit,.board-mic) { display: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .bs-tile[data-open] { width: calc(100% - 1rem); }
   .bs-chat { display: grid; width: var(--business-tool-size); height: var(--business-tool-size); color: var(--ink); }

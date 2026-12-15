@@ -2148,7 +2148,7 @@ function renderTable(lines, start) {
 let boardLoad;
 const boardModule = () => boardLoad ??= import("./chat-board.mjs");
 function openBoardView(slot, chat, id, extraControls) {
-  boardModule().then(module => module.mountBoard(slot, chat, id, api, chatPath, phoneNavigation, extraControls))
+  boardModule().then(module => module.mountBoard(slot, chat, id, api, chatPath, phoneNavigation, extraControls, sendBoardNote))
     .catch(() => { slot.textContent = "画板加载失败，请刷新后重试。"; });
 }
 
@@ -3480,8 +3480,10 @@ function finishRecording(draft, chunks, type) {
   }
 }
 
+window.addEventListener("loom-board-mic", event => { if (recording) event.preventDefault(); });
 async function startRecording(source, targetChat) {
   if (!authenticated || recording) return;
+  if (!window.dispatchEvent(new Event("loom-chat-mic",{cancelable:true}))) return showVoiceError("请先结束画板录音。");
   if (!canRecord) {
     showVoiceError(window.isSecureContext
       ? "这个浏览器不支持直接录音，可以选择已有的语音文件。"
@@ -3584,14 +3586,14 @@ function confirmRecording() {
   }
 }
 
-async function postChatMessage(destination, text, attachments, {audio, signal} = {}) {
+async function postChatMessage(destination, text, attachments, {audio, signal, onlyBoard} = {}) {
   const body = new FormData();
   body.set("text", text);
   if (destination === chatId && selectedModeIds) body.set("modes", JSON.stringify(selectedModeIds));
   const ref = (boardLoad || sessionStorage.getItem("loom-board:" + destination))
-    ? await (await boardModule()).messageReference(destination) : null;
+    ? await (await boardModule()).messageReference(destination, onlyBoard) : null;
   if (ref) body.set("board", JSON.stringify(ref));
-  const changes = visibleBoardChanges(destination);
+  const changes = onlyBoard ? [] : visibleBoardChanges(destination);
   body.set("boardChanges", JSON.stringify(changes));
   if (audio) body.set("audio", audio);
   for (const file of attachments) body.append("files", file);
@@ -3602,6 +3604,27 @@ async function postChatMessage(destination, text, attachments, {audio, signal} =
     !sent.some(item => item.id === change.id && item.revision >= change.revision));
   if (destination === chatId) renderDraftBoardReferences();
   return result;
+}
+
+// The board has its own editable draft. Don't attach the Chat composer's
+// unsent text, files, selections or pending edits from unrelated boards.
+async function sendBoardNote(destination, id, text) {
+  if (destination !== chatId || !canSendMessage(destination)) throw new Error("当前会话暂时无法发送，请稍后重试。");
+  const draft = chatDraft(destination);
+  const request = draft.pending = new AbortController();
+  updateComposer();
+  try {
+    await postChatMessage(destination, text, [], {onlyBoard:id, signal:request.signal});
+    if (destination === chatId) {
+      busy = true;
+      callQueue?.refresh();
+      stopPolling();
+      void refreshState();
+    }
+  } finally {
+    draft.pending = undefined;
+    if (!request.signal.aborted) updateComposer();
+  }
 }
 
 async function submitMessage(audio) {

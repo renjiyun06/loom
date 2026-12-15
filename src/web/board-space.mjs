@@ -1,5 +1,6 @@
 import {BoardScene} from './board-scene.mjs';
 import {mountBoardEditor} from './chat-board.mjs';
+import {boardDictation} from './board-dictation.mjs';
 
 const $ = id => document.getElementById('bs'+id);
 const keyOf = b => b.session+'/'+b.id;
@@ -555,6 +556,7 @@ function editBoard(tile,activityClient,watchActivity) {
   }
   const viewer=document.createElement('loom-chat-board');
   let closed=false, submitting=false, polling=false, state=null, editor;
+  const note=boardDictation(path,api,{onBusy:()=>syncSubmit()});
   const toggle=field('activity-toggle'), body=field('activity-panel');
   const label=toggle.querySelector('.chat-activity-summary');
   body.id='bs-activity-'+id;
@@ -587,7 +589,8 @@ function editBoard(tile,activityClient,watchActivity) {
     const failed=state?.state==='failed';
     const icon=busy ? 'working' : failed ? 'rotate-cw' : 'send';
     viewer.setViewOnly(busy);
-    submit.disabled=!state || busy;
+    note.lock(!state || busy);
+    submit.disabled=!state || busy || note.working;
     submit.setAttribute('aria-busy',String(busy));
     if (submit.dataset.icon===icon) return;
     submit.dataset.icon=icon;
@@ -601,6 +604,7 @@ function editBoard(tile,activityClient,watchActivity) {
     const returned=active(state?.state) && result.state==='idle';
     const first=!state;
     state=result;
+    note.sync(result);
     if (result.document) heading.textContent=result.document.title;
     if (first || returned || result.state==='idle') notice();
     syncSubmit();
@@ -630,7 +634,9 @@ function editBoard(tile,activityClient,watchActivity) {
     finally {polling=false;}
   }
   submit.onclick=async()=>{
-    if (submitting || !state || active(state.state)) return;
+    if (submitting || !state || active(state.state) || note.working) return;
+    const instruction=note.text;
+    if (instruction.length>8000) return notice('请将说明缩短到 8000 字以内。');
     submitting=true;
     notice();
     try {
@@ -639,8 +645,10 @@ function editBoard(tile,activityClient,watchActivity) {
       syncSubmit();
       const selection=await pending;
       if (closed) return;
-      if (!selection.selectedIds.length && !state.draft) throw new Error('请先修改画板或选中对象。');
-      const result=await api(path+'/submit',post(selection));
+      if (!selection.selectedIds.length && !state.draft && !instruction)
+        throw new Error('请先修改画板、选中对象或补充说明。');
+      const result=await api(path+'/submit',post({...selection,instruction}));
+      note.submitted(result.revision);
       update(result);
     } catch (e) {
       if (!closed) notice(e.message);
@@ -653,7 +661,7 @@ function editBoard(tile,activityClient,watchActivity) {
     }
   };
   field('editor').replaceChildren(viewer);
-  editor=mountBoardEditor(viewer,session,id,send,path,[submit]);
+  editor=mountBoardEditor(viewer,session,id,send,path,[note.mic,submit],note);
   syncSubmit();
   // Validation and retry notices must stay with the toolbar in fullscreen.
   viewer.prepend(message);

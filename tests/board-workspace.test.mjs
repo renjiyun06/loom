@@ -4,7 +4,8 @@ import {mkdtempDisposableSync,readdirSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {boardOperation,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
+import {acknowledgeBoardChanges,boardOperation,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
+import {boardContext} from '../src/tools/board-context.mjs';
 import {createWorkspaceBoard,workspaceBoard,listBoards,claimTurn,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
 
 const doc={title:'书房',marks:[
@@ -45,7 +46,7 @@ test('a chat board never appears in the workspace, even under the same owner and
   assert.deepEqual(pendingBoardChanges(root,'cedar'),[]);
 });
 
-test('only edits or selections can trigger a turn and selections belong to this draft',async t=>{
+test('empty turns are rejected and selections belong to this draft',async t=>{
   const {root,id,document,board}=await workspace(t);
   assert.throws(()=>board('submit',{baseRevision:1}),{status:400});
   const next=structuredClone(document);
@@ -125,4 +126,103 @@ test('each answer replaces the baseline in place, without chat storage or a turn
     assert.equal(rows.length,1);
     assert.deepEqual({...rows[0],document:JSON.parse(rows[0].document)},{document:answer,draft:null,selected:null,token:null});
   } finally {db.close();}
+});
+
+test('context belongs to the named session, source and pinned revision, with no implicit current board',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const chat=req=>boardOperation(root,'cedar',req);
+  const c=chat({operation:'create',message:'first',key:'desk',document:doc});
+  const query=req=>boardContext(root,{session:'cedar',...req});
+  const index=query({});
+  assert.equal(index.current,null);
+  assert.equal(index.recent.length,2);
+  const space=index.recent.find(b=>b.source==='space'), ref=index.recent.find(b=>b.source==='chat');
+  assert.equal(space.id,id);
+  assert.equal(ref.id,c.id);
+  assert.equal(query({session:'other'}).total,0);
+  assert.throws(()=>query({action:'read',session:'other',ref:space}),{status:400});
+  assert.throws(()=>query({action:'read',ref:{...space,source:'chat'}}),{status:404});
+  query({action:'remember',ref,update:{goal:'整理书房'},messageId:'chat1'});
+  query({action:'remember',ref:space,update:{confirmedConstraints:['保留椅子']},messageId:'chat2'});
+  assert.equal(query({query:'保留椅子'}).recent[0].source,'space');
+  assert.equal(query({query:'桌子'}).total,2);
+  chat({operation:'save',id:c.id,baseRevision:1,document:{...document,title:'书房新版'}});
+  const pinned=query({pinned:{id:c.id,revision:1,selected:'mOld'}}).current;
+  assert.equal(pinned.revision,1);
+  assert.equal(pinned.selected,'mOld');
+  const original=query({action:'read',ref:pinned});
+  assert.equal(original.document.title,'书房');
+  assert.equal(original.boardContext.goal,'整理书房');
+  assert.deepEqual(original.boardContext.confirmedConstraints,[]);
+  assert.throws(()=>query({action:'remember',ref:pinned,update:{goal:'覆盖'},messageId:'late'}),{status:409});
+  assert.equal(board('status').revision,1);
+});
+
+test('submit freezes speech, selection, document and work together. Only success publishes progress',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const ref={source:'space',id,revision:1};
+  const query=req=>boardContext(root,{session:'cedar',ref,...req});
+  const remember=update=>query({action:'remember',messageId:'chat-one',update});
+  remember({goal:'布局',confirmedConstraints:['椅子不动'],pending:['移动桌子']});
+  const edited=structuredClone(document);
+  edited.marks[0].x=8;
+  const draft=board('save',{baseRevision:1,document:edited});
+  assert.deepEqual(query({action:'read'}).document,document);
+  const input={baseRevision:draft.revision,instruction:'  再往左一点  ',selectedIds:['mDesk']};
+  const {token}=board('submit',input);
+  assert.throws(()=>remember({goal:'插队写入'}),{status:409});
+  const turn=claimTurn(root,token);
+  assert.equal(turn.instruction,'再往左一点');
+  assert.equal(turn.revision,draft.revision);
+  assert.deepEqual(turn.document,edited);
+  assert.deepEqual(turn.selectedIds,['mDesk']);
+  assert.deepEqual(turn.userChanges.modified,['mDesk']);
+  assert.deepEqual(turn.boardContext.confirmedConstraints,['椅子不动']);
+  assert.equal(turn.boardContext.sources.confirmedConstraints.sourceMessageId,'chat-one');
+  assert.equal(failTurn(root,token),true);
+  assert.equal(board('read').instruction,turn.instruction);
+  assert.equal(query({action:'read'}).boardContext.lastTurn,undefined);
+  const retry=board('submit',{...input,baseRevision:board('status').revision});
+  claimTurn(root,retry.token);
+  await assert.rejects(finishTurn(root,token,document,{goal:'迟到回复'}),{status:409});
+  const answer=structuredClone(edited);
+  answer.marks[0].x=7;
+  const result=await finishTurn(root,retry.token,answer,{summary:'桌子已左移',pending:[]});
+  assert.equal(board('read').instruction,'');
+  assert.throws(()=>query({action:'read'}),{status:409});
+  const latest=query({action:'read',ref:{...ref,revision:result.revision}});
+  assert.equal(latest.document.marks[0].x,7);
+  assert.equal(latest.boardContext.summary,'桌子已左移');
+  assert.deepEqual(latest.boardContext.pending,[]);
+  assert.deepEqual(latest.boardContext.confirmedConstraints,['椅子不动']);
+  assert.deepEqual(latest.boardContext.lastTurn.changes.modified,['mDesk']);
+  assert.equal(latest.boardContext.lastTurn.instruction,'再往左一点');
+  assert.equal(query({}).recent[0].lastTurn.modified,1);
+});
+
+test('an instruction may accompany an unchanged board and legacy rows are upgraded without a new baseline',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const db=new DatabaseSync(join(root,'state','board-space','boards.sqlite'));
+  try { db.exec('ALTER TABLE boards DROP COLUMN work; ALTER TABLE boards DROP COLUMN submission'); }
+  finally { db.close(); }
+  assert.equal(boardContext(root,{session:'cedar',query:'书房'}).recent[0].id,id);
+  for (const instruction of ['  ',42,'长'.repeat(8001)])
+    assert.throws(()=>board('submit',{baseRevision:1,instruction}),{status:400});
+  const turn=claimTurn(root,board('submit',{baseRevision:1,instruction:'标出入口'}).token);
+  assert.equal(turn.instruction,'标出入口');
+  assert.deepEqual(turn.previous,document);
+  assert.deepEqual(turn.document,document);
+});
+
+test('a later unsubmitted chat edit stays out of shared context even when acknowledgement is delayed',t=>{
+  const root=directory(t),session='cedar';
+  const first=boardOperation(root,session,{operation:'create',key:'a',message:'m1',document:doc});
+  const {id}=first;
+  for (const baseRevision of [1,2])
+    boardOperation(root,session,{operation:'save',id,baseRevision,document:{...first.document,title:'版本'+(baseRevision+1)}},'user');
+  assert.equal(boardContext(root,{session}).recent[0].revision,1);
+  acknowledgeBoardChanges(root,session,[{id,revision:2}]);
+  assert.equal(boardContext(root,{session}).recent[0].revision,2);
+  assert.equal(boardContext(root,{session,query:'版本3'}).total,0);
+  assert.equal(pendingBoardChanges(root,session)[0].revision,3);
 });

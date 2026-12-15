@@ -592,13 +592,24 @@ export function pendingBoardChanges(directory, chat) {
   }
 }
 
-export function acknowledgeBoardChanges(directory, chat, changes) {
-  if (!changes.length) return;
+export function touchChatBoard(db,chat,id,revision) {
+  db.exec(`CREATE TABLE IF NOT EXISTS board_context(
+    chat TEXT,id TEXT,shared INTEGER NOT NULL,updated INTEGER NOT NULL,work TEXT,PRIMARY KEY(chat,id))`);
+  db.prepare(`INSERT INTO board_context(chat,id,shared,updated) VALUES(?,?,?,?)
+    ON CONFLICT(chat,id) DO UPDATE SET shared=max(shared,excluded.shared),updated=excluded.updated`)
+    .run(chat,id,revision,Date.now());
+}
+
+export function acknowledgeBoardChanges(directory, chat, changes, selected=[]) {
+  if (!changes.length && !selected.length) return;
   const db = new DatabaseSync(path.join(directory, 'state', 'chat-boards', 'boards.sqlite'));
   try {
     db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
-    const clear = db.prepare('DELETE FROM pending_changes WHERE chat=? AND id=? AND revision<=?');
-    for (const ref of changes) clear.run(chat, ref.id, ref.revision);
+    if (changes.length) {
+      const clear = db.prepare('DELETE FROM pending_changes WHERE chat=? AND id=? AND revision<=?');
+      for (const ref of changes) clear.run(chat, ref.id, ref.revision);
+    }
+    for (const {id,revision} of [...changes,...selected]) touchChatBoard(db,chat,id,revision);
     db.exec('COMMIT');
   } finally {
     db.close();
@@ -753,6 +764,7 @@ function transactBoard(directory, chat, req, author, phase) {
         if (pending) return pending;
         row = {revision: (head?.revision ?? 0) + 1, author, doc};
         db.prepare('INSERT INTO boards VALUES(?,?,?,?,?)').run(chat, id, row.revision, author, doc);
+        if (author==='assistant') touchChatBoard(db,chat,id,row.revision);
         if (author === 'user') {
           db.exec(
             'CREATE TABLE IF NOT EXISTS pending_changes(chat TEXT,id TEXT,revision INTEGER,PRIMARY KEY(chat,id))',

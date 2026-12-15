@@ -55,7 +55,7 @@ try {
     assert.deepEqual(visible,[]);
     assert.equal(await frame.$eval('#view',el=>el.clientWidth===innerWidth && el.clientHeight===innerHeight),true);
     assert.deepEqual(await page.$$eval(container+' button',buttons=>buttons.filter(el=>el.checkVisibility())
-      .map(el=>el.getAttribute('aria-label'))),['展开画板工具','回放绘制过程']);
+      .map(el=>el.getAttribute('aria-label'))),['给画板添加语音说明','展开画板工具','回放绘制过程']);
   }
   async function expand(){await page.click(container+' [aria-label="展开画板工具"]');}
   async function collapse(){await page.click(container+' [aria-label="收起画板工具"]');}

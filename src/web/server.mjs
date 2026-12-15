@@ -69,6 +69,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
   ['/board-space.mjs', ['board-space.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-dictation.mjs', ['board-dictation.mjs', 'text/javascript; charset=utf-8']],
   ['/board-space.css', ['board-space.css', 'text/css; charset=utf-8']],
   ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],
   ['/board-tracks.mjs', ['board-tracks.mjs', 'text/javascript; charset=utf-8']],
@@ -231,6 +232,8 @@ const liveActions = {
   },
   businessInventory: () => gt('LMWebConversation businessInventory'),
   dispatchBoard: token => gt(`LoomBoardSpace dispatchTurn: ${smalltalkString(token)}`, 30000),
+  startBoardDictation: file => gt(`LoomGtVoice startBoardDictation: ${smalltalkString(file)}`, 90000),
+  boardDictation: id => gt(`LoomGtVoice boardDictation: ${smalltalkString(id)}`),
   worldTextStatus: () => gt('LoomWorldText status'),
   resizeWorldText: (group, desired) => gt(`LoomWorldText resize: ${smalltalkString(group)} to: ${desired}`, 30000),
   codeToken: () => gt('LoomCodeToken overview'),
@@ -401,6 +404,20 @@ function fileName(name) {
     .trim().slice(0, 140).replace(/[. ]+$/, '');
   if (!sanitized) return '附件';
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(sanitized) ? `_${sanitized}` : sanitized;
+}
+
+async function stageDictation(request,bridge) {
+  const type=(request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext=new Map([['audio/webm','webm'],['audio/mp4','m4a'],['audio/ogg','ogg'],
+    ['audio/wav','wav'],['audio/mpeg','mp3'],['audio/x-m4a','m4a']]).get(type);
+  if (!ext) throw new WebError(415,'请选择 WebM、M4A、OGG、WAV 或 MP3 录音。');
+  const bytes=await bodyOf(request,32*1024*1024);
+  if (!bytes.length) throw new WebError(400,'没有录到声音。');
+  await fs.mkdir(uploadRoot,{recursive:true});
+  const file=path.join(uploadRoot,'dictation-'+crypto.randomUUID()+'.'+ext);
+  await fs.writeFile(file,bytes,{flag:'wx'});
+  try { return await bridge.startBoardDictation(file); }
+  finally { await fs.unlink(file).catch(()=>{}); }
 }
 
 async function stageMessage(request, origin, bridge, resolveBoards) {
@@ -793,6 +810,14 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       '/api/artifacts', '/api/artifacts/open', '/api/business/material-description', '/api/business/mobius', '/api/reply-completions'].includes(url.pathname) &&
         (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))) {
       throw new WebError(403, '请求来源不匹配。');
+    }
+    const dictation=/^\/api\/board-dictation(?:\/([a-f0-9-]{36}))?$/.exec(url.pathname);
+    if (dictation) {
+      if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
+        throw new WebError(403,'请求来源不匹配。');
+      if (method==='POST' && !dictation[1]) return respond(response,202,await stageDictation(request,bridge));
+      if (method==='GET' && dictation[1]) return respond(response,200,await bridge.boardDictation(dictation[1]));
+      throw new WebError(405,'不支持的转写操作。');
     }
     if (url.pathname === '/api/board-space' || url.pathname.startsWith('/api/board-space/')) {
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
@@ -1238,7 +1263,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       if (!response.destroyed) response.writeHead(200, {'Content-Type': 'image/png'}).end(image);
     } else if (method === 'POST' && url.pathname === '/api/messages') {
-      let pending = [];
+      let pending = [], selectedBoards = [];
       const id = await stageMessage(request, requestOrigin, chat, (ref, shownChanges) => {
         const pin = (entry) => {
           if (!entry || !Number.isSafeInteger(entry.revision)) throw new WebError(400, '消息画板引用无效。');
@@ -1253,6 +1278,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
           const saved = pin(entry);
           selections.set(saved.id, saved);
         }
+        selectedBoards = [...selections.values()];
         pending = pendingBoardChanges(businessRoot, chatId);
         if (shownChanges) {
           // Send and acknowledge only revisions the composer showed. Later edits stay pending.
@@ -1269,7 +1295,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         return {...primary, ...(alsoSelected.length ? {alsoSelected} : {}), ...(alsoChanged.length ? {alsoChanged} : {})};
       });
       if (id?.error) throw new WebError(400, id.error);
-      try { acknowledgeBoardChanges(businessRoot, chatId, pending); }
+      try { acknowledgeBoardChanges(businessRoot, chatId, pending, selectedBoards); }
       catch (error) { console.error('Could not acknowledge submitted board changes:', error.message); }
       stateCaches.delete(chatId);
       queueCaches.clear();

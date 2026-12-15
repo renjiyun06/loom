@@ -55,7 +55,7 @@ service compile: 'index
  at: ''configured'' put: provider configured;
  at: ''recordingId'' put: (recorder ifNotNil: [ recorder at: ''id'' ]);
  at: ''playingId'' put: (player ifNotNil: [ player at: ''id'' ]);
- at: ''jobs'' put: (jobs values collect: [ :job |
+ at: ''jobs'' put: ((jobs values reject: [ :job | self isBoardDictation: job ]) collect: [ :job |
   job copy at: ''elapsed'' put: ((job at: ''state'') = ''recording''
    ifTrue: [ (DateAndTime now - (DateAndTime fromString: (job at: ''createdAt''))) asSeconds ]
    ifFalse: [ job at: ''duration'' ifAbsent: [ 0 ] ]); yourself ]);
@@ -232,6 +232,37 @@ service compile: 'pick
  | chosen |
 chosen := (LMPlatformTools run: host arguments: #(''pick'') timeout: 600) trimBoth.
 ^ chosen ifEmpty: [ Dictionary new ] ifNotEmpty: [ self import: chosen ]'.
+service compile: 'isBoardDictation: job
+ ^ (job at: ''source'' ifAbsent: [ nil ]) = ''board-dictation'''.
+service compile: 'startBoardDictation: path
+ "Use the audio queue without a conversation message or a Codex call."
+ ^ control critical: [ | receipt job |
+  closed ifTrue: [ self error: ''录音服务正在退出。'' ].
+  provider configured ifFalse: [ self error: ''尚未配置语音转写。'' ].
+  receipt := self import: path.
+  job := self job: (receipt at: ''audioId'').
+  job at: ''source'' put: ''board-dictation''; at: ''state'' put: ''queued''.
+  self save: job.
+  receipt ]'.
+service compile: 'boardDictation: id
+ | job result |
+ job := self job: id.
+ (self isBoardDictation: job) ifFalse: [ self error: ''找不到这段画板录音。'' ].
+ result := Dictionary new at: ''state'' put: (job at: ''state''); yourself.
+ (job at: ''state'') = ''completed'' ifTrue: [ result at: ''text'' put: (job at: ''transcript'') ].
+ (#(''failed'' ''unknown'') includes: (job at: ''state'')) ifTrue: [
+  result at: ''error'' put: (job at: ''error'' ifAbsent: [ ''转写未完成。'' ]) ].
+ ^ result'.
+service compile: 'expireBoardDictation: job
+ "Draft recordings have no chat history. Keep a short window for a tab to recover the result."
+ | id |
+ id := job at: ''id''.
+ (operations includesKey: id) ifTrue: [ ^ self ].
+ (job at: ''expires'' ifAbsentPut: [ (DateAndTime fromString: (job at: ''updatedAt'')) asUnixTime + 3600 ])
+  > DateAndTime now asUnixTime ifTrue: [ ^ self ].
+ (self fileFor: job named: ''transcription.flac'') ensureDelete.
+ (self fileFor: job named: ''provider-result.json'') ensureDelete.
+ self discardDraft: job'.
 service compile: 'play: id
  | job target child active |
 recorder ifNotNil: [ self error: ''请先停止录音再试听。'' ].
@@ -335,7 +366,7 @@ service compile: 'query: job
 ] ensure: [
  job at: ''nextPoll'' put: self milliseconds + 5000.
  self save: job ].
-(job at: ''state'') = ''completed'' ifTrue: [ self wakeConversation ]'.
+((job at: ''state'') = ''completed'' and: [ (self isBoardDictation: job) not ]) ifTrue: [ self wakeConversation ]'.
 service compile: 'wakeConversation
  self isCurrent ifFalse: [ ^ self ].
 ((LoomConversation storageStatus at: ''phase'') = ''ready'') ifTrue: [ LMChatEntries conversations do: #start ]'.
@@ -363,6 +394,9 @@ service compile: 'tick
 jobs values do: [ :job |
  | state |
  state := job at: ''state''.
+ ((self isBoardDictation: job) and: [ #(''completed'' ''failed'' ''unknown'') includes: state ])
+  ifTrue: [ [ self expireBoardDictation: job ] on: Error do: [ :error |
+   job at: ''expires'' put: DateAndTime now asUnixTime + 60 ] ].
  state = ''queued'' ifTrue: [ self run: #transcribe: on: job ].
  (state = ''processing'' and: [ self milliseconds >= (job at: ''nextPoll'' ifAbsent: [ 0 ]) ])
   ifTrue: [ self run: #query: on: job ] ]'.

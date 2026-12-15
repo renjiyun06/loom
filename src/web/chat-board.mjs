@@ -39,7 +39,7 @@ async function loadReplay(r) {
 // Keep first-visible order even when the board documents or 3D frames load out of order.
 const visibleBoards = new Set();
 const canAutoPlay = view => view.autoReplayEnabled && view.inView && !view.drag && !view.replay &&
-  !view.spatialApi?.editing && view.noteForm.hidden && !view.matches(':focus-within');
+  !view.spatialApi?.editing && !view.dictation?.working && view.noteForm.hidden && !view.matches(':focus-within');
 function nextAutoReplay() {
   // Manual starts bypass this check. A pause or scrolling away does not end a replay.
   if (document.hidden || document.querySelector('loom-chat-board:is([data-replaying], [data-loading-replay])')) return;
@@ -658,7 +658,7 @@ class ChatBoard extends BoardScene {
       strip.append(toggle);
       commands.append(strip);
     } else {
-      if (dictation) items.append(dictation.mic);
+      if (dictation) items.append(dictation.trigger);
       items.append(toggle);
     }
     items.append(el('span', '等待自动播放', 'board-queue-label'), this.replayButton);
@@ -819,13 +819,13 @@ class ChatBoard extends BoardScene {
   }
   async startReplay() {
     const r = this.record;
-    if (this.replay || !r.replayId || this.replayButton.disabled) return;
+    if (this.replay || !r.replayId || this.replayButton.disabled || this.dictation?.working) return;
     this.setAttribute('data-loading-replay', '');
     this.syncReplayControls();
     try {
       if (r.dirty || r.saving) await flush(r);
       const snapshot = await loadReplay(r);
-      if (!this.isConnected || this.drag || this.replay) return;
+      if (!this.isConnected || this.drag || this.replay || this.dictation?.working) return;
       this.playSnapshot(snapshot, true);
     } catch {
       this.tip = '回放加载失败，请再试一次。';
@@ -1701,7 +1701,9 @@ export function mountBoard(
   const key = chat + '/' + id;
   if (!records.has(key))
     records.set(key, {chat, id, api, url: chatPath('boards', chat), revision: 0, undo: [], views: new Set()});
-  const note=sendBoardNote && boardDictation('chat/'+key,api,{send:text=>sendBoardNote(chat,id,text)});
+  const note=sendBoardNote && boardDictation('chat/'+key,api,{
+    send:text=>sendBoardNote(chat,id,text),onBusy:working=>{if(!working) scheduleAutoReplay();},
+  });
   slot.init(records.get(key), phoneLayout, extraControls,note);
 }
 function visibleRefresh() {

@@ -48,7 +48,7 @@ $web = Join-Path $root 'src/web'
 $assets = @{'chat.html'='index.html'; 'vendor/katex.min.js'='node_modules/katex/dist/katex.min.js';
     'vendor/katex-LICENSE'='node_modules/katex/LICENSE'}
 foreach ($name in 'app.js','pickers.js','code-token.js','phone-recommend.js','phone-follow.js',
-    'call-queue.js','voice-player.js','session-activity.js','artifact-viewer.js','business-chat-tabs.js',
+    'call-queue.js','voice-player.js','voice-recorder.js','session-activity.js','artifact-viewer.js','business-chat-tabs.js',
     'styles.css','business.css','scrollbars.css','phone-recommend.css','phone-follow.css',
     'chat-board.mjs','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/apple-touch-icon.png') {
     $assets[$name] = $name

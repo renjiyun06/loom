@@ -629,13 +629,13 @@ function editBoard(tile,activityClient,watchActivity) {
       if (closed || submitting) return;
       if (!state || result.revision!==state.revision) {
         await editor.refresh();
-      } else if (result.state!==state.state) update(result);
+      } else if (result.state!==state.state || result.correctedInstruction!==state.correctedInstruction) update(result);
     } catch (e) { if (!closed) notice('同步暂时中断，正在重试。'); }
     finally {polling=false;}
   }
   submit.onclick=async()=>{
     if (submitting || !state || active(state.state) || note.working) return;
-    const instruction=note.text;
+    const instruction=note.text,speechRanges=note.speechRanges;
     if (instruction.length>8000) return notice('请将说明缩短到 8000 字以内。');
     submitting=true;
     notice();
@@ -647,7 +647,7 @@ function editBoard(tile,activityClient,watchActivity) {
       if (closed) return;
       if (!selection.selectedIds.length && !state.draft && !instruction)
         throw new Error('请先修改画板、选中对象或补充说明。');
-      const result=await api(path+'/submit',post({...selection,instruction}));
+      const result=await api(path+'/submit',post({...selection,instruction,speechRanges}));
       note.submitted(result.revision);
       update(result);
     } catch (e) {
@@ -661,7 +661,7 @@ function editBoard(tile,activityClient,watchActivity) {
     }
   };
   field('editor').replaceChildren(viewer);
-  editor=mountBoardEditor(viewer,session,id,send,path,[note.mic,submit],note);
+  editor=mountBoardEditor(viewer,session,id,send,path,[note.trigger,submit],note);
   syncSubmit();
   // Validation and retry notices must stay with the toolbar in fullscreen.
   viewer.prepend(message);

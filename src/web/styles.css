@@ -68,11 +68,8 @@ loom-chat-board[data-compact] .board-surface { cursor: grab; }
   border: var(--border-width) solid var(--line); border-radius: var(--radius-control); background: var(--background);
 }
 .board-dictation textarea:focus { border-color: var(--focus-line); outline: none; }
-.board-dictation [role=status] { flex: 1; color: var(--working-ink); font-variant-numeric: tabular-nums; }
-.board-dictation[data-error] [role=status] { flex-basis: 100%; color: var(--business-error-ink); }
-loom-chat-board :is(.board-mic[aria-pressed=true],.board-mic-stop,.board-note-send:enabled) {
-  color: var(--working-ink); background: var(--working-surface);
-}
+.board-dictation [role=status] { flex: 1; color: var(--muted); }
+.board-dictation[data-error] [role=status] { flex-basis: 100%; color: var(--ink); }
 loom-chat-board :is(.board-mic,.board-dictation button):disabled { opacity: var(--disabled-opacity); }
 @media (pointer:coarse) {
   .board-dictation textarea { font-size: max(16px,var(--type-input)); }
@@ -128,6 +125,16 @@ loom-board-replay[data-sound-prompt] :is(.board-replay-more[aria-expanded=false]
     box-shadow: var(--shadow-dialog);
   }
   [data-more] .board-replay-options { display: flex; }
+}
+/* The recorder expands inside the same corner toolbar, including in fullscreen. */
+@container board (max-width: 34rem) {
+  .board-commands:has(.board-voice[data-recording]) .board-zoom { display: none; }
+  .board-commands:has(.board-voice[data-recording]) .board-edit-actions { grid-area: 2 / 1 / 3 / -1; }
+}
+@container board (max-width: 24rem) {
+  .board-command-items:has(.board-voice[data-recording]) > .board-tools-toggle,
+  .board-command-items:has(.board-voice[data-recording]) .board-head > :not(.board-voice,.bs-submit) { display: none; }
+  .board-command-items:has(.board-voice[data-recording]) .board-head { padding: 0; margin: 0; border: 0; }
 }
 @container board (max-width: 17rem) {
   .board-strip { gap: 0; }
@@ -1837,7 +1844,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   border: 1px solid #dbdbdb;
   border-radius: 5px;
 }
-#recordButton, .recording .composer-icon { color: #737373; }
+#recordButton, .recording .composer-icon, loom-chat-board .board-mic, loom-chat-board .board-dictation button { color: #737373; }
 #recordButton { width: 2.125rem; min-height: 2.25rem; }
 .recording .composer-icon { width: 1.75rem; min-height: 2rem; border-radius: 4px; }
 .tool-buttons > .recording .composer-icon svg { width: .875rem; height: .875rem; }
@@ -1863,6 +1870,9 @@ button[aria-expanded="true"] > .activity-card-chevron {
   --voice-strip-width: min(12rem, 60vw);
 }
 .workspace-voice { position: relative; flex: none; display: flex; align-items: center; }
+loom-chat-board .board-voice { --voice-strip-width: min(12rem, 60vw, calc(100cqi - 5rem)); }
+.board-voice-frame { display: flex; align-items: center; }
+.board-command-items:has(.board-voice[data-recording]) > .board-play { display: none; }
 .composer-actions .workspace-voice {
   flex: 0 1 auto; min-width: 0;
 }
@@ -1913,8 +1923,8 @@ button[aria-expanded="true"] > .activity-card-chevron {
   #sessionPause > span { display: none; }
   .composer-actions :is(#conversationMode, #sessionPause) { padding-inline: .2rem; }
   #sendButton { background: transparent; }
-  .tool-buttons .voice-strip-controls .recording .composer-icon { width: min(var(--voice-button-width), 20%); }
-  .tool-buttons .voice-strip-controls .recording-wave span { max-width: 3%; }
+  :is(.tool-buttons,.board-voice) .voice-strip-controls .recording .composer-icon { width: min(var(--voice-button-width), 20%); }
+  :is(.tool-buttons,.board-voice) .voice-strip-controls .recording-wave span { max-width: 3%; }
   @container chat-composer (max-width: 21rem) {
     .composer-actions:has(.recording:not([hidden])) :is(#conversationMode, #sessionPause) { padding-inline: .125rem; }
   }
@@ -1944,7 +1954,7 @@ button[aria-expanded="true"] > .activity-card-chevron {
   .tool-buttons .voice-strip-controls {
     --voice-closed-clip: inset(0 calc(100% - var(--voice-button-width)) 0 0);
   }
-  :is(#inlineVoice[data-opening], .business-voice-panel) .voice-strip-controls:has(> .recording:not([hidden])) {
+  :is(#inlineVoice[data-opening], .business-voice-panel, .board-voice) .voice-strip-controls:has(> .recording:not([hidden])) {
     animation: voice-reveal 180ms ease-out;
   }
   @keyframes voice-reveal {

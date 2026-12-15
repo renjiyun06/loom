@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {acknowledgeBoardChanges,boardOperation,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
 import {boardContext} from '../src/tools/board-context.mjs';
-import {createWorkspaceBoard,workspaceBoard,listBoards,claimTurn,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
+import {createWorkspaceBoard,workspaceBoard,listBoards,claimTurn,correctBoardSpeech,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
 
 const doc={title:'书房',marks:[
   {id:'mDesk',type:'text',x:1,y:2,text:'桌子'},
@@ -380,4 +380,59 @@ test('timeline cursor and workspace pages reach every match without copying full
   assert.equal(first.total,31);
   assert.equal(more.nextOffset,null);
   assert.equal(new Set([...first.recent,...more.recent].map(b=>b.id)).size,31);
+});
+
+test('a board corrects just its spoken fragments and retains both versions outside Chat',async t=>{
+  const {root,id,board,document}=await workspace(t);
+  const instruction='🪑桌字向左，保留 3 cm。\n呃椅字不动';
+  const ranges=[[2,6],[instruction.indexOf('呃'),instruction.length]];
+  const submit=speechRanges=>board('submit',{baseRevision:board('status').revision,instruction,speechRanges});
+  for (const invalid of [[[1,3]],[[2,4],[2,5]],[[2,200]],[[4,4]],[[-1,1]],[[3.1,5]],null,'x'])
+    assert.throws(()=>submit(invalid),{status:400});
+  const old=submit(ranges);
+  const first=claimTurn(root,old.token);
+  assert.deepEqual(first.speechFragments,['桌字向左','呃椅字不动']);
+  assert.equal(first.document.marks[0].text,'桌子');
+  assert.deepEqual(board('read').speechRanges,ranges);
+  await assert.rejects(finishTurn(root,old.token,document),{status:409});
+  failTurn(root,old.token);
+  const {token}=submit(ranges);
+  claimTurn(root,token);
+  const correct=(parts,key=token)=>correctBoardSpeech(root,key,parts);
+  assert.throws(()=>correct(['a','b'],old.token),{status:409});
+  for (const invalid of ['string',['a'],['','b'],['a',{}],['a','字'.repeat(8000)]])
+    assert.throws(()=>correct(invalid),{status:400});
+  const corrected='🪑桌子向左，保留 3 cm。\n椅子不动';
+  assert.equal(correct(['桌子向左','椅子不动']),corrected);
+  assert.equal(correct(['覆盖','重试']),corrected);
+  assert.equal(board('read').instruction,corrected);
+  assert.equal(board('status').correctedInstruction,corrected);
+  assert.equal(board('read').speechRanges,undefined);
+  const query=(action,extra)=>boardContext(root,{session:'cedar',action,ref:{source:'space',id},...extra});
+  assert.equal(query('history').total,1);
+  assert.equal(query('read').boardContext.lastTurn,undefined);
+  const done=await finishTurn(root,token,document);
+  const sent=query('version',{revision:done.revision-1});
+  assert.equal(sent.version.originalInstruction,instruction);
+  assert.equal(sent.version.instruction,corrected);
+  assert.equal(query('read').boardContext.lastTurn.instruction,corrected);
+  assert.equal(board('read').instruction,'');
+  assert.throws(()=>correct(['a','b']),{status:409});
+  assert.deepEqual(readdirSync(join(root,'state')),['board-space']);
+});
+
+test('typed notes skip correction and a failed board keeps the already corrected draft',async t=>{
+  const {root,board,document}=await workspace(t);
+  const {token}=board('submit',{baseRevision:1,instruction:'桌字',speechRanges:[[0,2]]});
+  claimTurn(root,token);
+  correctBoardSpeech(root,token,['桌子']);
+  failTurn(root,token);
+  const failed=board('read');
+  assert.equal(failed.instruction,'桌子');
+  assert.equal(failed.speechRanges,undefined);
+  const retry=board('submit',{baseRevision:failed.revision,instruction:failed.instruction+'向左',speechRanges:[]});
+  const next=claimTurn(root,retry.token);
+  assert.equal(next.speechFragments,undefined);
+  assert.throws(()=>correctBoardSpeech(root,retry.token,['a']),{status:400});
+  await finishTurn(root,retry.token,document);
 });

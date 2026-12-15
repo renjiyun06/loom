@@ -4068,6 +4068,7 @@ async function run() {
     ['/business-playback.js', ['business-playback.js', 'application/javascript']],
     ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
     ['/app.js', ['app.js', 'application/javascript']], ['/voice-player.js', ['voice-player.js', 'application/javascript']],
+    ['/voice-recorder.js', ['voice-recorder.js', 'application/javascript']],
     ['/session-activity.js', ['session-activity.js', 'application/javascript']], ['/pickers.js', ['pickers.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   for (const name of ['chat-board', 'board-diagram', 'board-scene', 'board-writing', 'board-replay',

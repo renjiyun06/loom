@@ -14,6 +14,22 @@ const filename=directory=>join(directory,'state','board-space','boards.sqlite');
 const busy=state=>state==='queued' || state==='running';
 const fail=(status,message)=>{throw new BoardError(status,message);};
 
+// Ranges use the same UTF-16 positions as the textarea. Only these fragments
+// are eligible for correction; never ask the model to reproduce typed text.
+function voiceFragments(text,ranges) {
+  if (!Array.isArray(ranges)) fail(400,'画板语音范围无效。');
+  let cursor=0;
+  return ranges.map(pair=>{
+    if (!Array.isArray(pair) || pair.length!==2 || !pair.every(Number.isSafeInteger) ||
+        pair[0]<cursor || pair[1]<=pair[0] || pair[1]>text.length)
+      fail(400,'画板语音范围无效。');
+    cursor=pair[1];
+    const part=text.slice(...pair);
+    if (!part.isWellFormed()) fail(400,'画板语音范围截断了文字。');
+    return part;
+  });
+}
+
 function transaction(directory,operation) {
   const file=filename(directory);
   mkdirSync(dirname(file),{recursive:true});
@@ -63,19 +79,23 @@ export function listBoards(directory) {
 export function workspaceBoard(directory,session,id,operation,input={}) {
   if (!/^[a-f0-9]{24}$/.test(id) || !existsSync(filename(directory))) fail(404,'找不到画板。');
   return transaction(directory,db=>{
-    const lookup=db.prepare(`SELECT id,session,revision,state,draft IS NOT NULL AS draft
+    const lookup=db.prepare(`SELECT id,session,revision,state,draft IS NOT NULL AS draft,
+      json_extract(submission,'$.correctedInstruction') AS correctedInstruction,
+      json_extract(submission,'$.revision')+1 AS instructionRevision
       FROM boards WHERE id=? AND session=?`);
     const status=()=>{
       const row=lookup.get(id,session);
       if (!row) fail(404,'找不到画板。');
-      return {...row,draft:Boolean(row.draft)};
+      const {correctedInstruction,instructionRevision,...fields}=row;
+      return {...fields,draft:Boolean(row.draft),...(correctedInstruction?{correctedInstruction,instructionRevision}:{})};
     };
     const current=status();
     const read=()=>JSON.parse(db.prepare('SELECT coalesce(draft,document) AS doc FROM boards WHERE id=?').get(id).doc);
     if (operation==='status') return current;
     if (operation==='read') {
       const submission=JSON.parse(db.prepare('SELECT submission FROM boards WHERE id=?').get(id).submission);
-      return {...current,document:read(),instruction:submission?.instruction ?? '',
+      return {...current,document:read(),instruction:submission?.correctedInstruction ?? submission?.instruction ?? '',
+        ...(submission?.speechRanges && !submission.correctedInstruction?{speechRanges:submission.speechRanges}:{}),
         instructionRevision:submission?submission.revision+1:null};
     }
     if (busy(current.state)) fail(409,'正在等待会话交回画板。');
@@ -88,10 +108,11 @@ export function workspaceBoard(directory,session,id,operation,input={}) {
       return status();
     }
     if (operation!=='submit') fail(400,'未知画板操作。');
-    const {selectedIds=[],instruction=''}=input;
-    if (Object.keys(input).some(key=>!['baseRevision','selectedIds','instruction'].includes(key)) ||
+    const {selectedIds=[],instruction='',speechRanges=[]}=input;
+    if (Object.keys(input).some(key=>!['baseRevision','selectedIds','instruction','speechRanges'].includes(key)) ||
         !Array.isArray(selectedIds) || selectedIds.length>1250) fail(400,'画板提交内容无效。');
     if (typeof instruction!=='string' || instruction.length>8000) fail(400,'画板说明最多 8000 字。');
+    voiceFragments(instruction.trim(),speechRanges);
     if (!current.draft && !selectedIds.length && !instruction.trim()) fail(400,'请先修改画板、选中对象或补充说明。');
     const doc=read();
     const ids=new Set([...doc.marks,...doc.geometry.nodes].map(n=>n.id));
@@ -99,6 +120,7 @@ export function workspaceBoard(directory,session,id,operation,input={}) {
     const token=randomUUID();
     const {work,base}=db.prepare('SELECT work,base FROM boards WHERE id=?').get(id);
     const submission={instruction:instruction.trim(),revision:current.revision,submittedAt:Date.now(),
+      ...(speechRanges.length?{speechRanges}:{}),
       boardContext:boardSummary('space',session,id,base,doc.title,work)};
     db.prepare(`UPDATE boards SET token=?,selected=?,submission=?,state='queued',revision=revision+1 WHERE id=?`)
       .run(token,JSON.stringify([...new Set(selectedIds)]),JSON.stringify(submission),id);
@@ -125,8 +147,40 @@ export function claimTurn(directory,token) {
     db.prepare("UPDATE boards SET state='running' WHERE token=?").run(token);
     const submission=JSON.parse(row.submission) ?? {instruction:'',revision:row.revision-1,
       boardContext:boardSummary('space',row.session,row.id,row.base,document.title,row.work)};
+    if (submission.speechRanges) {
+      submission.speechFragments=voiceFragments(submission.instruction,submission.speechRanges);
+      delete submission.speechRanges;
+    }
     return {session:row.session,id:row.id,title:document.title,...submission,previousRevision:row.base,previous,document,
       userChanges:changes(previous,document),selectedIds:JSON.parse(row.selected)};
+  });
+}
+
+// Publish once for the exact running turn. Re-reading the receipt after a
+// lost response must return the same instruction, even across GT restarts.
+export function correctBoardSpeech(directory,token,corrections) {
+  return transaction(directory,db=>{
+    const row=db.prepare("SELECT submission FROM boards WHERE token=? AND state='running'").get(token);
+    if (!row) fail(409,'本轮画板处理已结束。');
+    const submission=JSON.parse(row.submission);
+    if (!submission?.speechRanges?.length) fail(400,'本次画板没有可纠正的语音。');
+    if (submission.correctedInstruction) return submission.correctedInstruction;
+    if (!Array.isArray(corrections) || corrections.length!==submission.speechRanges.length)
+      fail(400,'请按顺序交回所有语音片段。');
+    const {instruction,speechRanges}=submission;
+    let cursor=0,corrected='';
+    for (const [i,[start,end]] of speechRanges.entries()) {
+      const part=corrections[i];
+      if (typeof part!=='string' || !part.isWellFormed() || (!part.trim() && instruction.slice(start,end).trim()))
+        fail(400,'请保留有效的语音内容。');
+      corrected+=instruction.slice(cursor,start)+part;
+      cursor=end;
+    }
+    corrected+=instruction.slice(cursor);
+    if (!corrected.trim() || corrected.length>8000) fail(400,'纠正后的画板说明应为 1 至 8000 字。');
+    submission.correctedInstruction=corrected;
+    db.prepare('UPDATE boards SET submission=? WHERE token=?').run(JSON.stringify(submission),token);
+    return corrected;
   });
 }
 
@@ -139,12 +193,14 @@ export async function finishTurn(directory,token,answer,workUpdate) {
     const before=db.prepare("SELECT * FROM boards WHERE token=? AND state='running'").get(token);
     if (!before) fail(409,'这次处理已结束，画板未被覆盖。');
     const submission=JSON.parse(before.submission);
+    if (submission?.speechRanges?.length && !submission.correctedInstruction)
+      fail(409,'画板语音说明尚未纠正。');
     const work=reviseWork(before.work,workUpdate,{sourceRevision:before.revision+1,sourceTurnId:token});
     delete work.discussedAt;
     const submitted=JSON.parse(before.draft ?? before.document);
     work.lastTurn={revision:before.revision+1,submittedRevision:before.revision,
       editedRevision:submission?.revision??before.revision-1,
-      instruction:submission?.instruction ?? '',selectedIds:JSON.parse(before.selected),
+      instruction:submission?.correctedInstruction ?? submission?.instruction ?? '',selectedIds:JSON.parse(before.selected),
       userChanges:changes(JSON.parse(before.document),submitted),changes:changes(submitted,document)};
     const now=Date.now(),snapshot=JSON.stringify(document),notes=JSON.stringify(work);
     recordBoardTurn(db,before,submission,work.lastTurn,snapshot,notes,now);
@@ -162,6 +218,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const {operation,token,session,document,workUpdate}=request;
     if (operation==='create') console.log(JSON.stringify(await createWorkspaceBoard(root,session,document)));
     else if (operation==='claim') console.log(JSON.stringify(claimTurn(root,token)));
+    else if (operation==='correct') console.log(JSON.stringify({instruction:correctBoardSpeech(root,token,request.corrections)}));
     else if (operation==='finish') console.log(JSON.stringify(await finishTurn(root,token,document,workUpdate)));
     else if (operation==='context') console.log(JSON.stringify(boardContext(root,request)));
     else if (operation==='fail') console.log(JSON.stringify(failTurn(root,token)));

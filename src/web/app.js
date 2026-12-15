@@ -3386,17 +3386,7 @@ function bindDraftAttachments(form, {getOwner, getFiles, setFiles, reportError})
   };
 }
 
-function releaseStream(stream) {
-  stream?.getTracks().forEach((track) => track.stop());
-}
-
-function releaseRecordingDevices(draft) {
-  window.clearInterval(draft.meterTimer);
-  releaseStream(draft.stream);
-  if (draft.audioContext && draft.audioContext.state !== "closed") draft.audioContext.close().catch(() => {});
-  draft.stream = undefined;
-  draft.audioContext = undefined;
-}
+const {releaseStream, release: releaseRecordingDevices} = LoomVoiceRecorder;
 
 function clearRecording() {
   const draft = recording;
@@ -3425,38 +3415,7 @@ function sizeWaveform() {
 }
 
 function drawWaveform() {
-  const dense = waveBars.length > waveHistory.length;
-  for (const [index, bar] of waveBars.entries()) {
-    // Interpolate the same volume history across the available desktop columns.
-    const position = index * (waveHistory.length - 1) / (waveBars.length - 1);
-    const left = Math.floor(position), right = Math.ceil(position);
-    const level = waveHistory[left] + (waveHistory[right] - waveHistory[left]) * (position - left);
-    const height = Math.round(3 + (dense ? 1.7 * Math.sqrt(level) : .17 * level));
-    const transform = `scaleY(${height / 20})`;
-    if (bar.style.transform !== transform) bar.style.transform = transform;
-  }
-}
-
-function startMeter(draft) {
-  const context = draft.audioContext;
-  if (!context) return;
-  try {
-    const analyser = context.createAnalyser();
-    context.createMediaStreamSource(draft.stream).connect(analyser);
-    const samples = new Float32Array(analyser.fftSize);
-    draft.meterTimer = window.setInterval(() => {
-      if (draft.phase !== "recording" || context.state !== "running") return;
-      analyser.getFloatTimeDomainData(samples);
-      let energy = 0;
-      for (const sample of samples) energy += sample * sample;
-      waveHistory.copyWithin(0, 1);
-      waveHistory[waveHistory.length - 1] = Math.min(100, Math.round(300 * Math.sqrt(energy / samples.length)));
-      drawWaveform();
-    }, 25);
-  } catch {
-    context.close().catch(() => {});
-    draft.audioContext = undefined;
-  }
+  LoomVoiceRecorder.drawWaveform(waveBars, waveHistory);
 }
 
 function finishRecording(draft, chunks, type) {
@@ -3500,14 +3459,7 @@ async function startRecording(source, targetChat) {
   drawWaveform();
   showVoiceError();
   updateComposer();
-  // Resume Web Audio while the click can still grant permission to use it on iOS.
-  const AudioContext = window.AudioContext ?? window.webkitAudioContext;
-  if (AudioContext) {
-    try {
-      draft.audioContext = new AudioContext();
-      draft.audioContext.resume().catch(() => {});
-    } catch {}
-  }
+  LoomVoiceRecorder.prepare(draft);
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     if (recording !== draft) {
@@ -3515,9 +3467,7 @@ async function startRecording(source, targetChat) {
       return;
     }
     draft.stream = stream;
-    const mimeType = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"]
-      .find((type) => MediaRecorder.isTypeSupported?.(type));
-    const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    const recorder = LoomVoiceRecorder.create(stream);
     const chunks = [];
     draft.recorder = recorder;
     recorder.addEventListener("dataavailable", (event) => {
@@ -3529,12 +3479,12 @@ async function startRecording(source, targetChat) {
       showVoiceError("录音中断，请重试。");
     });
     recorder.addEventListener("stop", () => {
-      const type = chunks[0]?.type || recorder.mimeType || mimeType || "audio/webm";
+      const type = chunks[0]?.type || recorder.mimeType || "audio/webm";
       finishRecording(draft, chunks, type);
     });
     recorder.start();
     draft.phase = "recording";
-    startMeter(draft);
+    LoomVoiceRecorder.startMeter(draft, waveHistory, drawWaveform);
     updateComposer();
     if (document.activeElement === inlineVoice ||
         (restoreFocus && (document.activeElement === document.body || document.activeElement === currentRecordButton()))) {
@@ -3551,13 +3501,7 @@ async function startRecording(source, targetChat) {
 function toggleRecording() {
   if (toggleRecordingButton.disabled) return;
   try {
-    if (recording.phase === "paused") {
-      recording.recorder.resume();
-      recording.phase = "recording";
-    } else {
-      recording.recorder.pause();
-      recording.phase = "paused";
-    }
+    LoomVoiceRecorder.togglePause(recording);
     showVoiceError();
     updateComposer();
   } catch {

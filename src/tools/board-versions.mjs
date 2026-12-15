@@ -21,6 +21,7 @@ export function recordBoardTurn(db,before,submission,turn,snapshot,notes,now) {
     VALUES(?,?,?,?,?,?,?)`);
   insert.run(id,revision,'submission',submission?.submittedAt??null,before.draft??before.document,work,
     JSON.stringify({previousRevision:before.base,editedRevision:turn.editedRevision,
+      ...(submission?.correctedInstruction?{originalInstruction:submission.instruction}:{}),
       instruction:turn.instruction,selectedIds:turn.selectedIds,changes:turn.userChanges}));
   insert.run(id,revision+1,'reply',now,snapshot,notes,
     JSON.stringify({previousRevision:revision,changes:turn.changes}));

@@ -119,6 +119,7 @@ const assets = new Map([
   ['/call-queue.js', ['call-queue.js', 'text/javascript; charset=utf-8']],
   ['/pickers.js', ['pickers.js', 'text/javascript; charset=utf-8']],
   ['/voice-player.js', ['voice-player.js', 'text/javascript; charset=utf-8']],
+  ['/voice-recorder.js', ['voice-recorder.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json; charset=utf-8']],
   ['/icons/apple-touch-icon.png', ['icons/apple-touch-icon.png', 'image/png']],
   ['/icons/icon-192.png', ['icons/icon-192.png', 'image/png']],
@@ -828,7 +829,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (!route) throw new WebError(404,'找不到画板。');
       const action = route[3] || (method === 'GET' ? 'read' : 'save');
       if (method !== (['read','status'].includes(action) ? 'GET' : 'POST')) throw new WebError(405,'不支持的画板操作。');
-      const data = method === 'POST' ? await jsonBody(request,action === 'save' ? 8*1024*1024+65536 : 65536,'画板') : {};
+      const data = method === 'POST' ? await jsonBody(request,action === 'save' ? 8*1024*1024+65536 : 192*1024,'画板') : {};
       if (!data || typeof data !== 'object') throw new WebError(400,'画板内容无效。');
       const {token,...result} = workspaceBoard(businessRoot,route[1],route[2],action,data);
       if (token) {

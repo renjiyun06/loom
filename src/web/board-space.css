@@ -68,7 +68,7 @@
 .bs-owner, .bs-status, #bsCount { color: var(--muted); font-size: var(--type-caption); white-space: nowrap; }
 .bs-owner { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
 .bs-status:empty { display: none; }
-.bs-status[data-state="running"], .bs-status[data-state="queued"] { color: var(--working-ink); }
+.bs-status .board-icon { display: flex; color: var(--ink); }
 .bs-status[data-state="failed"] { color: var(--business-error-ink); }
 loom-board-preview {
   display: flex; flex: 1; align-items: center; justify-content: center;

@@ -411,6 +411,20 @@ export function createBoardSpace(activityClient) {
     });
     return tile;
   }
+  function updateCoverStatus(tag,{state,draft}) {
+    tag.dataset.state=state;
+    if (active(state)) {
+      if (!tag.firstElementChild) {
+        const icon=document.createElement('span');
+        icon.className='board-icon';
+        icon.setAttribute('role','img');
+        icon.setAttribute('aria-label','处理中');
+        icon.append(window.LoomLoading.icon());
+        tag.replaceChildren(icon);
+      }
+    } else tag.textContent=state==='failed'?'可重试':draft?'草稿':'';
+    tag.hidden=!tag.hasChildNodes();
+  }
   function populate(boards) {
     const ordered=[], known=boards.filter(b=>positions[keyOf(b)]), fresh=boards.length-known.length;
     if (fresh) undo=null;
@@ -427,9 +441,7 @@ export function createBoardSpace(activityClient) {
       const tile=cards.get(key) ?? makeCard(data);
       tile.data=data;
       tile.caption.textContent=data.title;
-      tile.tag.textContent=active(data.state)?'处理中':data.state==='failed'?'可重试':data.draft?'草稿':'';
-      tile.tag.dataset.state=data.state;
-      tile.tag.hidden=!tile.tag.textContent;
+      updateCoverStatus(tile.tag,data);
       ordered.push([key,tile]);
       if (tile.visible && tile.drawn!==data.revision) waiting.add(tile);
     }

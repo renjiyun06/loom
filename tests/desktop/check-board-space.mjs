@@ -569,6 +569,23 @@ try {
   await checkViewOnly();
   const queued=workspaceBoard(businessRoot,'cedar',id,'read');
   assert.equal(queued.state,'queued');
+  const spinnerStyle=selector=>page.$eval(selector,n=>{
+    const {width,height,stroke,strokeWidth}=getComputedStyle(n);
+    return {width,height,stroke,strokeWidth};
+  });
+  const editorSpinner=await spinnerStyle(busy);
+  const checkBusyCover=async state=>{
+    const status=card+' .bs-status[data-state="'+state+'"]';
+    const spinner=status+' [aria-label="处理中"] .loom-loading-spinner';
+    await page.waitForSelector(spinner,{visible:true});
+    assert.equal(await page.$eval(status,n=>n.innerText),'');
+    assert.deepEqual(await spinnerStyle(spinner),editorSpinner);
+  };
+  await page.click(primary+' .bs-collapse');
+  await checkBusyCover('queued');
+  await snap('queued-cover');
+  await page.click(card);
+  await checkSubmit('working');
   const writes=[];
   const trackWrite=r=>{ if (r.method()==='POST' && r.url().includes('/api/board-space/')) writes.push(r.url()); };
   page.on('request',trackWrite);
@@ -692,6 +709,7 @@ try {
   assert.equal(calls.length,3);
   assert.deepEqual(calls[2].turn.selectedIds,['mB']);
   await page.click('.bs-collapse');
+  await checkBusyCover('running');
   await page.waitForSelector('#bsWorld [data-object="mB"]');
   await page.click('#navChat');
   // The simulated phone starts with a fresh layout, independent of this desktop's saved panel width.
@@ -704,6 +722,7 @@ try {
   await page.waitForSelector(card+' svg [data-object]');
   await page.tap('#bsArrange');
   await checkCanvas();
+  await checkBusyCover('running');
   await snap('phone');
   const compact=await box(primary);
   const x=compact.x+compact.width-8,y=compact.y+compact.height-8;
@@ -826,6 +845,9 @@ try {
   assert.equal(afterTyping.document.marks.at(-1).text,'直接输入');
   assert.equal(afterTyping.state,'idle');
   await page.tap('.bs-collapse');
+  await page.waitForSelector(card+' .bs-status[data-state="idle"]',{visible:true});
+  assert.equal(await page.$eval(card+' .bs-status',n=>n.innerText),'草稿');
+  assert.equal(await page.$(card+' .loom-loading-spinner'),null);
   await page.tap('.bs-chat');
   await page.waitForSelector('#chat',{visible:true});
   await page.goto(origin+'/#boards/cedar/'+id);

@@ -298,6 +298,16 @@ export class BoardScene extends HTMLElement {
           ),
           mark,
         );
+      } else if (mark.type === 'web') {
+        // A network-free thumbnail, also used to measure the selection in the editor.
+        const [x,y] = project([mark.x, mark.y]), w = mark.width * this.scale, h = mark.height * this.scale;
+        const group = svg('g'), host = new URL(mark.url).host;
+        const label = svg('text', {x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central',
+          'font-size': Math.min(h / 6, w / (host.length + 2), 16), fill: 'var(--ink)'});
+        label.textContent = host;
+        group.append(svg('rect', {x: x-w/2, y: y-h/2, width: w, height: h, rx: Math.min(8, h/12),
+          fill: 'var(--surface)', stroke: 'var(--line)'}), label);
+        item(group, mark);
       } else if (mark.type === 'text') {
         if (mark.writing) {
           item(renderWriting(mark, project, this.scale), mark);

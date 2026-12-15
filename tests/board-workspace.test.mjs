@@ -24,6 +24,27 @@ async function workspace(t) {
   return {root,id,board,document:board('read').document};
 }
 
+test('web pages round-trip as addresses and bounds only on independent 2D boards',async t=>{
+  const {root,board,document}=await workspace(t);
+  const page={id:'mSite',type:'web',url:'https://example.invalid/a?test=1#b',x:2,y:-4,width:3,height:2};
+  const save=fields=>board('save',{baseRevision:1,document:{...document,marks:[{...page,...fields}]}});
+  for (const url of [null,'javascript:alert(1)','data:text/html,x','//example.invalid','https://a b',
+    'https://user:name@example.invalid','https://a\nhttps://b','https://example.invalid/'+'a'.repeat(8200)])
+    assert.throws(()=>save({url}),{status:400});
+  for (const bounds of [{x:1e13},{y:NaN},{width:0},{height:-1}]) assert.throws(()=>save(bounds),{status:400});
+  assert.throws(()=>boardOperation(root,'cedar',{operation:'create',message:'m',key:'sample',
+    document:{...document,marks:[page]}}),/独立二维画板/);
+  await assert.rejects(createWorkspaceBoard(root,'cedar',{...document,marks:[page],spatial:{}}),/独立二维画板/);
+  const draft=save({url:'https://EXAMPLE.invalid/a?test=1#b',srcdoc:'ignored',sandbox:'ignored'});
+  assert.deepEqual(board('read').document.marks,[page]);
+  const {token}=board('submit',{baseRevision:draft.revision,selectedIds:[page.id]});
+  const turn=claimTurn(root,token);
+  assert.deepEqual(turn.userChanges.added,[page.id]);
+  assert.deepEqual(turn.selectedIds,[page.id]);
+  await finishTurn(root,token,turn.document);
+  assert.deepEqual(board('read').document.marks,[page]);
+});
+
 test('a chat board never appears in the workspace, even under the same owner and title',async t=>{
   const root=directory(t);
   const chat=req=>boardOperation(root,'cedar',req);

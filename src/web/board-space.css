@@ -131,6 +131,38 @@ loom-board-preview svg {
 .bs-editor loom-chat-board:fullscreen { padding-bottom: env(safe-area-inset-bottom); }
 .bs-editor :is(.board-stage,.board-canvas,.board-spatial-viewport) { flex: 1; min-height: 0; }
 .bs-editor .board-surface:not([data-spatial-annotations] .board-surface) { flex: 1; min-height: 0; height: 0; }
+.board-web-layer { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
+:is([data-replaying], [data-spatial-inline]) .board-web-layer { display: none; }
+.board-web-card {
+  position: absolute; top: 0; left: 0; transform-origin: 0 0; box-sizing: border-box;
+  display: flex; flex-direction: column; pointer-events: auto; overflow: hidden;
+  background: var(--surface); color: var(--ink); border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-card); box-shadow: var(--shadow-dialog); font-size: var(--type-caption);
+}
+.board-web-card:is(.selected, :focus-within) { border-color: var(--focus-line); }
+.board-web-bar {
+  display: flex; align-items: center; min-width: 0; padding-left: .65rem; height: 2rem; flex: none;
+  background: var(--subtle); border-bottom: var(--border-width) solid var(--line);
+  cursor: grab; user-select: none; touch-action: none;
+}
+.board-web-bar span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-web-bar a { display: grid; place-items: center; width: 2rem; height: 100%; color: inherit; }
+.board-web-bar a:hover { background: var(--surface); }
+.board-web-card > :is(iframe, button, a) {
+  flex: 1; width: 100%; min-height: 0; border: 0; display: grid; place-items: center;
+}
+.board-web-card > iframe { background: white; color-scheme: light; }
+.board-web-card > :is(button, a) { cursor: pointer; font: inherit; color: var(--ink); }
+.board-web-card > :is(button, a):hover { background: var(--subtle); }
+.board-web-card [data-resize] {
+  position: absolute; bottom: 0; right: 0; width: 1.25rem; height: 1.25rem;
+  background: var(--surface); clip-path: polygon(100% 0,100% 100%,0 100%); touch-action: none;
+  cursor: nwse-resize;
+}
+.board-web-card [data-resize]::after {
+  content: ''; position: absolute; bottom: 3px; right: 3px; border: solid var(--muted);
+  border-width: 0 2px 2px 0; width: 6px; height: 6px;
+}
 .bs-editor loom-board-replay { max-height: 55%; overflow: auto; }
 .bs-editor .bs-submit[aria-busy=true] { opacity: 1; }
 #bsWorld .bs-submit[data-suppress-hover] { background: transparent; box-shadow: none; }

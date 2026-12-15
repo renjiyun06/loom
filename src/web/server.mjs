@@ -69,6 +69,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/chat-board.mjs', ['chat-board.mjs', 'text/javascript; charset=utf-8']],
   ['/board-space.mjs', ['board-space.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-web.mjs', ['board-web.mjs', 'text/javascript; charset=utf-8']],
   ['/board-dictation.mjs', ['board-dictation.mjs', 'text/javascript; charset=utf-8']],
   ['/board-space.css', ['board-space.css', 'text/css; charset=utf-8']],
   ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],
@@ -751,9 +752,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       if (name === 'spatial/index.html') response.setHeader('Content-Security-Policy',
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
       let content = await fs.readFile(path.join(import.meta.dirname, name));
-      if (name === 'index.html' && hasWorldMonitor) {
-        content = content.toString('utf8').replace('<html ', '<html data-world-monitor ');
-        response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy') + "; frame-src 'self' http://127.0.0.1:3000");
+      if (name === 'index.html') {
+        if (hasWorldMonitor) content = content.toString('utf8').replace('<html ', '<html data-world-monitor ');
+        const frames = "frame-src 'self'" + (extensionView ? '' : ' https:') + (hasWorldMonitor ? ' http://127.0.0.1:3000' : '');
+        response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy') + '; ' + frames);
       }
       if (name === 'spatial/index.html' && url.searchParams.get('view') === 'board')
         content = content.toString('utf8').replace('<html ', '<html class="inline-board" ');

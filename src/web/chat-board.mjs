@@ -1,6 +1,7 @@
 import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene} from './board-scene.mjs';
+import {BoardWebPages} from './board-web.mjs';
 import {bodyPose, bodyToWorld, markOwners, worldToBody} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
 import './board-replay.mjs';
@@ -422,6 +423,7 @@ class ChatBoard extends BoardScene {
   }
   connectedCallback() {
     if (this.record) {
+      this.webPages?.connect();
       this.dictation?.connect();
       this.record.views.add(this);
       this.phoneLayout.addEventListener('change', this.syncLayout);
@@ -432,6 +434,7 @@ class ChatBoard extends BoardScene {
     }
   }
   disconnectedCallback() {
+    this.webPages?.disconnect();
     this.dictation?.disconnect();
     if (this.noteForm) this.finishText(true);
     this.setPaletteOpen(false);
@@ -712,6 +715,7 @@ class ChatBoard extends BoardScene {
     this.spatialSlot.append(this.spatialImage);
     const canvas = el('div', null, 'board-canvas');
     canvas.append(this.surface, this.spatialSlot, this.noteForm);
+    if (r.standalone) this.webPages = new BoardWebPages(this, markId);
     stage.append(canvas, controls);
     this.replaceChildren(stage, foot);
     if (dictation) this.append(dictation.panel);
@@ -1403,6 +1407,7 @@ class ChatBoard extends BoardScene {
       (this.mode === 'select' && selected.has(id)) || id === this.selected || this.parents.includes(id));
     const resizeId = !group && !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
     this.renderDocument(doc, isSelected, resizeId, this.showAuxiliary);
+    this.webPages?.draw(doc.marks, selected);
     if (this.checkAnnotationWidth) {
       this.checkAnnotationWidth = false;
       if (this.fitAnnotationWidth()) return this.draw();
@@ -1454,7 +1459,7 @@ class ChatBoard extends BoardScene {
       m = r.doc.marks.find((mark) => mark.id === id);
     // Unlabelled, unconnected shapes can be parts of a drawing (for example flower petals).
     const freePoint = r.doc.geometry.nodes.some(node => node.id === id && node.type === 'point');
-    const mobileShape = m?.type === 'shape' && (m.label ||
+    const mobileShape = m?.type === 'web' || m?.type === 'shape' && (m.label ||
       r.doc.marks.some(link => link.type === 'connector' && (link.from === id || link.to === id)));
     const panGesture = e.button === 1 || (this.mode === 'select' && e.altKey);
     const ids = this.mode === 'select' && !panGesture && !this.viewOnly && !r.conflict
@@ -1593,7 +1598,7 @@ class ChatBoard extends BoardScene {
     } else if (stroke) action = 'stroke';
     else if (n?.type === 'point') action = 'point';
     else if (m?.type === 'text') action = 'note';
-    else if (m?.type === 'shape') action = e.target.closest('[data-resize]') ? 'resize' : 'move-shape';
+    else if (m?.type === 'shape' || m?.type === 'web') action = e.target.closest('[data-resize]') ? 'resize' : 'move-shape';
     else if (m?.type === 'stroke') action = 'move-stroke';
     if (this.mode === 'select' && m && ['shape', 'connector', 'text'].includes(m.type)) {
       this.appearance = m.appearance ?? 'clean';
@@ -1675,8 +1680,9 @@ class ChatBoard extends BoardScene {
         if (a.action === 'resize') {
           const left = original.x - original.width / 2,
             top = original.y + original.height / 2;
-          mark.width = Math.max(20 / this.scale, original.width + dx);
-          mark.height = Math.max(16 / this.scale, original.height - dy);
+          const web = mark.type === 'web';
+          mark.width = Math.max(web ? Math.min(original.width, 168 / this.scale) : 20 / this.scale, original.width + dx);
+          mark.height = Math.max(web ? Math.min(original.height, 112 / this.scale) : 16 / this.scale, original.height - dy);
           mark.x = left + mark.width / 2;
           mark.y = top - mark.height / 2;
         } else if (a.action === 'move-stroke')

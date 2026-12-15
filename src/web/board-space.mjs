@@ -1,6 +1,7 @@
 import {BoardScene} from './board-scene.mjs';
 import {mountBoardEditor} from './chat-board.mjs';
 import {boardDictation} from './board-dictation.mjs';
+import {boardCardSize} from './board-web.mjs';
 
 const $ = id => document.getElementById('bs'+id);
 const keyOf = b => b.session+'/'+b.id;
@@ -8,7 +9,7 @@ const pathOf = b => 'board-space/'+keyOf(b);
 const active = state => state==='queued' || state==='running';
 const storageKey = 'loom:board-space:2';
 const post = body => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-const width = 284, height = 208, gap = 28;
+const {width, height} = boardCardSize, gap = 28;
 const stepX = width+gap, stepY = height+gap;
 const constrain = k => Math.min(2.5,Math.max(.001,k));
 const size = (a,b) => Math.max(1,Math.hypot(a.x-b.x,a.y-b.y));
@@ -402,6 +403,8 @@ export function createBoardSpace(activityClient) {
     tile.addEventListener('focusin',event=>{
       if (!event.target.matches(':focus-visible') || !tile.point || gesture) return;
       raise(tile);
+      // Pasting focuses the hovered canvas for Delete/Undo. Keep the pointer anchor stationary.
+      if (event.target.matches('.board-surface:hover')) return;
       const box=canvas.getBoundingClientRect(), rect=tile.getBoundingClientRect();
       if (rect.left<box.left || rect.right>box.right || rect.top<box.top || rect.bottom>box.bottom-58) {
         camera.x=canvas.clientWidth/2-(tile.point[0]+tile.offsetWidth/2)*camera.k;

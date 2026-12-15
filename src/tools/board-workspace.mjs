@@ -58,7 +58,7 @@ function transaction(directory,operation) {
 export async function createWorkspaceBoard(directory,session,input) {
   if (typeof session!=='string' || !/^[A-Za-z0-9_][\w.-]{0,127}$/.test(session))
     fail(400,'画板需要所属会话。');
-  const document=documentOf(input,true);
+  const document=documentOf(input,true,{standalone:true});
   await checkDocumentLayout(document);
   const id=randomBytes(12).toString('hex');
   return transaction(directory,db=>{
@@ -111,7 +111,7 @@ export function workspaceBoard(directory,session,id,operation,input={},recording
     if (busy(current.state)) fail(409,'正在等待会话交回画板。');
     if (current.revision!==input.baseRevision) fail(409,'画板已经变化，请先载入最新版。');
     if (operation==='save') {
-      const draft=JSON.stringify(documentOf(input.document,false));
+      const draft=JSON.stringify(documentOf(input.document,false,{standalone:true}));
       db.prepare(`UPDATE boards SET draft=nullif(?,document),revision=revision+1,updated=?,state='idle',
         work=json_insert(coalesce(work,'{}'),'$.discussedAt',updated) WHERE id=?`)
         .run(draft,Date.now(),id);
@@ -220,7 +220,7 @@ export function correctBoardSpeech(directory,token,corrections) {
 
 export async function finishTurn(directory,token,answer,workUpdate,archive=false) {
   if (typeof archive!=='boolean') fail(400,'画板归档选项无效。');
-  const document=documentOf(answer,false);
+  const document=documentOf(answer,false,{standalone:true});
   await checkDocumentLayout(document);
   // Verify the exact claim again after asynchronous validation. Replacing the
   // baseline and releasing the draft must succeed together.

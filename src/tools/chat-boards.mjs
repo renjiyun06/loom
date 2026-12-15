@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {Geometry} from '../web/vendor/chord-geometry.mjs';
 import {bodyPose} from '../web/board-bodies.mjs';
+import {boardWebURL} from '../web/board-web.mjs';
 import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 import {compileConstruction} from './board-construction.mjs';
@@ -70,7 +71,7 @@ function bodiesOf(bodies, geometry, marks) {
   });
 }
 
-export function documentOf(doc, creating) {
+export function documentOf(doc, creating, {standalone = false} = {}) {
   check(
     doc && typeof doc.title === 'string' && doc.title.trim() && doc.title.length <= 160,
     '画板标题无效。',
@@ -98,6 +99,14 @@ export function documentOf(doc, creating) {
       '画板对象标识无效。',
     );
     ids.add(mark.id);
+    if (mark.type === 'web') {
+      check(standalone && doc.spatial === undefined, '网页仅适用于独立二维画板。');
+      const url = boardWebURL(mark.url);
+      check(url, '请使用不含登录信息的 HTTP 或 HTTPS 网址。');
+      const {id, x, y, width, height} = mark;
+      check([x, y, width, height].every(coordinate) && width > 0 && height > 0, '网页的位置或大小无效。');
+      return {id, type: 'web', url: url.href, x, y, width, height};
+    }
     const colors = markColors(mark);
     if (mark.type === 'shape' || mark.type === 'connector') {
       const appearance = mark.appearance ?? 'clean';

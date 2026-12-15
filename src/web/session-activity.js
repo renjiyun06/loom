@@ -590,6 +590,14 @@ globalThis.LoomSessionActivity = (() => {
     return line;
   }
 
+  // A terminal Codex snapshot can recover an item between two already
+  // persisted items. Its seq stays its storage identity and paging cursor.
+  function compareItems(left, right) {
+    return (left.beforeSeq ?? left.seq) - (right.beforeSeq ?? right.seq) ||
+      Number(left.beforeSeq == null) - Number(right.beforeSeq == null) ||
+      (left.snapshotOrder ?? 0) - (right.snapshotOrder ?? 0) || left.seq - right.seq;
+  }
+
   function createTranscript({api, openSummaries, renderReply, onUnauthorized, body, sessionId, onSummary, showToolFooter = true}) {
     let visible = false, ready = false, connection = "", pageRequest, nextBefore, cursor;
     let needsRecentPage = true, retryRecent, recentFailures = 0, readingEarlier = false;
@@ -630,14 +638,6 @@ globalThis.LoomSessionActivity = (() => {
       const failed = needsRecentPage && recentFailures > 0 && !pageRequest;
       const fallback = connection || (failed ? "暂时无法读取活动" : ready ? "等待新活动" : "正在连接…");
       onSummary?.(latestItem, fallback, roll, Boolean(connection) || (!failed && !ready));
-    }
-
-    // A terminal Codex snapshot can recover an item between two already
-    // persisted items. Its seq stays its storage identity and paging cursor.
-    function compareItems(left, right) {
-      return (left.beforeSeq ?? left.seq) - (right.beforeSeq ?? right.seq) ||
-        Number(left.beforeSeq == null) - Number(right.beforeSeq == null) ||
-        (left.snapshotOrder ?? 0) - (right.snapshotOrder ?? 0) || left.seq - right.seq;
     }
 
     function insertInOrder(list, node, item) {
@@ -994,7 +994,74 @@ globalThis.LoomSessionActivity = (() => {
     }, refresh: () => feed.refresh?.()};
   }
 
-  function createCardFeed({api, sessionId, getCursor, onUnauthorized, onStatus, update}) {
+  // Board editors with the same owner share a cursor even when all their
+  // timelines are folded. Leave HTTP/1.1 connections free for edits and saves.
+  function createSummaryFeed({api, openSummaries, onUnauthorized}) {
+    const owners = new Map();
+    let streams = 0;
+    function follow(sessionId) {
+      const listeners = new Set();
+      let latest, cursor, stream, connection = "正在连接…";
+      function notify(live) {
+        for (const update of listeners) update(latest, connection, live);
+      }
+      function onStatus(message) {
+        if (connection === message) return;
+        connection = message;
+        notify(false);
+      }
+      function receive(items, live) {
+        if (!items.length) return onStatus("");
+        connection = "";
+        for (const item of items) {
+          if (!latest || compareItems(item, latest) >= 0) latest = item;
+          if (live) notify(true);
+        }
+        if (!live) notify(false);
+      }
+      // The first page and its cursor are read together. Extra owners keep
+      // using incremental reads until a streaming slot becomes available.
+      const pages = createCardFeed({
+        api, sessionId, getCursor: () => cursor, onUnauthorized, onStatus, interval: 1200,
+        update(batch) {
+          receive(batch.items, Boolean(cursor));
+          cursor = batch.cursor;
+          if (streams >= 2) return;
+          pages.stop();
+          streams++;
+          stream = createEventFeed({
+            openStream: signal => openSummaries(signal, cursor, sessionId),
+            types: ["ready", "activity"], onUnauthorized, onStatus,
+            onFrame(type, item, reconnecting, id) {
+              if (id) cursor = id;
+              if (type === "activity") receive([item], true);
+            },
+          });
+          stream.start();
+        },
+      });
+      pages.start();
+      return {listeners, attach(update) {
+        listeners.add(update);
+        update(latest, connection, false);
+      }, stop() {
+        pages.stop();
+        if (stream) {stream.stop(); streams--;}
+      }};
+    }
+    return (sessionId, update, visible) => {
+      if (visible && !owners.has(sessionId)) owners.set(sessionId, follow(sessionId));
+      const owner = owners.get(sessionId);
+      if (visible) {
+        if (!owner.listeners.has(update)) owner.attach(update);
+      } else if (owner?.listeners.delete(update) && !owner.listeners.size) {
+        owner.stop();
+        owners.delete(sessionId);
+      }
+    };
+  }
+
+  function createCardFeed({api, sessionId, getCursor, onUnauthorized, onStatus, update, interval = 7000}) {
     let active = false, request, timer, changed = false;
     function schedule(delay) {
       clearTimeout(timer);
@@ -1006,9 +1073,12 @@ globalThis.LoomSessionActivity = (() => {
       request = current;
       changed = false;
       const timeout = setTimeout(() => current.abort(), 15000);
-      let nextRead = 7000;
+      let nextRead = interval;
       try {
-        const params = new URLSearchParams({session: sessionId, after: getCursor()});
+        const cursor = getCursor();
+        const params = new URLSearchParams({session: sessionId});
+        if (cursor) params.set("after", cursor);
+        else params.set("limit", "1");
         const batch = await api("chat-activity?" + params, {signal: current.signal});
         if (current !== request) return;
         update(batch);
@@ -1519,5 +1589,5 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  return {create, createChat, createTabButtons, createEventFeed, createRollingSummary, createTranscript, stateLabel, activityGlyph};
+  return {bindDisclosure, create, createChat, createTabButtons, createEventFeed, createRollingSummary, createSummaryFeed, createTranscript, stateLabel, activityGlyph};
 })();

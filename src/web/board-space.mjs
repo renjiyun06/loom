@@ -49,6 +49,7 @@ customElements.define('loom-board-preview',BoardPreview);
 
 export function createBoardSpace(activityClient) {
   const {api}=activityClient;
+  const watchActivity=window.LoomSessionActivity.createSummaryFeed(activityClient);
   const canvas=$('Canvas'),world=$('World'),search=$('Search');
   const gridStep=parseFloat(getComputedStyle(canvas).getPropertyValue('--business-grid-step'));
   // A panel may need more room than its thumbnail. Remember that offset only
@@ -319,7 +320,7 @@ export function createBoardSpace(activityClient) {
       tile.panel=$('Panel').content.firstElementChild.cloneNode(true);
       tile.append(tile.panel);
       tile.panel.querySelector('.bs-collapse').onclick=()=>collapse(tile);
-      tile.editor=editBoard(tile,activityClient);
+      tile.editor=editBoard(tile,activityClient,watchActivity);
       if (!opened.has(keyOf(tile.data))) opened.set(keyOf(tile.data),null);
       undo=null;
     }
@@ -558,8 +559,8 @@ export function createBoardSpace(activityClient) {
   return {show,hide};
 }
 
-function editBoard(tile,activityClient) {
-  const {session,id,title}=tile.data, {panel}=tile, {api}=activityClient;
+function editBoard(tile,activityClient,watchActivity) {
+  const {session,id,title}=tile.data, {panel}=tile, {api,renderReply,onUnauthorized}=activityClient;
   const field=name=>panel.querySelector('.bs-'+name);
   const path=pathOf({session,id}), submit=field('submit');
   const heading=field('title'), status=field('status'), message=field('message');
@@ -569,24 +570,32 @@ function editBoard(tile,activityClient) {
   }
   const viewer=document.createElement('loom-chat-board');
   let closed=false, submitting=false, polling=false, state=null, editor;
-  // Both the initial page and live events must follow this board's owner,
-  // regardless of the last session selected in Chat.
   const toggle=field('activity-toggle'), body=field('activity-panel');
   const label=toggle.querySelector('.chat-activity-summary');
   body.id='bs-activity-'+id;
   toggle.setAttribute('aria-controls',body.id);
-  const activity=window.LoomSessionActivity.createChat({
-    ...activityClient, toggle, body, label, onToggle:syncActivity,
-    openSummaries:(signal,cursor)=>activityClient.openSummaries(signal,cursor,session),
-  });
-  activity.setSession(session);
+  const {createRollingSummary,createTranscript,bindDisclosure}=window.LoomSessionActivity;
+  const summary=createRollingSummary();
+  label.replaceChildren(summary.element);
+  const activity=createTranscript({api,renderReply,onUnauthorized,body,sessionId:session});
+  function updateActivity(item,notice,live) {
+    summary.update(item,notice || '暂无活动记录',live && body.hidden,Boolean(notice));
+    label.title=item?.title || '';
+    if (!body.hidden && live) activity.refresh();
+  }
   function syncActivity() {
-    const processing=active(state?.state);
-    label.hidden=!body.hidden || !processing;
-    if (!closed && tile.visible && !tile.hidden && !document.hidden && (processing || !body.hidden))
-      activity.show();
+    const visible=!closed && tile.visible && !tile.hidden && !document.hidden;
+    watchActivity(session,updateActivity,visible);
+    if (visible && !body.hidden) activity.show();
     else activity.hide();
   }
+  bindDisclosure(toggle,body,open=>{
+    label.hidden=open;
+    if (open) toggle.setAttribute('aria-label','收起活动记录');
+    else toggle.removeAttribute('aria-label');
+    syncActivity();
+    activity.disclosure(open);
+  });
   heading.textContent=heading.title=title;
   field('owner').textContent=field('owner').title=session;
   submit.title='交给 '+session+' 处理';
@@ -655,7 +664,7 @@ function editBoard(tile,activityClient) {
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
   return {poll,syncActivity,close(){
     closed=true;
-    activity.hide();
+    syncActivity();
     clearInterval(timer);
     editor.close();
     submit.onclick=null;

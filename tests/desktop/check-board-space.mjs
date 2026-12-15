@@ -211,6 +211,32 @@ try {
   await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
   assert.equal(page.url(),origin+'/#boards');
   assert.equal(await page.$$eval('.bs-panel',els=>els.length),2);
+  const summaryTitle=' .bs-activity-toggle .chat-activity-current > .chat-summary-row > .chat-summary-title';
+  const waitForSummary=(tile,name)=>page.waitForFunction((selector,name)=>{
+    const title=document.querySelector(selector);
+    return title?.checkVisibility() && title.textContent===name;
+  },{},tile+summaryTitle,name);
+  await waitForSummary(primary,'更新进度');
+  await waitForSummary(secondary,'更新进度');
+  await page.$eval(primary+' .bs-activity-toggle',button=>{
+    new MutationObserver(changes=>{
+      if (changes.some(change=>[...change.addedNodes].some(node=>node.classList?.contains('chat-activity-outgoing'))))
+        button.dataset.rolls=String(Number(button.dataset.rolls || 0)+1);
+    }).observe(button,{subtree:true,childList:true});
+  });
+  publish('cedar',3,{type:'dynamicToolCall',tool:'read_board',status:'inProgress',arguments:{code:'TEST_PRIVATE'}});
+  await waitForSummary(primary,'read_board');
+  await page.waitForSelector(primary+' .bs-activity-toggle[data-rolls="1"][aria-expanded="false"]');
+  activity.prepare("UPDATE loom_activities SET change_revision=4, data=json_set(data,'$.status','completed') WHERE seq=3").run();
+  await page.waitForSelector(primary+' .bs-activity-toggle .chat-summary-status[data-state="completed"]');
+  assert.equal(await page.$eval(primary+' .bs-activity-toggle',n=>n.dataset.rolls),'1');
+  publish('cedar',5,{type:'dynamicToolCall',tool:'read_board',status:'inProgress'});
+  await page.waitForSelector(primary+' .bs-activity-toggle[data-rolls="2"] .chat-summary-status[data-state="running"]');
+  await waitForSummary(primary,'read_board');
+  assert.equal(await page.$eval(secondary+summaryTitle,n=>n.textContent),'更新进度');
+  assert.equal(await page.$('.bs-activity-panel .chat-turn'),null);
+  assert.equal(calls.length,0);
+  assert.ok(!await page.$eval(primary+' .bs-activity-toggle',n=>n.textContent.includes('TEST_PRIVATE')));
   const expanded=await box(primary);
   assert.equal(expanded.x,start.x);
   assert.equal(expanded.y,start.y);
@@ -293,6 +319,10 @@ try {
   assert.ok(area.height>300);
   await drag(area.x+135,area.y+145,90,65);
   await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent==='草稿已保存');
+  publish('cedar',6,{type:'dynamicToolCall',tool:'inspect_layout',status:'completed'});
+  await waitForSummary(primary,'inspect_layout');
+  assert.equal(await page.$eval('.bs-panel .bs-status',n=>n.textContent),'草稿已保存');
+  await snap('draft-summary');
   assert.equal(calls.length,0);
   assert.equal(workspaceBoard(businessRoot,'cedar',id,'read').document.marks.length,2);
   assert.deepEqual(pendingBoardChanges(businessRoot,'cedar'),[]);
@@ -316,7 +346,7 @@ try {
   assert.ok(!await page.$eval(history,n=>n.innerText.includes('主会话')));
   assert.equal(await page.$eval(toggle,n=>n.getAttribute('aria-expanded')),'true');
   assert.deepEqual(await box(primary),beforeEdit);
-  publish('cedar',3,{type:'dynamicToolCall',tool:'runtime_eval',status:'inProgress',arguments:{code:'TEST_PRIVATE'}});
+  publish('cedar',7,{type:'dynamicToolCall',tool:'runtime_eval',status:'inProgress',arguments:{code:'TEST_PRIVATE'}});
   await page.waitForFunction(()=>document.querySelector('.bs-activity-panel .chat-turn-live')?.innerText.includes('runtime_eval'));
   assert.ok(!await page.$eval(history,n=>n.textContent.includes('TEST_PRIVATE')));
   await snap('activity');
@@ -333,6 +363,10 @@ try {
   await page.waitForSelector('.bs-editor [data-object="mB"]');
   assert.equal(await page.$eval(history,n=>n.hidden),false);
   await page.click(toggle);
+  publish('cedar',8,{type:'dynamicToolCall',tool:'after_return',status:'completed'});
+  await waitForSummary(primary,'after_return');
+  assert.equal(await page.$eval(history,n=>n.hidden),true);
+  assert.equal(calls.length,1);
   assert.equal(await page.$('.bs-question'),null);
   assert.equal(await page.$('.bs-editor [data-board-selected]'),null);
   assert.deepEqual(pendingBoardChanges(businessRoot,'cedar'),[]);
@@ -373,6 +407,9 @@ try {
   assert.ok(await page.$eval('.bs-editor [data-object="mB"]',n=>n.getBoundingClientRect().right<=innerWidth));
   assert.equal(await page.$('.bs-question'),null);
   assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'cedar');
+  publish('cedar',9,{type:'dynamicToolCall',tool:'phone_activity',status:'inProgress'});
+  await waitForSummary(primary,'phone_activity');
+  assert.equal(await page.$eval('.bs-panel .bs-status',n=>n.textContent),'可重试');
   await checkFloatingTools();
   await snap('phone-detail');
   await page.tap(more);
@@ -425,7 +462,7 @@ try {
   assert.equal(page.url(),origin+'/#boards');
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);
-  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, pan, drag, zoom, arrange/undo, search, autosave, submit, owner activity and live updates, return, phone.');
+  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, pan, drag, zoom, arrange/undo, search, autosave, submit, collapsed owner activity, rolling summaries and live history, return, phone.');
 } catch (error) {
   console.error(page.url(),errors,(await page.evaluate(()=>document.body.innerText)).slice(0,400));
   await snap('failure');

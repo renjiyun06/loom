@@ -703,7 +703,8 @@ try {
   await page.click(panel + ' [data-tool="text"]');
   const b = await page.$eval(panel + ' .board-surface', (el) => el.getBoundingClientRect().toJSON());
   await page.mouse.click(b.x + 35, b.y + 75);
-  await page.type(panel + ' .board-note input', 'midpoint');
+  await page.waitForSelector(panel + ' .board-text-editor input:focus');
+  await page.keyboard.type('midpoint');
   await page.keyboard.press('Enter');
   await saved(5);
   const selected = run({operation: 'read', id}).document.marks[0].id;
@@ -773,7 +774,9 @@ try {
   async function place(kind, label, fx, fy) {
     await tool(kind);
     await page.mouse.click(...(await canvasPoint(fx, fy)));
-    await page.type(panel + ' .board-note input', label);
+    assert.equal(await page.$(panel + ' .board-text-editor:not([hidden])'), null);
+    await page.click(boardButton('改名称'));
+    await page.keyboard.type(label);
     await page.keyboard.press('Enter');
   }
   await place('rectangle', 'Client', 0.22, 0.45);
@@ -782,7 +785,9 @@ try {
   await page.click(boardButton('更多工具'));
   await page.click(sketchButton);
   await page.mouse.click(...(await canvasPoint(0.74, 0.5)));
-  await page.type(panel + ' .board-note input', 'Service');
+  assert.equal(await page.$(panel + ' .board-text-editor:not([hidden])'), null);
+  await page.click(boardButton('改名称'));
+  await page.keyboard.type('Service');
   await page.keyboard.press('Enter');
   await saved(5);
   const readDiagram = () => run({operation: 'read', id: architecture.id});
@@ -864,7 +869,11 @@ try {
   await page.mouse.move(corner[0] + 33, corner[1] + 22);
   await page.mouse.up({button: 'middle'});
   assert.notDeepEqual(await page.$eval(previousPanel, b => b.center), beforePan);
+  const previousViewport = () => page.$eval(previousPanel, b => [b.scale, ...b.center]);
+  const panned = await previousViewport();
   await page.mouse.wheel({deltaY: -90});
+  await page.waitForFunction((s, old) => document.querySelector(s).scale !== old, {}, previousPanel, panned[0]);
+  const zoomedView = await previousViewport();
   assert.deepEqual(await selectedRef(), beforeNavigation);
   assert.deepEqual(
     readDiagram().document.marks.map((m) => m.id),
@@ -1104,10 +1113,12 @@ try {
   await fingers('touchStart', 70);
   await fingers('touchMove', 90);
   await single('touchEnd');
-  assert.ok((await scale()) > scaleBeforePinch);
+  const pinchedScale = await scale();
+  assert.ok(pinchedScale > scaleBeforePinch);
   assert.equal(readColored().revision, 1);
   await page.reload();
   await assertColors();
+  assert.equal(await scale(), pinchedScale);
   let expectedRevision = 1;
   for (const id of ['ma', 'mb']) {
     const [x, y] = await shapeCenter(id);
@@ -1185,6 +1196,9 @@ try {
   await page.focus('#messageInput');
   assert.deepEqual(await border(panel), inputFocus);
   assert.deepEqual(await page.$$eval(selectedChip + ' .board-reference-copy > span', els => els.map(e => e.textContent)), ['A', 'B']);
+  // This board was zoomed and panned before reloading. Refit it to reach the outer point.
+  assert.deepEqual(await previousViewport(), zoomedView);
+  await page.click(previousPanel + ' [aria-label="适应画布"]');
   const otherPoint = previousPanel + ' [data-object="g2"] circle.hit';
   await withShift(() => page.click(otherPoint));
   await page.waitForFunction((s) => document.querySelectorAll(s).length === 3, {}, selectedChip);
@@ -1231,6 +1245,8 @@ try {
   await page.setViewport({width: 1100, height: 920, isMobile: false, hasTouch: false});
   await page.reload();
   await page.waitForSelector(node('ma') + ' .diagram-paper');
+  // Bring the lower points back into view after the phone pinch and pan.
+  await page.click(boardButton('适应画布'));
   const baseline = readColored();
   let editRevision = baseline.revision;
   const selectionCorners = async () => {
@@ -1311,6 +1327,7 @@ try {
   assert.deepEqual(readColored().document, baseline.document);
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.waitForSelector(node('ma') + ' .diagram-paper', {visible: true});
+  await page.tap(boardButton('适应画布'));
   const [touchStart, touchEnd] = await selectionCorners();
   assert.ok(await page.evaluate(p => document.elementFromPoint(...p)?.matches('.board-surface'), touchStart),
     'Object controls should leave space to start a selection above the shape');
@@ -1502,6 +1519,9 @@ try {
   assert.deepEqual(await sourceIcon(), expectedSource);
   assert.equal(await page.$eval(expandButton, button => button.ariaExpanded), 'true');
   await page.click(expandButton);
+  // Refit both boards in this shorter chat column before selecting their edge objects.
+  await page.click(boardButton('适应画布'));
+  await page.click(previousPanel + ' [aria-label="适应画布"]');
   await page.click(otherPoint);
   const otherBoardSelection = await selectedRef();
   await withShift(() => page.click(node('ma') + ' .diagram-paper'));

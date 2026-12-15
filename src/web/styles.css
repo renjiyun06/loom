@@ -19,7 +19,7 @@ loom-chat-board {
 .message-body:has(loom-chat-board) { width: min(100%, 48rem); }
 loom-chat-board:focus-within, loom-chat-board[data-board-selected] { border-color: var(--focus-line); }
 loom-chat-board .board-surface:focus { outline: none; }
-.board-head, .board-tools, .board-edit-actions, .board-zoom, .board-foot, .board-note {
+.board-head, .board-tools, .board-edit-actions, .board-zoom, .board-foot, .board-text-tools {
   display: flex; align-items: center; gap: .125rem;
 }
 .board-stage { position: relative; display: flex; flex-direction: column; min-height: 0; }
@@ -47,7 +47,7 @@ loom-chat-board .board-zoom-value {
   width: 3.25rem; padding-inline: 0; font: var(--type-caption)/1 var(--font-ui); font-variant-numeric: tabular-nums;
   overflow: hidden; text-overflow: ellipsis;
 }
-.board-foot, .board-note { gap: .35rem; padding: .25rem .5rem; border-top: var(--border-width) solid var(--line); }
+.board-foot { gap: .35rem; padding: .25rem .5rem; border-top: var(--border-width) solid var(--line); }
 .board-foot [role=status] { flex: 1; }
 loom-chat-board[data-compact] .board-surface { cursor: grab; }
 .board-foot { color: var(--muted); font-size: var(--type-caption); }
@@ -57,7 +57,7 @@ loom-chat-board button {
 }
 loom-chat-board .board-icon { width: var(--board-tool-size); height: var(--board-tool-size); padding: 0; }
 .board-icon .ui-icon { width: 1rem; height: 1rem; stroke-width: 1.65; }
-[data-replaying] :is(.board-controls, .board-note, .board-foot) { display: none; }
+[data-replaying] :is(.board-controls, .board-text-editor, .board-foot) { display: none; }
 [data-replaying] .board-stage .board-surface, [data-replaying] .board-stage .board-surface * { pointer-events: none; }
 loom-chat-board .board-strip button {
   height: 2.25rem; min-width: 2.25rem; padding-inline: .5rem; gap: .3rem;
@@ -141,7 +141,7 @@ loom-chat-board:not([data-spatial-inline]) .board-strip {
 }
 loom-chat-board:not([data-spatial-inline]) .board-replay-open { pointer-events: auto; }
 loom-chat-board:not([data-spatial-inline]) .board-strip:has(.board-replay-open[hidden]) { display: none; }
-loom-chat-board:not([data-spatial-inline]) :is(.board-command-items, .board-edit-actions, .board-tools, .board-palette) {
+loom-chat-board:not([data-spatial-inline]) :is(.board-command-items, .board-edit-actions, .board-tools, .board-palette, .board-text-tools) {
   pointer-events: auto; padding: .2rem; background: var(--surface);
   border: var(--border-width) solid var(--line); border-radius: var(--radius-dialog); box-shadow: var(--shadow-dialog);
 }
@@ -245,8 +245,23 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-writing { fill: var(--board-color, var(--ink)); cursor: grab; }
 .writing-hit { fill: transparent; stroke: none; pointer-events: all; }
 .board-writing.selected .writing-hit { stroke: var(--focus-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.board-note { flex-wrap: wrap; }
-.board-note .settings-select { --settings-field-padding: .45rem; --settings-select-height: 2rem; max-width: 10em; }
+.board-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.board-text-editor > * { pointer-events: auto; }
+.board-text-editor input {
+  position: absolute; field-sizing: content; min-width: 1.5em; max-width: 100%;
+  margin: 0; padding: 0; border: 0; border-radius: 0; outline: none;
+  font: var(--weight-semibold) 15px/1.35 var(--font-ui);
+  color: var(--ink); background: var(--surface); caret-color: var(--accent);
+  box-shadow: 0 var(--border-width) var(--focus-line); user-select: text;
+}
+.board-text-tools {
+  position: absolute; bottom: .5rem; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 1rem); gap: .25rem;
+}
+.board-text-tools.at-top { bottom: auto; top: .5rem; }
+.board-text-tools .settings-select { --settings-field-padding: .45rem; --settings-select-height: 2rem; max-width: 10em; min-width: 0; }
+.board-text-tools .board-icon { flex: none; }
+.board-stage:has(.board-text-editor:not([hidden])) > .board-controls { visibility: hidden; }
 .board-measure path { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.8; }
 .board-measure .board-annotation { cursor: pointer; font-variant-numeric: tabular-nums; }
 .board-measure.selected { filter: drop-shadow(0 0 2px var(--focus-line)); }
@@ -256,7 +271,6 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-stroke, .diagram-ink { stroke-linecap: round; stroke-linejoin: round; }
 .board-replay-effect { transform-box: fill-box; transform-origin: center; }
 .board-stroke.selected, .board-annotation.selected { outline: var(--border-width) solid var(--focus-line); outline-offset: 3px; }
-.board-note input { flex: 1; min-width: 5em; color: var(--ink); background: var(--surface); padding: .3rem .5rem; border: var(--border-width) solid var(--line); border-radius: var(--radius-sm); }
 .diagram-paper { fill: var(--board-fill, var(--background)); }
 .diagram-ink { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.6; pointer-events: none; }
 .diagram-ink.sketch { stroke-width: 1.15; }

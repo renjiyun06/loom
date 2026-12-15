@@ -616,7 +616,7 @@ function editBoard(tile,activityClient,watchActivity) {
     if (result.state==='failed') notice('处理未完成，画板仍在。可以继续编辑或重试。');
     if (returned) {
       editor.resetSelection();
-      viewer.fitted=false;
+      if (!viewer.savedView) viewer.fitted=false;
     }
   }
   async function send(_url,options) {

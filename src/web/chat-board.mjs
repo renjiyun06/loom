@@ -1,7 +1,7 @@
 import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene} from './board-scene.mjs';
-import {bodyPose, worldToBody} from './board-bodies.mjs';
+import {bodyPose} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
 import './board-replay.mjs';
 
@@ -145,7 +145,7 @@ function notify(r) {
   storeReferences(r.chat, refs);
 }
 async function refresh(r) {
-  const editing = () => [...r.views].some(v => v.drag || v.spatialApi?.editing);
+  const editing = () => [...r.views].some(v => v.drag || !v.noteForm.hidden || v.spatialApi?.editing);
   if (r.loading || r.dirty || r.saving || editing()) return;
   r.loading = true;
   let changed = false;
@@ -213,7 +213,10 @@ async function flush(r) {
 export async function messageReference(chat) {
   for (const board of records.values()) {
     if (board.chat !== chat) continue;
-    for (const view of board.views) view.spatialApi?.finishEdits();
+    for (const view of board.views) {
+      view.finishText(true);
+      view.spatialApi?.finishEdits();
+    }
     if ([...board.views].some((view) => view.drag?.moved && view.drag.action !== 'pan'))
       throw new Error('请先完成正在进行的画板操作。');
     if (board.dirty || board.saving) await flush(board);
@@ -375,6 +378,7 @@ class ChatBoard extends BoardScene {
     }
   }
   disconnectedCallback() {
+    if (this.noteForm) this.finishText(true);
     this.setPaletteOpen(false);
     this.stopReplay();
     this.releaseSpatial();
@@ -404,8 +408,7 @@ class ChatBoard extends BoardScene {
     this.mode = 'select';
     this.appearance = 'clean';
     this.parents = [];
-    this.center = [0, 0];
-    this.scale = paperUnit;
+    this.restoreView();
     const head = controlGroup('画板操作', 'board-head');
     this.editBtn = iconButton('作图', 'pencil-ruler', () =>
       this.setSpatialTools(!this.hasAttribute('data-spatial-tools')));
@@ -512,20 +515,9 @@ class ChatBoard extends BoardScene {
       this.commit(doc, term.id);
     });
     this.labelBtn = iconButton('改名称', 'file-pen-line', () => {
-      const mark = r.doc?.marks.find((m) => m.id === this.selected);
-      if (mark?.type === 'shape') {
-        this.editLabel(mark);
-        return;
-      }
-      const point = r.doc?.geometry.nodes.find((n) => n.id === this.selected);
-      if (!point) return;
-      this.labelId = point.id;
-      this.noteInput.classList.remove('board-handwriting');
-      this.noteInput.value = point.label;
-      this.noteInput.maxLength = 100;
-      this.noteForm.hidden = false;
-      this.noteInput.focus();
-      this.noteInput.select();
+      const object = r.doc?.marks.find(m => m.id === this.selected && m.type === 'shape') ??
+        r.doc?.geometry.nodes.find(n => n.id === this.selected);
+      if (object) this.editLabel(object);
     });
     this.tryWritingBtn = iconButton('试写', 'pen-line', () => this.tryWriting(), '按当前字体试写所选文字');
     this.editWritingBtn = iconButton('字体', 'type', () => {
@@ -545,13 +537,12 @@ class ChatBoard extends BoardScene {
       'aria-label': '共享画板绘图区',
       tabindex: 0,
     });
-    this.noteForm = el('form', null, 'board-note');
+    this.noteForm = el('div', null, 'board-text-editor');
     this.noteForm.hidden = true;
     this.noteInput = el('input');
-    this.noteInput.maxLength = 1000;
-    this.noteInput.placeholder = '输入批注';
-    this.noteInput.setAttribute('aria-label', '批注文字');
-    this.noteInput.onfocus = () => this.status();
+    this.noteInput.autocomplete = 'off';
+    this.noteInput.enterKeyHint = 'done';
+    this.noteInput.setAttribute('aria-description', '回车或点击其他位置完成，Esc 取消。');
     const writingPicker = (name, choices) => {
       const picker = el('loom-select', null, 'settings-select');
       const select = el('select');
@@ -560,51 +551,29 @@ class ChatBoard extends BoardScene {
       picker.append(select);
       return picker;
     };
-    this.fontChoice = writingPicker('书写字体', [['', '普通批注'], ...Object.entries(writingFonts)]);
+    this.fontChoice = writingPicker('书写字体', [['', '普通文字'], ...Object.entries(writingFonts)]);
     this.writingDirection = writingPicker('书写方向', [['horizontal', '横写'], ['vertical', '竖写']]);
     this.fontChoice.onchange = () => { this.writingDirection.hidden = !this.fontChoice.value; };
-    const ok = iconButton('保存文字', 'check', null);
-    ok.type = 'submit';
-    this.noteForm.append(
-      this.noteInput,
-      ok,
-      iconButton('取消', 'x', () => {
-        this.noteForm.hidden = true;
-        this.status();
-        this.surface.focus({preventScroll: true});
-      }),
+    this.textTools = controlGroup('文字工具', 'board-text-tools');
+    this.textTools.append(
+      iconButton('保存文字', 'check', () => this.finishText(true, true)),
+      iconButton('取消', 'x', () => this.finishText(false, true)),
     );
-    this.noteForm.onsubmit = (e) => {
+    this.noteForm.append(this.noteInput, this.textTools);
+    this.noteInput.oninput = () => this.positionText();
+    this.noteForm.onkeydown = e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key !== 'Escape' && !(e.key === 'Enter' && e.target === this.noteInput)) return;
       e.preventDefault();
-      if (
-        !this.noteInput.value.trim() &&
-        !r.doc?.marks.some((m) => m.id === this.labelId && m.type === 'shape')
-      )
-        return;
-      const d = structuredClone(r.doc);
-      if (this.labelId) {
-        const n = [...d.geometry.nodes, ...d.marks].find((n) => n.id === this.labelId);
-        this.labelId = null;
-        this.noteForm.hidden = true;
-        this.surface.focus({preventScroll: true});
-        if (n) {
-          n.label = this.noteInput.value.trim().slice(0, n.type === 'shape' ? 160 : 100);
-          this.commit(d, n.id);
-        }
-        return;
-      }
-      const mark = {...this.note, text: this.noteInput.value.trim()};
-      this.lastWritingFont = this.fontChoice.value;
-      this.lastWritingDirection = this.writingDirection.value;
-      if (this.lastWritingFont) {
-        mark.writing = {font: this.lastWritingFont, size: mark.writing?.size ?? .55, direction: this.lastWritingDirection};
-      } else delete mark.writing;
-      const at = d.marks.findIndex(n => n.id === mark.id);
-      if (at < 0) d.marks.push(mark);
-      else d.marks[at] = mark;
-      this.noteForm.hidden = true;
-      this.surface.focus({preventScroll: true});
-      this.commit(d, mark.id);
+      e.stopPropagation();
+      this.finishText(e.key === 'Enter', true);
+    };
+    this.dismissText = e => {
+      if (this.noteForm.contains(e.target)) return;
+      // The font picker temporarily mounts its list outside the board.
+      const list = e.target.closest('.field-options');
+      if (list && [this.fontChoice, this.writingDirection].some(p => p.trigger?.getAttribute('aria-controls') === list.id)) return;
+      this.finishText(true);
     };
     const foot = el('div', null, 'board-foot');
     this.statusNode = el('span');
@@ -641,6 +610,7 @@ class ChatBoard extends BoardScene {
       iconButton('适应画布', 'scan', () => {
         this.fit();
         this.draw();
+        this.rememberView();
       }),
     );
     foot.append(this.statusNode, this.retry);
@@ -681,20 +651,18 @@ class ChatBoard extends BoardScene {
     this.spatialImage.alt = ''; this.spatialImage.hidden = true;
     this.spatialSlot.append(this.spatialImage);
     const canvas = el('div', null, 'board-canvas');
-    canvas.append(this.surface, this.spatialSlot);
+    canvas.append(this.surface, this.spatialSlot, this.noteForm);
     stage.append(canvas, controls);
-    this.replaceChildren(stage, this.noteForm, foot);
+    this.replaceChildren(stage, foot);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
       this.draw();
     });
-    this.surface.ondblclick = (e) => {
-      if (e.shiftKey) return;
-      const mark = r.doc?.marks.find((m) => m.id === e.target.closest('[data-object]')?.dataset.object);
-      if (!this.phoneLayout.matches && this.mode === 'select' && mark?.type === 'shape' && !r.conflict) {
-        this.editLabel(mark);
-        e.preventDefault();
-      }
+    this.surface.onmousedown = e => {
+      // Redrawing the SVG detaches the clicked object before a native dblclick can reach it.
+      // Use the browser's click count, then wait for pointerup to rule out a drag.
+      if (e.detail === 2 && e.button === 0 && !e.shiftKey && !this.phoneLayout.matches &&
+          ['note', 'move-shape'].includes(this.drag?.action)) this.drag.doubleClick = true;
     };
     const touches = new Map();
     let pinch = null;
@@ -708,7 +676,7 @@ class ChatBoard extends BoardScene {
         this.cancelDrag();
         touches.clear();
         pinch = null;
-        this.noteForm.hidden = true;
+        this.finishText(true);
         this.setPaletteOpen(false);
       }
       this.update();
@@ -757,14 +725,14 @@ class ChatBoard extends BoardScene {
     this.surface.onpointerup = (e) => {
       touches.delete(e.pointerId);
       if (pinch) {
-        if (!touches.size) pinch = null;
+        if (!touches.size) {this.rememberView(); pinch = null;}
         return;
       }
       this.up(e);
     };
     this.surface.onpointercancel = this.surface.onlostpointercapture = (e) => {
       touches.delete(e.pointerId);
-      if (!touches.size) pinch = null;
+      if (pinch && !touches.size) {this.rememberView(); pinch = null;}
       if (this.drag?.pointer === e.pointerId) {
         this.cancelDrag();
         this.draw();
@@ -992,14 +960,9 @@ class ChatBoard extends BoardScene {
       refresh(this.record);
     }
   }
-  editLabel(mark) {
-    this.labelId = mark.id;
-    this.noteInput.classList.toggle('board-handwriting', mark.appearance === 'sketch');
-    this.noteInput.maxLength = 160;
-    this.noteInput.value = mark.label;
-    this.noteForm.hidden = false;
-    this.noteInput.focus();
-    this.noteInput.select();
+  editLabel(object) {
+    this.labelId = object.id;
+    this.beginText(object.label, object.type === 'shape' ? 160 : 100, object.appearance);
   }
   editNote(mark) {
     this.labelId = null;
@@ -1008,12 +971,76 @@ class ChatBoard extends BoardScene {
     const existing = this.record.doc.marks.some(m => m.id === mark.id);
     this.fontChoice.value = existing ? (mark.writing?.font ?? '') : (this.lastWritingFont ?? '');
     this.writingDirection.value = mark.writing?.direction ?? this.lastWritingDirection ?? 'horizontal';
-    this.noteInput.maxLength = 1000;
-    this.noteInput.classList.toggle('board-handwriting', this.appearance === 'sketch');
-    this.noteInput.value = mark.text;
+    this.beginText(mark.text, 1000, this.appearance);
+  }
+  beginText(value, limit, appearance) {
+    this.noteInput.value = value;
+    this.noteInput.maxLength = limit;
+    this.noteInput.setAttribute('aria-label', this.labelId ? '对象名称' : '画板文字');
+    this.noteInput.classList.toggle('board-handwriting', appearance === 'sketch');
     this.noteForm.hidden = false;
     this.status();
-    this.noteInput.focus();
+    this.positionText();
+    this.noteInput.focus({preventScroll: true});
+    this.noteInput.select();
+    for (const type of ['pointerdown', 'focusin']) document.addEventListener(type, this.dismissText, true);
+  }
+  positionText() {
+    if (this.noteForm.hidden || !this.surface.clientWidth) return;
+    const input = this.noteInput, width = this.surface.clientWidth, height = this.surface.clientHeight;
+    const id = this.labelId ?? this.note.id;
+    const object = [...this.surface.children].find(n => n.dataset.object === id);
+    const original = this.labelId ? object?.querySelector('text') : object;
+    const target = object?.querySelector('.diagram-paper') ?? original ?? object;
+    let x, y;
+    if (target) {
+      // Use the rendered position for moved labels and objects attached to a body.
+      const rect = target.getBoundingClientRect(), canvas = this.surface.getBoundingClientRect();
+      x = (rect.left - canvas.left + (this.labelId ? rect.width / 2 : 0)) * width / canvas.width;
+      y = (rect.top - canvas.top + rect.height / 2) * height / canvas.height;
+      if (original) original.style.visibility = 'hidden';
+    } else if (!this.labelId) {
+      [x,y] = this.screen([this.note.x, this.note.y]);
+      y -= 5; // Ordinary text is anchored at its SVG baseline.
+    } else {
+      x = width / 2; y = height / 2;
+    }
+    const left = x - (this.labelId ? input.offsetWidth / 2 : 0);
+    input.style.left = Math.max(0, Math.min(left, width - input.offsetWidth)) + 'px';
+    input.style.top = Math.max(0, Math.min(y - input.offsetHeight / 2, height - input.offsetHeight)) + 'px';
+    this.textTools.classList.toggle('at-top', y > height / 2);
+  }
+  finishText(save, focus = false) {
+    if (this.noteForm.hidden) return;
+    for (const type of ['pointerdown', 'focusin']) document.removeEventListener(type, this.dismissText, true);
+    const text = this.noteInput.value.trim(), id = this.labelId;
+    this.noteForm.hidden = true;
+    this.labelId = null;
+    if (this.mode === 'text') this.mode = 'select';
+    if (focus) this.surface.focus({preventScroll: true});
+    if (save && !this.record.conflict) {
+      const doc = structuredClone(this.record.doc);
+      if (id) {
+        const obj = [...doc.geometry.nodes, ...doc.marks].find(n => n.id === id);
+        if (obj && (text || obj.type === 'shape')) {
+          obj.label = text;
+          this.commit(doc, id);
+        }
+      } else if (text) {
+        const mark = {...this.note, text};
+        this.lastWritingFont = this.fontChoice.value;
+        this.lastWritingDirection = this.writingDirection.value;
+        if (this.lastWritingFont) {
+          mark.writing = {font: this.lastWritingFont, size: mark.writing?.size ?? .55, direction: this.lastWritingDirection};
+        } else delete mark.writing;
+        const at = doc.marks.findIndex(n => n.id === mark.id);
+        if (at < 0) doc.marks.push(mark);
+        else doc.marks[at] = mark;
+        this.commit(doc, mark.id);
+      }
+    }
+    this.note = null;
+    this.update();
   }
   async tryWriting() {
     const id = this.selected;
@@ -1080,7 +1107,6 @@ class ChatBoard extends BoardScene {
     if (key !== 'select') this.selected = null;
     this.parents = [];
     this.tip = geometryTools.has(key) ? hints[key] : '';
-    this.noteForm.hidden = true;
     this.update();
   }
   commit(doc, id) {
@@ -1179,8 +1205,8 @@ class ChatBoard extends BoardScene {
     if (this.noteForm.hidden || this.labelId) {
       this.fontChoice.remove();
       this.writingDirection.remove();
-    } else if (this.fontChoice.parentNode !== this.noteForm) {
-      this.noteInput.after(this.fontChoice, this.writingDirection);
+    } else if (this.fontChoice.parentNode !== this.textTools) {
+      this.textTools.prepend(this.fontChoice, this.writingDirection);
     }
     this.writingDirection.hidden = !this.fontChoice.value;
     const editing = this.mode === 'select', type = editing ? object?.type : this.mode;
@@ -1226,6 +1252,28 @@ class ChatBoard extends BoardScene {
       this.moreButton.firstChild.replaceWith(buttonIcon(active ? toolIcons[this.mode] : 'drafting-compass'));
     }
   }
+  restoreView() {
+    this.center = [0, 0];
+    this.scale = paperUnit;
+    this.fitted = this.savedView = false;
+    this.viewKey = 'loom-board-view:1:' + this.record.chat + '/' + this.record.id;
+    try {
+      const view = JSON.parse(localStorage.getItem(this.viewKey));
+      if (!Array.isArray(view?.center) || view.center.length !== 2 ||
+          !view.center.every(Number.isFinite) || !Number.isFinite(view.scale) ||
+          view.scale < 1e-10 || view.scale > 1e8) return;
+      this.center = view.center;
+      this.scale = view.scale;
+      this.fitted = this.savedView = true;
+    } catch { /* Without a saved view, fit once when the surface has a size. */ }
+  }
+  rememberView() {
+    if (!this.fitted || this.replay || !this.record.doc) return;
+    this.savedView = true;
+    try {
+      localStorage.setItem(this.viewKey, JSON.stringify({center: this.center, scale: this.scale}));
+    } catch { /* Retain the current view in memory when storage is unavailable. */ }
+  }
   fit() {
     // Reserve space above and below for the dock, point labels and selection handles.
     const inset = Math.min(this.surface.clientHeight / 3, this.moreButton.offsetHeight + 40);
@@ -1250,6 +1298,7 @@ class ChatBoard extends BoardScene {
       this.center = [this.center[0] + p[0] - q[0], this.center[1] + p[1] - q[1]];
     }
     this.draw();
+    this.rememberView();
   }
   draw() {
     if (this.replay || (this.hasAttribute('data-spatial-inline') && !this.hasAttribute('data-spatial-annotations'))) return;
@@ -1278,6 +1327,7 @@ class ChatBoard extends BoardScene {
       if (this.fitAnnotationWidth()) return this.draw();
     }
     this.layoutLabels();
+    this.positionText();
     if (this.drag?.box) this.surface.append(this.drag.box);
   }
   selectInBox(box, extend) {
@@ -1372,6 +1422,7 @@ class ChatBoard extends BoardScene {
       return;
     }
     if (this.mode === 'text') {
+      e.preventDefault();
       this.editNote(m?.type === 'text' ? m : {type: 'text', id: markId(), x, y, text: '', appearance: this.appearance});
       return;
     }
@@ -1493,7 +1544,7 @@ class ChatBoard extends BoardScene {
       const n = a.doc.geometry.nodes.find((n) => n.id === a.id);
       n.x = x;
       n.y = y;
-    } else if (['create-shape', 'resize', 'move-shape', 'move-stroke'].includes(a.action)) {
+    } else if (['create-shape', 'resize', 'move-shape', 'move-stroke', 'note'].includes(a.action)) {
       const [ox,oy] = this.world(a.start);
       const wx = x-ox, wy = y-oy;
       const dx = a.pose ? a.pose.c*wx + a.pose.s*wy : wx;
@@ -1522,9 +1573,6 @@ class ChatBoard extends BoardScene {
           mark.y = original.y + dy;
         }
       }
-    } else if (a.action === 'note') {
-      const m = a.doc.marks.find((m) => m.id === a.id);
-      [m.x,m.y] = a.pose ? worldToBody(a.pose,[x,y]) : [x,y];
     } else {
       const p = a.doc.marks.at(-1).points;
       if (p.length < 2000) p.push([x, y]);
@@ -1536,6 +1584,7 @@ class ChatBoard extends BoardScene {
     if (!a || a.pointer !== e.pointerId) return;
     this.move(e);
     this.cancelDrag();
+    if (a.action === 'pan' && a.moved) this.rememberView();
     if (a.action === 'marquee' || a.touchSelection) {
       if (a.box && this.record.doc === a.doc) this.selectInBox(a.box, a.extendSelection);
       else if (!a.moved) {
@@ -1554,10 +1603,14 @@ class ChatBoard extends BoardScene {
       const created = a.action === 'create-shape';
       if (created) this.mode = 'select';
       this.commit(a.doc, created || a.action === 'stroke' ? a.doc.marks.at(-1).id : a.id);
-      if (created) this.editLabel(a.doc.marks.at(-1));
     } else {
       if (!a.moved && a.id && this.mode === 'select') this.activate(a.id, {extend: a.extendSelection});
       this.update();
+      if (a.doubleClick && !a.moved && !this.record.conflict && this.record.doc === a.original) {
+        const mark = a.original.marks.find(m => m.id === a.id);
+        if (mark.type === 'text') this.editNote(mark);
+        else this.editLabel(mark);
+      }
     }
   }
 }
@@ -1579,7 +1632,7 @@ export function mountBoardEditor(slot, session, id, api, url) {
       removeReference(scope,id);
     },
     async prepare() {
-      if (!slot.noteForm.hidden || slot.replay || slot.drag) throw new Error('请先完成画板上的编辑。');
+      if (slot.replay || slot.drag) throw new Error('请先完成画板上的编辑。');
       const selection = await messageReference(scope);
       if (!r.doc || r.error || r.saving || r.dirty) throw new Error(r.error || '请等画板保存完成。');
       return {baseRevision:r.revision,selectedIds:selectionIds(selection)};

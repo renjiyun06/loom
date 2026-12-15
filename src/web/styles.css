@@ -261,7 +261,7 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-text-tools.at-top { bottom: auto; top: .5rem; }
 .board-text-tools .settings-select { --settings-field-padding: .45rem; --settings-select-height: 2rem; max-width: 10em; min-width: 0; }
 .board-text-tools .board-icon { flex: none; }
-.board-stage:has(.board-text-editor:not([hidden])) > .board-controls { visibility: hidden; }
+.board-stage:has(.board-text-editor:not([hidden]) .board-text-tools:not([hidden])) > .board-controls { visibility: hidden; }
 .board-measure path { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.8; }
 .board-measure .board-annotation { cursor: pointer; font-variant-numeric: tabular-nums; }
 .board-measure.selected { filter: drop-shadow(0 0 2px var(--focus-line)); }
@@ -270,7 +270,9 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-parameter input { width: 4.5em; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .board-stroke, .diagram-ink { stroke-linecap: round; stroke-linejoin: round; }
 .board-replay-effect { transform-box: fill-box; transform-origin: center; }
-.board-stroke.selected, .board-annotation.selected { outline: var(--border-width) solid var(--focus-line); outline-offset: 3px; }
+/* A fresh mark stays available to send without framing each pen stroke. */
+.board-surface[data-mode="select"] .board-stroke.selected { stroke-width: 3; filter: drop-shadow(0 0 1px var(--focus-line)); }
+.board-surface[data-mode="select"] .board-annotation.selected { outline: var(--border-width) solid var(--focus-line); outline-offset: 3px; }
 .diagram-paper { fill: var(--board-fill, var(--background)); }
 .diagram-ink { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.6; pointer-events: none; }
 .diagram-ink.sketch { stroke-width: 1.15; }
@@ -282,7 +284,13 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
 .diagram-selection, .board-selected-path { pointer-events: none; }
 .board-selected-path { stroke-dasharray: 3 3; }
 .diagram-handle { fill: var(--surface); cursor: nwse-resize; }
-.board-surface[data-hand], .board-surface[data-hand] * { cursor: grab; }
+.board-surface[data-mode="hand"] { cursor: grab; }
+.board-surface[data-mode="text"] { cursor: text; }
+.board-surface[data-mode="stroke"] {
+  /* The pencil tip is the pointer hotspot. */
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath fill='white' stroke='%23292929' stroke-width='1.6' stroke-linejoin='round' d='M2 22l1.5-5.5 14-14q1.5-1.5 3 0l1 1q1.5 1.5 0 3l-14 14zM4 16l4 4M15 5l4 4'/%3E%3Cpath fill='%23292929' d='M2 22l1-3 2 2z'/%3E%3C/svg%3E") 2 22, crosshair;
+}
+.board-surface:is([data-mode="hand"], [data-mode="text"], [data-mode="stroke"]) * { cursor: inherit; }
 .board-surface[data-panning], .board-surface[data-panning] * { cursor: grabbing; }
 /* BEGIN generated design tokens */
 :root {

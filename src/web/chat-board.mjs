@@ -525,7 +525,7 @@ class ChatBoard extends BoardScene {
     this.tryWritingBtn = iconButton('试写', 'pen-line', () => this.tryWriting(), '按当前字体试写所选文字');
     this.editWritingBtn = iconButton('字体', 'type', () => {
       const mark = r.doc?.marks.find(m => m.id === this.selected);
-      if (mark?.writing && !r.conflict) this.editNote(mark);
+      if (mark?.type === 'text' && !r.conflict) this.editNote(mark, true);
     }, '修改所选文字的书写字体');
     this.deleteBtn = iconButton('删除所选', 'trash-2', () => this.removeSelection(), 'Delete / Backspace');
     this.undoBtn = iconButton('撤销', 'rotate-ccw', () => this.undo(), 'Ctrl+Z / ⌘Z');
@@ -964,20 +964,21 @@ class ChatBoard extends BoardScene {
     this.labelId = object.id;
     this.beginText(object.label, object.type === 'shape' ? 160 : 100, object.appearance);
   }
-  editNote(mark) {
+  editNote(mark, showFonts = false) {
     this.labelId = null;
     this.note = {...mark};
     this.appearance = mark.appearance ?? 'clean';
     const existing = this.record.doc.marks.some(m => m.id === mark.id);
     this.fontChoice.value = existing ? (mark.writing?.font ?? '') : (this.lastWritingFont ?? '');
     this.writingDirection.value = mark.writing?.direction ?? this.lastWritingDirection ?? 'horizontal';
-    this.beginText(mark.text, 1000, this.appearance);
+    this.beginText(mark.text, 1000, this.appearance, showFonts);
   }
-  beginText(value, limit, appearance) {
+  beginText(value, limit, appearance, showFonts = false) {
     this.noteInput.value = value;
     this.noteInput.maxLength = limit;
     this.noteInput.setAttribute('aria-label', this.labelId ? '对象名称' : '画板文字');
     this.noteInput.classList.toggle('board-handwriting', appearance === 'sketch');
+    this.textTools.hidden = !showFonts;
     this.noteForm.hidden = false;
     this.status();
     this.positionText();
@@ -1008,7 +1009,7 @@ class ChatBoard extends BoardScene {
     const left = x - (this.labelId ? input.offsetWidth / 2 : 0);
     input.style.left = Math.max(0, Math.min(left, width - input.offsetWidth)) + 'px';
     input.style.top = Math.max(0, Math.min(y - input.offsetHeight / 2, height - input.offsetHeight)) + 'px';
-    this.textTools.classList.toggle('at-top', y > height / 2);
+    if (!this.textTools.hidden) this.textTools.classList.toggle('at-top', y > height / 2);
   }
   finishText(save, focus = false) {
     if (this.noteForm.hidden) return;
@@ -1202,8 +1203,8 @@ class ChatBoard extends BoardScene {
     this.labelBtn.hidden = this.labelBtn.disabled;
     this.deleteBtn.hidden = !this.selected;
     this.tryWritingBtn.hidden = !mark?.writing || !this.noteForm.hidden || r.conflict;
-    this.editWritingBtn.hidden = this.tryWritingBtn.hidden;
-    if (this.noteForm.hidden || this.labelId) {
+    this.editWritingBtn.hidden = mark?.type !== 'text' || !this.noteForm.hidden || r.conflict;
+    if (this.noteForm.hidden || this.textTools.hidden) {
       this.fontChoice.remove();
       this.writingDirection.remove();
     } else if (this.fontChoice.parentNode !== this.textTools) {
@@ -1243,7 +1244,7 @@ class ChatBoard extends BoardScene {
       b.disabled = !r.doc || r.conflict;
       b.setAttribute('aria-pressed', String(b.dataset.appearance === this.appearance));
     }
-    this.surface.toggleAttribute('data-hand', this.mode === 'hand');
+    this.surface.dataset.mode = this.mode;
     for (const b of this.toolButtons) b.setAttribute('aria-pressed', String(b.dataset.tool === this.mode));
     const active = geometryTools.has(this.mode);
     if (this.moreButton.dataset.mode !== this.mode) {

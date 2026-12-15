@@ -428,10 +428,26 @@ try {
   assert.equal(calls.length,0);
   await checkSubmit('send');
   await page.click('.bs-editor [data-tool="stroke"]');
+  const toolCursor=target=>page.$eval(primary+' .bs-editor '+target,n=>getComputedStyle(n).cursor);
+  const pencil=await toolCursor('.board-surface');
+  assert.match(pencil,/^url\("data:image\/svg\+xml,.*"\) 2 22, crosshair$/);
+  assert.equal(await toolCursor('[data-object="mA"]'),pencil);
+  await page.evaluate(async cursor=>{
+    const icon=new Image();
+    icon.src=cursor.match(/^url\("([^"]+)"\)/)[1];
+    await icon.decode();
+    if (icon.width!==24 || icon.height!==24) throw Error('Invalid pencil cursor');
+  },pencil);
   const area=await (await page.$('.bs-editor .board-surface')).boundingBox();
   assert.ok(area.height>300);
   await drag(area.x+135,area.y+145,90,65);
   await waitForDraft();
+  assert.equal(await toolCursor('.board-stroke'),pencil);
+  const strokeStyle=()=>page.$eval(primary+' .board-stroke',n=>{
+    const s=getComputedStyle(n);
+    return [s.outlineStyle,s.strokeWidth];
+  });
+  assert.deepEqual(await strokeStyle(),['none','2px']);
   publish('cedar',6,{type:'dynamicToolCall',tool:'inspect_layout',status:'completed'});
   await waitForSummary(primary,'inspect_layout');
   await checkSubmit('send');
@@ -443,6 +459,7 @@ try {
   await page.waitForSelector('.bs-editor .board-stroke');
   await checkHand(primary);
   await selectTool(primary);
+  assert.deepEqual(await strokeStyle(),['none','3px']);
   await page.locator('.bs-editor [data-object="mA"]').click();
   const idleButton=await checkSubmit('send');
   await page.hover(submit);
@@ -590,14 +607,25 @@ try {
   assert.ok(rect.x+rect.width<=390 && rect.y+rect.height<=844);
   await checkHand(primary);
   await snap('phone-hand');
+  const checkInline=async()=>{
+    await page.waitForSelector(primary+' .board-text-editor input:focus');
+    assert.equal(await box(primary+' .board-text-tools'),null);
+    assert.ok(await page.$eval(primary+' .board-tools',n=>n.checkVisibility()));
+  };
   await page.tap(primary+' [data-tool="text"]');
   const phoneCanvas=await box(primary+' .board-surface');
   await page.tap(primary+' .board-surface');
-  await page.waitForSelector(primary+' .board-text-editor input:focus');
+  await checkInline();
   await page.keyboard.sendCharacter('直接输入');
   assert.deepEqual(await box(primary+' .board-surface'),phoneCanvas);
   await snap('phone-inline');
-  await page.keyboard.press('Escape');
+  // Switching tools by touch should accept the text and switch on that same tap.
+  await page.tap(primary+' [data-tool="stroke"]');
+  await page.waitForSelector(primary+' [data-tool="stroke"][aria-pressed="true"]');
+  await waitForDraft();
+  const afterTyping=workspaceBoard(businessRoot,'cedar',id,'read');
+  assert.equal(afterTyping.document.marks.at(-1).text,'直接输入');
+  assert.equal(afterTyping.state,'idle');
   await page.tap('.bs-collapse');
   await page.tap('.bs-chat');
   await page.waitForSelector('#chat',{visible:true});
@@ -659,7 +687,7 @@ try {
   await snap('hand');
   const primaryView=await camera(primary);
   assert.equal(primaryView[0],'51%');
-  assert.equal(workspaceBoard(businessRoot,'cedar',id,'status').state,'failed');
+  assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read'),afterTyping);
   await page.reload();
   await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
   assert.deepEqual(await camera(primary),primaryView);
@@ -679,9 +707,11 @@ try {
   await checkSubmit('send');
   const beforeText=await box(canvas);
   await page.click(primary+' [data-tool="text"]');
-  const writeY=cy+116;
+  for (const target of ['.board-surface','.diagram-paper','[data-object="mA"]'])
+    assert.equal(await toolCursor(target),'text');
+  const writeY=cy+85;
   await page.mouse.click(cx,writeY);
-  await page.waitForSelector(textInput+':focus');
+  await checkInline();
   await page.keyboard.sendCharacter('在这里写字');
   // Confirming a Chinese IME candidate must not submit the text.
   await page.$eval(textInput,n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true})));
@@ -695,9 +725,13 @@ try {
   await page.waitForFunction(s=>[...document.querySelectorAll(s)].some(n=>n.textContent==='在这里写字'),{},written);
   const textNode=await page.$eval(primary+' loom-chat-board',v=>v.record.doc.marks.at(-1).id);
   const savedText=primary+' [data-object="'+textNode+'"]';
+  assert.equal(await page.$eval(savedText,n=>getComputedStyle(n).outlineStyle),'none');
+  await page.click(primary+' [aria-label="字体"]');
+  await page.waitForSelector(primary+' .board-text-tools .picker-field',{visible:true});
+  await page.keyboard.press('Escape');
   await page.click(primary+' [data-tool="text"]');
   await page.click(savedText);
-  await page.waitForSelector(textInput+':focus');
+  await checkInline();
   await page.keyboard.type('cancel');
   await page.keyboard.press('Escape');
   assert.equal(await page.$eval(savedText,n=>n.textContent),'在这里写字');
@@ -713,7 +747,7 @@ try {
   assert.deepEqual(await camera(primary),primaryView);
   const existing=await box(savedText);
   await page.mouse.click(existing.x+existing.width/2,existing.y+existing.height/2,{count:2});
-  await page.waitForSelector(textInput+':focus');
+  await checkInline();
   assert.equal(await page.$eval(textInput,n=>n.value),'修改后');
   await page.keyboard.press('Escape');
   assert.equal(await page.$eval(savedText,n=>n.textContent),'修改后');

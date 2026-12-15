@@ -637,7 +637,7 @@ function editBoard(tile,activityClient,watchActivity,reload) {
   let closed=false, submitting=false, archiving=false, polling=false, state=null, editor;
   const note=boardDictation(path,{send:submitBoard,onBusy:()=>syncSubmit()});
   let retry;
-  const toggle=field('activity-toggle'), body=field('activity-panel');
+  const tray=field('activity-drawer'), toggle=field('activity-toggle'), body=field('activity-panel');
   const label=toggle.querySelector('.chat-activity-summary');
   body.id='bs-activity-'+id;
   toggle.setAttribute('aria-controls',body.id);
@@ -650,13 +650,14 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     if (!body.hidden && live) activity.refresh();
   }
   function syncActivity() {
-    const visible=!closed && tile.visible && !tile.hidden && !document.hidden;
+    const visible=!closed && !document.hidden && (document.fullscreenElement===viewer || (tile.visible && !tile.hidden));
     watchActivity(session,updateActivity,visible);
     if (visible && !body.hidden) activity.show();
     else activity.hide();
   }
+  viewer.addEventListener('fullscreenchange',syncActivity);
   const drawer=bindActivityDrawer({
-    drawer:field('activity-drawer'),toggle,content:body,frame:panel,
+    drawer:tray,toggle,content:body,frame:viewer,
   },body,open=>{
     body.hidden=!open;
     syncActivity();
@@ -774,8 +775,11 @@ function editBoard(tile,activityClient,watchActivity,reload) {
   field('editor').replaceChildren(viewer);
   editor=mountBoardEditor(viewer,session,id,send,path,[note.trigger,submit],note);
   syncSubmit();
-  // Validation and retry notices must stay with the toolbar in fullscreen.
-  viewer.prepend(message);
+  // Keep the same drawer, scroll position and subscription inside the fullscreen element.
+  viewer.prepend(announcement,message);
+  viewer.append(tray);
+  // Drawer navigation and transcript shortcuts must never edit the drawing.
+  tray.addEventListener('keydown',event=>event.stopPropagation());
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
   function hasLocalEdits() {
     const pending=submitting || note.working || viewer.record.dirty || viewer.record.saving ||

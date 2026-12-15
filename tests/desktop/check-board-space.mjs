@@ -11,6 +11,7 @@ import {boardOperation,pendingBoardChanges} from '../../src/tools/chat-boards.mj
 import {createWorkspaceBoard,claimTurn,failTurn,finishTurn,workspaceBoard} from '../../src/tools/board-workspace.mjs';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
+import spatialFormat from '../../src/web/spatial/project-format.js';
 
 const puppeteer=createRequire(join(root,'runtime/mermaid/package.json'))('puppeteer-core');
 const temp=mkdtempDisposableSync(join(tmpdir(),'loom-space-'));
@@ -392,6 +393,23 @@ try {
     assert.equal(await page.$(toggle+' .bs-status'),null);
     assert.equal(await page.$eval(toggle,button=>button.ariaLabel),'收起活动记录');
   }
+  const checkFullscreenActivity=async open=>{
+    await page.waitForSelector('loom-chat-board:fullscreen .bs-activity-toggle',{visible:true});
+    if (open) await checkGrip(); else await checkSummary();
+    assert.ok(await page.evaluate(()=>{
+      const board=document.fullscreenElement;
+      const drawer=board.querySelector('.bs-activity-drawer').getBoundingClientRect();
+      const canvas=board.surface.getBoundingClientRect();
+      const tools=board.querySelector('.board-tools').getBoundingClientRect();
+      return document.querySelectorAll('.bs-activity-drawer').length===1 &&
+        Math.abs(drawer.bottom-innerHeight)<1 && Math.abs(drawer.width-innerWidth)<1 &&
+        canvas.bottom<=drawer.top+1 && tools.bottom<=drawer.top;
+    }));
+    if (open) {
+      await page.waitForSelector('loom-chat-board:fullscreen '+history+' .chat-turn[data-turn-id="cedar"]',{visible:true});
+      assert.equal(await page.$eval(history,n=>n.innerText.includes('主会话')),false);
+    }
+  };
   assert.equal(await page.$eval(toggle,n=>n.getAttribute('aria-expanded')),'false');
   assert.equal(await page.$eval(history,n=>n.hidden),true);
   const bar=await box(toggle);
@@ -440,6 +458,14 @@ try {
   assert.deepEqual(await box('.bs-editor .board-surface'),beforeMenu);
   await page.click('.bs-editor [aria-label="全屏"]');
   await page.waitForSelector('loom-chat-board:fullscreen .bs-submit',{visible:true});
+  await checkFullscreenActivity(false);
+  await snap('fullscreen-summary');
+  await page.click(arrow);
+  await checkFullscreenActivity(true);
+  await snap('fullscreen-activity');
+  await page.keyboard.press('ArrowDown');
+  await checkFullscreenActivity(false);
+  assert.equal(await overview(),baseCamera);
   await page.click(submit);
   await page.waitForSelector('loom-chat-board:fullscreen .bs-message:not([hidden])',{visible:true});
   assert.ok(await page.$eval(submit,b=>!b.disabled && b.ariaBusy==='false'));
@@ -558,8 +584,15 @@ try {
   assert.equal((await camera(primary))[0],'100%');
   await page.click(primary+' [aria-label="全屏"]');
   await page.waitForSelector('loom-chat-board:fullscreen [aria-label="退出全屏"]',{visible:true});
+  await checkFullscreenActivity(false);
+  await page.click(toggle);
+  await checkFullscreenActivity(true);
+  await snap('fullscreen-waiting');
   await page.click(primary+' [aria-label="退出全屏"]');
   await page.waitForFunction(()=>!document.fullscreenElement);
+  await checkGrip();
+  await page.click(toggle);
+  await checkSummary();
   await page.waitForFunction((s,w)=>Math.abs(document.querySelector(s).getBoundingClientRect().width-w)<1,{},primary+' .board-surface',surface.width);
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   const target=await box(moveTarget), mx=target.x+target.width/2, my=target.y+target.height/2;
@@ -689,6 +722,23 @@ try {
   await checkSubmit('working');
   await checkViewOnly();
   const phoneBefore=workspaceBoard(businessRoot,'cedar',id,'read');
+  await page.tap(primary+' [aria-label="全屏"]');
+  await checkFullscreenActivity(false);
+  publish('cedar',10,{type:'dynamicToolCall',tool:'fullscreen_progress',status:'inProgress'});
+  await waitForSummary(primary,'fullscreen_progress');
+  const fullBar=await box(toggle), gripX=fullBar.x+fullBar.width/2, gripY=fullBar.y+fullBar.height/2;
+  await page.touchscreen.touchStart(gripX,gripY);
+  for (const offset of [20,50,100]) await page.touchscreen.touchMove(gripX,gripY-offset);
+  await page.touchscreen.touchEnd();
+  await checkFullscreenActivity(true);
+  publish('cedar',11,{type:'dynamicToolCall',tool:'fullscreen_result',status:'completed'});
+  await page.waitForFunction(()=>document.querySelector('loom-chat-board:fullscreen .chat-turn-live')?.innerText.includes('fullscreen_result'));
+  await snap('phone-fullscreen-activity');
+  await page.tap(toggle);
+  await checkFullscreenActivity(false);
+  await page.tap(primary+' [aria-label="退出全屏"]');
+  await page.waitForFunction(()=>!document.fullscreenElement);
+  await checkSummary();
   const viewport=await box(primary+' .board-surface'), startScale=(await camera(primary))[1];
   const touchSession=await page.createCDPSession();
   const pinch=(type,offsets)=>touchSession.send('Input.dispatchTouchEvent',{
@@ -948,6 +998,32 @@ try {
   await page.tap(archiveButton);
   await page.waitForSelector(primary,{hidden:true});
   assert.equal(new URL(page.url()).hash,'#boards');
+  const spatial=await createWorkspaceBoard(businessRoot,'cedar',{title:'三维布局',marks,spatial:spatialFormat.blankSpatialProject()});
+  await page.goto(origin+'/#boards/cedar/'+spatial.id);
+  const studio='.bs-editor loom-chat-board[data-spatial-inline]';
+  await page.waitForSelector(studio+' .board-spatial-frame[data-ready]',{visible:true});
+  await page.tap(studio+' [aria-label="展开画板工具"]');
+  await page.tap(studio+' [aria-label="全屏"]');
+  const fullStudio=studio+':fullscreen';
+  await page.waitForSelector(fullStudio+' .bs-activity-toggle',{visible:true});
+  await page.tap(fullStudio+' .bs-activity-toggle');
+  await page.waitForFunction(s=>{
+    const board=document.querySelector(s), drawer=board.querySelector('.bs-activity-drawer');
+    const bounds=drawer.getBoundingClientRect();
+    return !board.querySelector('.bs-activity-panel').hidden && bounds.height>100 &&
+      board.spatialSlot.getBoundingClientRect().bottom<=bounds.top+1 && Math.abs(bounds.bottom-innerHeight)<1;
+  },{},fullStudio);
+  await checkGrip();
+  await page.waitForSelector(fullStudio+' .chat-turn[data-turn-id="cedar"] strong',{visible:true});
+  publish('cedar',12,{type:'dynamicToolCall',tool:'spatial_progress',status:'inProgress'});
+  await page.waitForFunction(()=>document.querySelector('loom-chat-board:fullscreen .chat-turn-live')?.innerText.includes('spatial_progress'));
+  await snap('spatial-fullscreen-activity');
+  await page.tap(fullStudio+' .bs-activity-toggle');
+  await checkSummary(); // The 3D command row moves with the drawer as it settles.
+  await page.tap(fullStudio+' [aria-label="退出全屏"]');
+  await page.waitForFunction(()=>!document.fullscreenElement);
+  await page.tap(studio+' [aria-label="收起画板工具"]');
+  await checkSummary();
   assert.equal(calls.length,3);
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);

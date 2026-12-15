@@ -852,6 +852,8 @@ try {
     const field=primary+' .board-text-editor textarea';
     assert.ok(await page.$eval(field,n=>n.scrollWidth>n.clientWidth && n.scrollHeight>n.clientHeight &&
       n.clientWidth===n.offsetWidth && n.clientHeight===n.offsetHeight));
+    const editor=await box(field), commands=await box(primary+' .board-commands'), dock=await box(primary+' .board-tools');
+    assert.ok(editor.y>=commands.y+commands.height && editor.y+editor.height<=dock.y);
     // The caret can still reveal either end without visible scrollbars.
     await shortcut('Home');
     await page.waitForFunction(s=>{const n=document.querySelector(s);return !n.scrollTop && !n.scrollLeft;},{},field);

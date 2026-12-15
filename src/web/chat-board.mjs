@@ -1115,13 +1115,19 @@ class ChatBoard extends BoardScene {
     const left = x - (this.labelId ? input.offsetWidth / 2 : 0);
     const top = y - (this.labelId ? input.offsetHeight : textLineHeight) / 2;
     const visibleLeft = Math.max(0, Math.min(left, width - input.offsetWidth));
-    // On narrow boards the bottom toolbar can otherwise cover the last lines after saving.
-    let bottom = height;
+    // A tall, scrollable block must leave both toolbars accessible, even when
+    // the top controls wrap onto another row on a phone.
+    let bottom = height, minTop = 0;
     if (!this.labelId && this.toolDock.offsetHeight) {
-      const side = (width - this.toolDock.offsetWidth) / 2;
-      if (visibleLeft + input.offsetWidth > side && visibleLeft < width - side) bottom = this.toolDock.offsetTop;
-    }
-    const visibleTop = Math.max(0, Math.min(top, bottom - input.offsetHeight));
+      const dock = this.toolDock, side = (width - dock.offsetWidth) / 2;
+      const margins = height - dock.parentElement.clientHeight;
+      const topBar = this.commandItems.parentElement.offsetHeight + margins;
+      const limit = Math.max(textLineHeight, dock.offsetTop - topBar);
+      input.style.maxHeight = limit + 'px';
+      if (input.offsetHeight >= limit) minTop = topBar;
+      if (minTop || (visibleLeft + input.offsetWidth > side && visibleLeft < width - side)) bottom = dock.offsetTop;
+    } else input.style.maxHeight = '';
+    const visibleTop = Math.max(0, Math.min(Math.max(minTop, top), bottom - input.offsetHeight));
     input.style.left = visibleLeft + 'px';
     input.style.top = visibleTop + 'px';
     this.textPan = visibleLeft !== left || visibleTop !== top ? [visibleLeft - left, visibleTop - top] : null;

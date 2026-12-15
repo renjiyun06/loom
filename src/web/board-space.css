@@ -10,13 +10,14 @@
 }
 #bsWorld { position: absolute; inset: 0; transform-origin: 0 0; }
 .bs-tile {
-  position: absolute; left: 0; top: 0; display: flex; flex-direction: column; overflow: hidden;
+  position: absolute; left: 0; top: 0; display: flex; flex-direction: column;
+  min-width: 12rem; min-height: 8rem;
   background: var(--surface); color: var(--ink); border-radius: var(--radius-card);
   border: var(--border-width) solid var(--line);
 }
 .bs-cover, .bs-panel {
   display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0;
-  text-decoration: none; color: inherit;
+  text-decoration: none; color: inherit; overflow: hidden; border-radius: inherit;
 }
 .bs-cover, .bs-handle { cursor: grab; }
 .bs-cover > * { pointer-events: none; }
@@ -28,8 +29,38 @@
 }
 .bs-tile[data-open] {
   width: min(46rem, calc(100% - 2rem)); height: min(38rem, calc(100% - 5.5rem - env(safe-area-inset-bottom)));
-  min-height: 20rem; box-shadow: var(--shadow-dialog);
+  min-width: 18rem; min-height: 20rem; box-shadow: var(--shadow-dialog);
 }
+/* Keep most of the hit area outside the frame, clear of the drawing tools. */
+.bs-resize {
+  --reach: 6px; --inset: 3px;
+  position: absolute; z-index: 2; touch-action: none; user-select: none;
+  padding: 0; border: 0; background: transparent; color: var(--muted);
+}
+.bs-resize:is([data-edge="n"],[data-edge="s"]) {
+  inset-inline: 10px; height: calc(var(--reach) + var(--inset)); cursor: ns-resize;
+}
+.bs-resize:is([data-edge="e"],[data-edge="w"]) {
+  inset-block: 10px; width: calc(var(--reach) + var(--inset)); cursor: ew-resize;
+}
+.bs-resize[data-edge^="n"] { top: calc(-1 * var(--reach)); }
+.bs-resize[data-edge^="s"] { bottom: calc(-1 * var(--reach)); }
+.bs-resize[data-edge$="e"] { right: calc(-1 * var(--reach)); }
+.bs-resize[data-edge$="w"] { left: calc(-1 * var(--reach)); }
+.bs-resize:is([data-edge="nw"],[data-edge="se"]) { cursor: nwse-resize; }
+.bs-resize:is([data-edge="ne"],[data-edge="sw"]) { cursor: nesw-resize; }
+.bs-resize:is([data-edge="nw"],[data-edge="ne"],[data-edge="sw"]) {
+  width: calc(var(--reach) + 10px); height: calc(var(--reach) + 10px);
+}
+.bs-resize[data-edge="se"] {
+  width: calc(var(--reach) + 18px); height: calc(var(--reach) + 18px);
+  border-radius: var(--radius-md);
+}
+.bs-resize[data-edge="se"]::after {
+  content: ""; position: absolute; width: 12px; height: 12px; top: 2px; left: 2px;
+  background: linear-gradient(135deg,transparent 44%,currentColor 45% 53%,transparent 54% 68%,currentColor 69% 77%,transparent 78%);
+}
+.bs-resize:is(:hover,:focus-visible,:active) { color: var(--accent); }
 .bs-panel { cursor: auto; user-select: text; }
 .bs-heading, .bs-handle {
   flex: none; display: flex; gap: .45rem; align-items: center; min-height: 2.5rem;
@@ -52,17 +83,16 @@ loom-board-preview {
   position: relative; min-height: 0; overflow: hidden; font-size: var(--type-caption); color: var(--muted);
 }
 loom-board-preview :is(svg,img) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-loom-board-preview svg { width: 200%; height: 200%; transform: scale(.5); transform-origin: 0 0; }
+loom-board-preview svg {
+  width: calc(100% / var(--preview-scale)); height: calc(100% / var(--preview-scale));
+  transform: scale(var(--preview-scale)); transform-origin: 0 0;
+}
 
 /* Use the same toolbar and touch targets as the Business canvas. */
 .bs-toolbar { max-width: calc(100% - .5rem); }
 .bs-chat { display: none; }
 .bs-toolbar button:disabled { opacity: var(--disabled-opacity); }
 #bsFindToggle[aria-expanded=true] { background: var(--active); }
-#bsArrange {
-  width: auto; gap: var(--action-gap); padding-inline: .5rem; white-space: nowrap;
-  font-size: var(--type-small); font-weight: var(--weight-emphasis);
-}
 #bsZoom { min-width: 2.8rem; font-variant-numeric: tabular-nums; font-size: var(--type-caption); }
 #bsOut, #bsFit { border-inline-start: var(--border-width) solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
 #bsFind, #bsNotice {
@@ -91,10 +121,12 @@ loom-board-preview svg { width: 200%; height: 200%; transform: scale(.5); transf
   .bs-chat { display: grid; width: var(--business-tool-size); height: var(--business-tool-size); color: var(--ink); }
 }
 @media (pointer: coarse) {
+  .bs-resize { --reach: 11px; --inset: 5px; }
+  .bs-resize[data-edge="se"] { width: 2.25rem; height: 2.25rem; }
+  .bs-resize[data-edge="se"]::after {
+    top: auto; left: auto; bottom: calc(var(--reach) + 5px); right: calc(var(--reach) + 5px);
+    transform: scale(1.2);
+  }
   .bs-chat, .bs-collapse, .bs-submit { width: 2.75rem; height: 2.75rem; }
   .bs-toolbar > * { flex: 1 1 auto; min-width: 0; }
-}
-@media (max-width: 28rem) {
-  #bsArrange { width: 2.75rem; padding: 0; }
-  #bsArrange span { display: none; }
 }

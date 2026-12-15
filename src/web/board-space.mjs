@@ -21,6 +21,7 @@ function notice(message='') {
 // Thumbnails never mount editing listeners, play recordings or start a 3D renderer.
 class BoardPreview extends BoardScene {
   display(doc) {
+    this.doc=null;
     if (doc.spatial && doc.spatialPoster) {
       const image=document.createElement('img');
       image.src=doc.spatialPoster;
@@ -31,10 +32,17 @@ class BoardPreview extends BoardScene {
     } else {
       this.surface=document.createElementNS('http://www.w3.org/2000/svg','svg');
       this.replaceChildren(this.surface);
-      this.fitDocument(doc);
-      this.renderDocument(doc);
-      if (this.fitAnnotationWidth()) this.renderDocument(doc);
+      this.doc=doc;
+      this.refit();
     }
+  }
+  refit() {
+    if (!this.doc || !this.clientWidth || !this.clientHeight) return;
+    const scale=Math.min(1,Math.max(.5,this.clientWidth/(width*2)));
+    this.surface.style.setProperty('--preview-scale',scale);
+    this.fitDocument(this.doc);
+    this.renderDocument(this.doc);
+    if (this.fitAnnotationWidth()) this.renderDocument(this.doc);
   }
 }
 customElements.define('loom-board-preview',BoardPreview);
@@ -47,7 +55,7 @@ export function createBoardSpace({api}) {
   const openKey=storageKey+':open';
   let opened=new Map();
   try { opened=new Map(JSON.parse(sessionStorage.getItem(openKey) ?? '[]')); } catch {}
-  let camera, positions={}, undo, filter='', beforeFilter, generation=0;
+  let camera, positions={}, sizes={}, undo, filter='', beforeFilter, generation=0;
   const cards=new Map(), pointers=new Map();
   const waiting=new Set();
   let gesture, loading=0, loaded=false, route, requested, front, level=0;
@@ -58,8 +66,9 @@ export function createBoardSpace({api}) {
     return {x:Math.round((canvas.clientWidth-(columns()*stepX-gap)*k)/2),y:24,k};
   };
   function remember() {
-    if (!camera || filter) return;
-    try {localStorage.setItem(storageKey,JSON.stringify({positions,camera}));} catch { /* Private browsing. */ }
+    if (!camera) return;
+    const layout={positions,sizes,camera:filter ? beforeFilter : camera};
+    try {localStorage.setItem(storageKey,JSON.stringify(layout));} catch { /* Private browsing. */ }
   }
   function restore() {
     try {
@@ -67,6 +76,7 @@ export function createBoardSpace({api}) {
       if (saved?.positions && [saved.camera.x,saved.camera.y,saved.camera.k].every(Number.isFinite)) {
         camera={...saved.camera,k:constrain(saved.camera.k)};
         positions=saved.positions;
+        sizes=saved.sizes ?? {};
       }
     } catch { /* Use the initial grid. */ }
     camera??=origin();
@@ -128,7 +138,7 @@ export function createBoardSpace({api}) {
       row=Math.max(row,h);
     }
     camera=origin();
-    if (opened.size) camera.x=(canvas.clientWidth-extent*camera.k)/2;
+    if (opened.size || Object.keys(sizes).length) camera.x=Math.max(8,(canvas.clientWidth-extent*camera.k)/2);
     layout(); remember(); rememberOpen();
   }
   $('Arrange').onclick=arrange;
@@ -189,6 +199,9 @@ export function createBoardSpace({api}) {
     }
     drain();
   },{root:canvas,rootMargin:'120px'});
+  const previewResize=new ResizeObserver(entries=>{
+    for (const {target} of entries) target.refit();
+  });
   function raise(tile) {
     if (tile===front) return;
     front?.removeAttribute('data-front');
@@ -199,11 +212,68 @@ export function createBoardSpace({api}) {
   function rememberOpen() {
     try { sessionStorage.setItem(openKey,JSON.stringify([...opened])); } catch {}
   }
+  // Both frames are local layout. Resizing never scales document coordinates,
+  // saves a draft, or changes the dimensions of the other frame.
   function sizeTile(tile,open) {
     tile.toggleAttribute('data-open',open);
     tile.cover.hidden=open;
-    tile.style.width=open ? '' : width+'px';
-    tile.style.height=open ? '' : height+'px';
+    const saved=sizes[keyOf(tile.data)]?.[open ? 'panel' : 'cover'];
+    const [w,h]=saved ?? (open ? [] : [width,height]);
+    tile.style.width=w ? w+'px' : '';
+    tile.style.height=h ? h+'px' : '';
+  }
+  function resizeStart(tile,edge) {
+    const style=getComputedStyle(tile);
+    return {tile,edge,point:tile.point,w:tile.offsetWidth,h:tile.offsetHeight,
+      minW:parseFloat(style.minWidth),minH:parseFloat(style.minHeight)};
+  }
+  function resizeTile({tile,edge,point,w,h,minW,minH},dx,dy) {
+    const west=edge.includes('w'), north=edge.includes('n');
+    const nextW=Math.max(minW,Math.round(w+(west ? -dx : edge.includes('e') ? dx : 0)));
+    const nextH=Math.max(minH,Math.round(h+(north ? -dy : edge.includes('s') ? dy : 0)));
+    const key=keyOf(tile.data);
+    const frames=sizes[key]??={};
+    frames[tile.editor ? 'panel' : 'cover']=[nextW,nextH];
+    tile.style.width=nextW+'px';
+    tile.style.height=nextH+'px';
+    if (west || north) {
+      const pos=[point[0]+(west ? w-nextW : 0),point[1]+(north ? h-nextH : 0)];
+      if (filter) tile.filtered=pos;
+      else if (tile.editor) opened.set(key,pos);
+      else positions[key]=pos;
+      place(tile,pos);
+    }
+    undo=null; $('Undo').hidden=true;
+  }
+  function addGrips(tile) {
+    for (const edge of ['n','e','s','w','nw','ne','sw','se']) {
+      const grip=document.createElement(edge==='se' ? 'button' : 'span');
+      grip.className='bs-resize';
+      grip.dataset.edge=edge;
+      tile.append(grip);
+      if (edge!=='se') continue;
+      grip.type='button';
+      grip.title='拖动或用方向键调整大小，双击或按回车恢复默认大小';
+      grip.setAttribute('aria-label','调整画板大小');
+      grip.onkeydown=e=>{
+        const step=e.shiftKey ? 1 : 10;
+        const delta=({ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]})[e.key];
+        if (!delta) return;
+        e.preventDefault();
+        resizeTile(resizeStart(tile,edge),...delta);
+        remember();
+      };
+      grip.onclick=e=>{
+        if (e.detail===1 || (suppressClick && e.detail)) return;
+        const key=keyOf(tile.data), open=!!tile.editor;
+        if (!sizes[key]) return;
+        delete sizes[key][open ? 'panel' : 'cover'];
+        if (!Object.keys(sizes[key]).length) delete sizes[key];
+        sizeTile(tile,open);
+        if (open) reveal(tile);
+        undo=null; paint(); remember(); rememberOpen();
+      };
+    }
   }
   function detach(tile) {
     tile.editor?.close();
@@ -231,10 +301,11 @@ export function createBoardSpace({api}) {
   function reveal(tile) {
     const [x,y]=tile.point;
     const at={x:camera.x+x*camera.k,y:camera.y+y*camera.k};
-    if (camera.k<.8 || camera.k>1) zoom(1,at);
-    const k=camera.k;
     const dock=$('Find').hidden ? $('FindToggle').closest('.bs-toolbar') : $('Find');
     const bottom=dock.getBoundingClientRect().top-canvas.getBoundingClientRect().top;
+    const maxK=Math.min(1,(canvas.clientWidth-16)/tile.offsetWidth,(bottom-16)/tile.offsetHeight);
+    if (camera.k<.8 || camera.k>maxK) zoom(maxK,at);
+    const k=camera.k;
     const left=Math.max(8,Math.min(at.x,canvas.clientWidth-tile.offsetWidth*k-8));
     const top=Math.max(8,Math.min(at.y,bottom-tile.offsetHeight*k-8));
     const point=[(left-camera.x)/k,(top-camera.y)/k];
@@ -260,6 +331,7 @@ export function createBoardSpace({api}) {
   function makeCard(data) {
     const tile=document.createElement('article');
     tile.className='bs-tile';
+    tile.data=data;
     tile.cover=document.createElement('a');
     tile.cover.className='bs-cover';
     tile.cover.href='#boards/'+keyOf(data);
@@ -275,10 +347,12 @@ export function createBoardSpace({api}) {
     heading.className='bs-heading';
     const owner=document.createElement('span');
     owner.className='bs-owner';
-    owner.textContent='会话 '+data.session;
+    owner.textContent=owner.title=data.session;
     heading.append(tile.caption,tile.tag,owner);
     tile.cover.append(heading,tile.preview);
     tile.append(tile.cover);
+    addGrips(tile);
+    previewResize.observe(tile.preview);
     tile.cover.onclick=e=>{
       if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
@@ -321,6 +395,7 @@ export function createBoardSpace({api}) {
     const next=new Map(ordered);
     for (const [key,tile] of cards) if (!next.has(key)) {
       observer.unobserve(tile); detach(tile); opened.delete(key); tile.remove(); delete positions[key];
+      previewResize.unobserve(tile.preview); delete sizes[key];
     }
     cards.clear();
     for (const [key,tile] of ordered) {
@@ -391,11 +466,21 @@ export function createBoardSpace({api}) {
   canvas.addEventListener('pointerdown',e=>{
     if (!camera || e.button!==0 || pointers.size>=2) return;
     const tile=e.target.closest('.bs-tile');
+    const grip=e.target.closest('.bs-resize');
+    if (gesture?.edge || (grip && pointers.size)) {
+      e.preventDefault(); e.stopPropagation(); return;
+    }
     if (tile) raise(tile);
-    if (tile?.editor && (!e.target.closest('.bs-handle') || e.target.closest('button'))) return;
+    if (!grip && tile?.editor && (!e.target.closest('.bs-handle') || e.target.closest('button'))) return;
     const point=local(e);
     pointers.set(e.pointerId,point);
     suppressClick=pointers.size>1;
+    if (grip) {
+      e.preventDefault();
+      gesture={start:point,...resizeStart(tile,grip.dataset.edge)};
+      grip.setPointerCapture(e.pointerId);
+      return;
+    }
     if (pointers.size===1) {
       gesture={start:point,tile,point:tile?.point};
     } else gesture={pinch:true};
@@ -417,6 +502,10 @@ export function createBoardSpace({api}) {
     suppressClick=true;
     const last=gesture.dragging ? previous : start;
     gesture.dragging=true;
+    if (gesture.edge) {
+      resizeTile(gesture,(point.x-start.x)/camera.k,(point.y-start.y)/camera.k);
+      return;
+    }
     canvas.dataset.drag='true';
     if (tile) {
       const pos=[gesture.point[0]+(point.x-start.x)/camera.k,gesture.point[1]+(point.y-start.y)/camera.k];
@@ -474,7 +563,7 @@ function editBoard({session,id,title},api,panel) {
   const viewer=document.createElement('loom-chat-board');
   let closed=false, submitting=false, polling=false, state=null, editor;
   heading.textContent=heading.title=title;
-  field('owner').textContent='会话 '+session;
+  field('owner').textContent=field('owner').title=session;
   submit.title='交给 '+session+' 处理';
   submit.setAttribute('aria-label',submit.title);
   function update(result) {

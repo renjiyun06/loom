@@ -1,7 +1,7 @@
 import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene} from './board-scene.mjs';
-import {bodyPose} from './board-bodies.mjs';
+import {bodyPose, bodyToWorld, markOwners, worldToBody} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
 import './board-replay.mjs';
 import {boardDictation,transcribeBoardNote} from './board-dictation.mjs';
@@ -320,7 +320,7 @@ function controlGroup(label, cls) {
 }
 const hints = {
   hand: '拖动平移画布，不移动对象',
-  select: 'Shift 点选可增减对象，Shift 框选可追加。从空白处拖动框选，中键或 Alt 拖动平移。触屏长按对象可增减选择，长按空白处拖动可框选。',
+  select: '从空白处拖动框选，Shift 点选可增减对象，Shift 框选可追加。拖动已选对象或总框内空白处可整组移动。中键或 Alt 拖动平移画面。触屏长按对象可增减选择，长按空白处拖动可框选。',
   ...Object.fromEntries(Object.keys(shapes).map((shape) => [shape, '点击放置图形，或拖出大小'])),
   connector: '依次点起点和终点，箭头会跟随节点',
   rotation: '先点原像，再点旋转中心。正角逆时针，负角顺时针',
@@ -348,6 +348,47 @@ const markId = () =>
   'm' +
   Array.from(crypto.getRandomValues(new Uint8Array(12)), (n) => n.toString(16).padStart(2, '0')).join('');
 const pixels = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+// Use the same visible geometry for the marquee and the persistent selection frame.
+function objectBounds(object) {
+  const content = object.querySelector('.diagram-paper, .diagram-hit, .hit + *') ?? object;
+  return content.getBoundingClientRect();
+}
+
+// Always translate from the pointer-down document, including the final pointerup.
+// A wire or a constructed object follows its anchors, never a second translation.
+function selectionMover(original, preview, ids) {
+  const selected = new Set(ids), points = [], marks = [];
+  original.geometry.nodes.forEach((node, i) => {
+    if (node.type === 'point' && selected.has(node.id)) points.push([node, preview.geometry.nodes[i]]);
+  });
+  const owners = markOwners(original.bodies);
+  const values = owners.size && new Geometry().load(original.geometry).evaluate();
+  original.marks.forEach((mark, i) => {
+    if (!selected.has(mark.id) || mark.type === 'connector') return;
+    const body = owners.get(mark.id);
+    marks.push({mark, target: preview.marks[i], body, pose: body && bodyPose(body, values)});
+  });
+  if (!points.length && !marks.length) return null;
+  return (dx, dy) => {
+    for (const [node, target] of points) {
+      target.x = node.x + dx;
+      target.y = node.y + dy;
+    }
+    const moved = values && points.length ? new Geometry().load(preview.geometry).evaluate() : values;
+    for (const {mark, target, body, pose} of marks) {
+      // Decals are stored in their body's local frame. Its origin or axis may also be selected.
+      const after = pose && bodyPose(body, moved);
+      const translate = ([x, y]) => {
+        if (!after) return [x + dx, y + dy];
+        const [wx, wy] = bodyToWorld(pose, [x, y]);
+        return worldToBody(after, [wx + dx, wy + dy]);
+      };
+      if (mark.type === 'stroke') target.points = mark.points.map(translate);
+      else [target.x, target.y] = translate([mark.x, mark.y]);
+    }
+  };
+}
 
 const pinnedLabels = new Map();
 function labelsOf(doc) {
@@ -769,7 +810,7 @@ class ChatBoard extends BoardScene {
       (e) => {
         if (!this.viewOnly && !this.matches(':focus-within')) return;
         e.preventDefault();
-        if (this.drag?.action === 'marquee') return;
+        if (this.drag?.action === 'marquee' || this.drag?.action === 'move-selection') return;
         this.zoom(Math.exp(-Math.sign(e.deltaY) * 0.15), this.location(e));
       },
       {passive: false},
@@ -792,7 +833,7 @@ class ChatBoard extends BoardScene {
       if (this.viewOnly || e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
           e.target.closest('input, textarea, [contenteditable="true"]')) return;
       if (e.key === 'Escape') {
-        this.setMode(this.drag?.action === 'marquee' ? 'select' : defaultTool);
+        this.setMode(['marquee', 'move-selection'].includes(this.drag?.action) ? 'select' : defaultTool);
         return;
       }
       if (e.ctrlKey || e.metaKey) {
@@ -1146,7 +1187,7 @@ class ChatBoard extends BoardScene {
     this.tip = geometryTools.has(key) ? hints[key] : '';
     this.update();
   }
-  commit(doc, id) {
+  commit(doc, id, selection) {
     if (this.viewOnly) return;
     const r = this.record;
     if (JSON.stringify(doc) === JSON.stringify(r.doc)) {
@@ -1156,7 +1197,7 @@ class ChatBoard extends BoardScene {
     const ref = draftReferences(r.chat).find(ref => ref.id === r.id);
     r.undo.push({doc: r.doc, selection: selectionIds(ref)});
     if (r.undo.length > 50) r.undo.shift();
-    this.saveDocument(doc, id);
+    this.saveDocument(doc, id, selection);
   }
   saveDocument(doc, id, selection) {
     const r = this.record;
@@ -1355,26 +1396,43 @@ class ChatBoard extends BoardScene {
     if (!doc) return;
     const boardRef = draftReferences(this.record.chat).find((ref) => ref.id === this.record.id);
     this.toggleAttribute('data-board-selected', Boolean(boardRef));
-    const selectedIds = selectionIds(boardRef);
-    const linked = new Set(doc.marks.filter(m => selectedIds.includes(m.id)).flatMap(m => m.references ?? []));
-    const isSelected = (id) => linked.has(id) ||
-      (this.mode === 'select' && selectedIds.includes(id)) || id === this.selected || this.parents.includes(id);
-    const resizeId = !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
+    const selected = new Set(selectionIds(boardRef));
+    const group = this.mode === 'select' && selected.size > 1;
+    const linked = new Set(doc.marks.filter(m => selected.has(m.id)).flatMap(m => m.references ?? []));
+    const isSelected = (id) => !group && (linked.has(id) ||
+      (this.mode === 'select' && selected.has(id)) || id === this.selected || this.parents.includes(id));
+    const resizeId = !group && !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
     this.renderDocument(doc, isSelected, resizeId, this.showAuxiliary);
     if (this.checkAnnotationWidth) {
       this.checkAnnotationWidth = false;
       if (this.fitAnnotationWidth()) return this.draw();
     }
     this.layoutLabels();
+    if (group) this.drawSelectionFrame(selected);
     this.positionText();
     if (this.drag?.box) this.surface.append(this.drag.box);
+  }
+  drawSelectionFrame(selected) {
+    // Measure after labels and body transforms. The outer Boards canvas can also be zoomed.
+    const matrix = this.surface.getScreenCTM();
+    if (!matrix || !this.surface.clientWidth) return;
+    const members = [...this.surface.querySelectorAll('[data-object]')].filter(el => selected.has(el.dataset.object));
+    if (!members.length) return;
+    const rects = members.map(objectBounds);
+    const inverse = matrix.inverse();
+    const corner = (x, y) => new DOMPoint(x, y).matrixTransform(inverse);
+    const a = corner(Math.min(...rects.map(r => r.left)), Math.min(...rects.map(r => r.top)));
+    const b = corner(Math.max(...rects.map(r => r.right)), Math.max(...rects.map(r => r.bottom)));
+    for (const el of members) el.classList.add('selected', 'group-member');
+    // Behind the objects, so unselected objects and Shift-clicks remain accessible.
+    const pad = 5;
+    this.surface.prepend(svg('rect', {class: 'diagram-selection board-group-selection', 'aria-hidden': 'true',
+      x: a.x - pad, y: a.y - pad, width: b.x - a.x + 2 * pad, height: b.y - a.y + 2 * pad}));
   }
   selectInBox(box, extend) {
     const r = this.record, bounds = box.getBoundingClientRect(), ids = [];
     for (const object of this.surface.querySelectorAll('[data-object]')) {
-      // Measure the object itself, excluding selection handles, point labels and enlarged hit targets.
-      const content = object.querySelector('.diagram-paper, .diagram-hit, .hit + *') ?? object;
-      const rect = content.getBoundingClientRect();
+      const rect = objectBounds(object);
       if (rect.left >= bounds.left && rect.right <= bounds.right &&
           rect.top >= bounds.top && rect.bottom <= bounds.bottom) ids.push(object.dataset.object);
     }
@@ -1398,10 +1456,13 @@ class ChatBoard extends BoardScene {
     const freePoint = r.doc.geometry.nodes.some(node => node.id === id && node.type === 'point');
     const mobileShape = m?.type === 'shape' && (m.label ||
       r.doc.marks.some(link => link.type === 'connector' && (link.from === id || link.to === id)));
-    const panOnPhone = this.phoneLayout.matches && this.mode === 'select' && (r.conflict || !(freePoint || mobileShape));
     const panGesture = e.button === 1 || (this.mode === 'select' && e.altKey);
+    const ids = this.mode === 'select' && !panGesture && !this.viewOnly && !r.conflict
+      ? selectionIds(draftReferences(r.chat).find(ref => ref.id === r.id)) : [];
+    const group = ids.length > 1 && (ids.includes(id) || (!e.shiftKey && e.target.matches('.board-group-selection')));
+    const panOnPhone = this.phoneLayout.matches && this.mode === 'select' && !group && (r.conflict || !(freePoint || mobileShape));
     const hand = this.mode === 'hand';
-    if (hand || panGesture || panOnPhone || (this.mode === 'select' && !id)) {
+    if (hand || panGesture || panOnPhone || (this.mode === 'select' && !id && !group)) {
       if (panGesture) e.preventDefault();
       const blankSelection = !panGesture && !id && this.mode === 'select';
       const touchSelection = blankSelection && e.pointerType === 'touch';
@@ -1515,7 +1576,8 @@ class ChatBoard extends BoardScene {
     }
     const stroke = this.mode === 'stroke';
     let action = 'pan';
-    if (this.mode in shapes) {
+    if (group) action = 'move-selection';
+    else if (this.mode in shapes) {
       action = 'create-shape';
       d.marks.push({
         id: markId(),
@@ -1540,7 +1602,9 @@ class ChatBoard extends BoardScene {
     const owner = d.bodies?.find(body => body.marks.includes(id));
     this.drag = {
       action,
-      pose: owner && bodyPose(owner,g.evaluate()),
+      selection: group ? ids : null,
+      translate: group ? selectionMover(r.doc, d, ids) : null,
+      pose: !group && owner && bodyPose(owner,g.evaluate()),
       id,
       start: pt,
       origin: [...this.center],
@@ -1563,7 +1627,7 @@ class ChatBoard extends BoardScene {
     if (!a || a.pointer !== e.pointerId) return;
     const pt = this.location(e),
       [x, y] = this.world(pt);
-    const threshold = e.pointerType === 'touch' && (a.action === 'move-shape' || a.touchSelection) ? 6 : 2;
+    const threshold = e.pointerType === 'touch' && (a.action === 'move-shape' || a.action === 'move-selection' || a.touchSelection) ? 6 : 2;
     if (!a.moved && pixels(pt, a.start) < threshold) return;
     a.moved = true;
     if (a.action === 'marquee') {
@@ -1582,6 +1646,13 @@ class ChatBoard extends BoardScene {
         a.origin[0] - (pt[0] - a.start[0]) / this.scale,
         a.origin[1] + (pt[1] - a.start[1]) / this.scale,
       ];
+    } else if (a.action === 'move-selection') {
+      if (!a.translate) {
+        this.tip = '请同时选中连线两端的图形或几何图形的自由点。';
+        this.status();
+        return;
+      }
+      a.translate((pt[0] - a.start[0]) / this.scale, (a.start[1] - pt[1]) / this.scale);
     } else if (a.action === 'point') {
       const n = a.doc.geometry.nodes.find((n) => n.id === a.id);
       n.x = x;
@@ -1644,8 +1715,9 @@ class ChatBoard extends BoardScene {
     } else if (changed) {
       const created = a.action === 'create-shape';
       if (created) this.mode = defaultTool;
-      this.commit(a.doc, created || a.action === 'stroke' ? a.doc.marks.at(-1).id : a.id);
+      this.commit(a.doc, created || a.action === 'stroke' ? a.doc.marks.at(-1).id : a.id, a.selection);
     } else {
+      if (!a.moved && a.action === 'move-selection' && !a.id) removeReference(this.record.chat, this.record.id);
       if (!a.moved && a.id && this.mode === 'select') this.activate(a.id, {extend: a.extendSelection});
       this.update();
       if (a.doubleClick && !a.moved && !this.record.conflict && this.record.doc === (a.original ?? a.doc)) {

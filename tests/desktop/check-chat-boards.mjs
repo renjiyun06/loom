@@ -1258,7 +1258,18 @@ try {
   await withShift(clickB);
   const selectedChip = '#draftBoardRefs .board-reference:not([data-changed])';
   await page.waitForFunction((s) => document.querySelectorAll(s).length === 2, {}, selectedChip);
-  assert.equal(await page.$$eval(panel + ' .diagram-shape .diagram-selection', els => els.length), 2);
+  const checkGroup = async () => {
+    assert.equal(await page.$$eval(panel + ' .diagram-selection', els => els.length), 1);
+    assert.equal(await page.$(panel + ' :is(.diagram-handle,.board-selected-path,[data-object] .diagram-selection)'), null);
+    assert.ok(await page.$eval(panel, view => {
+      const rect = view.surface.querySelector('.board-group-selection').getBoundingClientRect();
+      return [...view.surface.querySelectorAll('[data-object].selected')].every(object => {
+        const b = (object.querySelector('.diagram-paper, .hit + *') ?? object).getBoundingClientRect();
+        return rect.left < b.left && rect.top < b.top && rect.right > b.right && rect.bottom > b.bottom;
+      });
+    }));
+  };
+  await checkGroup();
   await page.focus('#messageInput');
   assert.deepEqual(await border(panel), inputFocus);
   assert.deepEqual(await page.$$eval(selectedChip + ' .board-reference-copy > span', els => els.map(e => e.textContent)), ['A', 'B']);
@@ -1337,6 +1348,50 @@ try {
     await page.mouse.up();
   });
   assert.deepEqual((await selectedRef()).selectedIds, ['mb', 'ma', 'g1']);
+  await checkGroup();
+  const checkTranslation = (doc, ids) => {
+    const objects = d => [...d.geometry.nodes, ...d.marks];
+    const delta = [];
+    for (const before of objects(baseline.document)) {
+      const after = objects(doc).find(n => n.id === before.id);
+      if (!ids.includes(before.id)) { assert.deepEqual(after, before); continue; }
+      assert.deepEqual({...after, x: before.x, y: before.y}, before);
+      delta.push([after.x - before.x, after.y - before.y]);
+    }
+    assert.ok(delta[0][0] > 0 && delta[0][1] < 0);
+    assert.ok(delta.every(([x, y]) => Math.abs(x - delta[0][0]) < 1e-8 && Math.abs(y - delta[0][1]) < 1e-8));
+  };
+  const [groupX,groupY] = await shapeCenter('ma');
+  // Both endpoints move by the same delta. The SVG path stays local to its translated source.
+  const wirePosition = () => page.$eval(node('mlink')+' .diagram-hit', el => {
+    const {x,y} = el.getBoundingClientRect();
+    return [x,y];
+  });
+  const wireBeforeGroup = await wirePosition();
+  const startGroup = async () => {
+    await page.mouse.move(groupX,groupY);
+    await page.mouse.down();
+    await page.mouse.move(groupX+18,groupY+12,{steps:4});
+    await checkGroup();
+    const [x,y] = await wirePosition();
+    assert.ok(Math.abs(x-wireBeforeGroup[0]-18)<1 && Math.abs(y-wireBeforeGroup[1]-12)<1);
+    checkTranslation(await page.$eval(panel,b=>b.drag.doc), ['ma','mb','g1']);
+    assert.equal(readColored().revision, editRevision);
+  };
+  await startGroup();
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual(await wirePosition(),wireBeforeGroup);
+  assert.equal(readColored().revision,editRevision);
+  await startGroup();
+  await page.mouse.up();
+  await saved(++editRevision);
+  checkTranslation(readColored().document, ['ma','mb','g1']);
+  assert.deepEqual((await selectedRef()).selectedIds, ['mb', 'ma', 'g1']);
+  await page.click(boardButton('撤销'));
+  await saved(++editRevision);
+  assert.deepEqual(readColored().document,baseline.document);
+  await checkGroup();
   const [cornerA, cornerB] = await selectionCorners();
   await page.mouse.move(...cornerB);
   await page.mouse.down();
@@ -1419,6 +1474,20 @@ try {
   await holdB();
   assert.deepEqual((await selectedRef()).selectedIds, ['ma', 'g1']);
   assert.equal(readColored().revision, editRevision);
+  await checkGroup();
+  const touchCenter = await page.$eval(panel, b => b.center);
+  const [tx, ty] = await shapeCenter('ma');
+  await single('touchStart', [tx,ty]);
+  await single('touchMove', [tx+14,ty+20]);
+  await page.waitForFunction(s => document.querySelector(s).drag?.moved, {}, panel);
+  await single('touchEnd');
+  await saved(++editRevision);
+  checkTranslation(readColored().document, ['ma','g1']);
+  assert.deepEqual(await page.$eval(panel,b=>b.center),touchCenter);
+  assert.deepEqual((await selectedRef()).selectedIds, ['ma','g1']);
+  await page.tap(boardButton('撤销'));
+  await saved(++editRevision);
+  assert.deepEqual(readColored().document,baseline.document);
   await page.tap(node('ma') + ' .diagram-paper');
   await page.tap(boardButton('删除所选'));
   await saved(++editRevision);

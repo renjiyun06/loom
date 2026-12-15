@@ -250,7 +250,7 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 @font-face { font-family: LoomMaShan; src: url('/vendor/board-writing/mashanzheng.woff2') format('woff2'); font-display: swap; }
 .board-writing { fill: var(--board-color, var(--ink)); cursor: grab; }
 .writing-hit { fill: transparent; stroke: none; pointer-events: all; }
-.board-writing.selected .writing-hit { stroke: var(--focus-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.board-writing.selected:not(.group-member) .writing-hit { stroke: var(--focus-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .board-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 .board-text-editor > * { pointer-events: auto; }
 .board-text-editor input {
@@ -270,15 +270,15 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-stage:has(.board-text-editor:not([hidden]) .board-text-tools:not([hidden])) > .board-controls { visibility: hidden; }
 .board-measure path { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.8; }
 .board-measure .board-annotation { cursor: pointer; font-variant-numeric: tabular-nums; }
-.board-measure.selected { filter: drop-shadow(0 0 2px var(--focus-line)); }
+.board-measure.selected:not(.group-member) { filter: drop-shadow(0 0 2px var(--focus-line)); }
 [data-replaying] .board-measure[data-tracing] { opacity: var(--point-opacity); }
 .board-parameter { display: flex; align-items: center; gap: .25rem; font-size: var(--type-caption); }
 .board-parameter input { width: 4.5em; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .board-stroke, .diagram-ink { stroke-linecap: round; stroke-linejoin: round; }
 .board-replay-effect { transform-box: fill-box; transform-origin: center; }
 /* A fresh mark stays available to send without framing each pen stroke. */
-.board-surface[data-mode="select"] .board-stroke.selected { stroke-width: 3; filter: drop-shadow(0 0 1px var(--focus-line)); }
-.board-surface[data-mode="select"] .board-annotation.selected { outline: var(--border-width) solid var(--focus-line); outline-offset: 3px; }
+.board-surface[data-mode="select"] .board-stroke.selected:not(.group-member) { stroke-width: 3; filter: drop-shadow(0 0 1px var(--focus-line)); }
+.board-surface[data-mode="select"] .board-annotation.selected:not(.group-member) { outline: var(--border-width) solid var(--focus-line); outline-offset: 3px; }
 .diagram-paper { fill: var(--board-fill, var(--background)); }
 .diagram-ink { fill: none; stroke: var(--board-color, var(--ink)); stroke-width: 1.6; pointer-events: none; }
 .diagram-ink.sketch { stroke-width: 1.15; }
@@ -288,6 +288,8 @@ loom-chat-board .board-handwriting { font-family: var(--board-handwriting); font
   fill: none; stroke: var(--focus-line); stroke-width: 1px; vector-effect: non-scaling-stroke;
 }
 .diagram-selection, .board-selected-path { pointer-events: none; }
+.board-group-selection { pointer-events: all; }
+.board-group-selection, .board-surface .group-member { cursor: move; }
 .board-selected-path { stroke-dasharray: 3 3; }
 .diagram-handle { fill: var(--surface); cursor: nwse-resize; }
 .board-surface[data-mode="hand"] { cursor: grab; }

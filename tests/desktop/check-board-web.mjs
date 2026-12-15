@@ -95,6 +95,10 @@ try {
     [address,'_blank','noopener noreferrer',title,new URL(site).host,image]);
   const rect=await box(card);
   near(rect.x,x); near(rect.y,y); near(rect.width,240); near(rect.height,60);
+  const bounds='.bs-editor .board-surface [data-object="'+await page.$eval(card,a=>a.dataset.object)+'"]';
+  assert.equal(await page.$eval(bounds,n=>getComputedStyle(n).visibility),'hidden','no visible thumbnail behind the link');
+  const hitBox=await box(bounds);
+  for (const key of ['x','y','width','height']) near(hitBox[key],rect[key]);
   await snap('pasted');
   for (const action of ['click','tap']) {
     const target=browser.waitForTarget(t=>t.url()===address,{timeout:5000});
@@ -108,6 +112,10 @@ try {
   await page.click(card);
   await page.click(card);
   await page.keyboard.up('Shift');
+  await page.mouse.click(x-12,y-12);
+  assert.equal(await page.$(card+'.selected'),null);
+  await drag(x-8,y-8,rect.width+16,rect.height+16);
+  assert.ok(await page.$(card+'.selected'),'the card can still be selected by its bounds');
   await drag(x+64,y+16,42,28);
   const moved=await box(card);
   near(moved.x,x+42); near(moved.y,y+28);
@@ -138,7 +146,7 @@ try {
   assert.deepEqual(read(),[stored]);
   await snap('restored');
   await page.click('.bs-collapse');
-  await page.waitForSelector('loom-board-preview [data-object="'+stored.id+'"]');
+  await page.waitForSelector('loom-board-preview [data-object="'+stored.id+'"] rect',{visible:true});
   assert.equal(await page.$(card),null);
   assert.equal(await page.$('loom-board-preview iframe'),null);
   for(let i=0;i<3;i++) await page.click('#bsOut');

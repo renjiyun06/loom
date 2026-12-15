@@ -306,14 +306,20 @@ export class BoardScene extends HTMLElement {
           mark,
         );
       } else if (mark.type === 'web') {
-        // A network-free thumbnail, also used to measure the selection in the editor.
         const bounds = linkBounds(mark, paperUnit);
         const [x,y] = project([bounds.x, bounds.y]), w = bounds.width * this.scale, h = bounds.height * this.scale;
+        const box = {x: x-w/2, y: y-h/2, width: w, height: h};
+        // The editor paints the actual link in HTML. Keep only its measurable
+        // bounds in the SVG for marquee and group selection.
+        if (this.webPages) {
+          item(svg('rect', {...box, visibility: 'hidden', 'aria-hidden': 'true'}), mark);
+          continue;
+        }
         const group = svg('g'), host = new URL(mark.url).host;
         const label = svg('text', {x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central',
           'font-size': Math.min(h / 3, w / (host.length + 2), 16), fill: 'var(--ink)'});
         label.textContent = host;
-        group.append(svg('rect', {x: x-w/2, y: y-h/2, width: w, height: h, rx: Math.min(8, h/12),
+        group.append(svg('rect', {...box, rx: Math.min(8, h/12),
           fill: 'var(--surface)', stroke: 'var(--line)'}), label);
         item(group, mark);
       } else if (mark.type === 'text') {

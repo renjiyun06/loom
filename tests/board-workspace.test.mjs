@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempDisposableSync,readdirSync} from 'node:fs';
+import {mkdirSync,mkdtempDisposableSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -44,6 +44,94 @@ test('a chat board never appears in the workspace, even under the same owner and
   assert.equal(unchanged.revision,before.revision);
   assert.deepEqual(unchanged.document,before.document);
   assert.deepEqual(pendingBoardChanges(root,'cedar'),[]);
+});
+
+test('only the running board can look up completed owner Chat messages, including corrected voice',async t=>{
+  const {root,id,board}=await workspace(t);
+  const past=new Date(Date.now()-60000).toISOString(),future=new Date(Date.now()+3600000).toISOString();
+  const long='早期讨论。'.repeat(90)+'北窗边是榫卯柜。';
+  const chat=join(root,'state','chat-sessions','cedar');
+  mkdirSync(join(chat,'corrections'),{recursive:true});
+  const file=join(chat,'conversation.sqlite');
+  const db=new DatabaseSync(file);
+  try {
+    db.exec('CREATE TABLE messages(id TEXT PRIMARY KEY,sequence INTEGER UNIQUE,audio_id TEXT,data TEXT); CREATE TABLE replies(id TEXT PRIMARY KEY,data TEXT)');
+    const pair=(n,data={},reply={})=>{
+      const key='msg'+n;
+      db.prepare('INSERT INTO messages VALUES(?,?,?,?)').run(key,n,data.audioId??null,
+        JSON.stringify({createdAt:past,text:'布局 '+n,attachmentIds:['unrelated'],...data}));
+      if (reply) db.prepare('INSERT INTO replies VALUES(?,?)').run(key,
+        JSON.stringify({ok:true,completedAt:past,text:'Desk '+n,invocation:{token:'private'},...reply}));
+    };
+    pair(1,{audioId:'recording',text:'手动补充'});
+    for(let n=2;n<=8;n++) pair(n);
+    pair(9,{text:'待答'},null);
+    pair(10,{text:'失败'},{ok:false});
+    pair(11,{text:'撤销'},{cancelled:true});
+    pair(12,{text:'不应读到晚到的回复'},{completedAt:future});
+    pair(13,{text:'未来消息',createdAt:future});
+    pair(14,{role:'assistant',replyTo:'msg2'});
+  } finally {db.close();}
+  writeFileSync(join(chat,'corrections','msg1.json'),JSON.stringify({ok:true,text:long,threadId:'old-thread'}));
+  const original=readFileSync(file);
+  const ref={source:'space',id,revision:1};
+  boardContext(root,{action:'remember',session:'cedar',ref,messageId:'msg1',update:{goal:'摆家具',summary:'讨论了柜子'}});
+  for (const voice of [false,true]) {
+    const {token}=board('submit',{baseRevision:board('status').revision,selectedIds:['mDesk'],
+      ...(voice?{instruction:'损卯柜',speechRanges:[[0,3]]}:{})});
+    const history=(lookup,query='',extra={})=>boardContext(root,{session:'cedar',id,token,action:'turnChat',lookup,query,...extra});
+    assert.throws(()=>history('linked'),{status:403});
+    const turn=claimTurn(root,token);
+    assert.ok(!JSON.stringify(turn).includes('榫卯柜'));
+    assert.throws(()=>boardContext(root,{action:'turnChat',lookup:'search',session:'cedar',ref}),{status:403});
+    assert.throws(()=>history('search','',{session:'main'}),{status:403});
+    assert.throws(()=>history('search','',{id:'b'.repeat(24)}),{status:403});
+    assert.throws(()=>history('read','msg1',{token:'another-turn'}),{status:403});
+    assert.throws(()=>history('search','',{before:-1}),{status:400});
+    assert.deepEqual(history('linked').map(row=>row.id),['msg1']);
+    const first=history('search');
+    assert.deepEqual(first.messages.map(row=>row.sequence),[8,7,6,5,4,3]);
+    assert.equal(first.nextBefore,3);
+    assert.deepEqual(history('search','desk',{before:first.nextBefore}).messages.map(row=>row.sequence),[2,1]);
+    assert.equal(history('search','布局').messages.length,6);
+    const hit=history('search','北窗');
+    assert.equal(hit.nextBefore,null);
+    assert.equal(hit.messages.length,1);
+    assert.ok(hit.messages[0].correctedTranscript.endsWith('北窗边是榫卯柜。'));
+    assert.deepEqual(history('read','msg1'),{id:'msg1',sequence:1,text:'手动补充',correctedTranscript:long,createdAt:past,replyText:'Desk 1'});
+    for(const n of [9,10,11,12,13,14]) assert.equal(history('read','msg'+n),null);
+    if (voice) correctBoardSpeech(root,token,['榫卯柜']);
+    await finishTurn(root,token,turn.document);
+    assert.throws(()=>history('linked'),{status:403});
+    assert.deepEqual(readFileSync(file),original);
+    assert.ok(!JSON.stringify(board('read')).includes('北窗'));
+    const published=boardContext(root,{action:'read',session:'main',ref:{source:'space',session:'cedar',id}});
+    assert.ok(!JSON.stringify(published).includes('北窗'));
+  }
+});
+
+test('main history has its own store and a missing Chat never falls back to it',async t=>{
+  const {root,id,board}=await workspace(t);
+  const chat=join(root,'state','conversation');
+  mkdirSync(chat,{recursive:true});
+  const db=new DatabaseSync(join(chat,'conversation.sqlite'));
+  const past=new Date(Date.now()-60000).toISOString();
+  try {
+    db.exec('CREATE TABLE messages(id TEXT PRIMARY KEY,sequence INTEGER UNIQUE,audio_id TEXT,data TEXT); CREATE TABLE replies(id TEXT PRIMARY KEY,data TEXT)');
+    db.prepare("INSERT INTO messages VALUES('a',1,null,?)").run(JSON.stringify({text:'main only',createdAt:past}));
+    db.prepare("INSERT INTO replies VALUES('a',?)").run(JSON.stringify({text:'ok',completedAt:past}));
+  } finally {db.close();}
+  const main=await createWorkspaceBoard(root,'main',doc);
+  for(const [key,session] of [[id,'cedar'],[main.id,'main']]) {
+    const {token}=workspaceBoard(root,session,key,'submit',{baseRevision:1,instruction:'更新'});
+    claimTurn(root,token);
+    const lookup=()=>boardContext(root,{action:'turnChat',id:key,session,token,lookup:'search'});
+    assert.deepEqual(lookup().messages.map(m=>m.text),session==='main'?['main only']:[]);
+    failTurn(root,token);
+    assert.throws(lookup,{status:403});
+  }
+  assert.equal(board('status').state,'failed');
+  assert.ok(!readdirSync(join(root,'state')).includes('chat-sessions'));
 });
 
 test('empty turns are rejected and selections belong to this draft',async t=>{

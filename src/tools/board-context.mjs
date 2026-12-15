@@ -4,6 +4,7 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {BoardError,touchChatBoard} from './chat-boards.mjs';
 import {chatVersions,hasVersions,spaceVersions} from './board-versions.mjs';
+import {readBoardChat} from './board-chat-history.mjs';
 
 const fail=(status,text)=>{throw new BoardError(status,text);};
 const validText=value=>typeof value==='string' && value.length<=1000;
@@ -176,6 +177,15 @@ function inspectBoard(db,owner,{action,ref,revision,before}) {
 export function boardContext(directory,request) {
   const {session,action='index',ref,pinned,query='',offset=0}=request;
   if (typeof session!=='string' || !session) fail(400,'画板缺少所属会话。');
+  if (action==='turnChat') {
+    // A public board reference alone never grants access to its owner's Chat.
+    if (typeof request.token!=='string' || typeof request.id!=='string')
+      fail(403,'查阅所属对话需要正在处理的画板。');
+    const row=openStore(directory,'space',false,db=>db.prepare(`SELECT session,submission FROM boards
+      WHERE token=? AND session=? AND id=? AND state='running'`).get(request.token,session,request.id));
+    if (!row?.submission) fail(403,'只能在本次画板处理期间查阅所属对话。');
+    return readBoardChat(directory,row.session,JSON.parse(row.submission),request);
+  }
   if (['read','remember','history','version'].includes(action)) {
     const owner=ref?.session??session;
     if (!['chat','space'].includes(ref?.source) || !/^[a-f0-9]{24}$/.test(ref.id) ||

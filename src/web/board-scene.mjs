@@ -1,7 +1,8 @@
 import {Geometry} from './vendor/chord-geometry.mjs';
 import {lineStroke} from './board-ink.mjs';
 import {layoutBoardLabels} from './board-labels.mjs';
-import {svg, renderShape, renderConnector} from './board-diagram.mjs';
+import {svg, renderShape, renderConnector, paperUnit} from './board-diagram.mjs';
+import {linkBounds, linkSize} from './board-web.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 import {bodyPose, bodyToWorld, markOwners} from './board-bodies.mjs';
 
@@ -9,6 +10,7 @@ function markExtent(m) {
   if (m.type === 'stroke') return m.points;
   if (m.type === 'text' && !m.writing) return [[m.x,m.y]];
   if (m.type === 'connector') return [];
+  if (m.type === 'web') m = linkBounds(m, paperUnit);
   const [[x0,y0],[x1,y1]] = m.writing ? writingBounds(m) :
     [[m.x-m.width/2,m.y-m.height/2],[m.x+m.width/2,m.y+m.height/2]];
   return [[x0,y0],[x0,y1],[x1,y0],[x1,y1]];
@@ -71,6 +73,11 @@ export class BoardScene extends HTMLElement {
       1e-10,
       Math.min(200, (w - 64) / Math.max(1, hiX - loX), (h - 2 * verticalInset) / Math.max(1, hiY - loY)),
     );
+    // A board containing just bookmarks needn't magnify a single link to fill the canvas.
+    if (!doc.geometry?.nodes?.length && marks.length && marks.every(m => m.type === 'web')) {
+      const widest = Math.max(...marks.map(m => linkBounds(m, paperUnit).width));
+      this.scale = Math.min(this.scale, linkSize.width / widest);
+    }
     this.fitted = true;
   }
 
@@ -300,10 +307,11 @@ export class BoardScene extends HTMLElement {
         );
       } else if (mark.type === 'web') {
         // A network-free thumbnail, also used to measure the selection in the editor.
-        const [x,y] = project([mark.x, mark.y]), w = mark.width * this.scale, h = mark.height * this.scale;
+        const bounds = linkBounds(mark, paperUnit);
+        const [x,y] = project([bounds.x, bounds.y]), w = bounds.width * this.scale, h = bounds.height * this.scale;
         const group = svg('g'), host = new URL(mark.url).host;
         const label = svg('text', {x, y, 'text-anchor': 'middle', 'dominant-baseline': 'central',
-          'font-size': Math.min(h / 6, w / (host.length + 2), 16), fill: 'var(--ink)'});
+          'font-size': Math.min(h / 3, w / (host.length + 2), 16), fill: 'var(--ink)'});
         label.textContent = host;
         group.append(svg('rect', {x: x-w/2, y: y-h/2, width: w, height: h, rx: Math.min(8, h/12),
           fill: 'var(--surface)', stroke: 'var(--line)'}), label);

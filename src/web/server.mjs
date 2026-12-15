@@ -30,6 +30,8 @@ import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {acknowledgeBoardChanges, boardOperation, checkedBoardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
 import {listBoards, workspaceBoard, failTurn, pendingTurns} from '../tools/board-workspace.mjs';
+import {boardWebURL} from './board-web.mjs';
+import {createLinkMetadata} from './board-link-metadata.mjs';
 import {decisionUsage} from '../tools/decision-usage.mjs';
 import {model as decisionModel} from '../tools/jev.mjs';
 import {narrationAudio} from '../tools/board-narration.mjs';
@@ -581,7 +583,8 @@ async function readSnapshot(cache, read, maxAge = 700) {
 }
 
 export function createHandler({origin, publicOrigin, username, passwordSalt, passwordHash, loginSessions, syncDiagnostic, replyPush,
-  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, businessRoot = root, mermaid}, bridge = createLiveBridge()) {
+  overviewDatabase = overviewFile, sessionRequestsDatabase = sessionRequestsFile, businessRoot = root, mermaid,
+  linkMetadata = createLinkMetadata(businessRoot)}, bridge = createLiveBridge()) {
   if (typeof username !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(username) ||
       typeof passwordSalt !== 'string' || !/^[0-9a-f]{32}$/i.test(passwordSalt) ||
       typeof passwordHash !== 'string' || !/^[0-9a-f]{64}$/i.test(passwordHash)) {
@@ -754,7 +757,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       let content = await fs.readFile(path.join(import.meta.dirname, name));
       if (name === 'index.html') {
         if (hasWorldMonitor) content = content.toString('utf8').replace('<html ', '<html data-world-monitor ');
-        const frames = "frame-src 'self'" + (extensionView ? '' : ' https:') + (hasWorldMonitor ? ' http://127.0.0.1:3000' : '');
+        const frames = "frame-src 'self'" + (hasWorldMonitor ? ' http://127.0.0.1:3000' : '');
         response.setHeader('Content-Security-Policy', response.getHeader('Content-Security-Policy') + '; ' + frames);
       }
       if (name === 'spatial/index.html' && url.searchParams.get('view') === 'board')
@@ -846,6 +849,12 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         throw new WebError(403,'请求来源不匹配。');
       if (method==='GET' && ['/api/board-space','/api/board-space/archived'].includes(url.pathname))
         return respond(response,200,{boards:listBoards(businessRoot,url.pathname.endsWith('/archived'))});
+      if (url.pathname === '/api/board-space/link-metadata' && method === 'POST') {
+        const data = await jsonBody(request, 16384, '网页卡片');
+        const target = boardWebURL(data?.url);
+        if (!target) throw new WebError(400, '请使用不含登录信息的 HTTP 或 HTTPS 网址。');
+        return respond(response, 200, await linkMetadata(target, data.resolve === true));
+      }
       const route = /^\/api\/board-space\/([\w.-]+)\/([a-f0-9]{24})(?:\/(submit|status|archive|restore))?$/.exec(url.pathname);
       if (!route) throw new WebError(404,'找不到画板。');
       const action = route[3] || (method === 'GET' ? 'read' : 'save');

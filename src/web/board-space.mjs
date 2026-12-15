@@ -767,7 +767,8 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     }
   }
   field('editor').replaceChildren(viewer);
-  editor=mountBoardEditor(viewer,session,id,send,path,[note.trigger,submit],note);
+  const linkMetadata=(url,resolve)=>api('board-space/link-metadata',post({url,resolve}));
+  editor=mountBoardEditor(viewer,session,id,send,path,[note.trigger,submit],note,linkMetadata);
   syncSubmit();
   // Keep the same drawer, scroll position and subscription inside the fullscreen element.
   viewer.prepend(announcement,message);

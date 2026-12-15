@@ -1,7 +1,7 @@
 import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene} from './board-scene.mjs';
-import {BoardWebPages} from './board-web.mjs';
+import {BoardWebPages, linkBounds, linkSize} from './board-web.mjs';
 import {bodyPose, bodyToWorld, markOwners, worldToBody} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
 import './board-replay.mjs';
@@ -715,7 +715,7 @@ class ChatBoard extends BoardScene {
     this.spatialSlot.append(this.spatialImage);
     const canvas = el('div', null, 'board-canvas');
     canvas.append(this.surface, this.spatialSlot, this.noteForm);
-    if (r.standalone) this.webPages = new BoardWebPages(this, markId);
+    if (r.standalone) this.webPages = new BoardWebPages(this, markId, paperUnit);
     stage.append(canvas, controls);
     this.replaceChildren(stage, foot);
     if (dictation) this.append(dictation.panel);
@@ -1678,11 +1678,11 @@ class ChatBoard extends BoardScene {
       } else {
         const mark = a.doc.marks.find((m) => m.id === a.id);
         if (a.action === 'resize') {
-          const left = original.x - original.width / 2,
-            top = original.y + original.height / 2;
           const web = mark.type === 'web';
-          mark.width = Math.max(web ? Math.min(original.width, 168 / this.scale) : 20 / this.scale, original.width + dx);
-          mark.height = Math.max(web ? Math.min(original.height, 112 / this.scale) : 16 / this.scale, original.height - dy);
+          const bounds = web ? linkBounds(original, paperUnit) : original;
+          const left = bounds.x - bounds.width / 2, top = bounds.y + bounds.height / 2;
+          mark.width = Math.max(web ? Math.min(bounds.width, 144 / this.scale) : 20 / this.scale, bounds.width + dx);
+          mark.height = web ? mark.width * linkSize.height / linkSize.width : Math.max(16 / this.scale, bounds.height - dy);
           mark.x = left + mark.width / 2;
           mark.y = top - mark.height / 2;
         } else if (a.action === 'move-stroke')
@@ -1726,6 +1726,8 @@ class ChatBoard extends BoardScene {
       if (!a.moved && a.action === 'move-selection' && !a.id) removeReference(this.record.chat, this.record.id);
       if (!a.moved && a.id && this.mode === 'select') this.activate(a.id, {extend: a.extendSelection});
       this.update();
+      if (a.link && !a.moved && !a.extendSelection && a.link.isConnected &&
+          a.link.contains(document.elementFromPoint(e.clientX, e.clientY))) a.link.click();
       if (a.doubleClick && !a.moved && !this.record.conflict && this.record.doc === (a.original ?? a.doc)) {
         const mark = this.record.doc.marks.find(m => m.id === a.id);
         if (mark.type === 'text') this.editNote(mark);
@@ -1736,12 +1738,13 @@ class ChatBoard extends BoardScene {
 }
 customElements.define('loom-chat-board', ChatBoard);
 // Share the drawing tools, with a selection scope separate from Chat.
-export function mountBoardEditor(slot, session, id, api, url, extraControls, dictation) {
+export function mountBoardEditor(slot, session, id, api, url, extraControls, dictation, linkMetadata) {
   const scope = 'space:' + session + ':' + id;
   const key = scope + '/' + id;
   const cached = records.get(key);
   const r = cached ?? {chat:scope,id,url,standalone:true,revision:0,undo:[],views:new Set()};
   r.api = api;
+  r.linkMetadata = linkMetadata;
   records.set(key,r);
   slot.setAttribute('data-manual-replay','');
   slot.setAttribute('data-standalone','');

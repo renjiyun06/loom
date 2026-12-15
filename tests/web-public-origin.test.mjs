@@ -198,7 +198,8 @@ test('public and LAN sessions remain isolated and signed media is scoped and rev
     assert.match(csp, /(?:^|; )frame-ancestors chrome-extension:\/\/[a-p]{32} chrome-extension:\/\/[a-p]{32}(?:;|$)/);
     const home = await request(site, '/');
     assert.match(home.headers['content-security-policy'], /frame-ancestors 'none'/);
-    assert.match(home.headers['content-security-policy'], /; frame-src 'self' https:(?: |;|$)/);
+    assert.match(home.headers['content-security-policy'], /; frame-src 'self'(?: |;|$)/);
+    assert.doesNotMatch(home.headers['content-security-policy'], /frame-src [^;]* https:/);
     assert.doesNotMatch(csp, /frame-src [^;]* https:/);
     const extensions = csp.match(/chrome-extension:\/\/[a-p]{32}/g);
     assert.equal(home.headers['permissions-policy'],

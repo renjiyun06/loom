@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import {root} from './paths.mjs';
 import {chromiumPath} from './chromium.mjs';
 
-const modules = new Set(['styles.css','session-activity.js','board-replay.mjs','board-scene.mjs','board-labels.mjs',
+const modules = new Set(['styles.css','session-activity.js','board-replay.mjs','board-scene.mjs','board-web.mjs','board-labels.mjs',
   'board-label-layout.mjs','board-ink.mjs','board-tracks.mjs','board-diagram.mjs','board-writing.mjs','board-bodies.mjs',
   'vendor/chord-geometry.mjs','vendor/rough-4.6.6.mjs','vendor/board-writing/medians.json.gz',
   'vendor/board-writing/pen-paths.json']);

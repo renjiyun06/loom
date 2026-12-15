@@ -1,4 +1,4 @@
-// Default footprint shared with board covers, measured in screen pixels at paste time.
+// Board covers and pasted links have different initial footprints in screen pixels.
 export const boardCardSize = {width: 284, height: 208};
 
 // The document validator and the browser accept the same single, absolute address.
@@ -13,76 +13,90 @@ export function boardWebURL(value) {
   }
 }
 
-function pageCard(id, url, loadNow) {
-  const card = document.createElement('div');
+export const linkSize = {width: 240, height: 60};
+
+// Older web objects described the whole browsing area. Keep their original
+// upper left, including in thumbnails and selection bounds, without editing the draft.
+export function linkBounds(mark, unit) {
+  const ratio = linkSize.width / linkSize.height;
+  if (Math.abs(mark.width / mark.height - ratio) < .001) return mark;
+  const width = Math.min(mark.width, linkSize.width / unit), height = width / ratio;
+  return {x: mark.x + (width - mark.width)/2, y: mark.y + (mark.height - height)/2, width, height};
+}
+
+function pageCard(id, url, metadata) {
+  const card = document.createElement('a');
   card.className = 'board-web-card';
   card.dataset.object = id;
-  const bar = document.createElement('div'), name = document.createElement('span');
-  bar.className = 'board-web-bar';
-  bar.title = '拖动移动网页';
-  name.textContent = url.host + (url.pathname === '/' ? '' : url.pathname);
-  const open = document.createElement('a');
-  open.href = url.href;
-  open.target = '_blank';
-  open.rel = 'noopener noreferrer';
-  open.draggable = false;
-  open.title = '无法在画板内浏览？在新标签页打开原网址';
-  open.setAttribute('aria-label', '在新标签页打开 ' + url.host);
-  open.append(LoomIcons.create('move-up-right'));
-  bar.append(name, open);
-
-  const grip = document.createElement('div');
+  card.href = url.href;
+  card.target = '_blank';
+  card.rel = 'noopener noreferrer';
+  card.draggable = false;
+  const icon = document.createElement('span'), text = document.createElement('span');
+  icon.className = 'board-web-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = (url.hostname.replace(/^www\./, '')[0] || 'W').toUpperCase();
+  const name = document.createElement('strong'), host = document.createElement('small');
+  text.className = 'board-web-text';
+  name.dir = 'auto';
+  text.append(name, host);
+  const grip = document.createElement('span');
   grip.dataset.resize = '';
-  grip.title = '拖动调整网页大小';
-  const action = document.createElement('button');
-  action.type = 'button';
-  card.append(bar, action, grip);
-  // Restoring a saved board must not initiate arbitrary third-party requests.
-  // The external link stays available even when a site declines framing.
-  if (url.protocol === 'https:' && url.origin !== location.origin) {
-    action.textContent = '在画板内加载网页';
-    action.onclick = () => {
-      const frame = document.createElement('iframe');
-      frame.title = url.host;
-      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
-      frame.referrerPolicy = 'no-referrer';
-      frame.credentialless = true;
-      frame.src = url.href;
-      action.replaceWith(frame);
-    };
-    if (loadNow) action.click();
-  } else {
-    const link = open.cloneNode();
-    link.textContent = link.title = '在新标签页打开';
-    action.replaceWith(link);
+  grip.title = '拖动调整卡片大小';
+  card.append(icon, text, LoomIcons.create('move-up-right'), grip);
+
+  function label(title) {
+    name.textContent = title || url.host;
+    host.textContent = title ? url.host : url.pathname === '/' ? '在新标签页打开' : url.pathname;
+    card.title = name.textContent + '\n' + url.href;
+    card.setAttribute('aria-label', '在新标签页打开 ' + name.textContent + '（' + url.host + '）');
   }
+  label();
+  metadata.then(({title, image}) => {
+    if (title) label(title);
+    if (image?.startsWith('data:image/png;base64,')) {
+      const img = new Image();
+      img.alt = '';
+      img.draggable = false;
+      img.onload = () => icon.replaceChildren(img);
+      img.src = image;
+    }
+  }).catch(() => {}); // The link works immediately, even offline.
   return card;
 }
 
-// Keep live browsing contexts outside the SVG that is rebuilt on every drawing gesture.
 export class BoardWebPages {
-  constructor(board, markId) {
+  constructor(board, markId, unit) {
     this.board = board;
     this.markId = markId;
+    this.unit = unit;
     this.cards = new Map();
     this.layer = document.createElement('div');
     this.layer.className = 'board-web-layer';
     board.surface.after(this.layer);
-    const track = ({clientX, clientY}) => {
-      this.pointer = {clientX, clientY};
-      // Paste events inside a cross-origin frame cannot bubble into the drawing surface.
-      if (document.activeElement?.matches('.board-web-card > iframe'))
-        board.surface.focus({preventScroll: true});
+    const track = ({clientX, clientY}) => { this.pointer = {clientX, clientY}; };
+    for (const area of [board.surface, this.layer]) {
+      area.addEventListener('pointermove', track);
+      area.addEventListener('pointerover', track);
+      area.addEventListener('pointerleave', () => { this.pointer = null; });
+    }
+    const handlesPointer = event => !board.viewOnly && !board.record.conflict &&
+      event.button === 0 && !event.ctrlKey && !event.metaKey;
+    this.layer.onclick = event => {
+      // Touch can synthesize a second click on the original target after capture.
+      // Let keyboard activation and the single click dispatched by up() through.
+      if (event.detail && handlesPointer(event)) event.preventDefault();
     };
-    board.surface.addEventListener('pointermove', track);
-    board.surface.addEventListener('pointerover', track);
-    board.surface.addEventListener('pointerleave', () => { this.pointer = null; });
     this.layer.onpointerdown = event => {
-      if (!event.target.closest('.board-web-bar, [data-resize]') || event.target.closest('a')) return;
+      const link = event.target.closest('a');
+      if (!link || !handlesPointer(event)) return;
       event.preventDefault();
-      if (event.button === 0 && board.mode !== 'select' && !board.viewOnly) board.setMode('select');
-      // Reuse the drawing surface's pointer capture, group drag, undo and autosave.
+      if (board.mode !== 'select') board.setMode('select');
+      // Capture on the drawing surface for the usual touch, drag and multi-select gestures.
       board.surface.onpointerdown(event);
+      const drag = board.drag;
+      if (drag?.pointer === event.pointerId && !event.altKey && !event.target.closest('[data-resize]'))
+        drag.link = link;
     };
   }
 
@@ -100,15 +114,16 @@ export class BoardWebPages {
     const {board, pointer} = this, {record, surface} = board;
     if (!pointer || event.defaultPrevented || !event.clipboardData || board.viewOnly || board.replay ||
         board.drag || record.preview || record.conflict || !record.doc || record.doc.spatial || !record.revision ||
-        !board.noteForm.hidden || event.target.isContentEditable || event.target.closest?.('input, textarea') ||
-        !surface.contains(document.elementFromPoint(pointer.clientX, pointer.clientY))) return;
+        !board.noteForm.hidden || event.target.isContentEditable || event.target.closest?.('input, textarea')) return;
+    const hit = document.elementFromPoint(pointer.clientX, pointer.clientY);
+    if (!surface.contains(hit) && !this.layer.contains(hit)) return;
     const data = event.clipboardData;
     const url = boardWebURL(data.getData('text/plain').trim()) || boardWebURL(data.getData('text/uri-list').trim());
     if (!url) return;
     const matrix = surface.getScreenCTM(), bounds = surface.getBoundingClientRect();
     if (!matrix || matrix.a <= 0 || matrix.d <= 0 || !bounds.width || !bounds.height) return;
     const [left, top] = board.world(board.location(pointer));
-    const {width: w, height: h} = boardCardSize;
+    const {width: w, height: h} = linkSize;
     const factor = Math.min(1, bounds.width / (2*w), bounds.height / (2*h)) / board.scale;
     const width = w * factor / matrix.a, height = h * factor / matrix.d;
     const mark = {id: this.markId(), type: 'web', url: url.href,
@@ -130,7 +145,7 @@ export class BoardWebPages {
     const {board, cards} = this;
     const pages = new Map(marks.filter(m => m.type === 'web').map(m => [m.id, m]));
     for (const [id, card] of cards) {
-      if (pages.get(id)?.url === card.querySelector('a').href) continue;
+      if (pages.get(id)?.url === card.href) continue;
       card.remove();
       cards.delete(id);
     }
@@ -139,17 +154,16 @@ export class BoardWebPages {
       if (!card) {
         const url = boardWebURL(mark.url);
         if (!url) continue;
-        card = pageCard(id, url, id === this.pasted);
+        card = pageCard(id, url, board.record.linkMetadata(url.href, id === this.pasted));
         if (id === this.pasted) this.pasted = null;
         this.layer.append(card);
         cards.set(id, card);
       }
-      const [x,y] = board.screen([mark.x - mark.width/2, mark.y + mark.height/2]);
-      const w = mark.width * board.scale, h = mark.height * board.scale;
-      // Keep very small headers legible and avoid enormous iframe layout sizes at extreme zoom.
-      const scale = Math.max(w/4096, h/4096, Math.min(1, w/168, h/112));
-      card.style.width = w/scale + 'px';
-      card.style.height = h/scale + 'px';
+      const bounds = linkBounds(mark, this.unit);
+      const [x,y] = board.screen([bounds.x - bounds.width/2, bounds.y + bounds.height/2]);
+      const scale = bounds.width * board.scale / linkSize.width;
+      card.style.width = linkSize.width + 'px';
+      card.style.height = linkSize.height + 'px';
       card.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
       card.classList.toggle('selected', selected.has(id));
     }

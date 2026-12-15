@@ -6,24 +6,41 @@ import {linkBounds, linkSize} from './board-web.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 import {bodyPose, bodyToWorld, markOwners} from './board-bodies.mjs';
 
-// Plain text and its inline editor share a fixed pixel line height at every zoom.
+// Lay out the block once in paper pixels, then zoom the whole block, including blank rows.
 export const textLineHeight = 20;
 const textRows = mark => mark.text.split(/\r\n?|\n/);
+const measure = document.createElement('canvas').getContext('2d');
+export function textMetrics(font, rows = []) {
+  measure.font = font;
+  const {fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent} = measure.measureText('M');
+  return {
+    baseline: Math.floor((textLineHeight + ascent - descent) / 2),
+    width: Math.max(0, ...rows.map(row => measure.measureText(row).width)),
+  };
+}
+function textBounds(mark, style = getComputedStyle(document.documentElement)) {
+  const rows = textRows(mark);
+  const font = mark.appearance === 'sketch'
+    ? '15px ' + style.getPropertyValue('--board-handwriting')
+    : style.getPropertyValue('--weight-semibold') + ' 15px ' + style.getPropertyValue('--font-ui');
+  const {baseline, width} = textMetrics(font, rows);
+  const top = mark.y + baseline / paperUnit;
+  return [[mark.x, top], [mark.x + width / paperUnit, top - rows.length * textLineHeight / paperUnit]];
+}
 
-function markExtent(m) {
+function markExtent(m, style) {
   if (m.type === 'stroke') return m.points;
-  if (m.type === 'text' && !m.writing) return [[m.x,m.y]];
   if (m.type === 'connector') return [];
   if (m.type === 'web') m = linkBounds(m, paperUnit);
-  const [[x0,y0],[x1,y1]] = m.writing ? writingBounds(m) :
+  const [[x0,y0],[x1,y1]] = m.type === 'text' ? (m.writing ? writingBounds(m) : textBounds(m, style)) :
     [[m.x-m.width/2,m.y-m.height/2],[m.x+m.width/2,m.y+m.height/2]];
   return [[x0,y0],[x0,y1],[x1,y0],[x1,y1]];
 }
 
-export function attachedExtent(mark, pose) {
+export function attachedExtent(mark, pose, style) {
   if (!pose) return [];
   // The transformed local bounding box also bounds large freehand strokes.
-  const points = markExtent(mark), xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  const points = markExtent(mark, style), xs = points.map(p => p[0]), ys = points.map(p => p[1]);
   return [Math.min(...xs),Math.max(...xs)].flatMap(x =>
     [Math.min(...ys),Math.max(...ys)].map(y => bodyToWorld(pose,[x,y])));
 }
@@ -55,12 +72,10 @@ export class BoardScene extends HTMLElement {
     if (!doc || w < 1 || h < 1) return;
     const values = (!geometryExtent || doc.bodies?.length) && new Geometry().load(doc.geometry).evaluate();
     const pts = geometryExtent ? [...geometryExtent] : geometryBounds(values), owners = markOwners(doc.bodies);
-    const blocks = [];
+    const style = getComputedStyle(this.surface);
     for (const m of marks) {
       const body = owners.get(m.id);
-      pts.push(...(body ? attachedExtent(m,bodyPose(body,values)) : markExtent(m)));
-      if (!body && m.type === 'text' && !m.writing && /[\r\n]/.test(m.text))
-        blocks.push({y: m.y, below: (textRows(m).length - 1) * textLineHeight});
+      pts.push(...(body ? attachedExtent(m,bodyPose(body,values),style) : markExtent(m,style)));
     }
     // A scene made solely of infinite lines can still be located by its construction points.
     if (!pts.length && geometryExtent) pts.push(...geometryBounds(new Geometry().load(doc.geometry).evaluate()));
@@ -85,34 +100,7 @@ export class BoardScene extends HTMLElement {
       const widest = Math.max(...marks.map(m => linkBounds(m, paperUnit).width));
       this.scale = Math.min(this.scale, linkSize.width / widest);
     }
-    // Plain annotations extend below their anchors by a fixed pixel distance.
-    // Fit those rows as well, without shrinking the scene for a block taller than the viewport.
-    if (blocks.length) {
-      const available = Math.max(0, h - 2 * verticalInset);
-      for (const {y, below} of blocks) {
-        if (y < hiY && below < available) this.scale = Math.min(this.scale, (available - below) / (hiY - y));
-      }
-      const extra = Math.max(0, ...blocks.map(({y, below}) => below - (y - loY) * this.scale));
-      this.center[1] -= Math.min(extra, Math.max(0, available - (hiY - loY) * this.scale)) / (2 * this.scale);
-    }
     this.fitted = true;
-  }
-
-  // Plain annotations use a fixed pixel font. Their world coordinates describe
-  // only the left edge, so measure the rendered text before finalizing a fit.
-  fitAnnotationWidth() {
-    const width = this.surface.clientWidth, inset = 24;
-    if (width <= 2 * inset) return false;
-    let ratio = 1;
-    for (const label of this.surface.querySelectorAll('text.board-annotation[data-object]:not([transform])')) {
-      const box = label.getBBox();
-      if (box.x > inset && box.x + box.width > width - 10)
-        ratio = Math.min(ratio, Math.max(.35, (width - 10 - inset - box.width) / (box.x - inset)));
-    }
-    if (ratio >= 1) return false;
-    this.scale *= ratio;
-    this.center[0] += (width / 2 - inset) * (1 - ratio) / this.scale;
-    return true;
   }
 
   screen([x, y]) {
@@ -345,7 +333,8 @@ export class BoardScene extends HTMLElement {
           continue;
         }
         const [x, y] = this.screen([mark.x, mark.y]);
-        const t = svg('text', {x, y, class: 'board-annotation'});
+        const t = svg('text', {x: 0, y: 0, class: 'board-annotation',
+          transform: 'translate(' + x + ' ' + y + ') scale(' + this.scale / paperUnit + ')'});
         t.classList.toggle('board-handwriting', mark.appearance === 'sketch');
         const lines = textRows(mark);
         if (lines.length === 1) t.textContent = mark.text;
@@ -354,7 +343,7 @@ export class BoardScene extends HTMLElement {
           lines.forEach((line, index) => {
             // Absolute baselines preserve blank rows without adding placeholder characters.
             if (!line) return;
-            const span = svg('tspan', {x, y: y + index * textLineHeight});
+            const span = svg('tspan', {x: 0, y: index * textLineHeight});
             span.textContent = line;
             t.append(span);
           });

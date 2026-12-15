@@ -251,7 +251,7 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
 .board-writing { fill: var(--board-color, var(--ink)); cursor: grab; }
 .writing-hit { fill: transparent; stroke: none; pointer-events: all; }
 .board-writing.selected:not(.group-member) .writing-hit { stroke: var(--focus-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.board-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.board-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: clip; }
 .board-text-editor > * { pointer-events: auto; }
 .board-annotation[data-object] { white-space: pre; pointer-events: bounding-box; }
 .board-text-editor :is(input, textarea) {
@@ -262,9 +262,22 @@ polygon.board-stroke { fill: var(--board-fill); pointer-events: visiblePainted; 
   color: var(--ink); caret-color: currentColor; user-select: text;
 }
 .board-text-editor textarea {
-  max-height: 100%; resize: none; white-space: pre; overflow: auto; scrollbar-width: none;
+  transform-origin: 0 0; max-height: 100%; resize: none; white-space: pre; overflow: auto; scrollbar-width: none;
 }
 .board-text-editor textarea::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* The writing renderer paints one glyph per cell. Reserve the same advance
+   for caret hit testing, including narrow Latin characters and spaces. */
+.board-text-editor textarea.writing-grid {
+  font-size: 0; letter-spacing: 1lh; min-width: 1lh; min-height: 1lh; text-orientation: upright;
+}
+.board-text-editor .board-text-ink { position: absolute; pointer-events: none; }
+.board-text-ink * { pointer-events: none; }
+.board-text-ink:empty { display: none; }
+.board-text-ink .writing-caret { vector-effect: non-scaling-stroke; stroke-width: 1.5px; }
+@media (prefers-reduced-motion: no-preference) {
+  .board-text-ink .writing-caret { animation: writing-blink 1s steps(1) infinite; }
+  @keyframes writing-blink { 50% { opacity: 0; } }
+}
 .board-text-tools {
   position: absolute; bottom: .5rem; left: 50%; transform: translateX(-50%);
   width: max-content; max-width: calc(100% - 1rem); gap: .25rem;

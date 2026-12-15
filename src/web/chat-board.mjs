@@ -1,9 +1,9 @@
 import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
-import {BoardScene, textLineHeight} from './board-scene.mjs';
+import {BoardScene, textLineHeight, textMetrics} from './board-scene.mjs';
 import {BoardWebPages, linkBounds, linkSize} from './board-web.mjs';
 import {bodyPose, bodyToWorld, markOwners, worldToBody} from './board-bodies.mjs';
-import {writingFonts, prepareWriting, paintWriting} from './board-writing.mjs';
+import {writingFonts, prepareWriting, paintWriting, renderWriting, positionWritingInput} from './board-writing.mjs';
 import './board-replay.mjs';
 import {boardDictation,transcribeBoardNote} from './board-dictation.mjs';
 
@@ -611,6 +611,11 @@ class ChatBoard extends BoardScene {
     this.blockInput.autocomplete = 'off';
     this.blockInput.enterKeyHint = touchKeyboard ? 'enter' : 'done';
     this.blockInput.style.lineHeight = textLineHeight + 'px';
+    this.noteInk = svg('svg', {class: 'board-text-ink', 'aria-hidden': 'true'});
+    this.blockInput.onscroll = this.blockInput.onselectionchange = event => {
+      if (!this.noteForm.hidden && this.noteInk.firstChild)
+        positionWritingInput(this.noteInk, this.blockInput, textLineHeight, event.type !== 'scroll');
+    };
     this.blockInput.setAttribute('aria-label', '画板文字');
     this.blockInput.setAttribute('aria-description', touchKeyboard ? '回车换行，点别处完成。' :
       'Shift+Enter 换行，Enter 或点击其他位置完成，Esc 取消。');
@@ -624,13 +629,16 @@ class ChatBoard extends BoardScene {
     };
     this.fontChoice = writingPicker('书写字体', [['', '普通文字'], ...Object.entries(writingFonts)]);
     this.writingDirection = writingPicker('书写方向', [['horizontal', '横写'], ['vertical', '竖写']]);
-    this.fontChoice.onchange = () => { this.writingDirection.hidden = !this.fontChoice.value; };
+    this.fontChoice.onchange = this.writingDirection.onchange = () => {
+      this.writingDirection.hidden = !this.fontChoice.value;
+      this.positionText();
+    };
     this.textTools = controlGroup('文字工具', 'board-text-tools');
     this.textTools.append(
       iconButton('保存文字', 'check', () => this.finishText(true, true)),
       iconButton('取消', 'x', () => this.finishText(false, true)),
     );
-    this.noteForm.append(this.labelInput, this.blockInput, this.textTools);
+    this.noteForm.append(this.labelInput, this.blockInput, this.noteInk, this.textTools);
     this.noteForm.oninput = () => this.positionText();
     this.noteForm.onkeydown = e => {
       if (e.isComposing || e.keyCode === 229) return;
@@ -1073,6 +1081,10 @@ class ChatBoard extends BoardScene {
     this.writingDirection.value = mark.writing?.direction ?? this.lastWritingDirection ?? 'horizontal';
     this.beginText(mark.text, 1000, this.appearance, showFonts);
   }
+  inputWriting() {
+    const font = this.fontChoice.value;
+    return font ? {font, size: this.note.writing?.size ?? .55, direction: this.writingDirection.value} : null;
+  }
   beginText(value, limit, appearance, showFonts = false) {
     this.noteInput = this.labelId ? this.labelInput : this.blockInput;
     this.labelInput.hidden = !this.labelId;
@@ -1095,26 +1107,33 @@ class ChatBoard extends BoardScene {
     const object = [...this.surface.children].find(n => n.dataset.object === id);
     const original = this.labelId ? object?.querySelector('text') : object;
     const target = object?.querySelector('.diagram-paper') ?? original ?? object;
-    let x, y;
-    if (!this.labelId && !this.note.writing) {
-      // The first baseline stays fixed as the block grows, even if its first row is empty.
-      [x,y] = this.screen([this.note.x, this.note.y]);
-      if (original?.hasAttribute('transform')) {
-        ({x,y} = new DOMPoint(x,y).matrixTransform(original.getCTM()));
-      }
-      y -= 5;
+    const writing = !this.labelId && this.inputWriting();
+    const vertical = writing?.direction === 'vertical';
+    const zoom = this.labelId ? 1 : this.scale * (writing ? writing.size / textLineHeight : 1 / paperUnit);
+    let left, top;
+    if (!this.labelId) {
+      // Both SVG text modes put their anchor at local (0,0), including on a moving body.
+      const matrix = original?.getCTM();
+      const [x,y] = matrix ? [matrix.e, matrix.f] : this.screen([this.note.x, this.note.y]);
+      input.classList.toggle('writing-grid', !!writing);
+      input.style.writingMode = vertical ? 'vertical-rl' : '';
+      input.style.color = this.note.color ?? '';
+      input.style.transform = 'scale(' + zoom + ')';
+      input.style.maxWidth = width / zoom + 'px';
+      const halfCell = textLineHeight * zoom / 2;
+      left = writing ? (vertical ? x + halfCell - input.offsetWidth * zoom : x - halfCell) : x;
+      top = y - (writing ? halfCell : textMetrics(getComputedStyle(input).font).baseline * zoom);
     } else if (target) {
-      // Use the rendered position for moved labels and objects attached to a body.
+      // Object labels are centred controls, independent of text-block zoom.
       const rect = target.getBoundingClientRect(), canvas = this.surface.getBoundingClientRect();
-      x = (rect.left - canvas.left + (this.labelId ? rect.width / 2 : 0)) * width / canvas.width;
-      y = (rect.top - canvas.top + rect.height / 2) * height / canvas.height;
+      left = (rect.left - canvas.left + rect.width / 2) * width / canvas.width - input.offsetWidth / 2;
+      top = (rect.top - canvas.top + rect.height / 2) * height / canvas.height - input.offsetHeight / 2;
     } else {
-      x = width / 2; y = height / 2;
+      left = (width - input.offsetWidth) / 2; top = (height - input.offsetHeight) / 2;
     }
     if (original) original.style.visibility = 'hidden';
-    const left = x - (this.labelId ? input.offsetWidth / 2 : 0);
-    const top = y - (this.labelId ? input.offsetHeight : textLineHeight) / 2;
-    const visibleLeft = Math.max(0, Math.min(left, width - input.offsetWidth));
+    const visibleWidth = input.offsetWidth * zoom;
+    const visibleLeft = Math.max(0, Math.min(left, width - visibleWidth));
     // A tall, scrollable block must leave both toolbars accessible, even when
     // the top controls wrap onto another row on a phone.
     let bottom = height, minTop = 0;
@@ -1122,22 +1141,39 @@ class ChatBoard extends BoardScene {
       const dock = this.toolDock, side = (width - dock.offsetWidth) / 2;
       const margins = height - dock.parentElement.clientHeight;
       const topBar = this.commandItems.parentElement.offsetHeight + margins;
-      const limit = Math.max(textLineHeight, dock.offsetTop - topBar);
+      const limit = Math.max(1, Math.floor((dock.offsetTop - topBar) / zoom));
       input.style.maxHeight = limit + 'px';
       if (input.offsetHeight >= limit) minTop = topBar;
-      if (minTop || (visibleLeft + input.offsetWidth > side && visibleLeft < width - side)) bottom = dock.offsetTop;
-    } else input.style.maxHeight = '';
-    const visibleTop = Math.max(0, Math.min(Math.max(minTop, top), bottom - input.offsetHeight));
+      if (minTop || (visibleLeft + visibleWidth > side && visibleLeft < width - side)) bottom = dock.offsetTop;
+    } else input.style.maxHeight = height / zoom + 'px';
+    const visibleTop = Math.max(0, Math.min(Math.max(minTop, top), bottom - input.offsetHeight * zoom));
     input.style.left = visibleLeft + 'px';
     input.style.top = visibleTop + 'px';
-    this.textPan = visibleLeft !== left || visibleTop !== top ? [visibleLeft - left, visibleTop - top] : null;
-    if (!this.textTools.hidden) this.textTools.classList.toggle('at-top', y > height / 2);
+    this.noteInk.replaceChildren();
+    if (writing) {
+      // Preview the exact saved glyphs while the textarea handles keyboard, IME and selection.
+      const mark = {...this.note, text: input.value, writing};
+      const ink = renderWriting(mark, () => [0,0], textLineHeight / writing.size);
+      if (mark.color) ink.style.setProperty('--board-color', mark.color);
+      Object.assign(this.noteInk.style, {left: input.style.left, top: input.style.top,
+        width: input.clientWidth * zoom + 'px', height: input.clientHeight * zoom + 'px'});
+      this.noteInk.append(ink, svg('g'));
+      positionWritingInput(this.noteInk, input, textLineHeight);
+    }
+    this.textPan = {x: visibleLeft - left, y: visibleTop - top, zoom};
+    if (!this.textTools.hidden) this.textTools.classList.toggle('at-top', top + input.offsetHeight * zoom / 2 > height / 2);
   }
   finishText(save, focus = false) {
     if (this.noteForm.hidden) return;
     for (const type of ['pointerdown', 'focusin']) document.removeEventListener(type, this.dismissText, true);
     const id = this.labelId, text = id ? this.noteInput.value.trim() : this.noteInput.value;
+    // Read before hiding the editor, which resets its native scroll offsets.
+    const pan = this.textPan;
+    const dx = pan ? pan.x - this.noteInput.scrollLeft * pan.zoom : 0;
+    const dy = pan ? pan.y - this.noteInput.scrollTop * pan.zoom : 0;
+    this.textPan = null;
     this.noteForm.hidden = true;
+    this.noteInk.replaceChildren();
     this.labelId = null;
     if (this.mode === 'text') this.mode = defaultTool;
     if (focus) this.surface.focus({preventScroll: true});
@@ -1153,14 +1189,12 @@ class ChatBoard extends BoardScene {
         const mark = {...this.note, text};
         this.lastWritingFont = this.fontChoice.value;
         this.lastWritingDirection = this.writingDirection.value;
-        if (this.lastWritingFont) {
-          mark.writing = {font: this.lastWritingFont, size: mark.writing?.size ?? .55, direction: this.lastWritingDirection};
-        } else delete mark.writing;
+        if (this.lastWritingFont) mark.writing = this.inputWriting();
+        else delete mark.writing;
         const at = doc.marks.findIndex(n => n.id === mark.id);
         // At the canvas edge, keep the saved block where it was being edited.
         // Pan this view only, preserving the original coordinates and other views.
-        if (this.textPan && !mark.writing && !this.note.writing && doc.marks[at]?.text !== text) {
-          const [dx,dy] = this.textPan;
+        if ((dx || dy) && doc.marks[at]?.text !== text) {
           this.center = [this.center[0] - dx / this.scale, this.center[1] + dy / this.scale];
           this.rememberView();
         }
@@ -1426,7 +1460,6 @@ class ChatBoard extends BoardScene {
     // Reserve space above and below for the dock, point labels and selection handles.
     const inset = Math.min(this.surface.clientHeight / 3, this.moreButton.offsetHeight + 40);
     this.fitDocument(this.record.doc, undefined, undefined, Math.max(31, inset));
-    this.checkAnnotationWidth = this.record.standalone && this.fitted;
   }
   location(e) {
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(this.surface.getScreenCTM().inverse());
@@ -1472,10 +1505,6 @@ class ChatBoard extends BoardScene {
     const resizeId = !group && !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
     this.renderDocument(doc, isSelected, resizeId, this.showAuxiliary);
     this.webPages?.draw(doc.marks, selected);
-    if (this.checkAnnotationWidth) {
-      this.checkAnnotationWidth = false;
-      if (this.fitAnnotationWidth()) return this.draw();
-    }
     this.layoutLabels();
     if (group) this.drawSelectionFrame(selected);
     this.positionText();

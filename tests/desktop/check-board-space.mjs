@@ -979,12 +979,26 @@ try {
   assert.ok(Math.abs(inline.x-cx)<2 && inline.y<=writeY && inline.y+inline.height>=writeY);
   assert.deepEqual(await box(canvas),beforeText);
   await snap('text-inline');
+  // Zoom the active editor as well as the saved mark. The outer board space
+  // is still at 100%, so one 20px row on a 20% board occupies four pixels.
+  const setScale=scale=>page.$eval(primary+' loom-chat-board',(b,s)=>b.zoom(s/b.scale),scale);
+  await setScale(10);
+  assert.equal((await camera(primary))[0],'20%');
+  const small=await box(textInput);
+  assert.ok(Math.abs(small.height-4)<.01 && Math.abs(small.width-inline.width*10/primaryView[1])<.1);
   await page.keyboard.press('Enter');
   const written=primary+' text.board-annotation';
   await page.waitForFunction(s=>[...document.querySelectorAll(s)].some(n=>n.textContent==='在这里写字'),{},written);
   const textNode=await page.$eval(primary+' loom-chat-board',v=>v.record.doc.marks.at(-1).id);
   const savedText=primary+' [data-object="'+textNode+'"]';
   assert.equal(await page.$eval(savedText,n=>getComputedStyle(n).outlineStyle),'none');
+  const anchor20=await page.$eval(savedText,n=>{
+    const {a,e,f}=n.getScreenCTM();
+    return {x:e,y:f,width:n.getComputedTextLength()*a};
+  });
+  assert.ok(Math.abs(small.x-anchor20.x)<.1 && Math.abs(small.width-anchor20.width)<.5);
+  assert.ok(small.y<=anchor20.y && anchor20.y<=small.y+small.height);
+  await setScale(primaryView[1]);
   await page.click(primary+' [aria-label="字体"]');
   await page.waitForSelector(primary+' .board-text-tools .picker-field',{visible:true});
   await page.keyboard.press('Escape');
@@ -998,6 +1012,7 @@ try {
   await page.click(savedText);
   await page.keyboard.sendCharacter('修改后');
   const firstRow=await box(textInput);
+  assert.ok(Math.abs(firstRow.height-20*primaryView[1]/50)<.01);
   await page.keyboard.down('Shift');
   await page.keyboard.press('Enter');
   await page.keyboard.press('Enter');
@@ -1006,7 +1021,7 @@ try {
   await checkInline();
   const blockBox=await box(textInput), blockText='修改后\n\n  第三行';
   assert.equal(blockBox.y,firstRow.y);
-  assert.equal(blockBox.height,3*firstRow.height);
+  assert.ok(Math.abs(blockBox.height-3*firstRow.height)<.01);
   assert.equal(await page.$eval(textInput,n=>n.value),blockText);
   await snap('text-multiline');
   await page.mouse.click(cx,cy+150);

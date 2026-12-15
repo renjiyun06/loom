@@ -83,6 +83,45 @@ export function renderWriting(mark, project, scale) {
   return group;
 }
 
+// Match the textarea's scroll window to the first cell of the SVG. A vertical
+// block starts on the right and its scrollLeft is negative towards the left.
+export function positionWritingInput(layer, input, cell, reveal = true) {
+  const vertical = input.style.writingMode === 'vertical-rl';
+  const width = input.clientWidth, height = input.clientHeight;
+  const origin = vertical ? cell / 2 - width : -cell / 2;
+  const selection = layer.lastChild;
+  selection.replaceChildren();
+  const {selectionStart: start, selectionEnd: end, value} = input;
+  // Selection offsets are UTF-16, while the saved writing uses one cell per code point.
+  let offset = 0;
+  for (const [row, line] of value.split('\n').entries()) {
+    if (offset > end) break;
+    if (offset + line.length >= start) {
+      const first = Array.from(line.slice(0, Math.max(0, start - offset))).length;
+      const last = Array.from(line.slice(0, end - offset)).length;
+      const along = (first - .5) * cell, across = ((vertical ? -row : row) - .5) * cell;
+      const length = (last - first) * cell;
+      if (start === end) {
+        // The textarea reserves empty cells, so a browser may see a zero-size
+        // caret and skip scrolling it into view. Leave manual scrolling alone.
+        if (reveal) {
+          const keep = (scroll, extent, at, size) => Math.max(at + size - extent, Math.min(scroll, at));
+          input.scrollLeft = keep(input.scrollLeft, width, (vertical ? across : along) - origin, vertical ? cell : 1);
+          input.scrollTop = keep(input.scrollTop, height, (vertical ? along : across) + cell / 2, vertical ? 1 : cell);
+        }
+        const p = Math.min(along, (vertical ? input.scrollHeight : input.scrollWidth) - cell / 2 - .5);
+        selection.append(svg('line', {class: 'writing-caret', x1: vertical ? across : p, y1: vertical ? p : across,
+          x2: vertical ? across + cell : p, y2: vertical ? p : across + cell, stroke: input.style.color || 'var(--ink)'}));
+      } else if (length) {
+        selection.append(svg('rect', {x: vertical ? across : along, y: vertical ? along : across,
+          width: vertical ? cell : length, height: vertical ? length : cell, fill: 'Highlight', opacity: .3}));
+      }
+    }
+    offset += line.length + 1;
+  }
+  layer.setAttribute('viewBox', [input.scrollLeft + origin, input.scrollTop - cell / 2, width, height].join(' '));
+}
+
 // Assign each ink pixel a time along the pen's trajectory. The first flood stays inside
 // the glyph, so adjacent strokes do not bleed across the white space between them.
 function arrivalTimes(alpha, paths, bounds, calibrated) {

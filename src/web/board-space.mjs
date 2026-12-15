@@ -44,7 +44,6 @@ class BoardPreview extends BoardScene {
     this.surface.style.setProperty('--preview-scale',scale);
     this.fitDocument(this.doc);
     this.renderDocument(this.doc);
-    if (this.fitAnnotationWidth()) this.renderDocument(this.doc);
   }
 }
 customElements.define('loom-board-preview',BoardPreview);

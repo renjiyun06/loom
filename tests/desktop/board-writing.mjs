@@ -126,6 +126,46 @@ export async function testBoardWriting(browser, origin, run, token, document) {
     await pickFont('liujianmaocao');
     await page.click('button[aria-label="保存文字"]');
     await page.waitForFunction(() => document.getElementById('writing-test').record.revision >= 3);
+    // Writing uses a centre anchor and a whole cell even for narrow characters.
+    // Check the preview against the saved rows, in both writing directions.
+    const field = '.board-text-editor textarea';
+    const bounds = selector => page.$eval(selector, n => {
+      const {x, y, width, height} = n.getBoundingClientRect();
+      return [x, y, width, height];
+    });
+    const sameBox = (a, b) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) < .1), JSON.stringify({a,b}));
+    for (const [step, direction] of ['vertical', 'horizontal'].entries()) {
+      await page.$eval('#writing-test', (board, direction) => {
+        board.zoom(10 / board.scale);
+        board.editNote(board.record.doc.marks.find(m => m.writing), true);
+        board.writingDirection.value = direction;
+        board.writingDirection.dispatchEvent(new Event('change'));
+      }, direction);
+      const value = step ? '甲B乙\n二行' : '甲A乙\n二行';
+      await page.keyboard.sendCharacter(value);
+      const editing = await bounds(field);
+      sameBox(editing, await bounds('.board-text-ink .writing-hit'));
+      const cell = mark.writing.size * 10;
+      sameBox(editing.slice(2), direction === 'vertical' ? [2*cell, 3*cell] : [3*cell, 2*cell]);
+      await page.click('button[aria-label="保存文字"]');
+      await page.waitForFunction(rev => document.getElementById('writing-test').record.revision >= rev, {}, 4+step);
+      sameBox(editing, await bounds('.board-surface .writing-hit'));
+      assert.equal(await page.$eval('.board-surface .board-writing', n => n.getAttribute('aria-label')), value);
+    }
+    // The final visible cells should stay in place when a scrolled block is saved.
+    await page.$eval('#writing-test', board => {
+      board.zoom(50 / board.scale);
+      board.editNote(board.record.doc.marks.find(m => m.writing));
+    });
+    await page.keyboard.sendCharacter('字'.repeat(25) + '\n换行'.repeat(30) + '\n' + '末'.repeat(25));
+    await page.waitForFunction(s => {
+      const input = document.querySelector(s);
+      return input.scrollTop > 0 && input.scrollLeft > 0;
+    }, {}, field);
+    const scrolled = await bounds('.board-text-ink .writing-hit');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.getElementById('writing-test').record.revision >= 6);
+    sameBox(scrolled, await bounds('.board-surface .writing-hit'));
     assert.equal(
       run({operation: 'read', id}).document.marks.find((m) => m.id === mark.id).writing.font,
       'liujianmaocao',

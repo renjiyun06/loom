@@ -108,7 +108,7 @@ export function createBoardSpace(activityClient) {
       count++;
     }
     $('Count').textContent=filter ? count+' / '+cards.size : String(count);
-    notice(count ? '' : filter ? '没有找到匹配的画板' : '还没有独立画板。');
+    notice(filter && !count ? '没有找到匹配的画板' : '');
     paint();
   }
   function zoom(scale,at={x:canvas.clientWidth/2,y:canvas.clientHeight/2},from=at) {

@@ -233,6 +233,8 @@ try {
   await page.click('#bsFindToggle');
   await page.type('#bsSearch','书房');
   assert.equal(await page.$$eval('.bs-tile:not([hidden])',tiles=>tiles.length),1);
+  await page.type('#bsSearch','无匹配');
+  assert.equal(await page.$eval('#bsNotice',n=>n.innerText),'没有找到匹配的画板');
   await page.keyboard.press('Escape');
   await page.click('#bsArrange');
   await page.click('#bsZoom');
@@ -1030,6 +1032,20 @@ try {
   await page.waitForFunction(()=>!document.fullscreenElement);
   await page.tap(studio+' [aria-label="收起画板工具"]');
   await checkSummary();
+  // The overview stays clear after the last board is archived and on a fresh load.
+  for (const ref of boardContext(businessRoot,{session:'cedar',action:'spaceIndex'}).recent)
+    assert.ok(boardContext(businessRoot,{session:ref.session,action:'archive',ref}).archived);
+  const checkEmpty=async()=>{
+    await page.waitForFunction(()=>document.querySelector('#bsCount')?.textContent==='0');
+    assert.equal(await page.$('.bs-tile'),null);
+    assert.ok(await page.$eval('#bsNotice',n=>n.hidden && !n.textContent));
+    assert.ok(await page.$eval('#bsArchives',n=>n.checkVisibility()));
+  };
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await checkEmpty();
+  await page.reload();
+  await checkEmpty();
+  await snap('empty');
   assert.equal(calls.length,3);
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);

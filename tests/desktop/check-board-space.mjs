@@ -143,6 +143,10 @@ try {
   await checkCanvas();
   assert.equal(await page.$('.bs-toolbar [title]'),null);
   const selectTool=tile=>page.click(tile+' [data-tool="select"]');
+  const shortcut=async key=>{
+    await page.keyboard.down('Control');
+    try { await page.keyboard.press(key); } finally { await page.keyboard.up('Control'); }
+  };
   const checkHand=async tile=>{
     assert.ok(await page.$(tile+' .board-tools button:first-child[data-tool="hand"][aria-pressed="true"] use[href="#lucide-hand"]'));
     assert.equal(await page.$(tile+' .board-controls [title]'),null);
@@ -254,6 +258,14 @@ try {
   await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
   assert.equal(page.url(),origin+'/#boards');
   assert.equal(await page.$$eval('.bs-panel',els=>els.length),2);
+  // The newly opened board owns the shortcut, even with an existing selection next door.
+  await shortcut('a');
+  assert.ok(await page.$(primary+' .board-surface[data-mode="select"] [data-object="mA"].selected'));
+  assert.ok(await page.$(secondary+' .board-surface [data-object="mA"].selected'));
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'');
+  const primaryArea=await box(primary+' .board-surface');
+  await page.mouse.click(primaryArea.x+60,primaryArea.y+90);
+  await page.keyboard.press('Escape');
   const summaryTitle=' .bs-activity-toggle .chat-activity-current > .chat-summary-row > .chat-summary-title';
   const waitForSummary=(tile,name)=>page.waitForFunction((selector,name)=>{
     const title=document.querySelector(selector);
@@ -618,6 +630,9 @@ try {
   const target=await box(moveTarget), mx=target.x+target.width/2, my=target.y+target.height/2;
   await page.mouse.click(mx,my,{count:2});
   assert.equal(await page.$('.bs-editor .board-text-editor:not([hidden])'),null);
+  await shortcut('a');
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'');
+  await checkHand(primary);
   await page.keyboard.press('Delete');
   await page.keyboard.down('Control');
   await page.keyboard.press('z');
@@ -933,6 +948,9 @@ try {
   await page.mouse.click(cx,writeY);
   await checkInline();
   await page.keyboard.sendCharacter('在这里写字');
+  await shortcut('a');
+  assert.deepEqual(await page.$eval(textInput,n=>[n.selectionStart,n.selectionEnd]),[0,'在这里写字'.length]);
+  assert.equal(await page.$(primary+' .board-group-selection'),null);
   // Confirming a Chinese IME candidate must not submit the text.
   await page.$eval(textInput,n=>n.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true})));
   await checkInline();
@@ -983,6 +1001,21 @@ try {
   await page.keyboard.press('Escape');
   await checkHand(primary);
   assert.equal(calls.length,3);
+  // Start in the hand tool. The selection must not depend on the current zoom or toolbar mode.
+  await waitForDraft();
+  const beforeClear=workspaceBoard(businessRoot,'cedar',id,'read');
+  await page.mouse.click(cx,cy);
+  await shortcut('a');
+  assert.ok(await page.$(primary+' .board-group-selection'));
+  assert.equal(workspaceBoard(businessRoot,'cedar',id,'status').revision,beforeClear.revision);
+  await page.keyboard.press('Delete');
+  await waitForDraft();
+  assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read').document.marks,[]);
+  await shortcut('a');
+  assert.equal(await page.evaluate(()=>getSelection().toString()),'');
+  await shortcut('z');
+  await waitForDraft();
+  assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read').document,beforeClear.document);
   // Archive via the owning session. The editor header only offers collapse.
   const checkHeader=async()=>assert.deepEqual(await page.$$eval(primary+' .bs-handle button',
     buttons=>buttons.map(b=>b.ariaLabel)),['收起画板']);

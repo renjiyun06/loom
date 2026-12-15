@@ -399,6 +399,7 @@ export function createBoardSpace(activityClient) {
       if (suppressClick && e.detail) return;
       expand(tile,true);
       if (!e.detail) tile.panel.querySelector('.bs-collapse').focus({preventScroll:true});
+      else tile.editor.focusCanvas();
     };
     tile.addEventListener('focusin',event=>{
       if (!event.target.matches(':focus-visible') || !tile.point || gesture) return;
@@ -603,6 +604,9 @@ export function createBoardSpace(activityClient) {
   canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
     if (!pointers.delete(e.pointerId)) return;
     if (!pointers.size) {
+      // A click on the title bar targets the same editor as a click on its drawing.
+      if (e.type==='pointerup' && !gesture?.dragging && !gesture?.edge && !gesture?.pinch)
+        gesture?.tile?.editor?.focusCanvas();
       if (gesture?.dragging && gesture.tile?.editor) rememberOpen();
       gesture=null; delete canvas.dataset.drag;remember();
     }
@@ -782,7 +786,7 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     if (pending) notice('这块画板已归档。请先在归档盒中恢复，再继续编辑。');
     return Boolean(pending);
   }
-  return {poll,syncActivity,hasLocalEdits,close(){
+  return {poll,syncActivity,hasLocalEdits,focusCanvas:()=>viewer.surface.focus({preventScroll:true}),close(){
     closed=true;
     drawer.disconnect();
     syncActivity();

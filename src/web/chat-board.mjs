@@ -834,8 +834,15 @@ class ChatBoard extends BoardScene {
         }
         return;
       }
-      if (this.viewOnly || e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
-          e.target.closest('input, textarea, [contenteditable="true"]')) return;
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
+          e.target.isContentEditable || e.target.closest('input, textarea, select')) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && r.standalone && !r.doc?.spatial) {
+        // Even while a submission is pending, don't select text across the entire page.
+        e.preventDefault();
+        if (!this.viewOnly) this.selectAll();
+        return;
+      }
+      if (this.viewOnly) return;
       if (e.key === 'Escape') {
         this.setMode(['marquee', 'move-selection'].includes(this.drag?.action) ? 'select' : defaultTool);
         return;
@@ -1434,14 +1441,29 @@ class ChatBoard extends BoardScene {
     this.surface.prepend(svg('rect', {class: 'diagram-selection board-group-selection', 'aria-hidden': 'true',
       x: a.x - pad, y: a.y - pad, width: b.x - a.x + 2 * pad, height: b.y - a.y + 2 * pad}));
   }
+  selectAll() {
+    const r = this.record;
+    if (!r.doc || !r.revision || r.conflict || [...r.views].some(v => v.drag)) return;
+    // Use the whole document, including objects outside the current viewport.
+    const ids = [...r.doc.geometry.nodes, ...r.doc.marks].map(object => object.id);
+    if (!ids.length) return;
+    this.setPaletteOpen(false);
+    this.surface.focus({preventScroll: true});
+    this.setMode('select');
+    this.selectObjects(ids);
+  }
   selectInBox(box, extend) {
-    const r = this.record, bounds = box.getBoundingClientRect(), ids = [];
+    const bounds = box.getBoundingClientRect(), ids = [];
     for (const object of this.surface.querySelectorAll('[data-object]')) {
       const rect = objectBounds(object);
       if (rect.left >= bounds.left && rect.right <= bounds.right &&
           rect.top >= bounds.top && rect.bottom <= bounds.bottom) ids.push(object.dataset.object);
     }
+    this.selectObjects(ids, extend);
+  }
+  selectObjects(ids, extend = false) {
     if (extend && !ids.length) return;
+    const r = this.record;
     const previous = draftReferences(r.chat);
     const selected = extend ? [...new Set([...selectionIds(previous.find(ref => ref.id === r.id)), ...ids])] : ids;
     this.selected = selected.at(-1) ?? null;

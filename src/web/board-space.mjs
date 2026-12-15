@@ -563,8 +563,10 @@ export function createBoardSpace(activityClient) {
 function editBoard(tile,activityClient,watchActivity) {
   const {session,id,title}=tile.data, {panel}=tile, {api,renderReply,onUnauthorized}=activityClient;
   const field=name=>panel.querySelector('.bs-'+name);
-  const path=pathOf({session,id}), submit=field('submit');
-  const heading=field('title'), status=field('status'), message=field('message');
+  const path=pathOf({session,id}), heading=field('title'), message=field('message');
+  const announcement=field('announcement'), submit=document.createElement('button');
+  submit.type='button';
+  submit.className='board-icon bs-submit';
   function notice(text='') {
     message.textContent=text;
     message.hidden=!text;
@@ -598,22 +600,33 @@ function editBoard(tile,activityClient,watchActivity) {
   });
   heading.textContent=title;
   field('owner').textContent=session;
-  submit.setAttribute('aria-label','交给 '+session+' 处理');
+  function syncSubmit() {
+    const busy=submitting || active(state?.state);
+    const failed=state?.state==='failed';
+    const icon=busy ? 'working' : failed ? 'rotate-cw' : 'send';
+    viewer.inert=busy;
+    submit.disabled=!state || busy;
+    submit.setAttribute('aria-busy',String(busy));
+    if (submit.dataset.icon===icon) return;
+    submit.dataset.icon=icon;
+    submit.setAttribute('aria-label',busy ? session+' 正在处理画板' : (failed?'重新交给 ':'交给 ')+session+' 处理');
+    submit.replaceChildren(busy ? window.LoomLoading.icon() : window.LoomIcons.create(icon));
+    // The locked editor is inert. Announce progress outside it without using the activity strip.
+    announcement.textContent=busy ? session+' 正在处理画板' : '';
+  }
+  syncSubmit();
   function update(result) {
     if (closed || (state && result.revision<state.revision)) return;
     const returned=active(state?.state) && result.state==='idle';
     const first=!state;
     state=result;
     if (result.document) heading.textContent=result.document.title;
-    status.dataset.state=result.state;
     if (first || returned || result.state==='idle') notice();
-    const locked=active(result.state) || submitting;
-    viewer.inert=submit.disabled=locked;
-    status.textContent=locked ? '处理中' : result.state==='failed' ? '可重试' :
-      result.draft ? '草稿已保存' : returned ? '已交回' : '';
+    syncSubmit();
     syncActivity();
     if (result.state==='failed') notice('处理未完成，画板仍在。可以继续编辑或重试。');
     if (returned) {
+      announcement.textContent=session+' 已完成画板处理';
       editor.resetSelection();
       if (!viewer.savedView) viewer.fitted=false;
     }
@@ -638,13 +651,12 @@ function editBoard(tile,activityClient,watchActivity) {
   submit.onclick=async()=>{
     if (submitting || !state || active(state.state)) return;
     submitting=true;
-    submit.disabled=true;
+    syncSubmit();
     notice();
     try {
       const selection=await editor.prepare();
       if (closed) return;
       if (!selection.selectedIds.length && !state.draft) throw new Error('请先修改画板或选中对象。');
-      viewer.inert=true;
       const result=await api(path+'/submit',post(selection));
       update(result);
     } catch (e) {
@@ -652,14 +664,15 @@ function editBoard(tile,activityClient,watchActivity) {
     } finally {
       submitting=false;
       if (!closed) {
-        viewer.inert=submit.disabled=active(state.state);
-        if (!submit.disabled && state.state==='idle' && state.draft) status.textContent='草稿已保存';
+        syncSubmit();
         void poll();
       }
     }
   };
   field('editor').replaceChildren(viewer);
-  editor=mountBoardEditor(viewer,session,id,send,path);
+  editor=mountBoardEditor(viewer,session,id,send,path,[submit]);
+  // Validation and retry notices must stay with the toolbar in fullscreen.
+  viewer.prepend(message);
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
   return {poll,syncActivity,close(){
     closed=true;

@@ -69,7 +69,6 @@
 }
 .bs-owner, .bs-status, #bsCount { color: var(--muted); font-size: var(--type-caption); white-space: nowrap; }
 .bs-owner { max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
-.bs-handle .bs-submit { color: var(--accent); }
 .bs-status:empty { display: none; }
 .bs-status[data-state="running"], .bs-status[data-state="queued"] { color: var(--working-ink); }
 .bs-status[data-state="failed"] { color: var(--business-error-ink); }
@@ -107,7 +106,6 @@ loom-board-preview svg {
 .bs-panel .bs-activity-drawer {
   flex: none; margin: 0; --preview-height: 2.25rem; max-height: 24rem;
 }
-.bs-activity-drawer[data-panel-open] .bs-status { display: none; }
 .bs-activity-toggle .chat-summary-row { padding-inline: 0; }
 .bs-panel .bs-activity-panel { position: absolute; inset: 0; overflow: hidden; }
 /* Keep the corner resize target below the activity chevron. */
@@ -121,6 +119,17 @@ loom-board-preview svg {
 .bs-editor :is(.board-stage,.board-canvas,.board-spatial-viewport) { flex: 1; min-height: 0; }
 .bs-editor .board-surface:not([data-spatial-annotations] .board-surface) { flex: 1; min-height: 0; height: 0; }
 .bs-editor loom-board-replay { max-height: 55%; overflow: auto; }
+.bs-editor .bs-submit[aria-busy=true] {
+  opacity: 1; color: var(--working-ink); background: var(--working-surface);
+}
+.bs-editor .bs-submit[data-icon="rotate-cw"] { color: var(--business-error-ink); }
+/* Spatial editors collapse their tool row. Keep the send control accessible above the scene. */
+.bs-editor [data-spatial-inline] .board-controls[data-collapsed] .board-command-items {
+  display: flex; position: absolute; top: .5rem; right: .5rem; z-index: 2;
+  padding: .2rem; background: var(--surface); border: var(--border-width) solid var(--line);
+  border-radius: var(--radius-dialog); box-shadow: var(--shadow-dialog);
+}
+.bs-editor [data-spatial-inline] .board-controls[data-collapsed] .board-head > :not(.bs-submit) { display: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .bs-tile[data-open] { width: calc(100% - 1rem); }
   .bs-chat { display: grid; width: var(--business-tool-size); height: var(--business-tool-size); color: var(--ink); }
@@ -129,6 +138,6 @@ loom-board-preview svg {
   .bs-panel .bs-activity-drawer { --preview-height: var(--rail-summary-height); }
   .bs-resize { --reach: 11px; --inset: 5px; }
   .bs-resize[data-edge="se"] { width: 2.25rem; height: 2.25rem; }
-  .bs-chat, .bs-collapse, .bs-submit { width: 2.75rem; height: 2.75rem; }
+  .bs-chat, .bs-collapse { width: 2.75rem; height: 2.75rem; }
   .bs-toolbar > * { flex: 1 1 auto; min-width: 0; }
 }

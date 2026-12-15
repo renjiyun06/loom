@@ -299,7 +299,34 @@ try {
   assert.deepEqual(await box(primary),beforeEdit);
   assert.equal(await page.$('.bs-question, .bs-panel > textarea'),null);
   assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'cedar');
-  assert.equal(await page.$eval('.bs-submit',n=>n.ariaLabel),'交给 cedar 处理');
+  const submit='.bs-editor .board-command-items .board-head .bs-submit';
+  const ready=submit+'[aria-busy="false"]:enabled';
+  const busy=submit+'[aria-busy="true"]:disabled .loom-loading-spinner';
+  const waitForDraft=async()=>{
+    await page.waitForFunction(()=>{
+      const record=document.querySelector('.bs-editor loom-chat-board').record;
+      return !record.dirty && !record.saving && !record.error;
+    });
+    assert.equal(workspaceBoard(businessRoot,'cedar',id,'status').draft,true);
+  };
+  const checkSubmit=async icon=>{
+    await page.waitForSelector(icon==='working' ? busy : ready+' use[href="#lucide-'+icon+'"]',{visible:true});
+    assert.equal(await page.$('.bs-handle .bs-submit, .bs-panel .bs-status'),null);
+    assert.equal(await page.$$eval('.bs-panel .bs-submit',buttons=>buttons.length),1);
+    const b=await box(submit), full=await box('.bs-editor [aria-label="全屏"]'), view=await box('.bs-editor .board-surface');
+    assert.ok(b.x>=full.x+full.width-1 && Math.abs(b.y-full.y)<1 && Math.abs(b.width-full.width)<1);
+    assert.ok(b.y>view.y && b.y-view.y<18 && view.x+view.width-b.x-b.width<18);
+    assert.ok(await page.$eval(submit,(button,icon)=>{
+      const r=button.getBoundingClientRect();
+      return !button.title && (icon==='working' ?
+        button.closest('loom-chat-board').inert && getComputedStyle(button).opacity==='1' :
+        button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)));
+    },icon));
+    assert.doesNotMatch(await page.$eval('.bs-activity-toggle',n=>n.innerText),/处理中|已交回|草稿已保存|可重试/);
+    return b;
+  };
+  await checkSubmit('send');
+  assert.equal(await page.$eval(submit,n=>n.ariaLabel),'交给 cedar 处理');
   assert.ok(!await page.$eval('.bs-panel',n=>n.innerText.includes('提交')));
   const toggle='.bs-activity-toggle', history='.bs-activity-panel';
   const drawer='.bs-activity-drawer', arrow=toggle+' .queue-chevron';
@@ -331,7 +358,7 @@ try {
     assert.ok(Math.abs(handle.y+handle.height/2-body.y)<1);
     assert.equal(await box(arrow),null);
     assert.equal(await box(toggle+' .chat-activity-summary'),null);
-    assert.equal(await box(toggle+' .bs-status'),null);
+    assert.equal(await page.$(toggle+' .bs-status'),null);
     assert.equal(await page.$eval(toggle,button=>button.ariaLabel),'收起活动记录');
   }
   assert.equal(await page.$eval(toggle,n=>n.getAttribute('aria-expanded')),'false');
@@ -380,17 +407,23 @@ try {
   await page.click('.bs-panel .bs-handle');
   assert.equal(await page.$eval(more,n=>n.ariaExpanded),'false');
   assert.deepEqual(await box('.bs-editor .board-surface'),beforeMenu);
-  await page.click('.bs-submit');
-  await page.waitForSelector('.bs-message:not([hidden])');
+  await page.click('.bs-editor [aria-label="全屏"]');
+  await page.waitForSelector('loom-chat-board:fullscreen .bs-submit',{visible:true});
+  await page.click(submit);
+  await page.waitForSelector('loom-chat-board:fullscreen .bs-message:not([hidden])',{visible:true});
+  assert.ok(await page.$eval(submit,b=>!b.disabled && b.ariaBusy==='false'));
+  await page.click('.bs-editor [aria-label="退出全屏"]');
+  await page.waitForFunction(()=>!document.fullscreenElement);
   assert.equal(calls.length,0);
+  await checkSubmit('send');
   await page.click('.bs-editor [data-tool="stroke"]');
   const area=await (await page.$('.bs-editor .board-surface')).boundingBox();
   assert.ok(area.height>300);
   await drag(area.x+135,area.y+145,90,65);
-  await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent==='草稿已保存');
+  await waitForDraft();
   publish('cedar',6,{type:'dynamicToolCall',tool:'inspect_layout',status:'completed'});
   await waitForSummary(primary,'inspect_layout');
-  assert.equal(await page.$eval('.bs-panel .bs-status',n=>n.textContent),'草稿已保存');
+  await checkSubmit('send');
   await snap('draft-summary');
   assert.equal(calls.length,0);
   assert.equal(workspaceBoard(businessRoot,'cedar',id,'read').document.marks.length,2);
@@ -400,8 +433,11 @@ try {
   await checkHand(primary);
   await selectTool(primary);
   await page.locator('.bs-editor [data-object="mA"]').click();
-  await page.click('.bs-submit');
-  await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent==='处理中');
+  const idleButton=await checkSubmit('send');
+  await Promise.all([page.waitForResponse(r=>r.url().endsWith('/submit') && r.ok()),page.click(submit)]);
+  assert.deepEqual(await checkSubmit('working'),idleButton);
+  await snap('processing');
+  await page.$eval(submit,b=>b.click());
   assert.equal(calls.length,1);
   const [{token,turn}]=calls;
   assert.equal(turn.session,'cedar');
@@ -427,17 +463,20 @@ try {
   await page.waitForFunction(()=>document.querySelector('.bs-activity-toggle .chat-summary-title')?.textContent==='runtime_eval');
   await page.reload();
   await page.waitForSelector('.bs-editor loom-chat-board[inert]');
+  await checkSubmit('working');
   assert.equal(calls.length,1);
   await page.click(toggle);
   await page.waitForSelector(history+' .chat-turn[data-turn-id="cedar"]',{visible:true});
   turn.document.marks.push({id:'mB',type:'text',x:2,y:3,text:'放在这里'});
   await finishTurn(businessRoot,token,turn.document);
   await page.waitForSelector('.bs-editor [data-object="mB"]');
+  await checkSubmit('send');
   assert.equal(await page.$eval(history,n=>n.hidden),false);
   await page.click(toggle);
   publish('cedar',8,{type:'dynamicToolCall',tool:'after_return',status:'completed'});
   await waitForSummary(primary,'after_return');
   assert.equal(await page.$eval(history,n=>n.hidden),true);
+  await snap('returned');
   assert.equal(calls.length,1);
   assert.equal(await page.$('.bs-question'),null);
   assert.equal(await page.$('.bs-editor [data-board-selected]'),null);
@@ -452,8 +491,14 @@ try {
   assert.deepEqual(calls[1].turn.previous,turn.document);
   assert.deepEqual(calls[1].turn.selectedIds,['mB']);
   assert.ok(failTurn(businessRoot,calls[1].token));
-  await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent==='可重试');
-  assert.equal(await page.$eval('.bs-submit',b=>b.disabled),false);
+  await checkSubmit('rotate-cw');
+  assert.equal(await page.$eval(submit,b=>b.ariaLabel),'重新交给 cedar 处理');
+  await Promise.all([page.waitForResponse(r=>r.url().endsWith('/submit') && r.ok()),page.click(submit)]);
+  await checkSubmit('working');
+  assert.equal(calls.length,3);
+  assert.deepEqual(calls[2].turn.selectedIds,['mB']);
+  assert.ok(failTurn(businessRoot,calls[2].token));
+  await checkSubmit('rotate-cw');
   await page.click('.bs-collapse');
   await page.waitForSelector('#bsWorld [data-object="mB"]');
   await page.click('#navChat');
@@ -483,7 +528,7 @@ try {
   assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'cedar');
   publish('cedar',9,{type:'dynamicToolCall',tool:'phone_activity',status:'inProgress'});
   await waitForSummary(primary,'phone_activity');
-  assert.equal(await page.$eval('.bs-panel .bs-status',n=>n.textContent),'可重试');
+  await checkSubmit('rotate-cw');
   await checkFloatingTools();
   await snap('phone-detail');
   await page.tap(more);
@@ -524,7 +569,7 @@ try {
   assert.deepEqual(await box(primary),{...phonePanel,width:phonePanel.width-48,height:phonePanel.height-70});
   await checkFloatingTools();
   assert.equal(workspaceBoard(businessRoot,'cedar',id,'status').state,'failed');
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,3);
   const rect=await (await page.$('.bs-submit')).boundingBox();
   assert.ok(rect.x+rect.width<=390 && rect.y+rect.height<=844);
   await checkHand(primary);
@@ -614,7 +659,8 @@ try {
   await drag(cx,cy,110,55);
   await page.waitForSelector(primary+' .diagram-paper');
   assert.equal(await box(textInput),null);
-  await page.waitForFunction(()=>document.querySelector('.bs-panel .bs-status').textContent==='草稿已保存');
+  await waitForDraft();
+  await checkSubmit('send');
   const beforeText=await box(canvas);
   await page.click(primary+' [data-tool="text"]');
   const writeY=cy+116;
@@ -666,10 +712,10 @@ try {
   await page.waitForFunction(s=>!document.querySelector(s).record.dirty,{},primary+' loom-chat-board');
   await page.keyboard.press('Escape');
   await checkHand(primary);
-  assert.equal(calls.length,2);
+  assert.equal(calls.length,3);
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);
-  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, hand panning, object drag, per-board zoom restore, in-place text, arrange/undo, search, autosave, submit, collapsed owner activity, rolling summaries, grip, scaled drag, keyboard and live history, return, phone.');
+  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, hand panning, object drag, per-board zoom restore, in-place text, arrange/undo, search, autosave, toolbar send, busy and retry states, collapsed owner activity, rolling summaries, grip, scaled drag, keyboard and live history, return, phone.');
 } catch (error) {
   console.error(page.url(),errors,(await page.evaluate(()=>document.body.innerText)).slice(0,400));
   await snap('failure');

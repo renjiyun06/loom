@@ -1621,7 +1621,7 @@ class ChatBoard extends BoardScene {
 }
 customElements.define('loom-chat-board', ChatBoard);
 // Share the drawing tools, with a selection scope separate from Chat.
-export function mountBoardEditor(slot, session, id, api, url) {
+export function mountBoardEditor(slot, session, id, api, url, extraControls) {
   const scope = 'space:' + session + ':' + id;
   const key = scope + '/' + id;
   const cached = records.get(key);
@@ -1629,7 +1629,7 @@ export function mountBoardEditor(slot, session, id, api, url) {
   r.api = api;
   records.set(key,r);
   slot.setAttribute('data-manual-replay','');
-  slot.init(r,window.matchMedia('not all'));
+  slot.init(r,window.matchMedia('not all'),extraControls);
   return {
     refresh: () => refresh(r),
     resetSelection() {

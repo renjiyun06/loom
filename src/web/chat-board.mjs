@@ -434,6 +434,7 @@ class ChatBoard extends BoardScene {
     }
   }
   disconnectedCallback() {
+    this.setFullscreen(null);
     this.webPages?.disconnect();
     this.dictation?.disconnect();
     if (this.noteForm) this.finishText(true);
@@ -457,6 +458,81 @@ class ChatBoard extends BoardScene {
       for (const view of this.record.views) view.draw();
     }
   }
+  async enterFullscreen() {
+    if (this.requestingFullscreen) return;
+    if (this.requestFullscreen && document.fullscreenEnabled !== false) {
+      this.requestingFullscreen = true;
+      try {
+        await this.requestFullscreen({navigationUI: 'hide'});
+      } catch {
+        // Embedded browsers can reject or ignore the request. Check the actual state below.
+      } finally {
+        this.requestingFullscreen = false;
+      }
+    }
+    if (!this.isConnected) return;
+    if (document.fullscreenElement === this) return this.setFullscreen('native');
+    if (document.fullscreenElement) return;
+    // The top layer escapes the overview's pan/zoom without moving the live
+    // editor (moving it would reload a spatial board's iframe).
+    if (this.showPopover) {
+      this.popover = 'manual';
+      try { this.showPopover(); } catch { this.removeAttribute('popover'); }
+    }
+    this.setFullscreen('page');
+  }
+  async exitBoardFullscreen() {
+    if (document.fullscreenElement === this) await document.exitFullscreen();
+    else this.setFullscreen(null);
+  }
+  setFullscreen(kind) {
+    if ((this.dataset.fullscreen ?? null) === kind) return;
+    const expanded = Boolean(kind);
+    this.fullButton.replaceChildren(buttonIcon(expanded ? 'minimize-2' : 'maximize-2'));
+    this.fullButton.setAttribute('aria-label', expanded ? '退出全屏' : '全屏');
+    if (!expanded) {
+      this.fullscreenEvents.abort();
+      this.removeAttribute('popover');
+      delete this.dataset.fullscreen;
+      this.screenFrame.removeAttribute('data-turned');
+      this.dispatchEvent(new Event('board-fullscreen-change'));
+      if (this.orientationLock) {
+        this.orientationLock = false;
+        // A system exit may already have released the lock or detached the document.
+        try { screen.orientation.unlock(); } catch {}
+      }
+      return;
+    }
+    this.dataset.fullscreen = kind;
+    this.dispatchEvent(new Event('board-fullscreen-change'));
+    this.fullscreenEvents = new AbortController();
+    const {signal} = this.fullscreenEvents;
+    if (kind === 'page') {
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing) this.setFullscreen(null);
+      }, {signal});
+      for (const type of ['pagehide', 'hashchange'])
+        window.addEventListener(type, () => this.setFullscreen(null), {signal});
+    }
+    if (!matchMedia('(any-pointer: coarse) and (max-width: 52rem), (any-pointer: coarse) and (max-height: 32rem)').matches) return;
+    // Turn the whole editor immediately while portrait. A successful lock
+    // or a physical rotation gives us a wide viewport and removes the turn.
+    const portrait = matchMedia('(orientation: portrait)');
+    const update = () => this.screenFrame.toggleAttribute('data-turned', portrait.matches);
+    portrait.addEventListener('change', update, {signal});
+    update();
+    if (screen.orientation?.lock && screen.orientation.unlock) this.lockLandscape(signal);
+  }
+  async lockLandscape(signal) {
+    try {
+      await screen.orientation.lock('landscape');
+      if (signal.aborted) {
+        if (!document.querySelector('loom-chat-board[data-fullscreen]')) screen.orientation.unlock();
+      } else this.orientationLock = true;
+    } catch {
+      // The rotated layout already covers browsers without orientation control.
+    }
+  }
   init(r, phoneLayout, extraControls = [], dictation) {
     this.record = r;
     this.dictation = dictation;
@@ -474,16 +550,12 @@ class ChatBoard extends BoardScene {
       this.setSpatialTools(!this.hasAttribute('data-spatial-tools')));
     this.editBtn.classList.add('board-spatial-edit');
     this.editBtn.setAttribute('aria-expanded', 'false');
-    const full = iconButton('全屏', 'maximize-2', () => {
-      if (document.fullscreenElement === this) document.exitFullscreen();
-      else this.requestFullscreen?.().catch(() => {});
+    this.fullButton = iconButton('全屏', 'maximize-2', () =>
+      this.dataset.fullscreen ? this.exitBoardFullscreen() : this.enterFullscreen());
+    this.addEventListener('fullscreenchange', event => {
+      if (event.target === this) this.setFullscreen(document.fullscreenElement === this ? 'native' : null);
     });
-    this.addEventListener('fullscreenchange', () => {
-      const expanded = document.fullscreenElement === this, label = expanded ? '退出全屏' : '全屏';
-      full.replaceChildren(buttonIcon(expanded ? 'minimize-2' : 'maximize-2'));
-      full.setAttribute('aria-label', label);
-    });
-    head.append(this.editBtn, full, ...extraControls);
+    head.append(this.editBtn, this.fullButton, ...extraControls);
     const dock = controlGroup('绘图工具', 'board-tools');
     this.toolDock = dock;
     this.palette = controlGroup('更多绘图工具', 'board-palette');
@@ -744,8 +816,10 @@ class ChatBoard extends BoardScene {
     canvas.append(this.surface, this.spatialSlot, this.noteForm);
     if (r.standalone) this.webPages = new BoardWebPages(this, markId, paperUnit);
     stage.append(canvas, controls);
-    this.replaceChildren(stage, foot);
-    if (dictation) this.append(dictation.panel);
+    this.screenFrame = el('div', null, 'board-screen');
+    this.screenFrame.append(stage, foot);
+    if (dictation) this.screenFrame.append(dictation.panel);
+    this.replaceChildren(this.screenFrame);
     this.observer = new ResizeObserver(() => {
       if (r.doc && !this.fitted) this.fit();
       this.draw();
@@ -1133,9 +1207,10 @@ class ChatBoard extends BoardScene {
       top = y - (writing ? halfCell : textMetrics(getComputedStyle(input).font).baseline * zoom);
     } else if (target) {
       // Object labels are centred controls, independent of text-block zoom.
-      const rect = target.getBoundingClientRect(), canvas = this.surface.getBoundingClientRect();
-      left = (rect.left - canvas.left + rect.width / 2) * width / canvas.width - input.offsetWidth / 2;
-      top = (rect.top - canvas.top + rect.height / 2) * height / canvas.height - input.offsetHeight / 2;
+      const rect = target.getBoundingClientRect();
+      const [cx, cy] = this.location({clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2});
+      left = cx - input.offsetWidth / 2;
+      top = cy - input.offsetHeight / 2;
     } else {
       left = (width - input.offsetWidth) / 2; top = (height - input.offsetHeight) / 2;
     }
@@ -1533,7 +1608,8 @@ class ChatBoard extends BoardScene {
     // Behind the objects, so unselected objects and Shift-clicks remain accessible.
     const pad = 5;
     this.surface.prepend(svg('rect', {class: 'diagram-selection board-group-selection', 'aria-hidden': 'true',
-      x: a.x - pad, y: a.y - pad, width: b.x - a.x + 2 * pad, height: b.y - a.y + 2 * pad}));
+      x: Math.min(a.x, b.x) - pad, y: Math.min(a.y, b.y) - pad,
+      width: Math.abs(b.x - a.x) + 2 * pad, height: Math.abs(b.y - a.y) + 2 * pad}));
   }
   selectAll() {
     const r = this.record;

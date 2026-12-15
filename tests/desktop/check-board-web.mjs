@@ -293,6 +293,26 @@ try {
   await finishTurn(businessRoot,token,turn.document);
   await page.waitForSelector('.bs-editor .bs-submit[aria-busy="false"]');
   await checkPixels(photo);
+  // A webview which ignores fullscreen requests and lacks a popover top layer.
+  await page.setViewport({width:390,height:780,hasTouch:true});
+  await page.click('#bsFit');
+  const viewer='.bs-editor loom-chat-board';
+  await page.$eval(viewer,b=>{b.requestFullscreen=async()=>{};b.showPopover=undefined;});
+  await page.tap(viewer+' [aria-label="全屏"]');
+  await page.waitForSelector(viewer+' .board-screen[data-turned]',{visible:true});
+  assert.deepEqual(await box(viewer),{x:0,y:0,width:390,height:780});
+  await snap('legacy-landscape');
+  assert.ok(await page.$eval(viewer,b=>b.contains(document.elementFromPoint(315,748))));
+  await page.mouse.move(250,180);
+  assert.equal(await pasteImage(),true);
+  await saved();
+  const rotated=await box('.bs-editor .diagram-image.selected image');
+  near(rotated.y,180); near(rotated.x+rotated.width,250); near(rotated.height,2*rotated.width);
+  await page.tap(viewer+' [aria-label="撤销"]');
+  await saved();
+  await page.tap(viewer+' [aria-label="退出全屏"]');
+  await page.setViewport({width:1280,height:850,hasTouch:true});
+  await page.click('#bsFit');
   await page.click('.bs-collapse');
   await checkPixels('loom-board-preview .diagram-image image');
   assert.deepEqual(errors,[]);

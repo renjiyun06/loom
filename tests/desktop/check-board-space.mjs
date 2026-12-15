@@ -377,6 +377,14 @@ try {
   assert.ok(!await page.$eval('.bs-panel',n=>n.innerText.includes('提交')));
   const toggle='.bs-activity-toggle', history='.bs-activity-panel';
   const drawer='.bs-activity-drawer', arrow=toggle+' .queue-chevron';
+  // Compare layout in the editor's axes, including when the phone stays portrait.
+  const localBox=selector=>page.$eval(selector,node=>{
+    if (!node.getClientRects().length) return null;
+    const r=node.getBoundingClientRect();
+    return node.closest('[data-turned]') ?
+      {x:r.top,y:innerWidth-r.right,width:r.height,height:r.width} :
+      {x:r.x,y:r.y,width:r.width,height:r.height};
+  });
   async function settleDrawer(open) {
     await page.waitForFunction((selector,open)=>{
       const el=document.querySelector(selector);
@@ -387,7 +395,7 @@ try {
   }
   async function checkSummary() {
     await settleDrawer(false);
-    const bar=await box(toggle), icon=await box(toggle+' .activity-icon'), chevron=await box(arrow);
+    const bar=await localBox(toggle), icon=await localBox(toggle+' .activity-icon'), chevron=await localBox(arrow);
     const left=icon.x-bar.x, right=bar.x+bar.width-chevron.x-chevron.width;
     assert.ok(Math.abs(left-right)<2 && right<=10,JSON.stringify({left,right}));
     assert.ok(await page.$eval(toggle,button=>{
@@ -399,7 +407,7 @@ try {
   }
   async function checkGrip() {
     await settleDrawer(true);
-    const handle=await box(toggle), body=await box(history);
+    const handle=await localBox(toggle), body=await localBox(history);
     assert.ok(handle.width<=52 && handle.height<=26);
     assert.ok(Math.abs(handle.x+handle.width/2-body.x-body.width/2)<1);
     assert.ok(Math.abs(handle.y+handle.height/2-body.y)<1);
@@ -418,11 +426,13 @@ try {
     assert.ok(await page.evaluate(()=>{
       const board=document.fullscreenElement;
       const drawer=board.querySelector('.bs-activity-drawer').getBoundingClientRect();
-      const canvas=board.surface.getBoundingClientRect();
+      const canvas=board.surface.getBoundingClientRect(), turned=board.screenFrame.hasAttribute('data-turned');
       const tools=board.querySelector('.board-tools').getBoundingClientRect();
       return document.querySelectorAll('.bs-activity-drawer').length===1 &&
-        Math.abs(drawer.bottom-innerHeight)<1 && Math.abs(drawer.width-innerWidth)<1 &&
-        canvas.bottom<=drawer.top+1 && tools.bottom<=drawer.top;
+        (turned ? Math.abs(drawer.left)<1 && Math.abs(drawer.height-innerHeight)<1 &&
+          canvas.left>=drawer.right-1 && tools.left>=drawer.right :
+          Math.abs(drawer.bottom-innerHeight)<1 && Math.abs(drawer.width-innerWidth)<1 &&
+          canvas.bottom<=drawer.top+1 && tools.bottom<=drawer.top);
     }));
     if (open) {
       await page.waitForSelector('loom-chat-board:fullscreen '+history+' .chat-turn[data-turn-id="cedar"]',{visible:true});
@@ -768,13 +778,25 @@ try {
   await checkSubmit('working');
   await checkViewOnly();
   const phoneBefore=workspaceBoard(businessRoot,'cedar',id,'read');
+  await page.evaluate(()=>{
+    window.orientationCalls=[];
+    Object.defineProperties(screen.orientation,{
+      lock:{configurable:true,value:async mode=>{orientationCalls.push(mode);throw new Error('Orientation locked by device');}},
+      unlock:{configurable:true,value:()=>orientationCalls.push('unlock')},
+    });
+  });
   await page.tap(primary+' [aria-label="全屏"]');
   await checkFullscreenActivity(false);
+  assert.deepEqual(await page.evaluate(()=>orientationCalls),['landscape']);
+  assert.deepEqual(await page.evaluate(()=>{
+    const frame=document.fullscreenElement.screenFrame;
+    return [frame.clientWidth,frame.clientHeight];
+  }),[844,390]);
   publish('cedar',10,{type:'dynamicToolCall',tool:'fullscreen_progress',status:'inProgress'});
   await waitForSummary(primary,'fullscreen_progress');
   const fullBar=await box(toggle), gripX=fullBar.x+fullBar.width/2, gripY=fullBar.y+fullBar.height/2;
   await page.touchscreen.touchStart(gripX,gripY);
-  for (const offset of [20,50,100]) await page.touchscreen.touchMove(gripX,gripY-offset);
+  for (const offset of [20,50,100]) await page.touchscreen.touchMove(gripX+offset,gripY);
   await page.touchscreen.touchEnd();
   await checkFullscreenActivity(true);
   publish('cedar',11,{type:'dynamicToolCall',tool:'fullscreen_result',status:'completed'});
@@ -784,6 +806,9 @@ try {
   await checkFullscreenActivity(false);
   await page.tap(primary+' [aria-label="退出全屏"]');
   await page.waitForFunction(()=>!document.fullscreenElement);
+  await page.waitForSelector(primary+' [aria-label="全屏"]');
+  assert.deepEqual(await page.evaluate(()=>orientationCalls),['landscape']);
+  await page.evaluate(()=>{delete screen.orientation.lock;delete screen.orientation.unlock;});
   await checkSummary();
   const viewport=await box(primary+' .board-surface'), startScale=(await camera(primary))[1];
   const touchSession=await page.createCDPSession();
@@ -947,6 +972,36 @@ try {
     }
     await page.tap(primary+' [aria-label="撤销"]');
     await waitForDraft();
+    // Refused native fullscreen in a scaled/translated tile. Verify real
+    // pointer coordinates and selection bounds after the quarter turn.
+    const viewer=primary+' .bs-editor loom-chat-board';
+    await page.$eval(viewer,b=>{b.requestFullscreen=async()=>{throw new Error('Blocked');};});
+    await page.tap(primary+' [aria-label="全屏"]');
+    await page.waitForSelector(viewer+'[data-fullscreen="page"] .board-screen[data-turned]',{visible:true});
+    assert.deepEqual(await box(viewer),{x:0,y:0,width:390,height:844});
+    assert.deepEqual(await camera(primary),selectionView);
+    assert.deepEqual(await chosen(),selected);
+    assert.ok(await page.$eval(viewer+' .board-group-selection',g=>g.getBBox().width>0 && g.getBBox().height>0));
+    await page.tap(primary+' [data-tool="stroke"]');
+    await page.waitForSelector(primary+' [data-tool="stroke"][aria-pressed="true"]');
+    await fingers('touchStart',[200,180]);
+    await fingers('touchMove',[175,240]);
+    await new Promise(resolve=>setTimeout(resolve,140));
+    await fingers('touchEnd');
+    await waitForDraft();
+    const ink=workspaceBoard(businessRoot,'cedar',id,'read').document.marks.at(-1);
+    assert.equal(ink.type,'stroke');
+    const s=selectionView[1];
+    assert.ok(Math.abs((ink.points.at(-1)[0]-ink.points[0][0])*s-60)<1);
+    assert.ok(Math.abs((ink.points.at(-1)[1]-ink.points[0][1])*s+25)<1);
+    await snap('phone-page-landscape');
+    await page.tap(primary+' [aria-label="撤销"]');
+    await waitForDraft();
+    await page.tap(primary+' [aria-label="退出全屏"]');
+    await page.waitForSelector(primary+' [aria-label="全屏"]',{visible:true});
+    assert.deepEqual(await box(primary+' .board-surface'),canvas);
+    assert.equal(await page.$(viewer+'[popover], '+viewer+' [data-turned]'),null);
+    await page.$eval(viewer,b=>{delete b.requestFullscreen;});
     await touch.detach();
   }
   await checkTouchSelection();
@@ -1241,8 +1296,9 @@ try {
   await page.waitForFunction(s=>{
     const board=document.querySelector(s), drawer=board.querySelector('.bs-activity-drawer');
     const bounds=drawer.getBoundingClientRect();
-    return !board.querySelector('.bs-activity-panel').hidden && bounds.height>100 &&
-      board.spatialSlot.getBoundingClientRect().bottom<=bounds.top+1 && Math.abs(bounds.bottom-innerHeight)<1;
+    return board.screenFrame.clientWidth>board.screenFrame.clientHeight &&
+      !board.querySelector('.bs-activity-panel').hidden && bounds.width>100 &&
+      board.spatialSlot.getBoundingClientRect().left>=bounds.right-1 && Math.abs(bounds.left)<1;
   },{},fullStudio);
   await checkGrip();
   await page.waitForSelector(fullStudio+' .chat-turn[data-turn-id="cedar"] strong',{visible:true});

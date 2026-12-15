@@ -945,6 +945,33 @@ try {
   await page.reload();
   await page.waitForSelector(panel + ' .diagram-paper', {visible: true});
   await checkTools(panel, false);
+  // A mobile browser without element fullscreen can still use the whole
+  // viewport. A subsequent native rotation must not turn the drawing twice.
+  await page.$eval(panel, board => {
+    board.requestFullscreen = undefined;
+    window.orientationCalls = [];
+    Object.defineProperties(screen.orientation, {
+      lock: {configurable: true, value: async mode => { orientationCalls.push(mode); }},
+      unlock: {configurable: true, value: () => orientationCalls.push('unlock')},
+    });
+  });
+  await page.tap(boardButton('全屏'));
+  await page.waitForSelector(panel + '[data-fullscreen="page"] .board-screen[data-turned]', {visible:true});
+  const phoneFrame = () => page.$eval(panel, b => [b.screenFrame.clientWidth, b.screenFrame.clientHeight]);
+  assert.deepEqual(await phoneFrame(), [780, 390]);
+  await page.setViewport({width: 780, height: 390, isMobile: true, hasTouch: true, isLandscape: true});
+  await page.waitForSelector(panel + ' .board-screen:not([data-turned])', {visible:true});
+  assert.deepEqual(await phoneFrame(), [780, 390]);
+  await page.tap(boardButton('退出全屏'));
+  await page.waitForSelector(boardButton('全屏'), {visible:true});
+  assert.deepEqual(await page.evaluate(() => orientationCalls), ['landscape', 'unlock']);
+  await page.$eval(panel, board => {
+    delete board.requestFullscreen;
+    delete screen.orientation.lock;
+    delete screen.orientation.unlock;
+  });
+  await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
+  await checkTools(panel, false);
   await page.tap(panel + ' .board-more');
   await page.waitForSelector(panel + ' .board-palette', {visible: true});
   await page.tap(panel + ' .board-more');

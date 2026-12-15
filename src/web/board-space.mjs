@@ -672,19 +672,11 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     if (!body.hidden && live) activity.refresh();
   }
   function syncActivity() {
-    const visible=!closed && !document.hidden && (document.fullscreenElement===viewer || (tile.visible && !tile.hidden));
+    const visible=!closed && !document.hidden && (viewer.hasAttribute('data-fullscreen') || (tile.visible && !tile.hidden));
     watchActivity(session,updateActivity,visible);
     if (visible && !body.hidden) activity.show();
     else activity.hide();
   }
-  viewer.addEventListener('fullscreenchange',syncActivity);
-  const drawer=bindActivityDrawer({
-    drawer:tray,toggle,content:body,frame:viewer,
-  },body,open=>{
-    body.hidden=!open;
-    syncActivity();
-    activity.disclosure(open);
-  });
   heading.textContent=title;
   field('owner').textContent=session;
   function syncSubmit() {
@@ -779,8 +771,16 @@ function editBoard(tile,activityClient,watchActivity,reload) {
   editor=mountBoardEditor(viewer,session,id,send,path,[note.trigger,submit],note,linkMetadata);
   syncSubmit();
   // Keep the same drawer, scroll position and subscription inside the fullscreen element.
-  viewer.prepend(announcement,message);
-  viewer.append(tray);
+  viewer.screenFrame.prepend(announcement,message);
+  viewer.screenFrame.append(tray);
+  viewer.addEventListener('board-fullscreen-change',syncActivity);
+  const drawer=bindActivityDrawer({
+    drawer:tray,toggle,content:body,frame:viewer.screenFrame,
+  },body,open=>{
+    body.hidden=!open;
+    syncActivity();
+    activity.disclosure(open);
+  });
   // Drawer navigation and transcript shortcuts must never edit the drawing.
   tray.addEventListener('keydown',event=>event.stopPropagation());
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);

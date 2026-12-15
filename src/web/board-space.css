@@ -135,7 +135,10 @@ loom-board-preview svg {
 .bs-editor loom-chat-board {
   display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0; border: 0; border-radius: 0;
 }
-.bs-editor loom-chat-board:fullscreen { padding-bottom: env(safe-area-inset-bottom); }
+/* Without the popover top layer, transformed ancestors would trap the fixed editor inside its tile. */
+:is(#bsCanvas, #bsWorld, .bs-tile):has(loom-chat-board[data-fullscreen="page"]:not([popover])) {
+  transform: none !important; z-index: 1000 !important;
+}
 .bs-editor :is(.board-stage,.board-canvas,.board-spatial-viewport) { flex: 1; min-height: 0; }
 .bs-editor .board-surface:not([data-spatial-annotations] .board-surface) { flex: 1; min-height: 0; height: 0; }
 .board-web-layer { position: absolute; inset: 0; overflow: clip; pointer-events: none; }

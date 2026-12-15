@@ -813,14 +813,17 @@ globalThis.LoomSessionActivity = (() => {
       const history = !!page;
       const atLatest = transcript.scrollTop === pinnedTop || nearEnd();
       const following = (!history || recent) && (body.hidden || (live.hidden && atLatest));
-      const top = transcript.getBoundingClientRect().top;
+      // In portrait fallback the transcript's top edge is the screen's right edge.
+      const turned = transcript.closest('.board-screen[data-turned]');
+      const blockStart = rect => turned ? -rect.right : rect.top;
+      const top = blockStart(transcript.getBoundingClientRect());
       const candidates = ".chat-turn-message:not([hidden]), li[data-seq]:not(.chat-turn-message)";
       const anchor = !body.hidden && !following &&
         [...timeline.querySelectorAll(candidates)].find(node => {
           const rect = node.getBoundingClientRect();
-          return rect.height && rect.bottom > top;
+          return turned ? rect.width && -rect.left > top : rect.height && rect.bottom > top;
         });
-      const anchorTop = anchor && anchor.getBoundingClientRect().top;
+      const anchorTop = anchor && blockStart(anchor.getBoundingClientRect());
       if (history) {
         nextBefore = page.nextBefore;
         if (!recent) readingEarlier = true;
@@ -838,7 +841,7 @@ globalThis.LoomSessionActivity = (() => {
         else if (anchor) {
           pinnedTop = null;
           if (!history) live.hidden = false;
-          transcript.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+          transcript.scrollTop += blockStart(anchor.getBoundingClientRect()) - anchorTop;
         }
       }
       summary(!history);
@@ -1217,8 +1220,10 @@ globalThis.LoomSessionActivity = (() => {
       if (document.activeElement?.matches("textarea")) event.preventDefault();
       measure();
       skipClick = false;
-      drag = {id: event.pointerId, x: event.clientX, y: event.clientY, start: drawerTravel(),
-        scale: frame ? frame.getBoundingClientRect().width / frame.offsetWidth : 1,
+      // In a clockwise landscape layout, dragging up moves towards screen right.
+      const turned = frame?.hasAttribute("data-turned");
+      drag = {id: event.pointerId, x: event.clientX, y: event.clientY, start: drawerTravel(), turned,
+        scale: frame && !turned ? frame.getBoundingClientRect().width / frame.offsetWidth : 1,
         composerHeight: composer?.getBoundingClientRect().height, moved: false};
       toggle.setPointerCapture(event.pointerId);
       if (level === folded) {
@@ -1229,10 +1234,13 @@ globalThis.LoomSessionActivity = (() => {
         }, 500);
       }
     }
+    function displacement(event) {
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      return drag.turned ? [dx, Math.abs(dy)] : [-dy, Math.abs(dx)];
+    }
     function move(event) {
       if (drag?.id !== event.pointerId || drag.held) return;
-      const delta = drag.y - event.clientY;
-      const horizontal = Math.abs(event.clientX - drag.x);
+      const [delta, horizontal] = displacement(event);
       const slop = level === folded ? 10 : 5;
       if (Math.max(Math.abs(delta), horizontal) >= slop) clearTimeout(drag.holdTimer);
       if (!drag.moved && (Math.abs(delta) < slop || Math.abs(delta) < horizontal)) return;
@@ -1253,11 +1261,11 @@ globalThis.LoomSessionActivity = (() => {
       // has appeared under the finger. Sending needs its own press and release.
       if (drag.held) { endDrag(); return; }
       move(event);
-      const delta = drag.y - event.clientY;
+      const [delta, across] = displacement(event);
       const throughComposer = composerSlot && (level === folded || (level === input && delta < 0));
       const threshold = throughComposer ? Math.min(drag.composerHeight * .35, 32) : Math.min(maximum * drag.scale * .35, 56);
       const step = drag.moved && Math.abs(delta) >= threshold ? Math.sign(delta) : 0;
-      const horizontal = !drag.moved && Math.abs(event.clientX - drag.x) >= 8;
+      const horizontal = !drag.moved && across >= 8;
       const tap = !drag.moved && !horizontal && event.pointerType === "touch";
       endDrag();
       if (tap || horizontal) skipClick = true;

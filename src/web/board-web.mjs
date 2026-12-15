@@ -136,21 +136,27 @@ export class BoardWebPages {
       [...data.items].find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
     const url = !file && (boardWebURL(data.getData('text/plain').trim()) || boardWebURL(data.getData('text/uri-list').trim()));
     if (!file && !url) return;
-    const matrix = surface.getScreenCTM(), bounds = surface.getBoundingClientRect();
-    if (!matrix || matrix.a <= 0 || matrix.d <= 0 || !bounds.width || !bounds.height) return;
-    const [left, top] = board.world(board.location(pointer));
+    const matrix = surface.getScreenCTM();
+    if (!matrix || !surface.clientWidth || !surface.clientHeight) return;
+    // In portrait fallback the screen axes swap. Measure along the board's
+    // own axes, where the diagonal entries of a quarter-turn can both be zero.
+    const sx = Math.hypot(matrix.a, matrix.b), sy = Math.hypot(matrix.c, matrix.d);
+    if (!sx || !sy) return;
+    const point = board.location(pointer), [left, top] = board.world(point);
+    const bounds = {width: surface.clientWidth*sx, height: surface.clientHeight*sy,
+      x: point[0]*sx, y: point[1]*sy, sx, sy};
     event.preventDefault();
     if (this.pasting) return;
     if (record.doc.marks.length >= 500) return this.report('画板对象数量已达上限。', true);
     this.report('');
     surface.focus({preventScroll: true});
     if (file) {
-      void this.pasteImage(file, left, top, matrix, bounds);
+      void this.pasteImage(file, left, top, bounds);
       return;
     }
     const {width: w, height: h} = linkSize;
     const factor = Math.min(1, bounds.width / (2*w), bounds.height / (2*h)) / board.scale;
-    const width = w * factor / matrix.a, height = h * factor / matrix.d;
+    const width = w * factor / sx, height = h * factor / sy;
     const mark = {id: this.markId(), type: 'web', url: url.href,
       x: left + width/2, y: top - height/2, width, height};
     if (!['hand', 'select'].includes(board.mode)) board.setMode('hand');
@@ -159,8 +165,8 @@ export class BoardWebPages {
     board.commit({...record.doc, marks: [...record.doc.marks, mark]}, mark.id);
   };
 
-  async pasteImage(file, left, top, matrix, bounds) {
-    const {board, pointer} = this, {record, scale, images} = board;
+  async pasteImage(file, left, top, bounds) {
+    const {board} = this, {record, scale, images} = board;
     this.report('正在粘贴图片…');
     const pending = this.pasting = images.upload(file);
     try {
@@ -170,11 +176,11 @@ export class BoardWebPages {
           record.doc.spatial || !board.noteForm.hidden || record.doc.marks.length >= 500)
         throw new Error('画板正在编辑或已更新，请重新粘贴。');
       const factor = Math.min(1, bounds.width * .6 / w, bounds.height * .6 / h);
-      const sx = scale * matrix.a, sy = scale * matrix.d;
+      const sx = scale * bounds.sx, sy = scale * bounds.sy;
       const width = w * factor / sx, height = h * factor / sy;
       // Keep the resize handle within reach even when pasting at the lower right.
-      left -= Math.max(0, pointer.clientX + w * factor + 10 - bounds.right) / sx;
-      top += Math.max(0, pointer.clientY + h * factor + 10 - bounds.bottom) / sy;
+      left -= Math.max(0, bounds.x + w * factor + 10 - bounds.width) / sx;
+      top += Math.max(0, bounds.y + h * factor + 10 - bounds.height) / sy;
       const mark = {id: this.markId(), type: 'image', asset,
         x: left + width/2, y: top - height/2, width, height};
       board.setMode('select');

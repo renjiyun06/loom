@@ -2321,8 +2321,9 @@ async function revealBoardSource(card, button) {
   setButtonLabel(button, "正在定位…");
   let label = "回到原消息";
   try {
-    if (document.fullscreenElement?.contains(button)) {
-      await document.exitFullscreen();
+    const board = button.closest("loom-chat-board[data-fullscreen]");
+    if (board) {
+      await board.exitBoardFullscreen();
       if (jump !== boardJump || !card.isConnected) return;
     }
     while (!messageNodes.has(id) && historyBefore > Number(card.dataset.sequence)) {

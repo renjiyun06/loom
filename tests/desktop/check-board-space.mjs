@@ -124,6 +124,28 @@ try {
   assert.equal(await page.$eval(other+' .bs-owner',n=>n.textContent),'main');
   await checkCanvas();
   await snap('overview');
+  // Three zoom-out steps show 55%. Opening a board must preserve the
+  // underlying transform, not just the rounded percentage on the button.
+  const overview=()=>page.$eval('#bsWorld',world=>world.style.transform);
+  for (let i=0;i<3;i++) await page.click('#bsOut');
+  assert.equal(await page.$eval('#bsZoom',n=>n.textContent),'55%');
+  const viewAt55=await overview(), neighborAt55=await box(secondary);
+  for (let cycle=0;cycle<2;cycle++) {
+    await page.click(card+' .bs-title');
+    await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
+    assert.equal(await overview(),viewAt55);
+    assert.deepEqual(await box(secondary),neighborAt55);
+    await page.click(primary+' .bs-collapse');
+    assert.equal(await overview(),viewAt55);
+  }
+  await page.click('#bsZoom');
+  await page.click('#bsIn');
+  const magnified=await overview();
+  await page.click(card);
+  await page.waitForSelector(primary+' .bs-collapse');
+  assert.equal(await overview(),magnified);
+  await page.click(primary+' .bs-collapse');
+  await page.click('#bsZoom');
   const original=await box(primary), otherBox=await box(secondary);
   await resize(primary,'se',104,64);
   const larger={...original,width:original.width+104,height:original.height+64};
@@ -352,6 +374,14 @@ try {
   assert.equal((await box(primary)).width,phonePanel.width-48);
   await page.tap('.bs-collapse');
   await page.waitForFunction(()=>location.hash==='#boards');
+  for (let i=0;i<3;i++) await page.tap('#bsOut');
+  const phoneZoom=await overview();
+  assert.equal(await page.$eval('#bsZoom',n=>n.textContent),'55%');
+  await page.tap(card);
+  await page.waitForSelector(primary+' .bs-collapse');
+  assert.equal(await overview(),phoneZoom);
+  await page.tap(primary+' .bs-collapse');
+  assert.equal(await overview(),phoneZoom);
   assert.equal(page.url(),origin+'/#boards');
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);

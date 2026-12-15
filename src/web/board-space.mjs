@@ -298,18 +298,15 @@ export function createBoardSpace(activityClient) {
     tile.cover.focus({preventScroll:true});
     void reload();
   }
-  // Grow from the existing thumbnail. Only the opened card moves to stay
-  // inside the viewport. Its saved position changes on an explicit drag.
+  // Move only the opened card, never the overview camera. On oversized
+  // panels keep the top-right collapse control within reach.
   function reveal(tile) {
     const [x,y]=tile.point;
-    const at={x:camera.x+x*camera.k,y:camera.y+y*camera.k};
+    const {k}=camera;
     const dock=$('Find').hidden ? $('FindToggle').closest('.bs-toolbar') : $('Find');
     const bottom=dock.getBoundingClientRect().top-canvas.getBoundingClientRect().top;
-    const maxK=Math.min(1,(canvas.clientWidth-16)/tile.offsetWidth,(bottom-16)/tile.offsetHeight);
-    if (camera.k<.8 || camera.k>maxK) zoom(maxK,at);
-    const k=camera.k;
-    const left=Math.max(8,Math.min(at.x,canvas.clientWidth-tile.offsetWidth*k-8));
-    const top=Math.max(8,Math.min(at.y,bottom-tile.offsetHeight*k-8));
+    const left=Math.min(Math.max(8,camera.x+x*k),canvas.clientWidth-tile.offsetWidth*k-8);
+    const top=Math.max(8,Math.min(camera.y+y*k,bottom-tile.offsetHeight*k-8));
     const point=[(left-camera.x)/k,(top-camera.y)/k];
     if (filter) tile.filtered=point;
     else opened.set(keyOf(tile.data),point);

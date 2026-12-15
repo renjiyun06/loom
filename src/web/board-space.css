@@ -149,9 +149,7 @@ loom-board-preview svg {
 .board-web-text { flex: 1; min-width: 0; }
 .board-web-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .board-web-text strong { font-size: 14px; font-weight: 600; line-height: 20px; }
-.board-web-text small { margin-right: 20px; color: var(--muted); font-size: 12px; line-height: 18px; }
-.board-web-card > svg { position: absolute; bottom: 12px; right: 12px; width: 15px; height: 15px; color: var(--muted); }
-.board-web-card:hover > svg { color: var(--ink); }
+.board-web-text small { color: var(--muted); font-size: 12px; line-height: 18px; }
 .board-web-card [data-resize] {
   display: none; position: absolute; bottom: 0; right: 0; width: 16px; height: 16px;
   cursor: nwse-resize;

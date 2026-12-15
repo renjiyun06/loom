@@ -43,7 +43,7 @@ function pageCard(id, url, metadata) {
   const grip = document.createElement('span');
   grip.dataset.resize = '';
   grip.title = '拖动调整卡片大小';
-  card.append(icon, text, LoomIcons.create('move-up-right'), grip);
+  card.append(icon, text, grip);
 
   function label(title) {
     name.textContent = title || url.host;

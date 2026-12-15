@@ -89,6 +89,7 @@ try {
   assert.equal(await paste('  '+address+'\n'),true);
   await page.waitForSelector(card+' img',{visible:true});
   assert.equal(await page.$(card+' iframe'),null);
+  assert.equal(await page.$(card+' > svg'),null,'the card is clickable without a separate arrow');
   assert.deepEqual(await page.$eval(card,a=>[a.href,a.target,a.rel,a.querySelector('strong').textContent,
     a.querySelector('small').textContent,a.querySelector('img').src]),
     [address,'_blank','noopener noreferrer',title,new URL(site).host,image]);

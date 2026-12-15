@@ -109,6 +109,16 @@ loom-board-preview svg {
 .bs-message {
   margin: 0; padding: .4rem .8rem; background: var(--subtle); font-size: var(--type-caption);
 }
+.bs-panel .bs-activity-toggle {
+  flex: none; min-height: 2.25rem; padding: 0 1.85rem 0 var(--business-card-inset);
+  border-top: var(--border-width) solid var(--line); font-size: var(--type-small);
+}
+.bs-activity-toggle > .ui-icon:first-child { flex: none; color: var(--muted); }
+.bs-activity-toggle > .queue-chevron { margin-left: auto; }
+.bs-activity-toggle > .bs-status { padding-left: .25rem; }
+.bs-panel .bs-activity-panel { flex: 0 0 min(42%, 24rem); overflow: hidden; }
+.bs-activity-panel .activity-transcript { touch-action: pan-y; }
+.bs-activity-panel .chat-turn-live { padding-right: 1.85rem; }
 .bs-editor { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .bs-editor loom-chat-board {
   display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0; border: 0; border-radius: 0;
@@ -116,11 +126,15 @@ loom-board-preview svg {
 .bs-editor :is(.board-stage,.board-canvas,.board-spatial-viewport) { flex: 1; min-height: 0; }
 .bs-editor .board-surface:not([data-spatial-annotations] .board-surface) { flex: 1; min-height: 0; height: 0; }
 .bs-editor :is(.board-controls,loom-board-replay) { max-height: 55%; overflow: auto; }
+.bs-panel:has(.bs-activity-panel:not([hidden])) .bs-editor .board-controls {
+  max-height: max(3rem, calc(100% - 4rem));
+}
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .bs-tile[data-open] { width: calc(100% - 1rem); }
   .bs-chat { display: grid; width: var(--business-tool-size); height: var(--business-tool-size); color: var(--ink); }
 }
 @media (pointer: coarse) {
+  .bs-panel .bs-activity-toggle { min-height: var(--rail-summary-height); padding-right: 2.25rem; }
   .bs-resize { --reach: 11px; --inset: 5px; }
   .bs-resize[data-edge="se"] { width: 2.25rem; height: 2.25rem; }
   .bs-resize[data-edge="se"]::after {

@@ -425,13 +425,20 @@ SOFTWARE.</metadata>
           <section class="bs-panel">
             <header class="bs-handle">
               <h2 class="bs-title"></h2>
-              <span class="bs-status" role="status"></span>
               <span class="bs-owner"></span>
               <button type="button" class="bs-submit quiet toolbar-icon" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-send"></use></svg></button>
               <button type="button" class="bs-collapse quiet toolbar-icon" title="收起画板" aria-label="收起画板"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-up"></use></svg></button>
             </header>
             <div class="bs-editor"></div>
             <p class="bs-message" role="status" hidden></p>
+            <button type="button" class="bs-activity-toggle chat-activity-toggle" aria-expanded="false">
+              <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-activity"></use></svg>
+              <span>活动记录</span>
+              <span class="bs-status" role="status"></span>
+              <span class="chat-activity-summary" hidden></span>
+              <svg class="ui-icon queue-chevron" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-chevron-down"></use></svg>
+            </button>
+            <div class="bs-activity-panel chat-activity-panel" hidden></div>
           </section>
         </template>
       </main>

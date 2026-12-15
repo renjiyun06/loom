@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
 import {root} from '../../src/tools/paths.mjs';
 import {boardOperation,pendingBoardChanges} from '../../src/tools/chat-boards.mjs';
@@ -23,6 +24,28 @@ const marks=[{id:'mA',type:'text',x:0,y:0,text:'桌子'}];
 await createWorkspaceBoard(businessRoot,'main',{title:'客厅布局',marks});
 const {id}=await createWorkspaceBoard(businessRoot,'cedar',{title:'书房布局',marks});
 const calls=[];
+// Exercise the same activity reader and event stream as Chat. Keep the
+// last selected chat (main) distinct from the board being edited (cedar).
+const overviewDatabase=join(businessRoot,'activity.sqlite');
+const activity=new DatabaseSync(overviewDatabase);
+activity.exec(`PRAGMA journal_mode=WAL;
+  CREATE TABLE loom_activities(seq INTEGER PRIMARY KEY, visible INTEGER, data TEXT, change_revision INTEGER, call_id TEXT, item_id TEXT);
+  CREATE INDEX loom_activity_revision ON loom_activities(change_revision);
+  CREATE TABLE calls(request_id TEXT PRIMARY KEY,state TEXT,request_json TEXT,result_json TEXT);
+  INSERT INTO calls VALUES('main','started','{"prompt":"主会话的任务","clientKey":"main-key","action":"ask"}',NULL),
+    ('cedar','started','{"prompt":"检查书房布局","clientKey":"cedar-key","action":"ask"}',NULL);
+  CREATE TABLE loom_sessions(id TEXT PRIMARY KEY,client_key TEXT);
+  INSERT INTO loom_sessions VALUES('main','main-key'),('cedar','cedar-key');
+  CREATE TABLE loom_web_activity_owner(client_key TEXT,seq INTEGER,PRIMARY KEY(client_key,seq)) WITHOUT ROWID;`);
+function publish(session,seq,item) {
+  activity.exec('BEGIN');
+  activity.prepare('INSERT INTO loom_activities VALUES(?,1,?,?,?,?)')
+    .run(seq,JSON.stringify({at:new Date().toISOString(),status:'completed',...item}),seq,session,String(seq));
+  activity.prepare('INSERT INTO loom_web_activity_owner VALUES(?,?)').run(session+'-key',seq);
+  activity.exec('COMMIT');
+}
+publish('main',1,{type:'agentMessage',phase:'commentary',text:'主会话的进度'});
+publish('cedar',2,{type:'agentMessage',phase:'commentary',text:'正在查看**书桌**的位置。'});
 const bridge={
   state:async()=>({messages:[],busy:false}),
   dispatchBoard:async token=>calls.push({token,turn:claimTurn(businessRoot,token)}),
@@ -33,7 +56,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
 const Authorization='Bearer '+loginSessions.issue(origin);
 server.on('request',createHandler({origin,username:'test',passwordSalt:'00'.repeat(16),
-  passwordHash:'00'.repeat(32),loginSessions,businessRoot},bridge));
+  passwordHash:'00'.repeat(32),loginSessions,businessRoot,overviewDatabase},bridge));
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true});
 const page=await browser.newPage();
 const errors=[];
@@ -64,7 +87,7 @@ try {
     const url=new URL(req.url());
     if (/^\/api\/(chat\/[^/]+\/)?boards?\//.test(url.pathname)) chatBoardRequests.push(url.pathname);
     if (url.origin!==origin) return req.abort();
-    if (url.pathname.startsWith('/api/') && !/^\/api\/(state|board-space)(\/|$)/.test(url.pathname))
+    if (url.pathname.startsWith('/api/') && !/^\/api\/(state|board-space|chat-activity)(\/|$)/.test(url.pathname))
       return req.respond({contentType:'application/json',body:'{}'});
     return req.continue();
   });
@@ -209,6 +232,11 @@ try {
   assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'cedar');
   assert.equal(await page.$eval('.bs-submit',n=>n.title),'交给 cedar 处理');
   assert.ok(!await page.$eval('.bs-panel',n=>n.innerText.includes('提交')));
+  const toggle='.bs-activity-toggle', history='.bs-activity-panel';
+  assert.equal(await page.$eval(toggle,n=>n.getAttribute('aria-expanded')),'false');
+  assert.equal(await page.$eval(history,n=>n.hidden),true);
+  const bar=await box(toggle);
+  assert.ok(Math.abs(bar.y+bar.height-beforeEdit.y-beforeEdit.height)<2);
   await snap('detail');
   await page.click('.bs-submit');
   await page.waitForSelector('.bs-message:not([hidden])');
@@ -234,12 +262,30 @@ try {
   assert.equal(turn.previous.marks.length,1);
   assert.equal(turn.userChanges.added.length,1);
   assert.ok(turn.selectedIds.includes('mA'));
+  await page.waitForSelector(toggle+' .chat-summary-row',{visible:true});
+  await page.click(toggle);
+  await page.waitForSelector(history+' .chat-turn[data-turn-id="cedar"] strong',{visible:true});
+  assert.equal(await page.$eval(history+' strong',n=>n.textContent),'书桌');
+  assert.ok(!await page.$eval(history,n=>n.innerText.includes('主会话')));
+  assert.equal(await page.$eval(toggle,n=>n.getAttribute('aria-expanded')),'true');
+  assert.deepEqual(await box(primary),beforeEdit);
+  publish('cedar',3,{type:'dynamicToolCall',tool:'runtime_eval',status:'inProgress',arguments:{code:'TEST_PRIVATE'}});
+  await page.waitForFunction(()=>document.querySelector('.bs-activity-panel .chat-turn-live')?.innerText.includes('runtime_eval'));
+  assert.ok(!await page.$eval(history,n=>n.textContent.includes('TEST_PRIVATE')));
+  await snap('activity');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$eval(history,n=>n.hidden),true);
+  await page.waitForFunction(()=>document.querySelector('.bs-activity-toggle .chat-summary-title')?.textContent==='runtime_eval');
   await page.reload();
   await page.waitForSelector('.bs-editor loom-chat-board[inert]');
   assert.equal(calls.length,1);
+  await page.click(toggle);
+  await page.waitForSelector(history+' .chat-turn[data-turn-id="cedar"]',{visible:true});
   turn.document.marks.push({id:'mB',type:'text',x:2,y:3,text:'放在这里'});
   await finishTurn(businessRoot,token,turn.document);
   await page.waitForSelector('.bs-editor [data-object="mB"]');
+  assert.equal(await page.$eval(history,n=>n.hidden),false);
+  await page.click(toggle);
   assert.equal(await page.$('.bs-question'),null);
   assert.equal(await page.$('.bs-editor [data-board-selected]'),null);
   assert.deepEqual(pendingBoardChanges(businessRoot,'cedar'),[]);
@@ -281,6 +327,12 @@ try {
   assert.equal(await page.$('.bs-question'),null);
   assert.equal(await page.$eval('.bs-panel .bs-owner',n=>n.textContent),'cedar');
   await snap('phone-detail');
+  await page.tap(toggle);
+  await page.waitForSelector(history+' .chat-turn[data-turn-id="cedar"]',{visible:true});
+  const activityBox=await box(history);
+  assert.ok(activityBox.height>150 && activityBox.x+activityBox.width<=390 && activityBox.y+activityBox.height<=844);
+  await snap('phone-activity');
+  await page.tap(toggle);
   const phonePanel=await box(primary);
   const px=phonePanel.x+phonePanel.width-9,py=phonePanel.y+phonePanel.height-9;
   await page.touchscreen.touchStart(px,py);
@@ -303,7 +355,7 @@ try {
   assert.equal(page.url(),origin+'/#boards');
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);
-  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, pan, drag, zoom, arrange/undo, search, autosave, submit, return, phone.');
+  console.log('OK: authorization, standalone boards, owners, inline editors, independent resizing, overlapping drags, typography, toolbar, deep links, pan, drag, zoom, arrange/undo, search, autosave, submit, owner activity and live updates, return, phone.');
 } catch (error) {
   console.error(page.url(),errors,(await page.evaluate(()=>document.body.innerText)).slice(0,400));
   await snap('failure');
@@ -313,5 +365,6 @@ try {
   server.closeAllConnections();
   await new Promise(resolve=>server.close(resolve));
   loginSessions.close();
+  activity.close();
   temp.remove();
 }

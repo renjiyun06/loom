@@ -28,7 +28,7 @@ class BoardPreview extends BoardScene {
       image.alt='';
       this.replaceChildren(image);
     } else if (!doc.marks.length && !doc.geometry.nodes.length) {
-      this.textContent=doc.spatial ? '三维画板' : '空白画板';
+      this.textContent=doc.spatial ? '三维画板' : '';
     } else {
       this.surface=document.createElementNS('http://www.w3.org/2000/svg','svg');
       this.replaceChildren(this.surface);
@@ -47,7 +47,8 @@ class BoardPreview extends BoardScene {
 }
 customElements.define('loom-board-preview',BoardPreview);
 
-export function createBoardSpace({api}) {
+export function createBoardSpace(activityClient) {
+  const {api}=activityClient;
   const canvas=$('Canvas'),world=$('World'),search=$('Search');
   const gridStep=parseFloat(getComputedStyle(canvas).getPropertyValue('--business-grid-step'));
   // A panel may need more room than its thumbnail. Remember that offset only
@@ -195,6 +196,7 @@ export function createBoardSpace({api}) {
     for (const entry of entries) {
       const tile=entry.target;
       tile.visible=entry.isIntersecting;
+      tile.editor?.syncActivity();
       if (tile.visible) waiting.add(tile); else waiting.delete(tile);
     }
     drain();
@@ -320,7 +322,7 @@ export function createBoardSpace({api}) {
       tile.panel=$('Panel').content.firstElementChild.cloneNode(true);
       tile.append(tile.panel);
       tile.panel.querySelector('.bs-collapse').onclick=()=>collapse(tile);
-      tile.editor=editBoard(tile.data,api,tile.panel);
+      tile.editor=editBoard(tile,activityClient);
       if (!opened.has(keyOf(tile.data))) opened.set(keyOf(tile.data),null);
       undo=null;
     }
@@ -375,6 +377,8 @@ export function createBoardSpace({api}) {
   function populate(boards) {
     const ordered=[], known=boards.filter(b=>positions[keyOf(b)]), fresh=boards.length-known.length;
     if (fresh) undo=null;
+    // A replaced collection should not inherit a camera pointing at removed boards.
+    if (fresh && !known.length && !filter) camera=origin();
     const top=known.length ? Math.min(...known.map(b=>positions[keyOf(b)][1]))-Math.ceil(fresh/columns())*stepY : 0;
     let added=0;
     for (const data of boards) {
@@ -394,8 +398,11 @@ export function createBoardSpace({api}) {
     }
     const next=new Map(ordered);
     for (const [key,tile] of cards) if (!next.has(key)) {
-      observer.unobserve(tile); detach(tile); opened.delete(key); tile.remove(); delete positions[key];
-      previewResize.unobserve(tile.preview); delete sizes[key];
+      observer.unobserve(tile); previewResize.unobserve(tile.preview);
+      detach(tile); tile.remove();
+    }
+    for (const key of Object.keys(positions)) if (!next.has(key)) {
+      delete positions[key]; delete sizes[key]; opened.delete(key);
     }
     cards.clear();
     for (const [key,tile] of ordered) {
@@ -423,7 +430,7 @@ export function createBoardSpace({api}) {
       else notice('找不到这块画板。');
       requested=null;
     }
-    remember();drain();
+    rememberOpen();remember();drain();
   }
   async function reload() {
     const serial=++generation;
@@ -542,7 +549,9 @@ export function createBoardSpace({api}) {
     e.preventDefault();
   };
   function refresh() {
-    if (!route || document.hidden) return;
+    if (!route) return;
+    for (const tile of cards.values()) tile.editor?.syncActivity();
+    if (document.hidden) return;
     for (const tile of cards.values()) tile.editor?.poll();
     void reload();
   }
@@ -552,7 +561,8 @@ export function createBoardSpace({api}) {
   return {show,hide};
 }
 
-function editBoard({session,id,title},api,panel) {
+function editBoard(tile,activityClient) {
+  const {session,id,title}=tile.data, {panel}=tile, {api}=activityClient;
   const field=name=>panel.querySelector('.bs-'+name);
   const path=pathOf({session,id}), submit=field('submit');
   const heading=field('title'), status=field('status'), message=field('message');
@@ -562,6 +572,24 @@ function editBoard({session,id,title},api,panel) {
   }
   const viewer=document.createElement('loom-chat-board');
   let closed=false, submitting=false, polling=false, state=null, editor;
+  // Both the initial page and live events must follow this board's owner,
+  // regardless of the last session selected in Chat.
+  const toggle=field('activity-toggle'), body=field('activity-panel');
+  const label=toggle.querySelector('.chat-activity-summary');
+  body.id='bs-activity-'+id;
+  toggle.setAttribute('aria-controls',body.id);
+  const activity=window.LoomSessionActivity.createChat({
+    ...activityClient, toggle, body, label, onToggle:syncActivity,
+    openSummaries:(signal,cursor)=>activityClient.openSummaries(signal,cursor,session),
+  });
+  activity.setSession(session);
+  function syncActivity() {
+    const processing=active(state?.state);
+    label.hidden=!body.hidden || !processing;
+    if (!closed && tile.visible && !tile.hidden && !document.hidden && (processing || !body.hidden))
+      activity.show();
+    else activity.hide();
+  }
   heading.textContent=heading.title=title;
   field('owner').textContent=field('owner').title=session;
   submit.title='交给 '+session+' 处理';
@@ -578,6 +606,7 @@ function editBoard({session,id,title},api,panel) {
     viewer.inert=submit.disabled=locked;
     status.textContent=locked ? '处理中' : result.state==='failed' ? '可重试' :
       result.draft ? '草稿已保存' : returned ? '已交回' : '';
+    syncActivity();
     if (result.state==='failed') notice('处理未完成，画板仍在。可以继续编辑或重试。');
     if (returned) {
       editor.resetSelection();
@@ -627,8 +656,9 @@ function editBoard({session,id,title},api,panel) {
   field('editor').replaceChildren(viewer);
   editor=mountBoardEditor(viewer,session,id,send,path);
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
-  return {poll,close(){
+  return {poll,syncActivity,close(){
     closed=true;
+    activity.hide();
     clearInterval(timer);
     editor.close();
     submit.onclick=null;

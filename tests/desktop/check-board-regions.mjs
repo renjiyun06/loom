@@ -302,8 +302,40 @@ try {
   await switchDialog('画板对话');
   await page.waitForSelector(talk+':not([data-skin]) .talk-answer');
   assert.deepEqual(await page.$$eval(talk+' .talk-answer',els=>els.map(e=>e.textContent)),[answer,'第二次回复','清楚！']);
+
+  // A cropped canvas behind a radio. Collapse must remove the running page,
+  // preserve the two outlines and avoid printing a private transcript.
+  const scene={id:'mScene',type:'stroke',points:[[-9,4],[-3,8],[8,6],[7,-8],[-6,-6]],
+    region:{title:'星岛',html:'<canvas style="width:100%;height:100%"></canvas><script>const c=document.querySelector("canvas").getContext("2d");c.fillStyle="#16cacf";c.fillRect(0,0,300,150)</script>'}};
+  const pilot={...pen,region:{title:'云海电台',html:dialogHTML([['要保密','收到']],'sky')}};
+  const third=await createWorkspaceBoard(businessRoot,'main',{title:'缩略图',marks:[scene,pilot]});
+  const link='#boards/main/'+third.id;
+  const tile='.bs-tile:has(.bs-cover[href="'+link+'"])', preview=tile+' loom-board-preview';
+  await page.goto(origin+'/'+link);
+  await page.reload();
+  await page.waitForFunction(sel=>document.querySelector(sel)?.regions?.items.get('mScene')?.poster,{},tile+' loom-chat-board');
+  if (await page.$(tile+' [data-maximized]')) await page.keyboard.press('Escape');
+  await page.waitForSelector(tile+' .bs-collapse',{visible:true});
+  await page.click(tile+' .bs-collapse');
+  await page.waitForSelector(preview+' .board-region-cover image',{visible:true});
+  const poster=await page.$eval(preview+' .board-region-cover image',n=>n.getAttribute('href'));
+  assert.match(poster,/^data:image\/(webp|png);base64,/);
+  assert.equal(await page.$(tile+' iframe'),null);
+  assert.equal(await page.$$eval(preview+' .board-region-cover',els=>els.filter(el=>el.style.clipPath.startsWith('polygon(')).length),2);
+  assert.equal(await page.$eval(preview,el=>el.textContent.includes('要保密')),false);
+  await page.waitForSelector(preview+' .sky-eyes');
+  // On a cold load, an embedded cover works without executing the supplied script.
+  const still='<meta name="loom-poster" content="'+poster+'">\n';
+  const portable={...scene,region:{...scene.region,html:still+scene.region.html}};
+  const fourth=await createWorkspaceBoard(businessRoot,'main',{title:'静态封面',marks:[portable,pilot]});
+  await page.reload();
+  const cold='.bs-cover[href="#boards/main/'+fourth.id+'"] loom-board-preview';
+  await page.waitForSelector(cold+' .board-region-cover image',{visible:true});
+  assert.equal(await page.$eval(cold+' .board-region-cover image',n=>n.getAttribute('href')),poster);
+  assert.equal(await page.$(cold+' :is(script,iframe,textarea,canvas,button)'),null);
+  assert.equal(calls.length,4);
   assert.deepEqual(errors,[]);
-  console.log('OK: board regions, clipping, game, Three.js, keyboard, resize, dialog, follow-up, retry and radio skin.');
+  console.log('OK: board regions, clipping, game, Three.js, keyboard, resize, dialog, retry, radio and static covers.');
 } catch(error) {
   console.error(errors, (await page.evaluate(()=>document.body.innerText)).slice(-430));
   await snap('failure');

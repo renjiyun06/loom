@@ -3,7 +3,8 @@ import {lineStroke} from './board-ink.mjs';
 import {layoutBoardLabels} from './board-labels.mjs';
 import {svg, renderShape, renderImage, renderConnector, paperUnit} from './board-diagram.mjs';
 import {linkBounds, linkSize} from './board-web.mjs';
-import {insideDisk, regionBounds} from './board-regions.mjs';
+import {insideDisk, regionBounds, regionPoster, skyPilot} from './board-regions.mjs';
+import {dialogSkin, dialogTurns, regionSamples} from './board-region-samples.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 import {bodyPose, bodyToWorld, markOwners} from './board-bodies.mjs';
 
@@ -64,6 +65,64 @@ export function geometryBounds(values, include) {
     }
   }
   return x0 <= x1 ? [[x0, y0], [x1, y1]] : [];
+}
+
+// A collapsed tile is a static SVG. Apply the same contour to each layer,
+// including nested regions, without embedding a page or a chat transcript.
+function regionCover(region, pts, captured) {
+  const bounds=regionBounds(pts);
+  if (!bounds) return null;
+  const {left:x,top,width,height}=bounds, y=top-height;
+  const cover=svg('g',{class:'board-region-cover'});
+  cover.style.clipPath='polygon('+pts.map(([a,b])=>(a-x)/width*100+'% '+(b-y)/height*100+'%').join(',')+') fill-box';
+  const rect=(x,y,width,height,fill,rx=0)=>svg('rect',{x,y,width,height,rx,fill});
+  const src=regionPoster(region.html) || captured;
+  if (src) {
+    const image=svg('image',{x,y,width,height,href:src,preserveAspectRatio:'none'});
+    image.onerror=()=>image.replaceWith(symbol());
+    cover.append(image);
+  } else cover.append(symbol());
+  return cover;
+
+  function symbol() {
+    const talk=dialogTurns(region), radio=talk && dialogSkin(region)==='sky';
+    const sample=regionSamples.find(s=>s.html===region.html);
+    const scene=svg('g');
+    const base=radio?'#ffb454':talk?'#e2eafa':sample?.three?'#10203c':sample?'#143841':'#e3ebf7';
+    scene.append(rect(x,y,width,height,base));
+    const disk=insideDisk(pts.map(([u,v])=>[u-x,v-y]),width,height);
+    const emblem=svg('g',{transform:'translate('+(x+disk.x)+' '+(y+disk.y)+') scale('+disk.radius/50+')'});
+    if (radio) {
+      const inset=Math.min(width,height)*.07;
+      scene.append(rect(x+inset,y+inset,width-2*inset,height-2*inset,'#344565',inset),
+        rect(x+inset*1.45,y+inset*2.5,width-2.9*inset,height-6.7*inset,'#122d48',inset*.7),
+        rect(x+2*inset,y+1.6*inset,width*.31,inset*.4,'#ffcf7b',inset*.12),
+        rect(x+inset*1.45,top-3.6*inset,width-2.9*inset,2*inset,'#ffebc2',inset*.5),
+        rect(x+width-3.6*inset,top-3.35*inset,1.5*inset,1.5*inset,'#ee9a47',inset*.4));
+      for (let i=0;i<3;i++) scene.append(rect(x+width-(3.3-i*.55)*inset,y+(1.8-i*.21)*inset,
+        inset*.32,inset*(.35+i*.21),'#69e7d4'));
+      const pilot=svg('g',{transform:'translate(-39 -31) scale(1.4)'});
+      pilot.append(...skyPilot().firstElementChild.children);
+      emblem.append(pilot);
+    } else if (talk) {
+      emblem.append(rect(-30,-30,68,26,'#4672c4',9),rect(-39,4,63,26,'white',9));
+      for (const cx of [-21,-8,5]) emblem.append(svg('circle',{cx,cy:17,r:3.5,fill:'#6080aa'}));
+    } else if (sample?.three) {
+      for (const [fill,d] of [['#99f4e2','M0 -39 35 -20 0 -2 -35 -20Z'],['#687bf1','M-35 -17 -2 1 -2 39 -35 20Z'],
+        ['#29bcb8','M35 -17 2 1 2 39 35 20Z']]) emblem.append(svg('path',{fill,d}));
+    } else if (sample) {
+      emblem.append(svg('path',{fill:'#ffcc6c',d:'M0 -40 12 -13 41 -10 19 10 25 39 0 24 -25 39 -19 10 -41 -10 -12 -13Z'}));
+    } else {
+      emblem.append(rect(-39,-30,78,60,'white',6),rect(-39,-30,78,12,'#53729d',4));
+      for(const cx of [-31,-23,-15]) emblem.append(svg('circle',{cx,cy:-24,r:2.2,fill:'white'}));
+      const text=svg('text',{x:0,y:6,'text-anchor':'middle','dominant-baseline':'central','font-size':15,fill:'#223752'});
+      const chars=Array.from(region.title);
+      text.textContent=chars.length>5?chars.slice(0,4).join('')+'…':region.title;
+      emblem.append(text);
+    }
+    scene.append(emblem);
+    return scene;
+  }
 }
 
 export class BoardScene extends HTMLElement {
@@ -367,18 +426,11 @@ export class BoardScene extends HTMLElement {
         const title = svg('title');
         title.textContent = mark.region.title + ' · 双击进入互动';
         shape.append(title);
-        item(shape, mark);
         if (!this.regions) {
-          // Previews identify a playable surface without running the embedded page.
-          const bounds = regionBounds(pts);
-          if (bounds) {
-            const {left, top, width, height} = bounds, y = top-height;
-            const safe = insideDisk(pts.map(([u,v]) => [u-left,v-y]), width, height);
-            const a = Math.min(14, safe.radius * .45);
-            fragment.append(svg('path', {d: 'M-0.55 -0.8 L0.8 0 L-0.55 0.8 Z', fill: 'white',
-              transform: 'translate(' + (left+safe.x) + ' ' + (y+safe.y) + ') scale(' + a + ')'}));
-          }
+          const cover=regionCover(mark.region,pts,this.posters?.get(mark.id)?.src);
+          if (cover) fragment.append(cover);
         }
+        item(shape, mark);
         if (mark.id === resizeId) {
           const x = Math.max(...pts.map(p => p[0])), y = Math.max(...pts.map(p => p[1]));
           fragment.append(svg('rect', {x: x-5, y: y-5, width: 10, height: 10,

@@ -297,7 +297,9 @@ loom-board-preview svg {
 @keyframes sky-blink { 96% { transform: scaleY(.28); } 99% { transform: scaleY(1); } }
 @keyframes sky-signal { to { opacity: .25; } }
 @keyframes sky-in { from { opacity: 0; transform: translateY(6px); } }
-loom-board-preview polygon.board-region { fill: #16304c; }
+loom-board-preview polygon.board-region { fill: none; }
+loom-board-preview .board-region-cover { pointer-events: none; }
+loom-board-preview .board-region-cover .sky-eyes { animation: none; }
 .board-region-layer + .board-surface polygon.board-region { fill: transparent; }
 .board-surface[data-mode=select] polygon.board-region.selected { stroke: var(--focus-line); }
 .board-region-dialog {

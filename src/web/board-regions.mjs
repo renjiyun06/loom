@@ -1,6 +1,15 @@
 import {regionSamples,dialogTurns,dialogSkin,dialogHTML} from './board-region-samples.mjs';
 import {paperUnit} from './board-web.mjs';
 
+// Only a raster data URL may cross from an authored region to the overview.
+// Never parse arbitrary HTML in the editor to discover its cover.
+const raster=/^data:image\/(?:webp|png|jpeg);base64,[A-Za-z0-9+/]+={0,2}$/;
+const posterHeader=/^<meta name="loom-poster" content="([^"]+)">\r?\n?/;
+export function regionPoster(html) {
+  const src=posterHeader.exec(html)?.[1];
+  return src && raster.test(src) ? src : null;
+}
+
 // Coordinates stay in the ordinary pen stroke. Closing it never changes its samples.
 export function regionBounds(points) {
   if (points.length < 3) return null;
@@ -50,7 +59,7 @@ function loadThree() {
 }
 
 // The radio's pilot is a built-in sprite. No authored markup reaches this DOM.
-function skyPilot() {
+export function skyPilot() {
   const sprite=document.createElement('span');
   sprite.className='sky-pilot';
   sprite.setAttribute('aria-hidden','true');
@@ -259,12 +268,14 @@ export class BoardRegions {
       if(data==='ready' && !item.failed) item.ready=true;
       if(data==='error') this.fail(item);
       if(data==='exit' && this.active===item) this.leave(true);
+      if(!item.poster && typeof data?.poster==='string' && data.poster.length<=90000 && raster.test(data.poster))
+        item.poster=data.poster;
     };
     try {
       const {html,three}=item.region;
       const source=three ? await loadThree() : null;
       if(this.items.get(item.id)!==item) return;
-      port.postMessage({type:'start',html,three:source,outline:item.outline,paper:item.paper,
+      port.postMessage({type:'start',html,three:source,outline:item.outline,paper:item.paper,capture:!regionPoster(html),
         safe:insideDisk(item.outline,item.w,item.h)});
       item.started=true;
     } catch { this.fail(item); }
@@ -392,14 +403,18 @@ export class BoardRegions {
     sample.value=mark.region ? index<0?'custom':String(index) : '0';
     const init=mark.region;
     caption.value=init?.title??'';
-    source.value=currentDialog?'':init?.html??'';
+    const poster=regionPoster(init?.html);
+    source.value=currentDialog?'':poster?init.html.replace(posterHeader,''):init?.html??'';
+    const originalSource=source.value;
     three.checked=!!init?.three;
     sample.onchange=()=>{ custom.hidden=sample.value!=='custom'; source.setCustomValidity(''); };
     sample.onchange();
     source.oninput=()=>source.setCustomValidity('');
     form.onsubmit=e=>{e.preventDefault(); apply(true);};
     const apply=keep=>{
-      const region=sample.value==='custom' ? {title:caption.value.trim()||'互动网页',html:source.value,
+      // Keep image bytes out of the source editor. Invalidate the still if the scene changes.
+      const html=poster && source.value===originalSource && three.checked===!!init.three ? init.html : source.value;
+      const region=sample.value==='custom' ? {title:caption.value.trim()||'互动网页',html,
         ...(three.checked?{three:true}:{})}:regionSamples[Number(sample.value)];
       if(keep && (!region.html.trim() || region.html.length>128000)) {
         source.setCustomValidity('请输入 1 至 128000 字符的网页内容。');

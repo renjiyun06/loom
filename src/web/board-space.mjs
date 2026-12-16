@@ -24,8 +24,19 @@ function notice(message='') {
 
 // Thumbnails never mount editing listeners, play recordings or start a 3D renderer.
 class BoardPreview extends BoardScene {
+  // Keep stills only on this card and only while the same region is present.
+  posters=new Map();
+  capture(regions) {
+    for (const item of regions?.items.values() ?? []) {
+      if (item.poster) this.posters.set(item.id,{html:item.region.html,three:item.region.three,src:item.poster});
+    }
+  }
   display(doc) {
     this.doc=null;
+    for (const [id,poster] of this.posters) {
+      const region=doc.marks.find(mark=>mark.id===id)?.region;
+      if (!region || region.html!==poster.html || region.three!==poster.three) this.posters.delete(id);
+    }
     this.images.retain(doc.marks);
     if (doc.spatial && doc.spatialPoster) {
       const image=document.createElement('img');
@@ -839,6 +850,7 @@ function editBoard(tile,activityClient,watchActivity,reload) {
   }
   return {poll,syncActivity,hasLocalEdits,pasting,focusCanvas:()=>viewer.surface.focus({preventScroll:true}),close(){
     closed=true;
+    tile.preview.capture(viewer.regions);
     drawer.disconnect();
     syncActivity();
     clearInterval(timer);

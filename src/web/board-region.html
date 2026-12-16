@@ -31,6 +31,27 @@
     if (!failed) send('error');
     failed = true;
   }
+  // Take one small still from an already open, full-viewport canvas. A cover
+  // never starts the page, reads the surrounding document or needs focus.
+  function capture() {
+    if (failed || window.loomRegion.active) return;
+    try {
+      const canvases = document.querySelectorAll('canvas');
+      if (canvases.length !== 1) return;
+      const source = canvases[0], rect = source.getBoundingClientRect();
+      if (Math.abs(rect.x) > 1 || Math.abs(rect.y) > 1 ||
+          Math.abs(rect.width-innerWidth) > 1 || Math.abs(rect.height-innerHeight) > 1) return;
+      const scale = 360 / Math.max(innerWidth,innerHeight);
+      const copy = document.createElement('canvas');
+      copy.width = Math.max(1, Math.round(innerWidth*scale));
+      copy.height = Math.max(1, Math.round(innerHeight*scale));
+      const ctx = copy.getContext('2d');
+      ctx.drawImage(source,0,0,copy.width,copy.height);
+      if (!ctx.getImageData(0,0,copy.width,copy.height).data.some((value,i)=>i%4===3 && value)) return;
+      const poster = copy.toDataURL('image/webp',.84);
+      if (poster.length <= 90000) send({poster});
+    } catch { /* A non-readable canvas still has a title cover. */ }
+  }
   addEventListener('error', fail);
   addEventListener('unhandledrejection', fail);
   addEventListener('keydown', event => {
@@ -63,6 +84,7 @@
       if (document.readyState !== 'loading') document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
       if (document.readyState === 'complete') window.dispatchEvent(new Event('load'));
       if (!failed) send('ready');
+      if (!failed && data.capture) requestAnimationFrame(()=>requestAnimationFrame(capture));
     } else if (started && data.type === 'paper') {
       setPaper(data.paper);
       dispatchEvent(new Event('regionresize'));

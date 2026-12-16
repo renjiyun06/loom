@@ -135,6 +135,7 @@ boards class compile: 'processTurn: token
    answer := LMCallDescription value: fields during: [ self revise: turn using: client token: token ].
    receipt := self request: {''operation'' -> ''finish''. ''token'' -> token. ''document'' -> answer.
     ''allowCorrection'' -> (attempt = 1).
+    ''dialogReply'' -> (turn at: ''dialogReply'' ifAbsent: [ nil ]).
     ''archive'' -> (turn at: ''archive'' ifAbsent: [ false ]).
     ''workUpdate'' -> (turn at: ''workUpdate'' ifAbsent: [ nil ])} asDictionary.
    (receipt includesKey: ''sizeError'') ifFalse: [ ^ receipt ].
@@ -150,6 +151,7 @@ boards class compile: 'publishSpeech: parts for: turn token: token
 (boards class includesSelector: #revise:using:) ifTrue: [ boards class removeSelector: #revise:using: ].
 boards class compile: 'revise: turn using: client token: token
  "我的画板中的一次独立操作。turn := loomMessage arguments first。context := loomMessage arguments second。先读 instruction（用户本次随板发出的语音转写或文字说明，可以为空）、boardContext（发送时保存的本板任务说明）、selectedIds（选区）和 userChanges（对象增删改 ID 和三维变化）。结合图形、文字和圈注理解本次请求。只处理这块板，以本次明确要求为准，不写入 Chat。
+  若 turn 含 dialog，用户正从手绘框内直接对话。instruction 是本次消息，dialog.id 是框的笔迹 ID，dialog.turns 是该框以往的 [提问, 回复] 对，仅供参考。在原 turn 上执行 turn at: ''dialogReply'' put: 文字回复（1 至 12000 字纯文本）。程序将本轮问答自动追加在框内。不要把回复另写成画板文字。仅在用户要求画图或改板时修改盘面。保留该框的 id 和 region，照常设置 workUpdate 并用 loomReturn 交回完整 document。
   所有二维画板统一以 100% 绘图，1 个画板单位等于 50 个 CSS 像素。当前视角只用于显示和定位。图形、文字、间距和互动内容不得按查看倍率补偿。位置指示只定位置，只有明确要求铺满或贴合轮廓才按范围放大。保留用户的笔迹、主动调整的尺寸和未涉及的对象。
   明确指定的像素尺寸必须随对应 mark 交回 sizeAt100 字典。图形、图片、链接和笔迹用 width、height（可只指定一项），书写文字用 fontSize。宽 400 像素写 sizeAt100={width:400}，相应 width 为 8。程序自动换算缺省的尺寸，核对同时提交的画板单位和笔迹外接框，冲突时按报错修正。sizeAt100 只校验本次提交，读取时仍用画板单位。不要写入 zoom 或 scale。
   如果 turn 有 sizeError，上次交回的 rejectedDocument 因尺寸不符未发布。按提示修正这一份结果，保留其他工作，使用已纠正的 instruction，不重复发布语音纠正稿。本轮只有一次修正机会。

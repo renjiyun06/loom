@@ -3,6 +3,7 @@ import {mountBoardEditor, syncZoomLock} from './chat-board.mjs';
 import {boardDictation} from './board-dictation.mjs';
 import {boardCardSize} from './board-web.mjs';
 import {BoardImages} from './board-images.mjs';
+import {dialogTurns} from './board-region-samples.mjs';
 
 const $ = id => document.getElementById('bs'+id);
 const keyOf = b => b.session+'/'+b.id;
@@ -680,7 +681,9 @@ function editBoard(tile,activityClient,watchActivity,reload) {
   viewer.images=new BoardImages(api,path);
   let closed=false, submitting=false, polling=false, state=null, editor;
   const note=boardDictation(path,{send:submitBoard,onBusy:()=>syncSubmit()});
-  let retry;
+  let retry,question;
+  viewer.dialogSession=session;
+  viewer.sendDialog=dialog=>submitBoard(null,dialog);
   const tray=field('activity-drawer'), toggle=field('activity-toggle'), body=field('activity-panel');
   const label=toggle.querySelector('.chat-activity-summary');
   body.id='bs-activity-'+id;
@@ -708,6 +711,7 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     viewer.setViewOnly(busy);
     note.lock(!state || busy);
     submit.disabled=!state || busy || note.working;
+    viewer.regions?.syncDialogs(question,submit.disabled);
     submit.setAttribute('aria-busy',String(busy));
     if (submit.dataset.icon===icon) return;
     submit.dataset.icon=icon;
@@ -724,6 +728,16 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     if (result.document) {
       heading.textContent=result.document.title;
       retry=result.instruction ? {instruction:result.instruction,speechRanges:result.speechRanges??[]} : null;
+      if (result.state==='idle' && !submitting) question=null;
+      if (retry && !retry.speechRanges.length && !result.correctedInstruction && !result.recordingFailed &&
+          (active(result.state) || result.state==='failed')) {
+        const dialogs=result.document.marks.filter(m=>dialogTurns(m.region));
+        const id=result.dialogId ?? question?.id ?? (dialogs.length===1 ? dialogs[0].id : null);
+        if (id && dialogs.some(m=>m.id===id)) {
+          question={id,text:retry.instruction};
+          if (result.state==='failed') question.error='回复未完成，可以修改后重发。';
+        }
+      }
     }
     if (first || returned || result.state==='idle') notice();
     syncSubmit();
@@ -756,9 +770,11 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     finally {polling=false;}
   }
   submit.onclick=()=>submitBoard();
-  async function submitBoard(audio) {
+  async function submitBoard(audio,dialog) {
     if (submitting || !state || active(state.state) || (!audio && note.working)) return;
     submitting=true;
+    if (dialog) question=dialog;
+    else if (audio || !retry) question=null;
     notice();
     try {
       // Finish any open input before blocking edits, including while the draft flushes.
@@ -772,13 +788,19 @@ function editBoard(tile,activityClient,watchActivity,reload) {
         body.set('selection',JSON.stringify(selection));
         body.set('audio',audio,'录音.webm');
         options={method:'POST',body};
+      } else if (dialog) {
+        const mark=viewer.record.doc.marks.find(m=>m.id===dialog.id);
+        if (!dialogTurns(mark?.region)) throw new Error('对话框已变化，请重新打开。');
+        options=post({baseRevision:selection.baseRevision,selectedIds:[dialog.id],instruction:dialog.text});
       } else {
         if (!selection.selectedIds.length && !state.draft && !retry)
           throw new Error('请先修改画板、选中对象或录音。');
+        if (retry && question) selection.selectedIds=[question.id];
         options=post({...selection,...retry});
       }
       update(await api(path+'/submit',options));
     } catch (e) {
+      if (dialog) question={...dialog,error:'未能发送，消息已保留。'};
       if (!closed) notice(e.message);
     } finally {
       submitting=false;

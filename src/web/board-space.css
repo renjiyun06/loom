@@ -167,11 +167,54 @@ loom-board-preview svg {
   background-image: radial-gradient(var(--line) .75px, transparent .9px);
 }
 .board-region-layer:not(:empty) + .board-surface { position: relative; background: transparent; }
-.board-region-layer iframe {
+.board-region-layer :is(iframe,.board-talk) {
   display: block; position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0;
   pointer-events: none; background: white;
 }
-.board-region-layer iframe:not([inert]) { z-index: 1; pointer-events: auto; }
+.board-region-layer :is(iframe,.board-talk):not([inert]) { z-index: 1; pointer-events: auto; }
+/* Native controls are laid out in paper pixels, then transformed with the ink. */
+.board-region-layer .board-talk {
+  box-sizing: border-box; display: grid; grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0,1fr); overflow: hidden; padding: 24px 24px 28px 34px;
+  color: var(--ink); background: var(--surface); font: 15px/1.55 system-ui, sans-serif;
+}
+.board-talk header {
+  display: flex; align-items: center; gap: 7px; padding-block-end: 10px;
+  border-bottom: var(--border-width) solid var(--line);
+}
+.board-talk header span { margin-inline-start: auto; color: var(--muted); font-size: 12px; }
+.board-talk svg { width: 18px; height: 18px; flex: none; }
+.board-talk-log {
+  position: relative; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  user-select: text; touch-action: pan-y; padding: 2px 0 6px; scrollbar-width: thin;
+}
+.board-talk-log p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0; }
+.board-talk-log .talk-question {
+  margin-inline-start: auto; padding: 8px 12px; width: fit-content; max-width: 86%;
+  background: var(--active); border-radius: 14px 14px 3px 14px;
+}
+.board-talk-log .talk-intro { margin: 20% auto 0; text-align: center; max-width: 13em; text-wrap: balance; }
+.talk-intro svg { display: block; width: 30px; height: 30px; margin: 0 auto 14px; color: var(--muted); }
+.talk-hint,.talk-waiting,.talk-error { color: var(--muted); font-size: 13px; }
+.talk-hint { text-align: center; }
+.board-talk:not([inert]) .talk-hint { visibility: hidden; }
+.talk-waiting { color: var(--working-ink); }
+.talk-error { color: var(--error, #94383c); }
+.board-talk-compose {
+  display: flex; align-items: flex-end; gap: 4px; padding: 7px 7px 7px 11px;
+  border: var(--border-width) solid var(--line); border-radius: 16px; background: var(--surface);
+}
+.board-talk-compose:focus-within { border-color: var(--focus-line); }
+.board-talk-compose textarea {
+  color: var(--ink); background: transparent; font: 16px/1.45 system-ui, sans-serif;
+  min-width: 0; flex: 1; resize: none; padding: 2px 0; border: none; outline: none;
+  user-select: text; touch-action: pan-y; overscroll-behavior: contain;
+}
+.board-talk-compose button {
+  display: grid; place-items: center; width: 36px; height: 36px; flex: none; cursor: pointer;
+  background: var(--accent); border: none; color: var(--surface); border-radius: 50%; padding: 0;
+}
+.board-talk-compose button:disabled { background: var(--active); color: var(--muted); cursor: default; }
 loom-board-preview polygon.board-region { fill: #16304c; }
 .board-region-layer + .board-surface polygon.board-region { fill: transparent; }
 .board-surface[data-mode=select] polygon.board-region.selected { stroke: var(--focus-line); }

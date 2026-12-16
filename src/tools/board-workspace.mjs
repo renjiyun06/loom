@@ -5,6 +5,7 @@ import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {crc32} from 'node:zlib';
 import {boardImageEdge,boardImageLimit} from '../web/board-images.mjs';
+import {dialogHTML,dialogTurns} from '../web/board-region-samples.mjs';
 import {root} from './paths.mjs';
 import {BoardError,BoardSizeError,changes,checkDocumentLayout,checkRequestedSize,documentOf} from './chat-boards.mjs';
 import {boardContext,boardSummary,reviseWork,setBoardArchived} from './board-context.mjs';
@@ -158,6 +159,7 @@ export function workspaceBoard(directory,session,id,operation,input={},recording
     if (operation==='read') {
       const submission=JSON.parse(db.prepare('SELECT submission FROM boards WHERE id=?').get(id).submission);
       return {...current,document:read(),instruction:submission?.correctedInstruction ?? submission?.instruction ?? '',
+        ...(submission?.dialogId?{dialogId:submission.dialogId}:{}),
         ...(submission?.dictationId && current.state==='failed'?{recordingFailed:true}:{}),
         ...(submission?.speechRanges && !submission.correctedInstruction?{speechRanges:submission.speechRanges}:{}),
         instructionRevision:submission?submission.revision+1:null};
@@ -194,6 +196,8 @@ export function workspaceBoard(directory,session,id,operation,input={},recording
       ...(recording?{dictationId:recording.audioId}:{}),
       ...(speechRanges.length?{speechRanges}:{}),
       boardContext:boardSummary('space',session,id,base,doc.title,work)};
+    const dialog=dialogFor(doc,selectedIds,submission);
+    if (dialog) submission.dialogId=dialog.id;
     db.prepare(`UPDATE boards SET token=?,selected=?,submission=?,state='queued',revision=revision+1 WHERE id=?`)
       .run(token,JSON.stringify([...new Set(selectedIds)]),JSON.stringify(submission),id);
     return {...status(),token};
@@ -210,6 +214,15 @@ export function failTurn(directory,token,queuedOnly=false) {
     WHERE token=? AND (state='queued' OR (state='running' AND ?))`).run(token,Number(!queuedOnly)).changes>0);
 }
 
+// Typed input with one selected native dialog is addressed to that dialog.
+// Clicking the regular submit button or dictating an edit stays a board turn.
+function dialogFor(document,selected,submission) {
+  if (!submission?.instruction || submission.dictationId || submission.speechRanges ||
+      submission.correctedInstruction || selected?.length!==1) return null;
+  const id=selected[0], turns=dialogTurns(document.marks.find(m=>m.id===id)?.region);
+  return turns && {id,turns};
+}
+
 export function claimTurn(directory,token) {
   return transaction(directory,db=>{
     const row=db.prepare("SELECT * FROM boards WHERE token=? AND state='queued'").get(token);
@@ -222,12 +235,13 @@ export function claimTurn(directory,token) {
     db.prepare("UPDATE boards SET state='running' WHERE token=?").run(token);
     const submission=JSON.parse(row.submission) ?? {instruction:'',revision:row.revision-1,
       boardContext:boardSummary('space',row.session,row.id,row.base,document.title,row.work)};
+    const selectedIds=JSON.parse(row.selected),dialog=dialogFor(document,selectedIds,submission);
     if (submission.speechRanges) {
       submission.speechFragments=voiceFragments(submission.instruction,submission.speechRanges);
       delete submission.speechRanges;
     }
     return {session:row.session,id:row.id,title:document.title,...submission,previousRevision:row.base,previous,document,
-      ...(images.length?{imageFiles}:{}),userChanges:changes(previous,document),selectedIds:JSON.parse(row.selected)};
+      ...(images.length?{imageFiles}:{}),userChanges:changes(previous,document),selectedIds,...(dialog?{dialog}:{})};
   });
 }
 
@@ -277,7 +291,7 @@ export function correctBoardSpeech(directory,token,corrections) {
   });
 }
 
-export async function finishTurn(directory,token,answer,workUpdate,archive=false) {
+export async function finishTurn(directory,token,answer,workUpdate,archive=false,dialogReply=null) {
   if (typeof archive!=='boolean') fail(400,'画板归档选项无效。');
   const document=documentOf(answer,false,{standalone:true});
   await checkDocumentLayout(document);
@@ -294,6 +308,20 @@ export async function finishTurn(directory,token,answer,workUpdate,archive=false
     const instruction=submission?.correctedInstruction ?? submission?.instruction ?? '';
     const selectedIds=JSON.parse(before.selected);
     checkRequestedSize(document,instruction,submitted,selectedIds);
+    const dialog=dialogFor(submitted,selectedIds,submission);
+    if (dialog) {
+      if (typeof dialogReply!=='string' || !dialogReply.trim() || dialogReply.length>12000 || !dialogReply.isWellFormed())
+        fail(400,'请为画板对话提供 1 至 12000 字的文字回复。');
+      const mark=document.marks.find(m=>m.id===dialog.id);
+      if (!dialogTurns(mark?.region)) fail(400,'请保留本轮对话的画板区域。');
+      // Take both the question and prior turns from the claimed revision.
+      // Complete older exchanges remain available in the board history.
+      const turns=[...dialog.turns.slice(-31),[instruction,dialogReply.trim()]];
+      while (turns.length>1 && dialogHTML(turns).length>128000) turns.shift();
+      mark.region.html=dialogHTML(turns);
+      if (mark.region.html.length>128000 || Buffer.byteLength(JSON.stringify(document))>800000)
+        fail(400,'画板对话超出容量。');
+    } else if (dialogReply!=null) fail(400,'本轮没有正在对话的画板区域。');
     const work=reviseWork(before.work,workUpdate,{sourceRevision:before.revision+1,sourceTurnId:token});
     delete work.discussedAt;
     work.lastTurn={revision:before.revision+1,submittedRevision:before.revision,
@@ -318,7 +346,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     else if (operation==='transcribe') console.log(JSON.stringify(attachBoardSpeech(root,token,request.text)));
     else if (operation==='correct') console.log(JSON.stringify({instruction:correctBoardSpeech(root,token,request.corrections)}));
     else if (operation==='finish') {
-      try { console.log(JSON.stringify(await finishTurn(root,token,document,workUpdate,request.archive))); }
+      try { console.log(JSON.stringify(await finishTurn(root,token,document,workUpdate,request.archive,request.dialogReply))); }
       catch (error) {
         if (!(error instanceof BoardSizeError) || !request.allowCorrection) throw error;
         console.log(JSON.stringify({sizeError:error.message}));

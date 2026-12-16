@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {acknowledgeBoardChanges,boardOperation,checkedBoardOperation,documentOf,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
 import {boardContext} from '../src/tools/board-context.mjs';
+import {dialogHTML,dialogTurns} from '../src/web/board-region-samples.mjs';
 import {createWorkspaceBoard,workspaceBoard,boardImage,listBoards,claimTurn,attachBoardSpeech,correctBoardSpeech,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
 
 const doc={title:'书房',marks:[
@@ -23,6 +24,44 @@ async function workspace(t) {
   const board=(op,input)=>workspaceBoard(root,'cedar',id,op,input);
   return {root,id,board,document:board('read').document};
 }
+
+test('a board dialog appends exactly one plain-text exchange to the addressed stroke',async t=>{
+  const root=directory(t), points=[[0,0],[6,0],[6,8],[0,8]];
+  const region={title:'画板对话',html:dialogHTML([])};
+  const marks=['mFirst','mSecond'].map(id=>({id,type:'stroke',points,region}));
+  const {id}=await createWorkspaceBoard(root,'main',{title:'讨论',marks});
+  const board=(op,input)=>workspaceBoard(root,'main',id,op,input);
+  const question='我能在这里问吗？', reply='可以。\n</script><b>你好</b>';
+  const ask=(instruction,extra={})=>board('submit',{baseRevision:board('status').revision,
+    selectedIds:['mSecond'],instruction,...extra}).token;
+  const token=ask(question),turn=claimTurn(root,token);
+  assert.deepEqual(turn.dialog,{id:'mSecond',turns:[]});
+  assert.equal(board('read').dialogId,'mSecond');
+  assert.equal(turn.instruction,question);
+  await assert.rejects(finishTurn(root,token,turn.document),/文字回复/);
+  const other=structuredClone(turn.document);
+  other.marks.pop();
+  await assert.rejects(finishTurn(root,token,other,null,false,reply),/保留/);
+  await finishTurn(root,token,turn.document,{summary:'已答复'},false,reply);
+  await assert.rejects(finishTurn(root,token,turn.document,null,false,reply),/已结束/);
+  const [a,b]=board('read').document.marks;
+  assert.deepEqual(a,marks[0]);
+  assert.deepEqual(b.points,points);
+  assert.ok(!b.region.html.includes('<b>'));
+  assert.deepEqual(dialogTurns(b.region),[[question,reply]]);
+  assert.equal(dialogTurns({html:b.region.html+'<script></script>'}),null);
+  const again=ask('接着说'), more=claimTurn(root,again);
+  assert.deepEqual(more.dialog.turns,[[question,reply]]);
+  await finishTurn(root,again,more.document,null,false,'好的');
+  assert.equal(dialogTurns(board('read').document.marks[1].region).length,2);
+  const plain=ask(''),edit=claimTurn(root,plain);
+  assert.equal(edit.dialog,undefined);
+  await assert.rejects(finishTurn(root,plain,edit.document,null,false,'多余'),/没有正在对话/);
+  await finishTurn(root,plain,edit.document);
+  const speech=ask('移动这个框',{speechRanges:[[0,5]]});
+  assert.equal(claimTurn(root,speech).dialog,undefined);
+  failTurn(root,speech);
+});
 
 const box={id:'mBox',type:'shape',shape:'rectangle',x:2,y:3,label:''};
 test('paper pixels normalize once for both board kinds and do not constrain subsequent user edits',async t=>{

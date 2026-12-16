@@ -6,7 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
 import {root} from '../../src/tools/paths.mjs';
-import {createWorkspaceBoard,workspaceBoard} from '../../src/tools/board-workspace.mjs';
+import {createWorkspaceBoard,workspaceBoard,claimTurn,finishTurn,failTurn} from '../../src/tools/board-workspace.mjs';
+import {dialogHTML} from '../../src/web/board-region-samples.mjs';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
 
@@ -16,8 +17,10 @@ const {id}=await createWorkspaceBoard(businessRoot,'main',{title:'互动区域',
 const loginSessions=new LoginSessions(':memory:'), server=createServer();
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const origin='http://127.0.0.1:'+server.address().port;
+const calls=[];
 server.on('request',createHandler({origin,username:'test',passwordSalt:'00'.repeat(16),
-  passwordHash:'00'.repeat(32),loginSessions,businessRoot},{state:async()=>({messages:[],busy:false})}));
+  passwordHash:'00'.repeat(32),loginSessions,businessRoot},{state:async()=>({messages:[],busy:false}),
+    dispatchBoard:async token=>calls.push({token,turn:claimTurn(businessRoot,token)})}));
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true,args:['--enable-unsafe-swiftshader']});
 const page=await browser.newPage(), errors=[];
 const board='.bs-editor loom-chat-board', surface=board+' .board-surface';
@@ -197,8 +200,74 @@ try {
   await saved();
   assert.equal(read()[0].region,undefined);
   assert.equal(await page.$(frameSelector),null);
+  assert.equal(calls.length,0);
+  const pen={id:'mLoop',type:'stroke',points:[[-3,4.2],[3.1,4],[3,-3.8],[2.5,-4.2],[-2.1,-4.1],[-2.7,-3.5],[-3.1,1],[-3,4]],
+    region:{title:'画板对话',html:dialogHTML([])}};
+  const second=await createWorkspaceBoard(businessRoot,'main',{title:'画板对话',marks:[pen]});
+  await page.goto(origin+'/#boards/main/'+second.id);
+  await page.reload();
+  const talk=board+' .board-talk';
+  await page.waitForSelector(talk);
+  await saved();
+  if (await page.$(board+' button[aria-label="铺满画板区"]')) await click('铺满画板区');
+  await page.$eval(board,b=>b.zoom(50/b.scale));
+  await snap('talk');
+  const enter=async()=>{
+    const rect=await box(talk);
+    await page.mouse.click(rect.x+rect.width/2,rect.y+rect.height/2,{count:2});
+    await page.waitForSelector(talk+':not([inert]) textarea:focus');
+  };
+  await enter();
+  await page.keyboard.sendCharacter('第一行');
+  await page.$eval(talk+' textarea',el=>el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',isComposing:true,bubbles:true})));
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('Enter');
+  await page.keyboard.up('Shift');
+  await page.keyboard.sendCharacter('下一行');
+  assert.equal(calls.length,0);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(talk+' .talk-waiting');
+  const waitCall=async n=>{
+    for(let i=0;i<100 && calls.length<n;i++) await delay(30);
+    assert.equal(calls.length,n);
+    return calls.at(-1);
+  };
+  const first=await waitCall(1);
+  assert.equal(first.turn.instruction,'第一行\n下一行');
+  assert.deepEqual(first.turn.dialog,{id:'mLoop',turns:[]});
+  assert.equal(first.turn.id,second.id);
+  assert.equal(first.turn.session,'main');
+  await snap('talk-waiting');
+  const answer='可以继续追问。<b>原样显示</b>';
+  await finishTurn(businessRoot,first.token,first.turn.document,null,false,answer);
+  await page.waitForSelector(talk+':not([inert]) .talk-answer');
+  assert.equal(await page.$eval(talk+' .talk-answer',p=>p.textContent),answer);
+  assert.equal(await page.$(talk+' .talk-answer b'),null);
+  await snap('talk-reply');
+  await page.click(talk+' textarea');
+  await page.keyboard.sendCharacter('保留这句话');
+  await page.click(talk+' button');
+  const follow=await waitCall(2);
+  assert.deepEqual(follow.turn.dialog.turns,[[first.turn.instruction,answer]]);
+  failTurn(businessRoot,follow.token);
+  await page.waitForSelector(talk+' .talk-error');
+  assert.equal(await page.$eval(talk+' textarea',el=>el.value),'保留这句话');
+  await page.click(talk+' button');
+  const retry=await waitCall(3);
+  assert.equal(retry.turn.instruction,follow.turn.instruction);
+  await finishTurn(businessRoot,retry.token,retry.turn.document,null,false,'第二次回复');
+  await page.waitForFunction(()=>document.querySelectorAll('.talk-answer').length===2);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(talk+'[inert]');
+  await page.reload();
+  await page.waitForSelector(talk+' .talk-answer');
+  assert.deepEqual(await page.$$eval(talk+' .talk-answer',els=>els.map(e=>e.textContent)),[answer,'第二次回复']);
+  const after=await box(talk);
+  for (let i=0;i<2;i++) await page.touchscreen.tap(Math.round(after.x+after.width/2),Math.round(after.y+after.height/2));
+  await page.waitForSelector(talk+':not([inert]) textarea:focus');
+  assert.equal(calls.length,3);
   assert.deepEqual(errors,[]);
-  console.log('OK: board regions, clipping, canvas game, Three.js, keyboard, move and resize.');
+  console.log('OK: board regions, clipping, game, Three.js, keyboard, resize, dialog, follow-up and retry.');
 } catch(error) {
   console.error(errors, (await page.evaluate(()=>document.body.innerText)).slice(-430));
   await snap('failure');

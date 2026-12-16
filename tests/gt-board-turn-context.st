@@ -71,6 +71,16 @@ space class compile: 'request: spec
  fixture := { 'archive' -> flag. 'turn' -> (ref copy at: 'title' put: '测试'; at: 'document' put: Dictionary new; yourself) } asDictionary.
  space processTurn: fixture.
  verify value: ((fixture at: 'result') = flag) value: 'worker archive flag' ].
+"A dialog reply is separate from both the returned document and Chat."
+space class compile: 'revise: input using: unused token: fixture
+ input at: ''dialogReply'' put: ''框内回复''.
+ ^ input at: ''document'''.
+space class compile: 'request: spec
+ (spec at: ''token'') at: ''response'' put: (spec at: ''dialogReply'').
+ ^ Dictionary new'.
+retry := { 'turn' -> (ref copy at: 'title' put: '对话'; at: 'document' put: Dictionary new; yourself) } asDictionary.
+space processTurn: retry.
+verify value: ((retry at: 'response') = '框内回复') value: 'missing board dialog reply'.
 "One repair on the same claim, after the corrected dictation has been published."
 space class compile: 'revise: input using: unused token: fixture
  (input includesKey: ''sizeError'') ifFalse: [

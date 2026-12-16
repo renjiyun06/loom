@@ -1402,7 +1402,7 @@ class ChatBoard extends BoardScene {
     } else this.update();
   }
   setMode(key) {
-    this.regions?.leave();
+    if (!this.viewOnly || !this.regions?.active?.talk) this.regions?.leave();
     if (this.viewOnly && key !== defaultTool) return;
     if (this.drag) {
       const pointer = this.drag.pointer;
@@ -2023,7 +2023,7 @@ export function mountBoardEditor(slot, session, id, api, url, extraControls, dic
   return {
     refresh: () => refresh(r),
     resetSelection() {
-      if (slot.drag?.action !== 'pan') slot.setMode(defaultTool);
+      if (slot.drag?.action !== 'pan' && !slot.regions?.active?.talk) slot.setMode(defaultTool);
       removeReference(scope,id);
     },
     async prepare() {

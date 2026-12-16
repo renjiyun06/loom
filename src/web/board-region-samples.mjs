@@ -153,7 +153,28 @@ function stars() {
   requestAnimationFrame(tick);
 }
 
+// A declarative region in the existing portable HTML format. Older editors
+// show a reload hint. The native control never interprets the data as markup.
+const dialogStart='<loom-board-dialog>刷新页面后，双击这里开始对话。<script type="application/json">';
+const dialogEnd='</script></loom-board-dialog>';
+
+export function dialogHTML(turns) {
+  return dialogStart+JSON.stringify(turns).replaceAll('<','\\u003c')+dialogEnd;
+}
+
+export function dialogTurns(region) {
+  const html=region?.html;
+  if (!html || region.three || !html.startsWith(dialogStart) || !html.endsWith(dialogEnd)) return null;
+  try {
+    const rows=JSON.parse(html.slice(dialogStart.length,-dialogEnd.length));
+    if (Array.isArray(rows) && rows.length<=32 && rows.every(pair=>Array.isArray(pair) &&
+        pair.length===2 && pair.every(s=>typeof s==='string')) && html===dialogHTML(rows)) return rows;
+  } catch { /* Ordinary HTML stays in the sandbox. */ }
+  return null;
+}
+
 export const regionSamples = [
   {title:'旋转方块', three:true, html:'<canvas style="width:100%;height:100%"></canvas>\n<script>('+orbit.toString()+')()</script>'},
   {title:'点星星', html:'<canvas style="width:100%;height:100%"></canvas>\n<script>('+stars.toString()+')()</script>'},
+  {title:'画板对话', html:dialogHTML([])},
 ];

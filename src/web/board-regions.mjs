@@ -1,4 +1,4 @@
-import {regionSamples} from './board-region-samples.mjs';
+import {regionSamples,dialogTurns} from './board-region-samples.mjs';
 import {paperUnit} from './board-web.mjs';
 
 // Coordinates stay in the ordinary pen stroke. Closing it never changes its samples.
@@ -49,6 +49,85 @@ function loadThree() {
   }).catch(error=>{ threeSource=null; throw error; });
 }
 
+// Only the editor's own controls can submit to the owning board. Authored
+// iframes have no such message or API, and replies are always plain text.
+function createDialog(board,id) {
+  const frame=document.createElement('section');
+  frame.className='board-talk';
+  frame.setAttribute('aria-label','画板对话');
+  frame.innerHTML=`
+    <header><strong>画板对话</strong><span></span></header>
+    <div class="board-talk-log" role="log" aria-live="polite" aria-label="对话记录" tabindex="0"></div>
+    <div class="board-talk-compose">
+      <textarea rows="2" maxlength="8000" aria-label="画板消息" placeholder="输入消息…"></textarea>
+      <button type="button" aria-label="发送画板消息" title="发送（Enter）"></button>
+    </div>`;
+  const input=frame.querySelector('textarea'),send=frame.querySelector('button');
+  const log=frame.querySelector('[role=log]');
+  frame.querySelector('header').prepend(window.LoomIcons.create('message-square-text'));
+  frame.querySelector('header span').textContent=board.dialogSession==='main'?'主会话':board.dialogSession;
+  send.append(window.LoomIcons.create('send'));
+  function sync() {
+    send.disabled=input.readOnly || !input.value.trim();
+  }
+  function submit() {
+    if (frame.inert || send.disabled || board.viewOnly || board.record.conflict) return;
+    const text=input.value.trim();
+    if (!text) return;
+    // The button disables as soon as a turn starts. Keep Escape and the
+    // next question in this control instead of dropping focus onto the page.
+    input.focus({preventScroll:true});
+    board.sendDialog({id,text});
+  }
+  send.onclick=submit;
+  input.oninput=sync;
+  frame.onkeydown=e=>{
+    if (e.isComposing || e.keyCode===229) return e.stopPropagation();
+    if (e.key==='Escape') return;
+    e.stopPropagation();
+    if (e.target===input && e.key==='Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (!e.repeat) submit();
+    }
+  };
+  function add(kind,text) {
+    const p=document.createElement('p');
+    p.className='talk-'+kind;
+    p.textContent=text;
+    log.append(p);
+    return p;
+  }
+  let lastTurns,lastPending;
+  function render(turns,pending,busy) {
+    input.readOnly=busy;
+    sync();
+    if (lastTurns===turns && lastPending===pending) return;
+    lastTurns=turns;
+    lastPending=pending;
+    log.replaceChildren();
+    for (const [q,a] of turns) {
+      add('question',q);
+      add('answer',a);
+    }
+    if (pending?.error) {
+      if (!input.value) input.value=pending.text;
+      add('error',pending.error);
+    } else if (pending) {
+      if (input.value.trim()===pending.text) input.value='';
+      add('question',pending.text);
+      add('waiting','正在回复…');
+    } else if (!turns.length) {
+      const intro=add('intro','可以直接问我，也可以让我修改这块画板。');
+      intro.prepend(window.LoomIcons.create('message-square-reply'));
+      add('hint','双击框内开始对话');
+    }
+    sync();
+    const last=log.lastElementChild;
+    log.scrollTop=last.offsetTop;
+  }
+  return {frame,input,render};
+}
+
 export class BoardRegions {
   constructor(board, iconButton) {
     this.board=board;
@@ -79,8 +158,16 @@ export class BoardRegions {
     for(const item of this.items.values()) this.remove(item);
   }
   outside = e => {
-    if (this.active && e.target!==this.exit) this.leave();
+    if (this.active && e.target!==this.exit && !this.active.frame.contains(e.target)) this.leave();
   };
+  syncDialogs(pending,busy) {
+    this.pending=pending;
+    this.busy=busy;
+    for (const item of this.items.values()) this.renderDialog(item);
+  }
+  renderDialog(item) {
+    item.talk?.render(item.turns,this.pending?.id===item.id ? this.pending : null,this.busy);
+  }
   leave(focus=false) {
     const item=this.active;
     if (!item) return;
@@ -100,8 +187,14 @@ export class BoardRegions {
     this.exit.hidden=false;
     item.frame.inert=false;
     this.board.status();
-    item.frame.focus({preventScroll:true});
-    item.port.postMessage({type:'active',value:true});
+    if (item.talk) {
+      // A double tap can synthesize a mouse press on the newly active log
+      // after pointerup. A new, real pointer gesture must still work normally.
+      item.frame.onmousedown=e=>{ e.preventDefault(); item.frame.onmousedown=null; };
+      item.frame.onpointerdown=()=>{ item.frame.onmousedown=null; };
+      item.talk.input.focus({preventScroll:true});
+    } else item.frame.focus({preventScroll:true});
+    item.port?.postMessage({type:'active',value:true});
   }
   remove(item) {
     if (this.active===item) this.leave();
@@ -118,7 +211,7 @@ export class BoardRegions {
   }
   receive = async event => {
     if(event.data!=='loom-region-ready' || event.origin!=='null' || event.ports.length!==1) return;
-    const item=[...this.items.values()].find(i=>i.frame.contentWindow===event.source);
+    const item=[...this.items.values()].find(i=>!i.talk && i.frame.contentWindow===event.source);
     if(!item || item.port) return;
     const port=item.port=event.ports[0];
     port.onmessage=({data})=>{
@@ -139,6 +232,16 @@ export class BoardRegions {
     const {left,top,width,height}=box, scale=720/Math.max(width,height);
     const w=Math.max(1,Math.round(width*scale)), h=Math.max(1,Math.round(height*scale));
     const outline=mark.points.map(([x,y])=>[(x-left)/width*w,(top-y)/height*h]);
+    const turns=dialogTurns(mark.region);
+    if (turns && this.board.sendDialog) {
+      const talk=createDialog(this.board,mark.id), {frame}=talk;
+      frame.inert=true;
+      frame.style.clipPath='polygon('+outline.map(([x,y])=>x/w*100+'% '+y/h*100+'%').join(',')+')';
+      const item={id:mark.id,region:mark.region,frame,w,h,outline,talk,turns,ready:true};
+      this.items.set(mark.id,item);
+      this.layer.append(frame);
+      return item;
+    }
     const frame=document.createElement('iframe');
     frame.inert=true;
     frame.loading='lazy';
@@ -158,7 +261,12 @@ export class BoardRegions {
     const regions=new Map(marks.filter(m=>m.region).map(m=>[m.id,m]));
     for (const item of this.items.values()) {
       const m=regions.get(item.id);
-      if (!m || item.region.html!==m.region.html || item.region.three!==m.region.three) this.remove(item);
+      if (!m) this.remove(item);
+      else if (item.region.html!==m.region.html || item.region.three!==m.region.three) {
+        const turns=item.talk && dialogTurns(m.region);
+        if (!turns) this.remove(item);
+        else { item.turns=turns; item.region=m.region; }
+      }
     }
     if(!regions.size) return;
     // Keep the SVG (and all editable annotations) over the previews. Transform
@@ -186,6 +294,13 @@ export class BoardRegions {
       }
       const [x,y]=this.board.screen([left,top]);
       item.frame.title=mark.region.title;
+      if (item.talk) {
+        item.frame.style.width=w+'px';
+        item.frame.style.height=h+'px';
+        item.frame.style.transform='translate('+x+'px,'+y+'px) scale('+scale/paperUnit+')';
+        this.renderDialog(item);
+        continue;
+      }
       item.frame.style.transform='translate('+x+'px,'+y+'px) scale('+width*scale/item.w+','+height*scale/item.h+')';
     }
   }
@@ -195,7 +310,10 @@ export class BoardRegions {
       noteForm.hidden && !record.doc?.bodies?.some(b=>b.marks.includes(mark.id)) && regionBounds(mark.points);
     this.editButton.hidden=!enabled;
     this.playButton.hidden=!enabled || !mark.region;
-    if (viewOnly || record.conflict) { this.leave(); this.dialog?.close(); }
+    if (viewOnly || record.conflict) {
+      if (record.conflict || !this.active?.talk) this.leave();
+      this.dialog?.close();
+    }
   }
   edit() {
     const board=this.board, original=board.record.doc;
@@ -227,11 +345,13 @@ export class BoardRegions {
     modal.querySelector('[value=cancel]').onclick=()=>modal.close();
     for(const [index,s] of regionSamples.entries()) sample.add(new Option(s.title,String(index)));
     sample.add(new Option('自定义网页','custom'));
-    const index=regionSamples.findIndex(s=>s.html===mark.region?.html && !!s.three===!!mark.region.three);
+    const currentDialog=dialogTurns(mark.region);
+    const index=regionSamples.findIndex(s=>currentDialog ? dialogTurns(s) :
+      s.html===mark.region?.html && !!s.three===!!mark.region.three);
     sample.value=mark.region ? index<0?'custom':String(index) : '0';
     const init=mark.region;
     caption.value=init?.title??'';
-    source.value=init?.html??'';
+    source.value=currentDialog?'':init?.html??'';
     three.checked=!!init?.three;
     sample.onchange=()=>{ custom.hidden=sample.value!=='custom'; source.setCustomValidity(''); };
     sample.onchange();
@@ -250,7 +370,7 @@ export class BoardRegions {
       }
       const doc=structuredClone(original), next=doc.marks.find(m=>m.id===mark.id);
       if(!keep) delete next.region;
-      else next.region={...region};
+      else if (!currentDialog || !dialogTurns(region)) next.region={...region};
       if(new TextEncoder().encode(JSON.stringify(doc)).length>800000) {
         sample.setCustomValidity('画板容量不足，请精简网页内容。');
         sample.reportValidity();

@@ -144,6 +144,7 @@ boards class compile: 'revise: turn using: client token: token
   收到 correctAndReviseBoard:usingContext:publishCorrection: 时，第一步先纠正画板语音。speechFragments 按原顺序列出 instruction 中仍属于语音转写的片段。参考完整说明、盘面文字、选区、本板任务说明、上次结果和相关讨论，修正有把握的同音词、专名及明显识别错误，去掉无意义的语气词和口吃。保留原意、语序、数值、否定、刻意重复和不确定的词，不润色，不补写。每段对应一个字符串，保留片段边界的空格和换行。若整段将变空就保留原文。即使无需修改，也立即用 loomMessage arguments third value: 纠正后的字符串数组 发布，程序按原位拼回手动编辑的内容。用返回的完整说明（已同步到 turn 的 instruction）在本次调用中继续完成画板。禁止发送聊天消息。
   turn 还含 title、session（所属命名会话）、id、revision、previousRevision、previous（上次交回的完整画板）和 document（本次盘面）。交回前在原 turn 上执行 turn at: ''workUpdate'' put: fields。fields 是字典，summary 用一句话说明本次结果。需要时更新 goal（目标字符串）、confirmedConstraints（用户明确确认的要求字符串数组）和 pending（待办字符串数组），省略的字段沿用，数组整项替换。每项至多 1000 字，数组各至多 20 项。成功发布时一并保存，勿把说明写入画板文档。
   盘面有 type=image 的图片时，按标记的 asset 在 turn 的 imageFiles 字典里取本机 PNG 路径，按需用 view_image 查看。x、y 是图片中心，width、height 是画板单位下的宽高。交回时保留 asset，不把路径或图片字节写进 document。
+  在独立二维画板上，用户圈出范围要求放入可操作的页面、游戏或场景时，在这条 stroke 上加 region 字典，保留原 id 和 points。region 的 title 是 1–80 字符的名称，html 是自包含的 HTML、样式和内联脚本（最多 128000 字符），需要内置 THREE 时加 three=true。区域沿笔迹自动闭合，双击进入，Esc 退出。窗口以左上为原点，y 向下，loomRegion.outline 是区域内像素坐标数组，loomRegion.safe 含 x、y、radius，适合放主内容。不要依赖外部网络、父页面、登录信息或本机文件。保留本轮未要求变动的 region。详见工作区业务程序目录。
   基于 document 定点续画或在相关位置解释、回答，保留用户布局、未涉及的对象、三维数据和标题。按 LoomBusinessPrograms at: ''chat-board'' 的 document 格式，坐标 y 向上，新增标记用唯一 m 开头的 ID。若意图不清，在板上简短提问。可在运行时复制并编辑 document，避免重写大型数据。
   仅当用户本次明确要求归档这块画板时，在原 turn 上执行 turn at: ''archive'' put: true。只要求归档时原样交回 document。成功发布本轮时程序会一并归档，原板和历史仍可恢复。
   用 loomReturn value: 完整的画板 document 字典。程序负责校验、冲突保护和发布。不要主动 save，不发送聊天消息，不返回文字或聊天回复包装。"
@@ -157,6 +158,7 @@ LoomBusinessPrograms register: 'board-space' name: '我的画板'
  description: '创建、续画、归档和恢复属于当前命名会话的独立画板。'
  receiver: #LoomBoardSpace selector: #create:session: application: 'board-turns'
  instructions: '需要在「我的画板」放一块新板时，调用 LoomBoardSpace create: document session: loomSessionId。document 是含 title、marks 和可选 geometry 的画板字典，格式同 chat-board。返回 id、session、title 和 revision。独立链接为 #boards/<session>/<id>。不使用聊天画板围栏，不关联消息。
+ 独立二维画板的手绘笔迹可以承载互动区域。在对应 stroke 上设置 region 字典，包含 title、html 和可选的 three=true（加载内置 THREE）。沿用原笔迹坐标，按轮廓裁切。自包含网页在隔离窗口中运行。字段、坐标和操作见工作区业务程序目录。
  在所属 Chat 中用 context searchBoardSpace: 关键词 找到本会话的独立画板。用户明确要求归档且目标清楚时，传完整条目给 context archiveBoard: ref。用 context searchArchivedBoards: 关键词 查本会话归档，空字符串列出全部，按 nextOffset 翻页。用 context restoreBoard: ref 恢复。保留原 ID、草稿和历史。其他会话的画板只读。
  普通提交和语音提交的第二个参数都能只读查所属 Chat 和本板历史。收到 correctAndReviseBoard:usingContext:publishCorrection: 时先用第三个参数发布语音纠正稿，再和 reviseBoard:usingContext: 一样按调用方注释交回完整画板字典。'.
 boards

@@ -24,6 +24,30 @@ async function workspace(t) {
   return {root,id,board,document:board('read').document};
 }
 
+test('only standalone pen outlines can carry a local interactive page through drafts and replies',async t=>{
+  const {root,board,document}=await workspace(t);
+  const region={title:'旋转方块',html:'<canvas></canvas><script>window.started = !!THREE</script>',three:true};
+  const pen={id:'mCloud',type:'stroke',points:[[0,0],[2,3],[4,1],[3,1],[2,0]],region};
+  const view={...document,marks:[pen]};
+  const save=fields=>board('save',{baseRevision:1,document:{...view,marks:[{...pen,...fields}]}});
+  for(const region of [null,{},'url',{title:'',html:'test'},{title:'X',html:' '.repeat(10)},
+      {title:'X',html:'a'.repeat(128001)},{title:'X',html:'hi',three:'yes'}])
+    assert.throws(()=>save({region}),{status:400});
+  for(const points of [[[1,0],[1,2]],[[0,0],[0,3],[0,1]],[[0,0],[1,1],[2,2]]])
+    assert.throws(()=>save({points}),{status:400});
+  assert.throws(()=>save({type:'text',x:0,y:0,text:'test'}),{status:400});
+  assert.throws(()=>boardOperation(root,'cedar',{operation:'create',message:'m',key:'test',document:view}),/独立二维画板/);
+  await assert.rejects(createWorkspaceBoard(root,'cedar',{...view,spatial:{}}),/独立二维画板/);
+  const draft=save({region:{...region,sandbox:'ignored',url:'ignored'}});
+  assert.deepEqual(board('read').document,view);
+  const {token}=board('submit',{baseRevision:draft.revision,selectedIds:[pen.id]});
+  const turn=claimTurn(root,token);
+  assert.deepEqual(turn.document,view);
+  const answer={...pen,region:{title:'游戏',html:'<button>开始</button>'}};
+  await finishTurn(root,token,{...view,marks:[answer]});
+  assert.deepEqual(board('read').document.marks,[answer]);
+});
+
 test('web pages round-trip as addresses and bounds only on independent 2D boards',async t=>{
   const {root,board,document}=await workspace(t);
   const page={id:'mSite',type:'web',url:'https://example.invalid/a?test=1#b',x:2,y:-4,width:3,height:2};

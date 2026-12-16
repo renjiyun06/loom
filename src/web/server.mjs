@@ -74,6 +74,9 @@ const assets = new Map([
   ['/board-space.mjs', ['board-space.mjs', 'text/javascript; charset=utf-8']],
   ['/board-images.mjs', ['board-images.mjs', 'text/javascript; charset=utf-8']],
   ['/board-web.mjs', ['board-web.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-regions.mjs', ['board-regions.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-region-samples.mjs', ['board-region-samples.mjs', 'text/javascript; charset=utf-8']],
+  ['/board-region.html', ['board-region.html', 'text/html; charset=utf-8']],
   ['/board-dictation.mjs', ['board-dictation.mjs', 'text/javascript; charset=utf-8']],
   ['/board-space.css', ['board-space.css', 'text/css; charset=utf-8']],
   ['/board-replay.mjs', ['board-replay.mjs', 'text/javascript; charset=utf-8']],
@@ -756,6 +759,13 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       if (name === 'spatial/index.html') response.setHeader('Content-Security-Policy',
         "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
+      // Only this empty host runs authored HTML. Keep it opaque even if opened directly.
+      if (name === 'board-region.html') {
+        response.setHeader('Content-Security-Policy',
+          "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+          "img-src data: blob:; media-src data: blob:; font-src data:; base-uri 'none'; frame-ancestors 'self'; form-action 'none'");
+        response.setHeader('Permissions-Policy', 'microphone=(), camera=(), geolocation=(), display-capture=(), fullscreen=()');
+      }
       let content = await fs.readFile(path.join(import.meta.dirname, name));
       if (name === 'index.html') {
         if (hasWorldMonitor) content = content.toString('utf8').replace('<html ', '<html data-world-monitor ');

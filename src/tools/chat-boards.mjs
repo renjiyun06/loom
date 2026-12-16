@@ -7,6 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {Geometry} from '../web/vendor/chord-geometry.mjs';
 import {bodyPose} from '../web/board-bodies.mjs';
 import {boardWebURL} from '../web/board-web.mjs';
+import {regionBounds} from '../web/board-regions.mjs';
 import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
 import {compileConstruction} from './board-construction.mjs';
@@ -99,6 +100,9 @@ export function documentOf(doc, creating, {standalone = false} = {}) {
       '画板对象标识无效。',
     );
     ids.add(mark.id);
+    if (mark.region !== undefined) {
+      check(standalone && doc.spatial === undefined && mark.type === 'stroke', '互动区域仅适用于独立二维画板上的笔迹。');
+    }
     if (mark.type === 'image') {
       check(standalone && doc.spatial === undefined, '图片仅适用于独立二维画板。');
       const {id, asset, x, y, width, height} = mark;
@@ -179,7 +183,16 @@ export function documentOf(doc, creating, {standalone = false} = {}) {
       '笔迹坐标无效。',
     );
     check(!colors.fill || mark.points.length >= 3, '填色笔迹至少需要三个点。');
-    return {id: mark.id, type: 'stroke', points: mark.points, ...colors};
+    const stroke = {id: mark.id, type: 'stroke', points: mark.points, ...colors};
+    if (mark.region !== undefined) {
+      check(regionBounds(mark.points), '请先画出一个具有面积的区域。');
+      const {title, html, three} = mark.region ?? {};
+      check(typeof title === 'string' && title.trim() && title.length <= 80 &&
+        typeof html === 'string' && html.trim() && html.length <= 128000 && html.isWellFormed() &&
+        (three === undefined || typeof three === 'boolean'), '互动区域的名称、网页内容或 Three.js 设置无效。');
+      stroke.region = {title: title.trim(), html, ...(three ? {three} : {})};
+    }
+    return stroke;
   });
   const shapes = new Set(marks.filter((m) => m.type === 'shape').map((m) => m.id));
   for (const mark of marks)
@@ -192,6 +205,8 @@ export function documentOf(doc, creating, {standalone = false} = {}) {
   if (doc.bodies !== undefined) {
     check(!doc.spatial, '刚体标记用于二维画板。');
     result.bodies = bodiesOf(doc.bodies, geometry, marks);
+    const attached = new Set(result.bodies.flatMap(body => body.marks));
+    check(!marks.some(m => m.region && attached.has(m.id)), '互动区域不支持绑定几何刚体。');
   }
   if (doc.guideRims !== undefined) {
     const values = new Geometry().load(geometry).evaluate();

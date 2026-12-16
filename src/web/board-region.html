@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>画板互动区域</title>
+<style>
+  * { box-sizing: border-box }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden }
+  body { font-family: system-ui, sans-serif; user-select: none; touch-action: none }
+  canvas { display: block }
+</style>
+<body>
+<script>
+(() => {
+  if (parent === window) return;
+  // A private channel to this instance only. No session, page URL or board document.
+  const {port1: host, port2} = new MessageChannel();
+  const send = host.postMessage.bind(host);
+  const script = text => {
+    const tag = document.createElement('script');
+    tag.textContent = text;
+    document.head.append(tag);
+    tag.remove();
+  };
+  let started = false, failed = false;
+  function fail() {
+    if (!failed) send('error');
+    failed = true;
+  }
+  addEventListener('error', fail);
+  addEventListener('unhandledrejection', fail);
+  addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    send('exit');
+  }, true);
+  addEventListener('click', e => {
+    if (e.target.closest?.('a')) e.preventDefault();
+  }, true);
+  host.onmessage = ({data}) => {
+    if (data.type === 'start' && !started) {
+      started = true;
+      window.loomRegion = {outline: data.outline, safe: data.safe, active: false};
+      if (data.three) script(data.three);
+      const template = document.createElement('template');
+      template.innerHTML = data.html;
+      for (const el of template.content.querySelectorAll('base,meta,link,object,embed,iframe,frame')) el.remove();
+      const scripts = [...template.content.querySelectorAll('script')].filter(el =>
+        !el.type || /^(text|application)\/(java|ecma)script$/i.test(el.type));
+      for (const el of scripts) el.remove();
+      document.body.append(template.content);
+      for (const el of scripts) {
+        if (el.hasAttribute('src')) throw Error('请使用内联脚本');
+        script(el.textContent);
+      }
+      // The channel may deliver the page after the empty host's load events.
+      if (document.readyState !== 'loading') document.dispatchEvent(new Event('DOMContentLoaded',{bubbles:true}));
+      if (document.readyState === 'complete') window.dispatchEvent(new Event('load'));
+      if (!failed) send('ready');
+    } else if (started && data.type === 'active') {
+      window.loomRegion.active = data.value;
+      if (data.value) window.focus();
+      dispatchEvent(new Event('regionchange'));
+    }
+  };
+  parent.postMessage('loom-region-ready', '*', [port2]);
+})();
+</script>
+</body>
+</html>

@@ -2,6 +2,7 @@ import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs'
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene, textLineHeight, textMetrics} from './board-scene.mjs';
 import {BoardWebPages, linkBounds, linkSize} from './board-web.mjs';
+import {BoardRegions, regionBounds} from './board-regions.mjs';
 import {bodyPose, bodyToWorld, markOwners, worldToBody} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting, renderWriting, positionWritingInput} from './board-writing.mjs';
 import './board-replay.mjs';
@@ -424,6 +425,7 @@ class ChatBoard extends BoardScene {
   connectedCallback() {
     if (this.record) {
       this.webPages?.connect();
+      this.regions?.connect();
       this.dictation?.connect();
       this.record.views.add(this);
       this.phoneLayout.addEventListener('change', this.syncLayout);
@@ -436,6 +438,7 @@ class ChatBoard extends BoardScene {
   disconnectedCallback() {
     this.setFullscreen(null);
     this.webPages?.disconnect();
+    this.regions?.disconnect();
     this.dictation?.disconnect();
     if (this.noteForm) this.finishText(true);
     this.setPaletteOpen(false);
@@ -826,7 +829,10 @@ class ChatBoard extends BoardScene {
     this.spatialSlot.append(this.spatialImage);
     const canvas = el('div', null, 'board-canvas');
     canvas.append(this.surface, this.spatialSlot, this.noteForm);
-    if (r.standalone) this.webPages = new BoardWebPages(this, markId, paperUnit);
+    if (r.standalone) {
+      this.webPages = new BoardWebPages(this, markId, paperUnit);
+      this.regions = new BoardRegions(this, iconButton);
+    }
     stage.append(canvas, controls);
     this.screenFrame = el('div', null, 'board-screen');
     this.screenFrame.append(stage, foot);
@@ -839,9 +845,10 @@ class ChatBoard extends BoardScene {
     this.surface.onmousedown = e => {
       // Redrawing the SVG detaches the clicked object before a native dblclick can reach it.
       // Use the browser's click count, then wait for pointerup to rule out a drag.
-      if (this.viewOnly || e.detail !== 2 || e.button !== 0 || e.shiftKey || this.phoneLayout.matches) return;
+      if (this.viewOnly || e.detail !== 2 || e.button !== 0 || e.shiftKey) return;
       const drag = this.drag;
-      if (drag?.id && (drag.action === 'note' || drag.action === 'move-shape' || this.mode === 'hand'))
+      if (drag?.id && (this.regions?.items.has(drag.id) ||
+          (!this.phoneLayout.matches && (drag.action === 'note' || drag.action === 'move-shape' || this.mode === 'hand'))))
         drag.doubleClick = true;
     };
     const touches = new Map();
@@ -884,7 +891,7 @@ class ChatBoard extends BoardScene {
       const gesture = this.drag;
       if (!gesture || gesture.pointer !== e.pointerId) return;
       gesture.extendSelection = e.shiftKey;
-      if (e.pointerType === 'touch' && this.mode === 'select') {
+      if (e.pointerType === 'touch' && (this.mode === 'select' || (this.mode === 'hand' && this.regions?.items.has(gesture.id)))) {
         // Measure finger jitter in screen pixels, independent of the outer Boards zoom.
         gesture.touchStart = [e.clientX, e.clientY];
         if (gesture.id) window.setTimeout(() => {
@@ -936,6 +943,12 @@ class ChatBoard extends BoardScene {
       {passive: false},
     );
     this.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.regions?.active) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.regions.leave(true);
+        return;
+      }
       if (e.key === 'Escape' && !this.palette.hidden) {
         e.preventDefault();
         e.stopPropagation();
@@ -975,10 +988,11 @@ class ChatBoard extends BoardScene {
       } else if (e.key === 'Enter' && !e.repeat && e.target === this.surface && this.selected && !this.drag &&
           !r.preview && !r.conflict && !r.doc?.spatial) {
         const ids = selectionIds(draftReferences(r.chat).find(ref => ref.id === r.id));
-        const mark = ids.length === 1 && ids[0] === this.selected && r.doc?.marks.find(m => m.id === ids[0] && m.type === 'text');
-        if (!mark) return;
+        const mark = ids.length === 1 && ids[0] === this.selected && r.doc?.marks.find(m => m.id === ids[0]);
+        if (!mark || (!mark.region && mark.type !== 'text')) return;
         e.preventDefault();
-        this.resumeNote(mark);
+        if (mark.region) this.regions.enter(mark.id);
+        else this.resumeNote(mark);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         this.removeSelection();
@@ -1378,6 +1392,7 @@ class ChatBoard extends BoardScene {
     } else this.update();
   }
   setMode(key) {
+    this.regions?.leave();
     if (this.viewOnly && key !== defaultTool) return;
     if (this.drag) {
       const pointer = this.drag.pointer;
@@ -1483,6 +1498,7 @@ class ChatBoard extends BoardScene {
       r.conflict || !(mark?.type === 'shape' || object);
     this.labelBtn.hidden = this.labelBtn.disabled;
     this.deleteBtn.hidden = !this.selected;
+    this.regions?.status(mark);
     this.tryWritingBtn.hidden = !mark?.writing || !this.noteForm.hidden || r.conflict;
     this.editWritingBtn.hidden = mark?.type !== 'text' || !this.noteForm.hidden || r.conflict;
     if (this.noteForm.hidden || this.textTools.hidden) {
@@ -1606,6 +1622,7 @@ class ChatBoard extends BoardScene {
       (this.mode === 'select' && selected.has(id)) || id === this.selected || this.parents.includes(id));
     const resizeId = !group && !this.phoneLayout.matches && this.mode === 'select' ? this.selected : null;
     this.renderDocument(doc, isSelected, resizeId, this.showAuxiliary);
+    this.regions?.draw(doc.marks);
     this.webPages?.draw(doc.marks, selected);
     this.layoutLabels();
     if (group) this.drawSelectionFrame(selected);
@@ -1679,7 +1696,7 @@ class ChatBoard extends BoardScene {
       this.drag = {
         action: marquee ? 'marquee' : 'pan',
         // Keep the text target for deliberate double clicks. A hand drag never selects or edits it.
-        id: panGesture || (hand && m?.type !== 'text') ? null : id,
+        id: panGesture || (hand && m?.type !== 'text' && !m?.region) ? null : id,
         start: pt,
         origin: [...this.center],
         pointer: e.pointerId,
@@ -1803,7 +1820,7 @@ class ChatBoard extends BoardScene {
     else if (n?.type === 'point') action = 'point';
     else if (m?.type === 'text') action = 'note';
     else if (['shape', 'web', 'image'].includes(m?.type)) action = e.target.closest('[data-resize]') ? 'resize' : 'move-shape';
-    else if (m?.type === 'stroke') action = 'move-stroke';
+    else if (m?.type === 'stroke') action = m.region && e.target.closest('[data-resize]') ? 'resize' : 'move-stroke';
     if (this.mode === 'select' && m && ['shape', 'connector', 'text'].includes(m.type)) {
       this.appearance = m.appearance ?? 'clean';
     }
@@ -1880,7 +1897,12 @@ class ChatBoard extends BoardScene {
         });
       } else {
         const mark = a.doc.marks.find((m) => m.id === a.id);
-        if (a.action === 'resize') {
+        if (a.action === 'resize' && mark.region) {
+          const {left,top,width,height} = regionBounds(original.points);
+          const factor = Math.max(Math.min(1,24/(this.scale*Math.max(width,height))),
+            1+(dx*width-dy*height)/(width**2+height**2));
+          mark.points = original.points.map(([u,v]) => [left+(u-left)*factor,top+(v-top)*factor]);
+        } else if (a.action === 'resize') {
           const web = mark.type === 'web';
           const bounds = web ? linkBounds(original, paperUnit) : original;
           const left = bounds.x - bounds.width / 2, top = bounds.y + bounds.height / 2;
@@ -1940,9 +1962,15 @@ class ChatBoard extends BoardScene {
       this.update();
       if (a.link && !a.moved && !a.extendSelection && a.link.isConnected &&
           a.link.contains(document.elementFromPoint(e.clientX, e.clientY))) a.link.click();
+      if (a.touchStart && !a.moved && this.regions?.items.has(a.id) && !a.extendSelection) {
+        const prev = this.lastRegionTap;
+        a.doubleClick = prev?.id === a.id && e.timeStamp-prev.time < 420 && pixels(a.touchStart,prev.pt) < 24;
+        this.lastRegionTap = a.doubleClick ? null : {id:a.id, time:e.timeStamp, pt:a.touchStart};
+      }
       if (a.doubleClick && !a.moved && !this.record.conflict && this.record.doc === (a.original ?? a.doc)) {
         const mark = this.record.doc.marks.find(m => m.id === a.id);
-        if (mark.type === 'text') this.resumeNote(mark, e);
+        if (mark.region) this.regions.enter(mark.id);
+        else if (mark.type === 'text') this.resumeNote(mark, e);
         else if (mark.type === 'shape') this.editLabel(mark);
       }
     }

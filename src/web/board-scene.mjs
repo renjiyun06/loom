@@ -3,6 +3,7 @@ import {lineStroke} from './board-ink.mjs';
 import {layoutBoardLabels} from './board-labels.mjs';
 import {svg, renderShape, renderImage, renderConnector, paperUnit} from './board-diagram.mjs';
 import {linkBounds, linkSize} from './board-web.mjs';
+import {insideDisk, regionBounds} from './board-regions.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 import {bodyPose, bodyToWorld, markOwners} from './board-bodies.mjs';
 
@@ -352,6 +353,30 @@ export class BoardScene extends HTMLElement {
           });
         }
         item(t, mark);
+      } else if (mark.region) {
+        const pts = mark.points.map(project);
+        const shape = svg('polygon', {points: pts.map(p => p.join(',')).join(' '),
+          class: 'board-stroke board-region', 'aria-label': mark.region.title});
+        const title = svg('title');
+        title.textContent = mark.region.title + ' · 双击进入互动';
+        shape.append(title);
+        item(shape, mark);
+        if (!this.regions) {
+          // Previews identify a playable surface without running the embedded page.
+          const bounds = regionBounds(pts);
+          if (bounds) {
+            const {left, top, width, height} = bounds, y = top-height;
+            const safe = insideDisk(pts.map(([u,v]) => [u-left,v-y]), width, height);
+            const a = Math.min(14, safe.radius * .45);
+            fragment.append(svg('path', {d: 'M-0.55 -0.8 L0.8 0 L-0.55 0.8 Z', fill: 'white',
+              transform: 'translate(' + (left+safe.x) + ' ' + (y+safe.y) + ') scale(' + a + ')'}));
+          }
+        }
+        if (mark.id === resizeId) {
+          const x = Math.max(...pts.map(p => p[0])), y = Math.max(...pts.map(p => p[1]));
+          fragment.append(svg('rect', {x: x-5, y: y-5, width: 10, height: 10,
+            class: 'diagram-handle', 'data-object': mark.id, 'data-resize': 'true'}));
+        }
       } else {
         const p = svg(mark.fill ? 'polygon' : 'polyline', {
           points: mark.points.map((v) => this.screen(v).join(',')).join(' '),

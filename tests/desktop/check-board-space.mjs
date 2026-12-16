@@ -858,6 +858,26 @@ try {
     const frame=document.fullscreenElement.screenFrame;
     return [frame.clientWidth,frame.clientHeight];
   }),[844,390]);
+  // WebKit can report the SVG origin but omit the CSS rotation of its parent.
+  // Compare the visible mark with the finger, independently of the board camera.
+  await page.evaluate(()=>{
+    const svg=document.fullscreenElement.surface;
+    svg.getScreenCTM=()=>{
+      const {right,top}=svg.getBoundingClientRect();
+      return new DOMMatrix([1,0,0,1,right,top]);
+    };
+  });
+  const startMark=await box(moveTarget);
+  await page.touchscreen.touchStart(200,400);
+  for (const [dx,dy] of [[0,-64],[0,0],[64,0],[0,0]]) {
+    await page.touchscreen.touchMove(200+dx,400+dy);
+    await page.waitForFunction((selector,x,y)=>{
+      const mark=document.querySelector(selector).getBoundingClientRect();
+      return Math.abs(mark.x-x)<1 && Math.abs(mark.y-y)<1;
+    },{},moveTarget,startMark.x+dx,startMark.y+dy);
+  }
+  await page.touchscreen.touchEnd();
+  await page.evaluate(()=>{delete document.fullscreenElement.surface.getScreenCTM;});
   publish('cedar',10,{type:'dynamicToolCall',tool:'fullscreen_progress',status:'inProgress'});
   await waitForSummary(primary,'fullscreen_progress');
   const fullBar=await box(toggle), gripX=fullBar.x+fullBar.width/2, gripY=fullBar.y+fullBar.height/2;

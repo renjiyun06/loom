@@ -145,7 +145,7 @@ export class BoardWebPages {
       [...data.items].find(item => item.kind === 'file' && item.type.startsWith('image/'))?.getAsFile();
     const url = !file && (boardWebURL(data.getData('text/plain').trim()) || boardWebURL(data.getData('text/uri-list').trim()));
     if (!file && !url) return;
-    const matrix = surface.getScreenCTM();
+    const matrix = board.surfaceScreenMatrix();
     if (!matrix || !(matrix.a * matrix.d - matrix.b * matrix.c) || !surface.clientWidth || !surface.clientHeight) return;
     // location() already removes the overview's zoom and any portrait rotation.
     // Use the editor's untransformed size for the large-paste cap.

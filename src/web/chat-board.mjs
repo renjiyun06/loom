@@ -1610,8 +1610,18 @@ class ChatBoard extends BoardScene {
     const inset = Math.min(this.surface.clientHeight / 3, this.moreButton.offsetHeight + 40);
     this.fitDocument(this.record.doc, undefined, undefined, Math.max(31, inset));
   }
+  surfaceScreenMatrix() {
+    const surface = this.surface;
+    if (!this.screenFrame.hasAttribute('data-turned')) return surface.getScreenCTM();
+    // WebKit can omit the parent's CSS quarter turn from getScreenCTM().
+    // The SVG origin is now at the top right, with +x down and +y left.
+    const {clientWidth: width, clientHeight: height} = surface;
+    if (!width || !height) return surface.getScreenCTM();
+    const rect = surface.getBoundingClientRect();
+    return new DOMMatrix([0, rect.height / width, -rect.width / height, 0, rect.right, rect.top]);
+  }
   location(e) {
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(this.surface.getScreenCTM().inverse());
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(this.surfaceScreenMatrix().inverse());
     return [p.x, p.y];
   }
   world([x, y]) {
@@ -1664,7 +1674,7 @@ class ChatBoard extends BoardScene {
   }
   drawSelectionFrame(selected) {
     // Measure after labels and body transforms. The outer Boards canvas can also be zoomed.
-    const matrix = this.surface.getScreenCTM();
+    const matrix = this.surfaceScreenMatrix();
     if (!matrix || !this.surface.clientWidth) return;
     const members = [...this.surface.querySelectorAll('[data-object]')].filter(el => selected.has(el.dataset.object));
     if (!members.length) return;

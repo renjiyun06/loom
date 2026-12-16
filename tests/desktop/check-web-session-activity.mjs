@@ -393,6 +393,31 @@ async function assertScrollbars(page) {
   assert.deepEqual(failures, [], 'Hide both scrollbar axes on phones and show slim desktop thumbs');
 }
 
+async function assertPhoneChatStaysAtBottom(page) {
+  const launch = await page.evaluate(async () => {
+    const s = document.querySelector('#messageScroll'), jump = document.querySelector('#jumpButton');
+    const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+    await frame();
+    await frame();
+    let flashed = !jump.hidden;
+    const observer = new MutationObserver(() => { if (!jump.hidden) flashed = true; });
+    observer.observe(jump, {attributeFilter:['hidden']});
+    // Two layouts before the scroll event. The browser clamps scrollTop when
+    // more space is available, then the composer takes that space back.
+    const before = s.scrollTop;
+    const footer = document.querySelector('#chat > .chat-bottom');
+    footer.hidden = true;
+    const clamped = before - s.scrollTop;
+    footer.hidden = false;
+    await frame();
+    await frame();
+    observer.disconnect();
+    return {clamped, flashed, gap: s.scrollHeight - s.clientHeight - s.scrollTop};
+  });
+  assert.ok(launch.clamped > 64, JSON.stringify(launch));
+  assert.ok(!launch.flashed && launch.gap <= 2, 'Opening the phone chat lost the latest message: ' + JSON.stringify(launch));
+}
+
 async function assertPhoneMessagesReachable(page, touch) {
   const history = '#messageScroll';
   const target = await page.$eval(history, scroll => {
@@ -4956,17 +4981,26 @@ async function run() {
       await jumpShown.dispose();
       await atBottom();
     };
+    const readOlderOnPhone = async () => {
+      await swipeChat(0, 160);
+      await shell.waitForSelector('#jumpButton:not([hidden])');
+      // A tap while the swipe is coasting would only stop the scroll.
+      await shell.waitForFunction(async () => {
+        const s = document.querySelector('#messageScroll'), top = s.scrollTop;
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return top === s.scrollTop;
+      });
+    };
     await openCedarOnPhone();
-    await readAt('cedar-reading-12');
-    await shell.waitForSelector('#jumpButton:not([hidden])');
+    await readOlderOnPhone();
     await tapChat('main');
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
     await openCedarOnPhone();
+    await assertPhoneChatStaysAtBottom(shell);
     await shell.$eval(row('cedar-reading-63'), el => { el.style.minHeight = '960px'; });
     await atBottom();
-    await readAt('cedar-reading-12');
-    await shell.waitForSelector('#jumpButton:not([hidden])');
+    await readOlderOnPhone();
     await shell.tap('#jumpButton');
     await atBottom();
     await readAt('cedar-reading-12');
@@ -5241,6 +5275,22 @@ async function run() {
     await shell.waitForSelector(divider, {visible:true});
     const [restoredLeft, restoredRight] = await chatWidths();
     assert.ok(Math.abs(restoredLeft - restoredRight) <= 1);
+    // A home-screen launch creates a fresh document at the manifest start URL.
+    await shell.goto(origin + 'empty-fixture');
+    await shell.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 3});
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'src/web/manifest.webmanifest'), 'utf8'));
+    await shell.goto(new URL(manifest.start_url, origin).href);
+    await shell.waitForSelector(row('fixture-63'));
+    await atBottom();
+    await assertPhoneChatStaysAtBottom(shell);
+    // An explicit notification target still takes priority over opening at the bottom.
+    canvasConversation = {messages: messages.map((m, i) => i === 11 ? {...m, id:'early-assistant'} : m)};
+    await shell.goto(origin + '?replyChat=main&replyId=early#chat');
+    await shell.waitForSelector('#jumpButton:not([hidden])');
+    assert.ok(await shell.$eval(row('early-assistant'), el => {
+      const target = el.getBoundingClientRect(), view = document.querySelector('#messageScroll').getBoundingClientRect();
+      return target.top >= view.top - 1 && target.bottom <= view.bottom + 1;
+    }), 'Opening a reply on the phone should reveal the requested message');
     assert.deepEqual(errors, []);
     console.log('Composer switching, separate drafts and submission, activity streams and desktop/mobile queues passed.');
     return;

@@ -359,6 +359,7 @@ let stateRetryNotice = "";
 let poll;
 let pollTimer;
 let following = true;
+let awaitingReaderInput = true;
 let historyBefore;
 let historyRequest;
 let historyFailed = false;
@@ -766,6 +767,7 @@ function messageOffset(row) {
 }
 
 function rememberChatPosition() {
+  if (openingPhoneChat()) return null;
   if (!readingSurface || !messageScroll.clientHeight) return chatReadingPosition;
   if (messageScroll.scrollTop === appliedScrollTop) return chatReadingPosition;
   if (!messageList.childElementCount || atLatestMessage()) return null;
@@ -1204,7 +1206,10 @@ function openReplyChat(chat, id) {
 
 function revealReply() {
   const row = messageNodes.get(replyTarget)?.row;
-  if (row) { row.scrollIntoView({block:"nearest"}); replyTarget = undefined; }
+  if (!row) return;
+  awaitingReaderInput = false;
+  row.scrollIntoView({block:"nearest"});
+  replyTarget = undefined;
 }
 
 function updateToolbarControls() {
@@ -1559,6 +1564,7 @@ function resetMessageHistory() {
   mediaNodes.clear();
   updateHistoryButton();
   following = true;
+  awaitingReaderInput = true;
   $("jumpButton").hidden = true;
 }
 
@@ -1893,6 +1899,10 @@ loginForm.addEventListener("submit", async (event) => {
     window.LoomLoading.setText(loginButton, "登录");
   }
 });
+
+function openingPhoneChat() {
+  return awaitingReaderInput && following && readingSurface === "chat" && phoneNavigation.matches;
+}
 
 function scrollToLatest() {
   if (!readingSurface || !messageScroll.clientHeight) return;
@@ -2294,6 +2304,7 @@ async function revealBoardSource(card, button) {
     const row = messageNodes.get(id)?.row;
     if (row) {
       const target = row.querySelector('loom-chat-board[data-board-id="' + card.dataset.boardId + '"]') || row;
+      awaitingReaderInput = false;
       messageScroll.scrollTop += messageOffset(target) - 8;
       updateFollowing();
       messageScroll.focus({preventScroll: true});
@@ -3672,8 +3683,14 @@ $("jumpButton").addEventListener("click", () => {
   scrollToLatest();
   messageScroll.focus({ preventScroll: true });
 });
+// On launch the phone viewport can expand and shrink before the browser delivers
+// a scroll event. A clamped offset alone doesn't mean the reader scrolled up.
+for (const type of ["pointerdown", "wheel", "keydown", "focusin"]) {
+  messageScroll.addEventListener(type, () => { awaitingReaderInput = false; }, {capture:true, passive:true});
+}
 messageScroll.addEventListener("scroll", () => {
   if (!readingSurface || messageScroll.scrollTop === appliedScrollTop) return;
+  if (openingPhoneChat()) { scrollToLatest(); return; }
   appliedScrollTop = undefined;
   updateFollowing();
   if (!following && !historyFailed && messageScroll.scrollTop < 96) loadOlderMessages();

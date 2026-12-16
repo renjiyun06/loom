@@ -1894,7 +1894,11 @@ try {
   assert.equal(await page.$$eval('[data-id="board0-assistant"] loom-chat-board', els => els.length), 1);
   await page.setViewport({width: 390, height: 780, isMobile: true, hasTouch: true});
   await page.waitForSelector(geometryBoard + ' .board-surface');
-  await page.$eval('#messageScroll', list => { list.scrollTop = (list.scrollHeight - list.clientHeight) / 2; });
+  // Deliberately page back after the phone reload, so new boards stay offscreen.
+  await page.focus('#messageScroll');
+  await page.keyboard.press('PageUp');
+  await page.waitForSelector('#jumpButton:not([hidden])');
+  await page.keyboard.press('PageUp');
   await page.waitForFunction(() => {
     const list = document.getElementById('messageScroll');
     return list.scrollHeight - list.clientHeight - list.scrollTop > list.clientHeight;

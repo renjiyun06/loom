@@ -215,6 +215,88 @@ loom-board-preview svg {
   background: var(--accent); border: none; color: var(--surface); border-radius: 50%; padding: 0;
 }
 .board-talk-compose button:disabled { background: var(--active); color: var(--muted); cursor: default; }
+/* The optional sky radio is painted in the same paper coordinates as a plain dialog. */
+.board-region-layer .board-talk[data-skin=sky] {
+  --radio-ink: #10162f; --radio-gold: #ffd480; --radio-led: #68f2d4;
+  padding: 19px 24px 37px 32px; gap: 13px; color: #fff3d3;
+  background:
+    radial-gradient(ellipse at 10% 15%, #fff3ad66, transparent 32%),
+    linear-gradient(110deg, #954739 0%, #f18e48 6%, #ffcb72 21%, #f0a052 54%, #bc5e3f 89%, #713443);
+  box-shadow: inset 0 0 0 4px #38213d, inset 0 0 0 7px #ffd37d, inset 0 -14px #6c3246;
+}
+.board-talk[data-skin=sky]::before {
+  content: ""; position: absolute; inset: 14px 15px 23px 21px; pointer-events: none;
+  background: linear-gradient(119deg, #475b78 0%, #283959 40%, #1a2140 90%);
+  border: 3px solid #31213a; border-radius: 16px 13px 20px 28px;
+  box-shadow: 0 3px 0 #fff1ad99, 0 -3px 0 #ae503e, inset 0 3px 0 #7f8fa1, inset 0 -4px #0e1733;
+}
+.board-talk[data-skin=sky] > * { position: relative; }
+.board-talk[data-skin=sky] header {
+  color: var(--radio-gold); padding: 6px 6px 0 3px; gap: 6px; border: none;
+  text-shadow: 0 2px 0 var(--radio-ink); letter-spacing: 1px;
+}
+.board-talk[data-skin=sky] header strong { font-size: 17px; font-weight: 800; }
+.board-talk[data-skin=sky] header svg { color: var(--radio-gold); width: 24px; height: 24px; }
+.board-talk[data-skin=sky] header span { color: #eaf4ff; font-weight: bold; }
+.board-talk[data-skin=sky] header::after {
+  content: ""; width: 20px; height: 15px; margin-left: 2px;
+  background: repeating-linear-gradient(90deg,var(--radio-led) 0 3px,transparent 3px 5px);
+  clip-path: polygon(0 70%,25% 70%,25% 48%,50% 48%,50% 24%,75% 24%,75% 0,100% 0,100% 100%,0 100%);
+}
+.board-talk[data-skin=sky][data-signal=sending] { --radio-led: #ffcb58; }
+.board-talk[data-skin=sky][data-signal=failed] { --radio-led: #ff907f; }
+.board-talk[data-skin=sky] .board-talk-log {
+  background-color: #101d39; color: #ebfbff; border-radius: 9px; padding: 3px 10px;
+  background-image: repeating-linear-gradient(0deg,#08163020 0 1px,transparent 1px 4px),
+    radial-gradient(ellipse at 50% 40%,#184361 0%,#121f3d 88%);
+  box-shadow: 0 0 0 3px var(--radio-ink), 0 3px 0 3px #61738b, inset 0 0 0 1px #389497;
+  scrollbar-color: #567794 #162c46;
+}
+.board-talk[data-skin=sky][data-signal=ready] .board-talk-log {
+  display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+  background-image: radial-gradient(#58bdce42 1px,transparent 1px),
+    radial-gradient(ellipse at 50% 45%,#276780 0%,#122942 55%,#142039 84%);
+  background-size: 14px 14px, auto;
+}
+.board-talk[data-skin=sky] .talk-intro { margin: 0; width: 65%; }
+.sky-pilot { display: block; filter: drop-shadow(0 5px 0 #08112375); }
+.talk-intro .sky-pilot svg { width: 100%; height: auto; margin: 0 auto; }
+.board-talk[data-skin=sky] :is(.talk-hint,.talk-online) {
+  margin: 15px auto 0; padding: 3px 0; font-size: 15px; font-weight: 700; letter-spacing: 1px;
+  color: var(--radio-gold); text-shadow: 0 2px var(--radio-ink);
+}
+.board-talk[data-skin=sky] .talk-hint::before { content: '▶'; color: var(--radio-led); font-size: 12px; margin-right: 7px; }
+.board-talk[data-skin=sky] .talk-online { color: var(--radio-led); }
+.board-talk[data-skin=sky]:not([inert]) .talk-hint,.board-talk[data-skin=sky][inert] .talk-online { display: none; }
+.board-talk[data-skin=sky] .talk-question {
+  color: #101d39; background: #ffdc99; padding: 6px 10px; border-radius: 7px 7px 1px 7px;
+  box-shadow: 0 3px 0 #cc7d54;
+}
+.board-talk[data-skin=sky] .talk-answer { padding-left: 9px; border-left: 3px solid var(--radio-led); }
+.board-talk[data-skin=sky] :is(.talk-waiting,.talk-error) { color: var(--radio-led); }
+.board-talk[data-skin=sky] .board-talk-compose {
+  border: none; background: #fff2cf; border-radius: 9px 9px 12px 17px;
+  box-shadow: 0 0 0 3px var(--radio-ink), inset 0 3px #d9b98a;
+}
+.board-talk[data-skin=sky] .board-talk-compose:focus-within { box-shadow: 0 0 0 2px #6de3dc, inset 0 3px #d9b98a; }
+.board-talk[data-skin=sky] textarea { color: #222544; }
+.board-talk[data-skin=sky] textarea::placeholder { color: #695961; }
+.board-talk[data-skin=sky] .board-talk-compose button {
+  align-self: center; border-radius: 9px; background: #ffad46; color: #302642; opacity: 1;
+  box-shadow: 0 0 0 2px #412b3b, 0 4px 0 2px #562e40, inset 0 3px #ffed93, inset 0 -3px #ed7739;
+}
+.board-talk[data-skin=sky] button:disabled { background: #ddbf91; color: #735151; box-shadow: 0 0 0 2px #75504c, 0 3px #644158, inset 0 3px #ffe3a8; }
+.board-talk[data-skin=sky] button:active:enabled { transform: translateY(3px); box-shadow: 0 0 0 2px #412b3b; }
+@media (prefers-reduced-motion: no-preference) {
+  .sky-pilot { animation: sky-float 3.2s ease-in-out infinite; }
+  .sky-eyes { transform-origin: center; transform-box: fill-box; animation: sky-blink 5s steps(1) infinite; }
+  .board-talk[data-skin=sky][data-signal=sending] header::after { animation: sky-signal .8s steps(3) infinite alternate; }
+  .board-talk[data-skin=sky][data-signal=received] .talk-answer:last-child { animation: sky-in .28s ease-out; }
+}
+@keyframes sky-float { 50% { transform: translateY(-5px); } }
+@keyframes sky-blink { 96% { transform: scaleY(.28); } 99% { transform: scaleY(1); } }
+@keyframes sky-signal { to { opacity: .25; } }
+@keyframes sky-in { from { opacity: 0; transform: translateY(6px); } }
 loom-board-preview polygon.board-region { fill: #16304c; }
 .board-region-layer + .board-surface polygon.board-region { fill: transparent; }
 .board-surface[data-mode=select] polygon.board-region.selected { stroke: var(--focus-line); }

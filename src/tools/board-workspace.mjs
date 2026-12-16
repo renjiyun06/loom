@@ -5,7 +5,7 @@ import {dirname,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {crc32} from 'node:zlib';
 import {boardImageEdge,boardImageLimit} from '../web/board-images.mjs';
-import {dialogHTML,dialogTurns} from '../web/board-region-samples.mjs';
+import {dialogHTML,dialogTurns,dialogSkin} from '../web/board-region-samples.mjs';
 import {root} from './paths.mjs';
 import {BoardError,BoardSizeError,changes,checkDocumentLayout,checkRequestedSize,documentOf} from './chat-boards.mjs';
 import {boardContext,boardSummary,reviseWork,setBoardArchived} from './board-context.mjs';
@@ -317,8 +317,9 @@ export async function finishTurn(directory,token,answer,workUpdate,archive=false
       // Take both the question and prior turns from the claimed revision.
       // Complete older exchanges remain available in the board history.
       const turns=[...dialog.turns.slice(-31),[instruction,dialogReply.trim()]];
-      while (turns.length>1 && dialogHTML(turns).length>128000) turns.shift();
-      mark.region.html=dialogHTML(turns);
+      const skin=dialogSkin(submitted.marks.find(m=>m.id===dialog.id).region);
+      while (turns.length>1 && dialogHTML(turns,skin).length>128000) turns.shift();
+      mark.region.html=dialogHTML(turns,skin);
       if (mark.region.html.length>128000 || Buffer.byteLength(JSON.stringify(document))>800000)
         fail(400,'画板对话超出容量。');
     } else if (dialogReply!=null) fail(400,'本轮没有正在对话的画板区域。');

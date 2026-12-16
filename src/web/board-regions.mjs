@@ -1,4 +1,4 @@
-import {regionSamples,dialogTurns} from './board-region-samples.mjs';
+import {regionSamples,dialogTurns,dialogSkin,dialogHTML} from './board-region-samples.mjs';
 import {paperUnit} from './board-web.mjs';
 
 // Coordinates stay in the ordinary pen stroke. Closing it never changes its samples.
@@ -49,9 +49,46 @@ function loadThree() {
   }).catch(error=>{ threeSource=null; throw error; });
 }
 
+// The radio's pilot is a built-in sprite. No authored markup reaches this DOM.
+function skyPilot() {
+  const sprite=document.createElement('span');
+  sprite.className='sky-pilot';
+  sprite.setAttribute('aria-hidden','true');
+  sprite.innerHTML=`<svg viewBox="0 0 56 44" shape-rendering="crispEdges">
+    <g fill="#10142b">
+      <path d="M15 14V9h-2V3h2V1h6v2h2v4h2v5h6V7h2V3h2V1h6v2h2v6h-2v5h3v4h2v6h3v10h-3v2h-5v2h-4v2h-5v2H20v-2h-4v-2h-3v-2H9v-2H7V24h3v-6h2v-4z"/>
+      <path d="M47 17h2v9h-2zM46 13h4v4h-4zM12 37h5v4h-5zM8 39h5v3H8z"/>
+    </g>
+    <path fill="#fff2c7" d="M15 3h6v4h2v6h-6V9h-2zM35 3h6v6h-2v4h-6V7h2z"/>
+    <path fill="#ff927c" d="M17 5h2v2h2v5h-2V9h-2zM37 5h2v4h-2v3h-2V7h2z"/>
+    <path fill="#a35437" d="M12 24v-6h2v-4h4v-2h20v2h4v4h2v7z"/>
+    <path fill="#e99648" d="M14 19v-3h3v-2h4v-2h13v2h5v2h2v3z"/>
+    <path fill="#ffda75" d="M18 14h5v1h-5zM26 12h4v3h-4z"/>
+    <path fill="#572f37" d="M12 19h32v4H12z"/>
+    <path fill="#efb381" d="M14 23h28v10h-2v2h-3v2H19v-2h-3v-2h-2z"/>
+    <path fill="#fff4d6" d="M16 23h24v9h-2v2h-4v1H21v-1h-4v-2h-1z"/>
+    <path fill="#ff957f" d="M17 30h4v2h-4zM35 30h4v2h-4z"/>
+    <path fill="#241e33" class="sky-eyes" d="M20 26h3v4h-3zM33 26h3v4h-3z"/>
+    <path fill="#64313c" d="M26 29h4v1h-1v1h-2v-1h-1zM25 31h2v1h-2zM29 31h2v1h-2z"/>
+    <g fill="#382435"><path d="M16 16h2v-1h8v2h4v-2h8v1h2v7h-2v2h-8v-2h-4v2h-8v-2h-2z"/></g>
+    <g fill="#ffbf52"><path d="M18 17h8v6h-8zM30 17h8v6h-8zM26 19h4v2h-4z"/></g>
+    <path fill="#126187" d="M19 18h6v4h-6zM31 18h6v4h-6z"/>
+    <path fill="#66edf3" d="M19 18h5v1h-1v1h-2v1h-2zM31 18h5v1h-1v1h-2v1h-2z"/>
+    <path fill="#fffbea" d="M19 18h2v1h-2zM31 18h2v1h-2z"/>
+    <path fill="#277e99" d="M11 23h4v12h-4v-2H9v-8h2zM41 23h4v2h2v8h-2v2h-4z"/>
+    <path fill="#81f7e3" d="M11 24h3v2h-3v4h-1v-4h1zM42 24h3v2h-3v4h-1v-4h1zM46 14h3v2h-3z"/>
+    <path fill="#ef9942" d="M11 27h2v5h-2zM43 27h2v5h-2z"/>
+    <path fill="#22253c" d="M42 30h2v4H34v-2h8zM33 32h4v3h-4z"/>
+    <path fill="#b63943" d="M17 36h21v3h-4v2H21v-1h-4zM9 39h5v-2h3v4H9z"/>
+    <path fill="#ff6b4e" d="M19 36h17v2H19zM10 39h4v-2h2v2z"/>
+    <path fill="#ffdf7b" d="M7 8H5V6H4v2H2v1h2v2h1V9h2zM52 5h-2V3h-1v2h-2v1h2v2h1V6h2zM5 20H3v-2H2v2H0v1h2v2h1v-2h2zM55 32h-1v-2h-1v2h-2v1h2v2h1v-2h1z"/>
+  </svg>`;
+  return sprite;
+}
+
 // Only the editor's own controls can submit to the owning board. Authored
 // iframes have no such message or API, and replies are always plain text.
-function createDialog(board,id) {
+function createDialog(board,id,skin) {
   const frame=document.createElement('section');
   frame.className='board-talk';
   frame.setAttribute('aria-label','画板对话');
@@ -67,6 +104,13 @@ function createDialog(board,id) {
   frame.querySelector('header').prepend(window.LoomIcons.create('message-square-text'));
   frame.querySelector('header span').textContent=board.dialogSession==='main'?'主会话':board.dialogSession;
   send.append(window.LoomIcons.create('send'));
+  const radio=skin==='sky';
+  if (radio) {
+    frame.dataset.skin=skin;
+    frame.querySelector('strong').textContent='云海电台';
+    frame.querySelector('header svg').outerHTML='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 7h4v4h-1v3h1v3h2v3h-3v-2h-2v2H8v-3h2v-3h1v-3h-1zM7 4h2v2H7v6h2v2H7v-2H5V6h2zM15 4h2v2h2v6h-2v2h-2v-2h2V6h-2zM4 1h2v2H4v2H3v8h1v2h2v2H4v-2H2v-2H1V5h1V3h2zM18 1h2v2h2v2h1v8h-1v2h-2v2h-2v-2h2v-2h1V5h-1V3h-2z"/></svg>';
+    frame.setAttribute('aria-label','云海电台 · 画板对话');
+  }
   function sync() {
     send.disabled=input.readOnly || !input.value.trim();
   }
@@ -104,6 +148,7 @@ function createDialog(board,id) {
     if (lastTurns===turns && lastPending===pending) return;
     lastTurns=turns;
     lastPending=pending;
+    if (radio) frame.dataset.signal=pending?.error?'failed':pending?'sending':turns.length?'received':'ready';
     log.replaceChildren();
     for (const [q,a] of turns) {
       add('question',q);
@@ -115,7 +160,11 @@ function createDialog(board,id) {
     } else if (pending) {
       if (input.value.trim()===pending.text) input.value='';
       add('question',pending.text);
-      add('waiting','正在回复…');
+      add('waiting',radio?'正在接收回电…':'正在回复…');
+    } else if (!turns.length && radio) {
+      add('intro','').append(skyPilot());
+      add('hint','双击接通电台');
+      add('online','收到！想聊点什么？');
     } else if (!turns.length) {
       const intro=add('intro','可以直接问我，也可以让我修改这块画板。');
       intro.prepend(window.LoomIcons.create('message-square-reply'));
@@ -234,7 +283,7 @@ export class BoardRegions {
     const outline=mark.points.map(([x,y])=>[(x-left)/width*w,(top-y)/height*h]);
     const turns=dialogTurns(mark.region);
     if (turns && this.board.sendDialog) {
-      const talk=createDialog(this.board,mark.id), {frame}=talk;
+      const talk=createDialog(this.board,mark.id,dialogSkin(mark.region)), {frame}=talk;
       frame.inert=true;
       frame.style.clipPath='polygon('+outline.map(([x,y])=>x/w*100+'% '+y/h*100+'%').join(',')+')';
       const item={id:mark.id,region:mark.region,frame,w,h,outline,talk,turns,ready:true};
@@ -263,7 +312,7 @@ export class BoardRegions {
       const m=regions.get(item.id);
       if (!m) this.remove(item);
       else if (item.region.html!==m.region.html || item.region.three!==m.region.three) {
-        const turns=item.talk && dialogTurns(m.region);
+        const turns=item.talk && dialogSkin(m.region)===dialogSkin(item.region) && dialogTurns(m.region);
         if (!turns) this.remove(item);
         else { item.turns=turns; item.region=m.region; }
       }
@@ -346,7 +395,7 @@ export class BoardRegions {
     for(const [index,s] of regionSamples.entries()) sample.add(new Option(s.title,String(index)));
     sample.add(new Option('自定义网页','custom'));
     const currentDialog=dialogTurns(mark.region);
-    const index=regionSamples.findIndex(s=>currentDialog ? dialogTurns(s) :
+    const index=regionSamples.findIndex(s=>currentDialog ? dialogTurns(s) && dialogSkin(s)===dialogSkin(mark.region) :
       s.html===mark.region?.html && !!s.three===!!mark.region.three);
     sample.value=mark.region ? index<0?'custom':String(index) : '0';
     const init=mark.region;
@@ -370,7 +419,20 @@ export class BoardRegions {
       }
       const doc=structuredClone(original), next=doc.marks.find(m=>m.id===mark.id);
       if(!keep) delete next.region;
-      else if (!currentDialog || !dialogTurns(region)) next.region={...region};
+      else if (currentDialog && dialogTurns(region)) {
+        const skin=dialogSkin(region);
+        if (skin!==dialogSkin(mark.region)) {
+          const html=dialogHTML(currentDialog,skin);
+          if (html.length>128000) {
+            sample.setCustomValidity('现有对话过长，无法切换外观。');
+            sample.reportValidity();
+            sample.setCustomValidity('');
+            return;
+          }
+          next.region={...region,html};
+        }
+      }
+      else next.region={...region};
       if(new TextEncoder().encode(JSON.stringify(doc)).length>800000) {
         sample.setCustomValidity('画板容量不足，请精简网页内容。');
         sample.reportValidity();

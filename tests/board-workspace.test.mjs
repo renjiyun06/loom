@@ -29,6 +29,7 @@ test('a board dialog appends exactly one plain-text exchange to the addressed st
   const root=directory(t), points=[[0,0],[6,0],[6,8],[0,8]];
   const region={title:'画板对话',html:dialogHTML([])};
   const marks=['mFirst','mSecond'].map(id=>({id,type:'stroke',points,region}));
+  marks[1].region={title:'云海电台',html:dialogHTML([],'sky')};
   const {id}=await createWorkspaceBoard(root,'main',{title:'讨论',marks});
   const board=(op,input)=>workspaceBoard(root,'main',id,op,input);
   const question='我能在这里问吗？', reply='可以。\n</script><b>你好</b>';
@@ -48,12 +49,13 @@ test('a board dialog appends exactly one plain-text exchange to the addressed st
   assert.deepEqual(a,marks[0]);
   assert.deepEqual(b.points,points);
   assert.ok(!b.region.html.includes('<b>'));
+  assert.equal(b.region.html,dialogHTML([[question,reply]],'sky'));
   assert.deepEqual(dialogTurns(b.region),[[question,reply]]);
   assert.equal(dialogTurns({html:b.region.html+'<script></script>'}),null);
   const again=ask('接着说'), more=claimTurn(root,again);
   assert.deepEqual(more.dialog.turns,[[question,reply]]);
   await finishTurn(root,again,more.document,null,false,'好的');
-  assert.equal(dialogTurns(board('read').document.marks[1].region).length,2);
+  assert.equal(board('read').document.marks[1].region.html,dialogHTML([[question,reply],['接着说','好的']],'sky'));
   const plain=ask(''),edit=claimTurn(root,plain);
   assert.equal(edit.dialog,undefined);
   await assert.rejects(finishTurn(root,plain,edit.document,null,false,'多余'),/没有正在对话/);

@@ -999,14 +999,14 @@ globalThis.LoomSessionActivity = (() => {
 
   // Board editors with the same owner share a cursor even when all their
   // timelines are folded. Leave HTTP/1.1 connections free for edits and saves.
-  function createSummaryFeed({api, openSummaries, onUnauthorized}) {
+  function createSummaryFeed({api, openSummaries, onUnauthorized}, recentLimit = 1) {
     const owners = new Map();
     let streams = 0;
     function follow(sessionId) {
       const listeners = new Set();
-      let latest, cursor, stream, connection = "正在连接…";
+      let recent = [], cursor, stream, connection = "正在连接…";
       function notify(live) {
-        for (const update of listeners) update(latest, connection, live);
+        for (const update of listeners) update(recent[0], connection, live, recent);
       }
       function onStatus(message) {
         if (connection === message) return;
@@ -1016,8 +1016,14 @@ globalThis.LoomSessionActivity = (() => {
       function receive(items, live) {
         if (!items.length) return onStatus("");
         connection = "";
-        for (const item of items) {
-          if (!latest || compareItems(item, latest) >= 0) latest = item;
+        // Keep only display metadata. An event can revise an existing tool
+        // or be inserted earlier by a terminal snapshot.
+        for (const {seq, revision, beforeSeq, snapshotOrder, kind, title, at, status, durationMs} of items) {
+          if (recent.find(row => row.seq === seq)?.revision > revision) continue;
+          recent = recent.filter(row => row.seq !== seq);
+          recent.push({seq, revision, beforeSeq, snapshotOrder, kind, title, at, status, durationMs});
+          recent.sort((a,b) => compareItems(b,a));
+          if (recent.length > recentLimit) recent.length = recentLimit;
           if (live) notify(true);
         }
         if (!live) notify(false);
@@ -1025,7 +1031,7 @@ globalThis.LoomSessionActivity = (() => {
       // The first page and its cursor are read together. Extra owners keep
       // using incremental reads until a streaming slot becomes available.
       const pages = createCardFeed({
-        api, sessionId, getCursor: () => cursor, onUnauthorized, onStatus, interval: 1200,
+        api, sessionId, getCursor: () => cursor, onUnauthorized, onStatus, interval: 1200, initialLimit: recentLimit,
         update(batch) {
           receive(batch.items, Boolean(cursor));
           cursor = batch.cursor;
@@ -1046,7 +1052,7 @@ globalThis.LoomSessionActivity = (() => {
       pages.start();
       return {listeners, attach(update) {
         listeners.add(update);
-        update(latest, connection, false);
+        update(recent[0], connection, false, recent);
       }, stop() {
         pages.stop();
         if (stream) {stream.stop(); streams--;}
@@ -1064,7 +1070,7 @@ globalThis.LoomSessionActivity = (() => {
     };
   }
 
-  function createCardFeed({api, sessionId, getCursor, onUnauthorized, onStatus, update, interval = 7000}) {
+  function createCardFeed({api, sessionId, getCursor, onUnauthorized, onStatus, update, interval = 7000, initialLimit = 1}) {
     let active = false, request, timer, changed = false;
     function schedule(delay) {
       clearTimeout(timer);
@@ -1081,7 +1087,7 @@ globalThis.LoomSessionActivity = (() => {
         const cursor = getCursor();
         const params = new URLSearchParams({session: sessionId});
         if (cursor) params.set("after", cursor);
-        else params.set("limit", "1");
+        else params.set("limit", String(initialLimit));
         const batch = await api("chat-activity?" + params, {signal: current.signal});
         if (current !== request) return;
         update(batch);

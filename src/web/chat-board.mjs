@@ -855,8 +855,10 @@ class ChatBoard extends BoardScene {
     this.surface.onmousedown = e => {
       // Redrawing the SVG detaches the clicked object before a native dblclick can reach it.
       // Use the browser's click count, then wait for pointerup to rule out a drag.
-      if (this.viewOnly || e.detail !== 2 || e.button !== 0 || e.shiftKey) return;
+      if (e.detail !== 2 || e.button !== 0 || e.shiftKey) return;
       const drag = this.drag;
+      // The session history is accessible even during a pending board turn.
+      if (this.viewOnly && !this.regions?.items.get(drag?.id)?.station) return;
       if (drag?.id && (this.regions?.items.has(drag.id) ||
           (!this.phoneLayout.matches && (drag.action === 'note' || drag.action === 'move-shape' || this.mode === 'hand'))))
         drag.doubleClick = true;

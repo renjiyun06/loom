@@ -12,6 +12,7 @@ import {createWorkspaceBoard,claimTurn,failTurn,finishTurn,workspaceBoard} from 
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
 import {boardContext} from '../../src/tools/board-context.mjs';
+import {regionSamples} from '../../src/web/board-region-samples.mjs';
 import spatialFormat from '../../src/web/spatial/project-format.js';
 
 const puppeteer=createRequire(join(root,'runtime/mermaid/package.json'))('puppeteer-core');
@@ -314,6 +315,14 @@ try {
   },{},tile+summaryTitle,name);
   await waitForSummary(primary,'更新进度');
   await waitForSummary(secondary,'更新进度');
+  // Mount a receiver after the initial page without changing the saved drawing.
+  const station=primary+' .board-station';
+  const receiver=regionSamples.find(s=>s.title==='星港信号站');
+  await page.$eval(primary+' loom-chat-board',(b,region)=>b.regions.draw([
+    {id:'mReceiver',type:'stroke',points:[[-5,4],[5,4],[5,-4],[-5,-4]],region},
+  ]),receiver);
+  assert.deepEqual(await page.$eval(station,n=>[n.inert,n.querySelector('b').textContent,n.querySelectorAll('li').length]),
+    [true,'cedar',1]);
   await page.$eval(primary+' .bs-activity-toggle',button=>{
     new MutationObserver(changes=>{
       if (changes.some(change=>[...change.addedNodes].some(node=>node.classList?.contains('chat-activity-outgoing'))))
@@ -322,9 +331,11 @@ try {
   });
   publish('cedar',3,{type:'dynamicToolCall',tool:'read_board',status:'inProgress',arguments:{code:'TEST_PRIVATE'}});
   await waitForSummary(primary,'read_board');
+  await page.waitForSelector(station+' li:first-child[data-state=running]');
   await page.waitForSelector(primary+' .bs-activity-toggle[data-rolls="1"][aria-expanded="false"]');
-  activity.prepare("UPDATE loom_activities SET change_revision=4, data=json_set(data,'$.status','completed') WHERE seq=3").run();
+  activity.prepare("UPDATE loom_activities SET change_revision=4, data=json_set(data,'$.status','completed','$.durationMs',320) WHERE seq=3").run();
   await page.waitForSelector(primary+' .bs-activity-toggle .chat-summary-status[data-state="completed"]');
+  assert.deepEqual(await page.$$eval(station+' li',rows=>rows.map(row=>row.lastChild.textContent)),['320 ms','—']);
   assert.equal(await page.$eval(primary+' .bs-activity-toggle',n=>n.dataset.rolls),'1');
   publish('cedar',5,{type:'dynamicToolCall',tool:'read_board',status:'inProgress'});
   await page.waitForSelector(primary+' .bs-activity-toggle[data-rolls="2"] .chat-summary-status[data-state="running"]');
@@ -333,6 +344,10 @@ try {
   assert.equal(await page.$('.bs-activity-panel .chat-turn'),null);
   assert.equal(calls.length,0);
   assert.ok(!await page.$eval(primary+' .bs-activity-toggle',n=>n.textContent.includes('TEST_PRIVATE')));
+  assert.deepEqual(await page.$$eval(station+' li',rows=>rows.map(row=>row.children[1].textContent)),
+    ['read_board','read_board','更新进度']);
+  assert.doesNotMatch(await page.$eval(station,n=>n.textContent),/TEST_PRIVATE|主会话的进度|书桌/);
+  await page.$eval(primary+' loom-chat-board',b=>b.regions.draw(b.record.doc.marks));
   const expanded=await box(primary);
   assert.equal(expanded.x,start.x);
   assert.equal(expanded.y,start.y);

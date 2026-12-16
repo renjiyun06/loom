@@ -179,9 +179,15 @@ export function dialogTurns(region) {
   return null;
 }
 
+const stationHTML='<loom-board-activity>星港信号站 · 刷新画板后查看会话活动</loom-board-activity>';
+export function isStation(region) {
+  return region?.html===stationHTML && !region.three;
+}
+
 export const regionSamples = [
   {title:'旋转方块', three:true, html:'<canvas style="width:100%;height:100%"></canvas>\n<script>('+orbit.toString()+')()</script>'},
   {title:'点星星', html:'<canvas style="width:100%;height:100%"></canvas>\n<script>('+stars.toString()+')()</script>'},
   {title:'画板对话', html:dialogHTML([])},
   {title:'云海电台', html:dialogHTML([],'sky')},
+  {title:'星港信号站', html:stationHTML},
 ];

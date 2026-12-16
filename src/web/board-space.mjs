@@ -64,7 +64,7 @@ customElements.define('loom-board-preview',BoardPreview);
 
 export function createBoardSpace(activityClient) {
   const {api}=activityClient;
-  const watchActivity=window.LoomSessionActivity.createSummaryFeed(activityClient);
+  const watchActivity=window.LoomSessionActivity.createSummaryFeed(activityClient,6);
   const canvas=$('Canvas'),world=$('World'),search=$('Search');
   const maximized=()=>world.querySelector('loom-chat-board[data-maximized]');
   const gridStep=parseFloat(getComputedStyle(canvas).getPropertyValue('--business-grid-step'));
@@ -703,8 +703,13 @@ function editBoard(tile,activityClient,watchActivity,reload) {
   const summary=createRollingSummary();
   label.replaceChildren(summary.element);
   const activity=createTranscript({api,renderReply,onUnauthorized,body,sessionId:session});
-  function updateActivity(item,notice,live) {
+  viewer.openActivity=()=>{
+    if (body.hidden) toggle.click();
+    toggle.focus({preventScroll:true});
+  };
+  function updateActivity(item,notice,live,recent) {
     summary.update(item,notice || '暂无活动记录',live && body.hidden,Boolean(notice));
+    viewer.regions?.syncActivity(recent,notice);
     if (!body.hidden && live) activity.refresh();
   }
   function syncActivity() {

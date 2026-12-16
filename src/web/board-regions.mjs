@@ -1,4 +1,4 @@
-import {regionSamples,dialogTurns,dialogSkin,dialogHTML} from './board-region-samples.mjs';
+import {regionSamples,dialogTurns,dialogSkin,dialogHTML,isStation} from './board-region-samples.mjs';
 import {paperUnit} from './board-web.mjs';
 
 // Only a raster data URL may cross from an authored region to the overview.
@@ -8,6 +8,12 @@ const posterHeader=/^<meta name="loom-poster" content="([^"]+)">\r?\n?/;
 export function regionPoster(html) {
   const src=posterHeader.exec(html)?.[1];
   return src && raster.test(src) ? src : null;
+}
+
+// A backdrop keeps the authored stroke open and cannot cover its foreground
+// controls by moving to the interaction layer on a double click.
+export function isBackdrop(region) {
+  return region?.html.replace(posterHeader,'').startsWith('<meta name="loom-backdrop">');
 }
 
 // Coordinates stay in the ordinary pen stroke. Closing it never changes its samples.
@@ -186,6 +192,54 @@ function createDialog(board,id,skin) {
   return {frame,input,render};
 }
 
+// This readout belongs to the editor. Neither the document nor a region's
+// MessagePort carries activity data, and a mark cannot choose another owner.
+function createStation(session) {
+  const frame=document.createElement('section');
+  frame.className='board-station';
+  frame.setAttribute('aria-label',session+' 的会话活动');
+  frame.innerHTML=`
+    <header>
+      <svg viewBox="0 0 28 26" fill="currentColor" aria-hidden="true" shape-rendering="crispEdges">
+        <path d="M12 1h4v7h3v2h6v4h-6v2h-3v7h-4v-7H9v-2H3v-4h6V8h3zM22 1h2v2h2v2h-2v2h-2V5h-2V3h2zM3 18h2v2h2v2H5v2H3v-2H1v-2h2z"/>
+        <path fill="#fffce2" d="M12 10h4v4h-4z"/>
+      </svg>
+      <strong>星港信号站</strong><b></b><span></span>
+    </header>
+    <div class="station-screen">
+      <div class="station-line"><span>时间</span><span>会话活动</span><span>状态</span><span>耗时</span></div>
+      <ol></ol><p></p>
+    </div>
+    <footer><i></i>双击查看完整记录<i></i></footer>`;
+  frame.querySelector('b').textContent=session;
+  const link=frame.querySelector('header span'), list=frame.querySelector('ol'), empty=frame.querySelector('p');
+  const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});
+  const {stateLabel,activityGlyph}=window.LoomSessionActivity;
+  function render(recent=[],notice='正在连接…') {
+    frame.toggleAttribute('data-offline',Boolean(notice));
+    link.textContent=notice ? notice.includes('重连')?'重连中':'连接中' : '已连接';
+    empty.hidden=!!recent.length;
+    empty.textContent=notice || '暂无活动记录';
+    list.replaceChildren(...recent.map(item=>{
+      const row=document.createElement('li');
+      row.className='station-line';
+      row.dataset.state=item.status;
+      const time=document.createElement('time'), title=document.createElement('span'),
+        status=document.createElement('span'), duration=document.createElement('span');
+      const {label,iconName}=activityGlyph(item);
+      time.textContent=item.at ? clock.format(new Date(item.at)) : '—';
+      title.textContent=item.title || label;
+      title.prepend(window.LoomIcons.create(iconName));
+      status.textContent=stateLabel(item.status);
+      const ms=item.durationMs;
+      duration.textContent=Number.isFinite(ms) ? (ms<1000 ? ms+' ms' : +(ms/1000).toFixed(1)+' s') : '—';
+      row.append(time,title,status,duration);
+      return row;
+    }));
+  }
+  return {frame,render};
+}
+
 export class BoardRegions {
   constructor(board, iconButton) {
     this.board=board;
@@ -216,6 +270,11 @@ export class BoardRegions {
     this.busy=busy;
     for (const item of this.items.values()) this.renderDialog(item);
   }
+  syncActivity(recent,notice) {
+    this.recent=recent;
+    this.connection=notice;
+    for (const item of this.items.values()) item.station?.render(recent,notice);
+  }
   renderDialog(item) {
     item.talk?.render(item.turns,this.pending?.id===item.id ? this.pending : null,this.busy);
   }
@@ -230,6 +289,11 @@ export class BoardRegions {
   }
   enter(id) {
     const item=this.items.get(id);
+    if (isBackdrop(item?.region)) return;
+    if (item?.station) {
+      this.leave();
+      return this.board.openActivity();
+    }
     if(!item || this.board.viewOnly || this.board.record.conflict) return;
     if(!item.ready) return this.board.webPages.report(item.failed?'区域加载失败，请检查内容。':'互动区域正在加载。',true);
     this.leave();
@@ -261,7 +325,7 @@ export class BoardRegions {
   }
   receive = async event => {
     if(event.data!=='loom-region-ready' || event.origin!=='null' || event.ports.length!==1) return;
-    const item=[...this.items.values()].find(i=>!i.talk && i.frame.contentWindow===event.source);
+    const item=[...this.items.values()].find(i=>!i.talk && !i.station && i.frame.contentWindow===event.source);
     if(!item || item.port) return;
     const port=item.port=event.ports[0];
     port.onmessage=({data})=>{
@@ -285,11 +349,13 @@ export class BoardRegions {
     const w=Math.max(1,Math.round(width*scale)), h=Math.max(1,Math.round(height*scale));
     const outline=mark.points.map(([x,y])=>[(x-left)/width*w,(top-y)/height*h]);
     const turns=dialogTurns(mark.region);
-    if (turns && this.board.sendDialog) {
-      const talk=createDialog(this.board,mark.id,dialogSkin(mark.region)), {frame}=talk;
+    const station=isStation(mark.region) && this.board.openActivity ? createStation(this.board.dialogSession) : null;
+    if (station || (turns && this.board.sendDialog)) {
+      const talk=turns && createDialog(this.board,mark.id,dialogSkin(mark.region)), {frame}=station || talk;
+      if (station) station.render(this.recent,this.connection);
       frame.inert=true;
       frame.style.clipPath='polygon('+outline.map(([x,y])=>x/w*100+'% '+y/h*100+'%').join(',')+')';
-      const item={id:mark.id,region:mark.region,frame,w,h,outline,talk,turns,ready:true};
+      const item={id:mark.id,region:mark.region,frame,w,h,outline,talk,turns,station,ready:true};
       this.items.set(mark.id,item);
       this.layer.append(frame);
       return item;
@@ -305,7 +371,8 @@ export class BoardRegions {
     frame.src='/board-region.html';
     const item={id:mark.id,region:mark.region,frame,w,h,outline};
     this.items.set(mark.id,item);
-    this.layer.append(frame);
+    if (isBackdrop(mark.region)) this.layer.prepend(frame);
+    else this.layer.append(frame);
     return item;
   }
   draw(marks) {
@@ -346,7 +413,7 @@ export class BoardRegions {
       }
       const [x,y]=this.board.screen([left,top]);
       item.frame.title=mark.region.title;
-      if (item.talk) {
+      if (item.talk || item.station) {
         item.frame.style.width=w+'px';
         item.frame.style.height=h+'px';
         item.frame.style.transform='translate('+x+'px,'+y+'px) scale('+scale/paperUnit+')';
@@ -361,7 +428,7 @@ export class BoardRegions {
     const enabled=mark?.type==='stroke' && !record.doc?.spatial && !viewOnly && !record.conflict &&
       noteForm.hidden && !record.doc?.bodies?.some(b=>b.marks.includes(mark.id)) && regionBounds(mark.points);
     this.editButton.hidden=!enabled;
-    this.playButton.hidden=!enabled || !mark.region;
+    this.playButton.hidden=!enabled || !mark.region || isBackdrop(mark.region);
     if (viewOnly || record.conflict) {
       if (record.conflict || !this.active?.talk) this.leave();
       this.dialog?.close();
@@ -449,7 +516,8 @@ export class BoardRegions {
       modal.close();
       board.setMode('select');
       board.commit(doc,next.id);
-      if(keep) board.webPages.report('双击进入互动，按 Esc 或点区域外退出。',true);
+      if (keep && !isBackdrop(region)) board.webPages.report(isStation(region)
+        ? '双击信号站查看完整活动记录。' : '双击进入互动，按 Esc 或点区域外退出。',true);
     };
     modal.onkeydown=e=>e.stopPropagation();
     modal.onclose=()=>{ this.dialog=null; modal.remove(); };

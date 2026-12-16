@@ -135,6 +135,21 @@ loom-board-preview svg {
 .bs-editor loom-chat-board {
   display: flex; flex-direction: column; flex: 1; min-height: 0; margin: 0; border: 0; border-radius: 0;
 }
+/* Only override the overview's presentation. Leave its saved transforms, panel
+   sizes and live editors in place, including while entering native fullscreen. */
+#bsWorld:has([data-maximized]), .bs-tile:has([data-maximized]) { transform: none !important; }
+.bs-tile:has([data-maximized]) {
+  min-width: 100%; max-width: 100%; min-height: 100%; max-height: 100%;
+  border: 0; border-radius: 0; box-shadow: none;
+}
+#bsWorld:has([data-maximized]) > .bs-tile:not(:has([data-maximized])),
+#bsCanvas:has([data-maximized]) ~ :is(.bs-toolbar, #bsNotice),
+.bs-tile:has([data-maximized]) :is(.bs-resize, .bs-handle),
+.bs-editor [data-fullscreen] .board-maximize { display: none; }
+/* Leave room for both display controls and playback at the minimum panel width. */
+@container board (max-width: 19rem) {
+  .bs-editor .board-command-items:has(.board-replay-open:not([hidden])) { --board-tool-size: 1.5rem; }
+}
 /* Without the popover top layer, transformed ancestors would trap the fixed editor inside its tile. */
 :is(#bsCanvas, #bsWorld, .bs-tile):has(loom-chat-board[data-fullscreen="page"]:not([popover])) {
   transform: none !important; z-index: 1000 !important;

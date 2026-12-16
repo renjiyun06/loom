@@ -54,6 +54,7 @@ export function createBoardSpace(activityClient) {
   const {api}=activityClient;
   const watchActivity=window.LoomSessionActivity.createSummaryFeed(activityClient);
   const canvas=$('Canvas'),world=$('World'),search=$('Search');
+  const maximized=()=>world.querySelector('loom-chat-board[data-maximized]');
   const gridStep=parseFloat(getComputedStyle(canvas).getPropertyValue('--business-grid-step'));
   // A panel may need more room than its thumbnail. Remember that offset only
   // in this tab, keeping the user's cross-visit layout in localStorage.
@@ -103,9 +104,14 @@ export function createBoardSpace(activityClient) {
   }
   function layout() {
     let count=0;
+    const current=maximized();
     for (const [key,tile] of cards) {
       tile.hidden=!!filter && !tile.data.title.toLowerCase().includes(filter);
-      if (tile.hidden) continue;
+      if (tile.hidden) {
+        // A title change can remove the current board from the search results.
+        if (current && tile.contains(current)) current.setMaximized(false);
+        continue;
+      }
       place(tile,filter ? tile.filtered ?? grid(count) : opened.get(key) ?? positions[key]);
       count++;
     }
@@ -407,6 +413,7 @@ export function createBoardSpace(activityClient) {
     tile.addEventListener('focusin',event=>{
       if (!event.target.matches(':focus-visible') || !tile.point || gesture) return;
       raise(tile);
+      if (event.target.closest('loom-chat-board[data-maximized]')) return;
       // Pasting focuses the hovered canvas for Delete/Undo. Keep the pointer anchor stationary.
       if (event.target.matches('.board-surface:hover')) return;
       const box=canvas.getBoundingClientRect(), rect=tile.getBoundingClientRect();
@@ -515,6 +522,7 @@ export function createBoardSpace(activityClient) {
   }
   function show(hash) {
     if (route===hash) return;
+    maximized()?.setMaximized(false);
     route=hash;
     if (!camera) restore();
     if (loaded) layout(); else notice('正在读取画板…');
@@ -616,6 +624,7 @@ export function createBoardSpace(activityClient) {
   };
   canvas.onkeydown=e=>{
     if (!e.target.matches('#bsCanvas,.bs-cover') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (maximized()) return;
     if (e.key==='+' || e.key==='=') $('In').click();
     else if (e.key==='-') $('Out').click();
     else if (e.key==='0') fit();
@@ -782,7 +791,9 @@ function editBoard(tile,activityClient,watchActivity,reload) {
     activity.disclosure(open);
   });
   // Drawer navigation and transcript shortcuts must never edit the drawing.
-  tray.addEventListener('keydown',event=>event.stopPropagation());
+  tray.addEventListener('keydown',event=>{
+    if (event.key!=='Escape' || !viewer.hasAttribute('data-maximized')) event.stopPropagation();
+  });
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
   const pasting=()=>viewer.webPages.pasting;
   function hasLocalEdits() {

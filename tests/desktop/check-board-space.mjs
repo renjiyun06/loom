@@ -156,6 +156,15 @@ try {
   // Three zoom-out steps show 55%. Opening a board must preserve the
   // underlying transform, not just the rounded percentage on the button.
   const overview=()=>page.$eval('#bsWorld',world=>world.style.transform);
+  const maximize=' [aria-label="铺满画板区"]', restorePanel=' [aria-label="还原画板窗口"]';
+  const checkMaximized=async board=>{
+    await page.waitForSelector(board+restorePanel,{visible:true});
+    assert.deepEqual(await box(board),await box('#boardSpace'));
+    assert.equal(await box('.bs-toolbar'),null);
+    assert.ok(await page.$eval(board,b=>!document.fullscreenElement && !b.hasAttribute('data-fullscreen') &&
+      !b.screenFrame.hasAttribute('data-turned') && !b.hasAttribute('popover') &&
+      b.querySelector('.bs-activity-drawer').checkVisibility()));
+  };
   for (let i=0;i<3;i++) await page.click('#bsOut');
   assert.equal(await page.$eval('#bsZoom',n=>n.textContent),'55%');
   const viewAt55=await overview(), neighborAt55=await box(secondary);
@@ -173,6 +182,20 @@ try {
       assert.ok(Math.abs(row.y-(await box(slot)).y-48)<2);
       await page.mouse.up();
       await page.waitForSelector(tab+'[aria-expanded="true"]');
+      const before=await box(primary), board=primary+' loom-chat-board';
+      await page.click(primary+maximize);
+      await checkMaximized(board);
+      assert.equal(await box(secondary),null);
+      assert.ok((await box('#navBoards')).width>0 && (await box(board)).x>0);
+      assert.equal(await page.$eval(tab,b=>b.ariaExpanded),'true');
+      await snap('maximized');
+      // Escape belongs to the focused drawer first, then the board.
+      await page.focus(tab);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector(tab+'[aria-expanded="false"]');
+      await checkMaximized(board);
+      await page.keyboard.press('Escape');
+      assert.deepEqual(await box(primary),before);
     }
     assert.equal(await overview(),viewAt55);
     assert.deepEqual(await box(secondary),neighborAt55);
@@ -633,14 +656,21 @@ try {
   assert.equal((await camera(primary))[0],'125%');
   await page.click(primary+' [aria-label="缩小画布"]');
   assert.equal((await camera(primary))[0],'100%');
+  const beforeFull=await camera(primary);
+  await page.click(primary+maximize);
+  await checkMaximized(primary+' loom-chat-board');
   await page.click(primary+' [aria-label="全屏"]');
   await page.waitForSelector('loom-chat-board:fullscreen [aria-label="退出全屏"]',{visible:true});
+  assert.equal(await box(primary+restorePanel),null);
   await checkFullscreenActivity(false);
   await page.click(toggle);
   await checkFullscreenActivity(true);
   await snap('fullscreen-waiting');
   await page.click(primary+' [aria-label="退出全屏"]');
   await page.waitForFunction(()=>!document.fullscreenElement);
+  await checkMaximized(primary+' loom-chat-board');
+  await page.click(primary+restorePanel);
+  assert.deepEqual(await camera(primary),beforeFull);
   await checkGrip();
   await page.click(toggle);
   await checkSummary();
@@ -785,6 +815,11 @@ try {
       unlock:{configurable:true,value:()=>orientationCalls.push('unlock')},
     });
   });
+  await page.tap(primary+maximize);
+  await checkMaximized(primary+' loom-chat-board');
+  assert.deepEqual(await page.evaluate(()=>orientationCalls),[]);
+  await snap('phone-maximized');
+  await page.tap(primary+restorePanel);
   await page.tap(primary+' [aria-label="全屏"]');
   await checkFullscreenActivity(false);
   assert.deepEqual(await page.evaluate(()=>orientationCalls),['landscape']);
@@ -976,6 +1011,7 @@ try {
     // pointer coordinates and selection bounds after the quarter turn.
     const viewer=primary+' .bs-editor loom-chat-board';
     await page.$eval(viewer,b=>{b.requestFullscreen=async()=>{throw new Error('Blocked');};});
+    await page.tap(primary+maximize);
     await page.tap(primary+' [aria-label="全屏"]');
     await page.waitForSelector(viewer+'[data-fullscreen="page"] .board-screen[data-turned]',{visible:true});
     assert.deepEqual(await box(viewer),{x:0,y:0,width:390,height:844});
@@ -999,6 +1035,8 @@ try {
     await waitForDraft();
     await page.tap(primary+' [aria-label="退出全屏"]');
     await page.waitForSelector(primary+' [aria-label="全屏"]',{visible:true});
+    await checkMaximized(viewer);
+    await page.tap(primary+restorePanel);
     assert.deepEqual(await box(primary+' .board-surface'),canvas);
     assert.equal(await page.$(viewer+'[popover], '+viewer+' [data-turned]'),null);
     await page.$eval(viewer,b=>{delete b.requestFullscreen;});
@@ -1289,6 +1327,11 @@ try {
   const studio='.bs-editor loom-chat-board[data-spatial-inline]';
   await page.waitForSelector(studio+' .board-spatial-frame[data-ready]',{visible:true});
   await page.tap(studio+' [aria-label="展开画板工具"]');
+  const studioDocument=await page.$eval(studio,b=>b.querySelector('iframe').contentWindow.performance.timeOrigin);
+  await page.tap(studio+maximize);
+  await checkMaximized(studio);
+  await page.tap(studio+restorePanel);
+  assert.equal(await page.$eval(studio,b=>b.querySelector('iframe').contentWindow.performance.timeOrigin),studioDocument);
   await page.tap(studio+' [aria-label="全屏"]');
   const fullStudio=studio+':fullscreen';
   await page.waitForSelector(fullStudio+' .bs-activity-toggle',{visible:true});

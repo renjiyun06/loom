@@ -458,6 +458,11 @@ class ChatBoard extends BoardScene {
       for (const view of this.record.views) view.draw();
     }
   }
+  setMaximized(expanded) {
+    this.toggleAttribute('data-maximized', expanded);
+    this.maxButton.replaceChildren(buttonIcon(expanded ? 'minimize-2' : 'maximize-2'));
+    this.maxButton.setAttribute('aria-label', expanded ? '还原画板窗口' : '铺满画板区');
+  }
   async enterFullscreen() {
     if (this.requestingFullscreen) return;
     if (this.requestFullscreen && document.fullscreenEnabled !== false) {
@@ -488,7 +493,7 @@ class ChatBoard extends BoardScene {
   setFullscreen(kind) {
     if ((this.dataset.fullscreen ?? null) === kind) return;
     const expanded = Boolean(kind);
-    this.fullButton.replaceChildren(buttonIcon(expanded ? 'minimize-2' : 'maximize-2'));
+    this.fullButton.replaceChildren(buttonIcon(expanded ? this.fullIcons.exit : this.fullIcons.enter));
     this.fullButton.setAttribute('aria-label', expanded ? '退出全屏' : '全屏');
     if (!expanded) {
       this.fullscreenEvents.abort();
@@ -550,12 +555,19 @@ class ChatBoard extends BoardScene {
       this.setSpatialTools(!this.hasAttribute('data-spatial-tools')));
     this.editBtn.classList.add('board-spatial-edit');
     this.editBtn.setAttribute('aria-expanded', 'false');
-    this.fullButton = iconButton('全屏', 'maximize-2', () =>
+    head.append(this.editBtn);
+    if (r.standalone) {
+      this.maxButton = iconButton('铺满画板区', 'maximize-2', () => this.setMaximized(!this.hasAttribute('data-maximized')));
+      this.maxButton.classList.add('board-maximize');
+      head.append(this.maxButton);
+    }
+    this.fullIcons = r.standalone ? {enter: 'fullscreen', exit: 'minimize'} : {enter: 'maximize-2', exit: 'minimize-2'};
+    this.fullButton = iconButton('全屏', this.fullIcons.enter, () =>
       this.dataset.fullscreen ? this.exitBoardFullscreen() : this.enterFullscreen());
     this.addEventListener('fullscreenchange', event => {
       if (event.target === this) this.setFullscreen(document.fullscreenElement === this ? 'native' : null);
     });
-    head.append(this.editBtn, this.fullButton, ...extraControls);
+    head.append(this.fullButton, ...extraControls);
     const dock = controlGroup('绘图工具', 'board-tools');
     this.toolDock = dock;
     this.palette = controlGroup('更多绘图工具', 'board-palette');
@@ -940,6 +952,11 @@ class ChatBoard extends BoardScene {
       }
       if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
           e.target.isContentEditable || e.target.closest('input, textarea, select')) return;
+      if (e.key === 'Escape' && this.hasAttribute('data-maximized') && !this.dataset.fullscreen && !this.drag) {
+        e.preventDefault();
+        this.setMaximized(false);
+        return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && r.standalone && !r.doc?.spatial) {
         // Even while a submission is pending, don't select text across the entire page.
         e.preventDefault();

@@ -762,6 +762,12 @@ try {
   await page.keyboard.sendCharacter('中点');
   await page.keyboard.press('Enter');
   await saved(5);
+  assert.ok(await page.$(panel + ' [data-tool="text"][aria-pressed="true"]'));
+  await page.mouse.click(b.x + 35, b.y + 130);
+  await page.waitForSelector(panel + ' .board-text-editor textarea:focus');
+  assert.equal(await page.$eval(panel + ' .board-text-editor textarea', el => el.value), '');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.$(panel + ' [data-tool="hand"][aria-pressed="true"]'));
   const [annotation] = run({operation: 'read', id}).document.marks;
   assert.equal(annotation.text, 'midpoint\n中点');
   const selected = annotation.id;

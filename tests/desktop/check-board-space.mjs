@@ -941,9 +941,20 @@ try {
   await checkInline();
   assert.deepEqual(await box(primary+' .board-surface'),phoneCanvas);
   await snap('phone-inline');
+  // A single tap commits the previous block and transfers typing to this spot.
+  await page.touchscreen.tap(Math.round(phoneCanvas.x+65),Math.round(phoneCanvas.y+95));
+  await checkInline();
+  assert.ok(await page.$(primary+' [data-tool="text"][aria-pressed="true"]'));
+  assert.equal(await page.$eval(primary+' .board-text-editor textarea',n=>n.value),'');
+  await page.keyboard.sendCharacter('第二块');
   // Switching tools by touch should accept the text and switch on that same tap.
   await page.tap(primary+' [data-tool="stroke"]');
   await page.waitForSelector(primary+' [data-tool="stroke"][aria-pressed="true"]');
+  await waitForDraft();
+  const pair=workspaceBoard(businessRoot,'cedar',id,'read').document.marks.slice(-2);
+  assert.deepEqual(pair.map(m=>m.text),['直接输入\n手机换行','第二块']);
+  assert.notEqual(pair[0].id,pair[1].id);
+  await page.tap(primary+' [aria-label="撤销"]');
   await waitForDraft();
   // On a phone the first swipe must draw a selection immediately. A second
   // finger switches to navigation without saving a box, shape or pen stroke.
@@ -1193,10 +1204,34 @@ try {
   assert.equal(await page.$eval(textInput,n=>n.value),blockText);
   await snap('text-multiline');
   await page.mouse.click(cx,cy+150);
+  await checkInline();
+  assert.equal(await page.$eval(textInput,n=>n.value),'');
+  assert.ok(await page.$(primary+' [data-tool="text"][aria-pressed="true"]'));
   await waitForDraft();
   const readBlock=()=>workspaceBoard(businessRoot,'cedar',id,'read').document.marks.find(m=>m.id===textNode);
   const originalBlock=readBlock();
   assert.equal(originalBlock.text,blockText);
+  // Skip an empty block, then click the first block to edit it again.
+  const count=await page.$eval(primary+' loom-chat-board',b=>b.record.doc.marks.length);
+  await page.mouse.click(cx+160,cy+150);
+  await checkInline();
+  assert.ok(Math.abs((await box(textInput)).x-cx-160)<2);
+  await page.keyboard.sendCharacter('另一块');
+  await page.click(savedText);
+  await checkInline();
+  assert.equal(await page.$eval(textInput,n=>n.value),blockText);
+  await page.keyboard.type('cancel');
+  await page.keyboard.press('Escape');
+  await checkHand(primary);
+  await waitForDraft();
+  const blocks=workspaceBoard(businessRoot,'cedar',id,'read').document.marks;
+  assert.equal(blocks.length,count+1);
+  assert.equal(blocks.at(-1).text,'另一块');
+  assert.deepEqual(readBlock(),originalBlock);
+  await shortcut('z');
+  await waitForDraft();
+  assert.equal(workspaceBoard(businessRoot,'cedar',id,'read').document.marks.length,count);
+  assert.deepEqual(readBlock(),originalBlock);
   await page.reload();
   await page.waitForSelector(savedText);
   const blockRows=()=>page.$$eval(savedText+' tspan',nodes=>nodes.map(n=>n.textContent));

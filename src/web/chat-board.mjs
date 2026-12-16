@@ -342,7 +342,7 @@ const hints = {
   foot: '先点出发点，再点底边或直线；落在边外时自动延长',
   parallel: '先点一个点，再点一条线',
   intersection: '依次点两条线、圆或圆弧；第二次点在所需交点附近',
-  text: '点击添加或编辑文字块，Shift+Enter 换行，Enter 完成',
+  text: '点空白处连续添加文字块，点已有文字可编辑。Shift+Enter 换行，Enter 保存当前块，Esc 退出文字工具',
   stroke: '按住并拖动画线',
 };
 const markId = () =>
@@ -586,7 +586,7 @@ class ChatBoard extends BoardScene {
     const touchHints = {
       hand: '单指滑动平移画布，双指捏合缩放',
       select: '从空白处单指滑动框选，拖动对象或选区可移动。长按对象可增减选择，双指可平移或缩放。',
-      text: '点按添加或编辑文字块，回车换行，点别处完成',
+      text: '点空白处连续添加文字块，点已有文字可编辑。回车换行，切换工具结束输入',
     };
     const addTool = (group, key) => {
       const button = iconButton(tools[key], toolIcons[key], () => {
@@ -952,7 +952,7 @@ class ChatBoard extends BoardScene {
       }
       if (e.defaultPrevented || e.isComposing || e.altKey || e.shiftKey || !this.noteForm.hidden ||
           e.target.isContentEditable || e.target.closest('input, textarea, select')) return;
-      if (e.key === 'Escape' && this.hasAttribute('data-maximized') && !this.dataset.fullscreen && !this.drag) {
+      if (e.key === 'Escape' && this.mode !== 'text' && this.hasAttribute('data-maximized') && !this.dataset.fullscreen && !this.drag) {
         e.preventDefault();
         this.setMaximized(false);
         return;
@@ -1275,7 +1275,9 @@ class ChatBoard extends BoardScene {
     this.noteForm.hidden = true;
     this.noteInk.replaceChildren();
     this.labelId = null;
-    if (this.mode === 'text') this.mode = defaultTool;
+    // The document's capturing pointerdown saves this block before the same
+    // press reaches the canvas to start or edit the next one.
+    if (!save && this.mode === 'text') this.mode = defaultTool;
     if (focus) this.surface.focus({preventScroll: true});
     if (save && !this.record.conflict) {
       const doc = structuredClone(this.record.doc);

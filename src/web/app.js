@@ -168,6 +168,8 @@ async function refreshChatEntries() {
 
 function selectChat(id) {
   if (!authenticated || !registeredChats.includes(id) || pendingSend() || recording || toolbarAction) return;
+  // The phone picker opens the latest page, even if a desktop reader saved an older position.
+  if (phoneNavigation.matches && readingSurface === "chat" && id !== chatId) chatDraft(id).history = undefined;
   bindChat(id);
   recordChatVisit(id);
   syncWorkspacePage();

@@ -4893,6 +4893,8 @@ async function run() {
     await assertPhoneStatusLayout(shell);
     await assertUsage(shell, ['37%', '82%']);
     const swipes = await shell.createCDPSession();
+    // Keep Chromium's back gesture from leaving the fixture for about:blank on a short chat.
+    await swipes.send('Page.resetNavigationHistory');
     await swipes.send('Emulation.setTouchEmulationEnabled', {enabled:true});
     const savedMainDraft = await shell.$eval('#messageInput', input => input.value);
     const readerState = () => shell.evaluate(() => ({
@@ -4938,8 +4940,37 @@ async function run() {
     await expectDraft(savedMainDraft);
     await shell.waitForSelector(row('latest-main'));
     await atBottom();
-    await tapChat('cedar');
-    await expectReading('cedar-reading-12', cedarOffset);
+    // A phone switch opens the latest page, even if we left this chat reading
+    // history on desktop or on the phone. Don't flash the jump button on the way.
+    const openCedarOnPhone = async () => {
+      const jumpShown = await shell.evaluateHandle(() => {
+        const button = document.querySelector('#jumpButton');
+        let shown = !button.hidden;
+        const observer = new MutationObserver(() => { if (!button.hidden) shown = true; });
+        observer.observe(button, {attributeFilter:['hidden']});
+        return () => { observer.disconnect(); return shown; };
+      });
+      await tapChat('cedar');
+      await shell.waitForSelector(row('cedar-reading-63'));
+      assert.equal(await jumpShown.evaluate(read => read()), false, 'Switching chats on a phone must not flash the jump button');
+      await jumpShown.dispose();
+      await atBottom();
+    };
+    await openCedarOnPhone();
+    await readAt('cedar-reading-12');
+    await shell.waitForSelector('#jumpButton:not([hidden])');
+    await tapChat('main');
+    await shell.waitForSelector(row('latest-main'));
+    await atBottom();
+    await openCedarOnPhone();
+    await shell.$eval(row('cedar-reading-63'), el => { el.style.minHeight = '960px'; });
+    await atBottom();
+    await readAt('cedar-reading-12');
+    await shell.waitForSelector('#jumpButton:not([hidden])');
+    await shell.tap('#jumpButton');
+    await atBottom();
+    await readAt('cedar-reading-12');
+    await shell.waitForSelector('#jumpButton:not([hidden])');
     const initialTop = await shell.$eval('#messageScroll', s => s.scrollTop);
     await swipeChat(6, -75);
     await shell.waitForFunction(top => document.querySelector('#messageScroll').scrollTop > top, {}, initialTop);

@@ -1,5 +1,5 @@
 "Use a fresh client for each call. No live Chat, board edits or model calls."
-| space client turn first second verify plain speech context ref |
+| space client turn first second verify plain speech context ref retry |
 verify := [ :ok :why | ok ifFalse: [ self error: why ] ].
 space := LoomBoardSpace newAnonymousSubclass.
 space class compile: 'dictation: id
@@ -65,9 +65,32 @@ space class compile: 'revise: input using: unused token: fixture
  (fixture at: ''archive'') ifTrue: [ input at: ''archive'' put: true ].
  ^ input at: ''document'''.
 space class compile: 'request: spec
- (spec at: ''token'') at: ''result'' put: (spec at: ''archive'')'.
+ (spec at: ''token'') at: ''result'' put: (spec at: ''archive'').
+ ^ Dictionary new'.
 #(false true) do: [ :flag | | fixture |
  fixture := { 'archive' -> flag. 'turn' -> (ref copy at: 'title' put: '测试'; at: 'document' put: Dictionary new; yourself) } asDictionary.
  space processTurn: fixture.
  verify value: ((fixture at: 'result') = flag) value: 'worker archive flag' ].
-'OK: independent board contexts, history scope, background speech, correction callback and archive requests'
+"One repair on the same claim, after the corrected dictation has been published."
+space class compile: 'revise: input using: unused token: fixture
+ (input includesKey: ''sizeError'') ifFalse: [
+   input at: ''instruction'' put: ''宽400''.
+   ^ ''first answer'' ].
+ ((input at: ''instruction'') = ''宽400'' and: [
+   (input at: ''rejectedDocument'') = ''first answer'' and: [
+   (input includesKey: ''speechFragments'') not ] ]) ifFalse: [ self error: ''lost size correction'' ].
+ ^ ''fixed answer'''.
+space class compile: 'request: spec
+ | fixture |
+ fixture := spec at: ''token''.
+ (spec at: ''allowCorrection'') ifTrue: [
+   (fixture includesKey: ''rejected'') ifTrue: [ self error: ''duplicate correction'' ].
+   fixture at: ''rejected'' put: (spec at: ''document'').
+   ^ {''sizeError'' -> ''wrong width''} asDictionary ].
+ fixture at: ''result'' put: (spec at: ''document'').
+ ^ Dictionary new'.
+retry := { 'turn' -> (ref copy at: 'title' put: '修正'; at: 'speechFragments' put: #('宽四百'); yourself) } asDictionary.
+space processTurn: retry.
+verify value: ((retry at: 'rejected') = 'first answer' and: [ (retry at: 'result') = 'fixed answer' ])
+ value: 'retry must replace only the invalid answer'.
+'OK: independent board contexts, history scope, background speech, correction callback, archive and size repair'

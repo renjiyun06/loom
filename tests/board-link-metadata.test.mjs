@@ -8,12 +8,12 @@ import {boardWebURL, linkBounds} from '../src/web/board-web.mjs';
 
 test('older browser rectangles become compact links at the same upper left', () => {
   const mark = {x: 12, y: -5, width: 12, height: 8};
-  const box = linkBounds(mark, 50);
+  const box = linkBounds(mark);
   assert.equal(box.width, 4.8);
   assert.equal(box.height, 1.2);
   assert.equal(box.x - box.width / 2, 6);
   assert.equal(box.y + box.height / 2, -1);
-  assert.equal(linkBounds(box, 50), box);
+  assert.equal(linkBounds(box), box);
   assert.equal(mark.height, 8);
 });
 

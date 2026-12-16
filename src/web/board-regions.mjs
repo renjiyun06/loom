@@ -1,4 +1,5 @@
 import {regionSamples} from './board-region-samples.mjs';
+import {paperUnit} from './board-web.mjs';
 
 // Coordinates stay in the ordinary pen stroke. Closing it never changes its samples.
 export function regionBounds(points) {
@@ -59,13 +60,12 @@ export class BoardRegions {
     this.exit.type='button';
     this.exit.className='board-region-exit';
     this.exit.textContent='退出互动';
-    this.exit.title='退出互动 (Esc)';
+    this.exit.setAttribute('aria-keyshortcuts','Escape');
     this.exit.hidden=true;
     this.exit.onclick=()=>this.leave(true);
     this.editButton=iconButton('互动区域','code-xml',()=>this.edit(),'用这段笔迹框住网页、游戏或三维场景');
     this.playButton=iconButton('进入互动','play',()=>this.enter(board.selected),'双击区域进入，Esc 退出');
-    this.editButton.title='互动区域';
-    this.playButton.title='进入互动 (Enter)';
+    this.playButton.setAttribute('aria-keyshortcuts','Enter');
     board.editActions.prepend(this.exit,this.playButton,this.editButton);
   }
   connect() {
@@ -130,7 +130,9 @@ export class BoardRegions {
       const {html,three}=item.region;
       const source=three ? await loadThree() : null;
       if(this.items.get(item.id)!==item) return;
-      port.postMessage({type:'start',html,three:source,outline:item.outline,safe:insideDisk(item.outline,item.w,item.h)});
+      port.postMessage({type:'start',html,three:source,outline:item.outline,paper:item.paper,
+        safe:insideDisk(item.outline,item.w,item.h)});
+      item.started=true;
     } catch { this.fail(item); }
   };
   mount(mark,box) {
@@ -175,6 +177,13 @@ export class BoardRegions {
         item=null;
       }
       item??=this.mount(mark,bounds);
+      // Keep the legacy local viewport. Only an actual edit to the outline
+      // changes how many local pixels represent one pixel on the 100% sheet.
+      const w=width*paperUnit, h=height*paperUnit;
+      if (!item.paper || Math.abs(item.paper.width-w)>w*1e-8 || Math.abs(item.paper.height-h)>h*1e-8) {
+        item.paper={width:w,height:h,px:Math.max(item.w,item.h)/Math.max(w,h)};
+        if (item.started) item.port.postMessage({type:'paper',paper:item.paper});
+      }
       const [x,y]=this.board.screen([left,top]);
       item.frame.title=mark.region.title;
       item.frame.style.transform='translate('+x+'px,'+y+'px) scale('+width*scale/item.w+','+height*scale/item.h+')';

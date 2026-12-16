@@ -1,4 +1,16 @@
-// Board covers and pasted links have different initial footprints in screen pixels.
+// Shared by the editor, renderer and document validator. All authored lengths
+// are CSS pixels at 100% or board units. Never pass a camera scale here.
+export const paperUnit = 50;
+export const paperLength = pixels => pixels / paperUnit;
+export const shapeSize = {width: 120, height: 58};
+export const linkSize = {width: 240, height: 60};
+
+function pasteSize(width, height, panel, fraction) {
+  const factor = Math.min(1, panel.width * fraction / width, panel.height * fraction / height);
+  return {width: paperLength(width * factor), height: paperLength(height * factor)};
+}
+
+// Board covers belong to the overview, outside the document.
 export const boardCardSize = {width: 284, height: 208};
 
 // The document validator and the browser accept the same single, absolute address.
@@ -13,14 +25,12 @@ export function boardWebURL(value) {
   }
 }
 
-export const linkSize = {width: 240, height: 60};
-
 // Older web objects described the whole browsing area. Keep their original
 // upper left, including in thumbnails and selection bounds, without editing the draft.
-export function linkBounds(mark, unit) {
+export function linkBounds(mark) {
   const ratio = linkSize.width / linkSize.height;
   if (Math.abs(mark.width / mark.height - ratio) < .001) return mark;
-  const width = Math.min(mark.width, linkSize.width / unit), height = width / ratio;
+  const width = Math.min(mark.width, paperLength(linkSize.width)), height = width / ratio;
   return {x: mark.x + (width - mark.width)/2, y: mark.y + (mark.height - height)/2, width, height};
 }
 
@@ -66,10 +76,9 @@ function pageCard(id, url, metadata) {
 }
 
 export class BoardWebPages {
-  constructor(board, markId, unit) {
+  constructor(board, markId) {
     this.board = board;
     this.markId = markId;
-    this.unit = unit;
     this.cards = new Map();
     this.layer = document.createElement('div');
     this.layer.className = 'board-web-layer';
@@ -137,14 +146,11 @@ export class BoardWebPages {
     const url = !file && (boardWebURL(data.getData('text/plain').trim()) || boardWebURL(data.getData('text/uri-list').trim()));
     if (!file && !url) return;
     const matrix = surface.getScreenCTM();
-    if (!matrix || !surface.clientWidth || !surface.clientHeight) return;
-    // In portrait fallback the screen axes swap. Measure along the board's
-    // own axes, where the diagonal entries of a quarter-turn can both be zero.
-    const sx = Math.hypot(matrix.a, matrix.b), sy = Math.hypot(matrix.c, matrix.d);
-    if (!sx || !sy) return;
+    if (!matrix || !(matrix.a * matrix.d - matrix.b * matrix.c) || !surface.clientWidth || !surface.clientHeight) return;
+    // location() already removes the overview's zoom and any portrait rotation.
+    // Use the editor's untransformed size for the large-paste cap.
     const point = board.location(pointer), [left, top] = board.world(point);
-    const bounds = {width: surface.clientWidth*sx, height: surface.clientHeight*sy,
-      x: point[0]*sx, y: point[1]*sy, sx, sy};
+    const bounds = {width: surface.clientWidth, height: surface.clientHeight, x: point[0], y: point[1]};
     event.preventDefault();
     if (this.pasting) return;
     if (record.doc.marks.length >= 500) return this.report('画板对象数量已达上限。', true);
@@ -154,9 +160,7 @@ export class BoardWebPages {
       void this.pasteImage(file, left, top, bounds);
       return;
     }
-    const {width: w, height: h} = linkSize;
-    const factor = Math.min(1, bounds.width / (2*w), bounds.height / (2*h)) / board.scale;
-    const width = w * factor / sx, height = h * factor / sy;
+    const {width, height} = pasteSize(linkSize.width, linkSize.height, bounds, .5);
     const mark = {id: this.markId(), type: 'web', url: url.href,
       x: left + width/2, y: top - height/2, width, height};
     if (!['hand', 'select'].includes(board.mode)) board.setMode('hand');
@@ -175,12 +179,10 @@ export class BoardWebPages {
       if (board.viewOnly || board.replay || board.drag || record.preview || record.conflict ||
           record.doc.spatial || !board.noteForm.hidden || record.doc.marks.length >= 500)
         throw new Error('画板正在编辑或已更新，请重新粘贴。');
-      const factor = Math.min(1, bounds.width * .6 / w, bounds.height * .6 / h);
-      const sx = scale * bounds.sx, sy = scale * bounds.sy;
-      const width = w * factor / sx, height = h * factor / sy;
+      const {width, height} = pasteSize(w, h, bounds, .6);
       // Keep the resize handle within reach even when pasting at the lower right.
-      left -= Math.max(0, bounds.x + w * factor + 10 - bounds.width) / sx;
-      top += Math.max(0, bounds.y + h * factor + 10 - bounds.height) / sy;
+      left -= Math.max(0, bounds.x + width * scale + 10 - bounds.width) / scale;
+      top += Math.max(0, bounds.y + height * scale + 10 - bounds.height) / scale;
       const mark = {id: this.markId(), type: 'image', asset,
         x: left + width/2, y: top - height/2, width, height};
       board.setMode('select');
@@ -214,7 +216,7 @@ export class BoardWebPages {
         this.layer.append(card);
         cards.set(id, card);
       }
-      const bounds = linkBounds(mark, this.unit);
+      const bounds = linkBounds(mark);
       const [x,y] = board.screen([bounds.x - bounds.width/2, bounds.y + bounds.height/2]);
       const scale = bounds.width * board.scale / linkSize.width;
       card.style.width = linkSize.width + 'px';

@@ -664,7 +664,7 @@ try {
     try {
       await page.waitForFunction(
         (s, n) => document.querySelector(s).record?.revision >= n,
-        {timeout: 5000},
+        {timeout: 15000}, // Label preflight starts a separate Chromium process.
         panel,
         n,
       );
@@ -856,6 +856,7 @@ try {
   const readDiagram = () => run({operation: 'read', id: architecture.id});
   let [client, service] = readDiagram().document.marks;
   assert.equal(client.appearance, 'clean');
+  assert.deepEqual([client.width,client.height],[120/50,58/50]);
   assert.equal(service.appearance, 'sketch');
   assert.deepEqual([client.label, service.label], ['Client', 'Service']);
   await tool('connector');
@@ -1001,6 +1002,12 @@ try {
   assert.ok((await scale()) > oldScale * 1.6);
   assert.equal(readDiagram().revision, 9);
   assert.equal(await selectedRef(), null);
+  // Pinching a fitted single rectangle can cover the whole phone viewport.
+  // Restore actual size and verify the paper before panning on blank space.
+  await page.tap(panel + ' .board-zoom-value');
+  assert.equal(await scale(), 50);
+  const actual = await page.$eval(panel + ' .diagram-paper', n => n.getBoundingClientRect().width);
+  assert.ok(Math.abs(actual - 120) < 1);
   const panStart = await blankPoint(panel);
   const cameraBefore = await page.$eval(panel, (e) => e.center);
   const single = (type, p) =>

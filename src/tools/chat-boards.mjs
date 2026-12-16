@@ -6,7 +6,7 @@ import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
 import {Geometry} from '../web/vendor/chord-geometry.mjs';
 import {bodyPose} from '../web/board-bodies.mjs';
-import {boardWebURL} from '../web/board-web.mjs';
+import {boardWebURL, linkBounds, linkSize, paperLength, paperUnit, shapeSize} from '../web/board-web.mjs';
 import {regionBounds} from '../web/board-regions.mjs';
 import {trackIntervals, trackContact, validPace, footFrame, applyGeometryFrame} from '../web/board-tracks.mjs';
 import {root} from './paths.mjs';
@@ -28,6 +28,114 @@ function check(ok, message) {
   if (!ok) fail(400, message);
 }
 const coordinate = (x) => Number.isFinite(x) && Math.abs(x) <= 1e12;
+
+// Size errors can be corrected before publishing, including on a claimed board turn.
+export class BoardSizeError extends BoardError {
+  constructor(message) { super(400, message); }
+}
+
+function rejectCamera(input) {
+  if (['zoom','zoomPercent','viewScale','scale'].some(key => Object.hasOwn(input, key)))
+    throw new BoardSizeError('画板缩放只用于查看和定位。请移除倍率，按 100% 尺寸交回画板。');
+}
+
+function verifyLength(id, key, units, pixels) {
+  const label = {width:'宽度', height:'高度', fontSize:'字号'}[key];
+  const actual = Number.isFinite(units) ? units * paperUnit : NaN;
+  if (Number.isFinite(actual) && Math.abs(actual - pixels) <= pixels * 1e-8) return;
+  const measured = Number.isFinite(actual) ? Number(actual.toPrecision(10)) + ' 像素' : '无效值';
+  throw new BoardSizeError(`${id} 在 100% 下的${label}应为 ${pixels} 像素（${paperLength(pixels)} 个画板单位），实际为 ${measured}。请修正尺寸后重新提交。`);
+}
+
+function paperBounds(mark) {
+  if (mark.type === 'web') return linkBounds(mark);
+  if (mark.type === 'text') return {fontSize: mark.writing?.size};
+  if (mark.type !== 'stroke') return mark;
+  const span = i => {
+    const values = mark.points.map(p => p[i]);
+    return Math.max(...values) - Math.min(...values);
+  };
+  return {width: span(0), height: span(1)};
+}
+
+function verifySize(mark, size) {
+  const bounds = paperBounds(mark);
+  for (const [key, pixels] of Object.entries(size)) {
+    if (mark.type === 'web' && bounds !== mark) verifyLength(mark.id, key, mark[key], pixels);
+    verifyLength(mark.id, key, bounds[key], pixels);
+  }
+}
+
+// Backstop for a single direct size instruction even if the assistant forgets
+// sizeAt100. Do not guess at quoted examples, comparisons, units or multiple
+// targets. The caller supplies the original request, never text from the drawing.
+function requestedSize(instruction) {
+  if (typeof instruction !== 'string' || instruction.length > 200) return;
+  const text = instruction.replace(/\s/g, '');
+  const size = {};
+  const rest = text.replace(/(宽度?|高度?|字号)(?:调整为|调整到|改成|改为|设为|调到|设置为|为|是|=|：|:)?(\d+(?:\.\d+)?)(?:像素|px)?/gi,
+    (_, name, n) => {
+      const key = {宽:'width',高:'height',字:'fontSize'}[name[0]];
+      if (key in size) return _;
+      size[key] = Number(n);
+      return '';
+    }).replace(/(\d+(?:\.\d+)?)(?:px|像素)?[×x*](\d+(?:\.\d+)?)(?:px|像素)?/i, (_, w, h) => {
+      if (Object.keys(size).length) return _;
+      Object.assign(size, {width:Number(w), height:Number(h)});
+      return '';
+    });
+  const count = Object.keys(size).length;
+  if (!count || (size.fontSize && count > 1) || Object.values(size).some(n => !Number.isFinite(n) || n <= 0)) return;
+  if (rest.replace(/请|帮我|给我|在这里|选中|这个|这张|一个|一张|把|将|的|创建|新建|添加|插入|放入|放|画|设为|改为|改成|调整为|矩形|长方形|方框|图形|图片|链接|卡片|文字|椭圆|菱形|[、，,。]/g, '')) return;
+  return size;
+}
+
+export function checkRequestedSize(document, instruction, previous, selected = []) {
+  const size = requestedSize(instruction);
+  if (!size || document.spatial) return;
+  const before = new Map(previous?.marks.map(m => [m.id, m]));
+  const targets = document.marks.filter(m => size.fontSize ? m.writing : ['shape','image','web','stroke'].includes(m.type));
+  const changed = targets.filter(m => !isDeepStrictEqual(m, before.get(m.id)));
+  const candidates = changed.length ? changed : targets.filter(m => selected?.includes(m.id));
+  if (candidates.length === 1) verifySize(candidates[0], size);
+}
+
+// sizeAt100 belongs to this write only. Normalize once, then store ordinary
+// board units so later hand resizing, undo and replay have no stale constraint.
+function withPaperSize(mark) {
+  rejectCamera(mark);
+  const {id, type, sizeAt100: size} = mark;
+  const defaults = type === 'shape' ? shapeSize : type === 'web' ? linkSize : undefined;
+  if (size === undefined) {
+    if (defaults && mark.width === undefined && mark.height === undefined)
+      return {...mark, width: paperLength(defaults.width), height: paperLength(defaults.height)};
+    return mark;
+  }
+  const keys = type === 'text' && mark.writing ? ['fontSize'] :
+    ['shape','web','image','stroke'].includes(type) ? ['width','height'] : [];
+  if (!size || typeof size !== 'object' || !Object.keys(size).length ||
+      !Object.entries(size).every(([k,v]) => keys.includes(k) && Number.isFinite(v) && v > 0))
+    throw new BoardSizeError(id + ' 的 sizeAt100 需要正数像素值。图形、图片、链接和笔迹使用 width 或 height，书写文字使用 fontSize。');
+  if (type === 'stroke') return mark; // Measure only after validating all samples.
+  if (type === 'text') {
+    const writing = {...mark.writing};
+    if (writing.size === undefined) writing.size = paperLength(size.fontSize);
+    const result = {...mark, writing};
+    verifySize(result, size);
+    return result;
+  }
+  const result = {...mark};
+  for (const key of ['width','height']) {
+    if (result[key] !== undefined) continue;
+    if (size[key] !== undefined) result[key] = paperLength(size[key]);
+    else if (type === 'web') {
+      const other = key === 'width' ? 'height' : 'width';
+      result[key] = paperLength(size[other] * linkSize[key] / linkSize[other]);
+    } else if (defaults) result[key] = paperLength(defaults[key]);
+  }
+  verifySize(result, size);
+  return result;
+}
 
 function markColors(mark) {
   const colors = {};
@@ -77,6 +185,7 @@ export function documentOf(doc, creating, {standalone = false} = {}) {
     doc && typeof doc.title === 'string' && doc.title.trim() && doc.title.length <= 160,
     '画板标题无效。',
   );
+  rejectCamera(doc);
   const sourceGeometry = creating && doc.geometry === undefined ? new Geometry().snapshot() : doc.geometry;
   check(Array.isArray(sourceGeometry?.nodes) && sourceGeometry.nodes.length <= 750, '几何对象过多或无效。');
   let geometry;
@@ -100,6 +209,7 @@ export function documentOf(doc, creating, {standalone = false} = {}) {
       '画板对象标识无效。',
     );
     ids.add(mark.id);
+    mark = withPaperSize(mark);
     if (mark.region !== undefined) {
       check(standalone && doc.spatial === undefined && mark.type === 'stroke', '互动区域仅适用于独立二维画板上的笔迹。');
     }
@@ -183,6 +293,7 @@ export function documentOf(doc, creating, {standalone = false} = {}) {
       '笔迹坐标无效。',
     );
     check(!colors.fill || mark.points.length >= 3, '填色笔迹至少需要三个点。');
+    if (mark.sizeAt100) verifySize(mark, mark.sizeAt100);
     const stroke = {id: mark.id, type: 'stroke', points: mark.points, ...colors};
     if (mark.region !== undefined) {
       check(regionBounds(mark.points), '请先画出一个具有面积的区域。');
@@ -782,6 +893,8 @@ function transactBoard(directory, chat, req, author, phase) {
     }
     if ((create && !head) || req.operation === 'save') {
       const next = documentOf(create && !req.document ? preset(req.preset, req.title) : req.document, create);
+      if (author === 'assistant' && req.instruction)
+        checkRequestedSize(next, req.instruction, head && JSON.parse(head.doc), req.selectedIds);
       const doc = JSON.stringify(next);
       if (head?.doc !== doc) {
         if (!create && head.revision !== req.baseRevision) fail(409, '画板已有新修改，请载入最新版后重试。');

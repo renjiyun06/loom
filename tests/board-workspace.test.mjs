@@ -4,7 +4,7 @@ import {mkdirSync,mkdtempDisposableSync,readdirSync,readFileSync,writeFileSync} 
 import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {acknowledgeBoardChanges,boardOperation,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
+import {acknowledgeBoardChanges,boardOperation,checkedBoardOperation,documentOf,pendingBoardChanges} from '../src/tools/chat-boards.mjs';
 import {boardContext} from '../src/tools/board-context.mjs';
 import {createWorkspaceBoard,workspaceBoard,boardImage,listBoards,claimTurn,attachBoardSpeech,correctBoardSpeech,finishTurn,failTurn,pendingTurns} from '../src/tools/board-workspace.mjs';
 
@@ -23,6 +23,88 @@ async function workspace(t) {
   const board=(op,input)=>workspaceBoard(root,'cedar',id,op,input);
   return {root,id,board,document:board('read').document};
 }
+
+const box={id:'mBox',type:'shape',shape:'rectangle',x:2,y:3,label:''};
+test('paper pixels normalize once for both board kinds and do not constrain subsequent user edits',async t=>{
+  const root=directory(t);
+  const shape={...box,sizeAt100:{width:400,height:200}};
+  const writing={...doc.marks[0],writing:{font:'mashanzheng'},sizeAt100:{fontSize:25}};
+  const input={...doc,marks:[shape,writing, {...box,id:'mDefault'}]};
+  const request={operation:'create',message:'m1',key:'dimensions',document:input};
+  const saved=await checkedBoardOperation(root,'cedar',request);
+  const {id}=await createWorkspaceBoard(root,'cedar',input);
+  const space=workspaceBoard(root,'cedar',id,'read').document;
+  assert.deepEqual(saved.document,space);
+  assert.deepEqual(space.marks.map(m=>[m.width,m.height,m.writing?.size]),
+    [[8,4,undefined],[undefined,undefined,.5],[2.4,1.16,undefined]]);
+  assert.ok(space.marks.every(m=>!('sizeAt100' in m)));
+  assert.equal(input.marks[0].width,undefined);
+  assert.equal(writing.writing.size,undefined);
+  const resized={...space,marks:[{...space.marks[0],width:40},...space.marks.slice(1)]};
+  const save={operation:'save',id:saved.id,document:resized,baseRevision:1,instruction:'宽 400 像素'};
+  await assert.rejects(checkedBoardOperation(root,'cedar',save),/mBox.*400.*2000/);
+  assert.equal(boardOperation(root,'cedar',{operation:'read',id:saved.id}).revision,1);
+  assert.equal(boardOperation(root,'cedar',save,'user').document.marks[0].width,40);
+  assert.equal(workspaceBoard(root,'cedar',id,'save',{baseRevision:1,document:resized}).revision,2);
+});
+
+test('a wrong 100% size rejects the whole write, including a missing declaration on a clear single target',async t=>{
+  const root=directory(t), large={...box,width:40,height:4}, document={...doc,marks:[large]};
+  const req={operation:'create',message:'m2',key:'guard',document};
+  for(const instruction of ['画一个宽 400 像素的矩形。','宽400','400 × 200 px','宽 400，高 200']) {
+    await assert.rejects(checkedBoardOperation(root,'cedar',{...req,instruction}),/400.*2000/);
+    await assert.rejects(createWorkspaceBoard(root,'cedar',document,instruction),/400.*2000/);
+  }
+  const conflict={...doc,marks:[{...large,sizeAt100:{width:400}}]};
+  await assert.rejects(checkedBoardOperation(root,'cedar',{...req,document:conflict}),{status:400});
+  await assert.rejects(createWorkspaceBoard(root,'cedar',conflict),/mBox.*400.*2000/);
+  const stroke={type:'stroke',id:'mPen',points:[[0,0],[40,0],[40,4],[0,0]]};
+  await assert.rejects(createWorkspaceBoard(root,'cedar',{...doc,marks:[stroke]},'宽 400 px'),/mPen.*400.*2000/);
+  const writing={...doc.marks[0],writing:{font:'mashanzheng',size:2.5}};
+  await assert.rejects(createWorkspaceBoard(root,'cedar',{...doc,marks:[writing]},'字号 25 像素'),/字号.*25.*125/);
+  assert.equal(listBoards(root).length,0);
+  for(const instruction of ['宽 2000 像素','宽 400 个画板单位','不要设为宽400','在旁边标注“宽400”','宽400，高200，另一个宽2000'])
+    await createWorkspaceBoard(root,'cedar',document,instruction);
+  const saved=await checkedBoardOperation(root,'cedar',{...req,instruction:'宽400',
+    document:{...doc,marks:[{...large,width:8}]}});
+  assert.equal(saved.revision,1);
+  assert.equal(saved.document.marks[0].width,8);
+});
+
+test('a size rejection keeps the claimed draft, speech correction and selection available for a corrected answer',async t=>{
+  const {root,board,document}=await workspace(t);
+  const draft={...document,marks:[{...box,width:2,height:4}]};
+  board('save',{baseRevision:1,document:draft});
+  const {token}=board('submit',{baseRevision:2,instruction:'宽四百',speechRanges:[[0,3]],selectedIds:[box.id]});
+  const turn=claimTurn(root,token);
+  correctBoardSpeech(root,token,['宽400']);
+  const answer=width=>({...turn.document,marks:[{...turn.document.marks[0],width}]});
+  await assert.rejects(finishTurn(root,token,answer(40)),/400.*2000/);
+  assert.deepEqual(board('read').document,turn.document);
+  await finishTurn(root,token,answer(8));
+  assert.equal(board('read').document.marks[0].width,8);
+});
+
+test('paper checks cover writing, intrinsic image sizes, visible links, stroke bounds and camera leakage',()=>{
+  const normalize=mark=>documentOf({...doc,marks:[mark]},true,{standalone:true}).marks[0];
+  const sizeAt100={width:400,height:200};
+  const image={id:'mPhoto',type:'image',x:1,y:2,asset:'a'.repeat(64),sizeAt100};
+  assert.equal(normalize(image).width,8);
+  assert.throws(()=>normalize({...image,height:20}),/高度.*200.*1000/);
+  const web={id:'mLink',type:'web',x:1,y:2,url:'https://example.org/',sizeAt100:{width:400}};
+  assert.equal(normalize(web).height,2);
+  assert.throws(()=>normalize({...web,width:8,height:4}),/宽度.*400.*240/);
+  assert.throws(()=>normalize({...web,width:40,height:4,sizeAt100:{width:240}}),/宽度.*240.*2000/);
+  const points=[[0,0],[8,0],[8,4],[0,0]];
+  const pen={id:'mOutline',type:'stroke',points,region:{title:'test',html:'<canvas></canvas>'},sizeAt100};
+  assert.deepEqual(normalize(pen).points,points);
+  assert.throws(()=>normalize({...pen,sizeAt100:{width:80}}),/80.*400/);
+  assert.throws(()=>normalize({...doc.marks[0],writing:{font:'mashanzheng',size:2.5},sizeAt100:{fontSize:25}}),/字号.*25.*125/);
+  for(const invalid of [{},{width:0},{width:'400'},{width:400,zoom:.2},null])
+    assert.throws(()=>normalize({...box,sizeAt100:invalid}),/sizeAt100/);
+  assert.throws(()=>normalize({...box,zoom:.2}),/倍率/);
+  assert.throws(()=>documentOf({...doc,viewScale:10},true),/倍率/);
+});
 
 test('only standalone pen outlines can carry a local interactive page through drafts and replies',async t=>{
   const {root,board,document}=await workspace(t);

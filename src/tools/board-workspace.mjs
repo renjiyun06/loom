@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {crc32} from 'node:zlib';
 import {boardImageEdge,boardImageLimit} from '../web/board-images.mjs';
 import {root} from './paths.mjs';
-import {BoardError,changes,checkDocumentLayout,documentOf} from './chat-boards.mjs';
+import {BoardError,BoardSizeError,changes,checkDocumentLayout,checkRequestedSize,documentOf} from './chat-boards.mjs';
 import {boardContext,boardSummary,reviseWork,setBoardArchived} from './board-context.mjs';
 import {startBoardHistory,recordBoardTurn} from './board-versions.mjs';
 
@@ -107,10 +107,11 @@ function transaction(directory,operation) {
 
 // Only Loom can create a board. Neither the owning session nor the board ID
 // can be changed by a browser edit or by a returned document.
-export async function createWorkspaceBoard(directory,session,input) {
+export async function createWorkspaceBoard(directory,session,input,instruction) {
   if (typeof session!=='string' || !/^[A-Za-z0-9_][\w.-]{0,127}$/.test(session))
     fail(400,'画板需要所属会话。');
   const document=documentOf(input,true,{standalone:true});
+  checkRequestedSize(document,instruction);
   checkImages(directory,null,document);
   await checkDocumentLayout(document);
   const id=randomBytes(12).toString('hex');
@@ -289,12 +290,14 @@ export async function finishTurn(directory,token,answer,workUpdate,archive=false
     const submission=JSON.parse(before.submission);
     if (submission?.dictationId || (submission?.speechRanges?.length && !submission.correctedInstruction))
       fail(409,'画板语音说明尚未纠正。');
+    const submitted=JSON.parse(before.draft ?? before.document);
+    const instruction=submission?.correctedInstruction ?? submission?.instruction ?? '';
+    const selectedIds=JSON.parse(before.selected);
+    checkRequestedSize(document,instruction,submitted,selectedIds);
     const work=reviseWork(before.work,workUpdate,{sourceRevision:before.revision+1,sourceTurnId:token});
     delete work.discussedAt;
-    const submitted=JSON.parse(before.draft ?? before.document);
     work.lastTurn={revision:before.revision+1,submittedRevision:before.revision,
-      editedRevision:submission?.revision??before.revision-1,
-      instruction:submission?.correctedInstruction ?? submission?.instruction ?? '',selectedIds:JSON.parse(before.selected),
+      editedRevision:submission?.revision??before.revision-1,instruction,selectedIds,
       userChanges:changes(JSON.parse(before.document),submitted),changes:changes(submitted,document)};
     const now=Date.now(),snapshot=JSON.stringify(document),notes=JSON.stringify(work);
     recordBoardTurn(db,before,submission,work.lastTurn,snapshot,notes,now);
@@ -310,11 +313,17 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   try {
     const request=JSON.parse(readFileSync(0,'utf8'));
     const {operation,token,session,document,workUpdate}=request;
-    if (operation==='create') console.log(JSON.stringify(await createWorkspaceBoard(root,session,document)));
+    if (operation==='create') console.log(JSON.stringify(await createWorkspaceBoard(root,session,document,request.instruction)));
     else if (operation==='claim') console.log(JSON.stringify(claimTurn(root,token)));
     else if (operation==='transcribe') console.log(JSON.stringify(attachBoardSpeech(root,token,request.text)));
     else if (operation==='correct') console.log(JSON.stringify({instruction:correctBoardSpeech(root,token,request.corrections)}));
-    else if (operation==='finish') console.log(JSON.stringify(await finishTurn(root,token,document,workUpdate,request.archive)));
+    else if (operation==='finish') {
+      try { console.log(JSON.stringify(await finishTurn(root,token,document,workUpdate,request.archive))); }
+      catch (error) {
+        if (!(error instanceof BoardSizeError) || !request.allowCorrection) throw error;
+        console.log(JSON.stringify({sizeError:error.message}));
+      }
+    }
     else if (operation==='context') console.log(JSON.stringify(boardContext(root,request)));
     else if (operation==='fail') console.log(JSON.stringify(failTurn(root,token)));
     else fail(400,'不支持的画板请求。');

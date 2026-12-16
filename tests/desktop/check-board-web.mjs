@@ -86,6 +86,66 @@ const saved=()=>page.waitForFunction(()=>{
 });
 const read=()=>workspaceBoard(businessRoot,'main',id,'read').document.marks;
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1,JSON.stringify({actual:a,expected:b}));
+async function checkPaperScale(viewer) {
+  await page.click(viewer+' [aria-label="铺满画板区"]');
+  const surface=await box(viewer+' .board-surface');
+  const x=Math.round(surface.x+140), y=Math.round(surface.y+155);
+  const zoom=percent=>page.$eval(viewer,(b,p)=>b.zoom(50*p/100/b.scale),percent);
+  const baseline=read();
+  // Work on blank paper, clear of the clickable links from the preceding tests.
+  const center=await page.$eval(viewer,b=>{const old=b.center;b.center=[200,200];return old;});
+  for (const percent of [20,80,100]) {
+    await zoom(percent);
+    await page.mouse.move(x,y);
+    assert.equal(await pasteImage('body',false,400),true);
+    await saved();
+    const image=read().at(-1);
+    assert.equal(image.type,'image');
+    const selector=viewer+' [data-object="'+image.id+'"] image';
+    near((await box(selector)).width,400*percent/100);
+    await page.mouse.move(x+30,y+50);
+    assert.equal(await paste(address),true);
+    await page.$eval(viewer,v=>v.setMode('rectangle'));
+    await page.mouse.click(x+480,y+160);
+    await saved();
+    const [link,shape]=read().slice(-2);
+    assert.deepEqual([link.type,shape.type],['web','shape']);
+    assert.deepEqual([image,link,shape].map(m=>[m.width,m.height]),[[8,4],[4.8,1.2],[2.4,1.16]]);
+    await page.$eval(viewer,v=>v.setMode('text'));
+    await page.mouse.click(x+480,y+60);
+    await page.waitForSelector(viewer+' .board-text-editor textarea:focus');
+    await page.keyboard.type('ABC');
+    await page.keyboard.down('Shift');
+    await page.keyboard.press('Enter');
+    await page.keyboard.up('Shift');
+    await page.keyboard.type('ABC');
+    await page.click(viewer+' [data-tool="hand"]'); // On touch devices Enter adds a line.
+    await saved();
+    assert.equal(read().at(-1).text,'ABC\nABC');
+    await page.click(viewer+' .board-zoom-value');
+    near((await box(selector)).width,400);
+    near((await box(card+'[data-object="'+link.id+'"]')).width,240);
+    const [fontSize,lineHeight]=await page.$eval(viewer+' .board-annotation[data-object]',text=>{
+      const [first,second]=text.querySelectorAll('tspan');
+      return [parseFloat(getComputedStyle(text).fontSize)*text.getScreenCTM().a,
+        second.getBoundingClientRect().y-first.getBoundingClientRect().y];
+    });
+    near(fontSize,15);
+    near(lineHeight,20);
+    await zoom(percent);
+    await page.$eval(viewer,v=>v.setMode('rectangle'));
+    await drag(x+40,y+250,400,80);
+    await saved();
+    const manual=read().at(-1);
+    near(manual.width*50,400*100/percent);
+    near(manual.height*50,80*100/percent);
+    await page.$eval(viewer,v=>{for (let i=0;i<5;i++) v.undo();});
+    await saved();
+    assert.deepEqual(read(),baseline);
+  }
+  await page.$eval(viewer,(b,c)=>{b.center=c;b.zoom(1);},center);
+  await page.click(viewer+' [aria-label="还原画板窗口"]');
+}
 try {
   page.setDefaultTimeout(6000);
   page.on('pageerror',e=>errors.push(e.message));
@@ -101,6 +161,7 @@ try {
   });
   await page.goto(origin+'/#boards/main/'+id);
   await saved();
+  assert.equal(await page.$eval('.bs-editor loom-chat-board',v=>v.scale),50);
   const canvas=await box('.bs-editor .board-surface');
   const x=Math.round(canvas.x+80), y=Math.round(canvas.y+90);
   await page.mouse.move(x,y);
@@ -196,13 +257,18 @@ try {
   await page.mouse.move(right,bottom);
   assert.equal(await paste(site+'/blocked'),true);
   const clipped=await box(card+':last-child');
-  const k=Math.min(1,small.width/480,small.height/120);
+  const panel=await page.$eval('.bs-editor loom-chat-board',v=>({
+    width:v.surface.clientWidth,height:v.surface.clientHeight,zoom:v.scale/50,
+  }));
+  const magnification=panel.zoom*small.width/panel.width;
+  const k=Math.min(1,panel.width/480,panel.height/120);
   near(clipped.x,right); near(clipped.y,bottom);
-  near(clipped.width,240*k); near(clipped.height,60*k);
+  near(clipped.width,240*k*magnification); near(clipped.height,60*k*magnification);
   const link=card+':last-child';
   assert.deepEqual(await page.$eval(link,a=>[a.href,a.target,a.rel]),[site+'/blocked','_blank','noopener noreferrer']);
   await saved();
   assert.equal(read().length,2);
+  near(read().at(-1).width*50,240*k);
   assert.equal(await page.$eval(link+' strong',n=>n.textContent),new URL(site).host);
   assert.deepEqual(requests,[site+'/hours',site+'/blocked']);
   await page.mouse.move(small.x+26,small.y+48);
@@ -230,7 +296,8 @@ try {
   await saved();
   const large=await box(photo);
   near(large.width,2*large.height);
-  assert.ok(large.width<=small.width*.6+1 && large.x+large.width<small.x+small.width &&
+  near(large.width,Math.min(panel.width,panel.height*2)*.6*magnification);
+  assert.ok(large.x+large.width<small.x+small.width &&
     large.y+large.height<small.y+small.height);
   assert.equal(await page.$eval(photo,async el=>{
     const img=new Image();
@@ -249,6 +316,7 @@ try {
   await saved();
   const pasted=read().at(-1);
   assert.equal(pasted.type,'image');
+  near(pasted.width*50,180);
   const imageAPI=origin+'/api/board-space/main/'+id+'/images';
   const headers={Authorization:'Bearer '+loginSessions.issue(origin),Origin:origin};
   assert.equal((await fetch(imageAPI+'/'+pasted.asset)).status,401);
@@ -313,11 +381,12 @@ try {
   await page.tap(viewer+' [aria-label="退出全屏"]');
   await page.setViewport({width:1280,height:850,hasTouch:true});
   await page.click('#bsFit');
+  await checkPaperScale(viewer);
   await page.click('.bs-collapse');
   await checkPixels('loom-board-preview .diagram-image image');
   assert.deepEqual(errors,[]);
   assert.deepEqual(visits,[undefined,undefined]);
-  console.log('OK: link and image paste, alpha, pointer placement, selection, move/resize, undo, reload, previews, zoom and fallback.');
+  console.log('OK: paste, selection, move/resize, undo, reload, previews, rotation, 20/80/100% paper sizes and manual drags.');
 } catch (error) {
   console.error(page.url(),errors,requests,(await page.evaluate(()=>document.body.innerText)).slice(0,300));
   await snap('failure');

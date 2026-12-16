@@ -32,7 +32,7 @@ function textBounds(mark, style = getComputedStyle(document.documentElement)) {
 function markExtent(m, style) {
   if (m.type === 'stroke') return m.points;
   if (m.type === 'connector') return [];
-  if (m.type === 'web') m = linkBounds(m, paperUnit);
+  if (m.type === 'web') m = linkBounds(m);
   const [[x0,y0],[x1,y1]] = m.type === 'text' ? (m.writing ? writingBounds(m) : textBounds(m, style)) :
     [[m.x-m.width/2,m.y-m.height/2],[m.x+m.width/2,m.y+m.height/2]];
   return [[x0,y0],[x0,y1],[x1,y0],[x1,y1]];
@@ -71,6 +71,13 @@ export class BoardScene extends HTMLElement {
     const w = this.surface.clientWidth,
       h = this.surface.clientHeight;
     if (!doc || w < 1 || h < 1) return;
+    // A blank sheet has nothing to fit. Start the first drawing at actual size.
+    if (!doc.geometry?.nodes?.length && !marks.length && !geometryExtent?.length) {
+      this.center = [0, 0];
+      this.scale = paperUnit;
+      this.fitted = true;
+      return;
+    }
     const values = (!geometryExtent || doc.bodies?.length) && new Geometry().load(doc.geometry).evaluate();
     const pts = geometryExtent ? [...geometryExtent] : geometryBounds(values), owners = markOwners(doc.bodies);
     const style = getComputedStyle(this.surface);
@@ -98,7 +105,7 @@ export class BoardScene extends HTMLElement {
     );
     // A board containing just bookmarks needn't magnify a single link to fill the canvas.
     if (!doc.geometry?.nodes?.length && marks.length && marks.every(m => m.type === 'web')) {
-      const widest = Math.max(...marks.map(m => linkBounds(m, paperUnit).width));
+      const widest = Math.max(...marks.map(m => linkBounds(m).width));
       this.scale = Math.min(this.scale, linkSize.width / widest);
     }
     this.fitted = true;
@@ -315,7 +322,7 @@ export class BoardScene extends HTMLElement {
       } else if (mark.type === 'image') {
         item(renderImage(mark, project, this.scale, isSelected(mark.id), mark.id === resizeId, this.images), mark);
       } else if (mark.type === 'web') {
-        const bounds = linkBounds(mark, paperUnit);
+        const bounds = linkBounds(mark);
         const [x,y] = project([bounds.x, bounds.y]), w = bounds.width * this.scale, h = bounds.height * this.scale;
         const box = {x: x-w/2, y: y-h/2, width: w, height: h};
         // The editor paints the actual link in HTML. Keep only its measurable

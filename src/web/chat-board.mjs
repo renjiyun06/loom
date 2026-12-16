@@ -1,7 +1,7 @@
 import {Geometry, parentCount, intersections} from './vendor/chord-geometry.mjs';
 import {svg, shapes, paperUnit} from './board-diagram.mjs';
 import {BoardScene, textLineHeight, textMetrics} from './board-scene.mjs';
-import {BoardWebPages, linkBounds, linkSize} from './board-web.mjs';
+import {BoardWebPages, linkBounds, linkSize, paperLength, shapeSize} from './board-web.mjs';
 import {BoardRegions, regionBounds} from './board-regions.mjs';
 import {bodyPose, bodyToWorld, markOwners, worldToBody} from './board-bodies.mjs';
 import {writingFonts, prepareWriting, paintWriting, renderWriting, positionWritingInput} from './board-writing.mjs';
@@ -830,7 +830,7 @@ class ChatBoard extends BoardScene {
     const canvas = el('div', null, 'board-canvas');
     canvas.append(this.surface, this.spatialSlot, this.noteForm);
     if (r.standalone) {
-      this.webPages = new BoardWebPages(this, markId, paperUnit);
+      this.webPages = new BoardWebPages(this, markId);
       this.regions = new BoardRegions(this, iconButton);
     }
     stage.append(canvas, controls);
@@ -1811,8 +1811,8 @@ class ChatBoard extends BoardScene {
         shape: this.mode,
         x,
         y,
-        width: 120 / this.scale,
-        height: 58 / this.scale,
+        width: paperLength(shapeSize.width),
+        height: paperLength(shapeSize.height),
         label: '',
         appearance: this.appearance,
       });
@@ -1892,30 +1892,31 @@ class ChatBoard extends BoardScene {
         Object.assign(a.doc.marks.at(-1), {
           x: (ox + x) / 2,
           y: (oy + y) / 2,
-          width: Math.max(20 / this.scale, Math.abs(dx)),
-          height: Math.max(16 / this.scale, Math.abs(dy)),
+          width: Math.max(paperLength(20), Math.abs(dx)),
+          height: Math.max(paperLength(16), Math.abs(dy)),
         });
       } else {
         const mark = a.doc.marks.find((m) => m.id === a.id);
         if (a.action === 'resize' && mark.region) {
           const {left,top,width,height} = regionBounds(original.points);
-          const factor = Math.max(Math.min(1,24/(this.scale*Math.max(width,height))),
+          const factor = Math.max(Math.min(1,paperLength(24)/Math.max(width,height)),
             1+(dx*width-dy*height)/(width**2+height**2));
           mark.points = original.points.map(([u,v]) => [left+(u-left)*factor,top+(v-top)*factor]);
         } else if (a.action === 'resize') {
           const web = mark.type === 'web';
-          const bounds = web ? linkBounds(original, paperUnit) : original;
+          const bounds = web ? linkBounds(original) : original;
           const left = bounds.x - bounds.width / 2, top = bounds.y + bounds.height / 2;
           if (mark.type === 'image') {
             // Project the drag onto the diagonal, keeping the opposite corner fixed.
             const {width, height} = bounds;
-            const min = Math.min(1, 24 / (this.scale * Math.max(width, height)));
+            const min = Math.min(1, paperLength(24) / Math.max(width, height));
             const factor = Math.max(min, 1 + (dx * width - dy * height) / (width ** 2 + height ** 2));
             mark.width = width * factor;
             mark.height = height * factor;
           } else {
-            mark.width = Math.max(web ? Math.min(bounds.width, 144 / this.scale) : 20 / this.scale, bounds.width + dx);
-            mark.height = web ? mark.width * linkSize.height / linkSize.width : Math.max(16 / this.scale, bounds.height - dy);
+            mark.width = Math.max(Math.min(bounds.width, paperLength(web ? 144 : 20)), bounds.width + dx);
+            mark.height = web ? mark.width * linkSize.height / linkSize.width :
+              Math.max(Math.min(bounds.height, paperLength(16)), bounds.height - dy);
           }
           mark.x = left + mark.width / 2;
           mark.y = top - mark.height / 2;

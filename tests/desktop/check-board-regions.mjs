@@ -78,6 +78,19 @@ try {
   assert.deepEqual(read()[0].points,stroke.points);
   const orbit=await ready();
   assert.equal(await orbit.evaluate(()=>THREE.REVISION),'160');
+  const paper=await orbit.evaluate(()=>{
+    window.resizes=0;
+    addEventListener('regionresize',()=>resizes++);
+    return loomRegion.paper;
+  });
+  assert.ok(Math.abs(paper.width-428)<1 && Math.abs(paper.height-337)<1);
+  assert.ok(Math.abs(paper.width*paper.px-720)<.01);
+  for (const percent of [20,80,100]) {
+    await page.$eval(board,(b,p)=>b.zoom(p/2/b.scale),percent);
+    assert.deepEqual(await orbit.evaluate(()=>loomRegion.paper),paper);
+    assert.ok(Math.abs((await box(frameSelector)).width-paper.width*percent/100)<1);
+  }
+  assert.equal(await orbit.evaluate(()=>resizes),0);
   const pixels=()=>orbit.evaluate(()=>document.querySelector('canvas').toDataURL());
   const initial=await pixels();
   await delay(200);
@@ -98,6 +111,8 @@ try {
   const knob=await box(board+' [data-resize]');
   await drag(knob.x+5,knob.y+5,68,53);
   await saved();
+  await orbit.waitForFunction(w=>resizes>0 && loomRegion.paper.width>w,{},paper.width);
+  assert.equal(await orbit.evaluate(()=>parseFloat(document.documentElement.style.getPropertyValue('--loom-paper-px'))===loomRegion.paper.px),true);
   await click('缩小画布');
   assert.equal(orbit,await ready());
   assert.ok(paused===await pixels(),'editing preserves the running frame');

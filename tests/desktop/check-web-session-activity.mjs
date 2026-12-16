@@ -27,12 +27,6 @@ async function assertNoTooltips(page) {
   assert.deepEqual(tips, [], 'Unexpected hover tips');
 }
 
-async function openPhoneHeader(page) {
-  const grip = '#phoneHeaderGrip[aria-expanded="false"]';
-  if (await page.$eval('#phoneHeaderGrip', node => node.checkVisibility()) && await page.$(grip))
-    await page.click(grip);
-}
-
 async function openPhoneSessionMenu(page) {
   if (await page.$('#chatSessionMenu[hidden] .composer-session-actions')) await page.click('#chatSession');
 }
@@ -227,7 +221,6 @@ async function assertChatTypography(page, container, phone = false) {
 }
 
 async function assertComposerLayout(page, phone = false) {
-  if (phone) await openPhoneHeader(page);
   await assertSharedIcons(page);
   await assertRepositoryLink(page, phone);
   await assertChatTypography(page, '#chat', phone);
@@ -272,7 +265,7 @@ async function assertComposerLayout(page, phone = false) {
   assert.deepEqual(layout.microphone, layout.attachment, 'Chat microphone and attachment icons should be the same size');
   if (phone) {
     assert.equal(await page.$('#phoneChatHeader :is([href="#zhihu"], #openSettings, #newConversation)'), null);
-    assert.ok(layout.headerHeight > 0 && layout.headerHeight <= 112, JSON.stringify(layout));
+    assert.equal(layout.headerHeight, 44, JSON.stringify(layout));
     assert.ok(Math.abs(layout.headerBottom - layout.scrollTop) <= 1,
       'Phone chat history should begin directly under the session header: ' + JSON.stringify(layout));
   } else {
@@ -4072,6 +4065,7 @@ async function run() {
     ['/session-activity.js', ['session-activity.js', 'application/javascript']], ['/pickers.js', ['pickers.js', 'application/javascript']],
     ['/call-queue.js', ['call-queue.js', 'application/javascript']]]);
   for (const name of ['chat-board', 'board-diagram', 'board-scene', 'board-writing', 'board-replay',
+    'board-web', 'board-regions', 'board-region-samples', 'board-dictation',
     'board-tracks', 'board-ink', 'board-labels', 'board-label-layout', 'board-bodies', 'vendor/rough-4.6.6', 'vendor/chord-geometry']) {
     assets.set('/' + name + '.mjs', [name + '.mjs', 'application/javascript']);
   }
@@ -4428,48 +4422,43 @@ async function run() {
       await point('touchMove', x + dx, y + dy);
       await point('touchEnd');
     };
-    const grip = '#phoneHeaderGrip';
-    await shell.waitForSelector(grip, {visible:true});
-    const gripBounds = () => shell.$eval(grip, node => {
-      const r = node.getBoundingClientRect();
-      const history = document.querySelector('#messageScroll').getBoundingClientRect();
-      return {x:r.x+r.width/2, y:r.y+r.height/2, top:history.top, height:history.height};
-    });
-    assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
-    const folded = await gripBounds();
     const logo = '#phoneChatHeader > .workspace-brand img';
-    assert.equal(await shell.$eval(logo, img => img.checkVisibility()), false);
-    assert.equal(folded.top, 24);
-    await swipe(folded.x, folded.y, 1, 47);
+    const checkPinned = async () => {
+      const bar = await shell.$eval('#phoneChatHeader', header => {
+        const bounds = header.getBoundingClientRect();
+        const tools = [...header.querySelectorAll('.workspace-link')];
+        return {
+          height: bounds.height,
+          gap: document.getElementById('messageScroll').getBoundingClientRect().top - bounds.bottom,
+          tools: tools.map(tool => tool.id),
+          reachable: tools.every(tool => {
+            const r = tool.getBoundingClientRect();
+            return r.width >= 44 && r.height >= 44 &&
+              tool.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          }),
+        };
+      });
+      assert.deepEqual(bar, {height:44, gap:0, tools:['navBoards', 'openGlobalSettings', 'repoLink'], reachable:true});
+    };
     await shell.waitForSelector(globalSettings, {visible:true});
-    const expanded = await gripBounds();
-    assert.ok(expanded.top - folded.top >= 32);
-    assert.equal(folded.height - expanded.height, expanded.top - folded.top);
+    await checkPinned();
     assert.ok(await shell.$eval(logo, img => {
       const button = img.parentElement.getBoundingClientRect(), box = img.getBoundingClientRect();
       return img.naturalWidth > 0 && box.width === 28 && button.width >= 44 && button.height >= 44 &&
         button.left < 16 && button.right <= document.querySelector('#phoneChatTools').getBoundingClientRect().left;
     }), 'The phone header keeps the logo to the left of its tools');
-    await swipe(expanded.x, expanded.y, 1, -34);
-    await shell.waitForSelector(globalSettings, {hidden:true});
-    await shell.waitForSelector(logo, {hidden:true});
-    assert.deepEqual(await gripBounds(), folded);
+    await swipe(120, 22, 1, 47);
+    await swipe(120, 35, 1, -29);
     await swipe(110, 180, 0, 55);
-    assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
-    await shell.focus(grip);
-    await shell.keyboard.press('Enter');
-    await shell.waitForSelector(globalSettings, {visible:true});
+    await checkPinned();
+    await shell.focus(globalSettings);
     await shell.keyboard.press('Escape');
-    await shell.waitForSelector(globalSettings, {hidden:true});
     await shell.type('#messageInput', '稍后继续');
-    await shell.$eval('#messageInput', el => el.blur());
-    await shell.tap(grip);
     await shell.tap('#messageInput');
-    await shell.waitForSelector(globalSettings, {hidden:true});
+    await checkPinned();
+    await shell.$eval('#messageInput', el => el.blur());
     await swipe(14, 180, 85, 4);
     assert.equal(await shell.$('dialog[open]'), null);
-    assert.equal(await shell.$eval(grip, node => node.ariaExpanded), 'false');
-    await shell.tap(grip);
     assert.equal(await shell.$('#phoneChatTools :is([href="#zhihu"], #openSettings, #newConversation)'), null);
     await assertRepositoryLink(shell, true);
     await shell.tap(globalSettings);
@@ -4489,6 +4478,7 @@ async function run() {
     await shell.waitForSelector('#chatSessionMenu[hidden] #newConversation:enabled');
     assert.equal(contextResets, 1);
     assert.equal(await shell.$eval('#messageInput', input => input.value), '稍后继续');
+    await checkPinned();
     await touch.detach();
 
     const original = chatEntryIds.slice();
@@ -4498,6 +4488,7 @@ async function run() {
       await shell.setViewport({width, height, isMobile:true, hasTouch:true});
       await shell.reload();
       await shell.waitForSelector('#chatOptions [data-id="' + ids.at(-1) + '"]');
+      await checkPinned();
       await shell.tap('#chatSession');
       await shell.keyboard.press('End');
       assert.ok(await shell.$eval('#chatSessionMenu', menu => {
@@ -5100,7 +5091,7 @@ async function run() {
     assert.equal(await shell.$eval('#messageInput', el => el.value), '主会话草稿');
     assert.equal(await shell.$('#chat [data-id="cedar-update-assistant"]'), null);
     await shell.setViewport({width: 390, height: 844});
-    await shell.waitForSelector('#phoneHeaderGrip', {visible:true});
+    await shell.waitForSelector('#phoneChatTools #navBoards', {visible:true});
     await shell.waitForSelector('#composer #chatIdentity #chatSession', {visible:true});
     await checkMode('default', 'eli5');
     await verifyPickerPosition();
@@ -6463,7 +6454,6 @@ async function run() {
           .map(node => node.id || node.localName));
       assert.deepEqual(highlighted, [], 'Tapping a control or its nested icon or label must not flash a background');
       const button = '#openGlobalSettings';
-      await openPhoneHeader(shell);
       const rest = await controlPaint(shell, button);
       const {x, y} = await shell.$eval(button, node => {
         const rect = node.getBoundingClientRect();
@@ -6477,10 +6467,7 @@ async function run() {
       await shell.waitForSelector('#globalSettingsDialog[open]');
       await shell.tap('#closeGlobalSettings');
       await shell.waitForSelector('#globalSettingsDialog', {hidden: true});
-      await openPhoneHeader(shell);
       assert.deepEqual(await controlPaint(shell, button), rest, 'Tapping settings must not leave a mouse highlight');
-      await shell.tap('#phoneHeaderGrip');
-      await shell.waitForSelector('#phoneHeaderGrip[aria-expanded="false"]');
     }
     if (width === 320 || width === 390) await assertPhoneHistory(width);
     if (width === 390) await assertPhoneBusiness();

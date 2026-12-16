@@ -198,8 +198,7 @@ try {
       });
       await mobile.setCookie({name: '__Host-loom-web', value: token, url: origin, secure: true, path: '/'});
       await mobile.goto(origin);
-      await mobile.waitForSelector('#phoneHeaderGrip', {visible: true});
-      await mobile.tap('#phoneHeaderGrip');
+      await mobile.waitForSelector('#phoneChatTools #openGlobalSettings', {visible: true});
       await mobile.tap('#phoneChatTools #openGlobalSettings');
       await mobile.waitForSelector('#globalSettingsDialog[open]', {visible: true});
       await mobile.tap('#closeGlobalSettings');

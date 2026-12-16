@@ -27,7 +27,6 @@ const composer = $("composer");
 const composerSlot = $("phoneComposerSlot");
 const phoneChatHeader = $("phoneChatHeader");
 const phoneChatTools = $("phoneChatTools");
-const phoneHeaderGrip = $("phoneHeaderGrip");
 const sessionToolbar = $("sessionToolbar");
 const globalSettingsButton = $("openGlobalSettings");
 const repoLink = $("repoLink");
@@ -783,46 +782,6 @@ function restoreChatPosition(position) {
   $("jumpButton").hidden = false;
 }
 
-if (phoneHeaderGrip) bindPhoneHeader();
-
-function setPhoneHeaderExpanded(open) {
-  if (!phoneChatTools || phoneChatTools.hidden === !open) return;
-  if (!open && phoneChatTools.contains(document.activeElement)) phoneHeaderGrip.focus({preventScroll:true});
-  phoneChatTools.hidden = !open;
-  phoneHeaderGrip.setAttribute("aria-expanded", String(open));
-  phoneHeaderGrip.setAttribute("aria-label", open ? "收起顶部工具栏" : "展开顶部工具栏");
-}
-
-function bindPhoneHeader() {
-  let start, dragged = false;
-  phoneHeaderGrip.addEventListener("pointerdown", event => {
-    if (!event.isPrimary || event.button !== 0) return;
-    start = {id:event.pointerId, x:event.clientX, y:event.clientY};
-    dragged = false;
-    phoneHeaderGrip.setPointerCapture(event.pointerId);
-  });
-  phoneHeaderGrip.addEventListener("pointerup", event => {
-    if (start?.id !== event.pointerId) return;
-    const dx = Math.abs(event.clientX - start.x), dy = event.clientY - start.y;
-    dragged = Math.max(dx, Math.abs(dy)) >= 8;
-    if (Math.abs(dy) >= 16 && Math.abs(dy) > dx) setPhoneHeaderExpanded(dy > 0);
-    start = null;
-  });
-  phoneHeaderGrip.addEventListener("lostpointercapture", () => { start = null; });
-  phoneHeaderGrip.addEventListener("click", event => {
-    if (!dragged || event.detail === 0) setPhoneHeaderExpanded(phoneChatTools.hidden);
-  });
-  phoneChatHeader.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !phoneChatTools.hidden) {
-      setPhoneHeaderExpanded(false);
-      phoneHeaderGrip.focus({preventScroll:true});
-    }
-  });
-  $("chat").addEventListener("click", event => {
-    if (!phoneChatHeader.contains(event.target)) setPhoneHeaderExpanded(false);
-  });
-}
-
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
@@ -869,7 +828,6 @@ function syncWorkspacePage() {
       }
       links.append(globalSettingsButton, repoLink);
       updateChatLabels();
-      if (focused && phoneChatTools.contains(focused)) setPhoneHeaderExpanded(true);
       focused?.focus({preventScroll: true});
     }
   }
@@ -879,7 +837,6 @@ function syncWorkspacePage() {
     history.replaceState({...history.state, chatId: workspaceChatId}, "");
   }
   const changed = workspacePage !== page;
-  if (!chat || !authenticated || !phoneNavigation.matches) setPhoneHeaderExpanded(false);
   const nextReader = authenticated && extensionPanel ? "floating" : authenticated && chat ? "chat" :
     business && chatBeforePanel && !phoneNavigation.matches ? "business" : null;
   const readerChanged = nextReader !== readingSurface;
@@ -891,7 +848,7 @@ function syncWorkspacePage() {
   readingSurface = nextReader;
   chatPane.hidden = !chat || Boolean(extensionPanel);
   if (changed && chat && authenticated && phoneNavigation.matches && !document.hidden) {
-    phoneHeaderGrip?.focus({preventScroll:true});
+    phoneChatHeader?.focus({preventScroll:true});
   }
   $("activityPage").hidden = !activity;
   if ($("boardSpace")) $("boardSpace").hidden = !boards;

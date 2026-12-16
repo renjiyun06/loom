@@ -2215,44 +2215,17 @@ loom-chat-board .board-voice { --voice-strip-width: min(12rem, 60vw, calc(100cqi
     grid-area: 1 / 1;
     margin-inline-start: max(.15rem, env(safe-area-inset-left));
   }
-  .phone-chat-header:has(> .phone-header-grip[aria-expanded="false"]) > .workspace-brand {
-    display: none;
-  }
   #businessPage > .workspace-brand {
     align-self: flex-start;
     margin-inline-start: max(.15rem, env(safe-area-inset-left));
   }
-  .phone-header-grip {
-    position: relative;
-    z-index: 1;
-    grid-area: 1 / 1 / auto / -1;
-    justify-self: center;
-    display: grid;
-    place-items: center;
-    width: 4.5rem;
-    height: 1.5rem;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    touch-action: none;
-    cursor: pointer;
-  }
-  .phone-header-grip::before {
-    content: "";
-    width: 1.75rem;
-    height: .1875rem;
-    border-radius: 1rem;
-    background: var(--scrollbar-thumb);
-  }
-  .phone-header-grip[aria-expanded="true"] { grid-row: 2; height: .75rem; }
-  .phone-header-grip[aria-expanded="true"]::after { content: ""; position: absolute; inset: 0 0 -.75rem; }
   .phone-chat-tools {
     grid-area: 1 / 2;
     display: flex;
     justify-content: flex-end;
     align-items: center;
     min-width: 0;
-    padding: .22rem max(.6rem, env(safe-area-inset-right)) .22rem max(.65rem, env(safe-area-inset-left));
+    padding-inline: max(.65rem, env(safe-area-inset-left)) max(.6rem, env(safe-area-inset-right));
   }
   /* Adding another board reference must keep the canvas under the user's finger. */
   .draft-board-context .attachment-list { max-width: 100%; flex-wrap: nowrap; overflow-x: auto; }

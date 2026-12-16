@@ -795,8 +795,6 @@ try {
   // The simulated phone starts with a fresh layout, independent of this desktop's saved panel width.
   await page.evaluate(()=>localStorage.removeItem('loom:board-space:2'));
   await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
-  await page.waitForSelector('#phoneHeaderGrip',{visible:true});
-  await page.tap('#phoneHeaderGrip');
   await page.waitForSelector('#phoneChatTools #navBoards',{visible:true});
   await page.tap('#navBoards');
   await page.waitForSelector(card+' svg [data-object]');

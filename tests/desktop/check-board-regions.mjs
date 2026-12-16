@@ -101,6 +101,7 @@ try {
   await snap('cube');
   await page.mouse.click(cx,cy,{count:2});
   await page.waitForSelector(frameSelector+':not([inert])');
+  assert.equal(await box(board+' .board-edit-actions'),null);
   await page.mouse.click(cx,cy);
   await delay(120);
   const paused=await pixels();
@@ -108,6 +109,7 @@ try {
   assert.ok(paused===await pixels(),'click pauses the cube');
   await page.keyboard.press('Escape');
   await page.waitForSelector(frameSelector+'[inert]');
+  await page.waitForSelector(board+' .board-edit-actions',{visible:true});
   await drag(cx,cy,45,25);
   await saved();
   assert.notDeepEqual(read()[0].points,stroke.points);
@@ -170,7 +172,7 @@ try {
   await page.waitForSelector(frameSelector+':not([inert])');
   await page.touchscreen.tap(mx,my);
   await custom.waitForFunction(()=>document.querySelector('button').textContent==='已点击');
-  await page.click(board+' .board-region-exit');
+  await page.touchscreen.tap(Math.round(polygon.x+3),Math.round(polygon.y+3));
   await page.waitForSelector(frameSelector+'[inert]');
   await page.reload();
   await saved();
@@ -281,6 +283,7 @@ try {
   await page.waitForSelector(talk+'[data-skin=sky] .talk-answer');
   assert.deepEqual(await page.$$eval(talk+' .talk-answer',els=>els.map(e=>e.textContent)),[answer,'第二次回复']);
   await enter();
+  assert.equal(await box(board+' .board-edit-actions'),null);
   await page.keyboard.sendCharacter('信号如何？');
   await page.keyboard.press('Enter');
   const radio=await waitCall(4);
@@ -289,6 +292,8 @@ try {
   await finishTurn(businessRoot,radio.token,radio.turn.document,null,false,'清楚！');
   await page.waitForSelector(talk+'[data-skin=sky][data-signal=received] .talk-answer');
   await page.keyboard.press('Escape');
+  await page.waitForSelector(talk+'[inert]');
+  await page.waitForSelector(surface+':focus');
   await page.reload();
   await page.waitForSelector(talk+'[data-skin=sky] .talk-answer');
   await click('选择');

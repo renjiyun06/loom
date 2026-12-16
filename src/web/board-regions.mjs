@@ -184,17 +184,10 @@ export class BoardRegions {
     this.layer=document.createElement('div');
     this.layer.className='board-region-layer';
     board.surface.before(this.layer);
-    this.exit=document.createElement('button');
-    this.exit.type='button';
-    this.exit.className='board-region-exit';
-    this.exit.textContent='退出互动';
-    this.exit.setAttribute('aria-keyshortcuts','Escape');
-    this.exit.hidden=true;
-    this.exit.onclick=()=>this.leave(true);
     this.editButton=iconButton('互动区域','code-xml',()=>this.edit(),'用这段笔迹框住网页、游戏或三维场景');
     this.playButton=iconButton('进入互动','play',()=>this.enter(board.selected),'双击区域进入，Esc 退出');
     this.playButton.setAttribute('aria-keyshortcuts','Enter');
-    board.editActions.prepend(this.exit,this.playButton,this.editButton);
+    board.editActions.prepend(this.playButton,this.editButton);
   }
   connect() {
     window.addEventListener('message',this.receive);
@@ -207,7 +200,7 @@ export class BoardRegions {
     for(const item of this.items.values()) this.remove(item);
   }
   outside = e => {
-    if (this.active && e.target!==this.exit && !this.active.frame.contains(e.target)) this.leave();
+    if (this.active && !this.active.frame.contains(e.target)) this.leave();
   };
   syncDialogs(pending,busy) {
     this.pending=pending;
@@ -221,7 +214,6 @@ export class BoardRegions {
     const item=this.active;
     if (!item) return;
     this.active=null;
-    this.exit.hidden=true;
     item.frame.inert=true;
     item.port?.postMessage({type:'active',value:false});
     this.board.status();
@@ -233,7 +225,7 @@ export class BoardRegions {
     if(!item.ready) return this.board.webPages.report(item.failed?'区域加载失败，请检查内容。':'互动区域正在加载。',true);
     this.leave();
     this.active=item;
-    this.exit.hidden=false;
+    item.frame.setAttribute('aria-keyshortcuts','Escape');
     item.frame.inert=false;
     this.board.status();
     if (item.talk) {

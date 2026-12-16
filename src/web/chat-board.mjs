@@ -1544,7 +1544,8 @@ class ChatBoard extends BoardScene {
     this.linkButton.hidden = !editing || !this.termId || !(this.termTargets.length || terms[0].references?.length);
     this.linkButton.disabled = r.conflict || this.termTargets.length > 32;
     this.linkButton.setAttribute('aria-label', this.termTargets.length ? '关联公式项' : '解除关联');
-    this.editActions.hidden = this.viewOnly || [...this.editActions.children].every(control => control.hidden);
+    this.editActions.hidden = this.viewOnly || !!this.regions?.active ||
+      [...this.editActions.children].every(control => control.hidden);
     this.auxiliaryToggle.hidden = !r.doc?.geometry.nodes.some(node => node.auxiliary);
     this.auxiliaryToggle.setAttribute('aria-pressed', String(this.showAuxiliary));
     for (const b of this.styles.children) {

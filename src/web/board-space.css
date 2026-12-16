@@ -300,8 +300,6 @@ loom-board-preview svg {
 loom-board-preview polygon.board-region { fill: #16304c; }
 .board-region-layer + .board-surface polygon.board-region { fill: transparent; }
 .board-surface[data-mode=select] polygon.board-region.selected { stroke: var(--focus-line); }
-.board-edit-actions:has(.board-region-exit:not([hidden])) > :not(.board-region-exit) { display: none; }
-.board-region-exit { padding: .3rem .55rem; white-space: nowrap; color: var(--ink); }
 .board-region-dialog {
   color: var(--ink); background: var(--surface); width: min(30rem, 94vw); max-height: 90dvh;
   padding: 1.25rem; border: var(--border-width) solid var(--line); border-radius: var(--radius-dialog);
@@ -318,7 +316,7 @@ loom-board-preview polygon.board-region { fill: #16304c; }
 .board-region-dialog footer { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .25rem; }
 .board-region-dialog [value=clear] { margin-inline-end: auto; }
 .board-region-dialog [value=apply] { color: var(--background); background: var(--ink); }
-:is([data-replaying], [data-spatial-inline]) :is(.board-region-layer, .board-region-exit) { display: none; }
+:is([data-replaying], [data-spatial-inline]) .board-region-layer { display: none; }
 .board-paste-feedback:not(:empty) {
   position: absolute; bottom: .75rem; left: 50%; transform: translateX(-50%); pointer-events: none;
   width: max-content; max-width: 90%; padding: .35rem .65rem; border-radius: var(--radius-md);

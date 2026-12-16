@@ -86,6 +86,8 @@ loom-board-preview svg {
 .bs-toolbar button:disabled { opacity: var(--disabled-opacity); }
 #bsFindToggle[aria-expanded=true] { background: var(--active); }
 #bsZoom { min-width: 2.8rem; font-variant-numeric: tabular-nums; font-size: var(--type-caption); }
+#bsZoom:disabled { opacity: 1; }
+#bsZoomLock[aria-pressed=true] { color: var(--accent); background: var(--active); }
 #bsOut, #bsFit { border-inline-start: var(--border-width) solid var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
 #bsFind, #bsNotice {
   position: absolute; display: flex; gap: .5rem; align-items: center; padding: .45rem .65rem;
@@ -148,7 +150,9 @@ loom-board-preview svg {
 .bs-editor [data-fullscreen] .board-maximize { display: none; }
 /* Leave room for both display controls and playback at the minimum panel width. */
 @container board (max-width: 19rem) {
-  .bs-editor .board-command-items:has(.board-replay-open:not([hidden])) { --board-tool-size: 1.5rem; }
+  .bs-editor .board-command-items .board-head { margin-inline-start: 0; padding-inline-start: 0; }
+  .bs-editor .board-command-items .board-play { margin-inline-start: 0; }
+  .bs-editor .board-command-items .board-play::before { display: none; }
 }
 /* Without the popover top layer, transformed ancestors would trap the fixed editor inside its tile. */
 :is(#bsCanvas, #bsWorld, .bs-tile):has(loom-chat-board[data-fullscreen="page"]:not([popover])) {

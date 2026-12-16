@@ -395,7 +395,7 @@ try {
         closed: board.moreButton.ariaExpanded === 'false' && !board.palette.checkVisibility(),
         right: canvas.right - zoom.right, top: zoom.top - canvas.top,
         bottom: canvas.bottom - dock.bottom, offset: (canvas.left + canvas.right - dock.left - dock.right) / 2,
-        inside: dock.width < canvas.width && zoom.bottom < dock.top && rect('.board-stage').height === canvas.height,
+        inside: dock.width < canvas.width && zoom.left >= canvas.left && zoom.bottom < dock.top && rect('.board-stage').height === canvas.height,
         labels: [...board.querySelectorAll('.board-command-items button')].filter(b => b.checkVisibility()).map(b => b.ariaLabel),
         tools: [...board.querySelectorAll('.board-tools button')].filter(b => b.checkVisibility()).map(b => b.ariaLabel),
       };
@@ -403,7 +403,7 @@ try {
     assert.equal(layout.replay, hasReplay);
     assert.ok(layout.closed && layout.inside && Math.abs(layout.offset) <= 1 &&
       [layout.top, layout.right, layout.bottom].every(n => n > 0 && n <= 12), JSON.stringify(layout));
-    for (const label of ['缩小画布', '放大画布', '适应画布']) assert.ok(layout.labels.includes(label));
+    for (const label of ['缩小画布', '放大画布', '锁定画布缩放', '适应画布']) assert.ok(layout.labels.includes(label));
     assert.equal(layout.labels.includes('回放绘制过程'), hasReplay);
     assert.ok(layout.labels.includes('全屏') || layout.labels.includes('退出全屏'));
     assert.deepEqual(layout.tools, ['手形', '选择', '画笔', '文字', '矩形', '椭圆', '菱形', '箭头', '更多工具']);
@@ -566,6 +566,22 @@ try {
   await page.waitForFunction((s, initial) => document.querySelector(s + ' .board-zoom-value').textContent !== initial, {}, panel, fittedPercentage);
   assert.equal(await chatScroll(), beforeZoom);
   const zoomedPercentage = await percentage();
+  const zoomLock = boardButton('锁定画布缩放');
+  await page.click(zoomLock);
+  const lockedView = await page.$eval(panel, b => [b.scale, ...b.center]);
+  for (const view of [panel, gallery]) {
+    assert.deepEqual(await page.$eval(view, b => [
+      b.scale, b.zoomLock.ariaPressed, b.zoomLock.querySelector('use').getAttribute('href'),
+      b.querySelectorAll('.board-zoom button:disabled').length,
+    ]), [lockedView[0], 'true', '#lucide-lock', 4]);
+  }
+  await page.hover(surface);
+  const lockedScroll = await chatScroll();
+  await page.mouse.wheel({deltaY: 120});
+  assert.equal(await chatScroll(), lockedScroll);
+  assert.deepEqual(await page.$eval(panel, b => [b.scale, ...b.center]), lockedView);
+  await page.click(zoomLock);
+  assert.equal(await page.$eval(zoomLock + ' use', e => e.getAttribute('href')), '#lucide-lock-open');
   await page.focus('#messageInput');
   await page.hover(surface);
   await page.$eval('#messageScroll', el => { el.scrollTop = Math.min(el.scrollTop, el.scrollHeight - el.clientHeight - 80); });
@@ -996,6 +1012,14 @@ try {
       type,
       touchPoints: offset.map((d, i) => ({x: cx + d, y: cy, id: i + 1})),
     });
+  await page.tap(zoomLock);
+  const beforePinch = await page.$eval(panel, b => b.center);
+  await touch('touchStart', [-24, 24]);
+  await touch('touchMove', [-36, 60]);
+  await touch('touchEnd', []);
+  assert.equal(await scale(), oldScale);
+  assert.notDeepEqual(await page.$eval(panel, b => b.center), beforePinch);
+  await page.tap(zoomLock);
   await touch('touchStart', [-24, 24]);
   await touch('touchMove', [-48, 48]);
   await touch('touchEnd', []);

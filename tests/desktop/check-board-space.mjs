@@ -168,6 +168,21 @@ try {
   for (let i=0;i<3;i++) await page.click('#bsOut');
   assert.equal(await page.$eval('#bsZoom',n=>n.textContent),'55%');
   const viewAt55=await overview(), neighborAt55=await box(secondary);
+  await page.click('#bsZoomLock');
+  assert.ok(await page.$eval('#bsZoomLock',b=>b.ariaPressed==='true' &&
+    ['bsIn','bsOut','bsZoom','bsFit'].every(id=>document.getElementById(id).disabled)));
+  await page.focus('#bsCanvas');
+  for (const key of ['=', '-', '0']) await page.keyboard.press(key);
+  const wheelOver=async selector=>{
+    await page.hover(selector);
+    await page.$eval(selector,n=>{
+      window.wheelHandled=new Promise(resolve=>n.addEventListener('wheel',e=>resolve(e.defaultPrevented),{once:true}));
+    });
+    await page.mouse.wheel({deltaY:-120});
+    assert.equal(await page.evaluate(()=>window.wheelHandled),true);
+  };
+  await wheelOver('#bsCanvas');
+  assert.equal(await overview(),viewAt55);
   for (let cycle=0;cycle<2;cycle++) {
     await page.click(card+' .bs-title');
     await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
@@ -202,6 +217,7 @@ try {
     await page.click(primary+' .bs-collapse');
     assert.equal(await overview(),viewAt55);
   }
+  await page.click('#bsZoomLock');
   await page.click('#bsZoom');
   await page.click('#bsIn');
   const magnified=await overview();
@@ -1099,6 +1115,12 @@ try {
   await page.click(primary+' .board-zoom-value');
   for(let i=0;i<3;i++) await page.click(primary+' [aria-label="缩小画布"]');
   const canvas=primary+' .board-surface', textInput=primary+' .board-text-editor textarea';
+  const boardLock=' [aria-label="锁定画布缩放"]';
+  await page.click(primary+boardLock);
+  const lockedCamera=await camera(primary);
+  await wheelOver(canvas);
+  assert.deepEqual(await camera(primary),lockedCamera);
+  assert.equal(await page.$eval('#bsZoomLock',b=>b.ariaPressed),'false');
   await checkHand(primary);
   const textTarget=primary+' .bs-editor [data-object="mA"]';
   const handStart=await box(textTarget);
@@ -1122,13 +1144,18 @@ try {
   const primaryView=await camera(primary);
   assert.equal(primaryView[0],'51%');
   assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read'),afterTyping);
+  await page.click('#bsZoomLock');
   await page.reload();
   await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
   assert.deepEqual(await camera(primary),primaryView);
+  assert.equal(await page.$eval(primary+boardLock,b=>b.ariaPressed),'true');
+  assert.equal(await page.$eval('#bsZoomLock',b=>b.ariaPressed),'true');
+  await page.click('#bsZoomLock');
   assert.equal(await page.$eval('#bsZoom',el=>el.textContent),'100%');
   await page.click(primary+' .bs-collapse');
   await openForEdit(secondary,other);
   assert.deepEqual(await camera(secondary),secondaryView);
+  assert.equal(await page.$eval(secondary+boardLock,b=>b.ariaPressed),'false');
   await page.click(secondary+' .bs-collapse');
   await openForEdit(primary,card);
   assert.deepEqual(await camera(primary),primaryView);
@@ -1136,6 +1163,8 @@ try {
   await page.click(primary+' [data-tool="rectangle"]');
   await drag(cx,cy,110,55);
   await page.waitForSelector(primary+' .diagram-paper');
+  assert.deepEqual(await camera(primary),primaryView);
+  await page.click(primary+boardLock);
   assert.equal(await box(textInput),null);
   await waitForDraft();
   await checkSubmit('send');

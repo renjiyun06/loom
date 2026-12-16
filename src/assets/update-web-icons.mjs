@@ -8,7 +8,7 @@ const names = [
   'activity', 'archive', 'arrow-down', 'arrow-left', 'arrow-right', 'brain', 'check', 'chevron-down', 'chevron-left', 'chevron-right', 'chevron-up',
   'circle', 'circle-alert', 'circle-question-mark', 'clock', 'code-xml', 'component', 'database',
   'ellipsis-vertical', 'eye', 'eye-off', 'file', 'file-pen-line', 'file-text', 'folder', 'globe', 'image', 'inbox', 'keyboard',
-  'layers', 'list-checks', 'mail', 'message-square', 'message-square-reply', 'message-square-text', 'mic', 'minus',
+  'layers', 'list-checks', 'lock', 'lock-open', 'mail', 'message-square', 'message-square-reply', 'message-square-text', 'mic', 'minus',
   'network', 'panel-left', 'paperclip', 'pause', 'play', 'plus', 'radar', 'rotate-ccw', 'rotate-cw', 'scan', 'search', 'send', 'settings',
   'shrink', 'terminal', 'thumbs-up', 'volume-2', 'volume-off', 'wrench', 'x',
   'diamond', 'dot', 'drafting-compass', 'ellipse', 'equal', 'git-commit-horizontal', 'line-squiggle',

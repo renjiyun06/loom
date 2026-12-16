@@ -1,5 +1,5 @@
 import {BoardScene} from './board-scene.mjs';
-import {mountBoardEditor} from './chat-board.mjs';
+import {mountBoardEditor, syncZoomLock} from './chat-board.mjs';
 import {boardDictation} from './board-dictation.mjs';
 import {boardCardSize} from './board-web.mjs';
 import {BoardImages} from './board-images.mjs';
@@ -61,19 +61,19 @@ export function createBoardSpace(activityClient) {
   const openKey=storageKey+':open';
   let opened=new Map();
   try { opened=new Map(JSON.parse(sessionStorage.getItem(openKey) ?? '[]')); } catch {}
-  let camera, positions={}, sizes={}, undo, filter='', beforeFilter, generation=0;
+  let camera, zoomLocked=false, positions={}, sizes={}, undo, filter='', beforeFilter, generation=0;
   const cards=new Map(), pointers=new Map();
   const waiting=new Set();
   let gesture, loading=0, loaded=false, route, requested, front, level=0;
   const columns=()=>Math.max(1,Math.floor((canvas.clientWidth-gap)/stepX));
   const grid=i=>[i%columns()*stepX,Math.floor(i/columns())*stepY];
   const origin=()=>{
-    const k=Math.max(.35,Math.min(1,(canvas.clientWidth-32)/width));
+    const k=zoomLocked ? camera.k : Math.max(.35,Math.min(1,(canvas.clientWidth-32)/width));
     return {x:Math.round((canvas.clientWidth-(columns()*stepX-gap)*k)/2),y:24,k};
   };
   function remember() {
     if (!camera) return;
-    const layout={positions,sizes,camera:filter ? beforeFilter : camera};
+    const layout={positions,sizes,camera:filter ? beforeFilter : camera,zoomLocked};
     try {localStorage.setItem(storageKey,JSON.stringify(layout));} catch { /* Private browsing. */ }
   }
   function restore() {
@@ -81,11 +81,16 @@ export function createBoardSpace(activityClient) {
       const saved=JSON.parse(localStorage.getItem(storageKey));
       if (saved?.positions && [saved.camera.x,saved.camera.y,saved.camera.k].every(Number.isFinite)) {
         camera={...saved.camera,k:constrain(saved.camera.k)};
+        zoomLocked=saved.zoomLocked===true;
         positions=saved.positions;
         sizes=saved.sizes ?? {};
       }
     } catch { /* Use the initial grid. */ }
     camera??=origin();
+    updateZoomLock();
+  }
+  function updateZoomLock() {
+    syncZoomLock($('ZoomLock'),zoomLocked,[$('Out'),$('Zoom'),$('In'),$('Fit')]);
   }
   function paint() {
     const {x,y,k}=camera;
@@ -94,7 +99,7 @@ export function createBoardSpace(activityClient) {
     canvas.style.backgroundSize=pitch+'px '+pitch+'px';
     canvas.style.backgroundPosition=(x-pitch/2)+'px '+(y-pitch/2)+'px';
     $('Zoom').textContent=(k<.01 ? '<1' : Math.round(k*100))+'%';
-    $('Zoom').setAttribute('aria-label','当前缩放 '+$('Zoom').textContent+'，还原缩放');
+    $('Zoom').setAttribute('aria-label','当前缩放 '+$('Zoom').textContent+(zoomLocked ? '，已锁定' : '，还原缩放'));
     $('Undo').hidden=!undo || !!filter;
     $('Arrange').disabled=!!filter || !cards.size;
   }
@@ -120,11 +125,12 @@ export function createBoardSpace(activityClient) {
     paint();
   }
   function zoom(scale,at={x:canvas.clientWidth/2,y:canvas.clientHeight/2},from=at) {
-    const k=constrain(scale);
+    const k=zoomLocked ? camera.k : constrain(scale);
     camera={k,x:at.x-(from.x-camera.x)*k/camera.k,y:at.y-(from.y-camera.y)*k/camera.k};
     paint();
   }
   function fit() {
+    if (zoomLocked) return;
     const shown=[...cards.values()].filter(tile=>!tile.hidden);
     if (!shown.length) return;
     const xs=shown.map(tile=>tile.point[0]),ys=shown.map(tile=>tile.point[1]);
@@ -156,6 +162,7 @@ export function createBoardSpace(activityClient) {
   $('Arrange').onclick=arrange;
   $('Undo').onclick=()=>{
     if (!undo) return;
+    if (zoomLocked) undo.camera.k=camera.k;
     ({camera,positions,opened}=undo);
     undo=null;
     layout(); remember(); rememberOpen();
@@ -164,6 +171,12 @@ export function createBoardSpace(activityClient) {
   $('In').onclick=()=>{zoom(camera.k*1.22);remember();};
   $('Out').onclick=()=>{zoom(camera.k/1.22);remember();};
   $('Zoom').onclick=()=>{camera=origin();paint();remember();};
+  $('ZoomLock').onclick=()=>{
+    zoomLocked=!zoomLocked;
+    if (zoomLocked && filter) beforeFilter.k=camera.k;
+    updateZoomLock();
+    paint(); remember();
+  };
   search.oninput=()=>{
     const query=search.value.trim().toLowerCase();
     if (query===filter) return;
@@ -548,7 +561,7 @@ export function createBoardSpace(activityClient) {
   canvas.addEventListener('wheel',e=>{
     if (e.defaultPrevented || e.target.closest('.bs-panel')) return;
     e.preventDefault();
-    if (!camera || gesture) return;
+    if (!camera || zoomLocked || gesture) return;
     zoom(camera.k*Math.exp(-Math.sign(e.deltaY)*.12),local(e));remember();
   },{passive:false});
   // The editor can redraw and detach the original SVG target on pointerdown.

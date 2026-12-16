@@ -314,6 +314,12 @@ function iconButton(label, icon, action, hint) {
   button.append(buttonIcon(icon));
   return button;
 }
+export function syncZoomLock(button, locked, controls) {
+  button.setAttribute('aria-pressed', String(locked));
+  button.setAttribute('aria-description', locked ? '已锁定当前比例，再按一次解锁' : '防止滚轮或双指手势改变缩放比例');
+  button.querySelector('use').setAttribute('href', locked ? '#lucide-lock' : '#lucide-lock-open');
+  for (const control of controls) control.disabled = locked;
+}
 function controlGroup(label, cls) {
   const group = el('div', null, cls);
   group.setAttribute('role', 'group');
@@ -775,16 +781,20 @@ class ChatBoard extends BoardScene {
     const zoom = controlGroup('画布缩放', 'board-zoom');
     this.zoomValue = btn('100%', () => this.zoom(paperUnit / this.scale));
     this.zoomValue.className = 'board-zoom-value';
+    this.zoomLock = iconButton('锁定画布缩放', 'lock-open', () => this.toggleZoomLock());
     zoom.append(
       iconButton('缩小画布', 'minus', () => this.zoom(0.8)),
       this.zoomValue,
       iconButton('放大画布', 'plus', () => this.zoom(1.25)),
+      this.zoomLock,
       iconButton('适应画布', 'scan', () => {
         this.fit();
         this.draw();
         this.rememberView();
       }),
     );
+    this.zoomControls = [...zoom.children].filter(button => button !== this.zoomLock);
+    syncZoomLock(this.zoomLock, this.zoomLocked, this.zoomControls);
     foot.append(this.statusNode, this.retry);
     const commands = controlGroup('画板操作', 'board-commands');
     const controls = el('div', null, 'board-controls'), stage = el('div', null, 'board-stage');
@@ -907,7 +917,7 @@ class ChatBoard extends BoardScene {
       }
       if (touches.size < 2) return;
       const {mid, distance} = touchPair();
-      this.scale = Math.max(1e-10, Math.min(1e8, (pinch.scale * distance) / pinch.distance));
+      if (!this.zoomLocked) this.scale = Math.max(1e-10, Math.min(1e8, (pinch.scale * distance) / pinch.distance));
       const p = this.world(mid);
       this.center = [this.center[0] + pinch.anchor[0] - p[0], this.center[1] + pinch.anchor[1] - p[1]];
       if (this.viewOnly) this.savedView = true;
@@ -937,7 +947,7 @@ class ChatBoard extends BoardScene {
       (e) => {
         if (!this.viewOnly && !this.matches(':focus-within')) return;
         e.preventDefault();
-        if (this.drag?.action === 'marquee' || this.drag?.action === 'move-selection') return;
+        if (this.zoomLocked || this.drag?.action === 'marquee' || this.drag?.action === 'move-selection') return;
         this.zoom(Math.exp(-Math.sign(e.deltaY) * 0.15), this.location(e));
       },
       {passive: false},
@@ -1555,6 +1565,7 @@ class ChatBoard extends BoardScene {
   restoreView() {
     this.center = [0, 0];
     this.scale = paperUnit;
+    this.zoomLocked = false;
     this.fitted = this.savedView = false;
     this.viewKey = 'loom-board-view:1:' + this.record.chat + '/' + this.record.id;
     try {
@@ -1564,6 +1575,7 @@ class ChatBoard extends BoardScene {
           view.scale < 1e-10 || view.scale > 1e8) return;
       this.center = view.center;
       this.scale = view.scale;
+      this.zoomLocked = view.zoomLocked === true;
       this.fitted = this.savedView = true;
     } catch { /* Without a saved view, fit once when the surface has a size. */ }
   }
@@ -1571,10 +1583,26 @@ class ChatBoard extends BoardScene {
     if (!this.fitted || this.replay || !this.record.doc) return;
     this.savedView = true;
     try {
-      localStorage.setItem(this.viewKey, JSON.stringify({center: this.center, scale: this.scale}));
+      localStorage.setItem(this.viewKey, JSON.stringify({center: this.center, scale: this.scale, zoomLocked: this.zoomLocked}));
     } catch { /* Retain the current view in memory when storage is unavailable. */ }
   }
+  toggleZoomLock() {
+    if (!this.fitted || !this.record.doc || this.replay) return;
+    const locked = !this.zoomLocked;
+    // The same board can be open in a message and the gallery. They share one saved view.
+    for (const view of this.record.views) {
+      view.zoomLocked = locked;
+      if (locked) {
+        view.scale = this.scale;
+        view.fitted = view.savedView = true;
+      }
+      syncZoomLock(view.zoomLock, locked, view.zoomControls);
+      view.draw();
+    }
+    this.rememberView();
+  }
   fit() {
+    if (this.zoomLocked) return;
     // Reserve space above and below for the dock, point labels and selection handles.
     const inset = Math.min(this.surface.clientHeight / 3, this.moreButton.offsetHeight + 40);
     this.fitDocument(this.record.doc, undefined, undefined, Math.max(31, inset));
@@ -1590,6 +1618,7 @@ class ChatBoard extends BoardScene {
     ];
   }
   zoom(f, at) {
+    if (this.zoomLocked) return;
     const p = at && this.world(at);
     this.scale = Math.max(1e-10, Math.min(1e8, this.scale * f));
     if (p) {
@@ -1606,9 +1635,10 @@ class ChatBoard extends BoardScene {
         !this.matches(':focus-within') && (!this.inView || nextAutoReplay() === this.record)) return;
     const percent = Math.round((this.scale / paperUnit) * 100);
     const percentText = percent < 1 ? '<1%' : percent + '%';
-    if (this.zoomValue.textContent !== percentText || !this.zoomValue.hasAttribute('aria-label')) {
+    const zoomLabel = '当前缩放 ' + percentText + (this.zoomLocked ? '，已锁定' : '，恢复到 100%');
+    if (this.zoomValue.getAttribute('aria-label') !== zoomLabel) {
       this.zoomValue.textContent = percentText;
-      this.zoomValue.setAttribute('aria-label', '当前缩放 ' + percentText + '，恢复到 100%');
+      this.zoomValue.setAttribute('aria-label', zoomLabel);
     }
     const preview = this.record.preview?.drag;
     const doc = preview && preview.original === this.record.doc ? preview.doc : this.record.doc;

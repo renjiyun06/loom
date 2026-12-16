@@ -2071,6 +2071,8 @@ loom-chat-board .board-voice { --voice-strip-width: min(12rem, 60vw, calc(100cqi
   .shell { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
   .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  /* WebKit can size the implicit column to the longest unbroken attachment name. */
+  .chat .message-list { grid-template-columns: minmax(0, 1fr); }
 }
 :where(.chat, .bc-standing-chat, .bs-panel) {
   .phone-composer-slot[inert] { max-height: 0; visibility: hidden; overflow: clip; }

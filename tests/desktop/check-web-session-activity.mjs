@@ -5278,11 +5278,28 @@ async function run() {
     // A home-screen launch creates a fresh document at the manifest start URL.
     await shell.goto(origin + 'empty-fixture');
     await shell.setViewport({width: 390, height: 844, isMobile: true, hasTouch: true, deviceScaleFactor: 3});
+    const filename = 'long-attachment-name-'.repeat(5) + '.pdf';
+    canvasConversation = {messages: [...messages,
+      {id:'long-file', sequence:65, role:'user', text:'查看附件', attachments:[{id:'report', name:filename}]},
+      {id:'wide-table', sequence:66, role:'assistant', text:'| 一 | 二 | 三 | 四 | 五 | 六 |\n|---|---|---|---|---|---|\n| 1 | 2 | 3 | 4 | 5 | 6 |'},
+    ]};
     const manifest = JSON.parse(fs.readFileSync(path.join(root, 'src/web/manifest.webmanifest'), 'utf8'));
     await shell.goto(new URL(manifest.start_url, origin).href);
-    await shell.waitForSelector(row('fixture-63'));
+    await shell.waitForSelector(row('wide-table') + ' .message-table');
     await atBottom();
     await assertPhoneChatStaysAtBottom(shell);
+    // A long attachment in an earlier row must not widen the entire conversation.
+    const widthCheck = await shell.$eval('#messageScroll', scroll => {
+      const file = scroll.querySelector('[data-id="long-file"] .attachment-name');
+      const table = scroll.querySelector('[data-id="wide-table"] .message-table');
+      scroll.scrollLeft = table.scrollLeft = 50;
+      return {
+        overflow: scroll.scrollWidth - scroll.clientWidth, left: scroll.scrollLeft,
+        tablePans: table.scrollLeft > 0, truncated: file.scrollWidth > file.clientWidth,
+        download: file.closest('a').download,
+      };
+    });
+    assert.deepEqual(widthCheck, {overflow:0, left:0, tablePans:true, truncated:true, download:filename});
     // An explicit notification target still takes priority over opening at the bottom.
     canvasConversation = {messages: messages.map((m, i) => i === 11 ? {...m, id:'early-assistant'} : m)};
     await shell.goto(origin + '?replyChat=main&replyId=early#chat');

@@ -3,8 +3,8 @@ import {lineStroke} from './board-ink.mjs';
 import {layoutBoardLabels} from './board-labels.mjs';
 import {svg, renderShape, renderImage, renderConnector, paperUnit} from './board-diagram.mjs';
 import {linkBounds, linkSize} from './board-web.mjs';
-import {insideDisk, regionBounds, regionPoster, skyPilot, isBackdrop} from './board-regions.mjs';
-import {dialogSkin, dialogTurns, regionSamples, isStation} from './board-region-samples.mjs';
+import {insideDisk, regionBounds, regionPoster, skyPilot, isBackdrop, isOverlay} from './board-regions.mjs';
+import {dialogSkin, dialogTurns, regionSamples, isStation, isEngine} from './board-region-samples.mjs';
 import {renderWriting, writingBounds} from './board-writing.mjs';
 import {bodyPose, bodyToWorld, markOwners} from './board-bodies.mjs';
 
@@ -92,7 +92,16 @@ function regionCover(region, pts, captured) {
     scene.append(rect(x,y,width,height,base));
     const disk=insideDisk(pts.map(([u,v])=>[u-x,v-y]),width,height);
     const emblem=svg('g',{transform:'translate('+(x+disk.x)+' '+(y+disk.y)+') scale('+disk.radius/50+')'});
-    if (isStation(region)) {
+    if (isEngine(region)) {
+      const w=width/100,h=height/20;
+      scene.append(rect(x,y,width,height,'#ffa857'),rect(x+w,y+h,98*w,18*h,'#25334f',w),
+        rect(x+5*w,y+3*h,16*w,2*h,'#ffdb8b'),
+        svg('circle',{cx:x+9*w,cy:y+11*h,r:Math.min(5*w,5*h),fill:'#72d7c7'}));
+      ['#6ee9cc','#7fcfff','#c295ff','#ffc072'].forEach((color,i)=>{
+        const x0=x+(16+i*20)*w;
+        scene.append(rect(x0,y+7*h,18*w,10*h,'#0b2038',w),rect(x0+2*w,y+13*h,14*w,h,color));
+      });
+    } else if (isStation(region)) {
       const u=width/100,v=height/72;
       scene.append(rect(x,y,width,height,'#ffb458'),
         rect(x+3*u,y+3*v,94*u,66*v,'#293e60',2*u),
@@ -432,13 +441,14 @@ export class BoardScene extends HTMLElement {
         item(t, mark);
       } else if (mark.region) {
         const pts = mark.points.map(project);
-        const backdrop=isBackdrop(mark.region);
+        const backdrop=isBackdrop(mark.region),overlay=isOverlay(mark.region);
         const shape = svg(backdrop?'polyline':'polygon', {points: pts.map(p => p.join(',')).join(' '),
           class: 'board-stroke board-region', 'aria-label': mark.region.title});
         const title = svg('title');
-        title.textContent = mark.region.title + (backdrop?'':isStation(mark.region)?' · 双击查看完整记录':' · 双击进入互动');
+        title.textContent = mark.region.title + (backdrop || isEngine(mark.region)?'':isStation(mark.region)?' · 双击查看完整记录':' · 双击进入互动');
         shape.append(title);
-        if (!this.regions) {
+        if (overlay) shape.classList.add('board-overlay');
+        if (!this.regions && !overlay) {
           const cover=regionCover(mark.region,pts,this.posters?.get(mark.id)?.src);
           if (cover) fragment.append(cover);
         }

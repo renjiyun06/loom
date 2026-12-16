@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {chromiumPath} from '../../src/tools/chromium.mjs';
 import {root} from '../../src/tools/paths.mjs';
 import {createWorkspaceBoard,workspaceBoard,claimTurn,finishTurn,failTurn} from '../../src/tools/board-workspace.mjs';
-import {dialogHTML} from '../../src/web/board-region-samples.mjs';
+import {dialogHTML,regionSamples} from '../../src/web/board-region-samples.mjs';
 import {createHandler} from '../../src/web/server.mjs';
 import {LoginSessions} from '../../src/web/login-sessions.mjs';
 
@@ -23,6 +23,7 @@ server.on('request',createHandler({origin,username:'test',passwordSalt:'00'.repe
     dispatchBoard:async token=>calls.push({token,turn:claimTurn(businessRoot,token)})}));
 const browser=await puppeteer.launch({executablePath:chromiumPath(),headless:true,pipe:true,args:['--enable-unsafe-swiftshader']});
 const page=await browser.newPage(), errors=[];
+let loadReads=0;
 const board='.bs-editor loom-chat-board', surface=board+' .board-surface';
 const frameSelector=board+' .board-region-layer iframe';
 const dialog=board+' .board-region-dialog';
@@ -57,6 +58,12 @@ try {
   page.on('request',req=>{
     const url=new URL(req.url());
     if(url.origin!==origin) return req.abort();
+    if(url.pathname==='/api/board-space/machine-load') {
+      loadReads++;
+      return req.respond({contentType:'application/json',body:JSON.stringify({
+        cpu:21+loadReads,memory:50,used:2**32,capacity:2**33,disk:0,gpu:null,received:512,sent:2048,
+      })});
+    }
     if(url.pathname.startsWith('/api/') && !/^\/api\/(state|board-space)(\/|$)/.test(url.pathname))
       return req.respond({contentType:'application/json',body:'{}'});
     return req.continue();
@@ -333,6 +340,30 @@ try {
   await page.waitForSelector(cold+' .board-region-cover image',{visible:true});
   assert.equal(await page.$eval(cold+' .board-region-cover image',n=>n.getAttribute('href')),poster);
   assert.equal(await page.$(cold+' :is(script,iframe,textarea,canvas,button)'),null);
+  // An overlay has no separate outline/thumbnail. Only the native meter
+  // receives readings. Collapsing the editor cancels its next request.
+  assert.equal(loadReads,0);
+  const overlay={...scene,id:'mStars',region:{title:'星路',html:'<meta name="loom-overlay"><canvas></canvas>'}};
+  const gauges={id:'mMeter',type:'stroke',points:[[-6,1.5],[6,1.5],[6,-1.5],[-6,-1.5]],
+    region:regionSamples.find(r=>r.title==='云海动力舱')};
+  const instrument=await createWorkspaceBoard(businessRoot,'main',{title:'动力舱',marks:[portable,overlay,gauges]});
+  const meterLink='#boards/main/'+instrument.id, host='.bs-tile:has(.bs-cover[href="'+meterLink+'"])';
+  await page.goto(origin+'/'+meterLink);
+  await page.reload();
+  await page.waitForSelector(host+' .board-engine[data-running]');
+  assert.deepEqual(await page.$$eval(host+' .engine-gauge strong',rows=>rows.map(n=>n.textContent)),['22%','50%','—','0%']);
+  assert.equal(await page.$eval(host+' .board-overlay',n=>getComputedStyle(n).stroke),'none');
+  await page.waitForFunction(sel=>document.querySelector(sel)?.getAttribute('d')?.includes('L'),{},host+' .engine-gauge path');
+  if (await page.$(host+' [data-maximized]')) await page.keyboard.press('Escape');
+  await page.click(host+' .bs-collapse');
+  await page.waitForSelector(host+' loom-board-preview .board-region-cover');
+  assert.equal(await page.$$eval(host+' .board-region-cover',els=>els.length),2);
+  const stopped=loadReads;
+  await delay(2300);
+  assert.equal(loadReads,stopped);
+  await page.click(host+' .bs-cover');
+  await page.waitForSelector(host+' .board-engine[data-running]');
+  assert.ok(loadReads>stopped);
   assert.equal(calls.length,4);
   assert.deepEqual(errors,[]);
   console.log('OK: board regions, clipping, game, Three.js, keyboard, resize, dialog, retry, radio and static covers.');

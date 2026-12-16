@@ -1,4 +1,4 @@
-import {regionSamples,dialogTurns,dialogSkin,dialogHTML,isStation} from './board-region-samples.mjs';
+import {regionSamples,dialogTurns,dialogSkin,dialogHTML,isStation,isEngine} from './board-region-samples.mjs';
 import {paperUnit} from './board-web.mjs';
 
 // Only a raster data URL may cross from an authored region to the overview.
@@ -14,6 +14,10 @@ export function regionPoster(html) {
 // controls by moving to the interaction layer on a double click.
 export function isBackdrop(region) {
   return region?.html.replace(posterHeader,'').startsWith('<meta name="loom-backdrop">');
+}
+
+export function isOverlay(region) {
+  return region?.html.startsWith('<meta name="loom-overlay">');
 }
 
 // Coordinates stay in the ordinary pen stroke. Closing it never changes its samples.
@@ -240,6 +244,69 @@ function createStation(session) {
   return {frame,render};
 }
 
+function throughput(n) {
+  if (!Number.isFinite(n)) return '—';
+  if (n<1024) return n+' B/s';
+  if (n<1048576) return Math.round(n/1024)+' KiB/s';
+  return (n/1048576).toFixed(1)+' MiB/s';
+}
+
+// Each cylinder has a fixed 0–100 scale. Missing samples break the trace
+// instead of suggesting that the device was idle.
+function createEngine(board) {
+  const frame=document.createElement('section');
+  frame.className='board-engine';
+  frame.setAttribute('aria-label','云海动力舱 · 整机负载');
+  frame.innerHTML=`
+    <header><strong>整机负载</strong><span></span><b></b><b></b></header>
+    <div class="engine-instruments">
+      <svg class="engine-rotor" viewBox="-32 -32 64 64" aria-hidden="true">
+        <circle r="30" fill="#081b34" stroke="#cb8149" stroke-width="3"/>
+        <g fill="#65d8cc" stroke="#153456">
+          ${Array.from({length:8},(_,i)=>'<path transform="rotate('+i*45+')" d="M-2 -6 Q-18 -23 -3 -26 L8 -25 Q1 -20 3 -8 Z"/>').join('')}
+        </g>
+        <circle r="8" fill="#ffc56b" stroke="#793f45" stroke-width="3"/>
+        <circle r="3" fill="#fff8c2"/>
+      </svg>
+    </div>`;
+  const [info,rx,tx]=frame.querySelectorAll('header > :not(strong)');
+  const instruments=frame.querySelector('.engine-instruments');
+  const gauges=[['cpu','CPU'],['memory','内存'],['gpu','GPU'],['disk','磁盘']].map(([key,label])=>{
+    const meter=document.createElement('div');
+    meter.className='engine-gauge';
+    meter.innerHTML='<div><span></span><strong></strong></div><svg viewBox="0 0 120 26" preserveAspectRatio="none" aria-hidden="true"><path/></svg><i></i>';
+    meter.querySelector('span').textContent=label;
+    instruments.append(meter);
+    const value=meter.querySelector('strong'), trace=meter.querySelector('path');
+    const history=[];
+    return sample=>{
+      const n=sample?.[key], ok=Number.isFinite(n);
+      if (!sample) history.length=0;
+      else history.push(ok?n:null);
+      if (history.length>30) history.shift();
+      value.textContent=ok?n+'%':'—';
+      meter.style.setProperty('--level',(ok?n:0)+'%');
+      meter.toggleAttribute('data-hot',ok && n>=90);
+      trace.setAttribute('d',history.map((v,i)=>{
+        if (v===null) return '';
+        return (history[i-1]==null?'M':'L')+(120*i/Math.max(1,history.length-1))+' '+(24-v*.22);
+      }).join(' '));
+    };
+  });
+  function render(sample) {
+    const gib=n=>(n/1073741824).toFixed(1);
+    info.textContent=sample ? '内存 '+gib(sample.used)+' / '+gib(sample.capacity)+' GiB' :
+      sample===null?'暂时离线，正在重连':'正在采样…';
+    rx.textContent='↓ '+throughput(sample?.received);
+    tx.textContent='↑ '+throughput(sample?.sent);
+    frame.toggleAttribute('data-running',Number.isFinite(sample?.cpu));
+    frame.style.setProperty('--rotation',8/(1+(sample?.cpu || 0)/8)+'s');
+    for (const draw of gauges) draw(sample);
+  }
+  render();
+  return {frame,disconnect:board.watchLoad(frame,render)};
+}
+
 export class BoardRegions {
   constructor(board, iconButton) {
     this.board=board;
@@ -289,7 +356,7 @@ export class BoardRegions {
   }
   enter(id) {
     const item=this.items.get(id);
-    if (isBackdrop(item?.region)) return;
+    if (item?.engine || isBackdrop(item?.region)) return;
     if (item?.station) {
       this.leave();
       return this.board.openActivity();
@@ -313,6 +380,7 @@ export class BoardRegions {
   remove(item) {
     if (this.active===item) this.leave();
     this.items.delete(item.id);
+    item.engine?.disconnect();
     item.port?.close();
     item.frame.remove();
   }
@@ -325,7 +393,7 @@ export class BoardRegions {
   }
   receive = async event => {
     if(event.data!=='loom-region-ready' || event.origin!=='null' || event.ports.length!==1) return;
-    const item=[...this.items.values()].find(i=>!i.talk && !i.station && i.frame.contentWindow===event.source);
+    const item=[...this.items.values()].find(i=>i.frame instanceof HTMLIFrameElement && i.frame.contentWindow===event.source);
     if(!item || item.port) return;
     const port=item.port=event.ports[0];
     port.onmessage=({data})=>{
@@ -350,17 +418,19 @@ export class BoardRegions {
     const outline=mark.points.map(([x,y])=>[(x-left)/width*w,(top-y)/height*h]);
     const turns=dialogTurns(mark.region);
     const station=isStation(mark.region) && this.board.openActivity ? createStation(this.board.dialogSession) : null;
-    if (station || (turns && this.board.sendDialog)) {
-      const talk=turns && createDialog(this.board,mark.id,dialogSkin(mark.region)), {frame}=station || talk;
+    const engine=isEngine(mark.region) && this.board.watchLoad ? createEngine(this.board) : null;
+    if (engine || station || (turns && this.board.sendDialog)) {
+      const talk=turns && createDialog(this.board,mark.id,dialogSkin(mark.region)), {frame}=engine || station || talk;
       if (station) station.render(this.recent,this.connection);
       frame.inert=true;
       frame.style.clipPath='polygon('+outline.map(([x,y])=>x/w*100+'% '+y/h*100+'%').join(',')+')';
-      const item={id:mark.id,region:mark.region,frame,w,h,outline,talk,turns,station,ready:true};
+      const item={id:mark.id,region:mark.region,frame,w,h,outline,talk,turns,station,engine,ready:true};
       this.items.set(mark.id,item);
       this.layer.append(frame);
       return item;
     }
     const frame=document.createElement('iframe');
+    if (isOverlay(mark.region)) frame.style.background='transparent';
     frame.inert=true;
     frame.loading='lazy';
     frame.title=mark.region.title;
@@ -413,7 +483,7 @@ export class BoardRegions {
       }
       const [x,y]=this.board.screen([left,top]);
       item.frame.title=mark.region.title;
-      if (item.talk || item.station) {
+      if (item.talk || item.station || item.engine) {
         item.frame.style.width=w+'px';
         item.frame.style.height=h+'px';
         item.frame.style.transform='translate('+x+'px,'+y+'px) scale('+scale/paperUnit+')';
@@ -428,7 +498,7 @@ export class BoardRegions {
     const enabled=mark?.type==='stroke' && !record.doc?.spatial && !viewOnly && !record.conflict &&
       noteForm.hidden && !record.doc?.bodies?.some(b=>b.marks.includes(mark.id)) && regionBounds(mark.points);
     this.editButton.hidden=!enabled;
-    this.playButton.hidden=!enabled || !mark.region || isBackdrop(mark.region);
+    this.playButton.hidden=!enabled || !mark.region || isBackdrop(mark.region) || isEngine(mark.region);
     if (viewOnly || record.conflict) {
       if (record.conflict || !this.active?.talk) this.leave();
       this.dialog?.close();
@@ -516,7 +586,7 @@ export class BoardRegions {
       modal.close();
       board.setMode('select');
       board.commit(doc,next.id);
-      if (keep && !isBackdrop(region)) board.webPages.report(isStation(region)
+      if (keep && !isBackdrop(region) && !isEngine(region)) board.webPages.report(isStation(region)
         ? '双击信号站查看完整活动记录。' : '双击进入互动，按 Esc 或点区域外退出。',true);
     };
     modal.onkeydown=e=>e.stopPropagation();

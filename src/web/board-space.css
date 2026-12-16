@@ -167,7 +167,7 @@ loom-board-preview svg {
   background-image: radial-gradient(var(--line) .75px, transparent .9px);
 }
 .board-region-layer:not(:empty) + .board-surface { position: relative; background: transparent; }
-.board-region-layer :is(iframe,.board-talk,.board-station) {
+.board-region-layer :is(iframe,.board-talk,.board-station,.board-engine) {
   display: block; position: absolute; top: 0; left: 0; border: 0; transform-origin: 0 0;
   pointer-events: none; background: white;
 }
@@ -381,6 +381,69 @@ loom-board-preview svg {
   .board-station .station-line > :last-child, .board-station header span { display: none; }
   .board-station header strong { font-size: 16px; letter-spacing: 0; }
 }
+.board-region-layer .board-engine {
+  box-sizing: border-box; display: grid; grid-template: auto minmax(0,1fr) / minmax(0,1fr);
+  gap: 6px; padding: 13px 19px 18px; container-type: size; overflow: hidden;
+  font: 600 15px/1.25 system-ui,sans-serif; font-variant-numeric: tabular-nums;
+  color: #d7eaf5; white-space: nowrap;
+  background: linear-gradient(#ffd378 0 6%,#e58b42 7% 89%,#a74f40 90% 94%,#512c41 94%);
+  box-shadow: inset 0 0 0 3px #341f38;
+}
+.board-engine::before {
+  content: ""; position: absolute; inset: 9px 11px 14px; border-radius: 9px;
+  background: linear-gradient(145deg,#3d546f,#232e4f 55%,#354560);
+  box-shadow: 0 0 0 3px #613041,inset 0 2px #7e91a3,inset 0 -3px #0c1c34,0 4px #ffbe64;
+}
+.board-engine header {
+  position: relative; display: flex; align-items: center; gap: 14px; padding: 2px 9px;
+  color: #c4d9ec; font-size: 14px;
+}
+.board-engine header strong {
+  font-size: 17px; font-weight: 800; color: #ffdb85; letter-spacing: 2px; text-shadow: 0 2px #141b36;
+}
+.board-engine header b { font: bold 15px/1.2 Consolas,monospace; color: #9edcfe; }
+.board-engine header b:first-of-type { margin-left: auto; color: #79f8d2; }
+.engine-instruments {
+  position: relative; display: grid; gap: 9px; align-items: center; padding: 0 4px 5px;
+  grid-template-columns: 64px repeat(4,minmax(0,1fr));
+}
+.engine-rotor { width: 64px; filter: drop-shadow(0 2px #12152b); }
+@media (prefers-reduced-motion:no-preference) {
+  .board-engine[data-running] .engine-rotor g { animation: engine-spin var(--rotation) linear infinite; }
+}
+@keyframes engine-spin { to { transform: rotate(360deg); } }
+.engine-gauge {
+  --fuel: #61f0c9; display: grid; grid-template-rows: auto minmax(0,1fr) 6px;
+  gap: 3px; align-self: stretch; min-height: 0; padding: 6px 10px 8px;
+  background: linear-gradient(#0a1930,#143951); border-radius: 6px;
+  box-shadow: 0 0 0 2px #0c112a,0 3px #718599,inset 0 1px #386483;
+}
+.engine-gauge:nth-of-type(2) { --fuel: #82d9ff; }
+.engine-gauge:nth-of-type(3) { --fuel: #d3a5ff; }
+.engine-gauge:nth-of-type(4) { --fuel: #ffd07a; }
+.engine-gauge[data-hot] { --fuel: #ff8978; }
+.engine-gauge > div { display: flex; justify-content: space-between; align-items: center; }
+.engine-gauge strong { color: var(--fuel); font: bold 21px/1.2 Consolas,monospace; }
+.engine-gauge svg {
+  width: 100%; height: 100%; min-height: 0;
+  background: repeating-linear-gradient(0deg,#6392a71e 0 1px,transparent 1px 7px);
+}
+.engine-gauge path { fill: none; stroke: var(--fuel); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.engine-gauge i {
+  background: repeating-linear-gradient(90deg,transparent 0 5px,#0c2539 5px 7px),
+    linear-gradient(90deg,var(--fuel) var(--level),#325172 var(--level));
+}
+@container (width < 530px) {
+  .engine-rotor,.board-engine header span { display: none; }
+  .engine-instruments { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; }
+  .engine-gauge { padding: 4px; }
+  .engine-gauge > div { flex-wrap: wrap; }
+}
+@container (width < 370px) {
+  .board-engine header b { display: none; }
+  .engine-instruments { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+.board-region.board-overlay:not(.selected) { stroke: none; }
 loom-board-preview .board-region { fill: none; }
 loom-board-preview .board-region-cover { pointer-events: none; }
 loom-board-preview .board-region-cover .sky-eyes { animation: none; }

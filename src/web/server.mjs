@@ -33,6 +33,7 @@ import {listBoards, workspaceBoard, boardImage, failTurn, pendingTurns} from '..
 import {boardImageLimit} from './board-images.mjs';
 import {boardWebURL} from './board-web.mjs';
 import {createLinkMetadata} from './board-link-metadata.mjs';
+import {machineLoad} from './machine-load.mjs';
 import {decisionUsage} from '../tools/decision-usage.mjs';
 import {model as decisionModel} from '../tools/jev.mjs';
 import {narrationAudio} from '../tools/board-narration.mjs';
@@ -859,6 +860,8 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     if (url.pathname === '/api/board-space' || url.pathname.startsWith('/api/board-space/')) {
       if (request.headers['sec-fetch-site'] === 'cross-site' || (request.headers.origin && request.headers.origin !== requestOrigin))
         throw new WebError(403,'请求来源不匹配。');
+      if (url.pathname==='/api/board-space/machine-load' && method==='GET')
+        return respond(response,200,machineLoad());
       if (method==='GET' && ['/api/board-space','/api/board-space/archived'].includes(url.pathname))
         return respond(response,200,{boards:listBoards(businessRoot,url.pathname.endsWith('/archived'))});
       if (url.pathname === '/api/board-space/link-metadata' && method === 'POST') {

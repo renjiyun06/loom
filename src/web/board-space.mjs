@@ -62,9 +62,58 @@ class BoardPreview extends BoardScene {
 }
 customElements.define('loom-board-preview',BoardPreview);
 
+// A single outstanding read serves all visible engine panels. An iframe
+// never receives these readings, and collapsed previews never subscribe.
+function machineFeed({api,onUnauthorized}) {
+  const listeners=new Set();
+  let request,timer;
+  async function read() {
+    const controller=request=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),5500);
+    let sample=null;
+    try { sample=await api('board-space/machine-load',{signal:controller.signal}); }
+    catch (error) {
+      if (error.status===401) onUnauthorized();
+    } finally { clearTimeout(timeout); }
+    if (controller!==request) return;
+    request=null;
+    timer=setTimeout(read,2000);
+    for (const render of listeners) render(sample);
+  }
+  return (frame,render)=>{
+    let visible=false;
+    function sync() {
+      if (visible && !document.hidden) {
+        listeners.add(render);
+        if (!request && !timer) read();
+      } else if (listeners.delete(render)) {
+        if (!listeners.size) {
+          clearTimeout(timer);
+          request?.abort();
+          timer=request=null;
+        }
+        render(undefined);
+      }
+    }
+    const observer=new IntersectionObserver(entries=>{
+      visible=entries.at(-1).isIntersecting;
+      sync();
+    });
+    observer.observe(frame);
+    document.addEventListener('visibilitychange',sync);
+    return ()=>{
+      document.removeEventListener('visibilitychange',sync);
+      observer.disconnect();
+      visible=false;
+      sync();
+    };
+  };
+}
+
 export function createBoardSpace(activityClient) {
   const {api}=activityClient;
   const watchActivity=window.LoomSessionActivity.createSummaryFeed(activityClient,6);
+  const watchLoad=machineFeed(activityClient);
   const canvas=$('Canvas'),world=$('World'),search=$('Search');
   const maximized=()=>world.querySelector('loom-chat-board[data-maximized]');
   const gridStep=parseFloat(getComputedStyle(canvas).getPropertyValue('--business-grid-step'));
@@ -393,7 +442,7 @@ export function createBoardSpace(activityClient) {
       tile.panel=$('Panel').content.firstElementChild.cloneNode(true);
       tile.append(tile.panel);
       tile.panel.querySelector('.bs-collapse').onclick=()=>collapse(tile);
-      tile.editor=editBoard(tile,activityClient,watchActivity,reload);
+      tile.editor=editBoard(tile,activityClient,watchActivity,watchLoad,reload);
       if (!opened.has(keyOf(tile.data))) opened.set(keyOf(tile.data),null);
       undo=null;
     }
@@ -673,7 +722,7 @@ export function createBoardSpace(activityClient) {
   return {show,hide};
 }
 
-function editBoard(tile,activityClient,watchActivity,reload) {
+function editBoard(tile,activityClient,watchActivity,watchLoad,reload) {
   const {session,id,title}=tile.data, {panel}=tile, {api,renderReply,onUnauthorized}=activityClient;
   const field=name=>panel.querySelector('.bs-'+name);
   const path=pathOf({session,id}), heading=field('title'), message=field('message');
@@ -694,6 +743,7 @@ function editBoard(tile,activityClient,watchActivity,reload) {
   const note=boardDictation(path,{send:submitBoard,onBusy:()=>syncSubmit()});
   let retry,question;
   viewer.dialogSession=session;
+  viewer.watchLoad=watchLoad;
   viewer.sendDialog=dialog=>submitBoard(null,dialog);
   const tray=field('activity-drawer'), toggle=field('activity-toggle'), body=field('activity-panel');
   const label=toggle.querySelector('.chat-activity-summary');

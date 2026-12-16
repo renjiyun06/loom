@@ -157,6 +157,8 @@ try {
   // underlying transform, not just the rounded percentage on the button.
   const overview=()=>page.$eval('#bsWorld',world=>world.style.transform);
   const maximize=' [aria-label="铺满画板区"]', restorePanel=' [aria-label="还原画板窗口"]';
+  const drawerGap=viewer=>page.$eval(viewer,board=>
+    board.getBoundingClientRect().bottom-board.querySelector('.bs-activity-drawer').getBoundingClientRect().bottom);
   const checkMaximized=async board=>{
     await page.waitForSelector(board+restorePanel,{visible:true});
     assert.deepEqual(await box(board),await box('#boardSpace'));
@@ -1036,9 +1038,22 @@ try {
     // pointer coordinates and selection bounds after the quarter turn.
     const viewer=primary+' .bs-editor loom-chat-board';
     await page.$eval(viewer,b=>{b.requestFullscreen=async()=>{throw new Error('Blocked');};});
+    // The phone's home indicator only borders the maximized editor. The
+    // ordinary tile stays flush, and fullscreen handles rotation itself.
+    await touch.send('Emulation.setSafeAreaInsetsOverride',{insets:{bottom:34}});
+    assert.equal(await drawerGap(viewer),0);
     await page.tap(primary+maximize);
+    await checkMaximized(viewer);
+    await checkSummary();
+    assert.equal(await drawerGap(viewer),34);
+    await page.tap(arrow);
+    await checkGrip();
+    assert.equal(await drawerGap(viewer),34);
+    await page.tap(toggle);
+    await checkSummary();
     await page.tap(primary+' [aria-label="全屏"]');
     await page.waitForSelector(viewer+'[data-fullscreen="page"] .board-screen[data-turned]',{visible:true});
+    assert.equal(await drawerGap(viewer),34);
     assert.deepEqual(await box(viewer),{x:0,y:0,width:390,height:844});
     assert.deepEqual(await camera(primary),selectionView);
     assert.deepEqual(await chosen(),selected);
@@ -1061,6 +1076,9 @@ try {
     await page.tap(primary+' [aria-label="退出全屏"]');
     await page.waitForSelector(primary+' [aria-label="全屏"]',{visible:true});
     await checkMaximized(viewer);
+    assert.equal(await drawerGap(viewer),34);
+    await touch.send('Emulation.setSafeAreaInsetsOverride',{insets:{}});
+    assert.ok(Math.abs(await drawerGap(viewer)-8.8)<.1);
     await page.tap(primary+restorePanel);
     assert.deepEqual(await box(primary+' .board-surface'),canvas);
     assert.equal(await page.$(viewer+'[popover], '+viewer+' [data-turned]'),null);
@@ -1392,6 +1410,7 @@ try {
   const studioDocument=await page.$eval(studio,b=>b.querySelector('iframe').contentWindow.performance.timeOrigin);
   await page.tap(studio+maximize);
   await checkMaximized(studio);
+  assert.ok(Math.abs(await drawerGap(studio)-8.8)<.1);
   await page.tap(studio+restorePanel);
   assert.equal(await page.$eval(studio,b=>b.querySelector('iframe').contentWindow.performance.timeOrigin),studioDocument);
   await page.tap(studio+' [aria-label="全屏"]');

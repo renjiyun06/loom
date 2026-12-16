@@ -238,6 +238,8 @@ loom-board-preview polygon.board-region { fill: #16304c; }
 .bs-editor [data-spatial-inline] .board-controls[data-collapsed] .board-head > :not(.bs-submit,.board-voice) { display: none; }
 @media (max-width: 52rem), (pointer: coarse) and (max-height: 32rem) {
   .bs-tile[data-open] { width: calc(100% - 1rem); }
+  /* Fullscreen applies its own, possibly rotated, safe area inside the frame. */
+  .bs-editor loom-chat-board[data-maximized]:not([data-fullscreen]) { padding-bottom: var(--chat-bottom-inset); }
   .bs-chat { display: grid; width: var(--business-tool-size); height: var(--business-tool-size); color: var(--ink); }
 }
 @media (pointer: coarse) {

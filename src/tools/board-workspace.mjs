@@ -106,7 +106,7 @@ function transaction(directory,operation) {
   } finally {db.close();}
 }
 
-// Only Loom can create a board. Neither the owning session nor the board ID
+// The owner is chosen at creation. Neither the owning session nor the board ID
 // can be changed by a browser edit or by a returned document.
 export async function createWorkspaceBoard(directory,session,input,instruction) {
   if (typeof session!=='string' || !/^[A-Za-z0-9_][\w.-]{0,127}$/.test(session))

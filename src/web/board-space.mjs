@@ -125,9 +125,9 @@ export function createBoardSpace(activityClient) {
   let camera, zoomLocked=false, positions={}, sizes={}, undo, filter='', beforeFilter, generation=0;
   const cards=new Map(), pointers=new Map();
   const waiting=new Set();
-  let gesture, loading=0, loaded=false, route, requested, front, level=0;
+  let gesture, loading=0, loaded=false, route, requested, front, level=0, arranging=false;
   const columns=()=>Math.max(1,Math.floor((canvas.clientWidth-gap)/stepX));
-  const grid=i=>[i%columns()*stepX,Math.floor(i/columns())*stepY];
+  const grid=(i,cols=columns())=>[i%cols*stepX,Math.floor(i/cols)*stepY];
   const origin=()=>{
     const k=zoomLocked ? camera.k : Math.max(.35,Math.min(1,(canvas.clientWidth-32)/width));
     return {x:Math.round((canvas.clientWidth-(columns()*stepX-gap)*k)/2),y:24,k};
@@ -162,7 +162,7 @@ export function createBoardSpace(activityClient) {
     $('Zoom').textContent=(k<.01 ? '<1' : Math.round(k*100))+'%';
     $('Zoom').setAttribute('aria-label','当前缩放 '+$('Zoom').textContent+(zoomLocked ? '，已锁定' : '，还原缩放'));
     $('Undo').hidden=!undo || !!filter;
-    $('Arrange').disabled=!!filter || !cards.size;
+    $('Arrange').disabled=arranging || !!filter || !cards.size;
   }
   function place(tile, point) {
     tile.point=point;
@@ -202,30 +202,59 @@ export function createBoardSpace(activityClient) {
     camera={k,x:(canvas.clientWidth-w*k)/2-x*k,y:(canvas.clientHeight-64-h*k)/2-y*k};
     paint(); remember();
   }
-  function arrange() {
-    undo={positions,camera:{...camera},opened:new Map(opened)};
-    positions={};
-    // A row must clear the tallest open board, without closing any editors.
-    let x=0,y=0,row=0,extent=0;
-    for (const [key,tile] of cards) {
-      if (opened.has(key)) opened.set(key,null);
-      const w=tile.offsetWidth,h=tile.offsetHeight;
-      if (x && x+w>canvas.clientWidth-2*gap) { x=0;y+=row+gap;row=0; }
-      positions[key]=[x,y];
-      extent=Math.max(extent,x+w);
-      x+=w+gap;
-      row=Math.max(row,h);
-    }
-    camera=origin();
-    if (opened.size || Object.keys(sizes).length) camera.x=Math.max(8,(canvas.clientWidth-extent*camera.k)/2);
-    layout(); remember(); rememberOpen();
+  async function arrange() {
+    const start=route;
+    arranging=true;
+    paint();
+    try {
+      // Finish drafts before closing any panel, even when it is off screen.
+      if (opened.size) {
+        await Promise.all([...opened.keys()].map(key=>cards.get(key)?.editor?.beforeArrange()));
+        if (route!==start) return;
+        await reload();
+      }
+      if (!route || route!==start || filter || gesture || !cards.size) return;
+      if ([...cards.values()].some(tile=>tile.editor?.pendingEdits()))
+        return notice('请先完成画板上的操作，再排列。');
+      undo={positions,sizes,camera,opened,route,front};
+      positions={...positions};
+      sizes={...sizes};
+      opened=new Map();
+      requested=null;
+      if (route!=='#boards') {
+        route='#boards';
+        history.replaceState(history.state,'',route);
+      }
+      raise(null);
+      const cols=columns();
+      let i=0;
+      for (const [key,tile] of cards) {
+        // Reset only the thumbnail. Keep custom editor sizes for next time.
+        if (sizes[key]?.panel) sizes[key]={panel:sizes[key].panel};
+        else delete sizes[key];
+        detach(tile);
+        positions[key]=grid(i++,cols);
+        if (tile.visible) waiting.add(tile);
+      }
+      camera=origin();
+      layout(); remember(); rememberOpen(); drain();
+    } catch (e) { notice(e.message); }
+    finally { arranging=false; paint(); }
   }
   $('Arrange').onclick=arrange;
   $('Undo').onclick=()=>{
     if (!undo) return;
     if (zoomLocked) undo.camera.k=camera.k;
-    ({camera,positions,opened}=undo);
+    const previous=undo;
+    ({camera,positions,sizes,opened}=previous);
     undo=null;
+    if (route!==previous.route) {
+      route=previous.route;
+      history.replaceState(history.state,'',route);
+    }
+    for (const [key,tile] of cards) if (!opened.has(key)) sizeTile(tile,false);
+    for (const key of opened.keys()) expand(cards.get(key),false);
+    raise(previous.front);
     layout(); remember(); rememberOpen();
   };
   $('Fit').onclick=fit;
@@ -259,6 +288,53 @@ export function createBoardSpace(activityClient) {
   }
   $('FindToggle').onclick=()=>find($('Find').hidden);
   search.onkeydown=e=>{if (e.key==='Escape') { e.preventDefault();find(false); }};
+
+  const create=$('CreateDialog');
+  const title=$('CreateTitle'), owner=$('CreateSession'), submit=$('CreateSubmit'), error=$('CreateError');
+  let sessionRequest=0, creating=false;
+  function createState(message='') {
+    error.textContent=message;
+    error.hidden=!message;
+    title.disabled=$('Create').disabled=$('CreateClose').disabled=$('CreateCancel').disabled=creating;
+    owner.disabled=creating || !owner.value;
+    submit.disabled=creating || !title.value.trim() || !owner.value;
+    submit.textContent=creating ? '创建中…' : '创建';
+  }
+  $('CreateClose').onclick=$('CreateCancel').onclick=()=>create.close();
+  create.oncancel=e=>{if (creating) e.preventDefault();};
+  title.oninput=()=>createState(owner.value ? '' : error.textContent);
+  owner.onchange=()=>createState();
+  $('Create').onclick=async()=>{
+    const serial=++sessionRequest;
+    title.value='';
+    owner.replaceChildren(new Option('正在读取会话…',''));
+    createState();
+    create.showModal();
+    try {
+      const {sessions}=await api('sessions');
+      if (!create.open || serial!==sessionRequest) return;
+      owner.replaceChildren(...sessions.map(id=>new Option(id,id)));
+      createState(sessions.length ? '' : '暂无可用会话。');
+    } catch (e) {
+      if (!create.open || serial!==sessionRequest) return;
+      owner.replaceChildren();
+      createState(e.message);
+    }
+  };
+  $('CreateForm').onsubmit=async e=>{
+    e.preventDefault();
+    if (submit.disabled) return;
+    creating=true;
+    createState();
+    try {
+      const data=await api('board-space',post({title:title.value.trim(),session:owner.value}));
+      if (!create.open) return;
+      create.close();
+      if (!$('Find').hidden) find(false);
+      location.hash='#boards/'+keyOf(data);
+    } catch (e) { createState(e.message); }
+    finally { creating=false; createState(error.textContent); }
+  };
 
   // Load only titles and owners on demand. Archived boards never mount previews or editors.
   const archives=$('ArchiveDialog');
@@ -606,6 +682,7 @@ export function createBoardSpace(activityClient) {
   }
   function hide() {
     route=null;
+    if (create.open) create.close();
     if (archives?.open) archives.close();
     generation++;
     pointers.clear(); gesture=null;
@@ -897,13 +974,23 @@ function editBoard(tile,activityClient,watchActivity,watchLoad,reload) {
   });
   const timer=setInterval(()=>{if (active(state?.state)) void poll();},2000);
   const pasting=()=>viewer.webPages.pasting;
+  const unsent=()=>[...viewer.regions?.items.values() ?? []].some(item=>item.talk?.input.value.trim());
+  const busy=()=>note.working || submitting || pasting() || viewer.drag;
+  const pendingEdits=()=>busy() || viewer.record.dirty || viewer.record.saving ||
+    !viewer.noteForm.hidden || viewer.spatialApi?.editing || unsent();
+  async function beforeArrange() {
+    if (busy())
+      throw new Error('请先完成「'+heading.textContent+'」上的操作，再排列。');
+    if (unsent())
+      throw new Error('「'+heading.textContent+'」有未发送的消息，请先发送或清空。');
+    if (pendingEdits()) return editor.prepare();
+  }
   function hasLocalEdits() {
-    const pending=submitting || note.working || viewer.record.dirty || viewer.record.saving ||
-      pasting() || viewer.drag || !viewer.noteForm.hidden || viewer.spatialApi?.editing;
+    const pending=pendingEdits();
     if (pending) notice('这块画板已归档。请先在归档盒中恢复，再继续编辑。');
     return Boolean(pending);
   }
-  return {poll,syncActivity,hasLocalEdits,pasting,focusCanvas:()=>viewer.surface.focus({preventScroll:true}),close(){
+  return {poll,syncActivity,hasLocalEdits,pasting,beforeArrange,pendingEdits,focusCanvas:()=>viewer.surface.focus({preventScroll:true}),close(){
     closed=true;
     tile.preview.capture(viewer.regions);
     drawer.disconnect();

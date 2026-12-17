@@ -80,6 +80,14 @@ async function drag(x,y,dx,dy) {
 try {
   const api=origin+'/api/board-space';
   assert.equal((await fetch(api)).status,401);
+  const createPost=(data,headers={Authorization})=>fetch(api,{
+    method:'POST',headers:{Origin:origin,'Content-Type':'application/json',...headers},body:JSON.stringify(data),
+  });
+  const valid={session:'main',title:'空白画板'};
+  assert.equal((await createPost(valid,{})).status,401);
+  assert.equal((await createPost(valid,{Authorization,Origin:'https://other.invalid'})).status,403);
+  for (const invalid of [{session:'private'},{session:null},{title:'  '},{title:'长'.repeat(161)},{title:42}])
+    assert.equal((await createPost({...valid,...invalid})).status,400);
   assert.equal((await fetch(api,{headers:{Authorization,Origin:'https://other.invalid'}})).status,403);
   assert.equal((await fetch(api+'/main/'+id,{headers:{Authorization}})).status,404);
   assert.equal((await fetch(api+'/cedar/'+chatId,{headers:{Authorization}})).status,404);
@@ -95,7 +103,7 @@ try {
     const url=new URL(req.url());
     if (/^\/api\/(chat\/[^/]+\/)?boards?\//.test(url.pathname)) chatBoardRequests.push(url.pathname);
     if (url.origin!==origin) return req.abort();
-    if (url.pathname.startsWith('/api/') && !/^\/api\/(state|board-space|chat-activity)(\/|$)/.test(url.pathname))
+    if (url.pathname.startsWith('/api/') && !/^\/api\/(state|sessions|board-space|chat-activity)(\/|$)/.test(url.pathname))
       return req.respond({contentType:'application/json',body:'{}'});
     return req.continue();
   });
@@ -126,6 +134,8 @@ try {
     const stage=await box('#boardSpace'), tools=await box('.bs-toolbar');
     assert.equal(stage.y,0);
     assert.equal(await page.$('#bsBack, #boardSpace > header'),null);
+    assert.ok(await page.$('#bsCreate[aria-label="新建画板"] svg use[href="#lucide-square-plus"]'));
+    assert.ok(tools.x>=stage.x && (await box('#bsCreate')).width>24);
     assert.ok(await page.$('#bsArrange[aria-label="排列整齐"] svg use[href="#lucide-layers"]'));
     assert.equal(await page.$eval('#bsArrange',el=>el.textContent.trim()),'');
     assert.equal((await box('#bsArrange')).width,(await box('#bsFindToggle')).width);
@@ -143,6 +153,16 @@ try {
   assert.equal(await page.$eval(other+' .bs-owner',n=>n.textContent),'main');
   await checkCanvas();
   assert.equal(await page.$('.bs-toolbar [title]'),null);
+  await page.click('#bsCreate');
+  await page.waitForSelector('#bsCreateSession:enabled');
+  assert.deepEqual(await page.$eval('#bsCreateSession',s=>[s.value,...Array.from(s.options,o=>o.value)]),['main','main','cedar']);
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'bsCreateTitle');
+  await page.type('#bsCreateTitle','   ');
+  assert.ok(await page.$('#bsCreateSubmit:disabled'));
+  await page.type('#bsCreateTitle','新项目草图');
+  await snap('create');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$('#bsCreateDialog[open]'),null);
   const selectTool=tile=>page.click(tile+' [data-tool="select"]');
   const shortcut=async key=>{
     await page.keyboard.down('Control');
@@ -237,7 +257,7 @@ try {
   assert.equal(await page.$('.bs-panel'),null);
   await page.click('#bsArrange');
   const sorted=await box(primary);
-  assert.equal(sorted.width,larger.width);
+  assert.deepEqual(sorted,original);
   assert.ok(sorted.x+sorted.width<=(await box(secondary)).x);
   await page.click('#bsUndo');
   await page.reload();
@@ -266,8 +286,6 @@ try {
   const moved=await tile.boundingBox();
   assert.equal(Math.round(moved.x-start.x),70);
   await page.click('#bsArrange');
-  // Arranging manually sized boards centers them. Compare positions at the same camera origin.
-  await page.click('#bsZoom');
   assert.deepEqual(await tile.boundingBox(),start);
   await page.click('#bsUndo');
   assert.deepEqual(await tile.boundingBox(),moved);
@@ -365,11 +383,24 @@ try {
   assert.equal(Math.round(pulled.x-expanded.x),-105);
   assert.deepEqual(await box(secondary),openNeighbor);
   await snap('overlap');
+  // A pending paste on either board must prevent closing both.
+  await page.$eval(secondary+' loom-chat-board',v=>{v.webPages.pasting=Promise.resolve();});
   await page.click('#bsArrange');
+  await page.waitForFunction(()=>document.querySelector('#bsNotice').textContent.includes('客厅布局'));
+  assert.equal(await page.$$eval('.bs-panel',nodes=>nodes.length),2);
+  await page.$eval(secondary+' loom-chat-board',v=>{v.webPages.pasting=null;});
+  await page.click('#bsArrange');
+  await page.waitForSelector('.bs-panel',{hidden:true});
+  assert.equal(await page.$('loom-chat-board[data-standalone]'),null);
+  assert.equal(await page.evaluate(()=>sessionStorage.getItem('loom:board-space:2:open')),'[]');
   const a=await box(primary),b=await box(secondary);
-  assert.ok(a.y+a.height<=b.y || a.x+a.width<=b.x);
+  assert.deepEqual(a,original);
+  assert.deepEqual(b,otherBox);
+  await snap('arranged');
   await page.click('#bsUndo');
+  await page.waitForSelector(secondary+' .bs-editor [data-board-selected]');
   assert.deepEqual(await box(primary),pulled);
+  assert.deepEqual(await box(secondary),openNeighbor);
   assert.ok(await page.$(secondary+' .bs-editor [data-board-selected]'));
   assert.equal(await page.$(primary+' .bs-editor [data-board-selected]'),null);
   await page.click(secondary+' .bs-collapse');
@@ -1484,6 +1515,55 @@ try {
   await page.reload();
   await checkEmpty();
   await snap('empty');
+  // On a phone creation also works from an empty overview and a nonmatching search.
+  await page.tap('#bsFindToggle');
+  await page.type('#bsSearch','没有匹配');
+  await page.tap('#bsCreate');
+  await page.waitForSelector('#bsCreateSession:enabled');
+  await page.type('#bsCreateTitle','  项目白板  ');
+  await page.select('#bsCreateSession','cedar');
+  await snap('create-phone');
+  await page.tap('#bsCreateSubmit');
+  await page.waitForSelector('.bs-panel .bs-submit:enabled');
+  assert.equal(await page.$eval('.bs-panel .bs-title',el=>el.textContent),'项目白板');
+  assert.equal(await page.$eval('.bs-panel .bs-owner',el=>el.textContent),'cedar');
+  assert.ok(await page.$eval('#bsFind',el=>el.hidden));
+  assert.match(page.url(),/#boards\/cedar\/[a-f0-9]{24}$/);
+  const created=workspaceBoard(businessRoot,'cedar',page.url().split('/').at(-1),'read');
+  assert.equal(created.revision,1);
+  assert.deepEqual(created.document.marks,[]);
+  assert.equal(await page.$$eval('.bs-tile',els=>els.length),1);
+  await snap('new-board');
+  await page.tap('#bsArrange');
+  await page.waitForSelector('.bs-panel',{hidden:true});
+  assert.equal(new URL(page.url()).hash,'#boards');
+  await page.tap('#bsUndo');
+  await page.waitForSelector('.bs-panel .bs-submit:enabled');
+  assert.match(page.url(),/#boards\/cedar\/[a-f0-9]{24}$/);
+  await page.tap('#bsArrange');
+  await page.waitForSelector('.bs-panel',{hidden:true});
+  await page.reload();
+  await page.waitForSelector('.bs-cover',{visible:true});
+  assert.equal(await page.$('.bs-panel'),null);
+  assert.equal(await page.$eval('.bs-cover .bs-title',el=>el.textContent),'项目白板');
+  // A session can disappear after the picker opens. Keep the draft and let Enter retry.
+  await page.setViewport({width:1280,height:800,isMobile:false,hasTouch:false});
+  await page.waitForSelector('#bsCreate',{visible:true});
+  await page.click('#bsCreate');
+  await page.waitForSelector('#bsCreateSession:enabled');
+  await page.type('#bsCreateTitle','画板二');
+  await page.select('#bsCreateSession','cedar');
+  activity.exec("DELETE FROM loom_sessions WHERE id='cedar'");
+  await page.click('#bsCreateSubmit');
+  await page.waitForSelector('#bsCreateError',{visible:true});
+  assert.equal(await page.$eval('#bsCreateTitle',el=>el.value),'画板二');
+  await page.select('#bsCreateSession','main');
+  await page.focus('#bsCreateTitle');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.bs-panel .bs-submit:enabled');
+  assert.equal(await page.$eval('.bs-panel .bs-owner',el=>el.textContent),'main');
+  assert.equal(await page.$$eval('.bs-tile',els=>els.length),2);
+  assert.equal(await page.$eval('.bs-panel .bs-title',el=>el.textContent),'画板二');
   assert.equal(calls.length,3);
   assert.deepEqual(chatBoardRequests,[]);
   assert.deepEqual(errors,[]);

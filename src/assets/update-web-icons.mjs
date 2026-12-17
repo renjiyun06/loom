@@ -10,7 +10,7 @@ const names = [
   'ellipsis-vertical', 'eye', 'eye-off', 'file', 'file-pen-line', 'file-text', 'folder', 'globe', 'image', 'inbox', 'keyboard',
   'layers', 'list-checks', 'lock', 'lock-open', 'mail', 'message-square', 'message-square-reply', 'message-square-text', 'mic', 'minus',
   'network', 'panel-left', 'paperclip', 'pause', 'play', 'plus', 'radar', 'rotate-ccw', 'rotate-cw', 'scan', 'search', 'send', 'settings',
-  'shrink', 'terminal', 'thumbs-up', 'volume-2', 'volume-off', 'wrench', 'x',
+  'shrink', 'square-plus', 'terminal', 'thumbs-up', 'volume-2', 'volume-off', 'wrench', 'x',
   'diamond', 'dot', 'drafting-compass', 'ellipse', 'equal', 'git-commit-horizontal', 'line-squiggle',
   'maximize-2', 'minimize-2', 'fullscreen', 'minimize', 'hand', 'mouse-pointer-2', 'move-diagonal', 'move-up-right', 'pen-line',
   'pencil-ruler', 'rectangle-horizontal', 'shapes', 'slash', 'trash-2', 'type',

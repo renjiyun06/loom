@@ -29,7 +29,7 @@ import {businessHandoffs} from './business-handoffs.mjs';
 import {createMermaidRenderer} from './mermaid-renderer.mjs';
 import {artifactFile, artifactCounts, projectArtifacts, sessionArtifacts, withReplyArtifacts} from '../tools/project-artifacts.mjs';
 import {acknowledgeBoardChanges, boardOperation, checkedBoardOperation, BoardError, pendingBoardChanges} from '../tools/chat-boards.mjs';
-import {listBoards, workspaceBoard, boardImage, failTurn, pendingTurns} from '../tools/board-workspace.mjs';
+import {createWorkspaceBoard, listBoards, workspaceBoard, boardImage, failTurn, pendingTurns} from '../tools/board-workspace.mjs';
 import {boardImageLimit} from './board-images.mjs';
 import {boardWebURL} from './board-web.mjs';
 import {createLinkMetadata} from './board-link-metadata.mjs';
@@ -597,6 +597,10 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
     throw new Error('Loom Web 登录配置无效');
   }
   const expected = Buffer.from(passwordHash, 'hex');
+  function registeredSessions() {
+    try { return readSessionIds(overviewDatabase); }
+    catch { throw new WebError(503, '会话列表暂时无法读取，请稍后重试。'); }
+  }
   const salt = Buffer.from(passwordSalt, 'hex');
   const expectedUser = nameDigest(username);
   const host = new URL(origin).host;
@@ -864,6 +868,13 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         return respond(response,200,machineLoad());
       if (method==='GET' && ['/api/board-space','/api/board-space/archived'].includes(url.pathname))
         return respond(response,200,{boards:listBoards(businessRoot,url.pathname.endsWith('/archived'))});
+      if (url.pathname==='/api/board-space' && method==='POST') {
+        const data=await jsonBody(request,2048,'画板');
+        const title=typeof data?.title==='string' ? data.title.trim() : '';
+        if (!title || title.length>160) throw new WebError(400,'请填写不超过 160 个字符的画板标题。');
+        if (!registeredSessions().includes(data.session)) throw new WebError(400,'请选择已登记的 Loom 会话。');
+        return respond(response,201,await createWorkspaceBoard(businessRoot,data.session,{title,marks:[]}));
+      }
       if (url.pathname === '/api/board-space/link-metadata' && method === 'POST') {
         const data = await jsonBody(request, 16384, '网页卡片');
         const target = boardWebURL(data?.url);
@@ -986,10 +997,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
       }
       respond(response, 200, readReplyCompletions(businessRoot, chatEntryIds, cursors));
     } else if (method === 'GET' && url.pathname === '/api/sessions') {
-      let sessions;
-      try { sessions = readSessionIds(overviewDatabase); }
-      catch { throw new WebError(503, '会话列表暂时无法读取，请稍后重试。'); }
-      respond(response, 200, {sessions});
+      respond(response, 200, {sessions:registeredSessions()});
     } else if (method === 'GET' && (url.pathname === '/api/overview/events' || url.pathname === '/api/chat-activity/events')) {
       const stream = url.pathname === '/api/chat-activity/events' ? chatActivity :
         url.searchParams.get('view') === 'chat-badge' ? chatBadge : overview;

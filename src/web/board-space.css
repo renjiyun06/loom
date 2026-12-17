@@ -96,17 +96,22 @@ loom-board-preview svg {
 #bsFind { right: 0; bottom: calc(100% + .4rem); width: min(18rem, 88vw); }
 #bsSearch { flex: 1; min-width: 0; background: none; border: 0; outline: none; padding: 0; color: var(--ink); font-size: var(--type-input); }
 #bsFind:focus-within { border-color: var(--focus-line); outline: none; }
-#bsCreateForm label { display: grid; gap: .35rem; min-width: 0; font-size: var(--type-small); }
+#bsCreateForm { --settings-select-height: 2.65rem; }
+#bsCreateForm .entry-field { min-width: 0; gap: .35rem; }
+#bsCreateForm label { font-size: var(--type-small); }
 #bsCreateForm .settings-actions { justify-content: flex-end; }
 #bsCreateForm .primary { min-width: 4.5rem; }
-#bsCreateForm select { font: inherit; }
-#bsCreateForm :is(input,select) { min-width: 0; height: 2.65rem; }
 #bsCreateError { color: var(--status-failed-text); overflow-wrap: anywhere; }
 #bsArchiveDialog[open] { display: flex; flex-direction: column; gap: .75rem; }
-#bsArchiveSearch, #bsCreateForm :is(input,select) {
+#bsArchiveSearch, #bsCreateTitle {
   width: 100%; padding: .5rem .75rem; border: var(--border-width) solid var(--line);
   border-radius: var(--radius-md); color: var(--ink); background: var(--surface); font-size: var(--type-input);
 }
+#bsCreateTitle {
+  min-width: 0; min-height: var(--settings-select-height); padding-inline: var(--settings-field-padding);
+  border-radius: var(--radius-control);
+}
+#bsCreateTitle:focus { outline: none; border-color: var(--focus-line); }
 #bsArchiveHint { margin: 0; color: var(--muted); font-size: var(--type-caption); }
 #bsArchiveHint:empty, #bsArchiveList:empty { display: none; }
 #bsArchiveList { margin: 0; padding: 0; overflow: auto; overscroll-behavior: contain; max-height: 55dvh; }

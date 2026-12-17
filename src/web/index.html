@@ -419,7 +419,7 @@ SOFTWARE.</metadata>
             <span id="bsCount" role="status"></span>
           </div>
           <a href="#chat" class="workspace-link bs-chat" aria-label="会话"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-message-square-text"></use></svg></a>
-          <button type="button" id="bsCreate" aria-label="新建画板" aria-controls="bsCreateDialog" aria-haspopup="dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-square-plus"></use></svg></button>
+          <button type="button" id="bsCreate" aria-label="新建画板" aria-controls="bsCreateDialog" aria-haspopup="dialog" disabled><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-square-plus"></use></svg></button>
           <button type="button" id="bsFindToggle" aria-label="搜索画板" aria-controls="bsFind" aria-expanded="false"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-search"></use></svg></button>
           <button type="button" id="bsArchives" aria-label="已归档画板" aria-controls="bsArchiveDialog" aria-haspopup="dialog"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-archive"></use></svg></button>
           <button type="button" id="bsArrange" aria-label="排列整齐" aria-description="收起全部画板，统一缩略图大小，按最近更新排列"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-layers"></use></svg></button>
@@ -437,8 +437,16 @@ SOFTWARE.</metadata>
               <h2 id="bsCreateHeading">新建画板</h2>
               <button type="button" class="quiet toolbar-icon" id="bsCreateClose" aria-label="关闭新建画板"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><use href="#lucide-x"></use></svg></button>
             </header>
-            <label>画板标题<input id="bsCreateTitle" type="text" maxlength="160" autocomplete="off" required autofocus></label>
-            <label>所属会话<select id="bsCreateSession" required></select></label>
+            <div class="entry-field">
+              <label for="bsCreateTitle">画板标题</label>
+              <input id="bsCreateTitle" type="text" maxlength="160" autocomplete="off" required autofocus>
+            </div>
+            <div class="entry-field">
+              <label for="bsCreateSession">所属会话</label>
+              <loom-select class="settings-select">
+                <select id="bsCreateSession" required disabled></select>
+              </loom-select>
+            </div>
             <p class="settings-error" id="bsCreateError" role="alert" hidden></p>
             <div class="settings-actions">
               <button type="button" class="quiet" id="bsCreateCancel">取消</button>

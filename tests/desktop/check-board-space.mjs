@@ -153,14 +153,49 @@ try {
   assert.equal(await page.$eval(other+' .bs-owner',n=>n.textContent),'main');
   await checkCanvas();
   assert.equal(await page.$('.bs-toolbar [title]'),null);
+  const ownerField='#bsCreateForm loom-select.settings-select .picker-field';
+  const ownerMenu='#bsCreateDialog > .field-options[role="listbox"][aria-label="所属会话"]';
+  const checkOwnerMenu=async()=>{
+    await page.waitForSelector(ownerMenu,{visible:true});
+    const field=await box(ownerField), heading=await box('#bsCreateTitle'), menu=await box(ownerMenu);
+    assert.equal(field.width,heading.width);
+    assert.equal(field.height,heading.height);
+    assert.equal(field.x,heading.x);
+    assert.ok(Math.abs(menu.x-field.x)<1 && Math.abs(menu.width-field.width)<1);
+    assert.ok(menu.y+menu.height<=field.y || menu.y>=field.y+field.height);
+    assert.ok(await page.$eval(ownerField,button=>{
+      const icon=button.nextElementSibling.getBoundingClientRect();
+      const field=button.getBoundingClientRect(), style=getComputedStyle(button);
+      const inset=parseFloat(style.paddingLeft)+parseFloat(style.borderLeftWidth);
+      return Math.abs(field.right-icon.right-inset)<1 &&
+        Math.abs(icon.top+icon.height/2-field.top-field.height/2)<1 &&
+        style.paddingLeft===getComputedStyle(document.querySelector('#bsCreateTitle')).paddingLeft;
+    }));
+    assert.deepEqual(await page.$$eval(ownerMenu+' [role="option"]',rows=>rows.map(row=>
+      [row.textContent,row.getAttribute('aria-selected'),getComputedStyle(row.querySelector('svg')).visibility])),
+      [['main','true','visible'],['cedar','false','hidden']]);
+  };
   await page.click('#bsCreate');
-  await page.waitForSelector('#bsCreateSession:enabled');
+  await page.waitForSelector(ownerField+':enabled',{visible:true});
+  assert.ok(await page.$('#bsCreateSession[hidden]'));
+  assert.equal(await page.$eval(ownerField,b=>b.getAttribute('aria-label')),'所属会话，main');
   assert.deepEqual(await page.$eval('#bsCreateSession',s=>[s.value,...Array.from(s.options,o=>o.value)]),['main','main','cedar']);
   assert.equal(await page.evaluate(()=>document.activeElement.id),'bsCreateTitle');
   await page.type('#bsCreateTitle','   ');
   assert.ok(await page.$('#bsCreateSubmit:disabled'));
+  await page.keyboard.press('Home');
   await page.type('#bsCreateTitle','新项目草图');
   await snap('create');
+  await page.click(ownerField);
+  await checkOwnerMenu();
+  await snap('create-menu');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.$(ownerField+':focus[aria-expanded="false"]'));
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.$eval(ownerField,b=>b.textContent),'cedar');
+  assert.equal(await page.$eval('#bsCreateSession',s=>s.value),'cedar');
   await page.keyboard.press('Escape');
   assert.equal(await page.$('#bsCreateDialog[open]'),null);
   const selectTool=tile=>page.click(tile+' [data-tool="select"]');
@@ -1519,9 +1554,13 @@ try {
   await page.tap('#bsFindToggle');
   await page.type('#bsSearch','没有匹配');
   await page.tap('#bsCreate');
-  await page.waitForSelector('#bsCreateSession:enabled');
+  await page.waitForSelector(ownerField+':enabled',{visible:true});
   await page.type('#bsCreateTitle','  项目白板  ');
-  await page.select('#bsCreateSession','cedar');
+  await page.tap(ownerField);
+  await checkOwnerMenu();
+  await snap('create-menu-phone');
+  await page.tap(ownerMenu+' [role="option"][data-id="1"]');
+  assert.equal(await page.$eval(ownerField,b=>b.textContent),'cedar');
   await snap('create-phone');
   await page.tap('#bsCreateSubmit');
   await page.waitForSelector('.bs-panel .bs-submit:enabled');
@@ -1548,16 +1587,19 @@ try {
   assert.equal(await page.$eval('.bs-cover .bs-title',el=>el.textContent),'项目白板');
   // A session can disappear after the picker opens. Keep the draft and let Enter retry.
   await page.setViewport({width:1280,height:800,isMobile:false,hasTouch:false});
-  await page.waitForSelector('#bsCreate',{visible:true});
+  await page.waitForSelector('#bsCreate:enabled',{visible:true});
   await page.click('#bsCreate');
-  await page.waitForSelector('#bsCreateSession:enabled');
+  await page.waitForSelector(ownerField+':enabled',{visible:true});
   await page.type('#bsCreateTitle','画板二');
-  await page.select('#bsCreateSession','cedar');
+  await page.click(ownerField);
+  await page.click(ownerMenu+' [data-id="1"]');
   activity.exec("DELETE FROM loom_sessions WHERE id='cedar'");
   await page.click('#bsCreateSubmit');
   await page.waitForSelector('#bsCreateError',{visible:true});
   assert.equal(await page.$eval('#bsCreateTitle',el=>el.value),'画板二');
-  await page.select('#bsCreateSession','main');
+  await page.click(ownerField);
+  assert.equal(await page.$eval(ownerMenu+' [aria-selected="true"]',o=>o.textContent),'cedar');
+  await page.click(ownerMenu+' [data-id="0"]');
   await page.focus('#bsCreateTitle');
   await page.keyboard.press('Enter');
   await page.waitForSelector('.bs-panel .bs-submit:enabled');

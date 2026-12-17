@@ -291,12 +291,14 @@ export function createBoardSpace(activityClient) {
 
   const create=$('CreateDialog');
   const title=$('CreateTitle'), owner=$('CreateSession'), submit=$('CreateSubmit'), error=$('CreateError');
+  const ownerPicker=owner.closest('loom-select');
   let sessionRequest=0, creating=false;
   function createState(message='') {
     error.textContent=message;
     error.hidden=!message;
     title.disabled=$('Create').disabled=$('CreateClose').disabled=$('CreateCancel').disabled=creating;
     owner.disabled=creating || !owner.value;
+    ownerPicker?.sync();
     submit.disabled=creating || !title.value.trim() || !owner.value;
     submit.textContent=creating ? '创建中…' : '创建';
   }
@@ -335,6 +337,7 @@ export function createBoardSpace(activityClient) {
     } catch (e) { createState(e.message); }
     finally { creating=false; createState(error.textContent); }
   };
+  createState();
 
   // Load only titles and owners on demand. Archived boards never mount previews or editors.
   const archives=$('ArchiveDialog');

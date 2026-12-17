@@ -116,7 +116,8 @@ let registeredChats = ["main"];
 const chatDrafts = new Map();
 const draftTextPrefix = "loom-chat-draft:";
 const isExtensionChat = new URLSearchParams(location.search).get("view") === "extension-chat";
-const savedChatId = (reloaded && history.state?.chatId) || (isExtensionChat && readLocalSetting("loom-extension-chat-id"));
+const extensionHost = isExtensionChat && location.protocol === "chrome-extension:" ? window.LoomExtension : null;
+const savedChatId = extensionHost?.draft?.chatId || (reloaded && history.state?.chatId) || (isExtensionChat && readLocalSetting("loom-extension-chat-id"));
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
 let restoreBusinessChat = reloaded && location.hash === "#business" ? history.state?.businessChatId : null;
@@ -509,6 +510,7 @@ if (extensionPanel) {
   $("navChat").parentElement.hidden = true;
   $("shell").append(extensionPanel);
   extensionPanel.append(messageScroll, chatBottom);
+  if (extensionHost) bindExtensionMode(extensionHost);
   $("businessChatTabs").addEventListener("pointerover", event => {
     const button = event.target.closest("button");
     if (!button) return;
@@ -521,6 +523,56 @@ if (extensionPanel) {
     else window.parent.postMessage("loom-close-chat", location.ancestorOrigins[0]);
   });
 }
+
+function bindExtensionMode(host) {
+  const button = $("extensionSwitchMode");
+  if (host.side) {
+    button.setAttribute("aria-label", "切换到悬浮窗");
+    button.querySelector("use").setAttribute("href", "#lucide-picture-in-picture-2");
+  }
+  button.title = button.getAttribute("aria-label");
+  button.hidden = !host.side && !host.canDock;
+  if (host.draft) {
+    saveLocalSetting("loom-extension-chat-id", chatId);
+    for (const [id, text, attachments] of host.draft.chats) {
+      if (text !== undefined) saveDraftText(id, text);
+      chatDraft(id).files = attachments;
+    }
+    files = chatDraft().files;
+    host.draft = null;
+  }
+  function ready() {
+    if (!canSwitchPanel()) return false;
+    if (!pendingSend() && !chatDraft().modeSave) return true;
+    showToolbarNotice("请等当前操作完成后再切换。", 3000);
+    return false;
+  }
+  // Pass only unsaved state to the other extension document. Another tab
+  // may have selected a different chat since this one was opened.
+  host.takeDraft = () => {
+    if (!ready()) return null;
+    const chats = [];
+    for (const [id, draft] of chatDrafts) {
+      if (id === chatId) chats.push([id, messageInput.value, files]);
+      else if (draft.files.length || draft.storageWriteFailed) {
+        chats.push([id, draft.storageWriteFailed ? draft.text : undefined, draft.files]);
+      }
+    }
+    return {chatId, chats};
+  };
+  button.addEventListener("click", () => {
+    if (!ready()) return;
+    extensionPanel.inert = true;
+    const timer = setTimeout(failed, 8000);
+    function failed() {
+      clearTimeout(timer);
+      extensionPanel.inert = false;
+      showToolbarNotice(host.side ? "无法悬浮，请在普通网页上重试。" : "无法打开侧边栏，请检查浏览器的侧边栏设置。", 5000);
+    }
+    host.switchMode().catch(failed);
+  });
+}
+
 let worldMonitorRequest, worldMonitorRetry;
 async function loadWorldMonitor(signal) {
   let ready = false;
@@ -1712,6 +1764,7 @@ async function refreshState() {
     $("entry").hidden = true;
     if (opening) {
       messageInput.value = readDraftText(chatId);
+      if (files.length) renderDraftFiles();
       showEntryStatus("");
     } else if (activeMessageId !== previousActiveId || suspendedMessageId !== previousSuspendedId || wasBusy !== busy) {
       callQueue?.refresh();

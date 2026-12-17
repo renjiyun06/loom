@@ -65,6 +65,8 @@ try {
   assert.equal(manifest.action.default_popup, undefined);
   assert.equal(manifest.side_panel, undefined);
   assert.ok(manifest.permissions.includes('activeTab'));
+  assert.ok(manifest.permissions.includes('sidePanel'));
+  assert.deepEqual(manifest.web_accessible_resources.flatMap(entry => entry.resources), ['popup.html']);
   // Only in the fixture. Puppeteer cannot click the actual toolbar to grant activeTab.
   // The temp path changes each run. Use the packaged build's stable identity
   // so Edge evaluates the real Loom page's microphone allowlist.
@@ -79,7 +81,7 @@ try {
     chrome.action.onClicked.addListener = listener => { register(listener); self.press = listener; };
   ` + fs.readFileSync(bg, 'utf8'));
   browser = await require('puppeteer-core').launch({executablePath, headless:true, pipe:true,
-    ignoreDefaultArgs:['--disable-extensions'], args:['--disable-extensions-except=' + dir,
+    ignoreDefaultArgs:['--disable-extensions'], args:['--window-size=1340,820', '--disable-extensions-except=' + dir,
       '--load-extension=' + dir, '--use-fake-device-for-media-stream',
       '--no-proxy-server', '--host-resolver-rules=MAP example.test 127.0.0.1']});
   const target = await browser.waitForTarget(t => t.type() === 'service_worker' &&
@@ -113,12 +115,13 @@ try {
   await panel.click('#loginButton');
   await panel.waitForSelector('#messageInput', {visible:true, timeout:8000});
   await panel.waitForSelector('#businessChatTabs button[aria-pressed="true"]', {visible:true});
-  const checkHeader = async (ids = sessions.slice(0,5)) => {
-    const row = await panel.evaluate(() => {
+  const checkHeader = async (ids = sessions.slice(0,5), view = panel) => {
+    const row = await view.evaluate(() => {
       const tabs = document.querySelector('#businessChatTabs');
       const all = document.querySelector('#businessAllChats summary');
       const close = document.querySelector('#businessCloseChat');
-      const boxes = [...tabs.children, all, close].map(el => el.getBoundingClientRect());
+      const toggle = document.querySelector('#extensionSwitchMode');
+      const boxes = [...tabs.children, all, toggle, close].map(el => el.getBoundingClientRect());
       return {
         ids:[...tabs.children].map(b => b.dataset.id),
         aligned:boxes.every(b => b.width > 0 && Math.abs(b.y+b.height/2-boxes[0].y-boxes[0].height/2) < 1),
@@ -186,6 +189,86 @@ try {
   await restored.click('#businessCloseChat');
   await page.waitForFunction(() => !document.querySelector(':popover-open'));
   assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.session.get()).length), 0);
+
+  // Stop emulating a fixed viewport. Measure Edge's actual split and make
+  // sure neither mode creates a browser tab or leaves the other UI behind.
+  await page.setViewport(null);
+  const full = await layout(), windows = await count();
+  const floating = await open();
+  await floating.waitForSelector('#businessChatTabs [aria-pressed="true"]', {visible:true, timeout:6000});
+  await floating.waitForSelector('#businessAllChats summary', {visible:true, timeout:6000});
+  await floating.click('#businessAllChats summary');
+  await floating.waitForSelector('#businessAllChats button[data-id="cedar"]', {visible:true, timeout:4000});
+  await floating.click('#businessAllChats button[data-id="cedar"]');
+  const selected = '#businessChatTabs [data-id="cedar"][aria-pressed="true"]';
+  await floating.waitForSelector(selected, {visible:true, timeout:6000});
+  await floating.type('#messageInput', 'one');
+  await floating.evaluate(() => {
+    // Another open panel can update the shared last selection.
+    localStorage.setItem('loom-extension-chat-id', 'main');
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['attachment data'], 'draft.txt', {type:'text/plain'}));
+    const picker = document.querySelector('#fileInput');
+    picker.files = transfer.files;
+    picker.dispatchEvent(new Event('change'));
+  });
+  const waitForSide = async () => {
+    const target = await browser.waitForTarget(t => t.url().includes('/sidepanel.html?'), {timeout:7000});
+    const side = await target.asPage();
+    await side.waitForSelector(selected, {visible:true, timeout:6000});
+    await page.waitForFunction(width => innerWidth < width && !document.querySelector(':popover-open'),
+      {timeout:4000}, full[0]);
+    return side;
+  };
+  const checkDraft = async (view, text) => {
+    assert.equal(await view.$eval('#messageInput', el => el.value), text);
+    assert.match(await view.$eval('#draftFiles', el => el.textContent), /draft\.txt/);
+    assert.equal(await view.evaluate(() => window.LoomExtension.takeDraft().chats
+      .find(([id]) => id === 'cedar')[2][0].text()), 'attachment data');
+    assert.equal(await view.evaluate(() => localStorage.getItem('loom-web-session')), null);
+  };
+  const dock = '#extensionSwitchMode[aria-label="切换到右侧栏"]';
+  await floating.click(dock);
+  const side = await waitForSide();
+  assert.equal(floating.detached, true);
+  assert.deepEqual(await count(), windows);
+  await checkHeader([...sessions.slice(0,4), 'cedar'], side);
+  await checkDraft(side, 'one');
+  await press();
+  await page.reload();
+  assert.equal(await page.evaluate(() => !!document.querySelector(':popover-open')), false);
+  await checkDraft(side, 'one');
+  await side.type('#messageInput', ' two');
+  const undock = '#extensionSwitchMode[aria-label="切换到悬浮窗"]';
+  // Simulate a revoked activeTab grant for one attempt. The original panel
+  // must stay usable and retain its draft until the new one is admitted.
+  await worker.evaluate(() => {
+    const run = chrome.scripting.executeScript;
+    chrome.scripting.executeScript = async () => {
+      chrome.scripting.executeScript = run;
+      throw new Error('injection denied');
+    };
+  });
+  await side.click(undock);
+  await side.waitForFunction(() => document.querySelector('#toolbarNotice').textContent.includes('无法悬浮'),
+    {timeout:3000});
+  await checkDraft(side, 'one two');
+  await side.click(undock);
+  const returned = await page.waitForFrame(f => f.url() === panel.url(), {timeout:7000});
+  await returned.waitForSelector(selected, {visible:true, timeout:6000});
+  await page.waitForFunction(width => innerWidth === width, {timeout:4000}, full[0]);
+  assert.equal(side.isClosed(), true);
+  assert.deepEqual(await layout(), full);
+  assert.deepEqual(await count(), windows);
+  await checkDraft(returned, 'one two');
+  await returned.click(dock);
+  const second = await waitForSide();
+  await checkDraft(second, 'one two');
+  await second.click('#businessCloseChat');
+  await page.waitForFunction(width => innerWidth === width, {timeout:4000}, full[0]);
+  assert.equal(await page.evaluate(() => !!document.querySelector(':popover-open')), false);
+  assert.deepEqual(await worker.evaluate(() => chrome.storage.session.get()), {});
+
   await page.goto('http://example.test:' + port + '/probe');
   // A site embedding the public URL without a toolbar click cannot start chat.
   await page.evaluate(url => {
@@ -201,19 +284,31 @@ try {
   })), false);
   assert.equal(await probe.evaluate(async () => (await fetch('/api/state')).status), 403);
   assert.equal(await probe.$('#messageInput'), null);
+  // The next site must not inherit this tab's side panel or relay grant.
+  await page.reload();
+  const protectedTab = await open();
+  await protectedTab.waitForSelector(dock, {visible:true, timeout:6000});
+  await protectedTab.click(dock);
+  await waitForSide();
   // Only the synthetic host has a mic grant. The child needs both its iframe
   // allow attribute and the exact extension origin in the parent policy.
   await browser.defaultBrowserContext().overridePermissions(origin, ['microphone']);
   await page.goto(origin);
+  await page.waitForFunction(width => innerWidth === width, {timeout:4000}, full[0]);
+  assert.deepEqual(await worker.evaluate(() => chrome.storage.session.get()), {});
   const voice = await open();
   await voice.waitForSelector('#recordButton', {visible:true, timeout:8000});
   assert.equal(await voice.evaluate(() => document.featurePolicy.allowsFeature('microphone')), true);
   await voice.click('#recordButton');
   await voice.waitForSelector('#toggleRecording:enabled', {visible:true, timeout:6000});
+  await voice.click(dock);
+  await voice.waitForFunction(() => document.querySelector('#toolbarNotice').textContent.includes('录音'),
+    {timeout:3000});
+  assert.equal(await voice.evaluate(() => !!document.querySelector('#toggleRecording:enabled')), true);
   await voice.click('#cancelRecording');
   await voice.waitForSelector('#recordButton', {visible:true, timeout:4000});
   assert.deepEqual(errors, []);
-  console.log('Edge overlay passed. Same window and layout, login, focus, draft, close and Loom microphone recording.');
+  console.log('Edge overlay and native sidebar passed. Layout, switching, session, drafts, attachments, access and microphone.');
 } finally {
   server.close();
   server.closeAllConnections();

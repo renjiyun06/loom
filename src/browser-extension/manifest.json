@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "织境会话",
-  "description": "点击工具栏图标，在当前网页上方打开织境会话，不挤压原网页。",
-  "version": "1.7.0",
-  "permissions": ["offscreen", "alarms", "activeTab", "scripting", "storage"],
+  "description": "点击工具栏图标打开织境会话，在网页悬浮窗和浏览器侧边栏之间切换。",
+  "version": "1.8.0",
+  "permissions": ["offscreen", "alarms", "activeTab", "scripting", "storage", "sidePanel"],
   "web_accessible_resources": [
     {"resources": ["popup.html"], "matches": ["http://*/*", "https://*/*"]}
   ],

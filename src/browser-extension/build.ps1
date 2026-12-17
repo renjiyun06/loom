@@ -31,8 +31,10 @@ if ($null -ne $config.extensionLoopbackPort) {
 }
 [IO.File]::WriteAllText((Join-Path $output 'manifest.json'), ($manifest | ConvertTo-Json -Depth 5), $utf8)
 $entries = @{'manifest.json' = $portableManifest}
-foreach ($name in 'popup.html', 'badge.html') {
-    $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $name))
+foreach ($name in 'popup.html', 'sidepanel.html', 'badge.html') {
+    # Share the bootstrap UI, but keep the native panel out of web_accessible_resources.
+    $source = if ($name -eq 'sidepanel.html') { 'popup.html' } else { $name }
+    $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $source))
     $entries[$name] = $template.Replace('__LOOM_ORIGIN__', $portableOrigin)
     [IO.File]::WriteAllText((Join-Path $output $name), $template.Replace('__LOOM_ORIGIN__', $origin), $utf8)
 }

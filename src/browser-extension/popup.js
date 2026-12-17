@@ -1,20 +1,63 @@
 "use strict";
 
-// This is the only web-accessible file. An arbitrary embedding website cannot
-// start the chat by loading its URL or by sending its own postMessage.
-window.addEventListener("message", async event => {
-  if (event.source !== parent || event.data?.type !== "loom-open" || !event.ports[0]) return;
+function askWorker(message) {
   const {port1, port2} = new MessageChannel();
-  const admitted = new Promise(resolve => { port1.onmessage = response => resolve(response.data); });
-  navigator.serviceWorker.controller.postMessage({type:"loom-open", proof:event.data.proof}, [port2]);
-  if (!await admitted) return;
-  port1.close();
-  event.ports[0].postMessage("opened");
-  const close = () => event.ports[0].postMessage("close");
+  return new Promise(resolve => {
+    const timer = setTimeout(() => finish(false), 10000);
+    function finish(value) {
+      clearTimeout(timer);
+      port1.close();
+      resolve(value);
+    }
+    port1.onmessage = event => finish(event.data);
+    navigator.serviceWorker.controller.postMessage(message, [port2]);
+  });
+}
+
+// Only popup.html can be embedded. A site cannot start chat by loading its
+// URL or posting its own message. The native panel has a private entry point.
+if (location.pathname === "/sidepanel.html" && window === top) {
+  const tabId = Number(new URLSearchParams(location.search).get("tabId"));
+  startPanel({type:"loom-open", tabId});
+} else {
+  window.addEventListener("message", event => {
+    if (event.source !== parent || event.data?.type !== "loom-open" || !event.ports[0]) return;
+    startPanel({type:"loom-open", proof:event.data.proof}, event.ports[0]);
+  });
+}
+
+async function startPanel(message, host) {
+  const admitted = await askWorker(message);
+  if (!admitted) {
+    if (host) host.postMessage("detach");
+    else window.close();
+    return;
+  }
+  const {tabId, side, canDock, draft} = admitted;
+  host?.postMessage("opened");
+  const close = () => {
+    if (side) askWorker({type:"loom-dismiss-side", tabId}).finally(() => window.close());
+    else host.postMessage("close");
+  };
+  window.LoomExtension = {
+    side, canDock, draft,
+    async switchMode() {
+      if (!side) return chrome.sidePanel.open({tabId});
+      if (!await askWorker({type:"loom-float", tabId})) throw new Error("无法悬浮");
+    },
+  };
+  navigator.serviceWorker.addEventListener("message", event => {
+    if (event.source !== navigator.serviceWorker.controller) return;
+    if (event.data === "loom-take-draft") event.ports[0].postMessage(window.LoomExtension.takeDraft?.());
+    if (event.data === "loom-retire") {
+      if (side) window.close();
+      else host.postMessage("detach");
+    }
+  });
   window.addEventListener("loom-close-chat", close);
   document.getElementById("close").onclick = close;
   connect();
-});
+}
 
 async function connect() {
   const retry = document.getElementById("retry");

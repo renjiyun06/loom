@@ -94,6 +94,10 @@ try {
   assert.equal((await fetch(api+'/cedar/'+id+'/submit',{headers:{Authorization}})).status,405);
   assert.equal((await fetch(api+'/archived')).status,401);
   const archiveURL=api+'/cedar/'+id+'/archive';
+  const lockURL=api+'/cedar/'+id+'/zoom-lock';
+  assert.equal((await fetch(lockURL,{headers:{Authorization}})).status,405);
+  assert.equal((await fetch(lockURL,{method:'POST',headers:{Origin:origin}})).status,401);
+  assert.equal((await fetch(lockURL,{method:'POST',headers:{Authorization,Origin:'https://other.invalid'}})).status,403);
   assert.equal((await fetch(archiveURL,{headers:{Authorization}})).status,405);
   assert.equal((await fetch(archiveURL,{method:'POST',headers:{Authorization,Origin:'https://other.invalid'}})).status,403);
   await page.setViewport({width:1280,height:800});
@@ -241,11 +245,24 @@ try {
   };
   await wheelOver('#bsCanvas');
   assert.equal(await overview(),viewAt55);
+  const boardLock=' [aria-label="锁定画布缩放"]';
+  const toggleBoardLock=async(tile,locked)=>{
+    await page.click(tile+boardLock);
+    await page.waitForSelector(tile+boardLock+'[aria-pressed="'+locked+'"]:not([aria-disabled])');
+  };
   for (let cycle=0;cycle<2;cycle++) {
     await page.click(card+' .bs-title');
     await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
     await checkHand(primary);
     if (!cycle) {
+      assert.ok(await page.$eval(primary+' loom-chat-board',v=>v.fitted && v.zoomLocked &&
+        v.zoomLock.ariaPressed==='true' && v.zoomControls.every(b=>b.disabled)));
+      const initial=await page.$eval(primary+' loom-chat-board',v=>v.scale);
+      await wheelOver(primary+' .board-surface');
+      assert.equal(await page.$eval(primary+' loom-chat-board',v=>v.scale),initial);
+      await toggleBoardLock(primary,false);
+      assert.equal(workspaceBoard(businessRoot,'cedar',id,'status').zoomLocked,false);
+      assert.equal(await page.$eval('#bsZoomLock',b=>b.ariaPressed),'true');
       // At 55% zoom the grip still tracks the pointer in screen pixels.
       const tab=primary+' .bs-activity-toggle', slot=primary+' .bs-activity-drawer';
       const row=await box(tab), center=row.x+row.width/2, y=row.y+row.height/2;
@@ -269,7 +286,7 @@ try {
       await checkMaximized(board);
       await page.keyboard.press('Escape');
       assert.deepEqual(await box(primary),before);
-    }
+    } else assert.equal(await page.$eval(primary+boardLock,b=>b.ariaPressed),'false');
     assert.equal(await overview(),viewAt55);
     assert.deepEqual(await box(secondary),neighborAt55);
     await page.click(primary+' .bs-collapse');
@@ -1223,6 +1240,8 @@ try {
     await page.waitForSelector(tile+' .bs-editor [data-object="mA"]');
   };
   await openForEdit(secondary,other);
+  assert.equal(await page.$eval(secondary+boardLock,b=>b.ariaPressed),'true');
+  await toggleBoardLock(secondary,false);
   await page.click(secondary+' .board-zoom-value');
   await page.click(secondary+' [aria-label="放大画布"]');
   const secondaryView=await camera(secondary);
@@ -1232,8 +1251,7 @@ try {
   await page.click(primary+' .board-zoom-value');
   for(let i=0;i<3;i++) await page.click(primary+' [aria-label="缩小画布"]');
   const canvas=primary+' .board-surface', textInput=primary+' .board-text-editor textarea';
-  const boardLock=' [aria-label="锁定画布缩放"]';
-  await page.click(primary+boardLock);
+  await toggleBoardLock(primary,true);
   const lockedCamera=await camera(primary);
   await wheelOver(canvas);
   assert.deepEqual(await camera(primary),lockedCamera);
@@ -1260,7 +1278,12 @@ try {
   await snap('hand');
   const primaryView=await camera(primary);
   assert.equal(primaryView[0],'51%');
-  assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read'),afterTyping);
+  assert.deepEqual(workspaceBoard(businessRoot,'cedar',id,'read'),{...afterTyping,zoomLocked:true});
+  // A stale browser preference cannot override the saved lock or discard the local camera.
+  await page.$eval(primary+' loom-chat-board',v=>{
+    const view=JSON.parse(localStorage.getItem(v.viewKey));
+    localStorage.setItem(v.viewKey,JSON.stringify({...view,zoomLocked:false}));
+  });
   await page.click('#bsZoomLock');
   await page.reload();
   await page.waitForSelector(primary+' .bs-editor [data-object="mA"]');
@@ -1281,7 +1304,7 @@ try {
   await drag(cx,cy,110,55);
   await page.waitForSelector(primary+' .diagram-paper');
   assert.deepEqual(await camera(primary),primaryView);
-  await page.click(primary+boardLock);
+  await toggleBoardLock(primary,false);
   assert.equal(await box(textInput),null);
   await waitForDraft();
   await checkSubmit('send');
@@ -1571,6 +1594,8 @@ try {
   const created=workspaceBoard(businessRoot,'cedar',page.url().split('/').at(-1),'read');
   assert.equal(created.revision,1);
   assert.deepEqual(created.document.marks,[]);
+  assert.equal(created.zoomLocked,true);
+  assert.deepEqual(await page.$eval('.bs-editor loom-chat-board',v=>[v.zoomLock.ariaPressed,v.zoomValue.textContent]),['true','100%']);
   assert.equal(await page.$$eval('.bs-tile',els=>els.length),1);
   await snap('new-board');
   await page.tap('#bsArrange');
@@ -1579,6 +1604,14 @@ try {
   await page.tap('#bsUndo');
   await page.waitForSelector('.bs-panel .bs-submit:enabled');
   assert.match(page.url(),/#boards\/cedar\/[a-f0-9]{24}$/);
+  assert.equal(await page.$eval('.bs-panel'+boardLock,b=>b.ariaPressed),'true');
+  await page.tap('.bs-panel'+boardLock);
+  await page.waitForSelector('.bs-panel'+boardLock+'[aria-pressed="false"]:not([aria-disabled])');
+  await page.$eval('.bs-editor loom-chat-board',v=>localStorage.removeItem(v.viewKey));
+  await page.reload();
+  await page.waitForSelector('.bs-panel .bs-submit:enabled');
+  assert.equal(await page.$eval('.bs-panel'+boardLock,b=>b.ariaPressed),'false');
+  assert.equal(workspaceBoard(businessRoot,'cedar',created.id,'status').zoomLocked,false);
   await page.tap('#bsArrange');
   await page.waitForSelector('.bs-panel',{hidden:true});
   await page.reload();

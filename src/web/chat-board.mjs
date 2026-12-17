@@ -1590,25 +1590,31 @@ class ChatBoard extends BoardScene {
     } catch { /* Retain the current view in memory when storage is unavailable. */ }
   }
   toggleZoomLock() {
-    if (!this.fitted || !this.record.doc || this.replay) return;
+    if (!this.fitted || !this.record.doc || this.replay || this.zoomLock.hasAttribute('aria-disabled')) return;
     const locked = !this.zoomLocked;
     // The same board can be open in a message and the gallery. They share one saved view.
     for (const view of this.record.views) {
-      view.zoomLocked = locked;
       if (locked) {
         view.scale = this.scale;
         view.fitted = view.savedView = true;
       }
-      syncZoomLock(view.zoomLock, locked, view.zoomControls);
-      view.draw();
+      view.setZoomLocked(locked);
     }
     this.rememberView();
+    this.onZoomLockChange?.(locked);
+  }
+  setZoomLocked(locked) {
+    this.zoomLocked = locked;
+    syncZoomLock(this.zoomLock, locked, this.zoomControls);
+    this.draw();
   }
   fit() {
-    if (this.zoomLocked) return;
+    // A new locked board still needs its first view once the surface has a size.
+    if (this.zoomLocked && this.fitted) return;
     // Reserve space above and below for the dock, point labels and selection handles.
     const inset = Math.min(this.surface.clientHeight / 3, this.moreButton.offsetHeight + 40);
     this.fitDocument(this.record.doc, undefined, undefined, Math.max(31, inset));
+    if (this.zoomLocked) this.rememberView();
   }
   surfaceScreenMatrix() {
     const surface = this.surface;

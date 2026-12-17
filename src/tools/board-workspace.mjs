@@ -93,13 +93,15 @@ function transaction(directory,operation) {
         id TEXT PRIMARY KEY,session TEXT NOT NULL,document TEXT NOT NULL,draft TEXT,
         base INTEGER NOT NULL DEFAULT 1,revision INTEGER NOT NULL DEFAULT 1,updated INTEGER NOT NULL,
         state TEXT NOT NULL DEFAULT 'idle',token TEXT UNIQUE,selected TEXT,
-        work TEXT,submission TEXT,archivedAt INTEGER);
+        work TEXT,submission TEXT,archivedAt INTEGER,zoomLocked INTEGER);
       BEGIN IMMEDIATE`);
     // Upgrade existing boards in place under the same write lock as the first operation.
     const columns=db.prepare('PRAGMA table_info(boards)').all().map(c=>c.name);
     if (!columns.includes('work')) db.exec('ALTER TABLE boards ADD COLUMN work TEXT');
     if (!columns.includes('submission')) db.exec('ALTER TABLE boards ADD COLUMN submission TEXT');
     if (!columns.includes('archivedAt')) db.exec('ALTER TABLE boards ADD COLUMN archivedAt INTEGER');
+    // NULL keeps the existing browser preference until the user next toggles the lock.
+    if (!columns.includes('zoomLocked')) db.exec('ALTER TABLE boards ADD COLUMN zoomLocked INTEGER');
     const result=operation(db);
     db.exec('COMMIT');
     return result;
@@ -118,7 +120,7 @@ export async function createWorkspaceBoard(directory,session,input,instruction) 
   const id=randomBytes(12).toString('hex');
   return transaction(directory,db=>{
     const now=Date.now(),snapshot=JSON.stringify(document);
-    db.prepare('INSERT INTO boards(id,session,document,updated) VALUES(?,?,?,?)')
+    db.prepare('INSERT INTO boards(id,session,document,updated,zoomLocked) VALUES(?,?,?,?,1)')
       .run(id,session,snapshot,now);
     startBoardHistory(db,{id,base:1,document:snapshot},now);
     return {id,session,title:document.title,revision:1};
@@ -139,13 +141,14 @@ export function workspaceBoard(directory,session,id,operation,input={},recording
   return transaction(directory,db=>{
     if (operation==='archive' || operation==='restore')
       return setBoardArchived(db,session,id,operation==='archive',{baseRevision:input.baseRevision});
-    const lookup=db.prepare(`SELECT id,session,revision,state,archivedAt,draft IS NOT NULL AS draft,
+    const lookup=db.prepare(`SELECT id,session,revision,state,archivedAt,zoomLocked,draft IS NOT NULL AS draft,
       json_extract(submission,'$.correctedInstruction') AS correctedInstruction,
       json_extract(submission,'$.revision')+1 AS instructionRevision
       FROM boards WHERE id=? AND session=?`);
     const status=()=>{
       const row=lookup.get(id,session);
       if (!row) fail(404,'找不到画板。');
+      if (row.zoomLocked!==null) row.zoomLocked=Boolean(row.zoomLocked);
       const {correctedInstruction,instructionRevision,archivedAt,...fields}=row;
       if (archivedAt!=null) {
         if (operation==='status') return {...fields,archivedAt,draft:Boolean(row.draft)};
@@ -154,6 +157,13 @@ export function workspaceBoard(directory,session,id,operation,input={},recording
       return {...fields,draft:Boolean(row.draft),...(correctedInstruction?{correctedInstruction,instructionRevision}:{})};
     };
     const current=status();
+    if (operation==='zoom-lock') {
+      if (typeof input?.zoomLocked!=='boolean' || Object.keys(input).length!==1)
+        fail(400,'画板缩放锁状态无效。');
+      // A view preference is independent of content, including during a running turn.
+      db.prepare('UPDATE boards SET zoomLocked=? WHERE id=? AND session=?').run(Number(input.zoomLocked),id,session);
+      return {zoomLocked:input.zoomLocked};
+    }
     const read=()=>JSON.parse(db.prepare('SELECT coalesce(draft,document) AS doc FROM boards WHERE id=?').get(id).doc);
     if (operation==='status') return current;
     if (operation==='read') {

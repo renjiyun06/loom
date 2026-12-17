@@ -231,6 +231,46 @@ test('pasted pixels stay local to one independent 2D board across drafts and rep
   assert.deepEqual(boardImage(root,'cedar',id,{asset}),png);
 });
 
+test('the zoom lock belongs to one board and never revises, reorders or submits its contents',async t=>{
+  const {root,id,board}=await workspace(t);
+  const other=await createWorkspaceBoard(root,'cedar',doc);
+  const before=board('read'), list=listBoards(root);
+  assert.equal(before.zoomLocked,true);
+  for (const bad of [{},{zoomLocked:0},{zoomLocked:'false'},{zoomLocked:null},{zoomLocked:true,document:doc}])
+    assert.throws(()=>board('zoom-lock',bad),{status:400});
+  assert.throws(()=>workspaceBoard(root,'main',id,'zoom-lock',{zoomLocked:false}),{status:404});
+  assert.deepEqual(board('zoom-lock',{zoomLocked:false}),{zoomLocked:false});
+  assert.deepEqual(board('read'),{...before,zoomLocked:false});
+  assert.deepEqual(listBoards(root),list);
+  assert.equal(workspaceBoard(root,'cedar',other.id,'status').zoomLocked,true);
+  assert.throws(()=>board('submit',{baseRevision:1}),{status:400});
+  const saved=board('save',{baseRevision:1,document:{...before.document,title:'草稿'}});
+  assert.equal(saved.zoomLocked,false);
+  const {token}=board('submit',{baseRevision:saved.revision});
+  const turn=claimTurn(root,token);
+  const active=board('read');
+  board('zoom-lock',{zoomLocked:true});
+  assert.deepEqual(board('read'),{...active,zoomLocked:true});
+  await finishTurn(root,token,turn.document);
+  assert.equal(board('read').zoomLocked,true);
+  const baseRevision=board('status').revision;
+  board('archive',{baseRevision});
+  assert.throws(()=>board('zoom-lock',{zoomLocked:false}),{status:423});
+  board('restore',{baseRevision});
+  assert.equal(board('read').zoomLocked,true);
+});
+
+test('older boards defer to the existing local zoom preference until the first explicit toggle',async t=>{
+  const {root,board}=await workspace(t);
+  const db=new DatabaseSync(join(root,'state','board-space','boards.sqlite'));
+  try { db.exec('ALTER TABLE boards DROP COLUMN zoomLocked'); } finally {db.close();}
+  assert.equal(board('read').zoomLocked,null);
+  board('zoom-lock',{zoomLocked:false});
+  assert.equal(board('status').zoomLocked,false);
+  const next=await createWorkspaceBoard(root,'cedar',doc);
+  assert.equal(workspaceBoard(root,'cedar',next.id,'read').zoomLocked,true);
+});
+
 test('a chat board never appears in the workspace, even under the same owner and title',async t=>{
   const root=directory(t);
   const chat=req=>boardOperation(root,'cedar',req);

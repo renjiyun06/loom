@@ -894,7 +894,7 @@ export function createHandler({origin, publicOrigin, username, passwordSalt, pas
         const png=await bodyOf(request,boardImageLimit);
         return respond(response,200,boardImage(businessRoot,session,id,{png}));
       }
-      const route = /^\/api\/board-space\/([\w.-]+)\/([a-f0-9]{24})(?:\/(submit|status|archive|restore))?$/.exec(url.pathname);
+      const route = /^\/api\/board-space\/([\w.-]+)\/([a-f0-9]{24})(?:\/(submit|status|archive|restore|zoom-lock))?$/.exec(url.pathname);
       if (!route) throw new WebError(404,'找不到画板。');
       const action = route[3] || (method === 'GET' ? 'read' : 'save');
       if (method !== (['read','status'].includes(action) ? 'GET' : 'POST')) throw new WebError(405,'不支持的画板操作。');

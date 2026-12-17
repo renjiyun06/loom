@@ -70,6 +70,7 @@ try {
   });
   await page.goto(origin+'/#boards/main/'+id);
   await saved();
+  await click('锁定画布缩放');
   await click('铺满画板区');
   await click('画笔');
   const area=await box(surface);
@@ -218,6 +219,7 @@ try {
   const talk=board+' .board-talk';
   await page.waitForSelector(talk);
   await saved();
+  await click('锁定画布缩放');
   if (await page.$(board+' button[aria-label="铺满画板区"]')) await click('铺满画板区');
   await page.$eval(board,b=>b.zoom(50/b.scale));
   await snap('talk');

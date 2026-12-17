@@ -825,6 +825,35 @@ function editBoard(tile,activityClient,watchActivity,watchLoad,reload) {
   viewer.dialogSession=session;
   viewer.watchLoad=watchLoad;
   viewer.sendDialog=dialog=>submitBoard(null,dialog);
+  // A read started before a click must not undo the click when its response arrives.
+  let lockChange=0;
+  viewer.onZoomLockChange=async zoomLocked=>{
+    lockChange++;
+    // Keep keyboard focus in the editor so the next wheel event still belongs to it.
+    viewer.zoomLock.setAttribute('aria-disabled','true');
+    try {
+      await api(path+'/zoom-lock',{...post({zoomLocked}),keepalive:true});
+    } catch (e) {
+      if (!closed) {
+        viewer.setZoomLocked(!zoomLocked);
+        viewer.rememberView();
+        notice('缩放锁未能保存，已恢复原状态。'+e.message);
+      }
+    } finally {
+      lockChange++;
+      viewer.zoomLock.removeAttribute('aria-disabled');
+    }
+  };
+  async function readBoard(url) {
+    const version=lockChange;
+    const result=await api(url);
+    if (!closed && version===lockChange && !viewer.zoomLock.hasAttribute('aria-disabled') &&
+        typeof result.zoomLocked==='boolean' && viewer.zoomLocked!==result.zoomLocked) {
+      viewer.setZoomLocked(result.zoomLocked);
+      viewer.rememberView();
+    }
+    return result;
+  }
   const tray=field('activity-drawer'), toggle=field('activity-toggle'), body=field('activity-panel');
   const label=toggle.querySelector('.chat-activity-summary');
   body.id='bs-activity-'+id;
@@ -894,11 +923,11 @@ function editBoard(tile,activityClient,watchActivity,watchLoad,reload) {
     if (returned) {
       announcement.textContent=session+' 已完成画板处理';
       editor.resetSelection();
-      if (!viewer.savedView && !viewer.drag) viewer.fitted=false;
+      if (!viewer.zoomLocked && !viewer.savedView && !viewer.drag) viewer.fitted=false;
     }
   }
   async function send(_url,options) {
-    const result=await api(path,options);
+    const result=options ? await api(path,options) : await readBoard(path);
     update(result);
     return result;
   }
@@ -906,7 +935,7 @@ function editBoard(tile,activityClient,watchActivity,watchLoad,reload) {
     if (closed || polling || submitting || document.hidden) return;
     polling=true;
     try {
-      const result=await api(path+'/status');
+      const result=await readBoard(path+'/status');
       if (closed || submitting) return;
       if (result.archivedAt) { await reload(); return; }
       if (!state || result.revision!==state.revision) {

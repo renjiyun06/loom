@@ -162,6 +162,7 @@ try {
   await page.goto(origin+'/#boards/main/'+id);
   await saved();
   assert.equal(await page.$eval('.bs-editor loom-chat-board',v=>v.scale),50);
+  await page.click('.bs-editor [aria-label="锁定画布缩放"][aria-pressed="true"]');
   const canvas=await box('.bs-editor .board-surface');
   const x=Math.round(canvas.x+80), y=Math.round(canvas.y+90);
   await page.mouse.move(x,y);

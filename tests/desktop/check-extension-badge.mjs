@@ -20,6 +20,7 @@ try {
   fs.copyFileSync(new URL('src/web/icons/icon-192.png', root), path.join(dir, 'loom.png'));
   // Drive the real worker from its allowed sender with deterministic counts.
   fs.writeFileSync(path.join(dir, 'badge.html'), '<!doctype html><title>Badge test</title>');
+  fs.writeFileSync(path.join(dir, 'sidepanel.html'), '<!doctype html><title>Sidebar</title>');
   browser = await require('puppeteer-core').launch({executablePath, headless:true, pipe:true,
     ignoreDefaultArgs:['--disable-extensions'],
     args:['--disable-extensions-except=' + dir, '--load-extension=' + dir]});
@@ -65,7 +66,7 @@ try {
   console.log('Edge accepted 2 → 1 → idle and offline → idle. Every idle bitmap matches the unbadged logo.');
 } finally {
   await browser?.close();
-  for (const name of ['manifest.json', 'background.js', 'overlay.js', 'loom.png', 'badge.html']) {
+  for (const name of ['manifest.json', 'background.js', 'overlay.js', 'loom.png', 'badge.html', 'sidepanel.html']) {
     fs.rmSync(path.join(dir, name), {force:true});
   }
   fs.rmdirSync(dir);

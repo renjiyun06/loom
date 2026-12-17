@@ -115,7 +115,8 @@ function panelPreference(name) {
 let registeredChats = ["main"];
 const chatDrafts = new Map();
 const draftTextPrefix = "loom-chat-draft:";
-const isExtensionChat = new URLSearchParams(location.search).get("view") === "extension-chat";
+const isExtensionChat = new URLSearchParams(location.search).get("view") === "extension-chat" ||
+  (location.protocol === "chrome-extension:" && !!window.LoomExtension);
 const extensionHost = isExtensionChat && location.protocol === "chrome-extension:" ? window.LoomExtension : null;
 const extensionSidebar = extensionHost?.side === true;
 const savedChatId = extensionHost?.draft?.chatId || (reloaded && history.state?.chatId) || (isExtensionChat && readLocalSetting("loom-extension-chat-id"));
@@ -583,9 +584,15 @@ function bindExtensionMode(host) {
     function failed() {
       clearTimeout(timer);
       surface.inert = false;
-      showToolbarNotice(host.side ? "无法悬浮，请在普通网页上重试。" : "无法打开侧边栏，请检查浏览器的侧边栏设置。", 5000);
+      showToolbarNotice(host.side ? "无法打开悬浮窗，请重试。" : "无法打开侧边栏，请检查浏览器的侧边栏设置。", 5000);
     }
-    host.switchMode().catch(failed);
+    host.switchMode().then(() => {
+      // Edge can require an extra click on the PiP host. Keep this panel
+      // usable until the new document actually asks for the current draft.
+      if (!host.side) return;
+      clearTimeout(timer);
+      surface.inert = false;
+    }).catch(failed);
   });
 }
 

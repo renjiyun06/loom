@@ -1,128 +1,48 @@
 "use strict";
 
 const panelURL = chrome.runtime.getURL("popup.html?view=extension-chat");
-const sidePath = id => "sidepanel.html?view=extension-chat&tabId=" + id;
-const openings = new Map();
+const sideURL = chrome.runtime.getURL(chrome.runtime.getManifest().side_panel.default_path);
+const hostURL = chrome.runtime.getURL("floating.html");
+const panelKey = windowId => "loom-panel-" + windowId;
 
-// Runs in the extension's isolated world, only after a toolbar click on this tab.
-function mountChat(url, proof, restoring) {
-  if (globalThis.loomChatHost?.isConnected) {
-    if (restoring) return false;
-    if (!globalThis.loomChatHost.matches(":popover-open")) globalThis.loomChatHost.showPopover();
-    globalThis.loomChatHost.focus({preventScroll:true});
-    return false;
-  }
-  const host = document.createElement("div");
-  host.popover = "manual";
-  const shadow = host.attachShadow({mode:"closed", delegatesFocus:true});
-  const style = document.createElement("style");
-  style.textContent = `
-    :host {
-      all:initial !important; position:fixed !important; inset:12px 12px auto auto !important;
-      display:block !important;
-      margin:0 !important; padding:0 !important; box-sizing:border-box !important;
-      width:min(600px, 100vw - 24px) !important; height:min(680px, 100dvh - 24px) !important;
-      border:1px solid #0002 !important; border-radius:14px !important; overflow:hidden !important;
-      background:#fff !important; box-shadow:0 8px 32px #0003, 0 2px 6px #0001 !important;
-    }
-    iframe { display:block; width:100%; height:100%; border:0; }
-  `;
-  const frame = document.createElement("iframe");
-  frame.title = "织境会话";
-  frame.allow = "microphone; autoplay";
-  frame.referrerPolicy = "no-referrer";
-  frame.src = url;
-  const {port1, port2} = new MessageChannel();
-  const failed = setTimeout(() => dismiss(), 20000);
-  function dismiss() {
-    clearTimeout(failed);
-    window.removeEventListener("pagehide", dismiss);
-    host.remove();
-    port1.close();
-    if (globalThis.loomChatHost === host) delete globalThis.loomChatHost;
-  }
-  port1.onmessage = event => {
-    if (event.data === "opened") clearTimeout(failed);
-    if (event.data === "detach") dismiss();
-    if (event.data === "close") {
-      chrome.runtime.sendMessage({type:"loom-dismiss"}).catch(() => {});
-      dismiss();
-    }
-  };
-  window.addEventListener("pagehide", dismiss);
-  frame.addEventListener("load", () => {
-    frame.contentWindow.postMessage({type:"loom-open", proof}, new URL(url).origin, [port2]);
-  }, {once:true});
-  shadow.append(style, frame);
-  document.documentElement.append(host);
-  host.showPopover();
-  globalThis.loomChatHost = host;
-  return true;
+// Only the window owns a panel. Its active tab can change or disappear at
+// any time. Keep the relay authorization across service worker restarts.
+async function livePanel(windowId) {
+  const key = panelKey(windowId);
+  const entry = (await chrome.storage.session.get(key))[key];
+  return entry && clients.get(entry.clientId);
 }
 
-const tabKey = id => "loom-overlay-" + id;
-const panelFor = async id => (await chrome.storage.session.get(tabKey(id)))[tabKey(id)];
-
-async function forgetPanel(tabId) {
-  await chrome.storage.session.remove(tabKey(tabId));
-  await chrome.sidePanel?.setOptions({tabId, enabled:false}).catch(() => {});
-}
-
-async function openPanel(tab, restoring = false) {
-  const restoreTitle = () => chrome.action.setTitle({tabId:tab.id, title:""}).catch(() => {});
-  try {
-    if (!/^https?:/.test(tab.url)) throw new Error("Unsupported page");
-    const proof = crypto.randomUUID();
-    openings.set(proof, {id:tab.id, origin:new URL(tab.url).origin});
-    setTimeout(() => openings.delete(proof), 20000);
-    const [result] = await chrome.scripting.executeScript({
-      target:{tabId:tab.id}, func:mountChat, args:[panelURL, proof, restoring],
-    });
-    if (!result.result) openings.delete(proof);
-    return result.result;
-  } catch {
-    if (restoring) return forgetPanel(tab.id);
-    // Edge protects its internal pages and the extensions store from injection.
-    await chrome.action.setTitle({tabId:tab.id, title:"此页面不允许悬浮会话，请在普通网页上打开"}).catch(() => {});
-    setTimeout(restoreTitle, 6000);
-  }
-}
-
-chrome.action.onClicked.addListener(async tab => {
-  const panel = await panelFor(tab.id);
-  // A fresh toolbar click starts floating. Don't duplicate an open sidebar.
-  if (panel?.side && await clients.get(panel.clientId)) return;
-  return openPanel(tab);
-});
-
-// Only restore the tab the user opened. activeTab expires on cross-origin
-// navigation. Keep the origin (never the full URL) in memory until dismissal.
-chrome.tabs.onUpdated.addListener(async (id, change, tab) => {
-  if (change.status !== "complete") return;
-  const panel = await panelFor(id);
-  if (!panel) return;
-  if (!tab.url || new URL(tab.url).origin !== panel.origin) return forgetPanel(id);
-  if (!panel.side) await openPanel(tab, true);
-});
-chrome.tabs.onRemoved.addListener(id => chrome.storage.session.remove(tabKey(id)));
-
-chrome.runtime.onMessage.addListener((message, sender) => {
-  if (message?.type === "loom-dismiss" && sender.tab && sender.frameId === 0) {
-    forgetPanel(sender.tab.id);
-  }
-});
-
-// Edge's own close button can destroy the sidebar without firing pagehide
-// or sidePanel.onClosed. A return to floating has already replaced the client.
-chrome.runtime.onConnect.addListener(port => {
-  if (port.name !== "loom-side" || !port.sender?.url) return;
-  const tabId = Number(new URL(port.sender.url).searchParams.get("tabId"));
-  if (port.sender.url !== chrome.runtime.getURL(sidePath(tabId))) return;
-  port.onDisconnect.addListener(async () => {
-    const panel = await panelFor(tabId);
-    if (panel?.side && !await clients.get(panel.clientId)) await forgetPanel(tabId);
+async function openHost(windowId) {
+  const [host] = await chrome.runtime.getContexts({
+    contextTypes:["TAB"], windowIds:[windowId], documentUrls:[hostURL],
   });
-});
+  if (host) {
+    await chrome.tabs.update(host.tabId, {active:true});
+    return;
+  }
+  const [from] = await chrome.tabs.query({windowId, active:true});
+  await chrome.tabs.create({windowId, url:hostURL, active:true, openerTabId:from?.id});
+}
+
+function showFloating(windowId, sourceId) {
+  return navigator.locks.request(panelKey(windowId), async () => {
+    const current = await livePanel(windowId);
+    if (sourceId && current?.id !== sourceId) return false;
+    if (current) {
+      if (current.url === panelURL) {
+        current.postMessage("loom-focus");
+        return true;
+      }
+      if (!sourceId) return true;
+    }
+    await openHost(windowId);
+    return true;
+  });
+}
+
+chrome.action.onClicked.addListener(tab => showFloating(tab.windowId));
+chrome.windows.onRemoved.addListener(id => chrome.storage.session.remove(panelKey(id)));
 
 // File objects stay in extension memory. Never put a draft in the page,
 // the panel URL, or storage.session. Keep the source alive if it can't switch.
@@ -140,62 +60,36 @@ function takeDraft(client) {
   });
 }
 
-async function admit(client, message) {
-  let tabId, origin, side = false;
-  if (client.url === panelURL) {
-    // Only the isolated host script gets this one-use proof for the public URL.
-    const opening = openings.get(message.proof);
-    if (!opening) return false;
-    openings.delete(message.proof);
-    tabId = opening.id;
-    origin = opening.origin;
-  } else {
-    // Native panels use a private extension page, enabled only for this tab.
-    tabId = message.tabId;
-    if (!Number.isInteger(tabId) || client.frameType !== "top-level" ||
-        client.url !== chrome.runtime.getURL(sidePath(tabId))) return false;
-    const options = await chrome.sidePanel.getOptions({tabId});
-    if (!options.enabled || options.path !== sidePath(tabId)) return false;
-    side = true;
+async function admit(client, windowId) {
+  // No panel document is web accessible. Only accept the private sidebar
+  // as a top-level page or the private chat frame inside our PiP window.
+  const side = client.url === sideURL && client.frameType === "top-level";
+  if (!side && !(client.url === panelURL && client.frameType === "nested")) return false;
+  const previous = await livePanel(windowId);
+  if (previous && previous.url === client.url && previous.id !== client.id) {
+    previous.postMessage("loom-focus");
+    return false;
   }
-  const previous = await panelFor(tabId);
-  if (side) {
-    const tab = await chrome.tabs.get(tabId);
-    if (!previous || !tab.url || new URL(tab.url).origin !== previous.origin) return false;
-    origin = previous.origin;
-  }
-  // Prepare before the click. Opening the native UI requires a live user gesture.
-  let canDock = Boolean(chrome.sidePanel?.open);
-  if (!side && canDock) {
-    try { await chrome.sidePanel.setOptions({tabId, path:sidePath(tabId), enabled:true}); }
-    catch { canDock = false; }
-  }
-  const source = previous && previous.origin === origin && Boolean(previous.side) !== side
-    ? await clients.get(previous.clientId) : null;
+  const source = previous?.id !== client.id ? previous : null;
   const draft = source ? await takeDraft(source) : null;
   if (source && (!draft || !await clients.get(client.id) ||
-      (await panelFor(tabId))?.clientId !== previous.clientId)) return false;
-  // Bind the relay to the new client before retiring the old one. Suspension
-  // of the worker must not lose the admission or the choice for this tab.
-  await chrome.storage.session.set({[tabKey(tabId)]:{origin, clientId:client.id, side}});
+      (await livePanel(windowId))?.id !== source.id)) return false;
+  await chrome.storage.session.set({[panelKey(windowId)]:{clientId:client.id}});
   source?.postMessage("loom-retire");
-  return {tabId, side, canDock, draft};
-}
-
-async function floatPanel(client, tabId) {
-  const panel = await panelFor(tabId);
-  if (!panel?.side || panel.clientId !== client.id) return false;
-  const tab = await chrome.tabs.get(tabId);
-  if (!tab.url || new URL(tab.url).origin !== panel.origin) return false;
-  return openPanel(tab);
+  return {side, canDock:Boolean(chrome.sidePanel?.open), draft};
 }
 
 self.addEventListener("message", event => {
   const port = event.ports[0];
-  if (!port || !event.source?.id) return;
-  const {type, tabId} = event.data ?? {};
-  if (type !== "loom-open" && type !== "loom-float") return;
-  const result = type === "loom-open" ? admit(event.source, event.data) : floatPanel(event.source, tabId);
+  const {type, windowId} = event.data ?? {};
+  if (!port || !event.source?.id || !Number.isInteger(windowId) || windowId < 0) return;
+  const client = event.source;
+  let result;
+  if (type === "loom-open") {
+    result = navigator.locks.request(panelKey(windowId), () => admit(client, windowId));
+  } else if (type === "loom-float" && client.url === sideURL) {
+    result = showFloating(windowId, client.id);
+  } else return;
   event.waitUntil(result.then(value => port.postMessage(value), () => port.postMessage(false)));
 });
 

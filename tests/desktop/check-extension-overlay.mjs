@@ -63,16 +63,13 @@ try {
   const manifestFile = path.join(dir, 'manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile));
   assert.equal(manifest.action.default_popup, undefined);
-  assert.equal(manifest.side_panel, undefined);
-  assert.ok(manifest.permissions.includes('activeTab'));
+  assert.equal(manifest.side_panel.default_path, 'sidepanel.html');
   assert.ok(manifest.permissions.includes('sidePanel'));
-  assert.deepEqual(manifest.web_accessible_resources.flatMap(entry => entry.resources), ['popup.html']);
-  // Only in the fixture. Puppeteer cannot click the actual toolbar to grant activeTab.
-  // The temp path changes each run. Use the packaged build's stable identity
-  // so Edge evaluates the real Loom page's microphone allowlist.
+  assert.ok(!manifest.permissions.some(p => ['scripting','activeTab','tabs'].includes(p)));
+  assert.equal(manifest.web_accessible_resources, undefined);
   manifest.key = JSON.parse(read('src/browser-extension/manifest.json')).key;
-  manifest.host_permissions = ['http://example.test/*', 'http://127.0.0.1/*'];
-  manifest.content_security_policy.extension_pages = "script-src 'self'; object-src 'none'; frame-src " + origin;
+  manifest.host_permissions = ['http://127.0.0.1/*'];
+  manifest.content_security_policy.extension_pages = "script-src 'self'; object-src 'none'; frame-src 'self' " + origin;
   fs.writeFileSync(manifestFile, JSON.stringify(manifest));
   fs.writeFileSync(path.join(dir, 'badge.html'), read('src/browser-extension/badge.html').replace('__LOOM_ORIGIN__', origin));
   const bg = path.join(dir, 'background.js');
@@ -80,9 +77,9 @@ try {
     const register = chrome.action.onClicked.addListener.bind(chrome.action.onClicked);
     chrome.action.onClicked.addListener = listener => { register(listener); self.press = listener; };
   ` + fs.readFileSync(bg, 'utf8'));
-  browser = await require('puppeteer-core').launch({executablePath, headless:true, pipe:true,
+  browser = await require('puppeteer-core').launch({executablePath, headless:true, pipe:true, defaultViewport:null,
     ignoreDefaultArgs:['--disable-extensions'], args:['--window-size=1340,820', '--disable-extensions-except=' + dir,
-      '--load-extension=' + dir, '--use-fake-device-for-media-stream',
+      '--load-extension=' + dir, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
       '--no-proxy-server', '--host-resolver-rules=MAP example.test 127.0.0.1']});
   const target = await browser.waitForTarget(t => t.type() === 'service_worker' &&
     t.url().endsWith('/background.js'), {timeout:12000});
@@ -90,25 +87,38 @@ try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.setViewport({width:1260, height:860});
+  const other = await browser.newPage();
+  await other.goto('http://example.test:' + port + '/probe');
+  await page.bringToFront();
+  const windowId = await worker.evaluate(async () => (await chrome.windows.getCurrent()).id);
   await page.goto('http://example.test:' + port);
-  const press = () => worker.evaluate(async () => {
-    const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+  const press = () => worker.evaluate(async windowId => {
+    const [tab] = await chrome.tabs.query({active:true, windowId});
     await self.press(tab);
-  });
-  const layout = () => page.evaluate(() => {
-    const article = document.querySelector('article');
-    return [innerWidth, innerHeight, document.documentElement.clientWidth,
-      document.body.scrollWidth, article.offsetWidth, article.offsetTop];
-  });
-  const count = () => worker.evaluate(async () =>
-    [ (await chrome.windows.getAll()).length, (await chrome.tabs.query({})).length ]);
-  const before = await layout(), initial = await count();
-  const open = async () => {
-    await press();
-    return page.waitForFrame(frame => frame.url().includes('?view=extension-chat'), {timeout:8000});
+  }, windowId);
+  const fullWidth = await page.evaluate(() => innerWidth);
+  const hostURL = new URL('floating.html', target.url()).href;
+  const panelURL = new URL('popup.html?view=extension-chat', target.url()).href;
+  const waitForFloating = async () => {
+    const host = await (await browser.waitForTarget(t => t.url() === hostURL, {timeout:6000})).page();
+    await host.waitForSelector('#open:enabled', {timeout:8000});
+    if (!await host.evaluate(() => !!documentPictureInPicture.window)) await host.click('#open');
+    await host.waitForFunction(() => documentPictureInPicture.window?.loomFloating &&
+      document.querySelector('#open:enabled'), {timeout:8000});
+    const pip = (await browser.pages()).find(p => p.frames().some(f => f.url() === panelURL));
+    assert.ok(pip);
+    pip.on('pageerror', error => errors.push(error.message));
+    return pip.frames().find(f => f.url() === panelURL);
   };
-  const panel = await open();
+  const newTab = () => worker.evaluate(async windowId =>
+    (await chrome.tabs.create({windowId, active:true})).id, windowId);
+  const checkSingle = async () => {
+    const live = await worker.evaluate(async () => (await clients.matchAll({type:'window'}))
+      .filter(c => c.url === panelURL || c.url === sideURL).length);
+    assert.equal(live, 1);
+  };
+  await press();
+  const panel = await waitForFloating();
   await panel.waitForSelector('#password', {visible:true, timeout:8000});
   await panel.waitForSelector('#close', {visible:true});
   await panel.type('#password', 'fixture');
@@ -132,17 +142,10 @@ try {
     assert.deepEqual(row, {ids, aligned:true, fits:true});
   };
   await checkHeader();
-  await page.setViewport({width:320, height:860});
-  await panel.waitForFunction(() => innerWidth < 320);
+  const pip = panel.page();
+  await pip.setViewport({width:320,height:600});
   await checkHeader();
-  await page.setViewport({width:440, height:860});
-  await panel.waitForFunction(() => innerWidth > 320 && innerWidth < 440);
-  await checkHeader();
-  // Let Edge update the embedded frame's hit targets after resizing the host.
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await page.mouse.move(1,1);
-  await panel.hover('#businessChatTabs [data-id="architecture"]');
-  await panel.waitForSelector('#businessChatTabs [data-id="architecture"][title="architecture"]', {timeout:3000});
+  await pip.setViewport(null);
   await panel.click('#businessAllChats summary');
   await panel.waitForSelector('#businessAllChats input:focus');
   assert.deepEqual(await panel.$$eval('#businessAllChats button', buttons => buttons.map(b => b.dataset.id)), sessions);
@@ -150,51 +153,30 @@ try {
   await panel.waitForSelector('#businessChatTabs [data-id="cedar"][aria-pressed="true"]');
   await checkHeader([...sessions.slice(0,4), 'cedar']);
   await panel.click('#businessChatTabs button[data-id="main"]');
-  await page.setViewport({width:1260, height:860});
+  await panel.click('#recordButton');
+  await panel.waitForSelector('#toggleRecording:enabled', {visible:true, timeout:6000});
+  await panel.click('#extensionSwitchMode');
+  await panel.waitForFunction(() => document.querySelector('#toolbarNotice').textContent.includes('录音'),
+    {timeout:3000});
+  await panel.click('#cancelRecording');
+  await panel.waitForSelector('#recordButton', {visible:true, timeout:4000});
   await panel.type('#messageInput', 'draft');
-  assert.deepEqual(await count(), initial);
-  assert.deepEqual(await layout(), before);
-  assert.ok(await page.evaluate(() => document.querySelector('iframe') === null &&
-    document.querySelector(':popover-open').shadowRoot === null));
-  assert.equal(await panel.evaluate(() => localStorage.getItem('loom-web-session')), null);
+  await other.bringToFront();
+  await newTab();
+  await press();
+  await checkSingle();
+  assert.equal(await panel.$eval('#messageInput', el => el.value), 'draft');
+  assert.equal(await panel.evaluate(() => document.visibilityState), 'visible');
   assert.equal(await panel.evaluate(async () => {
     const body = new FormData();
     body.append('text', 'test submission');
     return (await (await fetch('/api/messages', {method:'POST', body})).json()).ok;
   }), true);
-  await page.click('input');
-  await page.keyboard.press('Escape');
-  await page.evaluate(() => window.postMessage('loom-close-chat', '*'));
-  await press();
-  assert.equal(await page.evaluate(() => document.querySelectorAll(':popover-open').length), 1);
-  const tab = await browser.newPage();
-  await tab.bringToFront();
-  const other = await worker.evaluate(async () => (await chrome.windows.create({focused:true})).id);
-  assert.equal(await worker.evaluate(async () => (await chrome.windows.getLastFocused()).id), other);
-  assert.equal(await panel.evaluate(() => document.hasFocus()), false);
-  await worker.evaluate(id => chrome.windows.remove(id), other);
   await page.bringToFront();
-  assert.equal(await panel.$eval('#messageInput', el => el.value), 'draft');
-  assert.deepEqual(await layout(), before);
-  await panel.click('#businessCloseChat');
-  await page.waitForFunction(() => !document.querySelector(':popover-open'), {timeout:4000});
-  assert.deepEqual(await layout(), before);
-  const again = await open();
-  await again.waitForSelector('#messageInput', {visible:true, timeout:6000});
-  assert.equal(await again.$eval('#messageInput', el => el.value), 'draft');
-  await page.reload();
-  const restored = await page.waitForFrame(f => f.url() === again.url(), {timeout:7000});
-  await restored.waitForSelector('#messageInput', {visible:true, timeout:6000});
-  assert.equal(await restored.$eval('#messageInput', el => el.value), 'draft');
-  await restored.click('#businessCloseChat');
-  await page.waitForFunction(() => !document.querySelector(':popover-open'));
-  assert.equal(await worker.evaluate(async () => Object.keys(await chrome.storage.session.get()).length), 0);
-
-  // Stop emulating a fixed viewport. Measure Edge's actual split and make
-  // sure neither mode creates a browser tab or leaves the other UI behind.
-  await page.setViewport(null);
-  const full = await layout(), windows = await count();
-  const floating = await open();
+  await page.goto('http://example.test:' + port + '/b');
+  assert.equal(await page.evaluate(() => innerWidth), fullWidth);
+  assert.equal(await page.evaluate(() => document.querySelector(':popover-open') === null), true);
+  const floating = panel;
   await floating.waitForSelector('#businessChatTabs [aria-pressed="true"]', {visible:true, timeout:6000});
   await floating.waitForSelector('#businessAllChats summary', {visible:true, timeout:6000});
   await floating.click('#businessAllChats summary');
@@ -213,13 +195,10 @@ try {
     picker.dispatchEvent(new Event('change'));
   });
   const waitForSide = async () => {
-    const target = await browser.waitForTarget(t => t.url().includes('/sidepanel.html?'), {timeout:7000});
+    const target = await browser.waitForTarget(t => t.url().endsWith('/sidepanel.html'), {timeout:7000});
     const side = await target.asPage();
     side.on('pageerror', error => errors.push(error.message));
-    await side.waitForSelector('#chatSession[aria-haspopup="dialog"]', {visible:true, timeout:6000});
     await side.waitForSelector('#chatOptions [data-id="cedar"][aria-selected="true"]', {timeout:6000});
-    await page.waitForFunction(width => innerWidth < width && !document.querySelector(':popover-open'),
-      {timeout:4000}, full[0]);
     return side;
   };
   const checkSidebarMenu = async side => {
@@ -259,7 +238,8 @@ try {
   await floating.click(dock);
   const side = await waitForSide();
   assert.equal(floating.detached, true);
-  assert.deepEqual(await count(), windows);
+  await page.waitForFunction(w => innerWidth < w, {}, fullWidth);
+  await checkSingle();
   await checkSidebarMenu(side);
   await side.click('#chatOptions [data-id="main"]');
   await side.waitForFunction(() => document.querySelector('#chatSessionName').textContent === 'main');
@@ -271,84 +251,35 @@ try {
   await side.setViewport(null);
   await checkDraft(side, 'one');
   await press();
-  await page.reload();
-  assert.equal(await page.evaluate(() => !!document.querySelector(':popover-open')), false);
+  await newTab();
+  await page.close();
+  await other.bringToFront();
+  await other.waitForFunction(w => innerWidth < w, {}, fullWidth);
+  await other.reload();
+  assert.equal(await other.evaluate(() => !!document.querySelector(':popover-open')), false);
   await checkDraft(side, 'one');
   await side.type('#messageInput', ' two');
   const undock = '#extensionSwitchMode[aria-label="切换到悬浮窗"]';
-  // Simulate a revoked activeTab grant for one attempt. The original panel
-  // must stay usable and retain its draft until the new one is admitted.
-  await worker.evaluate(() => {
-    const run = chrome.scripting.executeScript;
-    chrome.scripting.executeScript = async () => {
-      chrome.scripting.executeScript = run;
-      throw new Error('injection denied');
-    };
-  });
   await side.click(undock);
-  await side.waitForFunction(() => document.querySelector('#toolbarNotice').textContent.includes('无法悬浮'),
-    {timeout:3000});
-  await checkDraft(side, 'one two');
-  await side.click(undock);
-  const returned = await page.waitForFrame(f => f.url() === panel.url(), {timeout:7000});
+  const returned = await waitForFloating();
   await returned.waitForSelector(selected, {visible:true, timeout:6000});
-  await page.waitForFunction(width => innerWidth === width, {timeout:4000}, full[0]);
-  assert.equal(side.isClosed(), true);
-  assert.deepEqual(await layout(), full);
-  assert.deepEqual(await count(), windows);
+  await other.waitForFunction(w => innerWidth === w, {}, fullWidth);
   await checkDraft(returned, 'one two');
+  await checkSingle();
   await returned.click(dock);
   const second = await waitForSide();
   await checkDraft(second, 'one two');
-  // The sidebar has only Edge's own close control.
-  await worker.evaluate(async () => {
-    const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
-    await chrome.sidePanel.close({tabId:tab.id});
-  });
-  await page.waitForFunction(width => innerWidth === width, {timeout:4000}, full[0]);
-  assert.equal(await page.evaluate(() => !!document.querySelector(':popover-open')), false);
-  assert.deepEqual(await worker.evaluate(() => chrome.storage.session.get()), {});
-
-  await page.goto('http://example.test:' + port + '/probe');
-  // A site embedding the public URL without a toolbar click cannot start chat.
-  await page.evaluate(url => {
+  await worker.evaluate(windowId => chrome.sidePanel.close({windowId}), windowId);
+  await other.waitForFunction(w => innerWidth === w, {}, fullWidth);
+  await other.evaluate(url => new Promise(resolve => {
     const f = document.createElement('iframe');
+    f.onload = f.onerror = () => resolve();
     f.src = url;
     document.body.append(f);
-  }, panel.url());
-  const probe = await page.waitForFrame(f => f.url() === panel.url(), {timeout:4000});
-  assert.equal(await probe.evaluate(() => new Promise(resolve => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = event => resolve(event.data);
-    navigator.serviceWorker.controller.postMessage({type:'loom-open', proof:'invalid'}, [channel.port2]);
-  })), false);
-  assert.equal(await probe.evaluate(async () => (await fetch('/api/state')).status), 403);
-  assert.equal(await probe.$('#messageInput'), null);
-  // The next site must not inherit this tab's side panel or relay grant.
-  await page.reload();
-  const protectedTab = await open();
-  await protectedTab.waitForSelector(dock, {visible:true, timeout:6000});
-  await protectedTab.click(dock);
-  await waitForSide();
-  // Only the synthetic host has a mic grant. The child needs both its iframe
-  // allow attribute and the exact extension origin in the parent policy.
-  await browser.defaultBrowserContext().overridePermissions(origin, ['microphone']);
-  await page.goto(origin);
-  await page.waitForFunction(width => innerWidth === width, {timeout:4000}, full[0]);
-  assert.deepEqual(await worker.evaluate(() => chrome.storage.session.get()), {});
-  const voice = await open();
-  await voice.waitForSelector('#recordButton', {visible:true, timeout:8000});
-  assert.equal(await voice.evaluate(() => document.featurePolicy.allowsFeature('microphone')), true);
-  await voice.click('#recordButton');
-  await voice.waitForSelector('#toggleRecording:enabled', {visible:true, timeout:6000});
-  await voice.click(dock);
-  await voice.waitForFunction(() => document.querySelector('#toolbarNotice').textContent.includes('录音'),
-    {timeout:3000});
-  assert.equal(await voice.evaluate(() => !!document.querySelector('#toggleRecording:enabled')), true);
-  await voice.click('#cancelRecording');
-  await voice.waitForSelector('#recordButton', {visible:true, timeout:4000});
+  }), panelURL);
+  assert.ok(!other.frames().some(f => f.url() === panelURL));
   assert.deepEqual(errors, []);
-  console.log('Edge overlay and native sidebar passed. Layout, switching, session, drafts, attachments, access and microphone.');
+  console.log('Shared PiP and native sidebar, tab changes, drafts, attachments and private entry points passed.');
 } finally {
   server.close();
   server.closeAllConnections();

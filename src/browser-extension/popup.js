@@ -14,48 +14,44 @@ function askWorker(message) {
   });
 }
 
-// Only popup.html can be embedded. A site cannot start chat by loading its
-// URL or posting its own message. The native panel has a private entry point.
-if (location.pathname === "/sidepanel.html" && window === top) {
-  const tabId = Number(new URLSearchParams(location.search).get("tabId"));
-  startPanel({type:"loom-open", tabId});
-} else {
-  window.addEventListener("message", event => {
-    if (event.source !== parent || event.data?.type !== "loom-open" || !event.ports[0]) return;
-    startPanel({type:"loom-open", proof:event.data.proof}, event.ports[0]);
-  });
-}
-
-async function startPanel(message, host) {
-  const admitted = await askWorker(message);
+// Both entry points are private. The owner is the normal Edge window,
+// even when the focused window is the always-on-top PiP surface.
+async function startPanel() {
+  const side = location.pathname === "/sidepanel.html" && window === top;
+  const host = !side && parent !== window && parent.loomFloating;
+  if (!side && !host) return;
+  const windowId = side ? (await chrome.windows.getCurrent()).id : host.windowId;
+  const admitted = await askWorker({type:"loom-open", windowId});
+  const close = () => side ? window.close() : host.close();
   if (!admitted) {
-    if (host) host.postMessage("detach");
-    else window.close();
+    if (side) window.close();
+    else host.failed();
     return;
   }
-  const {tabId, side, canDock, draft} = admitted;
-  host?.postMessage("opened");
-  const close = () => side ? window.close() : host.postMessage("close");
+  const {canDock, draft} = admitted;
   window.LoomExtension = {
     side, canDock, draft,
-    sidebarPort: side ? chrome.runtime.connect({name:"loom-side"}) : null,
     async switchMode() {
-      if (!side) return chrome.sidePanel.open({tabId});
-      if (!await askWorker({type:"loom-float", tabId})) throw new Error("无法悬浮");
+      if (!side) return chrome.sidePanel.open({windowId});
+      if (!await askWorker({type:"loom-float", windowId})) throw new Error("无法悬浮");
     },
   };
   navigator.serviceWorker.addEventListener("message", event => {
     if (event.source !== navigator.serviceWorker.controller) return;
     if (event.data === "loom-take-draft") event.ports[0].postMessage(window.LoomExtension.takeDraft?.());
-    if (event.data === "loom-retire") {
-      if (side) window.close();
-      else host.postMessage("detach");
-    }
+    if (event.data === "loom-retire") close();
+    if (event.data === "loom-focus" && !side) host.focus();
   });
   window.addEventListener("loom-close-chat", close);
   document.getElementById("close").onclick = close;
+  if (!side) host.opened();
   connect();
 }
+
+startPanel().catch(() => {
+  if (parent !== window && parent.loomFloating) parent.loomFloating.failed();
+  else window.close();
+});
 
 async function connect() {
   const retry = document.getElementById("retry");

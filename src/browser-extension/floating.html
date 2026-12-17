@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>织境会话 · 悬浮窗</title>
+  <link rel="icon" href="loom.png">
+  <style>
+    body { margin:0; min-height:100dvh; display:grid; place-items:center; color:#292929; background:#fafafa;
+      font:15px/1.65 "Microsoft YaHei UI",system-ui,sans-serif; }
+    main { width:min(26rem,calc(100% - 3rem)); text-align:center; }
+    img { display:block; margin:0 auto 18px; width:48px; height:48px; }
+    h1 { font-size:21px; margin:0; }
+    p { color:#666; margin:10px auto 22px; text-wrap:balance; }
+    button { cursor:pointer; border:1px solid #ddd; border-radius:10px; background:white; color:inherit;
+      font:inherit; padding:8px 18px; margin:4px; }
+    #open { background:#292929; color:white; border-color:#292929; }
+    button:hover { opacity:.8; }
+    button:disabled { cursor:wait; opacity:.55; }
+  </style>
+  <script defer src="floating.js"></script>
+</head>
+<body>
+  <main>
+    <img src="loom.png" alt="">
+    <h1>织境会话</h1>
+    <p id="notice" role="status">正在打开悬浮窗…</p>
+    <button id="open" disabled>打开悬浮窗</button>
+    <button id="dock" disabled>使用右侧栏</button>
+  </main>
+</body>
+</html>

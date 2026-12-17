@@ -106,7 +106,8 @@ boards class compile: 'dispatchTurn: token
    process resume ] ].
  ^ true'.
 boards class compile: 'dictation: audioId
- ^ LoomGtVoice boardDictation: audioId'.
+ "A restart replaces the voice service and its global binding. Resolve it on each poll."
+ ^ (Smalltalk globals at: #LoomGtVoice) boardDictation: audioId'.
 boards class compile: 'resolveSpeech: turn token: token
  "Only the board worker waits for the voice queue. No browser or model connection is needed."
  | audioId deadline status receipt |

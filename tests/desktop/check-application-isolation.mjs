@@ -1877,6 +1877,14 @@ async function run() {
     [ipc, 'Loom-Codex']);
   await waitForApplication('conversation', 'ready');
   await waitForApplication('voice', 'ready');
+  // The saved board code must see drafts created by the new voice service.
+  assert.deepEqual(await gt(`| voice job |
+    voice := Smalltalk globals at: #LoomGtVoice.
+    job := voice makeJob: 'new board recording' original: 'original.webm'.
+    [ job at: 'source' put: 'board-dictation'; at: 'transcript' put: 'move the table'; at: 'state' put: 'completed'.
+      LoomBoardSpace dictation: (job at: 'id') ]
+      ensure: [ voice discardDraft: job ]`, 'board-dictation-after-restart'),
+    {state: 'completed', text: 'move the table'});
   await waitForApplication('scheduler', 'ready');
   await waitForApplication('projects', 'ready');
   await waitForApplication('session-conversations', 'ready');

@@ -117,6 +117,7 @@ const chatDrafts = new Map();
 const draftTextPrefix = "loom-chat-draft:";
 const isExtensionChat = new URLSearchParams(location.search).get("view") === "extension-chat";
 const extensionHost = isExtensionChat && location.protocol === "chrome-extension:" ? window.LoomExtension : null;
+const extensionSidebar = extensionHost?.side === true;
 const savedChatId = extensionHost?.draft?.chatId || (reloaded && history.state?.chatId) || (isExtensionChat && readLocalSetting("loom-extension-chat-id"));
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
@@ -320,9 +321,13 @@ function businessSessionChat() {
   };
 }
 
+function usePhoneSessionMenu() {
+  return extensionSidebar || (phoneNavigation.matches && !isExtensionChat);
+}
+
 function updateChatLabels() {
   if (chatPicker) {
-    const withActions = phoneNavigation.matches && !isExtensionChat;
+    const withActions = usePhoneSessionMenu();
     $("chatPicker").hidden = !withActions && registeredChats.length < 2;
     setText($("chatSessionName"), chatId);
     chatPicker.setAttribute("aria-label", (withActions ? "会话切换与操作，当前为" : "切换聊天会话，当前为") + chatId);
@@ -416,7 +421,7 @@ function interactiveBusinessPage() {
   return workspacePage === "business" && !phoneNavigation.matches;
 }
 function syncCanvasSurface() {
-  const inDrawer = !extensionPanel && workspacePage === "chat" && phoneNavigation.matches && drawerBusinessOpen;
+  const inDrawer = !isExtensionChat && workspacePage === "chat" && phoneNavigation.matches && drawerBusinessOpen;
   const visible = authenticated && (workspacePage === "business" || inDrawer);
   const host = workspacePage === "business" && phoneNavigation.matches ? $("businessPage") : $("phoneBusinessPanel");
   if (phoneBusinessStage && phoneBusinessStage.parentElement !== host) host.append(phoneBusinessStage);
@@ -478,7 +483,7 @@ const chatActivity = $("chatActivityToggle") && window.LoomSessionActivity?.crea
     activityTab: $("phoneActivityTab"), queueTab: $("phoneQueueTab"),
     onQueueToggle(open) {
       drawerQueueOpen = open;
-      if (phoneNavigation.matches || readingSurface === "business" || readingSurface === "floating") {
+      if (phoneNavigation.matches || isExtensionChat || readingSurface === "business") {
         if (open && !document.hidden) callQueue?.show(); else callQueue?.hide();
       }
     },
@@ -503,14 +508,18 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
 const chatRail = $("chatActivityRail");
 const worldMonitorPage = $("worldMonitorPage");
 const workspaceBrand = document.querySelector(".workspace-brand");
-const extensionPanel = isExtensionChat ? $("businessSessionChat") : null;
+// Only the floating window uses the Business tab strip. A docked sidebar
+// keeps the phone chat reader, drawer and composer in their normal places.
+const extensionPanel = isExtensionChat && !extensionSidebar ? $("businessSessionChat") : null;
 let extensionTabs, extensionTabId;
-if (extensionPanel) {
-  document.documentElement.classList.add("extension-chat");
+if (isExtensionChat) {
+  document.documentElement.classList.add(extensionSidebar ? "extension-sidebar" : "extension-chat");
   $("navChat").parentElement.hidden = true;
+  if (extensionHost) bindExtensionMode(extensionHost);
+}
+if (extensionPanel) {
   $("shell").append(extensionPanel);
   extensionPanel.append(messageScroll, chatBottom);
-  if (extensionHost) bindExtensionMode(extensionHost);
   $("businessChatTabs").addEventListener("pointerover", event => {
     const button = event.target.closest("button");
     if (!button) return;
@@ -526,7 +535,14 @@ if (extensionPanel) {
 
 function bindExtensionMode(host) {
   const button = $("extensionSwitchMode");
+  const surface = host.side ? $("chat") : extensionPanel;
   if (host.side) {
+    phoneChatHeader.hidden = true;
+    $("phoneBusinessTab").hidden = true;
+    sessionToolbar.append($("chatPicker"));
+    chatVoiceHost.append(button);
+    chatVoiceHost.setAttribute("aria-label", "附件、语音和窗口切换");
+    button.classList.add("composer-icon");
     button.setAttribute("aria-label", "切换到悬浮窗");
     button.querySelector("use").setAttribute("href", "#lucide-picture-in-picture-2");
   }
@@ -562,11 +578,11 @@ function bindExtensionMode(host) {
   };
   button.addEventListener("click", () => {
     if (!ready()) return;
-    extensionPanel.inert = true;
+    surface.inert = true;
     const timer = setTimeout(failed, 8000);
     function failed() {
       clearTimeout(timer);
-      extensionPanel.inert = false;
+      surface.inert = false;
       showToolbarNotice(host.side ? "无法悬浮，请在普通网页上重试。" : "无法打开侧边栏，请检查浏览器的侧边栏设置。", 5000);
     }
     host.switchMode().catch(failed);
@@ -848,7 +864,7 @@ function restoreChatPosition(position) {
 function syncWorkspacePage() {
   // A tab that was loading during an update can still be displaying the previous chat shell.
   if (!$("activityPage")) return;
-  if (extensionPanel && location.hash && location.hash !== "#chat") {
+  if (isExtensionChat && location.hash && location.hash !== "#chat") {
     history.replaceState(history.state, "", location.pathname + location.search + "#chat");
   }
   if (location.hash === "#session-requests") {
@@ -876,7 +892,7 @@ function syncWorkspacePage() {
   if (extensionPanel) syncExtensionPanel();
   if (phoneChatHeader && sessionToolbar) {
     const actions = newConversationButton.parentElement;
-    const phone = phoneNavigation.matches && !extensionPanel;
+    const phone = usePhoneSessionMenu();
     const parent = phone ? chatSessionMenu : sessionToolbar;
     const links = phone ? phoneChatTools : $("navChat").parentElement;
     if (actions.parentElement !== parent || globalSettingsButton.parentElement !== links) {
@@ -954,7 +970,7 @@ function syncWorkspacePage() {
 }
 
 function syncChatPanels() {
-  const compact = phoneNavigation.matches || readingSurface === "business" || readingSurface === "floating";
+  const compact = phoneNavigation.matches || isExtensionChat || readingSurface === "business";
   const showRail = readingSurface === "chat" && !compact && Boolean(chatActivity || callQueue);
   const showDrawer = Boolean(readingSurface && compact && phoneActivityDrawer && chatActivity?.setPhoneMode);
   if (chatRail) chatRail.hidden = !showRail;
@@ -1174,7 +1190,7 @@ async function unsubscribeReplyPush() {
 }
 
 function syncReplyNotifications() {
-  if (extensionPanel || !authenticated || !notificationsEnabled || notificationPermission() !== "granted") {
+  if (isExtensionChat || !authenticated || !notificationsEnabled || notificationPermission() !== "granted") {
     stopReplyNotifications();
     return;
   }
@@ -1802,10 +1818,10 @@ async function refreshState() {
     refreshChatEntries();
     if (opening) {
       resizeComposer();
-      if (extensionPanel) {
+      if (isExtensionChat) {
         revealExtensionChat();
         messageInput.focus({preventScroll:true});
-        if (!extensionTabs) loadExtensionTabs().catch(() => showError("composerError", "会话顶栏加载失败，请刷新窗口重试。"));
+        if (extensionPanel && !extensionTabs) loadExtensionTabs().catch(() => showError("composerError", "会话顶栏加载失败，请刷新窗口重试。"));
       }
     }
     await Promise.all([

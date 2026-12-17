@@ -35,12 +35,10 @@ async function startPanel(message, host) {
   }
   const {tabId, side, canDock, draft} = admitted;
   host?.postMessage("opened");
-  const close = () => {
-    if (side) askWorker({type:"loom-dismiss-side", tabId}).finally(() => window.close());
-    else host.postMessage("close");
-  };
+  const close = () => side ? window.close() : host.postMessage("close");
   window.LoomExtension = {
     side, canDock, draft,
+    sidebarPort: side ? chrome.runtime.connect({name:"loom-side"}) : null,
     async switchMode() {
       if (!side) return chrome.sidePanel.open({tabId});
       if (!await askWorker({type:"loom-float", tabId})) throw new Error("无法悬浮");

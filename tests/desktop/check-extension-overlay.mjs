@@ -115,8 +115,8 @@ try {
   await panel.click('#loginButton');
   await panel.waitForSelector('#messageInput', {visible:true, timeout:8000});
   await panel.waitForSelector('#businessChatTabs button[aria-pressed="true"]', {visible:true});
-  const checkHeader = async (ids = sessions.slice(0,5), view = panel) => {
-    const row = await view.evaluate(() => {
+  const checkHeader = async (ids = sessions.slice(0,5)) => {
+    const row = await panel.evaluate(() => {
       const tabs = document.querySelector('#businessChatTabs');
       const all = document.querySelector('#businessAllChats summary');
       const close = document.querySelector('#businessCloseChat');
@@ -215,10 +215,38 @@ try {
   const waitForSide = async () => {
     const target = await browser.waitForTarget(t => t.url().includes('/sidepanel.html?'), {timeout:7000});
     const side = await target.asPage();
-    await side.waitForSelector(selected, {visible:true, timeout:6000});
+    side.on('pageerror', error => errors.push(error.message));
+    await side.waitForSelector('#chatSession[aria-haspopup="dialog"]', {visible:true, timeout:6000});
+    await side.waitForSelector('#chatOptions [data-id="cedar"][aria-selected="true"]', {timeout:6000});
     await page.waitForFunction(width => innerWidth < width && !document.querySelector(':popover-open'),
       {timeout:4000}, full[0]);
     return side;
+  };
+  const checkSidebarMenu = async side => {
+    const layout = await side.evaluate(() => {
+      const box = id => document.getElementById(id).getBoundingClientRect();
+      const session = box('chatSession'), bar = box('sessionToolbar');
+      return {
+        headers:['businessChatTabs','businessAllChats','businessCloseChat','phoneChatHeader']
+          .filter(id => box(id).height),
+        top:box('messageScroll').top, drawer:box('phoneActivityDrawer').height > 0,
+        bottomRight:session.top > box('messageInput').bottom && bar.right - session.right < 10 &&
+          session.right <= innerWidth && bar.bottom - session.bottom < 10,
+        switchBesideMic:box('extensionSwitchMode').left >= box('recordButton').right &&
+          box('extensionSwitchMode').right <= box('conversationMode').left,
+      };
+    });
+    assert.deepEqual(layout, {headers:[], top:0, drawer:true, bottomRight:true, switchBesideMic:true});
+    await side.click('#chatSession');
+    await side.waitForSelector('#chatSessionMenu #openSettings', {visible:true, timeout:3000});
+    assert.deepEqual(await side.$$eval('#chatOptions button', rows => rows.map(row => row.dataset.id)), sessions);
+    assert.ok(await side.evaluate(() => {
+      const box = id => document.getElementById(id).getBoundingClientRect();
+      const menu = box('chatSessionMenu');
+      return menu.left >= 0 && menu.top >= 0 && menu.right <= innerWidth &&
+        menu.bottom <= box('chatSession').top && box('newConversation').bottom <= menu.bottom &&
+        box('chatOptions').bottom <= box('openSettings').top;
+    }));
   };
   const checkDraft = async (view, text) => {
     assert.equal(await view.$eval('#messageInput', el => el.value), text);
@@ -232,7 +260,15 @@ try {
   const side = await waitForSide();
   assert.equal(floating.detached, true);
   assert.deepEqual(await count(), windows);
-  await checkHeader([...sessions.slice(0,4), 'cedar'], side);
+  await checkSidebarMenu(side);
+  await side.click('#chatOptions [data-id="main"]');
+  await side.waitForFunction(() => document.querySelector('#chatSessionName').textContent === 'main');
+  assert.equal(await side.$eval('#messageInput', el => el.value), 'draft');
+  await side.setViewport({width:320, height:620});
+  await checkSidebarMenu(side);
+  await side.click('#chatOptions [data-id="cedar"]');
+  await side.waitForFunction(() => document.querySelector('#chatSessionName').textContent === 'cedar');
+  await side.setViewport(null);
   await checkDraft(side, 'one');
   await press();
   await page.reload();
@@ -264,7 +300,11 @@ try {
   await returned.click(dock);
   const second = await waitForSide();
   await checkDraft(second, 'one two');
-  await second.click('#businessCloseChat');
+  // The sidebar has only Edge's own close control.
+  await worker.evaluate(async () => {
+    const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
+    await chrome.sidePanel.close({tabId:tab.id});
+  });
   await page.waitForFunction(width => innerWidth === width, {timeout:4000}, full[0]);
   assert.equal(await page.evaluate(() => !!document.querySelector(':popover-open')), false);
   assert.deepEqual(await worker.evaluate(() => chrome.storage.session.get()), {});

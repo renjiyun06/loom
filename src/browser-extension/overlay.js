@@ -112,6 +112,18 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   }
 });
 
+// Edge's own close button can destroy the sidebar without firing pagehide
+// or sidePanel.onClosed. A return to floating has already replaced the client.
+chrome.runtime.onConnect.addListener(port => {
+  if (port.name !== "loom-side" || !port.sender?.url) return;
+  const tabId = Number(new URL(port.sender.url).searchParams.get("tabId"));
+  if (port.sender.url !== chrome.runtime.getURL(sidePath(tabId))) return;
+  port.onDisconnect.addListener(async () => {
+    const panel = await panelFor(tabId);
+    if (panel?.side && !await clients.get(panel.clientId)) await forgetPanel(tabId);
+  });
+});
+
 // File objects stay in extension memory. Never put a draft in the page,
 // the panel URL, or storage.session. Keep the source alive if it can't switch.
 function takeDraft(client) {
@@ -170,10 +182,9 @@ async function admit(client, message) {
   return {tabId, side, canDock, draft};
 }
 
-async function fromSidePanel(client, tabId, type) {
+async function floatPanel(client, tabId) {
   const panel = await panelFor(tabId);
   if (!panel?.side || panel.clientId !== client.id) return false;
-  if (type === "loom-dismiss-side") return forgetPanel(tabId);
   const tab = await chrome.tabs.get(tabId);
   if (!tab.url || new URL(tab.url).origin !== panel.origin) return false;
   return openPanel(tab);
@@ -183,8 +194,8 @@ self.addEventListener("message", event => {
   const port = event.ports[0];
   if (!port || !event.source?.id) return;
   const {type, tabId} = event.data ?? {};
-  if (type !== "loom-open" && type !== "loom-float" && type !== "loom-dismiss-side") return;
-  const result = type === "loom-open" ? admit(event.source, event.data) : fromSidePanel(event.source, tabId, type);
+  if (type !== "loom-open" && type !== "loom-float") return;
+  const result = type === "loom-open" ? admit(event.source, event.data) : floatPanel(event.source, tabId);
   event.waitUntil(result.then(value => port.postMessage(value), () => port.postMessage(false)));
 });
 

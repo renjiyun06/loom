@@ -2070,7 +2070,7 @@ loom-chat-board .board-voice { --voice-strip-width: min(12rem, 60vw, calc(100cqi
   }
   .shell { grid-template-columns: minmax(0, 1fr); }
   .workspace-nav, .activity-page, .chat-activity-rail { display: none; }
-  .chat:has(> .phone-chat-header) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .chat:has(> .phone-chat-header:not([hidden])) { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   /* WebKit can size the implicit column to the longest unbroken attachment name. */
   .chat .message-list { grid-template-columns: minmax(0, 1fr); }
 }
@@ -2249,31 +2249,39 @@ loom-chat-board .board-voice { --voice-strip-width: min(12rem, 60vw, calc(100cqi
   #chatSessionName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .weekly-usage { margin-inline-start: auto; }
   .phone-chat-header .workspace-link { width: 2.75rem; height: 2.75rem; }
-  /* Only the roster scrolls. Actions always apply to the session named on the trigger. */
-  #chatSessionMenu[role="dialog"] {
-    width: min(17rem, calc(100vw - 3rem));
-    max-width: none;
-    grid-template-rows: minmax(0, auto) auto;
-    max-height: min(21rem, calc(var(--visible-height, 100dvh) - 5rem));
-  }
-  #chatSessionMenu[role="dialog"] #chatOptions button { min-height: 2.75rem; }
-  #chatSessionMenu .composer-session-actions {
-    grid-area: auto;
-    margin: 0;
-    padding-block: .15rem;
-    border-top: var(--border-width) solid var(--line);
-  }
-  #chatSessionMenu .toolbar-icon {
-    width: auto;
-    flex: 1 0 auto;
-    justify-content: center;
-    gap: .35rem;
-    min-height: 2.75rem;
-    padding: 0 .3rem;
-    font-size: var(--type-small);
-  }
-  #chatSessionMenu .toolbar-icon > :is(span, svg) { display: block; }
 }
+/* Phones and docked sidebars share the session menu. Only the roster scrolls. */
+#chatSessionMenu[role="dialog"] {
+  width: min(17rem, calc(100vw - 3rem));
+  max-width: none;
+  grid-template-rows: minmax(0, auto) auto;
+  max-height: min(21rem, calc(var(--visible-height, 100dvh) - 5rem));
+}
+#chatSessionMenu[role="dialog"] #chatOptions button { min-height: 2.75rem; }
+#chatSessionMenu .composer-session-actions {
+  grid-area: auto;
+  margin: 0;
+  padding-block: .15rem;
+  border-top: var(--border-width) solid var(--line);
+}
+#chatSessionMenu .toolbar-icon {
+  width: auto;
+  flex: 1 0 auto;
+  justify-content: center;
+  gap: .35rem;
+  min-height: 2.75rem;
+  padding: 0 .3rem;
+  font-size: var(--type-small);
+}
+#chatSessionMenu .toolbar-icon > :is(span, svg) { display: block; }
+.extension-sidebar .shell { grid-template-columns: minmax(0, 1fr); }
+.extension-sidebar #sessionToolbar { gap: .12rem .5rem; padding-inline: .32rem; }
+.extension-sidebar #chatIdentity { flex: 1 1 auto; }
+.extension-sidebar #chatPicker { margin-inline-start: auto; max-width: min(32vw, 10rem); }
+.extension-sidebar #chatSession { max-width: 100%; padding-inline: .2rem; }
+.extension-sidebar #chatSessionName { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.extension-sidebar #chatSessionMenu { inset-inline: auto 0; }
+.extension-sidebar .tool-buttons:has(.recording:not([hidden])) #extensionSwitchMode { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   .phone-activity-drawer:not([data-dragging="true"]) { transition: height .18s ease-out; }
 }

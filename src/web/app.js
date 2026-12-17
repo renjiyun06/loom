@@ -509,6 +509,12 @@ if (extensionPanel) {
   $("navChat").parentElement.hidden = true;
   $("shell").append(extensionPanel);
   extensionPanel.append(messageScroll, chatBottom);
+  $("businessChatTabs").addEventListener("pointerover", event => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const label = button.lastElementChild;
+    button.title = label.scrollWidth > label.clientWidth ? button.dataset.id : "";
+  });
   $("businessCloseChat").addEventListener("click", () => {
     if (location.protocol === "chrome-extension:") window.dispatchEvent(new Event("loom-close-chat"));
     else if (window.parent === window) window.close();
@@ -636,6 +642,7 @@ async function loadExtensionTabs() {
   let projectNames = new Map();
   const chat = {
     ...businessSessionChat(),
+    tabLimit: 5, // Reserve the sixth position for 全部会话 in the extension.
     latestActivity(id) {
       const row = railSessionStates?.get(id);
       return row?.latestActivity ?? row?.activity;

@@ -17,6 +17,9 @@ const executablePath = [process.env.ProgramW6432, process.env.ProgramFiles,
 assert.ok(executablePath, 'Edge is required');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-chat-overlay-'));
 const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+const sessions = ['main', 'architecture', 'illustration', 'operations', 'notebooks', 'research', 'cedar'];
+const now = Date.now();
+const recent = sessions.map((id,i) => ({id,at:now,activityAt:now-i}));
 let loomPage;
 const server = createServer((req, res) => {
   if (!req.headers.host.startsWith('127.0.0.1:')) {
@@ -38,9 +41,9 @@ const server = createServer((req, res) => {
     res.writeHead(200, {'Content-Type':'text/event-stream'});
     return res.write('event: badge\ndata: {"count":1}\n\n');
   }
-  if (route === '/api/state') return send({messages:[], busy:false, nextBefore:null});
-  if (route === '/api/chat-entries') return send({sessions:['main']});
-  if (route === '/api/business/recent-chats') return send({limit:6, sessions:[{id:'main', at:1}]});
+  if (route === '/api/state' || route === '/api/chat/cedar/state') return send({messages:[], busy:false, nextBefore:null});
+  if (route === '/api/chat-entries') return send({sessions});
+  if (route === '/api/business/recent-chats') return send({limit:6, sessions:recent});
   if (route === '/api/messages') {
     let bytes = '';
     req.on('data', chunk => { bytes += chunk; });
@@ -109,6 +112,42 @@ try {
   await panel.type('#password', 'fixture');
   await panel.click('#loginButton');
   await panel.waitForSelector('#messageInput', {visible:true, timeout:8000});
+  await panel.waitForSelector('#businessChatTabs button[aria-pressed="true"]', {visible:true});
+  const checkHeader = async (ids = sessions.slice(0,5)) => {
+    const row = await panel.evaluate(() => {
+      const tabs = document.querySelector('#businessChatTabs');
+      const all = document.querySelector('#businessAllChats summary');
+      const close = document.querySelector('#businessCloseChat');
+      const boxes = [...tabs.children, all, close].map(el => el.getBoundingClientRect());
+      return {
+        ids:[...tabs.children].map(b => b.dataset.id),
+        aligned:boxes.every(b => b.width > 0 && Math.abs(b.y+b.height/2-boxes[0].y-boxes[0].height/2) < 1),
+        fits:tabs.scrollWidth <= tabs.clientWidth && boxes.every((b,i) =>
+          b.right <= innerWidth && b.left >= (i ? boxes[i-1].right : 0)),
+      };
+    });
+    assert.deepEqual(row, {ids, aligned:true, fits:true});
+  };
+  await checkHeader();
+  await page.setViewport({width:320, height:860});
+  await panel.waitForFunction(() => innerWidth < 320);
+  await checkHeader();
+  await page.setViewport({width:440, height:860});
+  await panel.waitForFunction(() => innerWidth > 320 && innerWidth < 440);
+  await checkHeader();
+  // Let Edge update the embedded frame's hit targets after resizing the host.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.mouse.move(1,1);
+  await panel.hover('#businessChatTabs [data-id="architecture"]');
+  await panel.waitForSelector('#businessChatTabs [data-id="architecture"][title="architecture"]', {timeout:3000});
+  await panel.click('#businessAllChats summary');
+  await panel.waitForSelector('#businessAllChats input:focus');
+  assert.deepEqual(await panel.$$eval('#businessAllChats button', buttons => buttons.map(b => b.dataset.id)), sessions);
+  await panel.click('#businessAllChats button[data-id="cedar"]');
+  await panel.waitForSelector('#businessChatTabs [data-id="cedar"][aria-pressed="true"]');
+  await checkHeader([...sessions.slice(0,4), 'cedar']);
+  await panel.click('#businessChatTabs button[data-id="main"]');
+  await page.setViewport({width:1260, height:860});
   await panel.type('#messageInput', 'draft');
   assert.deepEqual(await count(), initial);
   assert.deepEqual(await layout(), before);

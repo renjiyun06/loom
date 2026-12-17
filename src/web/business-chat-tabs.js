@@ -75,7 +75,7 @@ export function createChatTabs(chat, projectName, select, isWorking) {
     openActivity: chat.openActivity, latestActivity: chat.latestActivity, onUnauthorized: chat.onUnauthorized,
   });
   const ranking = createRecentChatOrder({
-    tabs, ids:chat.ids, current:() => current, recent:chat.recent, menuOpen:() => all.open,
+    tabs, ids:chat.ids, current:() => current, recent:chat.recent, limit:chat.tabLimit, menuOpen:() => all.open,
     render(order, registered, limit) {
       buttons.render(tabs, order, current);
       all.hidden = registered.length <= limit;

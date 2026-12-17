@@ -14,7 +14,7 @@ assert.ok(executablePath, 'Edge is required for the extension toolbar test');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loom-badge-test-'));
 let browser;
 try {
-  for (const name of ['manifest.json', 'background.js', 'overlay.js']) {
+  for (const name of ['manifest.json', 'background.js']) {
     fs.copyFileSync(new URL('src/browser-extension/' + name, root), path.join(dir, name));
   }
   fs.copyFileSync(new URL('src/web/icons/icon-192.png', root), path.join(dir, 'loom.png'));
@@ -66,7 +66,7 @@ try {
   console.log('Edge accepted 2 → 1 → idle and offline → idle. Every idle bitmap matches the unbadged logo.');
 } finally {
   await browser?.close();
-  for (const name of ['manifest.json', 'background.js', 'overlay.js', 'loom.png', 'badge.html', 'sidepanel.html']) {
+  for (const name of ['manifest.json', 'background.js', 'loom.png', 'badge.html', 'sidepanel.html']) {
     fs.rmSync(path.join(dir, name), {force:true});
   }
   fs.rmdirSync(dir);

@@ -83,7 +83,7 @@
   #shell > #businessSessionChat .chat-tabs button { flex-direction:column; padding:0; gap:0; }
   #shell > #businessSessionChat .chat-tabs button > span:last-child { max-width:100%; }
 }
-#businessCloseChat, #extensionSwitchMode { flex:none; width:2rem; }
+#businessCloseChat { flex:none; width:2rem; }
 #shell > #businessSessionChat > header .quiet { --icon-size:1rem; padding-inline:0; }
 .chat-tabs { display:flex; flex-wrap:wrap; min-width:0; max-height:5.5rem; gap:.18rem; overflow:auto; }
 #businessChatTabs { flex:1; }

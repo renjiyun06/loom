@@ -2275,13 +2275,28 @@ loom-chat-board .board-voice { --voice-strip-width: min(12rem, 60vw, calc(100cqi
 }
 #chatSessionMenu .toolbar-icon > :is(span, svg) { display: block; }
 .extension-sidebar .shell { grid-template-columns: minmax(0, 1fr); }
-.extension-sidebar #sessionToolbar { gap: .12rem .5rem; padding-inline: .32rem; }
-.extension-sidebar #chatIdentity { flex: 1 1 auto; }
-.extension-sidebar #chatPicker { margin-inline-start: auto; max-width: min(32vw, 10rem); }
-.extension-sidebar #chatSession { max-width: 100%; padding-inline: .2rem; }
-.extension-sidebar #chatSessionName { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.extension-sidebar #chatSessionMenu { inset-inline: auto 0; }
-.extension-sidebar .tool-buttons:has(.recording:not([hidden])) #extensionSwitchMode { display: none; }
+@media (width > 52rem) {
+  .extension-sidebar #chatIdentity { flex: 1 1 13.5rem; }
+  .extension-sidebar #chatPicker { max-width: 10rem; }
+  .extension-sidebar #chatSession { max-width: 100%; }
+  .extension-sidebar #chatSessionName { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+/* Keep icon targets square and the text controls on the same hover baseline.
+   Touch targets and the recording strip keep their own sizing. */
+@media (pointer: fine) {
+  .extension-sidebar .composer-actions { --sidebar-action-size: 2.5rem; }
+  @container chat-composer (max-width: 21rem) {
+    .extension-sidebar .composer-actions { --sidebar-action-size: 2.125rem; }
+  }
+  .extension-sidebar .composer-actions :is(#attachButton, #recordButton, #conversationMode, #sessionPause, #sendButton) {
+    min-height: var(--sidebar-action-size);
+    border-radius: .3rem;
+    color: var(--accent);
+  }
+  .extension-sidebar .composer-actions :is(#attachButton, #recordButton, #sendButton) {
+    width: var(--sidebar-action-size);
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .phone-activity-drawer:not([data-dragging="true"]) { transition: height .18s ease-out; }
 }

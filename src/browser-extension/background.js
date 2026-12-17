@@ -5,7 +5,9 @@ const watchdog = "loom-badge";
 let creating;
 let logo, latest;
 
-importScripts("overlay.js");
+const sideURL = chrome.runtime.getURL(chrome.runtime.getManifest().side_panel.default_path);
+// Keep the click's user activation and let Edge own the shared panel.
+chrome.action.onClicked.addListener(({windowId}) => chrome.sidePanel.open({windowId}));
 
 // Draw at 6x, then give Edge bitmaps at the usual toolbar scale factors.
 // Native badge text has browser-controlled padding and baseline.
@@ -64,7 +66,7 @@ async function display(count) {
   const unknown = count === null;
   const text = unknown ? "?" : count === 0 ? "" : String(count);
   const detail = unknown ? "无法获取会话状态" : count === 0 ? "没有会话正在工作" : count + " 个会话正在工作";
-  const title = "织境会话 · " + detail;
+  const title = chrome.runtime.getManifest().name + " · " + detail;
   logo ??= fetch(chrome.runtime.getURL("loom.png")).then(r => r.blob())
     .then(blob => createImageBitmap(blob)).catch(error => { logo = undefined; throw error; });
   const bitmap = await logo;
@@ -121,3 +123,47 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
 // Reloading an unpacked extension in Edge can start the worker without
 // delivering an installation event. Also recover on any subsequent cold start.
 start();
+
+// Keep the existing Loom storage partition, including login and drafts. The
+// offscreen web frame makes same-origin requests. Only packaged UI code can
+// initiate them, and no credential is copied into the page or the extension.
+async function relay(request, clientId) {
+  const client = clientId && await clients.get(clientId);
+  if (!client || client.frameType !== "top-level" || client.url.split(/[?#]/, 1)[0] !== sideURL ||
+      !["GET", "POST", "HEAD"].includes(request.method)) {
+    return new Response(null, {status:403});
+  }
+  const windows = await clients.matchAll({includeUncontrolled:true, type:"window"});
+  const monitor = windows.find(item => item.url === statusURL);
+  if (!monitor) {
+    await ensureMonitor();
+    throw new Error("Loom 会话正在重新连接");
+  }
+  const {pathname, search} = new URL(request.url);
+  const body = request.body ? await request.arrayBuffer() : null;
+  const headers = {};
+  for (const key of ["accept", "content-type", "range", "last-event-id"]) {
+    if (request.headers.has(key)) headers[key] = request.headers.get(key);
+  }
+  return new Promise((resolve, reject) => {
+    const {port1, port2} = new MessageChannel();
+    const timeout = setTimeout(() => {
+      port1.close();
+      reject(new Error("连接织境超时"));
+    }, 30000);
+    port1.onmessage = ({data}) => {
+      clearTimeout(timeout);
+      port1.close();
+      if (data.error) reject(new Error(data.error));
+      else resolve(new Response(data.body, {headers:data.headers, status:data.status}));
+    };
+    monitor.postMessage({type:"loom-request", path:pathname + search,
+      method:request.method, body, headers}, body ? [port2, body] : [port2]);
+  });
+}
+
+self.addEventListener("fetch", event => {
+  if (event.request.url.startsWith(chrome.runtime.getURL("api/"))) {
+    event.respondWith(relay(event.request, event.clientId));
+  }
+});

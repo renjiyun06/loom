@@ -115,11 +115,9 @@ function panelPreference(name) {
 let registeredChats = ["main"];
 const chatDrafts = new Map();
 const draftTextPrefix = "loom-chat-draft:";
-const isExtensionChat = new URLSearchParams(location.search).get("view") === "extension-chat" ||
-  (location.protocol === "chrome-extension:" && !!window.LoomExtension);
-const extensionHost = isExtensionChat && location.protocol === "chrome-extension:" ? window.LoomExtension : null;
-const extensionSidebar = extensionHost?.side === true;
-const savedChatId = extensionHost?.draft?.chatId || (reloaded && history.state?.chatId) || (isExtensionChat && readLocalSetting("loom-extension-chat-id"));
+const extensionSidebar = location.protocol === "chrome-extension:" && location.pathname === "/sidepanel.html";
+const isExtensionChat = extensionSidebar || new URLSearchParams(location.search).get("view") === "extension-chat";
+const savedChatId = (reloaded && history.state?.chatId) || (isExtensionChat && readLocalSetting("loom-extension-chat-id"));
 let chatId = typeof savedChatId === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(savedChatId) ? savedChatId : "main";
 let chatBeforePanel;
 let restoreBusinessChat = reloaded && location.hash === "#business" ? history.state?.businessChatId : null;
@@ -509,14 +507,17 @@ const setMainPaused = $("sessionPause") && window.LoomCallQueue?.bindSessionCont
 const chatRail = $("chatActivityRail");
 const worldMonitorPage = $("worldMonitorPage");
 const workspaceBrand = document.querySelector(".workspace-brand");
-// Only the floating window uses the Business tab strip. A docked sidebar
-// keeps the phone chat reader, drawer and composer in their normal places.
+// The web embed uses the Business tab strip. Edge keeps the phone composer
+// and its session picker in their normal places, without a second header.
 const extensionPanel = isExtensionChat && !extensionSidebar ? $("businessSessionChat") : null;
 let extensionTabs, extensionTabId;
 if (isExtensionChat) {
   document.documentElement.classList.add(extensionSidebar ? "extension-sidebar" : "extension-chat");
   $("navChat").parentElement.hidden = true;
-  if (extensionHost) bindExtensionMode(extensionHost);
+  if (extensionSidebar) {
+    phoneChatHeader.hidden = true;
+    $("phoneBusinessTab").hidden = true;
+  }
 }
 if (extensionPanel) {
   $("shell").append(extensionPanel);
@@ -528,71 +529,8 @@ if (extensionPanel) {
     button.title = label.scrollWidth > label.clientWidth ? button.dataset.id : "";
   });
   $("businessCloseChat").addEventListener("click", () => {
-    if (location.protocol === "chrome-extension:") window.dispatchEvent(new Event("loom-close-chat"));
-    else if (window.parent === window) window.close();
+    if (window.parent === window) window.close();
     else window.parent.postMessage("loom-close-chat", location.ancestorOrigins[0]);
-  });
-}
-
-function bindExtensionMode(host) {
-  const button = $("extensionSwitchMode");
-  const surface = host.side ? $("chat") : extensionPanel;
-  if (host.side) {
-    phoneChatHeader.hidden = true;
-    $("phoneBusinessTab").hidden = true;
-    sessionToolbar.append($("chatPicker"));
-    chatVoiceHost.append(button);
-    chatVoiceHost.setAttribute("aria-label", "附件、语音和窗口切换");
-    button.classList.add("composer-icon");
-    button.setAttribute("aria-label", "切换到悬浮窗");
-    button.querySelector("use").setAttribute("href", "#lucide-picture-in-picture-2");
-  }
-  button.title = button.getAttribute("aria-label");
-  button.hidden = !host.side && !host.canDock;
-  if (host.draft) {
-    saveLocalSetting("loom-extension-chat-id", chatId);
-    for (const [id, text, attachments] of host.draft.chats) {
-      if (text !== undefined) saveDraftText(id, text);
-      chatDraft(id).files = attachments;
-    }
-    files = chatDraft().files;
-    host.draft = null;
-  }
-  function ready() {
-    if (!canSwitchPanel()) return false;
-    if (!pendingSend() && !chatDraft().modeSave) return true;
-    showToolbarNotice("请等当前操作完成后再切换。", 3000);
-    return false;
-  }
-  // Pass only unsaved state to the other extension document. Another tab
-  // may have selected a different chat since this one was opened.
-  host.takeDraft = () => {
-    if (!ready()) return null;
-    const chats = [];
-    for (const [id, draft] of chatDrafts) {
-      if (id === chatId) chats.push([id, messageInput.value, files]);
-      else if (draft.files.length || draft.storageWriteFailed) {
-        chats.push([id, draft.storageWriteFailed ? draft.text : undefined, draft.files]);
-      }
-    }
-    return {chatId, chats};
-  };
-  button.addEventListener("click", () => {
-    if (!ready()) return;
-    surface.inert = true;
-    const timer = setTimeout(failed, 8000);
-    function failed() {
-      clearTimeout(timer);
-      surface.inert = false;
-      showToolbarNotice(host.side ? "无法打开悬浮窗，请重试。" : "无法打开侧边栏，请检查浏览器的侧边栏设置。", 5000);
-    }
-    host.switchMode().then(() => {
-      // Edge can require an extra click on the PiP host. Keep this panel
-      // usable until the new document actually asks for the current draft.
-      if (!host.side) return;
-      clearTimeout(timer);
-      surface.inert = false;
-    }).catch(failed);
   });
 }
 
@@ -960,7 +898,7 @@ function syncWorkspacePage() {
     if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  document.title = boards ? "Loom 我的画板" : business ? "Loom 业务组件" : activity ? "Loom 会话活动" : worldMonitor ? "Loom World Monitor" : "Loom " + workspaceChatId;
+  document.title = extensionSidebar ? "Loom 会话" : boards ? "Loom 我的画板" : business ? "Loom 业务组件" : activity ? "Loom 会话活动" : worldMonitor ? "Loom World Monitor" : "Loom " + workspaceChatId;
   if (activity && !sessionActivity) {
     const notice = $("activityListNotice");
     notice.textContent = "会话活动暂未加载，请刷新页面重试。";

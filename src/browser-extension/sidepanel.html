@@ -2,10 +2,9 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <title>织境会话</title>
+  <title>Loom 会话</title>
   <style>
     html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
-    #close { position: absolute; right: 8px; top: 6px; font-size: 22px; }
     #opening {
       position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
       gap: 10px; background: white; color: #595959;
@@ -16,14 +15,13 @@
       button:enabled:hover { background: #ededed; border-radius: 4px; }
     }
   </style>
-  <script defer src="popup.js"></script>
+  <script defer src="sidepanel.js"></script>
 </head>
 <body>
   <div id="opening" role="status">
     <img src="loom.png" alt="" width="28" height="28">
-    <span>正在打开织境会话…</span>
+    <span>正在打开 Loom 会话…</span>
     <button id="retry" hidden>重新连接</button>
-    <button id="close" aria-label="收起对话">×</button>
   </div>
 </body>
 </html>
